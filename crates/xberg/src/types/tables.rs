@@ -110,8 +110,8 @@ pub struct Table {
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub has_header: bool,
 
-    /// Inline equations, superscripts, subscripts, underlines and strikethroughs of individual
-    /// cells, for the cells that have one.
+    /// Inline equations and inline markup (emphasis, code, links, scripts, underline and
+    /// strikethrough) of individual cells, for the cells that have one.
     ///
     /// Sparse and flat like [`Table::cell_styles`]: `cells` keeps the plain text, and
     /// [`crate::table_to_markdown`] applies these on top of it. Entries are ordered by row and
@@ -346,6 +346,30 @@ mod tests {
         );
         let restored: Table = serde_json::from_str(&serde_json::to_string(&annotated(true)).unwrap()).unwrap();
         assert_eq!(table_to_markdown(&restored), table_to_markdown(&annotated(true)));
+    }
+
+    #[test]
+    fn table_to_markdown_applies_link_and_code_cell_annotations() {
+        let table = Table {
+            cells: grid(&[&["Name", "Where"], &["guide", "See the guide"], &["call", "Use run()"]]),
+            cell_annotations: vec![
+                TableCellAnnotation {
+                    row: 1,
+                    col: 1,
+                    annotation: crate::types::builder::link(4, 13, "https://example.com/guide", None),
+                },
+                TableCellAnnotation {
+                    row: 2,
+                    col: 1,
+                    annotation: crate::types::builder::code(4, 9),
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&table),
+            "| Name | Where |\n| --- | --- |\n| guide | See [the guide](https://example.com/guide) |\n| call | Use `run()` |\n"
+        );
     }
 
     #[test]

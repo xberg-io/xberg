@@ -4,13 +4,15 @@
 //! extracted paths upholds global invariants:
 //!
 //!   * every emitted point is finite,
-//!   * every point lies within the path's bounding box (curve points stay in
-//!     the control-point convex hull, hence in the bbox),
+//!   * every point lies within the bounding box of the path's own operations
+//!     (curve points stay in the control-point convex hull, hence in the bbox).
+//!     `PathContent::bbox` is not that box: it is cut to the active clip, while
+//!     `operations` keep the unclipped geometry.
 //!   * the point count per path is bounded (no runaway subdivision),
 //!   * curves are actually exercised and densified (the test isn't a no-op).
 
 use xberg_native_pdf::document::PdfDocument;
-use xberg_native_pdf::elements::PathOperation;
+use xberg_native_pdf::elements::{PathContent, PathOperation};
 
 /// Per-path sanity ceiling: even a very wiggly path should not flatten to more
 /// than this many points at a 0.5 pt tolerance. Catches subdivision blowups.
@@ -45,7 +47,7 @@ fn check_fixture(path: &str, tolerance: f32) {
                 "{path} page {page}: {total} points exceeds ceiling"
             );
 
-            let bbox = &path_content.bbox;
+            let bbox = PathContent::from_operations(path_content.operations.clone()).bbox;
             let eps = 1e-2_f32 + 1e-4_f32 * bbox.width.abs().max(bbox.height.abs());
             for sub in &subpaths {
                 for &(x, y) in sub {

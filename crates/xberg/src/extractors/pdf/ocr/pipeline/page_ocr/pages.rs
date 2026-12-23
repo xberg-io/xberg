@@ -174,6 +174,8 @@ impl PageOcrContext<'_> {
             mut native_ink_owned,
             #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
             mut native_placed_words,
+            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+            mut hidden_layer_alignment,
             #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
             mut tall_source_used,
             #[cfg(feature = "pdf")]
@@ -455,6 +457,17 @@ impl PageOcrContext<'_> {
                 layer,
                 &ocr_result,
             );
+        }
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        if page_ocr_hints.as_ref().is_some_and(|hints| hints.probing_hidden_layer)
+            && reads.upright_correction[offset].0 == 0
+            && !pages_with_recovered_xobject_payload[page_idx]
+            && let Some(pdf) = detached_page
+                .map(|source| source.document)
+                .or_else(|| lazy_pdf_render_state.as_ref().map(|(pdf, _, _)| pdf.as_ref()))
+        {
+            hidden_layer_alignment =
+                super::native_word_coverage::layer_words_on_read_words(pdf, document_page_idx, &ocr_result);
         }
         crate::extraction::derive::adopt_public_ocr_document(
             &mut ocr_result,
@@ -1660,6 +1673,8 @@ impl PageOcrContext<'_> {
                 native_ink_owned,
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 native_placed_words,
+                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                hidden_layer_alignment,
                 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
                 tall_source_used,
                 #[cfg(feature = "pdf")]
@@ -1995,6 +2010,8 @@ impl PageOcrContext<'_> {
             native_ink_owned,
             #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
             native_placed_words,
+            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+            hidden_layer_alignment,
             #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
             tall_source_used,
             #[cfg(feature = "pdf")]

@@ -137,8 +137,8 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// `invisible` says the span paints no ink of its own ([`super::paints_invisible_text`]); such a
     /// span is noted so [`Self::drop_unpainted_invisible_text`] can drop it unless painted content
-    /// lies under it. `rendering` is the `Tm × CTM` that placed the glyphs, and `advance` their signed run
-    /// along the writing axis in page units; a span drawn in a form records the centre of its glyph box for
+    /// lies under it. `rendering` is the `Tm × CTM` that placed the glyphs, `origin` the pen on the page at
+    /// their start and `advance` their signed run along the writing axis in page units; a span drawn in a form records the centre of its glyph box for
     /// the form clip.
     pub(super) fn push_span(
         &mut self,
@@ -146,6 +146,7 @@ impl<'doc> TextExtractor<'doc> {
         render_mode: u8,
         invisible: bool,
         rendering: &Matrix,
+        origin: Point,
         advance: f32,
     ) {
         if (!self.skip_nonpainting_text || !matches!(render_mode, 3 | 7))
@@ -160,10 +161,6 @@ impl<'doc> TextExtractor<'doc> {
                 self.ocr_layer_spans.insert(SpanKey::of(&span));
             }
             if self.xobject_depth != 0 {
-                let origin = Point {
-                    x: span.bbox.x,
-                    y: span.bbox.y,
-                };
                 let centre = xobjects::glyph_box_centre(origin, rendering, advance, span.bbox.height, span.wmode);
                 self.span_centres.push((span.sequence, centre));
             }

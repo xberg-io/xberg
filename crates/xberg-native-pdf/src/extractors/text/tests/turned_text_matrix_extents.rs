@@ -137,3 +137,98 @@ fn pen_move_in_vertical_writing_or_with_no_writing_axis_is_the_raw_move() {
     let no_axis = writing_axis(0.0, 0.0, 10.0, 20.0);
     assert_eq!(TextExtractor::text_space_advance(no_axis, 0, 14.0, 23.0), 4.0);
 }
+
+#[test]
+fn flipped_text_matrix_under_swapped_ctm_runs_the_label_up_the_page() {
+    // xberg-io/xberg#4859: `q 0 1 1 0 300 60 cm` turns the page, then a flipped `Tm` mirrors the
+    // glyphs back, so the text rendering matrix is the clean 90° turn `[0 1 -1 0 300 60]`. Composing
+    // the CTM first instead gives -90° and puts the label below its origin in the bottom margin band. ~keep
+    let stream = "q 0 1 1 0 300 60 cm BT /F1 10 Tf 1 0 0 -1 0 0 Tm (SIDE LABEL 1) Tj ET Q";
+    let mut extractor = extractor_with_font(true);
+    extractor.run_content_stream(stream.as_bytes()).unwrap();
+    let span = extractor
+        .spans
+        .iter()
+        .find(|span| span.text == "SIDE LABEL 1")
+        .expect("the turned label span");
+    assert_eq!(span.rotation_degrees, 90.0);
+    assert!(!span.mirrored, "the two mirrors cancel: {span:?}");
+    let page_box = span.page_bbox();
+    assert!((page_box.y - 60.0).abs() < 0.01, "label starts at y 60: {page_box:?}");
+    assert!(page_box.height > 50.0, "label rises up the page: {page_box:?}");
+}
+
+#[test]
+fn space_span_after_a_split_turned_and_flipped_matrix_keeps_the_rendered_frame() {
+    // The text rendering matrix `Tm × CTM` is +90° here; composing the CTM first gives -90°. ~keep
+    let mut extractor = extractor_with_font(true);
+    extractor
+        .run_content_stream(b"q 0 1 1 0 300 60 cm BT /F1 10 Tf 1 0 0 -1 0 0 Tm")
+        .unwrap();
+    extractor.insert_space_as_span(true, 0.0).unwrap();
+    let space = extractor.spans.last().expect("space span");
+    assert_eq!(space.text, " ");
+    assert_eq!(space.rotation_degrees, 90.0);
+    assert!(!space.mirrored, "the two mirrors cancel: {space:?}");
+    let page_box = space.page_bbox();
+    assert!((page_box.y - 60.0).abs() < 0.01, "space starts at y 60: {page_box:?}");
+}
+
+#[test]
+fn space_span_after_a_turned_tm_under_swapped_ctm_keeps_its_mirror_and_rotation() {
+    // `Tm × CTM` is `[1 0 0 -1]`: an unrotated mirrored frame. Composing the CTM first gives a 180°
+    // frame, so the rotation pins the order while the determinant stays negative either way. ~keep
+    let mut extractor = extractor_with_font(true);
+    extractor
+        .run_content_stream(b"q 0 1 1 0 300 60 cm BT /F1 10 Tf 0 1 -1 0 0 0 Tm")
+        .unwrap();
+    extractor.insert_space_as_span(true, 0.0).unwrap();
+    let space = extractor.spans.last().expect("space span");
+    assert_eq!(space.rotation_degrees, 0.0);
+    assert!(
+        space.mirrored,
+        "the swap and quarter turn leave a negative determinant: {space:?}"
+    );
+}
+
+#[test]
+fn glyphs_under_a_split_turned_and_flipped_matrix_carry_the_rendered_matrix() {
+    let mut extractor = extractor_with_font(false);
+    extractor
+        .run_content_stream(b"q 0 1 1 0 300 60 cm BT /F1 10 Tf 1 0 0 -1 0 0 Tm (A) Tj ET Q")
+        .unwrap();
+    let glyph = extractor.chars.iter().find(|glyph| glyph.char == 'A').expect("glyph A");
+    assert!(
+        (glyph.rotation_degrees - 90.0).abs() < 1e-4,
+        "glyph rotation {}",
+        glyph.rotation_degrees
+    );
+    let matrix = glyph.matrix.expect("composed glyph matrix");
+    assert!(matrix[0].abs() < 1e-4 && (matrix[1] - 1.0).abs() < 1e-4, "{matrix:?}");
+    assert!((matrix[2] + 1.0).abs() < 1e-4 && matrix[3].abs() < 1e-4, "{matrix:?}");
+    assert!(
+        (matrix[4] - 300.0).abs() < 1e-3 && (matrix[5] - 60.0).abs() < 1e-3,
+        "{matrix:?}"
+    );
+}
+
+#[test]
+fn word_gap_space_under_a_split_turned_and_flipped_matrix_carries_the_rendered_frame() {
+    let mut extractor = extractor_with_font(false);
+    extractor
+        .run_content_stream(b"q 0 1 1 0 300 60 cm BT /F1 10 Tf 1 0 0 -1 0 0 Tm [(ab) -800 (cd)] TJ ET Q")
+        .unwrap();
+    let gap = extractor
+        .chars
+        .iter()
+        .find(|glyph| glyph.char == ' ')
+        .expect("a word gap space");
+    assert!(
+        (gap.rotation_degrees - 90.0).abs() < 1e-4,
+        "gap rotation {}",
+        gap.rotation_degrees
+    );
+    let matrix = gap.matrix.expect("composed gap matrix");
+    assert!(matrix[0].abs() < 1e-4 && (matrix[1] - 1.0).abs() < 1e-4, "{matrix:?}");
+    assert!((matrix[2] + 1.0).abs() < 1e-4 && matrix[3].abs() < 1e-4, "{matrix:?}");
+}

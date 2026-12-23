@@ -680,7 +680,7 @@ impl<'doc> TextExtractor<'doc> {
             char_widths: vec![space_width],
             char_x_offsets: Vec::new(),
             heading_level: None,
-            rotation_degrees: snap_run_rotation(&state.ctm.multiply(&state.text_matrix)),
+            rotation_degrees: snap_run_rotation(&state.text_matrix.multiply(&state.ctm)),
             wmode: state.text_wmode,
             text_rise: if state.font_size > 0.0 {
                 state.text_rise / state.font_size
@@ -691,7 +691,7 @@ impl<'doc> TextExtractor<'doc> {
             ligature_glyph: false,
             inferred_space_offsets: vec![0],
             sheared: false,
-            mirrored: run_is_mirrored(&state.ctm.multiply(&state.text_matrix)),
+            mirrored: run_is_mirrored(&state.text_matrix.multiply(&state.ctm)),
             page_rotation_applied: 0,
             ink_extent: None,
             style: self.read_styles.then(|| {
@@ -712,11 +712,16 @@ impl<'doc> TextExtractor<'doc> {
         // A form's /BBox clip judges the space in the middle of the `TJ` gap, as it does in the character
         // layer. The box of the span is not that gap: it is narrower, and in text units. ~keep
         let rendering = text_matrix.multiply(&ctm);
+        let origin = Point {
+            x: span.bbox.x,
+            y: span.bbox.y,
+        };
         self.push_span(
             span,
             state.render_mode,
             invisible,
             &rendering,
+            origin,
             gap * rendering.advance_scale(),
         );
 
@@ -998,7 +1003,6 @@ impl<'doc> TextExtractor<'doc> {
             // after it, ends at that glyph, not at the `Tm`'s pen. A `Tm` set back into the run and a
             // word-gap lead in the next `TJ` keep the pen width (`ends_at_continuing_tm`). ~keep
             let width = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
-            let total_width = width * buffer.user_h_scale;
             // A word drawn a second time on itself (faux bold) goes before the span is built. ~keep
             let redrawn = buffer.drop_redrawn_draws();
 
@@ -1068,12 +1072,7 @@ impl<'doc> TextExtractor<'doc> {
             let mut span = TextSpan {
                 provenance: None,
                 text,
-                bbox: Rect {
-                    x: buffer.user_pos_x,
-                    y: buffer.user_pos_y,
-                    width: total_width,
-                    height: effective_font_size,
-                },
+                bbox: buffer.span_bbox(width, effective_font_size),
                 font_name: font_name_buf.into(),
                 font_size: effective_font_size,
                 font_weight,
@@ -1096,7 +1095,7 @@ impl<'doc> TextExtractor<'doc> {
                 artifact_type: self.current_artifact_type(),
                 char_widths: {
                     let mut cw = std::mem::take(&mut buffer.char_widths);
-                    let h = buffer.user_h_scale;
+                    let h = buffer.advance_scale();
                     for w in &mut cw {
                         *w *= h;
                     }
@@ -1130,8 +1129,20 @@ impl<'doc> TextExtractor<'doc> {
                 span.offset_semantic
             );
 
-            let glyph_run = span.bbox.width - buffer.trailing_offset * buffer.user_h_scale;
-            self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering, glyph_run);
+            // The pen and the run of the glyphs. A vertical span's box is the column, so it gives neither. ~keep
+            let origin = Point {
+                x: buffer.user_pos_x,
+                y: buffer.user_pos_y,
+            };
+            let glyph_run = (width - buffer.trailing_offset) * buffer.user_h_scale;
+            self.push_span(
+                span,
+                buffer.render_mode,
+                buffer.invisible,
+                &buffer.rendering,
+                origin,
+                glyph_run,
+            );
         }
         Ok(())
     }
@@ -1253,7 +1264,7 @@ impl<'doc> TextExtractor<'doc> {
             let (r, g, b) = fill_color_rgb;
             let color = Color::new(r, g, b);
 
-            let final_matrix = ctm.multiply(&text_matrix);
+            let final_matrix = text_matrix.multiply(&ctm);
             let rotation_degrees = final_matrix.b.atan2(final_matrix.a).to_degrees();
 
             let char_count = glyph.chars.len();

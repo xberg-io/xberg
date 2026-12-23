@@ -563,3 +563,24 @@ fn a_form_that_wraps_the_page_keeps_its_text() {
     let page = "q /Fm0 Do Q".to_string();
     assert_holds(&document(&[wrapper], &[(page, 4)]), 0, "body", "page wrapper");
 }
+
+/// A vertical column that crosses the edge of a form's box: the span is judged by the middle of the column,
+/// here (100, 70), and each character by its own middle.
+#[test]
+fn a_column_across_the_box_edge_is_judged_by_its_middle() {
+    for placement in [
+        "1 0 0 1 100 300",
+        "0 1 -1 0 400 100",
+        "-1 0 0 -1 500 500",
+        "1 0 0 -1 100 500",
+    ] {
+        let (spans, characters) = vertical_line([90.0, 60.0, 110.0, 105.0], placement);
+        assert_eq!(
+            (spans.as_str(), characters.as_str()),
+            ("ABCDEF", "ABCD"),
+            "upper {placement}"
+        );
+        let (spans, characters) = vertical_line([90.0, 30.0, 110.0, 55.0], placement);
+        assert_eq!((spans.as_str(), characters.as_str()), ("", "EF"), "lower {placement}");
+    }
+}

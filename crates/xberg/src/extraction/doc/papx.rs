@@ -11,9 +11,14 @@
 //! "Determining Level Number of a Paragraph", which is what keeps a list's
 //! sequence running across the headings between its paragraphs.
 
+use std::io::{Read, Seek, SeekFrom};
+
 use ahash::AHashMap;
 
 use super::list_numbers::{DocListMembership, ListFormats, NumberingState};
+use super::{DataStream, MAX_GROUP_BYTES};
+use crate::error::{Result, XbergError};
+use crate::extractors::security::{SecurityBudget, SecurityError};
 
 /// `FibRgFcLcb97` pair holding `fcPlcfBtePapx`/`lcbPlcfBtePapx`.
 const FIB_FC_LCB_IDX_PLCF_BTE_PAPX: usize = 13;
@@ -49,6 +54,12 @@ const SPRM_P_F_IN_TABLE: u16 = 0x2416;
 /// `sprmPFTtp` -- the paragraph is the table terminating paragraph that ends
 /// a row: it holds only the row's end mark. `spra` = 1.
 const SPRM_P_F_TTP: u16 = 0x2417;
+
+/// `sprmPHugePapx` -- offset of a PrcData record in the Data stream.
+const SPRM_P_HUGE_PAPX: u16 = 0x6646;
+
+/// `sprmPTableProps` -- offset of a PrcData record in the Data stream.
+const SPRM_P_TABLE_PROPS: u16 = 0x646B;
 
 /// `sprmPItap` -- the paragraph's table depth (1 = outermost table). `spra` = 3,
 /// so a 4-byte operand.
@@ -125,50 +136,6 @@ pub(super) fn sprm_operand_length(sprm: u16, operand: &[u8]) -> Option<usize> {
     }
 }
 
-/// Call `visit` with each sprm in a `grpprl` and its operand, stopping at the
-/// first one whose length cannot be read.
-fn for_each_sprm(grpprl: &[u8], mut visit: impl FnMut(u16, &[u8])) {
-    let mut pos = 0usize;
-
-    while pos + 2 <= grpprl.len() {
-        let sprm = u16::from_le_bytes([grpprl[pos], grpprl[pos + 1]]);
-        pos += 2;
-
-        let Some(len) = sprm_operand_length(sprm, &grpprl[pos..]) else {
-            break;
-        };
-
-        let operand = match grpprl.get(pos..pos + len) {
-            Some(operand) => operand,
-            None => break,
-        };
-        pos += len;
-
-        visit(sprm, operand);
-    }
-}
-
-/// Scan a `grpprl` for the two sprms that describe list membership.
-pub(super) fn list_binding_from_grpprl(grpprl: &[u8]) -> Option<ListBinding> {
-    let mut ilfo: Option<u16> = None;
-    let mut ilvl: u8 = 0;
-
-    for_each_sprm(grpprl, |sprm, operand| match sprm {
-        SPRM_P_ILFO if operand.len() >= 2 => {
-            let raw = u16::from_le_bytes([operand[0], operand[1]]);
-            // `ilfo` is a signed 2-byte value ([MS-DOC] 2.9.219): 0 means the
-            // paragraph is not in a list, and 2047 (`ilfoNil`) and the
-            // negative values are how Word records a paragraph removed from
-            // one. Neither binds a list.
-            ilfo = (raw != 0 && raw != 0x07FF && raw < 0x8000).then_some(raw);
-        }
-        SPRM_P_ILVL if !operand.is_empty() => ilvl = operand[0],
-        _ => {}
-    });
-
-    ilfo.map(|ilfo| ListBinding { ilfo, ilvl })
-}
-
 /// A paragraph's place in a table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TableParagraph {
@@ -182,37 +149,15 @@ pub(super) struct TableParagraph {
     pub depth: u8,
 }
 
+/// Scan a `grpprl` for the two sprms that describe list membership.
+pub(super) fn list_binding_from_grpprl(grpprl: &[u8]) -> Option<ListBinding> {
+    ParagraphProperties::parse(grpprl).list_binding()
+}
+
 /// Scan a `grpprl` for table membership; `None` when the paragraph is not in a
 /// table.
 fn table_paragraph_from_grpprl(grpprl: &[u8]) -> Option<TableParagraph> {
-    let mut in_table = false;
-    let mut row_end = false;
-    let mut inner_row_end = false;
-    let mut inner_cell_end = false;
-    let mut itap = 0u32;
-
-    for_each_sprm(grpprl, |sprm, operand| match sprm {
-        SPRM_P_F_IN_TABLE => in_table = operand.first().is_some_and(|&v| v != 0),
-        SPRM_P_F_TTP => row_end = operand.first().is_some_and(|&v| v != 0),
-        SPRM_P_F_INNER_TTP => inner_row_end = operand.first().is_some_and(|&v| v != 0),
-        SPRM_P_F_INNER_TABLE_CELL => inner_cell_end = operand.first().is_some_and(|&v| v != 0),
-        SPRM_P_ITAP => {
-            if let Some(bytes) = operand.get(..4) {
-                itap = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-            }
-        }
-        _ => {}
-    });
-
-    let row_end = row_end || inner_row_end;
-    // A row's terminating paragraph is in the table whether or not it also ~keep
-    // says so. ~keep
-    let depth = u8::try_from(itap).unwrap_or(u8::MAX);
-    (in_table || row_end || inner_cell_end || depth > 0).then_some(TableParagraph {
-        row_end,
-        inner_cell_end,
-        depth: depth.max(1),
-    })
+    ParagraphProperties::parse(grpprl).table_paragraph()
 }
 
 /// Extract one `BxPap` entry's `GrpPrlAndIstd`: the paragraph's style index
@@ -237,6 +182,254 @@ fn style_and_grpprl_at(page: &[u8], b_offset: u8) -> Option<(u16, &[u8])> {
     let run = page.get(start..start + len)?;
     let istd = u16::from_le_bytes([*run.first()?, *run.get(1)?]);
     Some((istd, run.get(2..)?))
+}
+
+/// [MS-DOC] 2.6.2: an indirect GrpPrlAndIstd has style zero and a single sprmPHugePapx.
+fn huge_papx_offset(istd: u16, grpprl: &[u8]) -> Option<u32> {
+    if istd != 0 || grpprl.len() != 6 {
+        return None;
+    }
+    leading_huge_papx(grpprl)
+}
+
+// In PrcData a leading sprmPHugePapx supersedes any following properties.
+fn leading_huge_papx(grpprl: &[u8]) -> Option<u32> {
+    let operand = grpprl.strip_prefix(&SPRM_P_HUGE_PAPX.to_le_bytes())?;
+    Some(u32::from_le_bytes(*operand.first_chunk()?))
+}
+
+#[derive(Clone, Copy, Default)]
+struct ListProperties {
+    ilfo: Option<u16>,
+    ilfo_seen: bool,
+    ilvl: u8,
+    ilvl_seen: bool,
+}
+
+impl ListProperties {
+    fn binding(self) -> Option<ListBinding> {
+        self.ilfo.map(|ilfo| ListBinding { ilfo, ilvl: self.ilvl })
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct TableProperties {
+    in_table: Option<bool>,
+    row_end: Option<bool>,
+    inner_row_end: Option<bool>,
+    inner_cell_end: Option<bool>,
+    itap: Option<u32>,
+}
+
+impl TableProperties {
+    fn paragraph(self) -> Option<TableParagraph> {
+        let row_end = self.row_end.unwrap_or(false) || self.inner_row_end.unwrap_or(false);
+        // A row's terminating paragraph is in the table whether or not it also ~keep
+        // says so. ~keep
+        let depth = u8::try_from(self.itap.unwrap_or(0)).unwrap_or(u8::MAX);
+        (self.in_table.unwrap_or(false) || row_end || self.inner_cell_end.unwrap_or(false) || depth > 0).then_some(
+            TableParagraph {
+                row_end,
+                inner_cell_end: self.inner_cell_end.unwrap_or(false),
+                depth: depth.max(1),
+            },
+        )
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct ParagraphProperties {
+    list: ListProperties,
+    table: TableProperties,
+}
+
+#[derive(Clone, Copy)]
+struct ParsedGrpprl {
+    properties: ParagraphProperties,
+    reference: Option<u32>,
+}
+
+impl ParagraphProperties {
+    fn parse(grpprl: &[u8]) -> Self {
+        Self::walk(grpprl, false).properties
+    }
+
+    /// A `GrpPrlAndIstd`: a sole `sprmPHugePapx` with style zero, or a
+    /// `sprmPTableProps` in any position, refers to properties in the Data
+    /// stream. Properties before a `sprmPTableProps` still apply; no later
+    /// sprm in the array does. ~keep
+    fn parse_inline(istd: u16, grpprl: &[u8]) -> ParsedGrpprl {
+        if let Some(offset) = huge_papx_offset(istd, grpprl) {
+            return ParsedGrpprl {
+                properties: Self::default(),
+                reference: Some(offset),
+            };
+        }
+        Self::walk(grpprl, true)
+    }
+
+    /// A PrcData grpprl: a leading `sprmPHugePapx` or a `sprmPTableProps`
+    /// anywhere in the array refers to more properties in the Data stream. ~keep
+    fn parse_record(grpprl: &[u8]) -> ParsedGrpprl {
+        if let Some(offset) = leading_huge_papx(grpprl) {
+            return ParsedGrpprl {
+                properties: Self::default(),
+                reference: Some(offset),
+            };
+        }
+        Self::walk(grpprl, true)
+    }
+
+    fn walk(grpprl: &[u8], follow_table_props: bool) -> ParsedGrpprl {
+        let mut properties = Self::default();
+        let mut pos = 0usize;
+        while pos + 2 <= grpprl.len() {
+            let sprm = u16::from_le_bytes([grpprl[pos], grpprl[pos + 1]]);
+            pos += 2;
+            let Some(len) = sprm_operand_length(sprm, &grpprl[pos..]) else {
+                break;
+            };
+            let Some(operand) = grpprl.get(pos..pos + len) else {
+                break;
+            };
+            pos += len;
+            if follow_table_props && sprm == SPRM_P_TABLE_PROPS {
+                if let Some(bytes) = operand.get(..4) {
+                    return ParsedGrpprl {
+                        properties,
+                        reference: Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
+                    };
+                }
+                break;
+            }
+            properties.apply_sprm(sprm, operand);
+        }
+        ParsedGrpprl {
+            properties,
+            reference: None,
+        }
+    }
+
+    fn apply_sprm(&mut self, sprm: u16, operand: &[u8]) {
+        match sprm {
+            SPRM_P_ILFO if operand.len() >= 2 => {
+                let raw = u16::from_le_bytes([operand[0], operand[1]]);
+                // `ilfo` is a signed 2-byte value ([MS-DOC] 2.9.219): 0 means the
+                // paragraph is not in a list, and 2047 (`ilfoNil`) and the
+                // negative values are how Word records a paragraph removed from
+                // one. Neither binds a list.
+                self.list.ilfo = (raw != 0 && raw != 0x07FF && raw < 0x8000).then_some(raw);
+                self.list.ilfo_seen = true;
+            }
+            SPRM_P_ILVL if !operand.is_empty() => {
+                self.list.ilvl = operand[0];
+                self.list.ilvl_seen = true;
+            }
+            SPRM_P_F_IN_TABLE => self.table.in_table = Some(operand.first().is_some_and(|&v| v != 0)),
+            SPRM_P_F_TTP => self.table.row_end = Some(operand.first().is_some_and(|&v| v != 0)),
+            SPRM_P_F_INNER_TTP => self.table.inner_row_end = Some(operand.first().is_some_and(|&v| v != 0)),
+            SPRM_P_F_INNER_TABLE_CELL => {
+                self.table.inner_cell_end = Some(operand.first().is_some_and(|&v| v != 0));
+            }
+            SPRM_P_ITAP => {
+                if let Some(bytes) = operand.get(..4) {
+                    self.table.itap = Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn list_binding(&self) -> Option<ListBinding> {
+        self.list.binding()
+    }
+
+    fn table_paragraph(&self) -> Option<TableParagraph> {
+        self.table.paragraph()
+    }
+
+    fn overlay(mut self, later: Self) -> Self {
+        if later.list.ilfo_seen {
+            self.list.ilfo = later.list.ilfo;
+            self.list.ilfo_seen = true;
+        }
+        if later.list.ilvl_seen {
+            self.list.ilvl = later.list.ilvl;
+            self.list.ilvl_seen = true;
+        }
+        if later.table.in_table.is_some() {
+            self.table.in_table = later.table.in_table;
+        }
+        if later.table.row_end.is_some() {
+            self.table.row_end = later.table.row_end;
+        }
+        if later.table.inner_row_end.is_some() {
+            self.table.inner_row_end = later.table.inner_row_end;
+        }
+        if later.table.inner_cell_end.is_some() {
+            self.table.inner_cell_end = later.table.inner_cell_end;
+        }
+        if later.table.itap.is_some() {
+            self.table.itap = later.table.itap;
+        }
+        self
+    }
+
+    fn resolve(
+        stream: &mut DataStream<'_>,
+        mut offset: u32,
+        resolved: &mut AHashMap<u32, Self>,
+        budget: &mut SecurityBudget,
+    ) -> Result<Self> {
+        let mut chain = Vec::new();
+        let mut properties = loop {
+            budget
+                .step()
+                .map_err(|error| XbergError::validation(error.to_string()))?;
+            if let Some(&cached) = resolved.get(&offset) {
+                break cached;
+            }
+            let bytes = read_prc_data(stream, offset, budget)?;
+            let parsed = Self::parse_record(&bytes);
+            let Some(next) = parsed.reference else {
+                resolved.insert(offset, parsed.properties);
+                break parsed.properties;
+            };
+            // A cycle hits this empty result. A successful walk replaces it for every hop.
+            resolved.insert(offset, Self::default());
+            chain.push((offset, parsed.properties));
+            offset = next;
+        };
+        for (offset, prefix) in chain.into_iter().rev() {
+            properties = prefix.overlay(properties);
+            resolved.insert(offset, properties);
+        }
+        Ok(properties)
+    }
+}
+
+fn read_prc_data(stream: &mut DataStream<'_>, offset: u32, budget: &mut SecurityBudget) -> Result<Vec<u8>> {
+    let validation = |error: SecurityError| XbergError::validation(error.to_string());
+    let offset = u64::from(offset);
+    let mut cb = [0; 2];
+    if offset + 2 > stream.len() {
+        return Ok(Vec::new());
+    }
+    budget.account_text(cb.len()).map_err(validation)?;
+    if stream.seek(SeekFrom::Start(offset)).is_err() || stream.read_exact(&mut cb).is_err() {
+        return Ok(Vec::new());
+    }
+    let len = i16::from_le_bytes(cb);
+    if !(10..=MAX_GROUP_BYTES).contains(&len) || offset + 2 + len as u64 > stream.len() {
+        return Ok(Vec::new());
+    }
+    let len = len as usize;
+    budget.account_text(len).map_err(validation)?;
+    let mut properties = vec![0; len];
+    if stream.read_exact(&mut properties).is_err() {
+        return Ok(Vec::new());
+    }
+    Ok(properties)
 }
 
 /// Read one `FibRgFcLcb97` pair, rejecting an absent or empty structure.
@@ -356,51 +549,64 @@ impl ParagraphListIndex {
     /// Returns an empty index rather than an error whenever the structures are
     /// absent or malformed: list membership is additive, and a document whose
     /// paragraph properties cannot be read must still yield its text.
-    pub(super) fn build(word_doc: &[u8], table_stream: &[u8], rg_fc_lcb_offset: usize) -> Self {
+    /// Exhausting the shared parse budget is a hard error.
+    pub(super) fn build(
+        word_doc: &[u8],
+        table_stream: &[u8],
+        rg_fc_lcb_offset: usize,
+        mut data: Option<DataStream<'_>>,
+        budget: &mut SecurityBudget,
+    ) -> Result<Self> {
         let mut index = Self::default();
 
-        let pair = rg_fc_lcb_offset + FIB_FC_LCB_IDX_PLCF_BTE_PAPX * 8;
-        let Some(fc_bytes) = word_doc.get(pair..pair + 8) else {
-            return index;
+        let Some((fc, lcb)) = read_fc_lcb(word_doc, rg_fc_lcb_offset, FIB_FC_LCB_IDX_PLCF_BTE_PAPX) else {
+            return Ok(index);
         };
-        let fc = u32::from_le_bytes([fc_bytes[0], fc_bytes[1], fc_bytes[2], fc_bytes[3]]) as usize;
-        let lcb = u32::from_le_bytes([fc_bytes[4], fc_bytes[5], fc_bytes[6], fc_bytes[7]]) as usize;
         if lcb < 4 {
-            return index;
+            return Ok(index);
         }
         let Some(plex) = table_stream.get(fc..fc + lcb) else {
-            return index;
+            return Ok(index);
         };
 
         // PlcfBtePapx: (n+1) FCs then n 4-byte page numbers, whose low 22 bits
         // are the FKP page index. ~keep
         let n = (lcb - 4) / 8;
+        // Pages can share offsets. Cache the decoded properties, including failed reads.
+        let mut resolved = AHashMap::new();
         for i in 0..n {
             let pn_at = (n + 1) * 4 + i * 4;
             let Some(raw) = plex.get(pn_at..pn_at + 4) else {
                 break;
             };
             let pn = (u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) & 0x003F_FFFF) as usize;
-            index.absorb_fkp_page(word_doc, pn);
+            index.absorb_fkp_page(word_doc, pn, data.as_mut(), &mut resolved, budget)?;
         }
         index.table_runs.sort_unstable_by_key(|&(_, end, _)| end);
         index.style_runs.sort_unstable_by_key(|&(_, end, _)| end);
 
-        index
+        Ok(index)
     }
 
-    fn absorb_fkp_page(&mut self, word_doc: &[u8], pn: usize) {
+    fn absorb_fkp_page(
+        &mut self,
+        word_doc: &[u8],
+        pn: usize,
+        mut data: Option<&mut DataStream<'_>>,
+        resolved: &mut AHashMap<u32, ParagraphProperties>,
+        budget: &mut SecurityBudget,
+    ) -> Result<()> {
         let Some(page) = word_doc.get(pn * FKP_PAGE_LEN..(pn + 1) * FKP_PAGE_LEN) else {
-            return;
+            return Ok(());
         };
         let crun = usize::from(page[FKP_PAGE_LEN - 1]);
         if crun == 0 {
-            return;
+            return Ok(());
         }
         // rgfc holds crun+1 FCs, then rgbx holds crun BxPap entries.
         let rgbx_at = (crun + 1) * 4;
         if rgbx_at + crun * BX_PAP_LEN > FKP_PAGE_LEN - 1 {
-            return;
+            return Ok(());
         }
 
         for i in 0..crun {
@@ -423,15 +629,28 @@ impl ParagraphListIndex {
             if start_fc < end_fc {
                 self.style_runs.push((start_fc, end_fc, istd));
             }
-            if let Some(binding) = list_binding_from_grpprl(grpprl) {
+            let properties = match data.as_deref_mut() {
+                Some(stream) => {
+                    let parsed = ParagraphProperties::parse_inline(istd, grpprl);
+                    if let Some(offset) = parsed.reference {
+                        let referenced = ParagraphProperties::resolve(stream, offset, resolved, budget)?;
+                        parsed.properties.overlay(referenced)
+                    } else {
+                        parsed.properties
+                    }
+                }
+                None => ParagraphProperties::parse(grpprl),
+            };
+            if let Some(binding) = properties.list_binding() {
                 self.by_end_fc.insert(end_fc, binding);
             }
-            if let Some(table) = table_paragraph_from_grpprl(grpprl)
+            if let Some(table) = properties.table_paragraph()
                 && start_fc < end_fc
             {
                 self.table_runs.push((start_fc, end_fc, table));
             }
         }
+        Ok(())
     }
 
     /// Table membership of the paragraph whose mark ends at `end_fc`: the run
@@ -476,12 +695,18 @@ pub(super) struct ListTables {
 }
 
 impl ListTables {
-    pub(super) fn build(word_doc: &[u8], table_stream: &[u8], rg_fc_lcb_offset: usize) -> Self {
-        Self {
-            index: ParagraphListIndex::build(word_doc, table_stream, rg_fc_lcb_offset),
+    pub(super) fn build(
+        word_doc: &[u8],
+        table_stream: &[u8],
+        rg_fc_lcb_offset: usize,
+        data: Option<DataStream<'_>>,
+        budget: &mut SecurityBudget,
+    ) -> Result<Self> {
+        Ok(Self {
+            index: ParagraphListIndex::build(word_doc, table_stream, rg_fc_lcb_offset, data, budget)?,
             formats: ListFormats::build(table_stream, word_doc, rg_fc_lcb_offset),
             styles: StyleSheet::build(word_doc, table_stream, rg_fc_lcb_offset),
-        }
+        })
     }
 
     /// Declared heading level for the paragraph whose mark ends at `end_fc`.
@@ -734,6 +959,48 @@ mod tests {
     }
 
     #[test]
+    fn huge_papx_requires_style_zero() {
+        assert_eq!(huge_papx_offset(1, &[0x46, 0x66, 3, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn huge_papx_requires_the_right_opcode() {
+        // sprmPItap has the same operand width.
+        assert_eq!(huge_papx_offset(0, &[0x49, 0x66, 3, 0, 0, 0]), None);
+        assert_eq!(huge_papx_offset(0, &[0x6b, 0x64, 3, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn table_props_applies_prefix_and_ignores_the_rest_of_the_array() {
+        let mut grpprl = vec![0x16, 0x24, 0x01]; // sprmPFInTable
+        grpprl.extend_from_slice(&[0x6b, 0x64, 3, 0, 0, 0]); // sprmPTableProps -> 3 ~keep
+        grpprl.extend_from_slice(&[0x17, 0x24, 0x01]); // sprmPFTtp after the reference ~keep
+        let parsed = ParagraphProperties::parse_inline(1, &grpprl);
+        assert_eq!(parsed.reference, Some(3));
+        assert_eq!(parsed.properties.table.in_table, Some(true));
+        assert_eq!(
+            parsed.properties.table.row_end, None,
+            "sprms after sprmPTableProps are ignored"
+        );
+    }
+
+    #[test]
+    fn record_with_leading_huge_papx_ignores_later_properties() {
+        let grpprl = [0x46, 0x66, 3, 0, 0, 0, 0x16, 0x24, 0x01];
+        let parsed = ParagraphProperties::parse_record(&grpprl);
+        assert_eq!(parsed.reference, Some(3));
+        assert_eq!(parsed.properties.table.in_table, None);
+    }
+
+    #[test]
+    fn inline_huge_papx_must_be_the_only_property() {
+        let mixed = [0x46, 0x66, 3, 0, 0, 0, 0x17, 0x24, 1];
+        assert_eq!(huge_papx_offset(0, &mixed), None);
+        assert_eq!(leading_huge_papx(&mixed), Some(3));
+        assert_eq!(leading_huge_papx(&[0x17, 0x24, 1, 0x46, 0x66, 3, 0, 0, 0]), None);
+    }
+
+    #[test]
     fn a_zero_boffset_paragraph_has_no_papx() {
         let page = vec![0u8; FKP_PAGE_LEN];
         assert!(
@@ -790,7 +1057,7 @@ mod tests {
 
     #[test]
     fn build_returns_an_empty_index_rather_than_failing_on_a_missing_plex() {
-        let index = ParagraphListIndex::build(&[], &[], 0);
+        let index = ParagraphListIndex::build(&[], &[], 0, None, &mut SecurityBudget::with_defaults()).expect("index");
         assert_eq!(index.len(), 0, "text extraction must survive unreadable properties");
     }
 
@@ -826,7 +1093,14 @@ mod tests {
         let cslw = usize::from(u16::from_le_bytes([word_doc[cslw_offset], word_doc[cslw_offset + 1]]));
         let rg_fc_lcb_offset = cslw_offset + 2 + cslw * 4 + 2;
 
-        let index = ParagraphListIndex::build(&word_doc, &table_stream, rg_fc_lcb_offset);
+        let index = ParagraphListIndex::build(
+            &word_doc,
+            &table_stream,
+            rg_fc_lcb_offset,
+            None,
+            &mut SecurityBudget::with_defaults(),
+        )
+        .expect("index");
 
         assert_eq!(
             index.len(),
