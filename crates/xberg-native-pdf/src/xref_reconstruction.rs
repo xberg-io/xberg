@@ -376,7 +376,7 @@ fn xref_stream_trailers(contents: &[u8]) -> Vec<(usize, Object)> {
     found
 }
 
-/// Removes from each xref-stream trailer a `/Root` that leads to no object, so that it does not
+/// Removes from each xref-stream trailer a `/Root` that leads to no Catalog, so that it does not
 /// stop the Catalog search. Returns the objects read from object streams to find a `/Root` that no
 /// uncompressed object has the number of.
 fn drop_dangling_roots<R: Read + Seek>(
@@ -386,6 +386,8 @@ fn drop_dangling_roots<R: Read + Seek>(
 ) -> Vec<(ObjectRef, Object)> {
     let uncompressed = |id| xref.get(id).is_some_and(|entry| entry.in_use);
     let mut packed: Option<Vec<(ObjectRef, Object)>> = None;
+    // Many stream dictionaries can name one large object, so each is read once. ~keep
+    let mut read: HashMap<u32, bool> = HashMap::new();
     for (_, trailer) in trailers {
         let Object::Dictionary(dict) = trailer else {
             continue;
@@ -394,21 +396,25 @@ fn drop_dangling_roots<R: Read + Seek>(
             Some(root) => root.as_reference(),
             None => continue,
         };
-        let exists = match target {
+        let usable = match target {
             None => false,
-            Some(root) if uncompressed(root.id) => true,
-            // Encrypted object streams cannot be read here, so the reference is taken as it is. ~keep
-            Some(_) if dict.contains_key("Encrypt") => true,
-            Some(root) => packed
-                .get_or_insert_with(|| {
-                    let mut objects = scan_objstms_for_catalog_and_pages(reader, xref).0;
-                    objects.retain(|(object, _)| !uncompressed(object.id));
-                    objects
-                })
-                .iter()
-                .any(|(object, _)| object.id == root.id),
+            Some(root) => match xref.get(root.id).filter(|entry| entry.in_use) {
+                Some(entry) => *read.entry(root.id).or_insert_with(|| {
+                    load_object_at_offset(reader, entry.offset).is_ok_and(|object| is_usable_root(&object))
+                }),
+                // Encrypted object streams cannot be read here, so the reference is taken as it is. ~keep
+                None if dict.contains_key("Encrypt") => true,
+                None => packed
+                    .get_or_insert_with(|| {
+                        let mut objects = scan_objstms_for_catalog_and_pages(reader, xref).0;
+                        objects.retain(|(object, _)| !uncompressed(object.id));
+                        objects
+                    })
+                    .iter()
+                    .any(|(object, body)| object.id == root.id && is_usable_root(body)),
+            },
         };
-        if !exists {
+        if !usable {
             dict.remove("Root");
         }
     }
@@ -986,6 +992,12 @@ fn is_catalog(obj: &Object) -> bool {
         return type_name == "Catalog";
     }
     false
+}
+
+/// Whether a trailer's `/Root` may stand: a Catalog, including one whose `/Type` is damaged but
+/// that still names its page tree. ~keep
+fn is_usable_root(obj: &Object) -> bool {
+    is_catalog(obj) || obj.as_dict().is_some_and(|dict| dict.contains_key("Pages"))
 }
 
 /// Search for an object near a given offset.

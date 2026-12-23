@@ -287,6 +287,12 @@ fn decode_png_predictor(mut data: Vec<u8>, params: &DecodeParams) -> Result<Vec<
     // A truncated stream ends in a partial row: keep the samples it holds, as pdfium and pdf.js do.
     // A lone tag byte holds none. ~keep
     let full_rows = data.len() / bytes_per_row;
+    // With no full row, nothing shows that the declared width is the real one. ~keep
+    if full_rows == 0 && !data.is_empty() {
+        return Err(Error::Decode(format!(
+            "PNG predictor data is shorter than one row of {bytes_per_row} bytes"
+        )));
+    }
     let tail_samples = (data.len() % bytes_per_row).saturating_sub(1);
     let row_count = full_rows + usize::from(tail_samples > 0);
     // Bytes per complete pixel, at least one (PNG spec, filter algorithms). ~keep

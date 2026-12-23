@@ -397,6 +397,22 @@ impl PdfDocument {
         }
     }
 
+    /// [`Self::page_kids`] for a walk over the whole tree. Each node has its own `/Kids`, so an
+    /// indirect array that a second node names is refused: walking it again for every such node
+    /// costs nodes times entries. ~keep
+    pub(super) fn unwalked_page_kids<'a>(
+        &self,
+        node: &'a std::collections::HashMap<String, Object>,
+        visited: &mut HashSet<ObjectRef>,
+    ) -> Option<PageKids<'a>> {
+        if let Some(Object::Reference(reference)) = node.get("Kids")
+            && !visited.insert(*reference)
+        {
+            return None;
+        }
+        self.page_kids(node)
+    }
+
     /// The page count when the root's `declared` `/Count` disagrees with the leaves the tree holds
     /// (#3969): the leaves, and orphan pages after them up to `declared`, so an understated count
     /// keeps every leaf and an overstated one is filled only to what it declares. A root with exactly
@@ -491,7 +507,7 @@ impl PdfDocument {
         match node_type {
             Some("Page") => Ok(1),
             Some("Pages") => {
-                let kids = match self.page_kids(node_dict) {
+                let kids = match self.unwalked_page_kids(node_dict, visited) {
                     Some(k) => k,
                     None => {
                         tracing::warn!(target: LOG_TARGET, "Pages node {} missing /Kids array", node_ref);
@@ -619,6 +635,14 @@ impl PdfDocument {
         // past the threshold that costs as much as the bulk walk, which then serves every page. ~keep
         if let Some(cached) = self.bulk_walk_if_due(generation, page_index, |_| page_index >= LAZY_THRESHOLD) {
             return Ok(cached);
+        }
+
+        if let Some(damage) = self.walked_past_the_end(page_index) {
+            let error = Self::page_tree_recovery_reason(Ok(()), damage, page_index)?;
+            self.trace_page_tree_fallback(&error);
+            let page = Arc::new(self.get_page_by_recovery(page_index)?);
+            self.cache_page(page_index, Arc::clone(&page), generation);
+            return Ok(page);
         }
 
         let mut inherited = HashMap::new();
@@ -823,7 +847,7 @@ impl PdfDocument {
                 }
 
                 let first_leaf = walk.page_index;
-                if let Some(kids) = self.page_kids(node_dict) {
+                if let Some(kids) = self.unwalked_page_kids(node_dict, &mut walk.visited) {
                     for kid in kids.iter() {
                         if self.page_limit.is_some_and(|count| walk.page_index >= count) {
                             break;
@@ -1017,7 +1041,7 @@ impl PdfDocument {
         match page_tree_node_type(node_dict) {
             Some("Page") => pages.push(node_ref),
             Some("Pages") => {
-                let Some(kids) = self.page_kids(node_dict) else {
+                let Some(kids) = self.unwalked_page_kids(node_dict, &mut walk.visited) else {
                     walk.damaged = true;
                     return;
                 };
@@ -1287,6 +1311,18 @@ impl PdfDocument {
             return Ok(Arc::clone(kids));
         }
         let untrusted = || CountsRefused::Untrusted;
+        // As in `unwalked_page_kids`: a second node naming one indirect array is left to the walks. ~keep
+        if let Some(Object::Reference(array)) = node.get("Kids")
+            && *self
+                .page_cache
+                .lock_or_recover()
+                .checked_kid_arrays
+                .entry(*array)
+                .or_insert(node_ref)
+                != node_ref
+        {
+            return Err(untrusted());
+        }
         let mut kids = Vec::new();
         let mut seen = HashSet::new();
         let mut sum = 0usize;
@@ -1441,8 +1477,27 @@ impl PdfDocument {
         };
         let page = self.get_page_from_tree_inner(node_ref, target_index, inherited, &mut walk, 0);
         walk.distrust_counts_if_damaged(self, page.is_err());
+        if matches!(page, Ok(None)) {
+            self.remember_walked_leaves(&walk);
+        }
         *damage = walk.damage;
         page
+    }
+
+    /// Keeps what a walk that reached the end of the tree found, so no later lookup past its last
+    /// leaf walks the tree again: each such walk passes every entry of every `/Kids`, which a
+    /// damaged tree can make far more numerous than its pages. ~keep
+    fn remember_walked_leaves(&self, walk: &TreeWalk) {
+        let mut cache = self.page_cache.lock_or_recover();
+        if self.page_cache_generation() == walk.generation {
+            cache.walked_leaves = Some((walk.current_index, walk.damage));
+        }
+    }
+
+    /// The damage the remembered walk found, when `page_index` is past its last leaf.
+    fn walked_past_the_end(&self, page_index: usize) -> Option<WalkDamage> {
+        let (leaves, damage) = self.page_cache.lock_or_recover().walked_leaves?;
+        (page_index >= leaves).then_some(damage)
     }
 
     /// `Ok(None)` means "the target page is not under this node" — an ordinary
@@ -1534,7 +1589,7 @@ impl PdfDocument {
                 }
             }
             "Pages" => {
-                let kids = match self.page_kids(node_dict) {
+                let kids = match self.unwalked_page_kids(node_dict, &mut walk.visited) {
                     Some(k) => k,
                     None => {
                         self.warn_page_tree_once("Malformed PDF: Pages node missing /Kids array".to_string());
@@ -1645,20 +1700,29 @@ impl PdfDocument {
         // The same fallback `get_page_shared` takes, so a page it reads from a broken tree also has
         // a reference to render and annotate (#3923), including a page under a skipped missing or
         // looping kid (#3948). ~keep
-        let mut walk = TreeWalk {
-            current_index: 0,
-            visited: HashSet::new(),
-            damage: WalkDamage::default(),
-            generation,
+        let (outcome, damage) = match self.walked_past_the_end(page_index) {
+            Some(damage) => (Ok(()), damage),
+            None => {
+                let mut walk = TreeWalk {
+                    current_index: 0,
+                    visited: HashSet::new(),
+                    damage: WalkDamage::default(),
+                    generation,
+                };
+                let found = self.get_page_ref_recursive(pages_ref, page_index, &mut walk, 0);
+                walk.distrust_counts_if_damaged(self, found.is_err());
+                let outcome = match found {
+                    Ok(Some(page_ref)) => return Ok(page_ref),
+                    Ok(None) => {
+                        self.remember_walked_leaves(&walk);
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                };
+                (outcome, walk.damage)
+            }
         };
-        let found = self.get_page_ref_recursive(pages_ref, page_index, &mut walk, 0);
-        walk.distrust_counts_if_damaged(self, found.is_err());
-        let outcome = match found {
-            Ok(Some(page_ref)) => return Ok(page_ref),
-            Ok(None) => Ok(()),
-            Err(error) => Err(error),
-        };
-        let error = Self::page_tree_recovery_reason(outcome, walk.damage, page_index)?;
+        let error = Self::page_tree_recovery_reason(outcome, damage, page_index)?;
         self.trace_page_tree_fallback(&error);
         self.page_ref_by_recovery(page_index)
     }
@@ -1718,7 +1782,7 @@ impl PdfDocument {
             }
             "Pages" => {
                 let kids = self
-                    .page_kids(node_dict)
+                    .unwalked_page_kids(node_dict, &mut walk.visited)
                     .ok_or_else(|| Error::InvalidPdf("Pages node missing Kids".to_string()))?;
 
                 let first_leaf = walk.current_index;
@@ -1800,6 +1864,10 @@ pub(super) struct PageCache {
     counted: HashSet<usize>,
     /// `Pages` nodes whose kids' counts were checked against the node's `/Count`.
     checked_kids: HashMap<ObjectRef, CheckedKids>,
+    /// The node that each indirect `/Kids` array was checked under.
+    checked_kid_arrays: HashMap<ObjectRef, ObjectRef>,
+    /// The leaves a page walk that reached the end of the tree passed, and what it found wrong.
+    walked_leaves: Option<(usize, WalkDamage)>,
 }
 
 /// Each kid of a `Pages` node, the pages it holds, and whether it is itself a page.

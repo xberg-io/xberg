@@ -62,3 +62,36 @@ fn filled_page_cache_is_not_walked_again_for_the_same_generation() {
     );
     assert_eq!(BULK_PAGE_WALKS.get(), 1);
 }
+
+/// Two `Pages` nodes naming one indirect `/Kids` array are not numbered by their `/Count`s: the
+/// array is checked under the first node only, and the walks count its pages once.
+#[test]
+fn a_kids_array_shared_by_two_nodes_is_not_descended_by_counts() {
+    const PAGES: u32 = 70;
+    let kids: String = (0..PAGES).map(|n| format!("{} 0 R ", n + 6)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count {} >>", 2 * PAGES),
+        format!("<< /Type /Pages /Parent 2 0 R /Kids 5 0 R /Count {PAGES} >>"),
+        format!("<< /Type /Pages /Parent 2 0 R /Kids 5 0 R /Count {PAGES} >>"),
+        format!("[{kids}]"),
+    ];
+    objects.extend((0..PAGES).map(|_| "<< /Type /Page /Parent 3 0 R /MediaBox [0 0 612 792] >>".to_string()));
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    let size = offsets.len() + 1;
+    pdf.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+
+    assert_eq!(doc.get_page_ref(69).unwrap(), ObjectRef::new(75, 0));
+    assert!(doc.get_page_ref(70).is_err(), "the shared array was walked twice");
+}

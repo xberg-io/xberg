@@ -237,3 +237,20 @@ fn a_stream_trailer_root_packed_in_an_object_stream_is_kept() {
     assert_eq!(root_number(&trailer), Some(7), "{trailer:?}");
     assert!(injected.iter().any(|(object, _)| object.id == 7));
 }
+
+#[test]
+fn a_stream_trailer_root_that_is_not_a_catalog_leaves_catalog_discovery_on() {
+    let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    let member = "7 0 << /Type /Font /Subtype /Type1 >>";
+    let container = format!(
+        "<< /Type /ObjStm /N 1 /First 4 /Length {} >>\nstream\n{member}\nendstream",
+        member.len()
+    );
+    for (object, root) in [((5, font), "5 0 R"), ((3, container.as_str()), "7 0 R")] {
+        let pdf = stream_only_pdf(&[object], root);
+
+        let (_, trailer, _) = reconstruct_xref(&mut Cursor::new(&pdf)).unwrap();
+
+        assert_eq!(root_number(&trailer), Some(1), "/Root {root}: {trailer:?}");
+    }
+}

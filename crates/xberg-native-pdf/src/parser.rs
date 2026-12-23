@@ -742,6 +742,13 @@ fn parse_dictionary(input: &[u8], depth: usize, strict: bool) -> IResult<&[u8], 
                                 if strict || matches!(e, nom::Err::Failure(_)) || is_no_next_key(&e) {
                                     return Err(e);
                                 }
+                                // Without these a page reads as empty or wrong, so the object stays corrupt. ~keep
+                                if matches!(
+                                    key.as_str(),
+                                    "Contents" | "DecodeParms" | "Filter" | "Kids" | "Resources"
+                                ) {
+                                    return Err(e);
+                                }
                                 // A value that opens a string fails only when the string never closes. ~keep
                                 if inp.trim_ascii_start().first() == Some(&b'(') {
                                     return Err(no_next_key(inp));

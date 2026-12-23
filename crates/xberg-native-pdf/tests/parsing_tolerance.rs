@@ -131,3 +131,55 @@ fn recovery_skips_a_commented_delimiter_with_its_comment() {
 
     assert_eq!(dict.get("C"), Some(&Object::Integer(2)));
 }
+
+#[test]
+fn a_shared_indirect_kids_array_is_walked_once() {
+    const NODES: usize = 3000;
+    const ENTRIES: usize = 100_000;
+    let nodes: String = (0..NODES).map(|n| format!("{} 0 R ", n + 7)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [3 0 R {nodes}] /Count {} >>", NODES + 1),
+        page(4),
+        stream("BT /F1 12 Tf 72 700 Td (only page) Tj ET"),
+        format!("[{}]", "99999 0 R ".repeat(ENTRIES)),
+        "null".to_string(),
+    ];
+    objects.extend((0..NODES).map(|_| "<< /Type /Pages /Parent 2 0 R /Kids 5 0 R /Count 1 >>".to_string()));
+    let file = pdf(&objects.iter().map(String::as_str).collect::<Vec<_>>());
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let doc = PdfDocument::from_bytes(file).unwrap();
+        let count = doc.page_count().unwrap();
+        // Only the first of the declared pages exists, so the others fail. ~keep
+        let texts: Vec<String> = (0..count).filter_map(|index| doc.extract_text(index).ok()).collect();
+        sender.send(texts).unwrap();
+    });
+    let texts = receiver
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the shared array was walked once for each node that names it");
+
+    assert!(
+        texts.first().is_some_and(|text| text.contains("only page")),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_damaged_page_critical_value_keeps_the_object_corrupt() {
+    for key in ["Contents", "DecodeParms", "Filter", "Kids", "Resources"] {
+        let file = pdf(&[
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+            &format!("<< /Type /Page /{key} }} /Rotate 90 >>"),
+        ]);
+
+        let loaded = PdfDocument::from_bytes(file).unwrap().load_object(ObjectRef::new(3, 0));
+
+        assert!(
+            loaded.as_ref().map_or(true, |object| object.as_dict().is_none()),
+            "{key}: {loaded:?}"
+        );
+    }
+}

@@ -116,3 +116,17 @@ fn predictor_data_with_a_partial_last_row_keeps_what_it_holds() {
 
     assert_eq!(decoded.expect("decode"), vec![1, 2, 3, 4, 2, 3, 4, 5, 3, 4]);
 }
+
+#[test]
+fn predictor_data_shorter_than_one_row_is_refused() {
+    let params = DecodeParams {
+        predictor: 12,
+        columns: 999_999_999_999,
+        colors: 1,
+        bits_per_component: 8,
+    };
+
+    let decoded = decode_stream_with_params(b"02010203>", &["ASCIIHexDecode".to_string()], Some(&params));
+
+    assert!(decoded.is_err(), "{decoded:?}");
+}

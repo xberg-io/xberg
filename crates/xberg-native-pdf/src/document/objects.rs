@@ -497,7 +497,7 @@ impl PdfDocument {
                 out.push(node_ref);
                 return Ok(());
             }
-            Some("Pages") => match self.page_kids(dict) {
+            Some("Pages") => match self.unwalked_page_kids(dict, visited) {
                 Some(k) => k,
                 None => return Ok(()),
             },
