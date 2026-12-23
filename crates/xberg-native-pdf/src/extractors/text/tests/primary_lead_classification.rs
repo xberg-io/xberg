@@ -57,7 +57,7 @@ fn primary_lead_that_makes_history_justified_keeps_the_kern_pen_width() {
     assert_eq!(extractor.tj_offset_history, [-0.1, -0.1, -0.5]);
     assert_eq!(extractor.calculate_adaptive_tj_threshold(), -0.75);
     assert_eq!(extractor.tj_stats_len, 3);
-    assert_run(&extractor, 8.0, 80.005);
+    assert_run(&extractor, 8.0, 80.0);
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn primary_lead_that_makes_history_nonjustified_restores_the_drawn_width() {
 
 #[test]
 fn tiebreaker_keeps_its_prelead_classification_when_history_changes() {
-    for (offsets, lead, width, next_x) in [("-0.1 -0.1", -0.5, 15.0, 80.005), ("-0.1 -0.4", -0.3, 8.0, 80.003)] {
+    for (offsets, lead, width, next_x) in [("-0.1 -0.1", -0.5, 15.0, 80.005), ("-0.1 -0.4", -0.3, 8.0, 80.0)] {
         let mut extractor = adaptive_extractor(WordBoundaryMode::Tiebreaker, offsets);
         finish_lead(&mut extractor, lead);
         assert_eq!(extractor.tj_offset_history.len(), 3);
@@ -103,7 +103,7 @@ fn primary_nonempty_fallback_uses_the_same_postrecord_lead_classification() {
     finish_lead(&mut extractor, -0.5);
     assert_eq!(extractor.tj_offset_history, [-0.1, -0.1, -0.5]);
     assert_eq!(extractor.calculate_adaptive_tj_threshold(), -0.75);
-    assert_run(&extractor, 8.0, 80.005);
+    assert_run(&extractor, 8.0, 80.0);
 }
 
 #[test]

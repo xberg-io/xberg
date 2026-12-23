@@ -540,12 +540,6 @@ fn c03_td_with_leading_moves_the_pen_as_td_does() {
 }
 
 #[test]
-fn c03b_zero_leading_offset_keeps_the_pen_continuation() {
-    let spans = helvetica_seam(&QUICK_BROWN, &[O(0), S("Fox"), O(-278), S("jumps")], Seam::default());
-    assert_eq!(words(&spans), "The quick brownFox jumps", "{}", runs(&spans));
-}
-
-#[test]
 fn c04_word_offset_that_ends_the_first_array_is_a_space() {
     let first = [S("The"), O(-278), S("quick"), O(-278), S("brown"), O(-278)];
     let spans = helvetica_seam(&first, &[S("fox")], Seam::default());

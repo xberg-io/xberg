@@ -359,21 +359,7 @@ impl<'doc> TextExtractor<'doc> {
                     // turning the covered glyphs into a wide separator span. ~keep
                     let measure_replacement = !actual_text.trim().is_empty();
                     let mut replacement = None;
-                    // An offset before the first shown string moves the pen the replacement starts at,
-                    // not the width of its run (#4904). ~keep
-                    let first_string = array
-                        .iter()
-                        .position(|element| matches!(element, TextElement::String(text) if !text.is_empty()));
-                    let mut loop_start = 0;
                     if !already_emitted {
-                        if let Some(first_string) = first_string {
-                            for element in &array[..first_string] {
-                                if let TextElement::Offset(offset) = element {
-                                    self.advance_position_for_offset(*offset)?;
-                                }
-                            }
-                            loop_start = first_string;
-                        }
                         tracing::trace!(target: LOG_TARGET,
                             "TJ operator: emitting MC-scope ActualText '{}' (replacing {} elements)",
                             actual_text,
@@ -395,7 +381,7 @@ impl<'doc> TextExtractor<'doc> {
                     }
                     // First or subsequent: advance position for the
                     // entire TJ array so layout stays consistent. ~keep
-                    for (index, element) in array.iter().enumerate().skip(loop_start) {
+                    for (index, element) in array.iter().enumerate() {
                         match element {
                             TextElement::String(s) => {
                                 let repair_zero_widths = !Self::has_following_tj_displacement(&array, index);
