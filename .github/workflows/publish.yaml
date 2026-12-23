@@ -5915,7 +5915,7 @@ jobs:
       # dotnet stays on its setup action: mise.lock cannot lock it (toolchain-management rule). ~keep
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "10.0.x"
 
       - name: Render runtime.json for the meta-package's RID fallback graph
         # rc.35 still shipped every RID's native closure inside the meta package
