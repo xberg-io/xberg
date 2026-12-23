@@ -55,7 +55,6 @@ impl<'doc> TextExtractor<'doc> {
             return Ok(());
         }
 
-        let total_width = buffer.accumulated_width * buffer.user_h_scale;
         if buffer.pen_continuation {
             self.pen_continuations.insert(SpanKey::at(
                 self.span_sequence_counter,
@@ -99,12 +98,7 @@ impl<'doc> TextExtractor<'doc> {
         let mut span = TextSpan {
             provenance: None,
             text,
-            bbox: Rect {
-                x: buffer.user_pos_x,
-                y: buffer.user_pos_y,
-                width: total_width,
-                height: effective_font_size,
-            },
+            bbox: buffer.span_bbox(buffer.accumulated_width, effective_font_size),
             font_name: font_name_span.into(),
             font_size: effective_font_size,
             font_weight,
@@ -128,7 +122,7 @@ impl<'doc> TextExtractor<'doc> {
             artifact_type: self.current_artifact_type(),
             char_widths: {
                 let mut cw = std::mem::take(&mut buffer.char_widths);
-                let h = buffer.user_h_scale;
+                let h = buffer.advance_scale();
                 for w in &mut cw {
                     *w *= h;
                 }

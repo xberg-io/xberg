@@ -97,20 +97,6 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
         self.write().get(key).map(|entry| Arc::clone(&entry.engine))
     }
 
-    /// Keep `engine` under `key`, replacing any resident one.
-    #[cfg(all(test, feature = "chunking-tokenizers"))]
-    pub(crate) fn insert(&self, key: K, engine: Arc<V>) {
-        self.insert_for_pid(fork_safety::current_pid(), key, engine);
-    }
-
-    #[cfg(all(test, feature = "chunking-tokenizers"))]
-    fn insert_for_pid(&self, pid: u32, key: K, engine: Arc<V>) {
-        let replaced = self.write().push(key, CachedEngine { owner_pid: pid, engine });
-        if let Some((_, old)) = replaced {
-            Self::retire_for_pid(pid, old);
-        }
-    }
-
     /// Return the resident engine for `key`, or build one with `init` and keep it.
     ///
     /// Only callers of the same key wait on a build in flight, so a second

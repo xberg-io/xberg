@@ -111,6 +111,9 @@ pub(super) struct OcrRouteInputs<'a> {
     pub(super) outlined_ocr_pages: &'a mut super::extraction::OutlinedPages,
     #[cfg(feature = "layout-detection")]
     pub(super) layout: MarkdownLayoutInputs<'a>,
+    /// Layout inputs a hidden-layer probe resolved for a structured read kept after it.
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    pub(super) probe_layout_inputs: Option<ocr::PreparedLayoutInputs>,
 }
 
 pub(super) async fn route_native_text(

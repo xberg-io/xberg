@@ -502,7 +502,10 @@ impl TextSpan {
     /// Mirrors [`crate::elements::PathContent::rendered_bbox`]: a derived accessor
     /// rather than a second stored rectangle that could drift out of sync.
     pub fn page_bbox(&self) -> Rect {
-        if self.rotation_degrees == 0.0 {
+        // A vertical-writing span is already measured in page space by the
+        // extractor (its advance runs down text y, which `rotation_degrees`
+        // does not describe), so it needs no run-frame rotation. ~keep
+        if self.rotation_degrees == 0.0 || self.wmode != 0 {
             return self.bbox;
         }
         // Conjugate the run frame by the clockwise page rotation already
@@ -638,6 +641,49 @@ impl TextSpan {
     }
 }
 
+/// The spans as column geometry should see them: when upright inked spans outnumber rotated
+/// runs, each rotated run's stored `bbox` (which flattens its advance onto its own axis) is
+/// replaced by its page-space [`TextSpan::page_bbox`] so a turned line cannot appear to cross
+/// into a neighbouring column. Upright pages and pages whose rotated runs are not a minority
+/// borrow the original slice unchanged, keeping their output byte-identical.
+///
+/// `keep_rotation` keeps a turned run's orientation metadata (`rotation_degrees`, `mirrored`
+/// and `page_rotation_applied`) for callers whose orientation predicates still need to
+/// recognize it. Passing `false` clears that metadata on the copy, so applying the view again
+/// (at a nested column-probe entry point, for example) is a no-op on the already-normalized
+/// boxes.
+pub fn column_layout_spans(spans: &[TextSpan], keep_rotation: bool) -> std::borrow::Cow<'_, [TextSpan]> {
+    let (mut upright, mut rotated) = (0usize, 0usize);
+    for span in spans.iter().filter(|span| !span.text.trim().is_empty()) {
+        if span.rotation_degrees == 0.0 {
+            upright += 1;
+        } else {
+            rotated += 1;
+        }
+    }
+    if rotated == 0 || upright <= rotated {
+        return std::borrow::Cow::Borrowed(spans);
+    }
+    std::borrow::Cow::Owned(
+        spans
+            .iter()
+            .map(|span| {
+                if span.rotation_degrees == 0.0 {
+                    return span.clone();
+                }
+                let mut layout = span.clone();
+                layout.bbox = span.page_bbox();
+                if !keep_rotation {
+                    layout.rotation_degrees = 0.0;
+                    layout.mirrored = false;
+                    layout.page_rotation_applied = 0;
+                }
+                layout
+            })
+            .collect(),
+    )
+}
+
 /// A single character with its position and styling.
 ///
 /// NOTE: This is kept for backward compatibility and special use cases.
@@ -750,7 +796,7 @@ pub struct TextChar {
 
     /// Full transformation matrix [a, b, c, d, e, f].
     ///
-    /// The composed text matrix (CTM × Tm) that transforms this character
+    /// The composed text rendering matrix (Tm × CTM) that transforms this character
     /// from text space to device space. Provides complete transformation
     /// info for advanced use cases like re-rendering or precise positioning.
     ///

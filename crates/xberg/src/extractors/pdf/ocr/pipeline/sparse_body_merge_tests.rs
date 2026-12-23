@@ -195,6 +195,141 @@ async fn a_hidden_layer_probe_never_keeps_a_read_beside_the_native_page() {
     assert!(text.contains("4471 9902 3318"), "{text:?}");
 }
 
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+#[test]
+#[serial_test::serial]
+fn prepared_layout_inputs_keep_formula_recognition_on_a_retained_band_read() {
+    crate::extractors::pdf::ocr::run_on_ocr_test_stack(32 * 1024 * 1024, || async {
+        use crate::core::config::LayoutDetectionConfig;
+        use crate::core::config::layout::FormulaModel;
+        use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+
+        const FORMULA_BACKEND: &str = "prepared-formula-band-backend";
+
+        struct FormulaRead;
+
+        impl Plugin for FormulaRead {
+            fn name(&self) -> &str {
+                FORMULA_BACKEND
+            }
+            fn version(&self) -> String {
+                "1.0.0".to_owned()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+
+        #[async_trait::async_trait]
+        impl OcrBackend for FormulaRead {
+            fn backend_type(&self) -> OcrBackendType {
+                OcrBackendType::Custom
+            }
+            fn supports_language(&self, _: &str) -> bool {
+                true
+            }
+            async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
+                Ok(crate::ExtractedDocument {
+                    content: "Sheet title\nOCR body line".to_owned(),
+                    ..Default::default()
+                })
+            }
+        }
+
+        struct FormulaBackendGuard;
+        impl Drop for FormulaBackendGuard {
+            fn drop(&mut self) {
+                let _ = unregister_ocr_backend(FORMULA_BACKEND);
+            }
+        }
+
+        register_ocr_backend(Arc::new(FormulaRead)).unwrap();
+        let _guard = FormulaBackendGuard;
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: 1024 * 1024,
+            ..Default::default()
+        };
+        let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(720.0, 720.0);
+        let document = xberg_native_pdf::PdfDocument::from_bytes(pdf.clone()).unwrap();
+        let (rendered, _) = crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, None, &limits).unwrap();
+        let image =
+            crate::extraction::image_decode::decode_standard_image_with_security_limits(&rendered.data, &limits)
+                .unwrap();
+        let prepared = (
+            vec![image],
+            vec![DetectionResult {
+                page_width: rendered.width,
+                page_height: rendered.height,
+                detections: vec![LayoutDetection::new(
+                    LayoutClass::Formula,
+                    0.99,
+                    BBox::new(10.0, 10.0, 100.0, 100.0),
+                )],
+                deformation: None,
+            }],
+        );
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: FORMULA_BACKEND.to_owned(),
+                ..Default::default()
+            }),
+            layout: Some(LayoutDetectionConfig {
+                formula_model: Some(FormulaModel::LatexOcr),
+                ..Default::default()
+            }),
+            security_limits: Some(limits),
+            ocr_embedded_images: Some(false),
+            use_cache: false,
+            ..Default::default()
+        };
+        let native = "Sheet title\nNative band line";
+        let boundaries = [crate::types::PageBoundary {
+            byte_start: 0,
+            byte_end: native.len(),
+            page_number: 1,
+        }];
+        let run = extract_mixed_ocr_native_with_probe_reads(
+            native,
+            &boundaries,
+            (&[1], &[]),
+            &bytes::Bytes::copy_from_slice(&pdf),
+            &config,
+            None,
+            Some(&prepared),
+            (
+                NativeKeptPages {
+                    band_kept: &[1],
+                    ..Default::default()
+                },
+                None,
+            ),
+        )
+        .await
+        .unwrap_or_else(|failed| panic!("the band page reads: {failed:?}"));
+        assert!(
+            run.output.1.contains_key(&1),
+            "the retained band page is replaced: {:?}",
+            run.output.0
+        );
+        let formula = run
+            .formula_layout_inputs
+            .expect("the replaced band page keeps its formula layout inputs");
+        assert_eq!(formula.images.len(), 1);
+        assert_eq!(formula.images[0].width(), rendered.width);
+        assert!(
+            formula.detections[0]
+                .detections
+                .iter()
+                .any(|detection| matches!(detection.class_name, LayoutClass::Formula)),
+            "{:?}",
+            formula.detections
+        );
+    });
+}
+
 #[tokio::test]
 #[serial_test::serial]
 async fn a_merged_page_keeps_its_table_and_carries_the_native_line_into_the_structured_page() {

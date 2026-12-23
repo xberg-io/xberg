@@ -199,6 +199,27 @@ impl InternalDocumentBuilder {
         self.push_table_from_cells_with_styles(cells, &[], page, bbox)
     }
 
+    /// Push a table from a cell grid and publish its cell annotations.
+    ///
+    /// Routes through [`Self::push_table_from_cells`] so a display equation in a cell still
+    /// reaches the document's formula list and repeated grid copies record it once. ~keep
+    pub(crate) fn push_table_from_cells_with_annotations(
+        &mut self,
+        cells: &[Vec<String>],
+        cell_annotations: Vec<crate::types::TableCellAnnotation>,
+        page: Option<u32>,
+        bbox: Option<BoundingBox>,
+    ) -> u32 {
+        let table_index = self.doc.tables.len();
+        let element = self.push_table_from_cells(cells, page, bbox);
+        self.doc
+            .tables
+            .get_mut(table_index)
+            .expect("push_table_from_cells pushes one table")
+            .cell_annotations = cell_annotations;
+        element
+    }
+
     /// Push a table whose cells carry resolved paragraph styles, so a heading inside a cell
     /// stays discoverable (GH#1587).
     ///

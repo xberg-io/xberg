@@ -491,7 +491,7 @@ impl<'doc> TextExtractor<'doc> {
                                             .map(|font| font.is_italic())
                                             .unwrap_or(false);
                                         let font_name_str = font_name.unwrap_or_default();
-                                        let final_matrix = ctm.multiply(&text_matrix);
+                                        let final_matrix = text_matrix.multiply(&ctm);
                                         let rotation_degrees = final_matrix.b.atan2(final_matrix.a).to_degrees();
 
                                         let space_char = TextChar {
