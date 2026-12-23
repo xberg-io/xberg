@@ -341,8 +341,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **pdf:** annotations written as inline dictionaries in a page's `/Annots` array are read instead of skipped.
 - **pdf:** XMP metadata of an encrypted PDF with `/EncryptMetadata false` is read; its clear-text stream was run through the decryptor and lost.
-- **pdf:** a password-protected PDF with `/V 2` or `/V 3` and no `/Length` is read with the 40-bit default key instead of being reported as locked.
-- **pdf:** a `/Differences` array naming glyphs by decimal number, such as `/72 /105`, extracts those character codes (`Hi`) instead of nothing.
+- **pdf:** a password-protected PDF with `/V 2` and no `/Length` is read with the 40-bit default key instead of being reported as locked.
+- **pdf:** a `/Differences` array naming glyphs by decimal number, such as `/72 /105`, extracts those character codes (`Hi`) instead of nothing, where the base encoding gives the code no character. Type3 fonts are unaffected.
 - **pdf:** a symbolic font's own `/Differences` names are no longer replaced by the Symbol or ZapfDingbats tables because its name contains `symbol`, `zapf` or `dingbat`; a `/Geosymbol` font naming `/square` extracted a Greek letter.
 - **android:** the Android libraries link the C++ standard library statically. The published `xberg-android` AAR needed `libc++_shared.so` without shipping it, so it failed to load in apps that did not bring their own. The AAR release gate now rejects a `NEEDED` library that is neither an Android system library nor packaged in the AAR.
 - **xlsx:** `spreadsheet_options.final_view` no longer expands far-apart cells into a dense table: a sheet whose stored cells span more than 100 million positions renders only its used rows and columns like the raw sparse path, so two cells at opposite corners stay a small table without gigabytes of memory (#4869).

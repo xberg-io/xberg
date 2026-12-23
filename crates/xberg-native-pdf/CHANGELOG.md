@@ -40,8 +40,8 @@ and in the upstream project itself.
 
 - **(pdf): Direct annotation dictionaries in `/Annots` are read.**
 - **(pdf): Metadata streams are not decrypted when `/EncryptMetadata` is false (`/V` 4 and 5).**
-- **(pdf): `/Length` defaults to 40 bits for encryption versions 2 and 3.**
-- **(pdf): All-digit glyph names resolve to the one-byte character code they spell.** Standard glyph names are tried first.
+- **(pdf): `/Length` defaults to 40 bits for encryption version 2.**
+- **(pdf): All-digit glyph names resolve to the one-byte character code they spell.** Only a whole `/Differences` name, in a non-Type3 font, at a code its base encoding leaves without a character.
 - **(pdf): A `/Differences` name outranks the Symbol and ZapfDingbats tables.** The tables still apply to codes the array does not name.
 
 ## [1.0.1] - 2026-08-20

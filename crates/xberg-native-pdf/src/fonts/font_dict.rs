@@ -3080,6 +3080,7 @@ impl FontInfo {
         encoding_map: &mut HashMap<u8, char>,
         multi_char_map: &mut HashMap<u8, String>,
         diff_glyph_names: &mut HashMap<u8, String>,
+        is_type3: bool,
     ) {
         let Some(differences_obj) = dict.get("Differences") else {
             return;
@@ -3160,6 +3161,14 @@ impl FontInfo {
                                 unicode_string
                             );
                         }
+                    } else if let Ok(code) = u8::try_from(current_code)
+                        // A Type 3 name selects a drawing procedure (§9.6.5), so a number in it says
+                        // nothing about the character. Elsewhere the base encoding's letter wins. ~keep
+                        && !is_type3
+                        && !encoding_map.contains_key(&code)
+                        && let Some(unicode_char) = decimal_glyph_name_to_unicode(glyph_name)
+                    {
+                        encoding_map.insert(code, unicode_char);
                     } else {
                         tracing::debug!(
                             "Unknown glyph name '{}' at code {} in /Differences array",
@@ -3250,7 +3259,14 @@ impl FontInfo {
             let mut encoding_map: HashMap<u8, char> =
                 Self::resolve_base_encoding_map(dict, doc, font_program_encoding, is_type3);
 
-            Self::apply_differences_array(dict, doc, &mut encoding_map, &mut multi_char_map, &mut diff_glyph_names);
+            Self::apply_differences_array(
+                dict,
+                doc,
+                &mut encoding_map,
+                &mut multi_char_map,
+                &mut diff_glyph_names,
+                is_type3,
+            );
 
             if !encoding_map.is_empty() || !multi_char_map.is_empty() || is_type3 {
                 // GH#1782: an empty `encoding_map`/`multi_char_map` for a Type 3
@@ -5732,10 +5748,16 @@ impl FontInfo {
     }
 
     fn differences_name_resolves(&self, char_code: u32) -> bool {
-        u8::try_from(char_code)
-            .ok()
-            .and_then(|code| self.diff_glyph_names.get(&code))
-            .is_some_and(|name| glyph_name_to_unicode_string(name).is_some())
+        let Ok(code) = u8::try_from(char_code) else {
+            return false;
+        };
+        let Some(name) = self.diff_glyph_names.get(&code) else {
+            return false;
+        };
+        // A decimal name counts only where it was applied to the encoding. ~keep
+        glyph_name_to_unicode_string(name).is_some()
+            || matches!(&self.encoding, Encoding::Custom(map)
+                if decimal_glyph_name_to_unicode(name).is_some_and(|c| map.get(&code) == Some(&c)))
     }
 
     /// Check if this is a symbolic font based on FontDescriptor flags.
@@ -6043,18 +6065,22 @@ pub(crate) fn glyph_name_to_unicode(glyph_name: &str) -> Option<char> {
         }
     }
 
-    // Last, so that no standard name is read as a number: a name of decimal digits only is taken
-    // as a character code. A producer convention, not a rule of the specification. A simple
-    // font's code is one byte, and a control character is never the intent. ~keep
-    if glyph_name.bytes().all(|b| b.is_ascii_digit())
-        && let Ok(code) = glyph_name.parse::<u8>()
-        && !char::from(code).is_control()
-    {
-        return Some(char::from(code));
-    }
-
     tracing::trace!("Unknown glyph name not in Adobe Glyph List: '{}'", glyph_name);
     None
+}
+
+/// The character code a glyph name of decimal digits only spells, such as `/72`. A producer
+/// convention, not a rule of the specification, so it applies to a whole name only. A simple
+/// font's code is one byte, and a control character is never the intent.
+fn decimal_glyph_name_to_unicode(glyph_name: &str) -> Option<char> {
+    if !glyph_name.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    glyph_name
+        .parse::<u8>()
+        .ok()
+        .map(char::from)
+        .filter(|c| !c.is_control())
 }
 
 /// One `_` component of a glyph name: `uni` followed by a multiple of four hex digits is that

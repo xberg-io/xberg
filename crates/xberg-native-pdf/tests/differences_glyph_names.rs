@@ -7,6 +7,18 @@ use xberg_native_pdf::PdfDocument;
 /// One page showing `shown` (a hex string operand) in a font with the given `/BaseFont`,
 /// descriptor flags and `/Differences` array.
 fn extract(base_font: &str, flags: u32, differences: &str, shown: &str) -> String {
+    extract_font("Type1", "", base_font, flags, differences, shown)
+}
+
+/// [`extract`] with the font's `/Subtype` and further `/Encoding` dictionary entries.
+fn extract_font(
+    subtype: &str,
+    encoding_entries: &str,
+    base_font: &str,
+    flags: u32,
+    differences: &str,
+    shown: &str,
+) -> String {
     let content = format!("BT /F1 12 Tf 20 100 Td <{shown}> Tj ET");
     let widths = vec!["600"; 256].join(" ");
     let pdf = common::build_pdf_from_objects(&[
@@ -25,9 +37,9 @@ fn extract(base_font: &str, flags: u32, differences: &str, shown: &str) -> Strin
         (
             5,
             format!(
-                "<< /Type /Font /Subtype /Type1 /BaseFont /{base_font} /FirstChar 0 /LastChar 255 \
-                 /Widths [{widths}] /FontDescriptor 6 0 R \
-                 /Encoding << /Type /Encoding /Differences {differences} >> >>"
+                "<< /Type /Font /Subtype /{subtype} /BaseFont /{base_font} /FirstChar 0 /LastChar 255 \
+                 /Widths [{widths}] /FontDescriptor 6 0 R /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << >> \
+                 /Encoding << /Type /Encoding {encoding_entries} /Differences {differences} >> >>"
             ),
         ),
         (
@@ -51,4 +63,40 @@ fn differences_override_the_symbol_table_only_for_the_codes_they_name() {
 #[test]
 fn decimal_glyph_names_are_read_as_character_codes_after_every_standard_name() {
     assert_eq!(extract("Numbered", 32, "[1 /72 /105 /one]", "010203"), "Hi1");
+}
+
+#[test]
+fn decimal_glyph_names_never_replace_a_letter_of_the_base_encoding() {
+    assert_eq!(
+        extract_font(
+            "Type1",
+            "/BaseEncoding /WinAnsiEncoding",
+            "Plain",
+            32,
+            "[70 /72 75 /36]",
+            "464B"
+        ),
+        "FK"
+    );
+}
+
+#[test]
+fn digits_inside_a_compound_glyph_name_are_not_character_codes() {
+    assert_eq!(
+        extract_font(
+            "Type1",
+            "/BaseEncoding /WinAnsiEncoding",
+            "Plain",
+            32,
+            "[71 /G_65 /cid_123]",
+            "4748"
+        ),
+        "GH"
+    );
+}
+
+#[test]
+fn a_type3_font_does_not_read_decimal_glyph_names_as_character_codes() {
+    let text = extract_font("Type3", "", "Drawn", 32, "[1 /72 /105]", "0102");
+    assert!(!text.contains('H') && !text.contains('i'), "{text:?}");
 }
