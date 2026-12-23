@@ -34,6 +34,8 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
 - **License:** libwpd {{versions.libwpd}} and librevenge {{versions.librevenge}} are dual-licensed
   **MPL-2.0 OR LGPL-2.1+**. Xberg builds and links them under the **MPL-2.0** arm; both
   `COPYING.MPL` texts are reproduced below.
+  librevenge's OLE2 reader is derived from POLE and carries a **BSD-3-Clause** notice, also
+  reproduced below.
 - **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge and libwpd
   release tarballs as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
   script decompresses them (checksum-verified at extract time), compiles them from source, and

@@ -18,11 +18,9 @@ pub(super) fn validate_xlsx_fair<R: Read + Seek>(
     workbook: &mut calamine::Xlsx<R>,
     names: &[String],
     limits: &SecurityLimits,
-) -> Result<Option<SkippedSheets>> {
+) -> Result<SkippedSheets> {
     let mut budget = SecurityBudget::from_limits(limits);
-    let Some(measured) = measure_sheets(workbook, names, limits, &mut budget)? else {
-        return Ok(None);
-    };
+    let measured = measure_sheets(workbook, names, limits, &mut budget)?;
     // Measurement and the fair preflight share the same monotonic iteration count.
     budget.reset_sheet_charges();
     let whole = plan_whole_sheets(&measured, limits.max_table_cells);
@@ -55,7 +53,7 @@ pub(super) fn validate_xlsx_fair<R: Read + Seek>(
         budget.table.set_max_cells(previous_ceiling);
         result?;
     }
-    Ok(Some(skipped))
+    Ok(skipped)
 }
 
 /// Slack cells that let a workbook with a few capped sheets and small sheets be measured whole.
@@ -64,16 +62,17 @@ const MEASURE_WORK_SLACK_CELLS: usize = 16;
 /// Measured cell charges of every sheet, capped once one sheet exceeds `max_table_cells`.
 ///
 /// Measurement shares the caller's content ceilings and iteration budget, and resets only the
-/// per-sheet table/text charges between sheets. It stops reading a sheet as soon as it crosses the
-/// table-cell limit, recording `max_table_cells + 1`, and abandons the whole fair plan if the total
-/// measured cells across sheets pass a small multiple of the table-cell budget, so parser work
-/// stays proportional to `max_table_cells` rather than `max_iterations`.
+/// per-sheet table/text charges between sheets. It stops reading a sheet as soon as it crosses its
+/// ceiling, recording `max_table_cells + 1`, which the plan never keeps whole. The ceiling is the
+/// table-cell limit until the total measured cells pass a small multiple of it, then an equal share
+/// of the limit for each sheet. So parser work stays proportional to `max_table_cells`, and every
+/// sheet no larger than its share is still measured and kept whole.
 fn measure_sheets<R: Read + Seek>(
     workbook: &mut calamine::Xlsx<R>,
     names: &[String],
     limits: &SecurityLimits,
     budget: &mut SecurityBudget,
-) -> Result<Option<Vec<usize>>> {
+) -> Result<Vec<usize>> {
     let mut formula_text = FormulaText {
         used: 0,
         max: limits.max_content_size,
@@ -82,17 +81,21 @@ fn measure_sheets<R: Read + Seek>(
         .max_table_cells
         .saturating_mul(3)
         .saturating_add(MEASURE_WORK_SLACK_CELLS);
+    let share = limits.max_table_cells / names.len().max(1);
     let mut measured = Vec::with_capacity(names.len());
     let mut total = 0usize;
     for name in names {
+        let ceiling = if total > max_work {
+            share
+        } else {
+            limits.max_table_cells
+        };
+        budget.table.set_max_cells(ceiling);
         let cells = measure_sheet(workbook, name, limits, budget, &mut formula_text)?;
         total = total.saturating_add(cells);
         measured.push(cells);
-        if total > max_work {
-            return Ok(None);
-        }
     }
-    Ok(Some(measured))
+    Ok(measured)
 }
 
 fn measure_sheet<R: Read + Seek>(

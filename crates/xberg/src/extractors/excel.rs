@@ -54,43 +54,55 @@ fn classify_formula(cell: &str) -> &'static str {
     }
 }
 
-/// Scan all cells in a workbook for DDE / external-call formula strings.
+const DDE_WARNING_SOURCE: &str = "excel_dde_scan";
+
+/// Add one warning per cell of a sheet's grid that holds a DDE or external-call formula string.
 ///
-/// Returns one `ProcessingWarning` per matching cell (capped at 100 to avoid
-/// flooding the warnings list on adversarial documents). The warning carries
-/// the sheet name, zero-based row/col coordinates, and the classified formula
-/// kind so downstream consumers can triage.
-fn scan_for_dde_warnings(workbook: &crate::types::ExcelWorkbook) -> Vec<ProcessingWarning> {
+/// The scan runs where a grid is built, because a grid leaves out parts of the sheet and only
+/// its builder knows where each grid cell sits. `position` turns a grid row and column into the
+/// zero-based sheet row and column, which the warning names one-based as `R<row>C<col>`.
+/// `warnings` gets at most 100 of these per workbook, so an adversarial document cannot flood it.
+pub(crate) fn warn_external_formulas(
+    warnings: &mut Vec<ProcessingWarning>,
+    sheet_name: &str,
+    grid: &[Vec<String>],
+    position: impl Fn(usize, usize) -> (u32, u32),
+) {
     const MAX_DDE_WARNINGS: usize = 100;
     let pattern = dde_pattern();
-    let mut warnings = Vec::new();
+    let mut count = warnings
+        .iter()
+        .filter(|warning| warning.source == DDE_WARNING_SOURCE)
+        .count();
 
-    'outer: for sheet in &workbook.sheets {
-        if let Some(ref cells) = sheet.table_cells {
-            for (row_idx, row) in cells.iter().enumerate() {
-                for (col_idx, cell) in row.iter().enumerate() {
-                    if !cell.is_empty() && pattern.is_match(cell) {
-                        let kind = classify_formula(cell);
-                        warnings.push(ProcessingWarning {
-                            source: Cow::Borrowed("excel_dde_scan"),
-                            message: Cow::Owned(format!(
-                                "Cell [{sheet}!R{row}C{col}] contains \
-                                 a {kind} formula that may reference external resources",
-                                sheet = sheet.name,
-                                row = row_idx + 1,
-                                col = col_idx + 1,
-                            )),
-                        });
-                        if warnings.len() >= MAX_DDE_WARNINGS {
-                            break 'outer;
-                        }
-                    }
-                }
+    for (row_idx, row) in grid.iter().enumerate() {
+        for (col_idx, cell) in row.iter().enumerate() {
+            if count >= MAX_DDE_WARNINGS {
+                return;
+            }
+            if !cell.is_empty() && pattern.is_match(cell) {
+                let kind = classify_formula(cell);
+                let (sheet_row, sheet_col) = position(row_idx, col_idx);
+                warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed(DDE_WARNING_SOURCE),
+                    message: Cow::Owned(format!(
+                        "Cell [{sheet_name}!R{row}C{col}] contains \
+                         a {kind} formula that may reference external resources",
+                        row = u64::from(sheet_row) + 1,
+                        col = u64::from(sheet_col) + 1,
+                    )),
+                });
+                count += 1;
             }
         }
     }
+}
 
-    warnings
+/// Remove the external-formula warnings added after the first `len` warnings, for a sheet
+/// that was read and then left out of the output.
+pub(crate) fn discard_external_formula_warnings(warnings: &mut Vec<ProcessingWarning>, len: usize) {
+    let added = warnings.split_off(len);
+    warnings.extend(added.into_iter().filter(|warning| warning.source != DDE_WARNING_SOURCE));
 }
 
 /// Validate an Excel workbook against security limits.
@@ -403,13 +415,11 @@ impl ExcelExtractor {
             ..Default::default()
         };
 
-        let dde_warnings = scan_for_dde_warnings(&workbook);
         let revisions = workbook.revisions.clone();
 
         let mut doc = Self::build_internal_document(workbook, table_headers, page_tables, page_text);
         doc.metadata = metadata;
         doc.revisions = revisions;
-        doc.processing_warnings.extend(dde_warnings);
 
         doc
     }
@@ -954,6 +964,17 @@ mod tests {
         make_workbook(vec![make_sheet("Sheet1", Some(vec![vec![cell_value.to_string()]]))])
     }
 
+    /// Scans every sheet of a workbook as a grid that starts at A1.
+    fn scan_for_dde_warnings(workbook: &ExcelWorkbook) -> Vec<ProcessingWarning> {
+        let mut warnings = Vec::new();
+        for sheet in &workbook.sheets {
+            if let Some(cells) = &sheet.table_cells {
+                warn_external_formulas(&mut warnings, &sheet.name, cells, |row, col| (row as u32, col as u32));
+            }
+        }
+        warnings
+    }
+
     #[test]
     fn test_dde_formula_emits_warning() {
         let workbook = make_dde_workbook("=DDE(\"winword\",\"c:\\test.doc\",\"All\")");
@@ -1012,15 +1033,18 @@ mod tests {
 
     #[test]
     fn test_dde_warning_cap_at_100() {
-        let cells: Vec<Vec<String>> = (0..200)
+        let cells: Vec<Vec<String>> = (0..60)
             .map(|i| vec![format!("=DDE(\"app\",\"topic\",\"item{}\")", i)])
             .collect();
-        let workbook = make_workbook(vec![make_sheet("Big", Some(cells))]);
+        let workbook = make_workbook(vec![
+            make_sheet("First", Some(cells.clone())),
+            make_sheet("Second", Some(cells)),
+        ]);
         let warnings = scan_for_dde_warnings(&workbook);
         assert_eq!(
             warnings.len(),
             100,
-            "DDE warnings must be capped at 100, got {}",
+            "DDE warnings must be capped at 100 per workbook, got {}",
             warnings.len()
         );
     }
@@ -1036,25 +1060,6 @@ mod tests {
             let warnings = scan_for_dde_warnings(&workbook);
             assert_eq!(warnings.len(), 1, "case-insensitive match failed for {:?}", variant);
         }
-    }
-
-    #[test]
-    fn test_workbook_to_internal_document_includes_dde_warnings() {
-        let workbook = make_workbook(vec![make_sheet(
-            "Injection",
-            Some(vec![
-                vec!["=DDE(\"app\",\"topic\",\"data\")".to_string()],
-                vec!["normal".to_string()],
-            ]),
-        )]);
-        let doc = ExcelExtractor::workbook_to_internal_document(workbook, &DeclaredTableHeaders::default(), true, true);
-        let dde_warnings: Vec<_> = doc
-            .processing_warnings
-            .iter()
-            .filter(|w| w.source == "excel_dde_scan")
-            .collect();
-        assert_eq!(dde_warnings.len(), 1, "one DDE warning expected in InternalDocument");
-        assert!(dde_warnings[0].message.contains("DDE"), "{}", dde_warnings[0].message);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Private script annotations for plain table-cell strings.
+//! Private inline annotations for plain table-cell strings.
 
 use ahash::AHashMap;
 use serde::{Deserialize, Serialize};
@@ -108,6 +108,23 @@ pub(crate) fn take_cell_script_markup(cells: &mut [Vec<String>]) -> Vec<CellScri
     annotations
 }
 
+/// Whether `annotation` is an inline mark a table cell can render and its byte range fits `text`.
+pub(crate) fn is_renderable_annotation(text: &str, annotation: &TextAnnotation) -> bool {
+    matches!(
+        annotation.kind,
+        AnnotationKind::Bold
+            | AnnotationKind::Italic
+            | AnnotationKind::Code
+            | AnnotationKind::Link { .. }
+            | AnnotationKind::Highlight
+            | AnnotationKind::Underline
+            | AnnotationKind::Strikethrough
+            | AnnotationKind::Subscript
+            | AnnotationKind::Superscript
+    ) && annotation.start < annotation.end
+        && text.get(annotation.start as usize..annotation.end as usize).is_some()
+}
+
 pub(crate) fn read_annotations(
     attributes: Option<&AHashMap<String, String>>,
     cells: &[Vec<String>],
@@ -125,15 +142,7 @@ pub(crate) fn read_annotations(
             return AHashMap::new();
         };
         let annotation = record.annotation;
-        if !matches!(
-            annotation.kind,
-            AnnotationKind::Superscript
-                | AnnotationKind::Subscript
-                | AnnotationKind::Underline
-                | AnnotationKind::Strikethrough
-        ) || annotation.start >= annotation.end
-            || text.get(annotation.start as usize..annotation.end as usize).is_none()
-        {
+        if !is_renderable_annotation(text, &annotation) {
             return AHashMap::new();
         }
         annotations

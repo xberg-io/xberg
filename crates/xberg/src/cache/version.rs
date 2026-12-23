@@ -240,9 +240,14 @@
 /// Invalidate cached PDF results with document structure whose text runs lacked the colour and font annotations (#4520, #4521). ~keep
 /// Invalidate cached OCR results and PDFs whose second read repeated words of the first (#4780), and PDFs that split a word cut by a hyphen at a column break (#4821). ~keep
 /// Invalidate cached PDFs whose two-column pages were cut at different lines and whose equation number was a heading (#4549). ~keep
+/// Invalidate cached spreadsheets whose formula metadata counted cell references from the first formula cell (#4840). ~keep
+/// Invalidate cached spreadsheets that lost their short sheets when other sheets were far over the cell limit (#4837). ~keep
+/// Invalidate cached KML and KMZ results whose structured output lacks the names of the data fields (#4835). ~keep
+/// Invalidate cached spreadsheets whose external formula warning counted its cell from the start of the extracted table (#4845). ~keep
+/// Invalidate cached RST and Markdown results whose table cells kept raw markup or lost links and code spans, and RST results whose comments below a list-item or field directive showed (#4850, #4858). ~keep
 /// Invalidate cached RST results that lacked the text on a directive's line, or that ended a comment or a directive in the wrong place (#4784), and those that read a line right under a simple table as a row, or whose plain text lacked the source line of a link target or the label of a citation (#4602). ~keep
 /// Invalidate cached RST results that read a heading underlined with colons as text (#4839). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 139;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 144;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

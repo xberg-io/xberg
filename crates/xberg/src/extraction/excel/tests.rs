@@ -575,6 +575,7 @@ fn should_preserve_pathological_sparse_xlsx_output_after_reopening_reader() {
     assert_eq!(sheet.markdown, "## Sheet1\n\n| Start |  |\n| --- | --- |\n|  | End |\n");
 }
 
+mod external_formula_warnings;
 mod revisions;
 mod spreadsheet_compatibility;
 mod unavailable_formulas;
@@ -1765,6 +1766,86 @@ fn should_stop_measuring_an_oversized_sheet_within_the_iteration_budget_gh4808()
             .any(|warning| warning.message.contains("Sheet 'Long' was skipped")),
         "{warnings:?}"
     );
+}
+
+/// `long` sheets of 120 cells each, then one more sheet.
+fn long_sheets_then(long: usize, name: &str, last: Vec<u8>) -> Vec<u8> {
+    let names: Vec<String> = (1..=long).map(|number| format!("Long{number}")).collect();
+    let mut parts: Vec<(&str, Vec<u8>)> = names
+        .iter()
+        .map(|name| (name.as_str(), inline_string_sheet(12, 10, "n")))
+        .collect();
+    parts.push((name, last));
+    workbook_from_sheet_parts(&parts)
+}
+
+fn kept_rows(workbook: &ExcelWorkbook) -> Vec<usize> {
+    workbook
+        .sheets
+        .iter()
+        .map(|sheet| sheet.table_cells.as_ref().map_or(0, Vec::len))
+        .collect()
+}
+
+#[test]
+fn should_keep_a_short_sheet_after_sheets_far_over_the_table_budget_gh4837() {
+    // ~keep At 100 cells every long sheet is over the limit. At 150 each one fits.
+    for (max_table_cells, rows) in [(100, [9, 0, 0, 0, 1]), (150, [12, 2, 0, 0, 1])] {
+        let limits = SecurityLimits {
+            max_table_cells,
+            ..Default::default()
+        };
+        let bytes = long_sheets_then(4, "Short", inline_string_grid(&[&["Ferry office", "tide gauge"]]));
+        let (workbook, warnings) =
+            read_excel_bytes(&bytes, ".xlsx", &limits).expect("a workbook over the cell limit must degrade, not fail");
+        let names: Vec<&str> = workbook.sheets.iter().map(|sheet| sheet.name.as_str()).collect();
+        assert_eq!(names, ["Long1", "Long2", "Long3", "Long4", "Short"]);
+        assert_eq!(kept_rows(&workbook), rows, "{max_table_cells}: {warnings:?}");
+        assert_eq!(
+            workbook.sheets[4].table_cells.as_ref().unwrap(),
+            &[vec!["Ferry office".to_string(), "tide gauge".to_string()]]
+        );
+    }
+}
+
+#[test]
+fn should_read_only_a_share_of_each_sheet_once_the_measuring_is_far_over_the_table_budget_gh4837() {
+    let limits = SecurityLimits {
+        max_table_cells: 100,
+        // ~keep Enough to read four sheets up to the limit and four up to their share, not eight up to the limit.
+        max_iterations: 700,
+        ..Default::default()
+    };
+    let bytes = long_sheets_then(8, "Short", inline_string_grid(&[&["Ferry office", "tide gauge"]]));
+    let (workbook, warnings) =
+        read_excel_bytes(&bytes, ".xlsx", &limits).expect("a workbook over the cell limit must degrade, not fail");
+    assert_eq!(kept_rows(&workbook), [9, 0, 0, 0, 0, 0, 0, 0, 1], "{warnings:?}");
+}
+
+#[test]
+fn should_not_plan_a_sheet_over_its_share_as_whole_gh4837() {
+    let limits = SecurityLimits {
+        max_table_cells: 100,
+        ..Default::default()
+    };
+    // ~keep Five sheets give a share of 20 cells, and the last sheet holds 30.
+    let bytes = long_sheets_then(4, "Middle", inline_string_sheet(3, 10, "m"));
+    let (workbook, warnings) =
+        read_excel_bytes(&bytes, ".xlsx", &limits).expect("a workbook over the cell limit must degrade, not fail");
+    assert_eq!(kept_rows(&workbook), [10, 0, 0, 0, 0], "{warnings:?}");
+}
+
+#[test]
+fn should_measure_every_sheet_up_to_the_limit_while_the_total_stays_near_the_table_budget_gh4837() {
+    let limits = SecurityLimits {
+        max_table_cells: 100,
+        ..Default::default()
+    };
+    // ~keep The 60 cells of the second sheet are more than half of the limit and still stay whole.
+    let bytes = long_sheets_then(1, "Middle", inline_string_sheet(6, 10, "m"));
+    let (workbook, warnings) =
+        read_excel_bytes(&bytes, ".xlsx", &limits).expect("a workbook over the cell limit must degrade, not fail");
+    assert_eq!(kept_rows(&workbook), [4, 6], "{warnings:?}");
 }
 
 #[test]
