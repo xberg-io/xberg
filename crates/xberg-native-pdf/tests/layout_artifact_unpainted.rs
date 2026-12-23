@@ -146,6 +146,15 @@ fn a_render_mode_change_outside_a_layout_tag_keeps_the_run() {
     let shown = "q BT /F1 11 Tf 72 700 Td 0 Tr (Mar) Tj 3 Tr (gin) Tj ET Q\n";
 
     assert_eq!(spans_of(shown), [("Margin".to_string(), None)]);
+    // The painting read keeps or drops the run by the mode of its first glyph, so a cut run would lose its tail.
+    let painting: Vec<String> = PdfDocument::from_bytes(pdf_of(shown))
+        .expect("the fixture opens")
+        .extract_painting_spans(0)
+        .expect("page 0 reads")
+        .into_iter()
+        .map(|span| span.text)
+        .collect();
+    assert_eq!(painting, ["Margin"]);
     assert_eq!(
         spans_of(&format!("/Artifact << /Type /Page >> BDC\n{shown}EMC\n")),
         [("Margin".to_string(), Some(ArtifactType::Page))]
@@ -215,8 +224,8 @@ fn a_layout_run_does_not_join_the_text_of_another_artifact() {
 /// A real background artifact inside a word is joined to it, as before the layout tag was read.
 #[test]
 fn a_background_run_inside_a_word_leaves_the_word_whole() {
-    let content = "q BT /F1 11 Tf 72 700 Td (Marma) Tj ET Q\n\
-                   /Artifact << /Type /Background >> BDC\nq BT /F1 11 Tf 105.01 700 Td (lade jar) Tj ET Q\nEMC\n";
+    let content = "q BT /F1 11 Tf 72 700 Td (Marma) Tj /Artifact << /Type /Background >> BDC (lade) Tj EMC \
+                   ( jar) Tj ET Q\n";
 
     assert_eq!(spans_of(content), [("Marmalade jar".to_string(), None)]);
 }

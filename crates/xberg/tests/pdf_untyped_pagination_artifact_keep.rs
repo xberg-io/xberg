@@ -428,18 +428,14 @@ fn text_of_another_artifact_beside_a_layout_run_stays_dropped() {
         };
         let pages = [with_body(beside, 420)];
         assert_count(&pages, "Shownlayout", &format!("layout run before {tag}"), |_| 1);
+        let kept = |(headers, _): (bool, bool)| usize::from(headers && tag == TYPED_HEADER);
         assert_count(
             &[with_body(nested, 420)],
             "Otherword",
             &format!("nested in {tag}"),
-            |_| 0,
+            kept,
         );
-        assert_count(
-            &pages,
-            "Otherword",
-            &format!("after a layout run, {tag}"),
-            |(headers, _)| usize::from(headers && tag == TYPED_HEADER),
-        );
+        assert_count(&pages, "Otherword", &format!("after a layout run, {tag}"), kept);
     }
 }
 
@@ -464,8 +460,8 @@ fn layout_text_drawn_invisibly_and_then_shown_at_one_place_is_read_once() {
 #[test]
 fn a_background_artifact_inside_a_word_leaves_the_word_whole() {
     let page = Page {
-        drawing: "q BT /F1 10 Tf 72 500 Td (Marma) Tj ET Q\n\
-                  /Artifact << /Type /Background >> BDC\nq BT /F1 10 Tf 102.01 500 Td (lade jar) Tj ET Q\nEMC\n"
+        drawing: "q BT /F1 10 Tf 72 500 Td (Marma) Tj /Artifact << /Type /Background >> BDC (lade) Tj EMC \
+                  ( jar) Tj ET Q\n"
             .to_string(),
         ..Page::new(vec![line(None, 700, BODY)])
     };
@@ -827,13 +823,19 @@ fn untyped_tag_on_an_upright_page_box_with_no_width_follows_the_bottom_band() {
 /// code to U+2032 with a ToUnicode map, which is what makes the three runs a literal prime. When `tag` is
 /// set, the three runs sit in one marked-content block with that artifact tag.
 fn prime_page(tag: Option<&str>, right_x: f32) -> Vec<u8> {
+    prime_page_tagging(tag, right_x, false)
+}
+
+/// `prime_page`, where `left_only` ends the tag after the left operand.
+fn prime_page_tagging(tag: Option<&str>, right_x: f32, left_only: bool) -> Vec<u8> {
     let (open, close) = tag.map_or((String::new(), ""), |tag| {
         (format!("/Artifact << {tag} >> BDC\n"), "EMC\n")
     });
     let step = right_x - 117.2;
+    let (early, close) = if left_only { (close, "") } else { ("", close) };
     let content = format!(
         "BT /F1 10 Tf 1 0 0 1 72 600 Tm ({BODY}) Tj ET\n{open}BT /F1 12 Tf 1 0 0 1 100 500 Tm (RP) Tj \
-         /F2 8 Tf 17.2 4.5 Td <01> Tj /F1 12 Tf {step} -4.5 Td (\\)) Tj ET\n{close}"
+         {early}/F2 8 Tf 17.2 4.5 Td <01> Tj /F1 12 Tf {step} -4.5 Td (\\)) Tj ET\n{close}"
     );
     let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Adobe-Identity-UCS def \
                 /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <01> <2032> \
@@ -881,12 +883,13 @@ fn a_prime_inside_a_tag_typed_by_place_in_the_body_stays_with_its_operands() {
         plain, apart,
         "control: a right operand that is not adjacent leaves no prime witness, and the page reads differently"
     );
-    for (mode, tag) in MODES.into_iter().flat_map(|mode| [(mode, UNTYPED), (mode, LAYOUT)]) {
-        let tagged = extract(&prime_page(Some(tag), 119.7), mode);
+    let tags = [(UNTYPED, false), (UNTYPED, true), (LAYOUT, true)];
+    for (mode, (tag, left_only)) in MODES.into_iter().flat_map(|mode| tags.map(|tag| (mode, tag))) {
+        let tagged = extract(&prime_page_tagging(Some(tag), 119.7, left_only), mode);
         let plain = extract(&prime_page(None, 119.7), mode);
         assert_eq!(
             tagged, plain,
-            "headers={} footers={}: {tag} must not change how the prime reads",
+            "headers={} footers={}: {tag} (left operand only: {left_only}) must not change how the prime reads",
             mode.0, mode.1
         );
     }
