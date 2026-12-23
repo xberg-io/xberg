@@ -92,6 +92,19 @@ fn png_encode_borrows_rgb8_pixels_and_admits_exactly_what_the_clone_admits() {
     }
 }
 
+#[test]
+fn raster_page_pixels_are_not_counted_as_encoded_bytes_while_a_stored_png_is() {
+    let raster = PageSource::from_rgb8(vec![0; 8 * 16 * 3], 8, 16).unwrap();
+    assert_eq!(raster.retained_bytes(), 8 * 16 * 3);
+    assert_eq!(raster.retained_encoded_bytes(), 0);
+    let png = raster.png().unwrap();
+    assert_eq!(raster.retained_encoded_bytes(), png.capacity());
+    assert_eq!(raster.retained_bytes(), 8 * 16 * 3 + png.capacity());
+    let stored = PageSource::Png(std::sync::Arc::new(vec![0; 128]));
+    assert_eq!(stored.retained_encoded_bytes(), stored.retained_bytes());
+    assert_eq!(stored.retained_encoded_bytes(), 128);
+}
+
 /// The full-document route hands out raw pixels that decode-equal the PNG route's page, and it
 /// does not encode a PNG just to hold the page.
 #[test]

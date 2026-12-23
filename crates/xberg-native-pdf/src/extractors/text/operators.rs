@@ -313,6 +313,15 @@ impl<'doc> TextExtractor<'doc> {
                         // Per PDF Spec ISO 32000-1:2008, Section 9.4.4 NOTE 6:
                         // "text strings are as long as possible" ~keep
 
+                        // Text drawn in another fill colour joins the buffer and starts a style run:
+                        // the span stays whole, so reading styles changes no span. ~keep
+                        // A show of no text colours no character, so it starts no run. ~keep
+                        if self.read_styles
+                            && !text.is_empty()
+                            && let Some(buffer) = self.tj_span_buffer.as_mut()
+                        {
+                            buffer.note_fill(self.state_stack.current());
+                        }
                         if self.tj_span_buffer.is_none() {
                             self.tj_span_buffer = Some(TjBuffer::new_with_provenance_cache(
                                 self.state_stack.current(),
@@ -350,7 +359,21 @@ impl<'doc> TextExtractor<'doc> {
                     // turning the covered glyphs into a wide separator span. ~keep
                     let measure_replacement = !actual_text.trim().is_empty();
                     let mut replacement = None;
+                    // An offset before the first shown string moves the pen the replacement starts at,
+                    // not the width of its run (#4904). ~keep
+                    let first_string = array
+                        .iter()
+                        .position(|element| matches!(element, TextElement::String(text) if !text.is_empty()));
+                    let mut loop_start = 0;
                     if !already_emitted {
+                        if let Some(first_string) = first_string {
+                            for element in &array[..first_string] {
+                                if let TextElement::Offset(offset) = element {
+                                    self.advance_position_for_offset(*offset)?;
+                                }
+                            }
+                            loop_start = first_string;
+                        }
                         tracing::trace!(target: LOG_TARGET,
                             "TJ operator: emitting MC-scope ActualText '{}' (replacing {} elements)",
                             actual_text,
@@ -372,7 +395,7 @@ impl<'doc> TextExtractor<'doc> {
                     }
                     // First or subsequent: advance position for the
                     // entire TJ array so layout stays consistent. ~keep
-                    for (index, element) in array.iter().enumerate() {
+                    for (index, element) in array.iter().enumerate().skip(loop_start) {
                         match element {
                             TextElement::String(s) => {
                                 let repair_zero_widths = !Self::has_following_tj_displacement(&array, index);
@@ -482,7 +505,7 @@ impl<'doc> TextExtractor<'doc> {
                                             .map(|font| font.is_italic())
                                             .unwrap_or(false);
                                         let font_name_str = font_name.unwrap_or_default();
-                                        let final_matrix = ctm.multiply(&text_matrix);
+                                        let final_matrix = text_matrix.multiply(&ctm);
                                         let rotation_degrees = final_matrix.b.atan2(final_matrix.a).to_degrees();
 
                                         let space_char = TextChar {

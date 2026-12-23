@@ -9,6 +9,7 @@
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
 use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
+use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::plugins::OcrBackend;
 use crate::types::{ExtractedDocument, ImagePreprocessingConfig, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 use std::collections::HashMap;
@@ -146,6 +147,23 @@ struct BoxBounds {
     bottom: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PageFrame {
+    width: f64,
+    height: f64,
+}
+
+/// The size of the raster that the element boxes of the read count pixels of.
+fn raster_size(read: &ExtractedDocument) -> Option<PageFrame> {
+    let side = |key: &str| {
+        let pixels = read.metadata.additional.get(key)?.as_u64()?;
+        u32::try_from(pixels).ok().filter(|pixels| *pixels > 0).map(f64::from)
+    };
+    side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
+        .zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY))
+        .map(|(width, height)| PageFrame { width, height })
+}
+
 impl BoxBounds {
     fn from_u32(rect: [u32; 4]) -> Self {
         Self {
@@ -153,6 +171,19 @@ impl BoxBounds {
             top: f64::from(rect[1]),
             right: f64::from(rect[2]),
             bottom: f64::from(rect[3]),
+        }
+    }
+
+    /// Express this box in another page's pixel frame, keeping pixel floors valid by mapping
+    /// into the target frame rather than into page fractions.
+    fn in_frame(self, own: PageFrame, target: PageFrame) -> Self {
+        let scale_x = target.width / own.width;
+        let scale_y = target.height / own.height;
+        Self {
+            left: self.left * scale_x,
+            top: self.top * scale_y,
+            right: self.right * scale_x,
+            bottom: self.bottom * scale_y,
         }
     }
 
@@ -193,6 +224,10 @@ impl BoxBounds {
 
     fn overlap_share(&self, other: &Self) -> f64 {
         self.intersection_area(other) / self.area().min(other.area()).max(1.0)
+    }
+
+    fn same_place_share(&self, other: &Self) -> f64 {
+        self.intersection_area(other) / self.area().max(other.area()).max(1.0)
     }
 
     fn to_u32_geometry(self) -> OcrBoundingGeometry {
@@ -405,6 +440,7 @@ fn line_match_score(
     candidate_line: &TextLine,
     primary_counts: &HashMap<&str, usize>,
     candidate_counts: &HashMap<&str, usize>,
+    frames: Option<(PageFrame, PageFrame)>,
 ) -> Option<f64> {
     let total: usize = candidate_counts.values().sum();
     if total == 0 {
@@ -414,18 +450,25 @@ fn line_match_score(
     if shared * MIN_LINE_TOKEN_OVERLAP_DENOMINATOR < total * MIN_LINE_TOKEN_OVERLAP_NUMERATOR {
         return None;
     }
-    let horizontal_overlap = primary_line.bounds.right.min(candidate_line.bounds.right)
-        - primary_line.bounds.left.max(candidate_line.bounds.left);
+    let (primary_bounds, candidate_bounds) = match frames {
+        Some((primary_frame, candidate_frame)) => (
+            primary_line.bounds,
+            candidate_line.bounds.in_frame(candidate_frame, primary_frame),
+        ),
+        None => (primary_line.bounds, candidate_line.bounds),
+    };
+    let horizontal_overlap =
+        primary_bounds.right.min(candidate_bounds.right) - primary_bounds.left.max(candidate_bounds.left);
     if horizontal_overlap <= 0.0 {
         return None;
     }
-    let line_height = primary_line.bounds.height().max(candidate_line.bounds.height());
-    let vertical_distance = (primary_line.bounds.center_y() - candidate_line.bounds.center_y()).abs();
+    let line_height = primary_bounds.height().max(candidate_bounds.height());
+    let vertical_distance = (primary_bounds.center_y() - candidate_bounds.center_y()).abs();
     if vertical_distance > line_height * MAX_LINE_VERTICAL_DISTANCE {
         return None;
     }
-    let line_width = primary_line.bounds.width().max(candidate_line.bounds.width()).max(1.0);
-    let horizontal_distance = (primary_line.bounds.center_x() - candidate_line.bounds.center_x()).abs();
+    let line_width = primary_bounds.width().max(candidate_bounds.width());
+    let horizontal_distance = (primary_bounds.center_x() - candidate_bounds.center_x()).abs();
     let vertical_fit = 1.0 - vertical_distance / (line_height * MAX_LINE_VERTICAL_DISTANCE);
     let horizontal_fit = 1.0 - (horizontal_distance / line_width).min(1.0);
     let text_fit = shared as f64 / total as f64;
@@ -434,7 +477,11 @@ fn line_match_score(
 
 /// Pair candidate lines with default-read lines one to one, in reading order, preferring pairs
 /// whose boxes sit together. Repeated lines therefore match their own occurrence, not the first.
-fn match_candidate_lines(primary: &[TextLine], candidate: &[TextLine]) -> Vec<Option<usize>> {
+fn match_candidate_lines(
+    primary: &[TextLine],
+    candidate: &[TextLine],
+    frames: Option<(PageFrame, PageFrame)>,
+) -> Vec<Option<usize>> {
     let primary_counts = line_key_counts(primary);
     let candidate_counts = line_key_counts(candidate);
     let primary_len = primary.len();
@@ -451,6 +498,7 @@ fn match_candidate_lines(primary: &[TextLine], candidate: &[TextLine]) -> Vec<Op
                 &candidate[candidate_index - 1],
                 &primary_counts[primary_index - 1],
                 &candidate_counts[candidate_index - 1],
+                frames,
             ) {
                 let paired = scores[candidate_index - 1][primary_index - 1] + score;
                 if paired > best {
@@ -470,6 +518,7 @@ fn match_candidate_lines(primary: &[TextLine], candidate: &[TextLine]) -> Vec<Op
             &candidate[candidate_index - 1],
             &primary_counts[primary_index - 1],
             &candidate_counts[candidate_index - 1],
+            frames,
         )
         .map(|score| scores[candidate_index - 1][primary_index - 1] + score);
         if paired.is_some_and(|paired| (paired - current).abs() <= 1e-9) {
@@ -517,14 +566,14 @@ impl WordFit {
         self.x.is_identity() && self.y.is_identity()
     }
 
-    fn map_word(self, word: &Word) -> BoxBounds {
+    fn map_bounds(self, bounds: BoxBounds) -> BoxBounds {
         if self.is_identity() {
-            return word.bounds;
+            return bounds;
         }
-        let left = self.x.map(word.bounds.left);
-        let right = self.x.map(word.bounds.right);
-        let top = self.y.map(word.bounds.top);
-        let bottom = self.y.map(word.bounds.bottom);
+        let left = self.x.map(bounds.left);
+        let right = self.x.map(bounds.right);
+        let top = self.y.map(bounds.top);
+        let bottom = self.y.map(bounds.bottom);
         BoxBounds {
             left: left.min(right),
             right: left.max(right).max(left.min(right) + 1.0),
@@ -532,9 +581,18 @@ impl WordFit {
             bottom: top.max(bottom).max(top.min(bottom) + 1.0),
         }
     }
+
+    fn map_word(self, word: &Word) -> BoxBounds {
+        self.map_bounds(word.bounds)
+    }
 }
 
-fn estimate_fit(primary: &[TextLine], candidate: &[TextLine], matches: &[Option<usize>]) -> WordFit {
+fn estimate_fit(
+    primary: &[TextLine],
+    candidate: &[TextLine],
+    matches: &[Option<usize>],
+    frames: Option<(PageFrame, PageFrame)>,
+) -> WordFit {
     let mut x_anchors = Vec::new();
     let mut y_anchors = Vec::new();
     for (candidate_line, matched) in candidate.iter().zip(matches) {
@@ -557,9 +615,25 @@ fn estimate_fit(primary: &[TextLine], candidate: &[TextLine], matches: &[Option<
             }
         }
     }
+    let fallback = frames.map_or(
+        WordFit {
+            x: AxisFit::IDENTITY,
+            y: AxisFit::IDENTITY,
+        },
+        |(primary_frame, candidate_frame)| WordFit {
+            x: AxisFit {
+                scale: primary_frame.width / candidate_frame.width,
+                offset: 0.0,
+            },
+            y: AxisFit {
+                scale: primary_frame.height / candidate_frame.height,
+                offset: 0.0,
+            },
+        },
+    );
     WordFit {
-        x: fit_axis(&x_anchors),
-        y: fit_axis(&y_anchors),
+        x: fit_axis(&x_anchors, fallback.x),
+        y: fit_axis(&y_anchors, fallback.y),
     }
 }
 
@@ -663,14 +737,14 @@ fn robust_axis(anchors: &[(f64, f64)]) -> AxisFit {
     least_squares_axis(&inliers).unwrap_or(robust)
 }
 
-fn fit_axis(anchors: &[(f64, f64)]) -> AxisFit {
+fn fit_axis(anchors: &[(f64, f64)], fallback: AxisFit) -> AxisFit {
     match anchors.len() {
-        0 => AxisFit::IDENTITY,
+        0 => fallback,
         1 => AxisFit {
-            scale: 1.0,
-            offset: anchors[0].1 - anchors[0].0,
+            scale: fallback.scale,
+            offset: anchors[0].1 - fallback.scale * anchors[0].0,
         },
-        2 => least_squares_axis(anchors).unwrap_or(AxisFit::IDENTITY),
+        2 => least_squares_axis(anchors).unwrap_or(fallback),
         _ => robust_axis(anchors),
     }
 }
@@ -700,6 +774,8 @@ struct LineChange {
     new_text: String,
     bounds: BoxBounds,
     added_words: Vec<AddedWord>,
+    /// Every word of the changed line, in the order of `new_text`.
+    words: Vec<Word>,
 }
 
 #[derive(Clone, Debug)]
@@ -712,27 +788,39 @@ struct NewLine {
     before_line: Option<usize>,
 }
 
-fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
-    if candidate.key.is_empty() {
+/// Whether `known` already occupies the place `candidate` maps to, whatever either reads there.
+///
+/// Two reads of one printed word may disagree on its text; adding the second reading beside the
+/// first prints both. A shared place therefore keeps one word: the default read's word stays and
+/// the candidate word is skipped, while a candidate word at a place the default read left empty
+/// is still added. Same-text boxes shifted within a word height also coincide.
+fn word_shares_place(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
+    if known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE
+        || (!candidate.key.is_empty()
+            && known.key == candidate.key
+            && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE)
+    {
+        return true;
+    }
+    if candidate.key.is_empty() || known.key != candidate.key {
         return false;
     }
     let tolerance = (mapped.height() * SAME_WORD_TOLERANCE).max(12.0);
-    existing.iter().any(|known| {
-        known.key == candidate.key
-            && (known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
-                || ((known.bounds.center_x() - mapped.center_x()).abs() <= tolerance
-                    && (known.bounds.center_y() - mapped.center_y()).abs() <= tolerance))
-    })
+    (known.bounds.center_x() - mapped.center_x()).abs() <= tolerance
+        && (known.bounds.center_y() - mapped.center_y()).abs() <= tolerance
 }
 
-fn coincides_anywhere(primary: &[TextLine], candidate: &Word, mapped: &BoxBounds) -> bool {
-    primary.iter().any(|line| {
-        line.words.iter().any(|known| {
-            !candidate.key.is_empty()
-                && known.key == candidate.key
-                && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
-        })
-    })
+fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
+    existing.iter().any(|known| word_shares_place(known, candidate, mapped))
+}
+
+/// Whether `candidate_line` occupies the same place on the page as `primary_line`, in the
+/// default read's pixel frame.
+fn line_coincides_with(primary_line: &TextLine, candidate_line: &TextLine, fit: WordFit) -> bool {
+    primary_line
+        .bounds
+        .same_place_share(&fit.map_bounds(candidate_line.bounds))
+        >= MIN_OVERLAP_SHARE
 }
 
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
@@ -749,8 +837,9 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
     if primary_lines.is_empty() || candidate_lines.is_empty() {
         return false;
     }
-    let matches = match_candidate_lines(&primary_lines, &candidate_lines);
-    let fit = estimate_fit(&primary_lines, &candidate_lines, &matches);
+    let frames = raster_size(primary).zip(raster_size(candidate));
+    let matches = match_candidate_lines(&primary_lines, &candidate_lines, frames);
+    let fit = estimate_fit(&primary_lines, &candidate_lines, &matches, frames);
     let mut changes = Vec::new();
     let mut new_lines = Vec::new();
     for (candidate_index, candidate_line) in candidate_lines.iter().enumerate() {
@@ -840,6 +929,7 @@ fn merge_line(
         new_text,
         bounds,
         added_words: added,
+        words,
     })
 }
 
@@ -849,6 +939,10 @@ fn merge_new_line(
     primary: &[TextLine],
     fit: WordFit,
 ) -> Option<NewLine> {
+    let coinciding = primary
+        .iter()
+        .filter(|line| line_coincides_with(line, candidate_line, fit))
+        .collect::<Vec<_>>();
     let mut words = Vec::new();
     for candidate_word in &candidate_line.words {
         if candidate_word.key.is_empty() {
@@ -858,7 +952,11 @@ fn merge_new_line(
             continue;
         };
         let mapped = fit.map_word(candidate_word);
-        if coincides_anywhere(primary, candidate_word, &mapped) {
+        if coinciding.iter().any(|line| {
+            line.words
+                .iter()
+                .any(|known| word_shares_place(known, candidate_word, &mapped))
+        }) {
             continue;
         }
         words.push(AddedWord {

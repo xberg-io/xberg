@@ -3,7 +3,7 @@
 //! figure/caption pairs, and `#cite(<key>)` / `@key` citation references
 //! instead of leaking raw Typst source or dropping the content.
 //!
-//! Uses the default (plain-text) `ExtractionConfig`, whose rendering is exact
+//! Uses a plain-text `ExtractionConfig`, whose rendering is exact
 //! and predictable: `ElementKind::Formula`/`Citation` render as
 //! `"{text}\n\n"`, `ElementKind::Paragraph` renders as `"{text}\n\n"`, so the
 //! resulting `extraction.content` string can be asserted on exactly.
@@ -14,14 +14,17 @@
 mod helpers;
 use helpers::extract_bytes_document;
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 const TYPST_MIME: &str = "text/x-typst";
 
 #[tokio::test]
 async fn should_extract_multiline_display_math_as_its_own_formula_block() {
     let content = b"Text before.\n\n$\na^2 + b^2 = c^2\n$\n\nText after.".to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -36,7 +39,10 @@ async fn should_extract_multiline_display_math_as_its_own_formula_block() {
 #[tokio::test]
 async fn should_extract_single_line_display_math_distinct_from_surrounding_prose() {
     let content = b"Text before.\n\n$ a^2 + b^2 = c^2 $\n\nText after.".to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -51,7 +57,10 @@ async fn should_extract_single_line_display_math_distinct_from_surrounding_prose
 #[tokio::test]
 async fn should_not_lose_display_math_body_spanning_many_lines() {
     let content = b"$\nx = 1 \\\ny = 2 \\\nz = x + y\n$".to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -70,7 +79,10 @@ async fn should_extract_figure_image_reference_and_caption_as_a_pairing() {
   caption: [System architecture overview]
 )"#
     .to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -90,7 +102,10 @@ async fn should_extract_figure_image_reference_and_caption_as_a_pairing() {
 #[tokio::test]
 async fn should_extract_single_line_figure_caption() {
     let content = br#"#figure(image("chart.png"), caption: [Quarterly results])"#.to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -105,7 +120,10 @@ async fn should_extract_single_line_figure_caption() {
 #[tokio::test]
 async fn should_extract_cite_function_call_as_citation_reference() {
     let content = b"This follows prior work #cite(<smith2020>) closely.".to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -125,7 +143,10 @@ async fn should_extract_cite_function_call_as_citation_reference() {
 #[tokio::test]
 async fn should_extract_at_key_citation_shorthand() {
     let content = b"As shown by @jones2021, the effect is significant.".to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -140,7 +161,10 @@ async fn should_extract_at_key_citation_shorthand() {
 #[tokio::test]
 async fn should_extract_multiple_citations_in_one_paragraph() {
     let content = b"See #cite(<a2020>) and also @b2021 for background.".to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -155,7 +179,10 @@ async fn should_extract_multiple_citations_in_one_paragraph() {
 #[tokio::test]
 async fn should_treat_bibliography_directive_as_skipped_not_leaked_text() {
     let content = b"= References\n\n#bibliography(\"refs.bib\")\n\nDone.".to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -172,7 +199,10 @@ async fn should_treat_bibliography_directive_as_skipped_not_leaked_text() {
 #[tokio::test]
 async fn should_extract_quote_block_content() {
     let content = b"#quote[This is a memorable quotation.]".to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await
@@ -187,7 +217,10 @@ async fn should_extract_quote_block_content() {
 #[tokio::test]
 async fn should_extract_term_description_list_entry() {
     let content = b"/ RAM: Random Access Memory".to_vec();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let extraction = extract_bytes_document(&content, TYPST_MIME, &config)
         .await

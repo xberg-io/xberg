@@ -67,6 +67,27 @@ impl PdfDocument {
         self.search_index.lock_or_recover().clear();
     }
 
+    /// Stamp every span with the style runs of its characters (fill colour and font), so a caller can
+    /// report text runs by style. Spans are the same with or without it. Set it before reading pages:
+    /// changing it empties the per-page span and character caches.
+    pub fn set_read_styles(&self, read: bool) {
+        if self.read_styles.swap(read, Ordering::Relaxed) == read {
+            return;
+        }
+        if let Some(cache) = self.raw_page_spans_cache.lock_or_recover().as_mut() {
+            cache.clear();
+        }
+        self.page_spans_cache.lock_or_recover().clear();
+        self.page_chars_cache.lock_or_recover().clear();
+        self.search_index.lock_or_recover().clear();
+    }
+
+    /// Whether the spans of this document carry the style runs of their characters
+    /// (`PdfDocument::set_read_styles`).
+    pub fn reads_styles(&self) -> bool {
+        self.read_styles.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn keeps_white_text(&self) -> bool {
         self.keep_white_text.load(Ordering::Relaxed)
     }

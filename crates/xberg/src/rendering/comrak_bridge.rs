@@ -1015,6 +1015,42 @@ enum ElementView<'a> {
     },
 }
 
+/// The annotations of `text` that this writer renders, in render order.
+///
+/// A colour, font or font size adds no markup, so its boundary must not split the text: the escape of an
+/// underscore depends on the characters beside it. An annotation that starts inside such a run goes with it,
+/// unless the run holds math, whose formatting inside the run is kept. ~keep
+fn rendered_annotations<'t>(text: &str, annotations: &'t [TextAnnotation]) -> Vec<&'t TextAnnotation> {
+    let start_of = |annotation: &TextAnnotation| text.ceil_char_boundary((annotation.start as usize).min(text.len()));
+    let end_of = |annotation: &TextAnnotation| text.floor_char_boundary((annotation.end as usize).min(text.len()));
+    let sorted = sorted_inline_annotations(text, annotations);
+    let mut rendered = Vec::with_capacity(sorted.len());
+    let mut rest = sorted.as_slice();
+    while let Some((&outer, following)) = rest.split_first() {
+        let end = end_of(outer);
+        let covered = following
+            .iter()
+            .take_while(|annotation| start_of(annotation) < end)
+            .count();
+        let (inside, after) = following.split_at(covered);
+        if !is_transparent_annotation(&outer.kind) {
+            rendered.push(outer);
+            rendered.extend_from_slice(inside);
+        } else if inside
+            .iter()
+            .any(|annotation| annotation.kind.math_display().is_some() && end_of(annotation) <= end)
+        {
+            rendered.extend(
+                inside
+                    .iter()
+                    .filter(|annotation| !is_transparent_annotation(&annotation.kind) && end_of(annotation) <= end),
+            );
+        }
+        rest = after;
+    }
+    rendered
+}
+
 /// Build inline comrak nodes from text with byte-range annotations.
 ///
 /// Sorts annotations by start position, preferring wider spans first and `Link`
@@ -1035,7 +1071,7 @@ fn build_inlines<'a>(
         return;
     }
 
-    let sorted = sorted_inline_annotations(text, annotations);
+    let sorted = rendered_annotations(text, annotations);
 
     let len = text.len() as u32;
     let mut pos: u32 = 0;
@@ -1283,20 +1319,9 @@ fn append_annotated_span<'a>(
             }
             None => build_inlines(arena, parent, trimmed, inner),
         },
+        // `rendered_annotations` leaves these out, so they never open a span. ~keep
         AnnotationKind::Color { .. } | AnnotationKind::FontSize { .. } | AnnotationKind::Custom { .. } => {
-            if inner_for_node
-                .iter()
-                .any(|annotation| valid_math_annotation(trimmed, annotation))
-            {
-                let visible_children: Vec<_> = inner_for_node
-                    .iter()
-                    .filter(|annotation| !is_transparent_annotation(&annotation.kind))
-                    .cloned()
-                    .collect();
-                build_inlines(arena, parent, trimmed, &visible_children);
-            } else {
-                append_text(arena, parent, trimmed);
-            }
+            append_text(arena, parent, trimmed);
         }
     }
 
@@ -1360,11 +1385,14 @@ fn streamed_table_markdown(
         let table_node = if first {
             build_table(
                 &arena,
-                rows,
-                has_header,
-                attributes,
-                TableRenderMode::Markdown,
-                Some(num_cols),
+                &TableInput {
+                    cells: rows,
+                    cell_annotations: &[],
+                    has_header,
+                    attributes,
+                    mode: TableRenderMode::Markdown,
+                    columns: Some(num_cols),
+                },
             )?
         } else {
             let mut under_header: Vec<Vec<String>> = Vec::with_capacity(rows.len() + 1);
@@ -1372,11 +1400,14 @@ fn streamed_table_markdown(
             under_header.extend(rows.iter().cloned());
             build_table(
                 &arena,
-                &under_header,
-                true,
-                attributes,
-                TableRenderMode::Markdown,
-                Some(num_cols),
+                &TableInput {
+                    cells: &under_header,
+                    cell_annotations: &[],
+                    has_header: true,
+                    attributes,
+                    mode: TableRenderMode::Markdown,
+                    columns: Some(num_cols),
+                },
             )?
         };
         let root = mk(&arena, NodeValue::Document);
@@ -1442,24 +1473,40 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 /// `|` line — not a valid GFM table, and not parseable as one on re-read.
 /// Callers should fall back to something else (e.g. the table's flat
 /// `markdown` field) rather than emit that.
-fn build_table<'a>(
-    arena: &'a comrak::Arena<'a>,
-    cells: &[Vec<String>],
+#[derive(Clone, Copy)]
+struct TableInput<'a> {
+    cells: &'a [Vec<String>],
+    cell_annotations: &'a [crate::types::TableCellAnnotation],
     has_header: bool,
-    attributes: Option<&ahash::AHashMap<String, String>>,
+    attributes: Option<&'a ahash::AHashMap<String, String>>,
     mode: TableRenderMode,
     columns: Option<usize>,
-) -> Option<&'a AstNode<'a>> {
+}
+
+fn build_table<'a>(arena: &'a comrak::Arena<'a>, input: &TableInput<'_>) -> Option<&'a AstNode<'a>> {
+    let TableInput {
+        cells,
+        cell_annotations,
+        has_header,
+        attributes,
+        mode,
+        columns,
+    } = *input;
     let num_cols = columns.unwrap_or_else(|| cells.iter().map(|r| r.len()).max().unwrap_or(0));
     if num_cols == 0 {
         return None;
     }
     let synthetic_header_rows = usize::from(!has_header && mode == TableRenderMode::Markdown);
     let line_breaks = has_hard_line_breaks(attributes);
-    let mut annotations = super::table_math::read_annotations(attributes, cells);
-    for (cell, scripts) in super::table_scripts::read_annotations(attributes, cells) {
-        annotations.entry(cell).or_default().extend(scripts);
-    }
+    let annotations = if cell_annotations.is_empty() {
+        let mut annotations = super::table_math::read_annotations(attributes, cells);
+        for (cell, scripts) in super::table_scripts::read_annotations(attributes, cells) {
+            annotations.entry(cell).or_default().extend(scripts);
+        }
+        annotations
+    } else {
+        super::table_math::annotations_from_records(cells, cell_annotations)
+    };
 
     let table_node = mk(
         arena,
@@ -1517,10 +1564,15 @@ fn build_retained_grid_html<'a>(
     let grid = crate::types::document_structure::decode_retained_grid(attributes)?;
     let occupied = crate::extraction::derive::validated_table_grid_occupancy(table, &grid)?;
     let anchors: ahash::AHashMap<_, _> = grid.cells.iter().map(|cell| ((cell.row, cell.col), cell)).collect();
-    let mut annotations = super::table_math::read_annotations(attributes, &table.cells);
-    for (position, scripts) in super::table_scripts::read_annotations(attributes, &table.cells) {
-        annotations.entry(position).or_default().extend(scripts);
-    }
+    let annotations = if table.cell_annotations.is_empty() {
+        let mut annotations = super::table_math::read_annotations(attributes, &table.cells);
+        for (position, scripts) in super::table_scripts::read_annotations(attributes, &table.cells) {
+            annotations.entry(position).or_default().extend(scripts);
+        }
+        annotations
+    } else {
+        super::table_math::table_annotations(table)
+    };
     let options = super::markdown::comrak_options();
     let header_rows = closed_header_rows(&grid);
     let row_html = GridHtmlRows {
@@ -2106,6 +2158,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                     };
                     if stream_tables
                         && table_mode == TableRenderMode::Markdown
+                        && table.cell_annotations.is_empty()
                         && matches!(parent.data.borrow().value, NodeValue::Document)
                         && let Some(written) = streamed_table_markdown(doc, &table.cells, has_header, elem_attributes)
                     {
@@ -2115,7 +2168,17 @@ fn build_comrak_ast_with_table_mode<'a>(
                         streamed_table_paragraph = Some(para);
                         continue;
                     }
-                    match build_table(arena, &table.cells, has_header, elem_attributes, table_mode, None) {
+                    match build_table(
+                        arena,
+                        &TableInput {
+                            cells: &table.cells,
+                            cell_annotations: &table.cell_annotations,
+                            has_header,
+                            attributes: elem_attributes,
+                            mode: table_mode,
+                            columns: None,
+                        },
+                    ) {
                         Some(table_node) => {
                             tracing::trace!(table_index, rows = table.cells.len(), "rendering table");
                             parent.append(table_node);
@@ -2688,6 +2751,111 @@ mod tests {
         // comrak escapes a `_` it leaves in a text node (`P\_`); `finish_markdown` unescapes it,
         // while the opening underscore we wrote as a reference stays one.
         assert_eq!(output.trim(), "uau2--&#95;a,2=P2--P\\_ and full\\_join and &#95;x\\_");
+    }
+
+    fn annotated(range: std::ops::Range<usize>, kind: AnnotationKind) -> TextAnnotation {
+        TextAnnotation {
+            start: range.start as u32,
+            end: range.end as u32,
+            kind,
+        }
+    }
+
+    fn unrendered_kinds() -> [AnnotationKind; 3] {
+        [
+            AnnotationKind::Color {
+                value: "#ff0000".to_string(),
+            },
+            AnnotationKind::FontSize {
+                value: "12pt".to_string(),
+            },
+            AnnotationKind::Custom {
+                name: "xberg.font".to_string(),
+                value: Some("Symbol".to_string()),
+            },
+        ]
+    }
+
+    /// The Markdown and HTML of one paragraph.
+    fn written(text: &str, annotations: Vec<TextAnnotation>) -> (String, String) {
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.push_paragraph(text, annotations, None, None);
+        let document = builder.build();
+        let markdown = crate::rendering::render_markdown(&document);
+        (
+            markdown.trim_end().to_string(),
+            crate::rendering::render_html(&document),
+        )
+    }
+
+    /// A colour, font or font size writes no markup, so wherever it starts and ends the text is escaped as it is
+    /// without it.
+    #[test]
+    fn a_boundary_that_writes_no_markup_does_not_change_the_escape_of_an_underscore() {
+        assert_eq!(written("YMMi_H", Vec::new()).0, "YMMi_H");
+        assert_eq!(written("(_)", Vec::new()).0, "(&#95;)");
+        for text in ["(_)", "(5\"_1)", "YMMi_H", "_<suffix>", "a__b _c_ d", "one  two"] {
+            let plain = written(text, Vec::new());
+            for kind in unrendered_kinds() {
+                for start in 0..text.len() {
+                    for end in start + 1..=text.len() {
+                        let run = annotated(start..end, kind.clone());
+                        assert_eq!(
+                            written(text, vec![run.clone()]),
+                            plain,
+                            "{text:?} {kind:?} {start}..{end}"
+                        );
+                        if end < text.len() {
+                            let next = annotated(end..text.len(), kind.clone());
+                            assert_eq!(
+                                written(text, vec![run, next]),
+                                plain,
+                                "{text:?} {kind:?} {start}..{end}.."
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A bold run writes markup, so the text beside it is still a text of its own.
+    #[test]
+    fn a_boundary_that_writes_markup_still_starts_a_text() {
+        let bold = annotated(0..4, AnnotationKind::Bold);
+        assert_eq!(written("YMMi_H", vec![bold.clone()]).0, "**YMMi**&#95;H");
+        for kind in unrendered_kinds() {
+            let (markdown, _) = written("YMMi_H", vec![bold.clone(), annotated(4..5, kind)]);
+            assert_eq!(markdown, "**YMMi**&#95;H");
+        }
+    }
+
+    /// Math inside a colour run stays math and the formatting beside it in the run stays too. With no math the
+    /// formatting that starts inside the run is left out.
+    #[test]
+    fn a_run_that_writes_no_markup_keeps_its_formatting_only_beside_math() {
+        let text = "x_y bold $a$ z";
+        for kind in unrendered_kinds() {
+            let formatting = vec![
+                annotated(4..8, AnnotationKind::Bold),
+                annotated(9..12, AnnotationKind::math(false)),
+            ];
+            assert_eq!(written(text, formatting.clone()).0, "x_y **bold** $a$ z");
+            let mut coloured = formatting.clone();
+            coloured.push(annotated(1..13, kind.clone()));
+            coloured.push(annotated(9..14, AnnotationKind::Italic));
+            coloured.push(annotated(2..3, kind.clone()));
+            assert_eq!(written(text, coloured), written(text, formatting.clone()), "{kind:?}");
+
+            let mut cut_math = formatting;
+            cut_math.push(annotated(1..10, kind.clone()));
+            assert_eq!(written(text, cut_math), written(text, Vec::new()), "{kind:?}");
+
+            for bold in [4..8, 4..14] {
+                let covered = vec![annotated(0..9, kind.clone()), annotated(bold, AnnotationKind::Bold)];
+                assert_eq!(written("x_y bold and z", covered).0, "x_y bold and z", "{kind:?}");
+            }
+        }
     }
 
     /// A line of only underscores, alone, after list markers, after a hard line break or once the arXiv stamp

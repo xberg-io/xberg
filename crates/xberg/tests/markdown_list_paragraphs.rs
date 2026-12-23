@@ -3,12 +3,13 @@
 mod helpers;
 
 use helpers::extract_bytes_document;
-use xberg::{ChunkerType, ChunkingConfig, ExtractionConfig};
+use xberg::{ChunkerType, ChunkingConfig, ExtractionConfig, OutputFormat};
 
 #[tokio::test]
 async fn should_keep_paragraph_breaks_in_markdown_list_item_chunks() {
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Plain,
         chunking: Some(ChunkingConfig {
             max_size: 1000,
             overlap: 0,

@@ -151,9 +151,19 @@ Span-mode GLiNER preprocessing, prompt construction, tensor construction, and de
   - anno's `classifier` head is not ported; scope is trimmed to entity extraction
   - Validation caps on inputs and tensor sizes
 
+### GLiNER2 Python reference (ported behaviour)
+
+- **Source**: <https://github.com/fastino-ai/GLiNER2>
+- **License**: Apache-2.0 (its `LICENSE` is the unfilled template and it ships no NOTICE file)
+- **Ported**: entity schemas decode as exactly one instance without consulting the count head (`gliner2/inference/runtime.py`, commit `fcdf40dafb00711735637188790a143f91a148e1`), in `src/candle/pipeline.rs` and `src/candle/decode.rs`
+- **Ported**: the word splitter matches the original text and lowercases only the token value (`gliner2/processing/word_splitter.py`), in `src/v2/splitter.rs`
+- **Ported**: "." is appended to input that does not end in `.`, `!` or `?`, with offsets clamped to the caller's text (`SchemaTransformer._normalize_text` and `_split_text_lists` in `gliner2/processor.py`), in `src/v2/preprocess.rs`. Clamping to the text without trailing whitespace follows anno commit `ce510967` (Apache-2.0 option)
+- **Ported**: linear-time email detection from each `@` in place of the email alternative of the word pattern (`_find_email_candidates` and `WhitespaceTokenSplitter._iter_python`, commit `b6d42ef1452e11eaeb6b3a6b1a5c5994eb6f2d92`), in `src/v2/splitter.rs`
+- **Modifications**: rewritten in Rust; the Candle backend extracts entities only, so it no longer loads the count head
+
 ### GLiNER2 ONNX engine (`src/v2/`)
 
-The GLiNER2 ONNX engine (`src/v2/*`, originally `src/v2_*.rs`, added in commit `ea06025c6e` on 2026-07-17, the same commit that added the Candle backend ported from anno) builds the `fastino/gliner2` schema prompt (`[P]`, `[E]`, `[SEP_TEXT]` tokens). Comparison against anno `gliner2_fastino*` (commit `852df845e2`) and gliner2-rs (`7626d237d8`): no line-level derivation was found. For each `src/v2/*.rs` file the best single-file match is 4 of 77 (`decode.rs`), 3 of 84 (`preprocess.rs`), 3 of 27 (`splitter.rs`), 3 of 30 (`tensor.rs`) normalised lines, all of them one-line constants or the regex below. The structure differs: xberg has `encode_v2`/`build_schema_tokens` over a `PretokenizingTokenizer` trait, a dense `build_span_idx` with a size cap, and a single-task entity-only prompt, while anno and gliner2-rs use a multi-task `SchemaTransformer`/`SchemaTask`/`ProcessedRecord` with `[C]`/`[L]`/`[R]`/`[DESCRIPTION]` tokens. The one non-trivial shared element is the word-splitter pattern (URLs, emails, `@mentions`, `\w+(?:[-_]\w+)*`, `\S`), which appears identically in anno, in gliner2-rs and in the Python reference `gliner2/processing/word_splitter.py` (`WhitespaceTokenSplitter._PATTERN`) of <https://github.com/fastino-ai/GLiNER2> (Apache-2.0, HEAD `ed9963f2463609634e42116ba2b137d2bbfede04`; its `LICENSE` is the unfilled template). xberg's `V2Splitter` lowercases the text before matching, whereas the Python reference and gliner2-rs match the original text and lowercase only the token value (anno also matches the original text), so the splitter was not copied from any of them as written. Conclusion from the evidence: no line-level or structural derivation from anno or gliner2-rs was found; `src/v2/*` implements the public `fastino/gliner2` prompt format and reuses that reference's splitter pattern. UNRECORDED: because the files were written in the same commit as the anno port, derivation at the design level (prompt layout, token names, span-index layout) cannot be excluded by history alone, and whether the pattern and prompt layout, which are functional elements of the model format, need an Apache-2.0 attribution to fastino-ai/GLiNER2 is left for legal review.
+The GLiNER2 ONNX engine (`src/v2/*`, originally `src/v2_*.rs`, added in commit `ea06025c6e` on 2026-07-17, the same commit that added the Candle backend ported from anno) builds the `fastino/gliner2` schema prompt (`[P]`, `[E]`, `[SEP_TEXT]` tokens). Comparison against anno `gliner2_fastino*` (commit `852df845e2`) and gliner2-rs (`7626d237d8`): no line-level derivation was found. For each `src/v2/*.rs` file the best single-file match is 4 of 77 (`decode.rs`), 3 of 84 (`preprocess.rs`), 3 of 27 (`splitter.rs`), 3 of 30 (`tensor.rs`) normalised lines, all of them one-line constants or the regex below. The structure differs: xberg has `encode_v2`/`build_schema_tokens` over a `PretokenizingTokenizer` trait, a dense `build_span_idx` with a size cap, and a single-task entity-only prompt, while anno and gliner2-rs use a multi-task `SchemaTransformer`/`SchemaTask`/`ProcessedRecord` with `[C]`/`[L]`/`[R]`/`[DESCRIPTION]` tokens. The one non-trivial shared element is the word-splitter pattern (URLs, emails, `@mentions`, `\w+(?:[-_]\w+)*`, `\S`), which appears identically in anno, in gliner2-rs and in the Python reference `gliner2/processing/word_splitter.py` (`WhitespaceTokenSplitter._PATTERN`) of <https://github.com/fastino-ai/GLiNER2> (Apache-2.0, HEAD `ed9963f2463609634e42116ba2b137d2bbfede04`; its `LICENSE` is the unfilled template). xberg's `V2Splitter` originally lowercased the text before matching, whereas the Python reference and gliner2-rs match the original text and lowercase only the token value (anno also matches the original text), so the splitter was not copied from any of them as written; it now follows the Python reference in this (see "GLiNER2 Python reference"). Conclusion from the evidence: no line-level or structural derivation from anno or gliner2-rs was found; `src/v2/*` implements the public `fastino/gliner2` prompt format and reuses that reference's splitter pattern. UNRECORDED: because the files were written in the same commit as the anno port, derivation at the design level (prompt layout, token names, span-index layout) cannot be excluded by history alone, and whether the pattern and prompt layout, which are functional elements of the model format, need an Apache-2.0 attribution to fastino-ai/GLiNER2 is left for legal review.
 
 ## GLiNER Models
 
@@ -311,6 +321,7 @@ The chunking submodule `crates/xberg/src/chunking/text_splitter/` is a trimmed i
 - Dropped the `tiktoken-rs` sizer — unused.
 - Rebuilt against `tokenizers 0.23`.
 - Reconciled with upstream fixes up to v0.33.5: probed chunks are cached at their starting offset (b961563), and the `tokenizers` sizer counts tokens by attention mask so content sharing the padding id is counted (e461f1a). Tokenizers loaded through `chunking::tokenizer_cache` have embedded truncation disabled, as upstream v0.31.0 advises.
+- Ported upstream's distant-section probe (da32637, upstream issue #1177; as in v0.33.6), which the reconciliation above had missed: level selection measures exponentially spaced prefixes of a long section on lower semantic boundaries instead of the whole section. It differs from upstream in keeping the `max_size_for_bytes` guard, keeping the mark-only retry filter, not probing the fallback levels, which only see a bounded window, and not letting a prefix decide when its size is a substitute (a tokenizer backend counting nothing in it).
 - Renamed feature gate `tokenizers` → `chunking-tokenizers`; the `markdown` splitter is always available because `pulldown-cmark` is already a non-optional xberg dependency.
 - Tightened visibility on internal types to `pub(crate)`.
 - Path rewiring: upstream `crate::*` paths inside the inlined module rewritten relative to the new submodule root.
@@ -367,7 +378,7 @@ Patched copy of `sysinfo` used through a Cargo path override:
 - **Source**: <https://github.com/GuillaumeGomez/sysinfo> v0.39.6, commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec`
 - **License**: MIT, Copyright (c) 2015 Guillaume Gomez (`vendored/sysinfo/LICENSE`, byte-identical to `LICENSE` in the upstream repository; commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec` is "Update crate version to `0.39.6`" dated 2026-07-09, tag `v0.39.6`, `Cargo.toml` version 0.39.6; verified via the GitHub API)
 - **Location**: `vendored/sysinfo/`
-- **Modifications**: iOS network backport and `try_update` for two atomic updates; details, patch checksum and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
+- **Modifications**: iOS network backport, `try_update` for two atomic updates, and upstream cgroup memory limit fixes `ce09e951` and `515e40d8`; details, patch checksums and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
 
 ---
 
@@ -390,7 +401,8 @@ Rust bindings and build scripts for Tesseract and Leptonica, forked as the `xber
 - **License**: MIT
 - **Author**: Cafer Can Gündoğdu
 - **Copyright**: Copyright (c) 2024 Cafer Can Gündoğdu (`LICENSE`, identical at tags `v0.1.20` and `v0.4.0`; HEAD `e56a268e17e1a499189d31c8e6af72420c5132fd`). The upstream text is preserved at `crates/xberg-tesseract/LICENSE-tesseract-rs`; the crate's own `LICENSE` carries only "Copyright (c) 2025-2026 Kreuzberg, Inc." and is not the upstream text
-- **Forked Version**: not recorded. Upstream releases on crates.io include 0.1.13 to 0.1.20 (2024-10 to 2025-07-27), 0.2.0 (2026-03-23), 0.3.0, 0.3.1 and 0.4.0 (2026-07); the fork's base tag cannot be determined from the crate's files
+- **Forked Version**: 0.1.20 (tag `v0.1.20`, commit `335fa3c0c088ebf0e9476205089f9ba0a9688e98`), determined by comparing `src/` of the first import (commit `e7e16d306c`, then `crates/kreuzberg-tesseract`) with upstream history
+- **Ported since the fork**: from 0.4.3, `TESSDATA_PREFIX` is no longer compiled into Tesseract (commit `1e7cb95`)
 - **Location**: `crates/xberg-tesseract/`
 - **Modifications**: as listed in `crates/xberg-tesseract/README.md` (C++17 for Tesseract 5.5.1, cross-compilation CXX detection, architecture validation of cached libraries, MSVC static linking, `OUT_DIR`-based build cache, MinGW support)
 - **Related**: the bundled Tesseract and Leptonica license texts are in `crates/xberg-tesseract/licenses/`
@@ -512,7 +524,8 @@ into the `xberg-libwpd` crate:
 - **Source**: <https://libwpd.sourceforge.net/>
 - **License**: MPL-2.0 OR LGPL-2.1+ (xberg builds under the MPL-2.0 arm)
 - **Authors**: Document Liberation Project (LibreOffice/AbiWord ecosystem) contributors
-- **Versions**: librevenge 0.0.6, libwpd 0.10.3
+- **Versions**: librevenge 0.0.7, libwpd 0.10.3
+- **Bundled notice**: librevenge's OLE2 reader (`src/lib/RVNGOLEStream.{cpp,h}`) is derived from POLE, Copyright (C) 2002-2005 Ariya Hidayat, with later changes by Dmitry Fedorov and Michel Boudinot, under a BSD-3-Clause notice reproduced in `THIRD_PARTY_LICENSES.md`
 - **Location**: vendored as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`, decompressed and compiled by `crates/xberg-libwpd/build.rs` (checksum-verified at extract time); consumed via `crates/xberg-libwpd/src/shim.cpp`
 - **Purpose**: WordPerfect (.wpd) document extraction
 - **Modifications**: none; both libraries are built from unmodified upstream source

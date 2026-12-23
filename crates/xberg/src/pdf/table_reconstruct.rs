@@ -4070,6 +4070,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         }
     }
@@ -8645,6 +8646,7 @@ mod fixed_width_fortran_tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
         }
     }
 

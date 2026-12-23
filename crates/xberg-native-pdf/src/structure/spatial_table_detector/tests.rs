@@ -354,6 +354,7 @@ pub(super) fn create_test_span(text: &str, x: f32, y: f32, width: f32, height: f
         mirrored: false,
         page_rotation_applied: 0,
         ink_extent: None,
+        style: None,
         inferred_space_offsets: Vec::new(),
     }
 }
@@ -906,6 +907,7 @@ fn ts(text: &str, x: f32, y: f32, width: f32, fs: f32) -> TextSpan {
         mirrored: false,
         page_rotation_applied: 0,
         ink_extent: None,
+        style: None,
         inferred_space_offsets: Vec::new(),
     }
 }

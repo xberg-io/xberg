@@ -3,7 +3,7 @@
 
 #![cfg(feature = "email")]
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 mod helpers;
 use helpers::extract_bytes_document_blocking;
@@ -29,7 +29,11 @@ fn message(content_type: &[u8], body: &[u8]) -> Vec<u8> {
 }
 
 fn extract(eml: &[u8]) -> xberg::ExtractedDocument {
-    extract_bytes_document_blocking(eml, "message/rfc822", &ExtractionConfig::default()).expect("the message extracts")
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
+    extract_bytes_document_blocking(eml, "message/rfc822", &config).expect("the message extracts")
 }
 
 #[test]

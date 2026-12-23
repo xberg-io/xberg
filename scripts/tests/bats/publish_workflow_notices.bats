@@ -522,9 +522,11 @@ def elf(machine):
     struct.pack_into("<HH", header, 16, 3, machine)
     struct.pack_into("<I", header, 20, 1)
     struct.pack_into("<Q", header, 32, 64)
-    struct.pack_into("<3H", header, 52, 64, 56, 1)
-    segment = struct.pack("<II6Q", 1, 5, 120, 120, 0, 8, 8, 8)
-    return bytes(header) + segment + bytes(8)
+    struct.pack_into("<3H", header, 52, 64, 56, 2)
+    # The release guard needs a dynamic segment; a lone DT_NULL lists no NEEDED library. ~keep
+    load = struct.pack("<II6Q", 1, 5, 0, 0, 0, 192, 192, 8)
+    dynamic = struct.pack("<II6Q", 2, 6, 176, 176, 0, 16, 16, 8)
+    return bytes(header) + load + dynamic + bytes(16)
 
 
 path = Path(sys.argv[1])

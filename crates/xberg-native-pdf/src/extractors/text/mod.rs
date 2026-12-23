@@ -1842,6 +1842,11 @@ struct TjBuffer {
     font_name: Option<String>,
     /// Fill color RGB when buffer started
     fill_color_rgb: (f32, f32, f32),
+    /// Whether the fill was the default black of its colour space when the buffer started
+    fill_default_black: bool,
+    /// The characters at which the fill changed after the buffer started: the character index, the
+    /// colour and whether it is the default black. Empty unless the caller reads styles.
+    fill_marks: Vec<(usize, (f32, f32, f32), bool)>,
     /// Character spacing (Tc) when buffer started
     char_space: f32,
     /// Word spacing (Tw) when buffer started
@@ -1857,7 +1862,7 @@ struct TjBuffer {
     /// Set once at buffer creation, never changes (font change flushes buffer).
     cached_font: Option<Arc<FontInfo>>,
     unmapped_type3: bool,
-    /// Pre-computed effective font size (CTM × text_matrix scaling × font_size).
+    /// Pre-computed effective font size (T_m × CTM scaling × font_size).
     /// Computed once at buffer creation to avoid matrix multiply + sqrt per flush.
     effective_font_size: f32,
     /// Pre-computed font weight from cached font reference.
@@ -1872,9 +1877,18 @@ struct TjBuffer {
     /// Avoids two transform_point calls per flush.
     user_pos_x: f32,
     user_pos_y: f32,
-    /// Pre-computed horizontal scale factor (CTM × text_matrix).
+    /// Pre-computed horizontal scale factor (T_m × CTM).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
+    /// Page-space image of the text-space y unit vector under `Tm × CTM`.
+    /// A vertical-writing run advances along this axis with `accumulated_width`
+    /// (ISO 32000-1 §9.4.4), so its bbox must be built from this image instead
+    /// of the horizontal x-axis scale. ~keep
+    user_v_axis: (f32, f32),
+    /// Page-space across-line vector of a vertical-writing run: the text-space
+    /// x em extent mapped by `Tm × CTM`, including the horizontal scaling `Tz`.
+    /// A collapsed x axis gives `(0, 0)`, not an invented width. ~keep
+    user_across: (f32, f32),
     /// The run keeps a horizontal baseline and slants its glyphs (see `Matrix::shears_upright_run`).
     sheared: bool,
     /// Display rotation of this run in degrees, snapped to a quadrant when near
@@ -2015,7 +2029,7 @@ fn edge_rounding_error(coordinate: f32) -> f32 {
 /// and 96% (dropped). ~keep
 const ROOMLESS_SPACE_OVERLAP: f32 = 0.9;
 
-/// Snap a run's display rotation (from the composed `CTM × T_m` rotation block,
+/// Snap a run's display rotation (from the composed `T_m × CTM` rotation block,
 /// `θ = atan2(b, a)`) to the nearest of `0 / 90 / 180 / -90` when it is within
 /// `SNAP_TOL_DEG` of one, and treat everything within tolerance of `0` as exactly
 /// horizontal (`0.0`). Mirrored text (negative matrix determinant) is reported as
@@ -2079,9 +2093,13 @@ impl TjBuffer {
         let unmapped_type3 = cached_font.as_ref().is_some_and(|font| {
             font.subtype == "Type3" && provenance_cache.resolve(font) == crate::fonts::MappingProvenance::Fallback
         });
-        let (user_h_scale, size_scale) = Matrix::text_scales(&state.text_matrix, &state.ctm);
+        let combined = state.text_matrix.multiply(&state.ctm);
+        let (user_h_scale, size_scale) = (combined.advance_scale(), combined.cross_scale());
+        let user_v_axis = (combined.c, combined.d);
+        let across_scale = state.font_size * state.horizontal_scaling / 100.0;
+        let user_across = (across_scale * combined.a, across_scale * combined.b);
         let effective_font_size = state.font_size * size_scale;
-        let combined = state.ctm.multiply(&state.text_matrix);
+
         let font_weight = match &cached_font {
             Some(f) if f.is_bold() => FontWeight::Bold,
             _ => FontWeight::Normal,
@@ -2117,6 +2135,8 @@ impl TjBuffer {
             start_matrix: state.text_matrix,
             font_name: state.font_name.clone(),
             fill_color_rgb: state.fill_color_rgb,
+            fill_default_black: state.fills_default_black(),
+            fill_marks: Vec::new(),
             char_space: state.char_space,
             word_space: state.word_space,
             horizontal_scaling: state.horizontal_scaling,
@@ -2132,6 +2152,8 @@ impl TjBuffer {
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
+            user_v_axis,
+            user_across,
             sheared: Matrix::shears_upright_run(&state.text_matrix, &state.ctm),
             rotation_degrees,
             mirrored: run_is_mirrored(&combined),
@@ -2153,6 +2175,58 @@ impl TjBuffer {
             tm_gap_sum: 0.0,
             draws: Vec::new(),
             draws_ruled_out: false,
+        }
+    }
+
+    /// User-space scale along the active writing axis: the x axis for horizontal text, the y axis for
+    /// vertical writing. ~keep
+    fn advance_scale(&self) -> f32 {
+        if self.wmode == 0 {
+            self.user_h_scale
+        } else {
+            self.user_v_axis.0.hypot(self.user_v_axis.1)
+        }
+    }
+
+    /// The span's user-space bbox for a run whose signed text-space advance is `advance`.
+    ///
+    /// Horizontal runs keep the historical run-frame box (advance along x, font size high). A vertical
+    /// run advances down the text y axis instead, so its box must cover that physical column; treating
+    /// the signed vertical advance as a width puts the box to the left of the start and drops columns
+    /// near the page edge (#4866). ~keep
+    fn span_bbox(&self, advance: f32, effective_font_size: f32) -> Rect {
+        if self.wmode == 0 {
+            return Rect {
+                x: self.user_pos_x,
+                y: self.user_pos_y,
+                width: advance * self.user_h_scale,
+                height: effective_font_size,
+            };
+        }
+        let (vx, vy) = self.user_v_axis;
+        let (ax, ay) = (advance * vx, advance * vy);
+        let (bx, by) = self.user_across;
+        let xs = [
+            self.user_pos_x,
+            self.user_pos_x + ax,
+            self.user_pos_x + bx,
+            self.user_pos_x + ax + bx,
+        ];
+        let ys = [
+            self.user_pos_y,
+            self.user_pos_y + ay,
+            self.user_pos_y + by,
+            self.user_pos_y + ay + by,
+        ];
+        let min_x = xs.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_x = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let min_y = ys.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_y = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        Rect {
+            x: min_x,
+            y: min_y,
+            width: max_x - min_x,
+            height: max_y - min_y,
         }
     }
 
@@ -2200,6 +2274,47 @@ impl TjBuffer {
         *last += width;
         self.pullback = (self.pullback - width).max(0.0);
         true
+    }
+
+    /// Note the fill of the text about to join the buffer: a change of colour starts a style run at
+    /// the next character.
+    fn note_fill(&mut self, state: &crate::content::graphics_state::GraphicsState) {
+        let black = state.fills_default_black();
+        let (rgb, was_black) = self
+            .fill_marks
+            .last()
+            .map_or((self.fill_color_rgb, self.fill_default_black), |&(_, rgb, black)| {
+                (rgb, black)
+            });
+        if rgb != state.fill_color_rgb || was_black != black {
+            self.fill_marks
+                .push((self.unicode.chars().count(), state.fill_color_rgb, black));
+        }
+    }
+
+    /// The style runs of the span made of this buffer, with the text `text` it ends as. `None` when the
+    /// text is not the characters the runs were noted against: the text was reordered or thinned
+    /// (`intact` is false), or a run starts past its end.
+    fn text_styles(&self, text: &str, intact: bool) -> Option<crate::layout::TextStyles> {
+        let chars = text.chars().count();
+        let fill = |(r, g, b): (f32, f32, f32), black| crate::layout::TextStyle::of_fill(Color::new(r, g, b), black);
+        let mut styles = crate::layout::TextStyles::new(fill(self.fill_color_rgb, self.fill_default_black), chars);
+        if self.fill_marks.is_empty() {
+            return Some(styles);
+        }
+        if !intact || self.fill_marks.iter().any(|&(start, ..)| start >= chars) {
+            return None;
+        }
+        for &(start, rgb, black) in &self.fill_marks {
+            styles.restyle(start, fill(rgb, black));
+        }
+        Some(styles)
+    }
+
+    /// Whether the text of a span still has the characters its style runs were noted against: no word
+    /// was dropped as a redraw (`redrawn`) and no right-to-left text was put in reading order.
+    fn styles_fit(redrawn: usize, text: &str) -> bool {
+        redrawn == 0 && !text.chars().any(|c| crate::text::rtl_detector::is_rtl_text(c as u32))
     }
 
     /// Whether text shown under `state` continues this run: every setting the buffer captured at its
@@ -2511,6 +2626,8 @@ pub struct TextExtractor<'doc> {
     /// Extracted text spans (complete strings from Tj/TJ operators)
     spans: Vec<TextSpan>,
     pub(crate) preserve_script_baselines: bool,
+    /// Stamp each span with the style runs of its characters: fill colour and font.
+    pub(crate) read_styles: bool,
     pub(crate) skip_nonpainting_text: bool,
     /// The page whose white text ([`paints_invisible_text`]) is dropped unless painted content lies
     /// under it; `None` keeps all text.

@@ -895,6 +895,7 @@ fn extract_cell(
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         });
         prev_block = Some((line_index, block));
@@ -1424,6 +1425,7 @@ mod tests {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         }
     }
@@ -1614,6 +1616,7 @@ mod tests {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         };
         let spans = vec![
@@ -1698,6 +1701,7 @@ mod tests {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         };
         // Line 1: "Hello" ends at x=100, y=200.  Line 2: "World" starts at x=10, y=188.
@@ -1781,6 +1785,7 @@ mod tests {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         };
         let spans = vec![
@@ -1920,6 +1925,7 @@ mod tests {
                 mirrored: false,
                 page_rotation_applied: 0,
                 ink_extent: None,
+                style: None,
                 inferred_space_offsets: Vec::new(),
             });
         }
@@ -1979,6 +1985,7 @@ mod tests {
             ligature_glyph: false,
             sheared: false,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         };
 
@@ -2056,6 +2063,7 @@ mod tests {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         };
         // "数" ends at x=10+10=20; "≤" starts at x=23 → gap=3.0 > 1.5 → gap branch fires
@@ -2148,6 +2156,7 @@ mod tests {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         };
         // "Hello" ends at 50; "world" starts at 53 → gap=3.0 > 1.5 → space inserted

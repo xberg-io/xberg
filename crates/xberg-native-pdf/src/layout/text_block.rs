@@ -212,6 +212,146 @@ pub struct TextSpan {
     /// serialized.
     #[serde(skip)]
     pub ink_extent: Option<InkExtent>,
+    /// The fill colour and font of each run of the span's characters, read when the caller asks for
+    /// style runs (`PdfDocument::set_read_styles`) and `None` otherwise. Span merging carries the runs
+    /// along and never reads them, so reading styles changes no span. Runtime metadata, not serialized.
+    #[serde(skip)]
+    pub style: Option<TextStyles>,
+}
+
+/// The fill colour and font of a span, as the style annotations of a text run report them.
+///
+/// The colour is the 8-bit sRGB of the fill; the default black of the fill's own colour space (`GraphicsState::fills_default_black`) is `None`.
+/// The font is the `/BaseFont` with any subset tag removed, and `None` when the font has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextStyle {
+    /// Fill colour as `[red, green, blue]`; `None` for black.
+    pub color: Option<[u8; 3]>,
+    /// The font's `/BaseFont` without its subset tag; `None` when the font has none.
+    pub font: Option<FontName>,
+}
+
+impl TextStyle {
+    /// The style of a span filled with `fill`, with no font yet. `default_black` is the verdict of
+    /// `GraphicsState::fills_default_black` on the source colour.
+    pub fn of_fill(fill: Color, default_black: bool) -> Self {
+        let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let color = (!default_black).then(|| [channel(fill.r), channel(fill.g), channel(fill.b)]);
+        Self { color, font: None }
+    }
+
+    /// Set the font to `base_font`. A subset tag (`ABCDEF+`) is removed and an empty name counts as
+    /// no name.
+    pub fn set_font(&mut self, base_font: &str) {
+        let name = crate::fonts::unicode_decode::strip_subset_prefix(base_font);
+        self.font =
+            (!name.is_empty() && name != crate::fonts::font_dict::UNNAMED_BASE_FONT).then(|| FontName::new(name));
+    }
+}
+
+/// The styles of the characters of one span, as runs. A run starts at a character index and lasts
+/// until the next run or the end. `len` is the character count the runs were made for: a consumer
+/// that finds another count in the text it holds ignores the runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextStyles {
+    runs: Vec<(u32, TextStyle)>,
+    len: u32,
+}
+
+impl TextStyles {
+    /// One run of `len` characters.
+    pub fn new(style: TextStyle, len: usize) -> Self {
+        Self {
+            runs: vec![(0, style)],
+            len: len as u32,
+        }
+    }
+
+    /// The character count the runs cover.
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    /// True when the runs cover no characters.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Start a run of `style` at character `start`, unless the run before it has that style.
+    pub fn restyle(&mut self, start: usize, style: TextStyle) {
+        match self.runs.last_mut() {
+            Some((last_start, last)) if *last_start as usize == start => *last = style,
+            Some((_, last)) if *last == style => {}
+            _ => self.runs.push((start as u32, style)),
+        }
+    }
+
+    /// Set the font of every run.
+    pub fn set_font(&mut self, base_font: &str) {
+        for (_, style) in &mut self.runs {
+            style.set_font(base_font);
+        }
+    }
+
+    /// Append the runs of a span merged in after these characters. `chars_before` is the character count
+    /// these runs must cover, `start` the index where `other`'s text starts in the merged text and
+    /// `other_chars` the character count of that text. Characters between `chars_before` and `start`
+    /// (a separator the merge inserted) stay in the last run. Returns false, and changes nothing, when
+    /// either side covers another character count.
+    pub fn append(&mut self, chars_before: usize, start: usize, other_chars: usize, other: &TextStyles) -> bool {
+        if self.len() != chars_before || other.len() != other_chars || start < chars_before {
+            return false;
+        }
+        for (at, style) in &other.runs {
+            self.restyle(start + *at as usize, style.clone());
+        }
+        self.len = (start + other_chars) as u32;
+        true
+    }
+
+    /// The runs of the characters `start..end`, counted from `start`. `None` when the range is empty or
+    /// reaches past the characters the runs cover.
+    pub fn slice(&self, start: usize, end: usize) -> Option<TextStyles> {
+        if start >= end || end > self.len() {
+            return None;
+        }
+        let mut slice: Option<TextStyles> = None;
+        for (range, style) in self.runs() {
+            if range.end <= start || range.start >= end {
+                continue;
+            }
+            let from = range.start.max(start) - start;
+            match slice.as_mut() {
+                Some(runs) => runs.restyle(from, style.clone()),
+                None => slice = Some(TextStyles::new(style.clone(), end - start)),
+            }
+        }
+        slice
+    }
+
+    /// Make room for `count` characters a caller put in the text at character index `at`. They take
+    /// the style of the character before them, or of the first run when they start the text. Returns
+    /// false, and changes nothing, when `at` lies past the characters the runs cover.
+    pub fn grow(&mut self, at: usize, count: usize) -> bool {
+        if at > self.len() {
+            return false;
+        }
+        for (start, _) in &mut self.runs {
+            if *start as usize >= at && *start > 0 {
+                *start += count as u32;
+            }
+        }
+        self.len += count as u32;
+        true
+    }
+
+    /// Each run as the range of character indices it covers, and its style.
+    pub fn runs(&self) -> impl Iterator<Item = (std::ops::Range<usize>, &TextStyle)> {
+        self.runs.iter().enumerate().map(|(index, (start, style))| {
+            let end = self.runs.get(index + 1).map_or(self.len, |(next, _)| *next);
+            (*start as usize..end as usize, style)
+        })
+    }
 }
 
 /// The x range from the origin of a span's first visible glyph to the end of its last one's own
@@ -299,6 +439,7 @@ impl Default for TextSpan {
             inferred_space_offsets: Vec::new(),
             sheared: false,
             ink_extent: None,
+            style: None,
         }
     }
 }
@@ -354,7 +495,10 @@ impl TextSpan {
     /// Mirrors [`crate::elements::PathContent::rendered_bbox`]: a derived accessor
     /// rather than a second stored rectangle that could drift out of sync.
     pub fn page_bbox(&self) -> Rect {
-        if self.rotation_degrees == 0.0 {
+        // A vertical-writing span is already measured in page space by the
+        // extractor (its advance runs down text y, which `rotation_degrees`
+        // does not describe), so it needs no run-frame rotation. ~keep
+        if self.rotation_degrees == 0.0 || self.wmode != 0 {
             return self.bbox;
         }
         // Conjugate the run frame by the clockwise page rotation already
@@ -490,6 +634,49 @@ impl TextSpan {
     }
 }
 
+/// The spans as column geometry should see them: when upright inked spans outnumber rotated
+/// runs, each rotated run's stored `bbox` (which flattens its advance onto its own axis) is
+/// replaced by its page-space [`TextSpan::page_bbox`] so a turned line cannot appear to cross
+/// into a neighbouring column. Upright pages and pages whose rotated runs are not a minority
+/// borrow the original slice unchanged, keeping their output byte-identical.
+///
+/// `keep_rotation` keeps a turned run's orientation metadata (`rotation_degrees`, `mirrored`
+/// and `page_rotation_applied`) for callers whose orientation predicates still need to
+/// recognize it. Passing `false` clears that metadata on the copy, so applying the view again
+/// (at a nested column-probe entry point, for example) is a no-op on the already-normalized
+/// boxes.
+pub fn column_layout_spans(spans: &[TextSpan], keep_rotation: bool) -> std::borrow::Cow<'_, [TextSpan]> {
+    let (mut upright, mut rotated) = (0usize, 0usize);
+    for span in spans.iter().filter(|span| !span.text.trim().is_empty()) {
+        if span.rotation_degrees == 0.0 {
+            upright += 1;
+        } else {
+            rotated += 1;
+        }
+    }
+    if rotated == 0 || upright <= rotated {
+        return std::borrow::Cow::Borrowed(spans);
+    }
+    std::borrow::Cow::Owned(
+        spans
+            .iter()
+            .map(|span| {
+                if span.rotation_degrees == 0.0 {
+                    return span.clone();
+                }
+                let mut layout = span.clone();
+                layout.bbox = span.page_bbox();
+                if !keep_rotation {
+                    layout.rotation_degrees = 0.0;
+                    layout.mirrored = false;
+                    layout.page_rotation_applied = 0;
+                }
+                layout
+            })
+            .collect(),
+    )
+}
+
 /// A single character with its position and styling.
 ///
 /// NOTE: This is kept for backward compatibility and special use cases.
@@ -602,7 +789,7 @@ pub struct TextChar {
 
     /// Full transformation matrix [a, b, c, d, e, f].
     ///
-    /// The composed text matrix (CTM × Tm) that transforms this character
+    /// The composed text rendering matrix (Tm × CTM) that transforms this character
     /// from text space to device space. Provides complete transformation
     /// info for advanced use cases like re-rendering or precise positioning.
     ///

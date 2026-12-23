@@ -207,6 +207,8 @@ pub(super) struct PageOcrContext<'a> {
     native_ink_owned: bool,
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     native_placed_words: std::collections::HashSet<String>,
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    hidden_layer_alignment: Option<f64>,
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     tall_source_used: bool,
     #[cfg(feature = "pdf")]
@@ -309,7 +311,10 @@ pub(super) async fn run<'a>(
     .await?
     {
         setup::PageOcrStart::DocumentLevel(output) => Ok(*output),
-        setup::PageOcrStart::Pages(context) => context.run_batches().await?.finish().await,
+        setup::PageOcrStart::Pages(context) => {
+            let (context, band_redrawn_rows) = context.run_batches().await?;
+            context.finish(band_redrawn_rows).await
+        }
     }
 }
 
@@ -322,6 +327,9 @@ pub(super) struct RenderedBatch<'a> {
 
 /// What a batch's page reads produced, indexed by the page's offset within the batch.
 pub(super) struct BatchReads {
+    /// For each page of the batch that the run puts native band lines first on, the keys of the OCR rows that
+    /// read only glyph ink of the text layer over a flat ground, for the band pass after the run. ~keep
+    pub(super) band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
     pub(super) upright_correction: Vec<(u32, u32, u32)>,
     pub(super) results: Vec<Option<crate::types::ExtractedDocument>>,
     pub(super) errors: Vec<Option<(crate::XbergError, String)>>,
