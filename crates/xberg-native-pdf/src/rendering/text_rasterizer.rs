@@ -297,7 +297,7 @@ fn system_fontdb() -> std::sync::Arc<fontdb::Database> {
     SYSTEM_FONTDB
         .get_or_init(|| {
             let mut db = fontdb::Database::new();
-            db.load_system_fonts();
+            super::generic_font_families::load_system_fonts(&mut db);
             // Guarantee a CJK-covering face exists no matter which fonts the
             // host has installed. Registered under its real family name
             // ("Droid Sans Fallback"), so the existing fallback resolver only
