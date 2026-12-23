@@ -336,6 +336,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** PaddleOCR detection rounds each side of the page to the nearest multiple of 32 (ties to even), as PaddleOCR does, instead of rounding down. Rounding down squashed an axis by up to 31 pixels, which on a short line image was a quarter of its height. Recognized text and boxes can differ from earlier releases, and each side of the detector input can be up to 16 pixels larger than the padded page.
 - **ocr:** the unbinarized retry of a scanned PDF page no longer prints two readings of one printed word: a word the second read places on a box the default read already fills is skipped instead of added beside it, while words only the second read finds at empty places and on lines only that read has are still added (#4824).
 - **ocr:** a tall scanned grayscale JPEG page with default settings recovers its words from source-image strips after the whole-page render exceeds the image working budget, instead of failing, as it already did with an `ocr` block (#4798).
 - **rst:** inline links, roles and literals inside table cells render like the paragraph above them instead of staying raw source text, and a comment below a directive, comment or target on a list-item or field line ending in `::` stays hidden instead of being read as a literal block (#4850, #4858).

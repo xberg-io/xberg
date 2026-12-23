@@ -218,6 +218,7 @@ The vendored code has been modified for Xberg integration:
 - Updated to Rust 2024 edition
 - Aligned with Xberg workspace dependencies
 - Crate packaged as `xberg-paddle-ocr` with Xberg's MIT-licensed additions (see Licensing below; the derived files stay Apache-2.0)
+- `scale_param.rs` rounds detector input sides to the nearest multiple of 32 (ties to even) instead of down, following `src/det/preprocess.rs` at upstream commit `8d4a04c413074fb1457b8e506d4cc005cc6d32c3` and PaddleOCR's `DetResizeForTest`
 
 ### Licensing
 
