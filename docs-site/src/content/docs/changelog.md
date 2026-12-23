@@ -339,6 +339,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** annotation contents, rectangles, flags, colours, quad points and link URIs given as indirect references are read; a hidden annotation written that way is no longer treated as visible.
 - **android:** the Android libraries link the C++ standard library statically. The published `xberg-android` AAR needed `libc++_shared.so` without shipping it, so it failed to load in apps that did not bring their own. The AAR release gate now rejects a `NEEDED` library that is neither an Android system library nor packaged in the AAR.
 - **xlsx:** `spreadsheet_options.final_view` no longer expands far-apart cells into a dense table: a sheet whose stored cells span more than 100 million positions renders only its used rows and columns like the raw sparse path, so two cells at opposite corners stay a small table without gigabytes of memory (#4869).
 - **pdf:** a line turned 90 degrees no longer reaches across the next column from its flattened stored box and splits the sentence beside it; column detection and page assembly measure rotated spans by the box they paint on the page, so sideways labels and turned lines stay outside the columns they stand beside (#4864).

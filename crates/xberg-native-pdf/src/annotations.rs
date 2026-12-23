@@ -19,6 +19,7 @@ use crate::object::{Object, decode_pdf_text_string};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+mod entries;
 mod geometry;
 pub use geometry::{MeasureDictionary, PageViewport, PolygonAnnotation};
 
@@ -243,7 +244,8 @@ impl PdfDocument {
 
     /// Parse one cached annotation dictionary into the public shape.
     fn parse_annotation_dict(&self, entry: &CachedAnnotation) -> Annotation {
-        let dict = entry.dict();
+        let dict = self.resolve_annotation_entries(entry.dict());
+        let dict = dict.as_ref();
         let f = Self::parse_flat_annotation_fields(dict);
         let quad_points = if f.subtype_enum.is_text_markup() {
             Self::parse_quad_points(dict.get("QuadPoints"))
@@ -609,7 +611,8 @@ impl PdfDocument {
             "URI" => {
                 let uri = dict
                     .get("URI")
-                    .and_then(|u| match u {
+                    .and_then(|u| self.resolve_borrowed(u).ok())
+                    .and_then(|u| match &*u {
                         Object::String(s) => Some(String::from_utf8_lossy(s).to_string()),
                         _ => None,
                     })
