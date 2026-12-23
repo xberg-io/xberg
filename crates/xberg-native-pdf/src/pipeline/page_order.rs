@@ -23,7 +23,9 @@
 use crate::document::PdfDocument;
 use crate::error::Result;
 use crate::geometry::Rect;
+use crate::pipeline::reading_order::StructureTreeStrategy;
 use crate::pipeline::{OrderedTextSpan, ReadingOrderContext, TextPipeline, TextPipelineConfig};
+use crate::structure::McidScope;
 
 /// Compute the canonical reading-order span sequence for a single page.
 ///
@@ -95,7 +97,7 @@ pub fn order_page_spans(
     // Tier 2 only activates behind the conservative multi-column +
     // order-divergence gate in `page_article_bead_rects` — which is provably a
     // no-op on single-column / geometric-order threads. ~keep
-    let mut context = build_context(doc, page_index);
+    let (mut context, mcid_scopes) = build_context(doc, page_index);
     // `build_context` has no spans, and the gutter is a property of them.
     // This is the third and last XY-cut entry point on an output path; the
     // heading-run pre-pass is inert without it (GH#1757). ~keep
@@ -108,7 +110,8 @@ pub fn order_page_spans(
         context = context.with_bead_rects(beads);
     }
 
-    let pipeline = TextPipeline::with_config(TextPipelineConfig::default());
+    let mut pipeline = TextPipeline::with_config(TextPipelineConfig::default());
+    pipeline.reading_order_strategy = Box::new(StructureTreeStrategy::with_mcid_scopes(mcid_scopes));
 
     // Text-matrix-rotated content. Gated to unrotated pages:
     // on a `/Rotate`d page `postprocess_spans` already mapped
@@ -312,7 +315,7 @@ fn page_article_bead_rects(
 ///
 /// Best-effort: any errors reading structure metadata produce a context
 /// without MCID order, which means the pipeline takes the geometric path.
-pub(crate) fn build_context(doc: &PdfDocument, page_index: usize) -> ReadingOrderContext {
+pub(crate) fn build_context(doc: &PdfDocument, page_index: usize) -> (ReadingOrderContext, Vec<McidScope>) {
     let media_box = doc.get_page_media_box(page_index).unwrap_or((0.0, 0.0, 612.0, 792.0));
     // MediaBox is `(llx, lly, urx, ury)` per PDF 32000-1:2008 §7.7.3.3.
     // `Rect::new` expects `(x, y, width, height)`, so use `from_points`. ~keep
@@ -326,18 +329,21 @@ pub(crate) fn build_context(doc: &PdfDocument, page_index: usize) -> ReadingOrde
     // PDF-1.4 catalog-only tagged files that the old `!marked` early-return
     // wrongly skipped, and rejects suspect trees. ~keep
     let Some(tree) = doc.struct_tree_trustworthy() else {
-        return ctx;
+        return (ctx, Vec::new());
     };
 
     // Use the all-pages traversal cache (O(1) per page) instead of re-walking
     // the whole structure tree here (≈ O(pages²) across a tagged document). ~keep
-    let mcid_order = doc.cached_mcid_order_for_page(&tree, page_index as u32);
+    let (mcid_scopes, mcids): (Vec<McidScope>, Vec<u32>) = doc
+        .cached_mcid_order_for_page(&tree, page_index as u32)
+        .into_iter()
+        .unzip();
 
-    if !mcid_order.is_empty() {
-        ctx = ctx.with_scoped_mcid_order(mcid_order);
+    if !mcids.is_empty() {
+        ctx = ctx.with_mcid_order(mcids);
     }
     // The predicate already vetted the tree as non-suspect, so the strategy's
     // own suspect guard is a no-op here. ~keep
     ctx = ctx.with_suspects(false);
-    ctx
+    (ctx, mcid_scopes)
 }

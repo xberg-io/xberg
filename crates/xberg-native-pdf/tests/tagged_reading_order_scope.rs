@@ -81,6 +81,18 @@ fn an_id_only_a_form_numbers_keeps_its_place() {
     assert_eq!(ordered(&doc), ["FormText", "PageText"]);
 }
 
+#[test]
+fn a_form_drawn_inside_a_marked_content_sequence_stays_in_it() {
+    let doc = tagged(
+        "/P <</MCID 0>> BDC BT /F1 12 Tf 60 720 Td (Alpha) Tj ET /Fm1 Do \
+         BT /F1 12 Tf 60 660 Td (Charlie) Tj ET EMC \
+         /P <</MCID 1>> BDC BT /F1 12 Tf 60 630 Td (Delta) Tj ET EMC",
+        "BT /F1 12 Tf 60 690 Td (Bravo) Tj ET",
+        &paragraph_tree("0 1"),
+    );
+    assert_eq!(ordered(&doc), ["Alpha", "Bravo", "Charlie", "Delta"]);
+}
+
 fn role_of(role_map: &str) -> StructType {
     let doc = tagged(
         "BT /F1 12 Tf 60 700 Td /P <</MCID 0>> BDC (Title) Tj EMC ET",

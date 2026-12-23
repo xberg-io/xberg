@@ -38,7 +38,6 @@ use crate::geometry::Rect;
 use crate::layout::TextSpan;
 use crate::pipeline::OrderedTextSpan;
 use crate::pipeline::config::ReadingOrderStrategyType;
-use crate::structure::McidScope;
 
 /// Trait for determining reading order of text spans.
 ///
@@ -79,11 +78,6 @@ pub struct ReadingOrderContext {
 
     /// MCID to reading order mapping (if structure tree available).
     pub mcid_order: Option<Vec<u32>>,
-
-    /// The content stream each `mcid_order` entry names, index for index: an MCID is
-    /// unique only inside its stream (ISO 32000-1 §14.7.4.3). Empty when the caller
-    /// has bare ids only, which then match a span by number.
-    pub mcid_scopes: Vec<McidScope>,
 
     /// Ordered article-thread bead rectangles for this page, in `/N` order
     /// (ISO 32000-1:2008 §12.4.3). Set only when the document declares
@@ -144,15 +138,6 @@ impl ReadingOrderContext {
     pub fn with_mcid_order(mut self, mcid_order: Vec<u32>) -> Self {
         self.has_structure_tree = true;
         self.mcid_order = Some(mcid_order);
-        self.mcid_scopes = Vec::new();
-        self
-    }
-
-    /// Set the MCID order with the content stream each entry names.
-    pub fn with_scoped_mcid_order(mut self, order: Vec<(McidScope, u32)>) -> Self {
-        let (scopes, mcids): (Vec<McidScope>, Vec<u32>) = order.into_iter().unzip();
-        self = self.with_mcid_order(mcids);
-        self.mcid_scopes = scopes;
         self
     }
 

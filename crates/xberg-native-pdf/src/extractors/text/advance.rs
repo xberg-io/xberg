@@ -580,7 +580,7 @@ impl<'doc> TextExtractor<'doc> {
     /// Insert a space character as a separate span. `closes_ltr_run` says the run the space follows
     /// ends in a left-to-right character.
     pub(super) fn insert_space_as_span(&mut self, closes_ltr_run: bool) -> Result<()> {
-        let mcid_scope = self.current_mcid_scope();
+        let mcid_scope = self.current_mcid_owner_scope();
         let state = self.state_stack.current();
         let font_size = state.font_size;
         let text_matrix = state.text_matrix;
@@ -1068,7 +1068,7 @@ impl<'doc> TextExtractor<'doc> {
                     buffer.fill_color_rgb.2,
                 ),
                 mcid: buffer.mcid,
-                mcid_scope: Some(self.current_mcid_scope()),
+                mcid_scope: Some(self.current_mcid_owner_scope()),
                 sequence: self.span_sequence_counter,
                 split_boundary_before: false,
                 offset_semantic: false,

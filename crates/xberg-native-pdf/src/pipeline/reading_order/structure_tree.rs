@@ -29,6 +29,10 @@ pub struct StructureTreeStrategy {
     /// Fallback for spans without MCIDs and for MCID orderings that
     /// fail the column-respecting sanity check.
     fallback: XYCutStrategy,
+    /// The content stream each `ReadingOrderContext::mcid_order` entry names, index for index:
+    /// an MCID is unique only inside its stream (ISO 32000-1 §14.7.4.3). Empty when only bare
+    /// ids are known, which then match a span by number. ~keep
+    mcid_scopes: Vec<McidScope>,
 }
 
 impl StructureTreeStrategy {
@@ -36,6 +40,14 @@ impl StructureTreeStrategy {
     pub fn new() -> Self {
         Self {
             fallback: XYCutStrategy::new(),
+            mcid_scopes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn with_mcid_scopes(mcid_scopes: Vec<McidScope>) -> Self {
+        Self {
+            mcid_scopes,
+            ..Self::new()
         }
     }
 
@@ -291,7 +303,7 @@ impl ReadingOrderStrategy for StructureTreeStrategy {
             _ => return self.fallback_order(spans, context),
         };
 
-        let positions = tagged_positions(&spans, mcid_order, &context.mcid_scopes, context.page_number);
+        let positions = tagged_positions(&spans, mcid_order, &self.mcid_scopes, context.page_number);
 
         // Trust-check: if the MCID ordering would zigzag horizontally
         // across a clear two-column layout, the structure tree is

@@ -907,7 +907,7 @@ impl<'doc> TextExtractor<'doc> {
                 let mut actual_text = None;
                 let mut artifact_type = None;
                 let mut expansion = None;
-                let mut own_mcid: Option<u32> = None;
+                let mut own_mcid: Option<(u32, crate::structure::McidScope)> = None;
 
                 let mut is_excluded_layer = false;
 
@@ -916,7 +916,7 @@ impl<'doc> TextExtractor<'doc> {
                         // Same id-space contract as the structure-tree side:
                         // wrapping would alias a malformed id onto a real MCID. ~keep
                         if let Some(mcid) = mcid_obj.as_integer().and_then(crate::structure::checked_mcid) {
-                            own_mcid = Some(mcid);
+                            own_mcid = Some((mcid, self.current_mcid_scope()));
                             self.current_mcid = Some(mcid);
                             tracing::trace!(target: LOG_TARGET, "Entered marked content with MCID: {}", mcid);
                         }
@@ -1003,7 +1003,11 @@ impl<'doc> TextExtractor<'doc> {
                     self.update_artifact_state();
                     self.update_layer_state();
                 }
-                let restored = self.marked_content_stack.iter().rev().find_map(|ctx| ctx.own_mcid);
+                let restored = self
+                    .marked_content_stack
+                    .iter()
+                    .rev()
+                    .find_map(|ctx| ctx.own_mcid.as_ref().map(|(mcid, _)| *mcid));
                 if let Some(prev) = self.current_mcid {
                     tracing::trace!(target: LOG_TARGET,
                         "Exited marked content with MCID: {} -> restoring to {:?}",
