@@ -1,5 +1,6 @@
 {
   "name": "xberg",
+  "displayName": "Xberg",
   "description": "Local document extraction: text, tables, metadata, images from 116 formats with optional OCR.",
   "version": "2.0.0",
   "author": {
@@ -17,6 +18,7 @@
     "pdf",
     "tables"
   ],
+  "icon": "./assets/logo.png",
   "mcpServers": {
     "xberg": {
       "command": "${CLAUDE_PLUGIN_ROOT}/scripts/mcp-launch.sh",
