@@ -271,7 +271,8 @@
 /// Invalidate cached PDFs whose scanned layout-model footer was hidden when include_footers was true (#4947), and cached PDFs whose embedded-picture output dropped a faint line under Markdown, HTML or Djot (#4948). ~keep
 /// Invalidate cached PDFs whose pages with a sideways stamp or gutter line ordered rotated spans by their painted lower edge or let a gutter line split a column (#4927, #4928). ~keep
 /// Invalidate cached PDFs whose CNS-EUC-H or CNS-EUC-V unmapped or damaged codes printed raw characters or a made-up character (#4978). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 168;
+/// Invalidate cached PDFs whose trailer literal /ID or in-place /Encrypt strings with non-UTF-8 bytes were lossily decoded before key derivation (#4980). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 169;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
