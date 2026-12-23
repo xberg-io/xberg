@@ -694,6 +694,15 @@ impl<'doc> TextExtractor<'doc> {
             mirrored: run_is_mirrored(&state.ctm.multiply(&state.text_matrix)),
             page_rotation_applied: 0,
             ink_extent: None,
+            style: self.read_styles.then(|| {
+                crate::layout::TextStyles::new(
+                    crate::layout::TextStyle::of_fill(
+                        Color::new(state.fill_color_rgb.0, state.fill_color_rgb.1, state.fill_color_rgb.2),
+                        state.fills_default_black(),
+                    ),
+                    1,
+                )
+            }),
         };
         self.span_sequence_counter += 1;
 
@@ -982,7 +991,7 @@ impl<'doc> TextExtractor<'doc> {
             let width = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
             let total_width = width * buffer.user_h_scale;
             // A word drawn a second time on itself (faux bold) goes before the span is built. ~keep
-            buffer.drop_redrawn_draws();
+            let redrawn = buffer.drop_redrawn_draws();
 
             // Use pre-computed values from buffer creation (avoids
             // matrix multiply + sqrt + HashMap lookup per flush) ~keep
@@ -1043,6 +1052,10 @@ impl<'doc> TextExtractor<'doc> {
                 }
             }
 
+            let style = self
+                .read_styles
+                .then(|| buffer.text_styles(&text, TjBuffer::styles_fit(redrawn, &text)))
+                .flatten();
             let mut span = TextSpan {
                 provenance: None,
                 text,
@@ -1092,6 +1105,7 @@ impl<'doc> TextExtractor<'doc> {
                 mirrored: buffer.mirrored,
                 page_rotation_applied: 0,
                 ink_extent: None,
+                style,
             };
             span.set_ink_x_range(buffer.user_ink_range());
             self.capture_cmsy_witness(&span, &buffer, resource.as_deref());

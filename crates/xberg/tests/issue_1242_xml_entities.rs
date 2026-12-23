@@ -16,7 +16,14 @@ mod docx {
     use zip::write::{FileOptions, ZipWriter};
 
     use crate::helpers::extract_bytes_document;
-    use xberg::ExtractionConfig;
+    use xberg::core::config::{ExtractionConfig, OutputFormat};
+
+    fn plain_config() -> ExtractionConfig {
+        ExtractionConfig {
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        }
+    }
 
     const DOCX_MIME: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
@@ -98,7 +105,7 @@ mod docx {
     #[tokio::test]
     async fn test_docx_body_preserves_xml_entities() {
         let bytes = build_entity_docx();
-        let result = extract_bytes_document(&bytes, DOCX_MIME, &ExtractionConfig::default())
+        let result = extract_bytes_document(&bytes, DOCX_MIME, &plain_config())
             .await
             .expect("extraction should succeed");
 
@@ -174,13 +181,20 @@ mod docx {
 #[cfg(feature = "xml")]
 mod xml_family {
     use crate::helpers::extract_bytes_document;
-    use xberg::ExtractionConfig;
+    use xberg::core::config::{ExtractionConfig, OutputFormat};
+
+    fn plain_config() -> ExtractionConfig {
+        ExtractionConfig {
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        }
+    }
 
     #[tokio::test]
     async fn test_generic_xml_preserves_entities() {
         let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
 <root><item>Cats &amp; Dogs &lt;tag&gt; 5&gt;3 em&#8212;dash</item></root>"#;
-        let result = extract_bytes_document(xml, "application/xml", &ExtractionConfig::default())
+        let result = extract_bytes_document(xml, "application/xml", &plain_config())
             .await
             .expect("extraction should succeed");
 
@@ -198,7 +212,7 @@ mod xml_family {
   <title>R&amp;D report</title>
   <para>Profits &amp; losses &lt;audited&gt; 5&gt;3</para>
 </article>"#;
-        let result = extract_bytes_document(xml, "application/docbook+xml", &ExtractionConfig::default())
+        let result = extract_bytes_document(xml, "application/docbook+xml", &plain_config())
             .await
             .expect("extraction should succeed");
 
@@ -218,7 +232,7 @@ mod xml_family {
   </title-group></article-meta></front>
   <body><p>Expression &lt;0.05 &amp; significant, 5&gt;3</p></body>
 </article>"#;
-        let result = extract_bytes_document(xml, "application/x-jats+xml", &ExtractionConfig::default())
+        let result = extract_bytes_document(xml, "application/x-jats+xml", &plain_config())
             .await
             .expect("extraction should succeed");
 

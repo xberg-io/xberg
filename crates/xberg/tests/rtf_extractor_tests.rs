@@ -139,7 +139,10 @@ async fn test_rtf_accent_extraction() {
 /// Expected: Decodes byte escapes with the declared ANSI codepage
 #[tokio::test]
 async fn test_rtf_ansicpg1251_extraction() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let path = get_rtf_path("ansicpg1251.rtf");
 
     let result = extract_uri_document(&path, Some("application/rtf"), &config).await;

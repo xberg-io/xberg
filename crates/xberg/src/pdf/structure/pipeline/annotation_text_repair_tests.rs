@@ -223,3 +223,27 @@ fn unchanged_text_keeps_all_original_annotation_ranges() {
     assert_eq!(result.text, source);
     assert_eq!(result.annotations, annotations);
 }
+
+#[test]
+fn a_colour_or_font_run_ends_on_its_last_letter_after_the_text_is_repaired() {
+    let text = "ab  \u{FB01}x";
+    let styles = [
+        AnnotationKind::Color {
+            value: "#ff0000".to_string(),
+        },
+        AnnotationKind::Custom {
+            name: "xberg.font".to_string(),
+            value: Some("Arial".to_string()),
+        },
+    ];
+    let annotations = styles
+        .into_iter()
+        .map(|kind| TextAnnotation { start: 0, end: 4, kind })
+        .collect();
+
+    let element = normalized(text, annotations);
+
+    assert_eq!(element.text, "ab  fix");
+    let ends: Vec<_> = element.annotations.iter().map(|a| (a.start, a.end)).collect();
+    assert_eq!(ends, [(0, 2), (0, 2)]);
+}
