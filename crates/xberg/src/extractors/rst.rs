@@ -403,6 +403,31 @@ impl RstReferences<'_> {
         starts
     }
 
+    /// For each line, the column of the body below it: the least column of the lines that follow and are
+    /// deeper than its text. `None` if the next line with text is not deeper.
+    ///
+    /// One pass from the last line up reads each line once, so that nesting does not multiply the work.
+    fn body_columns(lines: &[&str], starts: &[bool]) -> Vec<Option<usize>> {
+        let mut bodies = vec![None; lines.len()];
+        // The columns of the lines below that can still bound a body, the nearest and deepest last ~keep
+        let mut below: Vec<usize> = Vec::new();
+        for (index, line) in lines.iter().enumerate().rev() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let column = Self::column(line);
+            let opener = if starts[index] { Self::item_text(line).1 } else { column };
+            while below.last().is_some_and(|&deeper| deeper > opener) {
+                bodies[index] = below.pop();
+            }
+            while below.last().is_some_and(|&deeper| deeper >= column) {
+                below.pop();
+            }
+            below.push(column);
+        }
+        bodies
+    }
+
     /// The name and the argument of `trimmed`, if it starts a directive: `.. name:: argument`. The name
     /// is one word, one space may stand before the `::`, and white space or the end of the line follows it.
     fn directive(trimmed: &str) -> Option<(&str, &str)> {
@@ -481,10 +506,12 @@ impl RstReferences<'_> {
     }
 
     /// Which lines are literal text: the body of a directive in `LITERAL_BODIES`, the literal block
-    /// after a paragraph that ends in `::`, and the rows of a simple table. `ends` are the block ends.
-    fn literal_lines(lines: &[&str], ends: &[usize]) -> Vec<bool> {
+    /// after a paragraph that ends in `::`, and the rows of a simple table. `ends` are the
+    /// block ends.
+    fn literal_lines(lines: &[&str], ends: &[usize], table_ends: &AHashMap<usize, usize>) -> Vec<bool> {
         let closers = Self::table_closers(lines);
         let starts = Self::block_starts(lines);
+        let bodies = Self::body_columns(lines, &starts);
         let mut literal = vec![false; lines.len()];
         let mut index = 0;
         while index < lines.len() {
@@ -510,11 +537,11 @@ impl RstReferences<'_> {
                 } else if trimmed.ends_with("::")
                     && (!starts[index] || (BODY_ON_DIRECTIVE_LINE.contains(&name.as_str()) && !argument.is_empty()))
                 {
-                    Self::mark_literal_block(lines, index, starts[index], &mut literal);
+                    Self::mark_literal_block(lines, index, starts[index], bodies[index], &mut literal);
                 }
             } else if let Some(&closer) = closers.get(&index) {
                 // A line right under the table must not carry the search on to the border of a later table ~keep
-                let closer = RstExtractor::simple_table_closer(lines, index).unwrap_or(closer);
+                let closer = table_ends.get(&index).copied().unwrap_or(closer);
                 let columns = RstExtractor::simple_table_column_ranges(lines[index]);
                 let gap = columns[0].1..columns[1].0;
                 for row in index + 1..=closer {
@@ -523,7 +550,7 @@ impl RstReferences<'_> {
                     }
                 }
             } else if trimmed.ends_with("::") && !trimmed.starts_with("..") {
-                Self::mark_literal_block(lines, index, starts[index], &mut literal);
+                Self::mark_literal_block(lines, index, starts[index], bodies[index], &mut literal);
             }
             index += 1;
         }
@@ -545,10 +572,10 @@ impl RstReferences<'_> {
 
     /// Mark the literal block of the paragraph on `lines[index]`: the deeper lines below it, or else the
     /// quoted lines at its column, which start with one punctuation character and end at a blank line.
-    /// `starts` is the entry of the line in `block_starts`. The text of a list item starts after its marker.
-    /// A paragraph on the line of a directive or a field has the column of the body below it, which is the
-    /// column of its least indented line.
-    fn mark_literal_block(lines: &[&str], index: usize, starts: bool, literal: &mut [bool]) {
+    /// `starts` and `body` are the entries of the line in `block_starts` and `body_columns`. The text of a
+    /// list item starts after its marker. A paragraph on the line of a directive or a field has the column
+    /// of the body below it.
+    fn mark_literal_block(lines: &[&str], index: usize, starts: bool, body: Option<usize>, literal: &mut [bool]) {
         let (text, opener) = if starts {
             Self::item_text(lines[index])
         } else {
@@ -559,17 +586,11 @@ impl RstReferences<'_> {
             return;
         };
         let column = Self::column(lines[first]);
-        if has_body && column <= opener {
-            return;
-        }
         let paragraph = if has_body {
-            lines[first..]
-                .iter()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| Self::column(line))
-                .take_while(|&column| column > opener)
-                .min()
-                .unwrap_or(column)
+            let Some(body) = body else {
+                return;
+            };
+            body
         } else {
             opener
         };
@@ -590,15 +611,44 @@ impl RstReferences<'_> {
         }
     }
 
+    /// Whether `line` is a border of a simple table with two columns or more.
+    fn is_table_border(line: &str) -> bool {
+        let mut groups = line.split_whitespace();
+        groups.clone().count() > 1 && groups.all(|group| group.chars().all(|c| c == '='))
+    }
+
+    /// For each top border of a simple table with two columns or more, the border that ends the table, if
+    /// the borders show it.
+    ///
+    /// It is the last line equal to the top border before the first blank line, when three or more stand
+    /// there. The second of only two can be the header border, so it closes nothing. One pass from the last
+    /// line up finds them all, so that many tables with no blank line between do not multiply the work.
+    fn table_ends(lines: &[&str]) -> AHashMap<usize, usize> {
+        let mut ends = AHashMap::new();
+        // The last line of each border before the next blank line, and how many of them stand there ~keep
+        let mut borders: AHashMap<&str, (usize, usize)> = AHashMap::new();
+        for (index, line) in lines.iter().enumerate().rev() {
+            if line.trim().is_empty() {
+                // A new map: to clear a map that was large once costs its whole size each time ~keep
+                borders = AHashMap::new();
+            } else if Self::is_table_border(line) {
+                let (last, count) = borders.entry(line.trim_end()).or_insert((index, 0));
+                *count += 1;
+                if *count > 2 {
+                    ends.insert(index, *last);
+                }
+            }
+        }
+        ends
+    }
+
     /// For each border of a simple table with two columns or more, the next border at its column that
     /// ends a table: one with a blank line or nothing below it.
     fn table_closers(lines: &[&str]) -> AHashMap<usize, usize> {
         let mut closers = AHashMap::new();
         let mut closer_at_column = AHashMap::new();
         for (index, line) in lines.iter().enumerate().rev() {
-            let mut groups = line.split_whitespace();
-            let is_border = groups.clone().count() > 1 && groups.all(|group| group.chars().all(|c| c == '='));
-            if !is_border {
+            if !Self::is_table_border(line) {
                 continue;
             }
             let column = Self::column(line);
@@ -1612,7 +1662,8 @@ impl RstExtractor {
         let mut references = RstReferences::collect(&lines);
         references.budget = budget.map(std::cell::RefCell::new);
         let ends = Self::block_ends(&lines);
-        let literal = RstReferences::literal_lines(&lines, &ends);
+        let table_ends = RstReferences::table_ends(&lines);
+        let literal = RstReferences::literal_lines(&lines, &ends, &table_ends);
         let mut heading_char_order: Vec<char> = Vec::new();
         let mut has_overline_heading = false;
         let mut highlight_lang: Option<String> = None;
@@ -1908,7 +1959,7 @@ impl RstExtractor {
                     && !label.starts_with('#');
                 if is_citation {
                     let idx = b.push_citation(&full_text, label, None);
-                    // Markdown and HTML show the label as a footnote mark; plain output shows it in the text ~keep
+                    // The other formats show a footnote; plain output shows the label in the text ~keep
                     let plain = format!("[{label}] {full_text}");
                     b.merge_attribute(
                         idx,
@@ -2019,8 +2070,9 @@ impl RstExtractor {
             }
 
             if Self::is_simple_table_separator(trimmed) {
-                let end = Self::simple_table_closer(&lines, i)
-                    .map_or_else(|| Self::next_blank(&lines, i), |closer| closer + 1);
+                let end = table_ends
+                    .get(&i)
+                    .map_or_else(|| Self::next_blank(&lines, i), |&closer| closer + 1);
                 let cells = Self::parse_simple_table_cells(&lines[i..end]);
                 i = end;
                 if !cells.is_empty() {
@@ -2310,21 +2362,6 @@ impl RstExtractor {
             return false;
         }
         trimmed.contains('=')
-    }
-
-    /// The closing border of the simple table whose top border is `lines[start]`, if its borders show it.
-    ///
-    /// It is the last line equal to the top border before the first blank line, when three or more stand
-    /// there. The second of only two can be the header border, so it closes nothing.
-    fn simple_table_closer(lines: &[&str], start: usize) -> Option<usize> {
-        let top = lines[start].trim_end();
-        let borders: Vec<usize> = (start..Self::next_blank(lines, start))
-            .filter(|&index| lines[index].trim_end() == top)
-            .collect();
-        match borders[..] {
-            [_, _, .., last] if Self::simple_table_column_ranges(top).len() > 1 => Some(last),
-            _ => None,
-        }
     }
 
     /// Parse a simple RST table into cell rows.
@@ -3634,6 +3671,7 @@ Second paragraph.
             ".. footer:: See::\n\n   .. literalw\n",
             ".. note:: See::\n\n      .. quoted\n\n      .. literalw\n\n   Later.\n",
             ":field: x::\n\n      .. quoted\n\n      .. literalw\n\n   Later.\n",
+            ":field: x::\n\n      .. quoted\n\n    .. literalw\n\n   - item\n\n    text\n",
             "- item::\n\n     alpha\n\n     .. literalw\n",
             "- item::\n\n  .. literalw\n",
             "Text::\n\n   alpha\n\n   .. literalw\n",
@@ -3716,6 +3754,7 @@ Second paragraph.
             "-\titem::\n\n\t   alpha\n\n\t.. literalw\n",
             ":field: x::\n\n      alpha\n\n   .. literalw\n",
             "- :field: x::\n\n       alpha\n\n     .. literalw\n",
+            "- :field: x::\n\n      .. quoted\n\n      .. literalw\n\n text\n",
             "- one\n- item::\n\n     alpha\n\n  .. literalw\n",
             ":one: two\n:field: x::\n\n      alpha\n\n   .. literalw\n",
             "- one\n  more\n- item::\n\n     alpha\n\n  .. literalw\n",
@@ -4005,5 +4044,40 @@ Second paragraph.
             let lines = plain_lines(&rst);
             assert_eq!(lines[2..], TARGETS.lines().collect::<Vec<_>>(), "{lines:?}");
         }
+    }
+
+    #[test]
+    fn should_read_many_simple_tables_with_no_blank_line_between_in_linear_time() {
+        // Each table has a border of its own: a scan to the next blank line for each takes half a minute ~keep
+        let count = 5_000;
+        let rst: String = (0..count)
+            .map(|table| {
+                let columns: String = (0..14)
+                    .map(|bit| if table >> bit & 1 == 1 { "= " } else { "==" })
+                    .collect();
+                let border = format!("== {columns}=");
+                format!("{border}\na  b\n{border}\nc  d\n{border}\n")
+            })
+            .collect();
+        let started = web_time::Instant::now();
+        let doc = RstExtractor::build_internal_document(&rst, false);
+        assert!(started.elapsed().as_secs() < 10, "took {:?}", started.elapsed());
+        assert_eq!(doc.tables.len(), count);
+        assert!(doc.tables.iter().all(|table| table.cells.len() == 2));
+    }
+
+    #[test]
+    fn should_read_deeply_nested_fields_in_linear_time() {
+        // A scan of the whole body for each field reads the last lines 600 times ~keep
+        let depth = 600;
+        let mut rst: String = (0..depth)
+            .map(|level| format!("{}:a: b::\n", " ".repeat(level)))
+            .collect();
+        rst.push_str(&format!("{}text\n", " ".repeat(depth)).repeat(2_400));
+        let started = web_time::Instant::now();
+        let doc = RstExtractor::build_internal_document(&rst, false);
+        assert!(started.elapsed().as_secs() < 10, "took {:?}", started.elapsed());
+        let words: usize = doc.elements.iter().map(|e| e.text.matches("text").count()).sum();
+        assert_eq!(words, 2_400);
     }
 }
