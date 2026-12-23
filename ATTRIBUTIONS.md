@@ -367,7 +367,7 @@ Patched copy of `sysinfo` used through a Cargo path override:
 - **Source**: <https://github.com/GuillaumeGomez/sysinfo> v0.39.6, commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec`
 - **License**: MIT, Copyright (c) 2015 Guillaume Gomez (`vendored/sysinfo/LICENSE`, byte-identical to `LICENSE` in the upstream repository; commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec` is "Update crate version to `0.39.6`" dated 2026-07-09, tag `v0.39.6`, `Cargo.toml` version 0.39.6; verified via the GitHub API)
 - **Location**: `vendored/sysinfo/`
-- **Modifications**: iOS network backport and `try_update` for two atomic updates; details, patch checksum and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
+- **Modifications**: iOS network backport, `try_update` for two atomic updates, and upstream cgroup memory limit fixes `ce09e951` and `515e40d8`; details, patch checksums and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
 
 ---
 
