@@ -43,7 +43,7 @@ helm = "4.3.3"
 [env]
 BATS_LIB_REF = "{{vars.bats_lib_ref}}"
 # The ecosystems whose xberg bodies match the shared engine. rust, python, node, ruby, java and zig
-# carry repository specifics (extra locks, the parking_lot hold, the frozen bundle, mvn without a
+# carry repository specifics (extra locks, the frozen bundle, mvn without a
 # wrapper, a build.zig.zon with no URL to refresh) and run through mise-tasks/deps/local.sh
 # instead. ~keep
 DEPS_LANGS = "php go csharp elixir dart swift kotlin-android"
