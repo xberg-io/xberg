@@ -49,6 +49,10 @@ use crate::types::{ExcelSheet, ExcelWorkbook, ProcessingWarning};
 /// 100 million cells at ~64 bytes each = ~6.4 GB, which is a reasonable upper limit.
 const MAX_BOUNDING_BOX_CELLS: u64 = 100_000_000;
 
+/// Most rows and columns the sparse renderer lists in one table.
+const MAX_SPARSE_OUTPUT_ROWS: usize = 1000;
+const MAX_SPARSE_OUTPUT_COLS: usize = 50;
+
 /// Maximum number of formula/hyperlink/comment entries recorded per sheet in
 /// `ExcelWorkbook::metadata` before the list is truncated. Keeps the metadata
 /// map bounded for a pathological sheet with tens of thousands of formulas or
@@ -546,10 +550,8 @@ fn process_sparse_sheet_from_cells(
         });
     }
 
-    const MAX_OUTPUT_ROWS: usize = 1000;
-    const MAX_OUTPUT_COLS: usize = 50;
-    let display_rows = rows.len().min(MAX_OUTPUT_ROWS);
-    let display_cols = cols.len().min(MAX_OUTPUT_COLS);
+    let display_rows = rows.len().min(MAX_SPARSE_OUTPUT_ROWS);
+    let display_cols = cols.len().min(MAX_SPARSE_OUTPUT_COLS);
     let display_col_ids = &cols[..display_cols];
 
     let mut markdown = String::with_capacity(500 + cell_count * 20);

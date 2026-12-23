@@ -617,6 +617,18 @@ const VISIBLE_ALPHA: u8 = 128;
 #[cfg(feature = "image-encode")]
 const DARK_INK_ONE_IN: usize = 500;
 
+/// Background for a content-bearing transparent picture whose visible ink mixes dark and light
+/// colours: white hides its light ink and black its dark ink, while a light midtone keeps both
+/// readable to an OCR engine that ignores alpha.
+#[cfg(all(
+    feature = "image-encode",
+    any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    )
+))]
+const MIXED_INK_BACKGROUND: u8 = 152;
+
 /// Composite a transparent image onto a background for a consumer that ignores alpha: white, or
 /// black when the visible ink is light and has no dark ink with it. OCR reads dark ink on white;
 /// black is only for ink that would vanish on white, so any dark ink among the visible pixels
@@ -633,6 +645,23 @@ pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::Dynami
     flatten_rgba(&image.to_rgba8(), image.color().has_color())
 }
 
+/// The alpha floor for visible ink: [`VISIBLE_ALPHA`] when any pixel reaches it, otherwise alpha 1
+/// so a shape drawn only by faint alpha still counts.
+#[cfg(all(
+    feature = "image-encode",
+    any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    )
+))]
+fn visible_alpha_floor(rgba: &image::RgbaImage) -> u8 {
+    if rgba.pixels().any(|pixel| pixel[3] >= VISIBLE_ALPHA) {
+        VISIBLE_ALPHA
+    } else {
+        1
+    }
+}
+
 /// Whether the visible pixels all hold one flat colour, so the colour channels carry no content of
 /// their own and only the alpha channel shapes the picture. The visibility bar matches
 /// [`flatten_rgba`]: pixels at or above [`VISIBLE_ALPHA`] when there are any, otherwise alpha 1,
@@ -645,16 +674,54 @@ pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::Dynami
     )
 ))]
 fn visible_pixels_are_one_color(rgba: &image::RgbaImage) -> bool {
-    let min_alpha = if rgba.pixels().any(|pixel| pixel[3] >= VISIBLE_ALPHA) {
-        VISIBLE_ALPHA
-    } else {
-        1
-    };
+    let min_alpha = visible_alpha_floor(rgba);
     let mut ink: Option<[u8; 3]> = None;
     rgba.pixels().filter(|pixel| pixel[3] >= min_alpha).all(|pixel| {
         let color = [pixel[0], pixel[1], pixel[2]];
         *ink.get_or_insert(color) == color
     })
+}
+
+/// Background for a content-bearing transparent picture: it contrasts with ink of one polarity
+/// and uses [`MIXED_INK_BACKGROUND`] when dark and light ink both appear. Transparent pixels of a
+/// dark-on-black picture therefore become white, while a picture with light ink keeps it visible.
+#[cfg(all(
+    feature = "image-encode",
+    any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    )
+))]
+fn content_background(rgba: &image::RgbaImage) -> u16 {
+    let min_alpha = visible_alpha_floor(rgba);
+    let (dark, light) =
+        rgba.pixels()
+            .filter(|pixel| pixel[3] >= min_alpha)
+            .fold((false, false), |(dark, light), pixel| {
+                let [r, g, b, _] = pixel.0.map(u64::from);
+                let is_dark = (299 * r + 587 * g + 114 * b) / 1000 < LIGHT_INK_LUMA;
+                (dark || is_dark, light || !is_dark)
+            });
+    match (dark, light) {
+        (true, false) => u16::from(u8::MAX),
+        (false, true) => 0,
+        (true, true) => u16::from(MIXED_INK_BACKGROUND),
+        (false, false) => u16::from(u8::MAX),
+    }
+}
+
+#[cfg(feature = "image-encode")]
+fn composite_rgba(rgba: &image::RgbaImage, has_color: bool, background: u16) -> image::DynamicImage {
+    let flattened = image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0.map(u16::from);
+        image::Rgb([r, g, b].map(|channel| ((channel * a + background * (255 - a) + 127) / 255) as u8))
+    });
+    let flattened = image::DynamicImage::ImageRgb8(flattened);
+    if has_color {
+        flattened
+    } else {
+        image::DynamicImage::ImageLuma8(flattened.into_luma8())
+    }
 }
 
 #[cfg(feature = "image-encode")]
@@ -683,21 +750,14 @@ fn flatten_rgba(rgba: &image::RgbaImage, has_color: bool) -> Option<image::Dynam
     } else {
         255
     };
-    let flattened = image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
-        let [r, g, b, a] = rgba.get_pixel(x, y).0.map(u16::from);
-        image::Rgb([r, g, b].map(|channel| ((channel * a + background * (255 - a) + 127) / 255) as u8))
-    });
-    let flattened = image::DynamicImage::ImageRgb8(flattened);
-    Some(if has_color {
-        flattened
-    } else {
-        image::DynamicImage::ImageLuma8(flattened.into_luma8())
-    })
+    Some(composite_rgba(rgba, has_color, background))
 }
 
 /// The bytes an OCR backend should read for an embedded image: a PNG of the flattened image when
-/// it is a flat colour layer shaped only by its alpha, and `data` itself otherwise or when it
-/// cannot be flattened. A picture whose colour channels carry the content is handed over as stored.
+/// it has transparency, and `data` itself otherwise or when it cannot be flattened. A flat colour
+/// layer keeps the background its ink contrasts with; a content-bearing picture composites onto
+/// the background its dark and light ink need, so transparent pixels stored as black do not turn
+/// dark labels invisible.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
     all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
@@ -715,11 +775,17 @@ pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits
             return Ok(None);
         }
         let rgba = image.to_rgba8();
-        if !visible_pixels_are_one_color(&rgba) {
+        if rgba.pixels().all(|pixel| pixel[3] == u8::MAX) {
             return Ok(None);
         }
-        let Some(flattened) = flatten_rgba(&rgba, image.color().has_color()) else {
-            return Ok(None);
+        let has_color = image.color().has_color();
+        let flattened = if visible_pixels_are_one_color(&rgba) {
+            let Some(flattened) = flatten_rgba(&rgba, has_color) else {
+                return Ok(None);
+            };
+            flattened
+        } else {
+            composite_rgba(&rgba, has_color, content_background(&rgba))
         };
         let mut png = Vec::new();
         flattened

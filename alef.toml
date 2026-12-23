@@ -5556,6 +5556,11 @@ CFLAGS_x86_64_pc_windows_msvc = "/MD"
 CXXFLAGS_x86_64_pc_windows_msvc = "/MD"
 CFLAGS_i686_pc_windows_msvc = "/MD"
 CXXFLAGS_i686_pc_windows_msvc = "/MD"
+# cc-rs links `c++_shared` on Android by default, which no published artifact ships.
+CXXSTDLIB_aarch64_linux_android = "c++_static"
+CXXSTDLIB_armv7_linux_androideabi = "c++_static"
+CXXSTDLIB_i686_linux_android = "c++_static"
+CXXSTDLIB_x86_64_linux_android = "c++_static"
 
 [crates.readme]
 template_dir = "templates/readme"
