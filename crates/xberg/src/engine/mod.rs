@@ -1336,6 +1336,76 @@ mod tests {
         assert_eq!(cache.puts.load(Ordering::SeqCst), 0);
     }
 
+    #[cfg(not(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")))]
+    #[tokio::test]
+    async fn forced_ocr_without_ocr_support_is_rejected_before_single_and_batch_cache_lookups() {
+        let cached_result = ExtractionResult::single(ExtractedDocument {
+            content: "STALE-FORCED-OCR".to_string(),
+            ..Default::default()
+        });
+        let payload = extract_impl::encode_cached_result(&cached_result).unwrap();
+        let cache = Arc::new(StubCacheBackend {
+            cached_payload: payload,
+            gets: AtomicUsize::new(0),
+            puts: AtomicUsize::new(0),
+        });
+        let engine = Engine::builder().with_cache_backend(cache.clone()).build();
+        let forced = ExtractionConfig {
+            ocr_mode: crate::OcrMode::Force,
+            ..Default::default()
+        };
+
+        let single_error = engine
+            .extract(text_input("single"), &forced)
+            .await
+            .expect_err("a build without OCR must reject forced OCR before a cache hit");
+        assert!(
+            matches!(single_error, crate::XbergError::Validation { ref message, .. }
+                if message == crate::core::extractor::OCR_SUPPORT_UNAVAILABLE_MESSAGE),
+            "got: {single_error:?}"
+        );
+
+        let overridden = ExtractInput {
+            config: Some(crate::core::config::FileExtractionConfig {
+                ocr_mode: Some(crate::OcrMode::ForcePages { pages: vec![1] }),
+                ..Default::default()
+            }),
+            ..text_input("single override")
+        };
+        let override_error = engine
+            .extract(overridden.clone(), &ExtractionConfig::default())
+            .await
+            .expect_err("a per-input page-selection override must be validated before the cache");
+        assert!(
+            matches!(override_error, crate::XbergError::Validation { ref message, .. }
+                if message == crate::core::extractor::OCR_SUPPORT_UNAVAILABLE_MESSAGE),
+            "got: {override_error:?}"
+        );
+
+        let batch_error = engine
+            .extract_batch_with_input_options(
+                vec![ExtractInputWithOptions::new(overridden)],
+                &ExtractionConfig::default(),
+            )
+            .await
+            .expect_err("batch extraction must validate per-input overrides before the cache");
+        assert!(
+            matches!(batch_error, crate::XbergError::Validation { ref message, .. }
+                if message == crate::core::extractor::OCR_SUPPORT_UNAVAILABLE_MESSAGE),
+            "got: {batch_error:?}"
+        );
+        assert_eq!(
+            cache.gets.load(Ordering::SeqCst),
+            0,
+            "a rejected forced-OCR request must not consult the injected cache"
+        );
+        assert_eq!(
+            cache.puts.load(Ordering::SeqCst),
+            0,
+            "a rejected forced-OCR request must not write to the injected cache"
+        );
+    }
+
     #[tokio::test]
     async fn should_validate_config_before_single_and_batch_extraction() {
         let sink = Arc::new(RecordingProgressSink::default());

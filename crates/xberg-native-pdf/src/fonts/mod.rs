@@ -28,6 +28,7 @@ pub mod cid_cmap;
 pub mod cid_mappings;
 pub mod cmap;
 pub mod cmap_injector;
+mod cns_euc;
 pub mod encoding;
 pub mod encoding_normalizer;
 pub mod font_dict;

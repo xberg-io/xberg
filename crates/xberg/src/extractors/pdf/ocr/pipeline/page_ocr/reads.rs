@@ -153,6 +153,8 @@ impl PageOcrContext<'_> {
             mut native_ink_owned,
             #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
             mut native_placed_words,
+            #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+            mut hidden_layer_alignment,
             #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
             mut tall_source_used,
             #[cfg(feature = "pdf")]
@@ -1162,6 +1164,8 @@ impl PageOcrContext<'_> {
                 native_ink_owned,
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 native_placed_words,
+                #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                hidden_layer_alignment,
                 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
                 tall_source_used,
                 #[cfg(feature = "pdf")]
