@@ -79,5 +79,8 @@ mod tests {
     fn rejects_codes_outside_the_cns_euc_codespace() {
         assert_eq!(decode_cns_euc_char(0x81, false), None);
         assert_eq!(decode_cns_euc_char(0xA180, false), None);
+        assert_eq!(decode_cns_euc_char(0x8EA14141, false), None);
+        assert_eq!(decode_cns_euc_char(0x8E414445, false), None);
+        assert_eq!(decode_cns_euc_char(0x8EA1A1, false), None);
     }
 }
