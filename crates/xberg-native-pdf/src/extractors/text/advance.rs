@@ -1324,14 +1324,20 @@ impl<'doc> TextExtractor<'doc> {
                     let unpainted_white = drop_regions
                         .as_ref()
                         .is_some_and(|painted| !painted.iter().any(|region| region.intersects(&text_char.bbox)));
-                    // The pen is at `pos`; this character stands `char_index` widths along the baseline,
-                    // so its centre is half of `2 × char_index + 1` widths from there. ~keep
+                    // The pen is at `pos`; this character stands `char_index` steps along the writing axis,
+                    // so its centre is half of `2 × char_index + 1` steps from there. A step is the glyph
+                    // width, or in vertical writing the signed advance. ~keep
+                    let step = if wmode == 0 {
+                        char_width_device
+                    } else {
+                        rendered_advance_per_char
+                    };
                     let centre = xobjects::glyph_box_centre(
                         pos,
                         &rendering,
-                        (2 * char_index + 1) as f32 * char_width_device,
+                        (2 * char_index + 1) as f32 * step,
                         effective_font_size,
-                        self.state_stack.current().text_wmode,
+                        wmode,
                     );
                     if let Some(hold) = self.emit_hold()
                         && !unpainted_white

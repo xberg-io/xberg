@@ -384,6 +384,19 @@ fn a_vertical_line_is_judged_where_it_runs() {
             ("ABCDEF", "ABCDEF"),
             "inside, {placement}"
         );
+        // A box with no room above the pen or below the line: every character is judged inside its own place.
+        let (spans, characters) = vertical_line([90.0, 39.0, 110.0, 101.0], placement);
+        assert_eq!(
+            (spans.as_str(), characters.as_str()),
+            ("ABCDEF", "ABCDEF"),
+            "tight, {placement}"
+        );
+        // A 4 pt window on the middle of one glyph holds that character only. The middles are at y 95 to 45.
+        for (index, letter) in "ABCDEF".chars().enumerate() {
+            let middle = 95.0 - 10.0 * index as f32;
+            let (_, characters) = vertical_line([90.0, middle - 2.0, 110.0, middle + 2.0], placement);
+            assert_eq!(characters, letter.to_string(), "window {letter}, {placement}");
+        }
         // This box holds the place a level line of the same six glyphs would take.
         let (spans, characters) = vertical_line([60.0, 100.0, 80.0, 112.0], placement);
         assert_eq!((spans.as_str(), characters.as_str()), ("", ""), "outside, {placement}");
