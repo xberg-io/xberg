@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use xberg_native_pdf::layout::TextSpan;
 
-use super::text::{PageMarginFractions, baseline_is_inside_page_margins, page_vertical_bounds};
+use super::text::{PageMarginFractions, baseline_is_inside_page_margins};
 
 /// The captions of a page that lie inside its margins, from the top of the page down.
 ///
@@ -30,13 +30,14 @@ pub(crate) fn page_captions<P: AsRef<[TextSpan]>>(
 }
 
 /// [`page_captions`] for a caller that has not read the page's bounds.
+#[cfg(feature = "layout-detection")]
 pub(crate) fn page_captions_of(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     margins: PageMarginFractions,
     printed: &[TextSpan],
 ) -> crate::pdf::error::Result<Vec<TextSpan>> {
-    let bounds = page_vertical_bounds(doc, page_index)?;
+    let bounds = super::text::page_vertical_bounds(doc, page_index)?;
     Ok(page_captions(doc, page_index, bounds, margins, &HashSet::new(), || {
         printed
     }))
