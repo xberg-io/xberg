@@ -12,9 +12,10 @@ pub(super) fn apply_changes(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    restore_lines: bool,
 ) {
     apply_element_changes(primary, primary_lines, changes, new_lines);
-    apply_internal_changes(primary, primary_lines, changes, new_lines);
+    apply_internal_changes(primary, primary_lines, changes, new_lines, restore_lines);
     let raster = raster_size(primary);
     for doc in [&mut primary.ocr_internal_document, &mut primary.internal_document]
         .into_iter()
@@ -220,28 +221,30 @@ fn apply_internal_changes(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    restore_lines: bool,
 ) {
     let original_content = primary.content.clone();
+    let read_tables = restore_lines.then_some(primary.tables.as_slice());
     let render_matches = primary
         .ocr_internal_document
         .as_ref()
         .is_some_and(|doc| crate::rendering::render_plain(doc) == original_content);
     if let Some(mut doc) = primary.ocr_internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines, &primary.tables);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, read_tables);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.ocr_internal_document = Some(doc);
     }
     if let Some(mut doc) = primary.internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines, &primary.tables);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, read_tables);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.internal_document = Some(doc);
     }
     if !render_matches {
-        update_content_text(&mut primary.content, primary_lines, changes, new_lines, &primary.tables);
+        update_content_text(&mut primary.content, primary_lines, changes, new_lines, read_tables);
     }
 }
 
@@ -250,7 +253,7 @@ fn update_internal_document(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
-    read_tables: &[Arc<Table>],
+    read_tables: Option<&[Arc<Table>]>,
 ) {
     let mut remaining: Vec<usize> = (0..changes.len()).collect();
     for element in &mut doc.elements {
@@ -322,8 +325,10 @@ fn update_internal_document(
             unplaced.push(change);
         }
     }
-    let restored = absent_lines(&document_words(doc, read_tables), primary_lines, unplaced, |index| {
-        resolve_line_anchor(doc, primary_lines, changes, index).is_some()
+    let restored = read_tables.map_or_else(Vec::new, |read_tables| {
+        absent_lines(&document_words(doc, read_tables), primary_lines, unplaced, |index| {
+            resolve_line_anchor(doc, primary_lines, changes, index).is_some()
+        })
     });
     insert_internal_new_lines(doc, primary_lines, changes, &restored);
     insert_internal_new_lines(doc, primary_lines, changes, new_lines);
@@ -776,7 +781,7 @@ fn update_content_text(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
-    read_tables: &[Arc<Table>],
+    read_tables: Option<&[Arc<Table>]>,
 ) {
     let mut lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
     let positions = content_line_positions(&lines, primary_lines);
@@ -793,11 +798,16 @@ fn update_content_text(
             unplaced.push(change);
         }
     }
-    let cells = read_tables.iter().flat_map(|table| table.cells.iter().flatten());
+    let cells = read_tables
+        .into_iter()
+        .flatten()
+        .flat_map(|table| table.cells.iter().flatten());
     let words: Vec<&str> = lines.iter().chain(cells).flat_map(|line| words_in(line)).collect();
-    let restored = absent_lines(&words, primary_lines, unplaced, |index| {
-        let expected = updated_line_text(index, primary_lines, changes).trim_end();
-        lines.iter().any(|line| line.trim_end() == expected)
+    let restored = read_tables.map_or_else(Vec::new, |_| {
+        absent_lines(&words, primary_lines, unplaced, |index| {
+            let expected = updated_line_text(index, primary_lines, changes).trim_end();
+            lines.iter().any(|line| line.trim_end() == expected)
+        })
     });
     let mut insertions: Vec<(usize, &NewLine)> = Vec::new();
     for new_line in restored.iter().chain(new_lines) {

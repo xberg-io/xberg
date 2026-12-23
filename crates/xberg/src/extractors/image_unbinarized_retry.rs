@@ -786,7 +786,12 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
-    apply::apply_changes(primary, &primary_lines, &changes, &new_lines);
+    // On one raster the merge places its boxes as before, and a changed line that the text does not hold
+    // stays out. ~keep
+    let rasters_differ = apply::raster_size(primary)
+        .zip(apply::raster_size(candidate))
+        .is_some_and(|(first, second)| first != second);
+    apply::apply_changes(primary, &primary_lines, &changes, &new_lines, rasters_differ);
     true
 }
 

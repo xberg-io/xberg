@@ -1125,7 +1125,7 @@ fn of_two_rows_alike_only_the_changed_one_takes_new_word_boxes() {
         added_words: Vec::new(),
         words,
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    apply::apply_changes(&mut primary, &lines, &[change], &[], false);
     let sizes: Vec<usize> = word_lines_of(&primary).iter().map(Vec::len).collect();
     assert_eq!(sizes, [2, 3], "{:?}", word_lines_of(&primary));
 }
