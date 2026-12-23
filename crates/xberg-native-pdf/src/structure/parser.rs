@@ -457,12 +457,11 @@ fn parse_struct_elem(
         None => return Ok(None),
     };
 
-    let mapped = role_map.get(s_name);
-    let struct_type_str = mapped.map(|s| s.as_str()).unwrap_or(s_name);
+    let struct_type_str = resolve_role(s_name, role_map);
     let struct_type = StructType::from_str(struct_type_str);
 
     let mut struct_elem = StructElem::new(struct_type);
-    if mapped.is_some() {
+    if struct_type_str != s_name {
         struct_elem.source_role = Some(s_name.to_string());
     }
 
@@ -901,6 +900,25 @@ fn resolve_mcr_scope(
         "MCR /Stm has unknown subtype/pattern type; defaulting to page scope"
     );
     McidScope::Page(page)
+}
+
+/// Follows a `/RoleMap` chain until it reaches a standard type or a name already seen
+/// (ISO 32000-1 §14.7.3). The first step is taken from any name; a chain that leaves a
+/// standard type for names nothing resolves keeps that standard type. ~keep
+fn resolve_role<'a>(name: &'a str, role_map: &'a HashMap<String, String>) -> &'a str {
+    let is_custom = |name: &str| matches!(StructType::from_str(name), StructType::Custom(_));
+    let mut current = name;
+    let mut seen = HashSet::from([name]);
+    while let Some(next) = role_map.get(current).map(String::as_str) {
+        if !seen.insert(next) {
+            break;
+        }
+        current = next;
+        if !is_custom(current) {
+            return current;
+        }
+    }
+    if is_custom(name) { current } else { name }
 }
 
 #[cfg(test)]

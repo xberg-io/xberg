@@ -337,6 +337,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** tagged headings and other elements mapped through more than one `/RoleMap` step are recognised.
 - **pdf:** tagged reading order no longer gives a Form XObject's marked content the position of the page content that happens to carry the same MCID.
 - **android:** the Android libraries link the C++ standard library statically. The published `xberg-android` AAR needed `libc++_shared.so` without shipping it, so it failed to load in apps that did not bring their own. The AAR release gate now rejects a `NEEDED` library that is neither an Android system library nor packaged in the AAR.
 - **xlsx:** `spreadsheet_options.final_view` no longer expands far-apart cells into a dense table: a sheet whose stored cells span more than 100 million positions renders only its used rows and columns like the raw sparse path, so two cells at opposite corners stay a small table without gigabytes of memory (#4869).

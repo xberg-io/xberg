@@ -38,6 +38,7 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): `/RoleMap` chains are followed to a standard structure type**, stopping at a cycle.
 - **(pdf): Tagged reading order matches marked content by content stream and MCID.** Adds `ReadingOrderContext::mcid_scopes` and `with_scoped_mcid_order`; a struct literal of `ReadingOrderContext` must name the new field or use `..Default::default()`.
 
 ## [1.0.1] - 2026-08-20

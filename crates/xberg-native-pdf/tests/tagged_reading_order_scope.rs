@@ -1,10 +1,12 @@
-//! Tagged reading order keys marked content by the stream that draws it.
+//! Tagged reading order keys marked content by the stream that draws it, and role maps are
+//! followed to a standard type.
 
 mod common;
 
 use common::build_pdf_from_objects;
 use xberg_native_pdf::document::PdfDocument;
 use xberg_native_pdf::pipeline::order_page_spans;
+use xberg_native_pdf::structure::StructType;
 
 fn stream(dict: &str, data: &str) -> String {
     format!("<< {dict} /Length {} >>\nstream\n{data}\nendstream", data.len())
@@ -77,4 +79,41 @@ fn an_id_only_a_form_numbers_keeps_its_place() {
         &paragraph_tree("1 0"),
     );
     assert_eq!(ordered(&doc), ["FormText", "PageText"]);
+}
+
+fn role_of(role_map: &str) -> StructType {
+    let doc = tagged(
+        "BT /F1 12 Tf 60 700 Td /P <</MCID 0>> BDC (Title) Tj EMC ET",
+        "",
+        &[
+            (
+                7,
+                format!("<< /Type /StructTreeRoot /RoleMap << {role_map} >> /K [8 0 R] >>"),
+            ),
+            (
+                8,
+                "<< /Type /StructElem /S /Custom /P 7 0 R /Pg 3 0 R /K [0] >>".to_string(),
+            ),
+        ],
+    );
+    let tree = doc.structure_tree().expect("parse").expect("tree");
+    tree.root_elements[0].struct_type.clone()
+}
+
+#[test]
+fn a_role_map_chain_is_followed_to_a_standard_type() {
+    assert_eq!(role_of("/Custom /Heading /Heading /H1"), StructType::H1);
+}
+
+#[test]
+fn a_cyclic_role_map_ends() {
+    assert_eq!(
+        role_of("/Custom /Other /Other /Custom"),
+        StructType::Custom("Other".to_string())
+    );
+}
+
+#[test]
+fn a_chain_leaving_a_standard_type_for_an_unknown_one_keeps_the_standard_type() {
+    assert_eq!(role_of("/Custom /H2 /H2 /Unknown"), StructType::H2);
 }
