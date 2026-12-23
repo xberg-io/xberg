@@ -337,6 +337,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **xlsx:** `spreadsheet_options.final_view` chooses the sparse layout by visible content, not only a bounding box over 100 million positions, so a two-cell sheet just under that span stays a small table instead of allocating gigabytes (#4930).
+- **xlsx:** `spreadsheet_options.final_view` caps sparse rows and columns by visible content only: zeros hidden by the sheet, hidden number formats and merged cells no longer fill the 1000-row/50-column cap and drop a later visible value (#4931).
+- **xlsx:** the default view renders a tall sheet sparsely instead of skipping it when far-apart cells span far more rows than its populated cells justify, keeping its cells (#4932).
 - **pdf:** OCR page rendering, rasterization and the render-admission hook run off the extraction task, so `extraction_timeout_secs` returns near its limit instead of waiting for a slow render or hook, and a render that never returns no longer holds the extraction open (#4844).
 - **pdf:** a vertical-writing text column whose lower end runs past the page bottom or into the configured bottom margin is kept instead of dropped as footer furniture. The page margin filter measures an upright vertical span at the middle of its column rather than treating its lower edge as a horizontal baseline (#4908).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).

@@ -262,7 +262,8 @@
 /// Invalidate cached PDFs that lost a vertical-writing text column whose lower end fell past the page bottom or into the bottom margin (#4908). ~keep
 /// Invalidate cached results whose forced-OCR request was served with the native text layer by a build without OCR support (#4880). ~keep
 /// Invalidate cached OCR results of scanned pages whose unbinarized retry hid a whole second-read word behind a fragmented or weaker default-read box (#4910). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 159;
+/// Invalidate cached spreadsheets whose final view padded or truncated sparse rows/columns by blank rendered cells or kept far-apart cells dense, and whose default view skipped tall sparse sheets (#4930, #4931, #4932). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 160;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
