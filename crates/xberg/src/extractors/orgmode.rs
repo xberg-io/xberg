@@ -868,11 +868,13 @@ impl OrgModeExtractor {
                 continue;
             }
             let cells: Vec<String> = t
+                .strip_prefix('|')
+                .and_then(|row| row.strip_suffix('|'))
+                .unwrap_or_default()
                 .split('|')
                 .map(|cell| cell.trim().to_string())
-                .filter(|cell| !cell.is_empty())
                 .collect();
-            if !cells.is_empty() {
+            if cells.iter().any(|cell| !cell.is_empty()) {
                 let row_count = table_cells.len() + 1;
                 let width = widest_row.max(cells.len());
                 let Some(needed) = row_count.checked_mul(width) else {
@@ -1545,6 +1547,29 @@ mod tests {
         assert_eq!(
             crate::rendering::render_markdown(&document),
             "| Name | Age |\n| --- | --- |\n| Alice | 30 |\n"
+        );
+    }
+
+    #[test]
+    fn should_keep_empty_org_cells_in_their_column() {
+        let document = OrgModeExtractor::build_internal_document(
+            "| item | jan | feb |\n|------+-----+-----|\n| rent |     | 100 |\n| food | 20  |     |\n|      |     | 5   |\n|      |     |     |\n|\n| a || b |\n| short |",
+        );
+        assert_eq!(document.tables.len(), 1);
+        assert_eq!(
+            document.tables[0].cells,
+            vec![
+                vec!["item", "jan", "feb"],
+                vec!["rent", "", "100"],
+                vec!["food", "20", ""],
+                vec!["", "", "5"],
+                vec!["a", "", "b"],
+                vec!["short"],
+            ]
+        );
+        assert_eq!(
+            crate::rendering::render_markdown(&document),
+            "| item | jan | feb |\n| --- | --- | --- |\n| rent |  | 100 |\n| food | 20 |  |\n|  |  | 5 |\n| a |  | b |\n| short |  |  |\n"
         );
     }
 
