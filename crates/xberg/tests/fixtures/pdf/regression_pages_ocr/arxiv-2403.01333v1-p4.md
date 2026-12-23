@@ -160,7 +160,9 @@ h i The actuator noise is maximized by minimizing $k\kappa_{a}k_{2}$, the Simila
 
 $Q_{2}V^{T}$
 
-to ≥ 0 and $\mathrm{tr}&#91;Q_{2}&#93;\leq\gamma_{xF}$ . Maximum actrol magnitude is minimized by minimizing $\gamma_{x_{F}}$ . Therefore, the cost function for the optimization is min λ<sub>a</sub>kκ<sub>a</sub>k + λ<sub>**ω**</sub> kω<sub>c</sub>k + λ<sub>**x**</sub> γ , 2 c 2 F **x**<sub>F</sub>
+to ≥ 0 and $\mathrm{tr}&#91;Q_{2}&#93;\leq\gamma_{xF}$ . Maximum ac-
+
+trol magnitude is minimized by minimizing $\gamma_{x_{F}}$ . Therefore, the cost function for the optimization is min λ<sub>a</sub>kκ<sub>a</sub>k + λ<sub>**ω**</sub> kω<sub>c</sub>k + λ<sub>**x**</sub> γ , 2 c 2 F **x**<sub>F</sub>
 
 **κ** ,**ω** ,γ
 
@@ -186,11 +188,17 @@ We next present the result for $\mathcal{H}&#95;{2}$ optimal closed-loop
 
 Theorem 2. For the system in (3) with $D_{d}=0$, the state- root and the inverse are defined to be element-wise.
 
-Therefore, the optimal $\omega_{c},\gamma_{x_{F}}$ , and κ quantities maximum feedback gain that guarantees $\frac{d}{w_{a}}\rightarrow z{}&#95;{2}\leq\gamma$ **for a actuator degradation (as defined above) for which a state-**
+Therefore, the optimal $\omega_{c},\gamma_{x_{F}}$ , and κ quantities maximum
 
-**given** $γ ≥ 0$ **, with maximum actuator noise, and minimum feedback controller is able to achieve the user specified-**
+**feedback gain that guarantees**
 
-**control magnitude and rate, is given by the following convex optimization problem,**
+$\frac{d}{w_{a}}\rightarrow z{}&#95;{2}\leq\gamma$ **for a**
+
+**actuator degradation (as defined above) for which a state-**
+
+**given** $γ ≥ 0$ **, with maximum actuator noise, and minimum**
+
+**feedback controller is able to achieve the user specified- control magnitude and rate, is given by the following convex optimization problem,**
 
 $$
 {}_{\kappa_{a},\omega_{c},\gamma_{x}}\min_{Y,Q_{1},Q_{2}}\lambda_{a}k\kappa_{a}k_{2}+\lambda_{\omega_{c}}k\omega_{c}k_{p}+\lambda_{x_{F}}\gamma_{x_{F}},
@@ -288,6 +296,4 @@ We apply the results to the design of a full-state feedback controller for a mod
 
 - 
 
-¯ (angle-of-attack), q (pitch rate); with trim value $θ = 5.95$ , ¯
-
-V${}&#95;{t}=900ft/s,\alpha=5.95^{\circ},q$¯ ¯ = 7.85 deg/s. The control variables are T (thrust), $\delta_{e}$ (elevator angle), and $\delta_{lef}$ (leading ¯ ¯ flap); with trim values T $=10461.84\ lb,\delta_{e}=-3.82^{\circ}$, and $\delta_{lef}=12.42^{\circ}$. We assume the aircraft experiences disturbance in the angle-of-attack α, with $W_{d}=0.01.$ The open-loop system in (2) is given by the following system matrices
+¯ (angle-of-attack), q (pitch rate); with trim value θ = 5.95 , ¯V${}&#95;{t}=900ft/s,\alpha=5.95^{\circ},q$¯ ¯ = 7.85 deg/s. The control variables are T (thrust), $\delta_{e}$ (elevator angle), and $\delta_{lef}$ (leading ¯ ¯ flap); with trim values T $=10461.84\ lb,\delta_{e}=-3.82^{\circ}$, and $\delta_{lef}=12.42^{\circ}$. We assume the aircraft experiences disturbance in the angle-of-attack α, with $W_{d}=0.01.$ The open-loop system in (2) is given by the following system matrices
