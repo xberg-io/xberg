@@ -456,13 +456,13 @@ fn a_combining_mark_of_an_ocr_layer_stays_on_its_letter() {
     assert_lines(&lines, &text);
 }
 
-/// A drawn page is not rebuilt, so a word in two sizes of letters stays one word.
+/// A drawn page is not rebuilt, so a word drawn in two pieces with a small gap stays one word.
 #[test]
-fn a_word_of_a_drawing_in_two_letter_sizes_stays_whole() {
+fn a_word_of_a_drawing_in_two_pieces_stays_whole() {
     let mut page = drawing(3.5, 8.0);
-    page.lines.push("HARBOUR".to_owned());
-    page.put(72.0, 400.0, "H", 11.0);
-    page.put(72.0 + width("H", 11.0), 400.0, "ARBOUR", 8.0);
+    page.lines.push("Harbour".to_owned());
+    page.put(72.0, 400.0, "Har", 8.0);
+    page.put(72.0 + width("Har", 8.0) + 0.6, 400.0, "bour", 8.0);
     page.add_marks();
     assert_words(&page, &page.text());
 }
