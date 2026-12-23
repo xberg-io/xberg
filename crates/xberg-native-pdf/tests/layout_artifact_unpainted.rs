@@ -112,7 +112,8 @@ fn a_change_between_painting_modes_keeps_one_word() {
     assert_eq!(spans, [("Outlinedword".to_string(), Some(ArtifactType::Layout))]);
 }
 
-/// Two text arrays are two runs that the span merge would join, and a joined span has one tag.
+/// Two text arrays are two runs that the span merge would join, and a joined span has one tag. Unpainted spans
+/// follow the shown ones.
 #[test]
 fn unpainted_and_shown_runs_do_not_join() {
     let spans = layout_line("3 Tr [(Hidden head )] TJ 0 Tr [(shown tail)] TJ");
@@ -120,8 +121,8 @@ fn unpainted_and_shown_runs_do_not_join() {
     assert_eq!(
         spans,
         [
-            ("Hidden head".to_string(), Some(ArtifactType::UnpaintedLayout)),
             ("shown tail".to_string(), Some(ArtifactType::Layout)),
+            ("Hidden head".to_string(), Some(ArtifactType::UnpaintedLayout)),
         ]
     );
 }
@@ -250,6 +251,23 @@ fn a_layout_run_nested_in_another_artifact_takes_its_type() {
 
         assert_eq!(spans_of(&content), [("Nested".to_string(), Some(tag))]);
     }
+}
+
+/// An unpainted copy drawn between two shown runs of one word does not split the word.
+#[test]
+fn an_unpainted_run_does_not_split_a_shown_word() {
+    let run = |x: f32, mode: u8, text: &str| format!("q BT /F1 11 Tf {x} 700 Td {mode} Tr ({text}) Tj ET Q\n");
+    // "Mari" is 23.83 points wide in 11 point Helvetica.
+    let content = format!(
+        "{}/Artifact << /Type /Layout >> BDC\n{}EMC\n{}",
+        run(72.0, 0, "Mari"),
+        run(72.0, 3, "Mari"),
+        run(95.83, 0, "gold")
+    );
+
+    let spans = spans_of(&content);
+
+    assert!(spans.contains(&("Marigold".to_string(), None)), "{spans:?}");
 }
 
 #[test]

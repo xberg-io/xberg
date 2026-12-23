@@ -390,10 +390,6 @@ impl<'doc> TextExtractor<'doc> {
         y_rounded == prev_y && (x - prev_x_val).abs() < threshold && span.text == prev_txt
     }
 
-    fn is_unpainted_layout(span: &TextSpan) -> bool {
-        span.artifact_type == Some(ArtifactType::UnpaintedLayout)
-    }
-
     /// Content-based deduplication — require positions to OVERLAP. Split out
     /// of `deduplicate_overlapping_spans`. Short runs are included so a fake-bold
     /// overprint is deduplicated, on the per-glyph advance bar PHASE 1 uses, so
@@ -443,8 +439,7 @@ impl<'doc> TextExtractor<'doc> {
         let mut prev_x: Option<f32> = None;
         // The most recent positions a string was kept at: one slot misses an overprint. ~keep
         const MAX_TRACKED_POSITIONS: usize = 32;
-        // ~keep Unpainted layout text is filtered out later, so it must not stand for a shown copy, or the reverse.
-        let mut seen_content: [AHashMap<String, Vec<(f32, f32)>>; 2] = Default::default();
+        let mut seen_content: AHashMap<String, Vec<(f32, f32)>> = AHashMap::new();
 
         let mut geometric_skips = 0;
         let mut content_skips = 0;
@@ -459,13 +454,9 @@ impl<'doc> TextExtractor<'doc> {
                 x,
                 prev_y_rounded,
                 prev_x,
-                deduplicated
-                    .last()
-                    .filter(|kept| Self::is_unpainted_layout(kept) == Self::is_unpainted_layout(&span))
-                    .map(|kept| kept.text.as_str()),
+                deduplicated.last().map(|kept| kept.text.as_str()),
             );
-            let seen = &mut seen_content[usize::from(Self::is_unpainted_layout(&span))];
-            let content_duplicate = Self::is_content_duplicate_span(&span, seen);
+            let content_duplicate = Self::is_content_duplicate_span(&span, &seen_content);
 
             if geometric_duplicate {
                 geometric_skips += 1;
@@ -474,7 +465,7 @@ impl<'doc> TextExtractor<'doc> {
             } else {
                 prev_y_rounded = Some(y_rounded);
                 prev_x = Some(x);
-                let at = seen.entry(span.text.clone()).or_default();
+                let at = seen_content.entry(span.text.clone()).or_default();
                 if at.len() == MAX_TRACKED_POSITIONS {
                     at.remove(0);
                 }
@@ -565,7 +556,7 @@ impl<'doc> TextExtractor<'doc> {
         // (shorter candidates rely on downstream positional dedup). ~keep
         const CELL: f32 = 16.0;
         type Grid = AHashMap<(i32, i32), Vec<crate::geometry::Rect>>;
-        let mut seen: AHashMap<(bool, String), Grid> = AHashMap::new();
+        let mut seen: AHashMap<String, Grid> = AHashMap::new();
         let mut kept: Vec<TextSpan> = Vec::with_capacity(old_len);
         let mut skipped = 0usize;
         for span in spans {
@@ -574,7 +565,7 @@ impl<'doc> TextExtractor<'doc> {
                 kept.push(span);
                 continue;
             }
-            let key = (Self::is_unpainted_layout(&span), trimmed.to_ascii_lowercase());
+            let key = trimmed.to_ascii_lowercase();
             let b = span.bbox;
             let cx = ((b.x + b.width * 0.5) / CELL).floor() as i32;
             let cy = ((b.y + b.height * 0.5) / CELL).floor() as i32;
