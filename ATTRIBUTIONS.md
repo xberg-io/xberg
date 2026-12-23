@@ -321,6 +321,7 @@ The chunking submodule `crates/xberg/src/chunking/text_splitter/` is a trimmed i
 - Dropped the `tiktoken-rs` sizer — unused.
 - Rebuilt against `tokenizers 0.23`.
 - Reconciled with upstream fixes up to v0.33.5: probed chunks are cached at their starting offset (b961563), and the `tokenizers` sizer counts tokens by attention mask so content sharing the padding id is counted (e461f1a). Tokenizers loaded through `chunking::tokenizer_cache` have embedded truncation disabled, as upstream v0.31.0 advises.
+- Ported upstream's distant-section probe (da32637, upstream issue #1177; as in v0.33.6), which the reconciliation above had missed: level selection measures exponentially spaced prefixes of a long section on lower semantic boundaries instead of the whole section. It differs from upstream in keeping the `max_size_for_bytes` guard, keeping the mark-only retry filter, not probing the fallback levels, which only see a bounded window, and not letting a prefix decide when its size is a substitute (a tokenizer backend counting nothing in it).
 - Renamed feature gate `tokenizers` → `chunking-tokenizers`; the `markdown` splitter is always available because `pulldown-cmark` is already a non-optional xberg dependency.
 - Tightened visibility on internal types to `pub(crate)`.
 - Path rewiring: upstream `crate::*` paths inside the inlined module rewritten relative to the new submodule root.
