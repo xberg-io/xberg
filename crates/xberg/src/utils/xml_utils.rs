@@ -38,6 +38,45 @@ pub(crate) fn decode_xml_to_utf8(content: &[u8]) -> (String, bool) {
     )
 }
 
+/// Convert an XML part of an office package to UTF-8 without a byte order mark.
+///
+/// ECMA-376 Part 2 allows a part to be UTF-8 or UTF-16. The byte order mark is dropped because
+/// `quick_xml` skips it without counting it, which makes `buffer_position()` unusable as an offset
+/// into the part. Bytes that are not valid UTF-16 are returned unchanged, so the caller's UTF-8
+/// check reports the part instead of reading replacement characters as text.
+#[cfg(any(feature = "office", feature = "excel", feature = "excel-wasm"))]
+pub(crate) fn package_xml_to_utf8(mut bytes: Vec<u8>) -> Vec<u8> {
+    let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(&bytes) else {
+        return bytes;
+    };
+    if encoding == encoding_rs::UTF_8 {
+        bytes.drain(..bom_len);
+        return bytes;
+    }
+    match encoding.decode_without_bom_handling_and_without_replacement(&bytes[bom_len..]) {
+        Some(text) => text.into_owned().into_bytes(),
+        None => bytes,
+    }
+}
+
+/// Whether an office package member is an XML part or a relationships part.
+#[cfg(any(feature = "office", feature = "excel", feature = "excel-wasm"))]
+pub(crate) fn is_xml_part(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("xml") || extension.eq_ignore_ascii_case("rels"))
+}
+
+/// Read an XML part of an office package to a string, see [`package_xml_to_utf8`].
+///
+/// The caller bounds `part`; UTF-16 text grows by at most half when it becomes UTF-8.
+#[cfg(feature = "office")]
+pub(crate) fn read_package_xml(mut part: impl std::io::Read) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    part.read_to_end(&mut bytes)?;
+    String::from_utf8(package_xml_to_utf8(bytes))
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 /// Borrows an XML tag name as a string.
 ///
 /// quick-xml decodes names to `&str` at parse time, so this no longer decodes
