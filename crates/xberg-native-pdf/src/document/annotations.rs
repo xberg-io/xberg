@@ -170,7 +170,8 @@ impl PdfDocument {
     ) -> Option<(String, f32)> {
         let mut painted = self.ap_stream_spans(dict, excluded_layers)?;
         if let Some(clip) = self.appearance_bbox(dict) {
-            painted.retain(|span| holds_centre(&clip, &span.page_bbox()));
+            // A run that reaches into the box is shown in part, so it is kept whole. ~keep
+            painted.retain(|span| clip.intersects(&span.page_bbox()));
         }
         let text = painted
             .iter()
@@ -1070,13 +1071,6 @@ impl PdfDocument {
 
 /// The most push buttons of one page whose captions are read.
 const MAX_PUSH_BUTTONS_PER_PAGE: usize = 512;
-
-/// Whether the centre of `inner` lies in `outer`, give or take a point.
-fn holds_centre(outer: &crate::geometry::Rect, inner: &crate::geometry::Rect) -> bool {
-    let x = inner.x + inner.width / 2.0;
-    let y = inner.y + inner.height / 2.0;
-    x >= outer.x - 1.0 && x <= outer.x + outer.width + 1.0 && y >= outer.y - 1.0 && y <= outer.y + outer.height + 1.0
-}
 
 /// Whether the spans at the caption's box already read its words, whole and in order.
 /// A span is at the box when it shares a column with it and its middle is level with it,

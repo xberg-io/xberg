@@ -41,10 +41,21 @@ pub(crate) fn page_captions_of(
 /// `spans` are the spans `text` was assembled from, in the order it reads them. No line
 /// of `text` is split or changed. ~keep
 pub(crate) fn insert_into_text(text: &mut String, captions: &[TextSpan], spans: &[TextSpan]) {
-    // From the last caption up, so that captions that share an anchor keep their order. ~keep
-    for caption in captions.iter().rev() {
-        let at = anchor(spans, caption).map_or(0, |index| line_end_after(text, &spans[..=index]));
-        let line = caption.text.as_str();
+    if captions.is_empty() {
+        return;
+    }
+    // Once for all captions: a span that `text` does not hold as written is searched to its end. ~keep
+    let ends = read_ends(text, spans);
+    let mut places: Vec<(usize, &str)> = captions
+        .iter()
+        .map(|caption| {
+            let read = anchor(spans, caption).map_or(0, |index| ends[index]);
+            (line_end(text, read), caption.text.as_str())
+        })
+        .collect();
+    // A stable sort keeps the order of captions that share a place. ~keep
+    places.sort_by_key(|&(at, _)| at);
+    for &(at, line) in places.iter().rev() {
         if text.is_empty() {
             text.push_str(line);
         } else if at == 0 {
@@ -68,15 +79,23 @@ fn anchor(spans: &[TextSpan], caption: &TextSpan) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
-/// Where the line that holds the last of `spans` ends, or 0 when `text` reads none of them.
-fn line_end_after(text: &str, spans: &[TextSpan]) -> usize {
+/// For each span, how far into `text` the spans up to it are read.
+fn read_ends(text: &str, spans: &[TextSpan]) -> Vec<usize> {
     let mut read = 0;
-    for span in spans {
-        let words = span.text.trim();
-        if let Some(found) = text[read..].find(words) {
-            read += found + words.len();
-        }
-    }
+    spans
+        .iter()
+        .map(|span| {
+            let words = span.text.trim();
+            if let Some(found) = text[read..].find(words) {
+                read += found + words.len();
+            }
+            read
+        })
+        .collect()
+}
+
+/// Where the line that holds byte `read` of `text` ends, or 0 when nothing is read.
+fn line_end(text: &str, read: usize) -> usize {
     if read == 0 {
         return 0;
     }

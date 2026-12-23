@@ -350,6 +350,16 @@ fn text_outside_the_box_of_the_appearance_is_not_a_caption() {
 }
 
 #[test]
+fn a_caption_that_runs_past_its_box_still_reads() {
+    // The viewer shows the start of the text; most of its width is outside the box.
+    let narrow = Button {
+        bbox: "0 0 40 24",
+        ..Default::default()
+    };
+    assert_eq!(reads(&[narrow], CAPTION), 1);
+}
+
+#[test]
 fn one_page_reads_at_most_512_push_buttons() {
     let rects: Vec<String> = (0..600)
         .map(|index| {
