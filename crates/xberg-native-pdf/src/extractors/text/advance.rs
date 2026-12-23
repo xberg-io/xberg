@@ -778,9 +778,7 @@ impl<'doc> TextExtractor<'doc> {
             -offset / 1000.0 * state.font_size
         };
         *last += adv;
-        let trailing_offset = buffer.trailing_offset + adv;
-        buffer.add_width(adv);
-        buffer.trailing_offset = trailing_offset;
+        buffer.add_offset_width(adv);
         buffer.pullback = (buffer.pullback - adv).max(0.0);
     }
 

@@ -2336,6 +2336,13 @@ impl TjBuffer {
         }
     }
 
+    /// Adds the width of a `TJ` offset, which is trailing until a glyph follows it. ~keep
+    fn add_offset_width(&mut self, width: f32) {
+        let trailing_offset = self.trailing_offset + width;
+        self.add_width(width);
+        self.trailing_offset = trailing_offset;
+    }
+
     /// Keeps the width that a continuing `Tm` set, for a `TJ` whose leading offset marks the word gap
     /// at that pen: the offset, not the run's width, then carries the gap.
     fn keep_continuing_tm_width(&mut self) {

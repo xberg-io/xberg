@@ -404,7 +404,7 @@ impl<'doc> TextExtractor<'doc> {
                                 if measure_replacement
                                     && let Some(buffer) = replacement.as_mut().or(self.tj_span_buffer.as_mut())
                                 {
-                                    buffer.add_width(advance);
+                                    buffer.add_offset_width(advance);
                                 }
                             }
                         }

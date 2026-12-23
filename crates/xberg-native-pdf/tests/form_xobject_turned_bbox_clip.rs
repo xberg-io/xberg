@@ -448,6 +448,21 @@ fn a_word_on_a_turned_page_before_a_backward_offset_is_judged_by_its_glyphs() {
     assert_eq!(widths, [-42.0]);
 }
 
+/// The same under `/ActualText`, where the replacement text takes its width from the `TJ` array.
+#[test]
+fn a_replaced_word_before_a_backward_offset_is_judged_by_its_glyphs() {
+    for shows in ["[(abc) 6000] TJ", "(abc) Tj [6000] TJ", "[(abc) -6000] TJ"] {
+        let content = format!("/Span << /ActualText (KE1) >> BDC BT /F1 10 Tf 0 1 -1 0 100 50 Tm {shows} ET EMC");
+        let word = |bbox| shown(&content, bbox, "1 0 0 1 100 300");
+        assert_eq!(word([85.0, 46.0, 105.0, 72.0]), ("1EK".into(), "1EK".into()), "{shows}");
+        assert_eq!(
+            word([85.0, 20.0, 105.0, 45.0]),
+            (String::new(), String::new()),
+            "{shows}"
+        );
+    }
+}
+
 /// Only the offsets after the last glyph are left out: here the offset between the two words stays in the
 /// run of 16 points, whose middle lies before the box.
 #[test]
