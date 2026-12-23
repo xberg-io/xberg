@@ -7,8 +7,9 @@ use std::borrow::Cow;
 
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::internal::{
-    ElementKind, InternalDocument, InternalElement, LIST_ITEM_SOURCE_LABEL_ATTRIBUTE, RelationshipKind,
-    RelationshipTarget, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE, is_internal_only_attribute,
+    ElementKind, InternalDocument, InternalElement, KML_FIELD_NAME_ATTRIBUTE, LIST_ITEM_SOURCE_LABEL_ATTRIBUTE,
+    RelationshipKind, RelationshipTarget, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE,
+    is_internal_only_attribute,
 };
 
 const MAX_INLINE_ANNOTATION_DEPTH: usize = 32;
@@ -748,8 +749,9 @@ pub(crate) fn is_readable_xml_attribute_value(value: &str) -> bool {
     words >= 2 && numbers <= words
 }
 
-/// The readable prose values among an element's attributes, in attribute-key order with duplicate
-/// values removed. Shared by Markdown, HTML, Djot, JSON and DocTags so they keep the same selection.
+/// The attribute values a structured renderer writes for an element, in attribute-key order with
+/// duplicate values removed: the readable prose values, and the `name` of a KML data field. Shared by
+/// Markdown, HTML, Djot, JSON and DocTags so they keep the same selection.
 pub(crate) fn readable_xml_attribute_values(attributes: Option<&ahash::AHashMap<String, String>>) -> Vec<String> {
     let Some(attributes) = attributes else {
         return Vec::new();
@@ -769,9 +771,10 @@ pub(crate) fn readable_xml_attribute_values(attributes: Option<&ahash::AHashMap<
         .map(|(key, value)| (key.as_str(), value.trim()))
         .collect();
     entries.sort_by_key(|(key, _)| *key);
+    let names_a_field = attributes.contains_key(KML_FIELD_NAME_ATTRIBUTE);
     let mut values = Vec::new();
-    for (_, value) in entries {
-        if is_readable_xml_attribute_value(value) {
+    for (key, value) in entries {
+        if (names_a_field && key == "name") || is_readable_xml_attribute_value(value) {
             let normalized = value.split_whitespace().collect::<Vec<_>>().join(" ");
             if !values.contains(&normalized) {
                 values.push(normalized);

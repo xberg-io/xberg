@@ -36,6 +36,10 @@ and in the upstream project itself.
   `TrueTypeFont::num_glyphs()` caps larger upstream counts at 65,535; width-table work stays bounded to that range.
   Font ascenders and descenders use normalized above/below-baseline signs.
 
+### Fixed
+
+- **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
+
 ## [1.0.1] - 2026-08-20
 
 Vendoring-preparation release. Everything here is in service of moving this crate into the

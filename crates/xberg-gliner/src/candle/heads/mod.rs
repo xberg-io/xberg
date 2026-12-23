@@ -1,12 +1,11 @@
 //! GLiNER2 inference heads (Candle).
 //!
 //! `token_gather`, `schema_gather`, `scorer` are parameter-free utilities.
-//! `span_rep`, `count_pred`, `count_lstm` are parametric (Task 5b). The
-//! `classifier` head from anno is intentionally NOT ported; this crate
-//! ships `extract_ner` parity only (see plan Global Constraints).
+//! `span_rep`, `count_lstm` are parametric (Task 5b). The
+//! `classifier` and `count_pred` heads are intentionally not loaded; this
+//! crate ships `extract_ner` only, and entity schemas do not use either.
 
 pub mod count_lstm;
-pub mod count_pred;
 pub mod schema_gather;
 pub mod scorer;
 pub mod span_rep;
@@ -23,11 +22,10 @@ use std::path::Path;
 use candle_core::Device;
 use candle_nn::VarBuilder;
 
-/// Container for the three parametric inference heads.
+/// Container for the two parametric inference heads.
 pub struct AllHeads {
     pub span_rep: span_rep::SpanRep,
     pub count_lstm: count_lstm::CountLstmFixed,
-    pub count_pred: count_pred::CountPred,
 }
 
 impl AllHeads {
@@ -74,13 +72,7 @@ impl AllHeads {
             .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("span_rep load: {e}")))?;
         let count_lstm = count_lstm::CountLstmFixed::from_var_builder(&vb.pp("count_embed"), device)
             .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("count_embed load: {e}")))?;
-        let count_pred = count_pred::CountPred::from_var_builder(&vb.pp("count_pred"))
-            .map_err(|e| crate::candle::GlinerCandleError::Backend(format!("count_pred load: {e}")))?;
 
-        Ok(Self {
-            span_rep,
-            count_lstm,
-            count_pred,
-        })
+        Ok(Self { span_rep, count_lstm })
     }
 }

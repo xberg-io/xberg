@@ -76,8 +76,46 @@ impl EncodedCellAnnotations {
     }
 }
 
-/// Publish each table element's cell equations and scripts as `Table::cell_annotations`, leaving
-/// `cells` as plain text. A table without such an element keeps what it has. ~keep
+/// Validate `records` against `cells` and map each annotation by grid position.
+///
+/// A record with an out-of-bounds position, an unsupported kind or a range that does not fit its
+/// cell text drops the set, matching the cached internal attribute validation. ~keep
+pub(crate) fn annotations_from_records(
+    cells: &[Vec<String>],
+    records: &[crate::types::TableCellAnnotation],
+) -> AHashMap<(usize, usize), Vec<TextAnnotation>> {
+    let mut annotations = AHashMap::new();
+    for record in records {
+        let Some(text) = cells
+            .get(record.row as usize)
+            .and_then(|row| row.get(record.col as usize))
+        else {
+            return AHashMap::new();
+        };
+        let annotation = record.annotation.clone();
+        let valid = if annotation.kind.math_display().is_some() {
+            super::common::valid_math_annotation(text, &annotation)
+        } else {
+            super::table_scripts::is_renderable_annotation(text, &annotation)
+        };
+        if !valid {
+            return AHashMap::new();
+        }
+        annotations
+            .entry((record.row as usize, record.col as usize))
+            .or_insert_with(Vec::new)
+            .push(annotation);
+    }
+    annotations
+}
+
+/// The annotations of `table`'s cells when published on the table itself.
+pub(crate) fn table_annotations(table: &crate::types::Table) -> AHashMap<(usize, usize), Vec<TextAnnotation>> {
+    annotations_from_records(&table.cells, &table.cell_annotations)
+}
+
+/// Publish each table element's cell equations and inline markup as `Table::cell_annotations`,
+/// leaving `cells` as plain text. A table without such an element keeps what it has. ~keep
 pub(crate) fn publish_cell_annotations(doc: &mut crate::types::internal::InternalDocument) {
     for element in &doc.elements {
         let crate::types::internal::ElementKind::Table { table_index } = element.kind else {

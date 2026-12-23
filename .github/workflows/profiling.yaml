@@ -875,7 +875,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MISE_ENV: ci
-      MISE_RUBY_VERSION: "3.2.11"
+      MISE_RUBY_VERSION: "3.3.13"
     timeout-minutes: 60
     permissions:
       contents: read
@@ -985,7 +985,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MISE_ENV: ci
-      MISE_RUBY_VERSION: "3.2.11"
+      MISE_RUBY_VERSION: "3.3.13"
     timeout-minutes: 60
     permissions:
       contents: read

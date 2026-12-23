@@ -27,6 +27,7 @@ pub use reading_order::graph_based_reading_order;
 pub use region_classifier::{RegionClass, classify_region};
 pub use text_block::{
     Color, FontWeight, InkExtent, PageText, TextBlock, TextChar, TextLine, TextSpan, TextStyle, TextStyles, Word,
+    column_layout_spans,
 };
 
 pub use bold_validation::{BoldGroup, BoldMarkerDecision, BoldMarkerValidator};
