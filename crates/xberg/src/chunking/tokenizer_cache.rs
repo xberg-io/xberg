@@ -303,13 +303,6 @@ fn whitespace_token_estimate(text: &str) -> usize {
     text.split_whitespace().count()
 }
 
-/// Registers `tokenizer` under the cache key `model` resolves to, so offline tests can drive
-/// the `ChunkSizing::Tokenizer { model }` path without network access.
-#[cfg(test)]
-pub(crate) fn seed_pretrained_for_test(model: &str, tokenizer: Arc<tokenizers::Tokenizer>) {
-    TOKENIZER_CACHE.insert(cache_key(&TokenizerSource::Pretrained(model)), tokenizer);
-}
-
 /// Bound the resident engines of this module's cache, or lift the bound with `None`.
 pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
     TOKENIZER_CACHE.set_limit(max_resident);
