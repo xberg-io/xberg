@@ -533,6 +533,11 @@ fn collect_widget_field_values(doc: &xberg_native_pdf::PdfDocument, page_index: 
     let mut widgets: Vec<(f64, String)> = annotations
         .into_iter()
         .filter(|a| a.subtype_enum == xberg_native_pdf::AnnotationSubtype::Widget)
+        .filter(|a| {
+            !a.flags.is_invisible()
+                && !a.flags.is_hidden()
+                && !a.flags.contains(xberg_native_pdf::AnnotationFlags::NO_VIEW)
+        })
         .filter_map(|a| {
             let value = a.field_value?.trim().to_string();
             if value.is_empty() {

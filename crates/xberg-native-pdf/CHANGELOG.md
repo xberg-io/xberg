@@ -22,6 +22,9 @@ and in the upstream project itself.
   `PdfDocument::dropped_white_text_spans()` returns `(page index, span count)` for each page that dropped some.
 - **(pdf): `Color::is_white()` tells whether every channel of a colour reaches the white-paint threshold.**
   The text reader and the painted-region check use the same threshold.
+- **(pdf): `FormExtractor::field_is_hidden` reports whether a form field's widget is suppressed by `/F` (`Invisible`, `Hidden`, or `NoView`), resolving indirect `/F` entries and treating a `/Kids` field as hidden only when all its kids are hidden.**
+- **(pdf): `PdfDocument::extract_page_spans_filtered_with_options` (doc-hidden) extracts ordered page spans with optional-content layers excluded and optional CMSY witnesses.**
+  The structured extraction path uses it to omit default-off optional-content layers in Markdown, Djot, and HTML output.
 
 ### Removed
 
@@ -38,14 +41,15 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).
 - **pdf:** images whose colour space is a one-element array such as `[/DeviceRGB]` are rendered and extracted.
-- **pdf:** a PNG-predicted stream with a partial last row keeps the bytes it holds instead of failing to decode.
+- **pdf:** a PNG-predicted stream with a partial last row after at least one whole row keeps the bytes it holds instead of failing to decode.
 - **pdf:** a JPEG 2000 codestream declaring more tiles than it can hold is refused before decoding.
 - **pdf:** one render attempt of a page runs at most 50,000 Type 3 glyph procedures, so a self-showing glyph cannot stall rendering.
 - **pdf:** a Pattern colour space naming Pattern as its underlying space no longer overflows the stack.
-- **pdf:** a page tree whose `/Kids` is an indirect reference keeps its page order.
+- **pdf:** a page tree whose `/Kids` is an indirect reference keeps its page order, and an array that several nodes name is walked once.
 - **pdf:** the backslash of an undefined string escape is dropped, and NUL bytes in hex strings are skipped as white space.
-- **pdf:** a dictionary with one unparsable value keeps its other entries, unless the value is an unclosed string, a `>>` ends an unclosed array, or a nesting or size limit is reached.
+- **pdf:** a dictionary with one unparsable value keeps its other entries, unless the key is `/Contents`, `/DecodeParms`, `/Filter`, `/Kids` or `/Resources`, the value is an unclosed string, a `>>` ends an unclosed array, or a nesting or size limit is reached.
 - **pdf:** `/ca` and `/CA` outside 0..1 are clamped, and an odd-length dash array draws dashes instead of a solid line.
 - **pdf:** a `trailer<<...>>` written on one line, or with a nested dictionary, keeps its `/Prev` and `/XRefStm`, so incrementally updated and hybrid files merge their older sections.
 - **pdf:** xref reconstruction reads trailer entries from xref-stream dictionaries, so a damaged file keeps `/Encrypt`, `/ID` and `/Info`.
