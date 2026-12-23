@@ -48,3 +48,34 @@ fn encrypt_metadata_is_ignored_before_version_four() {
     let entries = "/V 2 /Length 128 /EncryptMetadata false";
     assert_eq!(title(entries, 3, false, true).as_deref(), Some("Stored In Clear"));
 }
+
+#[test]
+fn page_content_is_still_decrypted_when_metadata_is_clear() {
+    let entries = format!("{V4} /EncryptMetadata false");
+    let pdf = rc4_encrypted_pdf::build(
+        &entries,
+        4,
+        16,
+        false,
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Metadata 5 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+             /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>",
+        ],
+        &[
+            Stream {
+                dictionary: "",
+                data: b"BT /F1 12 Tf 20 100 Td (Encrypted page) Tj ET",
+                encrypted: true,
+            },
+            Stream {
+                dictionary: "/Type /Metadata /Subtype /XML",
+                data: XMP,
+                encrypted: false,
+            },
+        ],
+    );
+    let doc = PdfDocument::from_bytes(pdf).expect("open");
+    assert_eq!(doc.extract_text(0).expect("extract").trim(), "Encrypted page");
+}
