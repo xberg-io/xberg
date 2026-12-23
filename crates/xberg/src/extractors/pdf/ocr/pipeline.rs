@@ -2298,14 +2298,15 @@ fn resolve_mixed_ocr_routing(
 ) -> crate::Result<MixedOcrRouting> {
     let mut ocr_config_resolved = super::resolve_ocr_config(config).into_owned();
     if probing_hidden_layer {
-        // Without layout the probe publishes literal text and no tables. With layout detection
-        // the page route needs a recognized structured document to apply the layout hints to,
-        // so Tesseract keeps its hOCR-backed output format there. ~keep
+        // The probe keeps the hidden layer's structure for structured output, so its read
+        // carries headings and tables the renderer can keep. Plain output only needs the
+        // flat transcript. ~keep
+        let structured = config.output_format != crate::core::config::OutputFormat::Plain;
         let mut tesseract = crate::types::TesseractConfig {
-            enable_table_detection: false,
+            enable_table_detection: structured,
             ..Default::default()
         };
-        if !mixed_route_layout_active {
+        if !mixed_route_layout_active && !structured {
             tesseract.output_format = "text".to_owned();
         }
         ocr_config_resolved.tesseract_config = Some(tesseract);
@@ -5290,22 +5291,23 @@ impl MixedOcrContext<'_> {
                     // no low-confidence or dictionary-noise verdict. The fragmentation signal does not
                     // veto it: a table of numbers is mostly short tokens. ~keep
                     // The layer is a transcript of the picture, not a text of its own, when its words lie on the
-                    // words of the read. A label laid over a picture replaces nothing. ~keep
+                    // words of the read or it is page-sized despite being displaced or re-set. A short label laid
+                    // over a picture replaces nothing. ~keep
                     && !(self.probing_hidden_layer
-                        && super::hidden_layer::layer_is_transcript_of_picture(
-                            self.hidden_layer_alignment.get(&page).copied(),
-                        )
                         && self
                             .native_text
                             .get(boundary.byte_start..boundary.byte_end)
                             .is_some_and(|native| {
-                                super::hidden_layer::confident_read_replaces_layer(
-                                    self.low_confidence_pages.contains(&page),
-                                    self.dictionary_noise_pages.contains(&page),
-                                    self.ocr_confidence_by_page.get(&page).and_then(|confidence| confidence.score),
-                                    native,
-                                    text,
-                                )
+                                (super::hidden_layer::layer_is_transcript_of_picture(
+                                    self.hidden_layer_alignment.get(&page).copied(),
+                                ) || super::hidden_layer::layer_is_page_sized(native, text))
+                                    && super::hidden_layer::confident_read_replaces_layer(
+                                        self.low_confidence_pages.contains(&page),
+                                        self.dictionary_noise_pages.contains(&page),
+                                        self.ocr_confidence_by_page.get(&page).and_then(|confidence| confidence.score),
+                                        native,
+                                        text,
+                                    )
                             }))
                 {
                     // A read that adds words but lacks a native line keeps the page: the missing native

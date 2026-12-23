@@ -27,7 +27,8 @@ mod ccitt_params;
 use ccitt_params::{decode_is_inverted, supported_group4_params};
 mod layer_judgement;
 pub(super) use layer_judgement::{
-    confident_read_replaces_layer, layer_is_transcript_of_picture, layer_judged_plausible, pages_to_probe,
+    confident_read_replaces_layer, layer_is_page_sized, layer_is_transcript_of_picture, layer_judged_plausible,
+    pages_to_probe,
 };
 mod source_audit;
 use source_audit::audited_image_name;
@@ -940,7 +941,7 @@ fn text_like_band(mask: &[bool], width: usize, rows: &Range<usize>) -> bool {
     lower_mode_mask_has_text_structure(mask, width, rows.len(), ink)
 }
 
-pub(in crate::extractors::pdf) fn adds_text_preserving_native(native: &str, candidate: &str) -> bool {
+pub(super) fn adds_text_preserving_native(native: &str, candidate: &str) -> bool {
     let native_words = bounded_words(native);
     let candidate = bounded_words(candidate);
     let (Some(native_words), Some(candidate)) = (native_words, candidate) else {
