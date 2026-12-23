@@ -103,9 +103,9 @@ pub(crate) const NATIVE_TABLE_GRID_ATTRIBUTE: &str = "xberg:internal:native-tabl
 /// the text cannot tell the two apart.
 pub(crate) const ADMONITION_BODY_ATTRIBUTE: &str = "xberg:internal:admonition-body";
 
-/// Set on an XML element whose `name` attribute names a KML data field. The structured renderers
-/// then write that name, whatever it reads like. The namespace that decides it is not kept on the
-/// element, so the XML extractor records the decision.
+/// Set on a KML data field element (`Data`, `SimpleData` or `SimpleField`). Its `name` attribute is
+/// the name of the field, and the structured renderers write it whatever it reads like. The namespace
+/// that decides this is not kept on the element, so the XML extractor records the decision.
 pub(crate) const KML_FIELD_NAME_ATTRIBUTE: &str = "xberg:internal:kml-field-name";
 
 #[cfg_attr(alef, alef(skip))]
