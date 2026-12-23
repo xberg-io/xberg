@@ -179,6 +179,8 @@ mod tests {
         _assert_signature(super::run_pipeline);
     }
 
+    // `AllHeads::from_var_builder` does not exist on wasm32. ~keep
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn entity_schemas_project_one_instance_without_a_count_prediction() {
         use candle_core::{DType, Device, Tensor};

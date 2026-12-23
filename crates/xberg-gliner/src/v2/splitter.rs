@@ -140,6 +140,10 @@ mod tests {
             "a@@b.com a@b @handle q@r.st.",
             "a@b.com@c.de a@b.com.d@e.fg",
             "@x.com .@x.yz trailing@",
+            // A URL that runs past the end of the email inside it wins. ~keep
+            "www.a.com@b.co/x",
+            // Non-ASCII letters that match `[a-z]` case-insensitively. ~keep
+            "\u{212a}im@x.io a\u{17f}b@x.io",
         ] {
             let expected: Vec<(usize, usize, String)> = single
                 .find_iter(text)
@@ -151,6 +155,16 @@ mod tests {
                 .map(|t| (t.start(), t.end(), t.text().to_string()))
                 .collect();
             assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn dotted_and_dotless_i_belong_to_an_email_local_part() {
+        let splitter = V2Splitter::new().expect("valid regex");
+        for text in ["\u{130}k@x.io", "\u{131}k@x.io"] {
+            let tokens = splitter.split(text);
+            assert_eq!(tokens.len(), 1, "{text}");
+            assert_eq!((tokens[0].start(), tokens[0].end()), (0, text.len()), "{text}");
         }
     }
 

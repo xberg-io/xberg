@@ -57,29 +57,33 @@ pub(crate) fn decode_span_scores(
                     continue;
                 }
                 let probability = span_scores[[0, label_index, start, width_index]];
-                if probability >= threshold {
-                    let start_token = &words[start];
-                    let end_token = &words[end];
-                    // The synthetic terminal period covers no text. ~keep
-                    if start_token.start() >= end_token.end() {
-                        continue;
-                    }
-                    let source = text
-                        .get(start_token.start()..end_token.end())
-                        .ok_or(GlinerError::InvalidOffsets {
-                            start: start_token.start(),
-                            end: end_token.end(),
-                        })?
-                        .to_string();
-                    spans.push(Span::new(
-                        0,
-                        start_token.start(),
-                        end_token.end(),
-                        source,
-                        label.clone(),
-                        probability,
-                    )?);
+                // Written so that a NaN score never clears the threshold. ~keep
+                let clears_threshold = probability >= threshold;
+                if !clears_threshold {
+                    continue;
                 }
+                let start_token = &words[start];
+                let end_token = &words[end];
+                // The synthetic terminal period covers no text. ~keep
+                if start_token.start() >= end_token.end() {
+                    continue;
+                }
+                let source = text
+                    .get(start_token.start()..end_token.end())
+                    .ok_or(GlinerError::InvalidOffsets {
+                        start: start_token.start(),
+                        end: end_token.end(),
+                    })?
+                    .to_string();
+                let span = Span::new(
+                    0,
+                    start_token.start(),
+                    end_token.end(),
+                    source,
+                    label.clone(),
+                    probability,
+                )?;
+                push_unless_duplicate(&mut spans, span);
             }
         }
     }
@@ -88,6 +92,19 @@ pub(crate) fn decode_span_scores(
     let resolved = greedy_search(&spans, flat_ner, dup_label, multi_label);
 
     Ok(SpanOutput::new(vec![text.to_string()], labels.to_vec(), vec![resolved]))
+}
+
+/// A span ending on the synthetic period covers the same text as the one ending on
+/// the word before it, which the width loop pushed just before: keep the higher score.
+fn push_unless_duplicate(spans: &mut Vec<Span>, span: Span) {
+    match spans.last_mut() {
+        Some(previous) if previous.offsets() == span.offsets() && previous.class() == span.class() => {
+            if span.probability() > previous.probability() {
+                *previous = span;
+            }
+        }
+        _ => spans.push(span),
+    }
 }
 
 #[cfg(test)]
@@ -174,5 +191,38 @@ mod tests {
         assert_eq!(output.spans[0].len(), 1);
         assert_eq!(output.spans[0][0].text(), "lives");
         assert_eq!(output.spans[0][0].offsets(), (4, 9));
+    }
+
+    #[test]
+    fn keeps_one_span_when_a_second_one_only_adds_the_synthetic_period() {
+        let words = vec![
+            Token::new(0, 3, "ada"),
+            Token::new(4, 9, "lives"),
+            Token::new(9, 9, "."),
+        ];
+        let labels = vec!["person".to_string()];
+        for (without_period, with_period) in [(0.7, 0.9), (0.9, 0.7)] {
+            let mut scores = Array4::<f32>::zeros((1, 1, 3, 2));
+            scores[[0, 0, 1, 0]] = without_period;
+            scores[[0, 0, 1, 1]] = with_period;
+            // The options under which overlapping spans of one label all survive. ~keep
+            let output = decode_span_scores(
+                scores.into_dyn().view(),
+                "Ada lives",
+                &words,
+                &labels,
+                SpanDecodeOptions {
+                    threshold: 0.5,
+                    max_width: 2,
+                    flat_ner: false,
+                    dup_label: true,
+                    multi_label: false,
+                },
+            )
+            .expect("decode");
+            assert_eq!(output.spans[0].len(), 1);
+            assert_eq!(output.spans[0][0].offsets(), (4, 9));
+            assert_eq!(output.spans[0][0].probability(), 0.9);
+        }
     }
 }
