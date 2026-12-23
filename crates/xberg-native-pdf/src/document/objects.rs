@@ -497,7 +497,7 @@ impl PdfDocument {
                 out.push(node_ref);
                 return Ok(());
             }
-            Some("Pages") => match dict.get("Kids").and_then(|k| k.as_array()) {
+            Some("Pages") => match self.page_kids(dict) {
                 Some(k) => k,
                 None => return Ok(()),
             },
@@ -510,7 +510,7 @@ impl PdfDocument {
         // brings this walker in line with the other four page-tree walkers, which all
         // skip a bad branch instead of failing the whole traversal. ~keep
         let first_leaf = out.len();
-        for kid in kids {
+        for kid in kids.iter() {
             if self.page_limit.is_some_and(|count| out.len() >= count) {
                 break;
             }

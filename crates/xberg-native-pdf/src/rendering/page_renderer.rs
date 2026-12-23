@@ -375,6 +375,8 @@ pub struct PageRenderer {
     /// and decremented on exit; glyphs at or beyond [`MAX_TYPE3_DEPTH`] are
     /// skipped (their advance width is still applied by the caller).
     type3_depth: u32,
+    /// Glyph procedures the current page may still run, from [`MAX_TYPE3_GLYPHS_PER_PAGE`].
+    type3_glyphs_left: u32,
     /// Per glyph procedure entered under a clip: the caller's mask and the one installed on the entry.
     #[cfg(test)]
     type3_clip_shares: Vec<(Arc<tiny_skia::Mask>, Arc<tiny_skia::Mask>)>,
@@ -453,6 +455,10 @@ pub(crate) const MAX_SMASK_DEPTH: u32 = 32;
 /// without bound. The cap sits well above any realistic nesting; glyphs at
 /// or beyond it are skipped while their advance width is still applied.
 pub(crate) const MAX_TYPE3_DEPTH: u32 = 8;
+
+/// Type 3 glyph procedures one page may run. The depth cap does not bound a glyph that shows its own
+/// font several times, which multiplies at every level.
+pub(crate) const MAX_TYPE3_GLYPHS_PER_PAGE: u32 = 50_000;
 
 /// Maximum Form XObject nesting depth. A form's own `/Resources /XObject` may
 /// name the form itself, directly or through a cycle, which would otherwise
@@ -763,6 +769,7 @@ impl PageRenderer {
         admitted_dpi: &mut u32,
     ) -> Result<(RenderedImage, u32)> {
         self.knockout_shape = None;
+        self.type3_glyphs_left = MAX_TYPE3_GLYPHS_PER_PAGE;
         self.reported_source_budget_exceeded = false;
         self.masked_widened_bytes = 0;
         self.masked_fallback_draws = 0;

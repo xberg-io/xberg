@@ -865,6 +865,11 @@ pub(crate) fn extract_paint_spot_inks(space: &Object, components: &[f32], doc: &
             // (e.g. /Pattern [/Separation /PMS185 /DeviceCMYK
             // <tint>]), the recursive call handles the /Separation
             // arm and surfaces (PMS185, components[0]). ~keep
+            // The underlying space shall not be another Pattern space, and recursing into one
+            // that names itself would overflow the stack. ~keep
+            if underlying.as_array().and_then(|a| a.first()).and_then(Object::as_name) == Some("Pattern") {
+                return Vec::new();
+            }
             extract_paint_spot_inks(&underlying, components, doc)
         }
         "DeviceN" => {
@@ -1948,6 +1953,22 @@ mod tests {
             Some("invalid_pdf")
         );
         assert!(!records[0].fields.contains_key("error"));
+    }
+
+    #[test]
+    fn extract_paint_spot_inks_stops_at_a_self_referencing_pattern_space() {
+        let pdf: Vec<u8> = b"%PDF-1.4\n\
+                             1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+                             2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+                             3 0 obj\n[/Pattern 3 0 R]\nendobj\n\
+                             trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n"
+            .to_vec();
+        let doc = PdfDocument::from_bytes(pdf).expect("synthetic PDF parses");
+        let space = doc
+            .load_object(crate::object::ObjectRef::new(3, 0))
+            .expect("object 3 loads");
+
+        assert!(extract_paint_spot_inks(&space, &[0.5], &doc).is_empty());
     }
 
     /// Round 5 / B2: `extract_paint_spot_inks` for a Pattern colour

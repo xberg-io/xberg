@@ -484,8 +484,11 @@ fn test_parse_unclosed_dictionary() {
 #[test]
 fn test_parse_dictionary_missing_value() {
     let input = b"<< /Type >>";
-    let result = parse_object(input);
-    assert!(result.is_err());
+
+    assert!(parse_strict_object(input).is_err());
+    // The lenient parser drops the entry that has no value and keeps the dictionary. ~keep
+    let (_, object) = parse_object(input).unwrap();
+    assert!(object.as_dict().is_some_and(|dict| dict.is_empty()));
 }
 
 #[test]

@@ -879,7 +879,7 @@ fn assert_scan_is_bounded(label: &str, data: &[u8], scan: impl FnOnce(&[u8])) {
 #[test]
 fn every_scanner_reads_a_hostile_stream_of_unclosed_openers_in_bounded_time() {
     // 60,000 bytes, so the window of 32,767 bytes covers about half of the stream from its first opener.
-    for piece in [&b"<<("[..], b"<(", b"<<", b"<", b"<<(<", b"<< /K ("] {
+    for piece in [&b"<<("[..], b"<(", b"<<", b"<", b"<<(<", b"<< /K (", b"<< /K } "] {
         let reps = 60_000 / piece.len();
         let data = hostile_stream(piece, reps);
         let name = String::from_utf8_lossy(piece).into_owned();

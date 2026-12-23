@@ -367,6 +367,22 @@ impl PdfDocument {
         Ok(count as usize)
     }
 
+    /// The `/Kids` of a page tree node. Like any object it may be an indirect reference (ISO 32000-1
+    /// §7.3.10), which every page walk must follow or pages come out in the object scan's order.
+    pub(super) fn page_kids<'a>(
+        &self,
+        node: &'a std::collections::HashMap<String, Object>,
+    ) -> Option<std::borrow::Cow<'a, [Object]>> {
+        match node.get("Kids")? {
+            Object::Array(kids) => Some(std::borrow::Cow::Borrowed(kids)),
+            Object::Reference(reference) => {
+                let target = self.load_object_shared(*reference).ok()?;
+                target.as_array().map(|kids| std::borrow::Cow::Owned(kids.clone()))
+            }
+            _ => None,
+        }
+    }
+
     /// The page count when the root's `declared` `/Count` disagrees with the leaves the tree holds
     /// (#3969): the leaves, and orphan pages after them up to `declared`, so an understated count
     /// keeps every leaf and an overstated one is filled only to what it declares. A root with exactly
@@ -379,11 +395,8 @@ impl PdfDocument {
             .ok()
             .and_then(|catalog| catalog.as_dict()?.get("Pages")?.as_reference())
             .and_then(|pages_ref| self.load_object_shared(pages_ref).ok())?;
-        let kids = root
-            .as_dict()
-            .and_then(|root| root.get("Kids"))
-            .and_then(Object::as_array)?;
-        if kids.len() == declared && self.first_kid_is_a_page(kids) {
+        let kids = self.page_kids(root.as_dict()?)?;
+        if kids.len() == declared && self.first_kid_is_a_page(&kids) {
             return None;
         }
         let leaves = self.tree_page_refs().0.len();
@@ -464,7 +477,7 @@ impl PdfDocument {
         match node_type {
             Some("Page") => Ok(1),
             Some("Pages") => {
-                let kids = match node_dict.get("Kids").and_then(|obj| obj.as_array()) {
+                let kids = match self.page_kids(node_dict) {
                     Some(k) => k,
                     None => {
                         tracing::warn!(target: LOG_TARGET, "Pages node {} missing /Kids array", node_ref);
@@ -473,7 +486,7 @@ impl PdfDocument {
                 };
 
                 let mut count = 0;
-                for kid in kids {
+                for kid in kids.iter() {
                     if let Some(kid_ref) = kid.as_reference() {
                         match self.count_pages_recursive(kid_ref, depth + 1, visited) {
                             Ok(page_count) => count += page_count,
@@ -796,8 +809,8 @@ impl PdfDocument {
                 }
 
                 let first_leaf = walk.page_index;
-                if let Some(kids) = node_dict.get("Kids").and_then(|obj| obj.as_array()) {
-                    for kid in kids {
+                if let Some(kids) = self.page_kids(node_dict) {
+                    for kid in kids.iter() {
                         if self.page_limit.is_some_and(|count| walk.page_index >= count) {
                             break;
                         }
@@ -990,12 +1003,12 @@ impl PdfDocument {
         match page_tree_node_type(node_dict) {
             Some("Page") => pages.push(node_ref),
             Some("Pages") => {
-                let Some(kids) = node_dict.get("Kids").and_then(Object::as_array) else {
+                let Some(kids) = self.page_kids(node_dict) else {
                     walk.damaged = true;
                     return;
                 };
                 let first_leaf = pages.len();
-                for kid in kids {
+                for kid in kids.iter() {
                     if pages.len() >= walk.leaf_limit {
                         return;
                     }
@@ -1094,9 +1107,9 @@ impl PdfDocument {
             && let Some(pages_ref) = catalog_dict.get("Pages").and_then(|p| p.as_reference())
             && let Ok(pages_obj) = self.load_object_shared(pages_ref)
             && let Some(pages_dict) = pages_obj.as_dict()
-            && let Some(kids) = pages_dict.get("Kids").and_then(|k| k.as_array())
+            && let Some(kids) = self.page_kids(pages_dict)
         {
-            for kid in kids {
+            for kid in kids.iter() {
                 if let Some(kid_ref) = kid.as_reference() {
                     // Skip self-referencing kids (cycle detection) ~keep
                     if kid_ref == pages_ref {
@@ -1263,7 +1276,7 @@ impl PdfDocument {
         let mut kids = Vec::new();
         let mut seen = HashSet::new();
         let mut sum = 0usize;
-        for kid in node.get("Kids").and_then(Object::as_array).ok_or_else(untrusted)? {
+        for kid in self.page_kids(node).ok_or_else(untrusted)?.iter() {
             let kid_ref = kid.as_reference().ok_or_else(untrusted)?;
             // The leaf walks skip a repeated kid, so counting it twice would renumber. ~keep
             if !seen.insert(kid_ref) || kid_ref == node_ref {
@@ -1507,7 +1520,7 @@ impl PdfDocument {
                 }
             }
             "Pages" => {
-                let kids = match node_dict.get("Kids").and_then(|obj| obj.as_array()) {
+                let kids = match self.page_kids(node_dict) {
                     Some(k) => k,
                     None => {
                         self.warn_page_tree_once("Malformed PDF: Pages node missing /Kids array".to_string());
@@ -1534,7 +1547,7 @@ impl PdfDocument {
                 }
 
                 let first_leaf = walk.current_index;
-                for kid in kids {
+                for kid in kids.iter() {
                     let Some(kid_ref) = kid.as_reference() else {
                         walk.damage.skipped_branch = true;
                         self.warn_page_tree_once("Kid in /Kids array is not a reference, skipping".to_string());
@@ -1690,13 +1703,12 @@ impl PdfDocument {
                 }
             }
             "Pages" => {
-                let kids = node_dict
-                    .get("Kids")
-                    .and_then(|k| k.as_array())
+                let kids = self
+                    .page_kids(node_dict)
                     .ok_or_else(|| Error::InvalidPdf("Pages node missing Kids".to_string()))?;
 
                 let first_leaf = walk.current_index;
-                for kid_obj in kids {
+                for kid_obj in kids.iter() {
                     let Some(kid_ref) = kid_obj.as_reference() else {
                         walk.damage.skipped_branch = true;
                         continue;

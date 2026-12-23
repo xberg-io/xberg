@@ -137,6 +137,41 @@ fn codestream_component_count(bytes: &[u8]) -> Option<u8> {
     u8::try_from(csiz).ok().filter(|&n| n > 0)
 }
 
+/// The decoder allocates one record per tile the `SIZ` header declares, before reading any of them.
+/// ISO/IEC 15444-1 caps a codestream at 65,535 tiles (the 16-bit `Isot` of A.4.2), and each tile needs
+/// a tile-part of its own, so it cannot hold more tiles than it has bytes. ~keep
+fn check_tile_count(bytes: &[u8]) -> Result<()> {
+    const MAX_TILES: u64 = 65_535;
+    let Some(codestream) = locate_codestream(bytes).filter(|codestream| codestream.starts_with(&SOC_THEN_SIZ)) else {
+        return Ok(());
+    };
+    // Xsiz, Ysiz, XOsiz, YOsiz, XTsiz, YTsiz, XTOsiz, YTOsiz follow SOC, SIZ, Lsiz and Rsiz. ~keep
+    let field = |index: usize| {
+        let at = 8 + 4 * index;
+        let value = codestream.get(at..at + 4)?.try_into().ok()?;
+        Some(u64::from(u32::from_be_bytes(value)))
+    };
+    let (Some(width), Some(height), Some(tile_width), Some(tile_height), Some(x_origin), Some(y_origin)) =
+        (field(0), field(1), field(4), field(5), field(6), field(7))
+    else {
+        return Ok(());
+    };
+    if tile_width == 0 || tile_height == 0 {
+        return Ok(());
+    }
+    let tiles = width
+        .saturating_sub(x_origin)
+        .div_ceil(tile_width)
+        .saturating_mul(height.saturating_sub(y_origin).div_ceil(tile_height));
+    if tiles > MAX_TILES.min(bytes.len() as u64) {
+        return Err(Error::UnsupportedFilter(format!(
+            "JPXDecode: {tiles} tiles declared in a {}-byte codestream; it is not decoded",
+            bytes.len()
+        )));
+    }
+    Ok(())
+}
+
 /// The codestream within `bytes`: `bytes` itself when it is bare, otherwise the contents of the
 /// `jp2c` box. Only top-level boxes are walked -- `jp2c` is always one. ~keep
 fn locate_codestream(bytes: &[u8]) -> Option<&[u8]> {
@@ -228,6 +263,8 @@ pub fn decode_jpx_at(bytes: &[u8], declared_components: Option<u8>, target: Opti
     // Nothing declared a count, so fall back to the codestream's own `SIZ` header where that is
     // meaningful. See [`undeclared_component_count`]. ~keep
     let declared_components = declared_components.or_else(|| undeclared_component_count(bytes));
+
+    check_tile_count(bytes)?;
 
     let settings = DecodeSettings {
         target_resolution: target,
@@ -889,6 +926,23 @@ mod tests {
     /// The `SIZ` reader against every JPEG 2000 fixture in the tree, bare and JP2-boxed, with the
     /// expected `Csiz` taken from each fixture's construction. This is the assertion that the
     /// Annex A.5.1 offsets are right; the decode tests above only see the consequence. ~keep
+    /// A SIZ header for a one-component 8-bit image of `side` x `side` pixels in `tile` x `tile` tiles.
+    fn siz_only_codestream(side: u32, tile: u32) -> Vec<u8> {
+        let mut bytes = vec![0xFF, 0x4F, 0xFF, 0x51, 0, 41, 0, 0];
+        for value in [side, side, 0, 0, tile, tile, 0, 0] {
+            bytes.extend_from_slice(&value.to_be_bytes());
+        }
+        bytes.extend_from_slice(&[0, 1, 7, 1, 1, 0xFF, 0xD9]);
+        bytes
+    }
+
+    #[test]
+    fn a_tile_count_the_codestream_cannot_hold_is_refused_before_decoding() {
+        let error = super::decode_jpx(&siz_only_codestream(1000, 1), Some(1)).err().unwrap();
+
+        assert!(error.to_string().contains("1000000 tiles"), "{error}");
+    }
+
     #[test]
     fn codestream_component_count_reads_csiz_from_bare_and_jp2_boxed_streams() {
         for (label, bytes, expected) in [

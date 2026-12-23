@@ -697,7 +697,7 @@ impl GlyphPaint {
                     _ => tiny_skia::LineJoin::Miter,
                 },
                 miter_limit: gs.miter_limit,
-                dash: tiny_skia::StrokeDash::new(gs.dash_pattern.0.clone(), gs.dash_pattern.1),
+                dash: crate::rendering::stroke_dash(&gs.dash_pattern),
             };
             (paint, stroke)
         });

@@ -60,6 +60,16 @@ use crate::content::GraphicsState;
 use crate::error::Result;
 use tiny_skia::{Color, Paint};
 
+/// The dash of a `d` operator. ISO 32000-1 §8.4.3.6 repeats the array cyclically, so an odd-length
+/// array alternates dash and gap across two passes; tiny-skia accepts only even lengths.
+pub(crate) fn stroke_dash((array, phase): &(Vec<f32>, f32)) -> Option<tiny_skia::StrokeDash> {
+    let mut array = array.clone();
+    if array.len() % 2 != 0 {
+        array.extend_from_within(..);
+    }
+    tiny_skia::StrokeDash::new(array, *phase)
+}
+
 /// Create a Paint configured for fill operations from graphics state.
 pub(crate) fn create_fill_paint(gs: &GraphicsState, blend_mode: &str) -> Paint<'static> {
     let (r, g, b) = gs.fill_color_rgb;

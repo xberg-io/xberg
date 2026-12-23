@@ -36,6 +36,18 @@ and in the upstream project itself.
   `TrueTypeFont::num_glyphs()` caps larger upstream counts at 65,535; width-table work stays bounded to that range.
   Font ascenders and descenders use normalized above/below-baseline signs.
 
+### Fixed
+
+- **pdf:** images whose colour space is a one-element array such as `[/DeviceRGB]` are rendered and extracted.
+- **pdf:** a PNG-predicted stream with a partial last row keeps the bytes it holds instead of failing to decode.
+- **pdf:** a JPEG 2000 codestream declaring more tiles than it can hold is refused before decoding.
+- **pdf:** one page runs at most 50,000 Type 3 glyph procedures, so a self-showing glyph cannot stall rendering.
+- **pdf:** a Pattern colour space naming Pattern as its underlying space no longer overflows the stack.
+- **pdf:** a page tree whose `/Kids` is an indirect reference keeps its page order.
+- **pdf:** the backslash of an undefined string escape is dropped, and NUL bytes in hex strings are skipped as white space.
+- **pdf:** a dictionary with one unparsable value keeps its other entries.
+- **pdf:** `/ca` and `/CA` outside 0..1 are clamped, and an odd-length dash array draws dashes instead of a solid line.
+
 ## [1.0.1] - 2026-08-20
 
 Vendoring-preparation release. Everything here is in service of moving this crate into the

@@ -337,6 +337,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** images whose colour space is a one-element array such as `[/DeviceRGB]` are rendered and extracted.
+- **pdf:** a PNG-predicted stream with a partial last row keeps the bytes it holds instead of failing to decode.
+- **pdf:** a JPEG 2000 codestream declaring more tiles than it can hold is refused before decoding.
+- **pdf:** one page runs at most 50,000 Type 3 glyph procedures, so a self-showing glyph cannot stall rendering.
+- **pdf:** a Pattern colour space naming Pattern as its underlying space no longer overflows the stack.
+- **pdf:** a page tree whose `/Kids` is an indirect reference keeps its page order.
+- **pdf:** the backslash of an undefined string escape is dropped, and NUL bytes in hex strings are skipped as white space.
+- **pdf:** a dictionary with one unparsable value keeps its other entries.
+- **pdf:** `/ca` and `/CA` outside 0..1 are clamped, and an odd-length dash array draws dashes instead of a solid line.
 - **xlsx:** `spreadsheet_options.final_view` no longer expands far-apart cells into a dense table: a sheet whose stored cells span more than 100 million positions renders only its used rows and columns like the raw sparse path, so two cells at opposite corners stay a small table without gigabytes of memory (#4869).
 - **ner:** the Candle GLiNER2 backend no longer asks the count head how many instances an entity schema has. A zero prediction, which large label sets can trigger, dropped every entity, and a prediction above one could add entities from instances the model was never trained on. A score equal to the threshold is now kept and a NaN score is rejected.
 - **ner:** the GLiNER2 Candle backend and GLiNER2 ONNX engine word splitter takes byte offsets from the original text. Characters whose lowercase form changes byte length (Turkish dotted I, the Kelvin and ohm signs) shifted every later entity, returning wrong text and wrong redaction ranges.
