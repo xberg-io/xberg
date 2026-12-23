@@ -265,8 +265,10 @@
 /// Invalidate cached PDFs whose hidden form-field widget values were printed or whose default-off optional-content layers rendered in Markdown, Djot, and HTML (#4924, #4940). ~keep
 /// Invalidate cached PDFs whose vertical-writing columns were read in an order or joined in plain text by the column's lower end/length rather than its top and font size (#4944, #4945). ~keep
 /// Invalidate cached spreadsheets whose final view padded or truncated sparse rows/columns by blank rendered cells or kept far-apart cells dense, and whose default view skipped tall sparse sheets (#4930, #4931, #4932). ~keep
+/// Invalidate cached OCR results of scanned pages whose unbinarized retry printed a partial table row twice or kept a misread table cell label (#4946, #4950). ~keep
+/// Invalidate cached PDFs whose hidden-layer structured output lost headings and tables or was read twice (#4926, #4933, #4934, #4935). ~keep
 /// Invalidate cached OCR results of scanned pages that lost a printed line when the unbinarized retry added a word to it (#4949). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 163;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 165;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
