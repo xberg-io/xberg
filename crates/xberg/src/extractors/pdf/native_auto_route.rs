@@ -920,6 +920,25 @@ async fn run_targeted_pages_ocr(
         .fabricated_text_pages
         .as_deref()
         .unwrap_or(&[]);
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    let has_native_layout = route.layout.images.is_some() && route.layout.detections.is_some();
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    let native_prepared_layout = if has_native_layout {
+        route
+            .layout
+            .images
+            .as_deref()
+            .zip(route.layout.detections.as_deref())
+            .and_then(|(images, detections)| ocr::prepare_layout_inputs_for_pages(images, detections, pages))
+    } else {
+        None
+    };
+    #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+    let prepared_layout_inputs = if has_native_layout {
+        native_prepared_layout.as_ref()
+    } else {
+        route.probe_layout_inputs.as_ref()
+    };
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let selected_run = ocr::extract_mixed_ocr_native_with_probe_reads(
         native_text,
@@ -928,6 +947,8 @@ async fn run_targeted_pages_ocr(
         content,
         config,
         layout_pages,
+        #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+        prepared_layout_inputs,
         (
             ocr::NativeKeptPages {
                 preserve_native: outlined_ocr_pages,
@@ -1016,6 +1037,17 @@ fn selected_pages_without_boundaries(
     Ok((native_text, ExtractionMethod::Native))
 }
 
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+fn hidden_layer_probe_layout<'a>(route: &'a OcrRouteInputs<'_>) -> ocr::HiddenLayerProbeLayout<'a> {
+    let images = route.layout.images.as_deref();
+    let detections = route.layout.detections.as_deref();
+    ocr::HiddenLayerProbeLayout {
+        images: images.filter(|_| detections.is_some()),
+        detections,
+        pages: route.layout_pages,
+    }
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 async fn probe_hidden_layers(
     route: &OcrRouteInputs<'_>,
@@ -1034,8 +1066,16 @@ async fn probe_hidden_layers(
         .copied()
         .filter(|page| !judged.contains(page))
         .collect();
-    let probe =
-        ocr::probe_incomplete_hidden_layers(&native_text, boundaries.unwrap_or(&[]), &scanned, content, config).await?;
+    let probe = ocr::probe_incomplete_hidden_layers(
+        &native_text,
+        boundaries.unwrap_or(&[]),
+        &scanned,
+        content,
+        config,
+        #[cfg(feature = "layout-detection")]
+        hidden_layer_probe_layout(route),
+    )
+    .await?;
     Ok(if let Some(mixed_run) = probe {
         let (text, reads) = HiddenLayerReads::from_run(mixed_run, config.output_format != OutputFormat::Plain);
         let replacements = reads.adopt(routing);
@@ -1145,11 +1185,21 @@ async fn judge_hidden_layers_first(
         &judged,
         route.content,
         route.config,
+        #[cfg(feature = "layout-detection")]
+        hidden_layer_probe_layout(route),
     )
     .await?;
-    let reads = probe
-        .map(|run| HiddenLayerReads::from_run(run, route.config.output_format != OutputFormat::Plain).1)
-        .unwrap_or_default();
+    let reads = if let Some(run) = probe {
+        #[cfg(feature = "layout-detection")]
+        let mut run = run;
+        #[cfg(feature = "layout-detection")]
+        if let Some(inputs) = run.layout_inputs.take() {
+            route.probe_layout_inputs = Some(inputs);
+        }
+        HiddenLayerReads::from_run(run, route.config.output_format != OutputFormat::Plain).1
+    } else {
+        HiddenLayerReads::default()
+    };
     if route.config.output_format == OutputFormat::Plain {
         route
             .outlined_ocr_pages
@@ -1423,6 +1473,8 @@ mod held_inputs_tests {
                 degraded_pages: &[],
                 native_only: &mut native_only,
             },
+            #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+            probe_layout_inputs: None,
         };
         let gate = AutoGate {
             failing_pages: Vec::new(),
