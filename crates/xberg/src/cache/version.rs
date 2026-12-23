@@ -242,8 +242,9 @@
 /// Invalidate cached PDFs whose two-column pages were cut at different lines and whose equation number was a heading (#4549). ~keep
 /// Invalidate cached spreadsheets whose formula metadata counted cell references from the first formula cell (#4840). ~keep
 /// Invalidate cached spreadsheets that lost their short sheets when other sheets were far over the cell limit (#4837). ~keep
+/// Invalidate cached KML and KMZ results whose structured output lacks the names of the data fields (#4835). ~keep
 /// Invalidate cached spreadsheets whose external formula warning counted its cell from the start of the extracted table (#4845). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 140;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 141;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
