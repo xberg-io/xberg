@@ -1,4 +1,7 @@
-use super::{AddedWord, BoxBounds, LineChange, NewLine, ReplacedWord, TableCellLocation, TextLine, table_bounds};
+use super::{
+    AddedWord, BoxBounds, LineChange, NewLine, ReplacedWord, TableCellLocation, TextLine, line_center_inside,
+    table_bounds,
+};
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
@@ -478,12 +481,10 @@ fn word_counts<'a>(texts: impl Iterator<Item = &'a str>) -> HashMap<String, usiz
 /// Whether a table of the read holds the middle of `bounds`. The backend takes such a line out of the text
 /// and prints it in the table.
 fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
-    let x = (bounds.left + bounds.right) / 2.0;
-    let y = (bounds.top + bounds.bottom) / 2.0;
     tables
         .iter()
-        .filter_map(|table| table.bounding_box)
-        .any(|table| x >= table.x0 && x <= table.x1 && y >= table.y0 && y <= table.y1)
+        .filter_map(|table| table_bounds(table))
+        .any(|table| line_center_inside(table, bounds))
 }
 
 /// `new_lines`, and each changed line that the elements of the read hold and `text` does not, in page order.
