@@ -334,12 +334,19 @@ impl crate::plugins::OcrBackend for ReadWithTable {
     async fn process_image(
         &self,
         _: &[u8],
-        _: &crate::core::config::OcrConfig,
+        config: &crate::core::config::OcrConfig,
     ) -> crate::Result<crate::ExtractedDocument> {
-        let lines = ["Budget by year", "1967 81 377", "1968 92 410"];
+        let title: &[&str] = if config.language.iter().any(|code| code == NO_TITLE) {
+            &[]
+        } else {
+            &["Budget by year"]
+        };
+        let lines: Vec<&str> = title.iter().copied().chain(["1967 81 377", "1968 92 410"]).collect();
         let mut read = table(0.05, 0.35, &[&["1967", "81", "377"], &["1968", "92", "410"]]);
         if let Some(bbox) = read.bounding_box.as_mut() {
-            (bbox.x1, bbox.y0, bbox.y1) = (1000.0, 50.0, 350.0);
+            // Without a title the first row is the top line of the page. ~keep
+            let top = if title.is_empty() { 0.0 } else { 50.0 };
+            (bbox.x1, bbox.y0, bbox.y1) = (1000.0, top, 350.0);
         }
         read.page_number = 1;
         Ok(crate::ExtractedDocument {
@@ -357,9 +364,12 @@ impl crate::plugins::OcrBackend for ReadWithTable {
     }
 }
 
+/// The language that asks the engine for a page that the table holds in full.
 #[cfg(feature = "tokio-runtime")]
-#[tokio::test]
-async fn the_page_route_prints_the_lines_of_a_table_only_in_the_table() {
+const NO_TITLE: &str = "deu";
+
+#[cfg(feature = "tokio-runtime")]
+async fn route_text(language: &str) -> (String, usize) {
     crate::plugins::register_ocr_backend(std::sync::Arc::new(ReadWithTable)).unwrap();
     let images = [image::DynamicImage::new_rgb8(IMAGE.0, IMAGE.1)];
     let detections = [crate::layout::DetectionResult {
@@ -372,6 +382,7 @@ async fn the_page_route_prints_the_lines_of_a_table_only_in_the_table() {
         output_format: crate::core::config::OutputFormat::Markdown,
         ocr: Some(crate::core::config::OcrConfig {
             backend: ROUTE_ENGINE.to_string(),
+            language: vec![language.to_string()],
             ..Default::default()
         }),
         ..Default::default()
@@ -387,7 +398,20 @@ async fn the_page_route_prints_the_lines_of_a_table_only_in_the_table() {
         .map(|element| element.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
+    (text, tables.len())
+}
+
+// One test for both pages: they share the registered engine. ~keep
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn the_page_route_prints_the_lines_of_a_table_only_in_the_table() {
+    let (text, tables) = route_text("eng").await;
     assert!(text.contains("Budget by year"), "{text}");
     assert!(!text.contains("1967 81 377"), "{text}");
-    assert_eq!(tables.len(), 1);
+    assert_eq!(tables, 1);
+
+    // Every line of this page is a row of the table, so no line is left for the page text.
+    let (text, tables) = route_text(NO_TITLE).await;
+    assert!(!text.contains("1967 81 377"), "{text}");
+    assert_eq!(tables, 1);
 }

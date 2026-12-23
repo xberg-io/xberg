@@ -775,6 +775,7 @@ pdf-regression-pages-ocr)
     input_checks::ocr_write_mode_refuses_a_same_name_page_with_different_bytes
     route_witnesses::ocr_route_reads_a_known_scan_with_tesseract
     route_witnesses::staged_layout_model_serves_a_known_table_page
+    route_witnesses::forced_ocr_read_prints_each_text_of_a_table_once
     route_witnesses::witnesses_reject_the_native_read_of_their_pages
     route_witnesses::table_witness_names_a_failed_layout_stage
     route_witnesses::scan_witness_refuses_an_untagged_ocr_element
