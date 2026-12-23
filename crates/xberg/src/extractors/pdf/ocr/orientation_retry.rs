@@ -1135,18 +1135,16 @@ mod tests {
                 .block_on(missing_model_warns_once_per_document(1));
         }
 
-        /// The pinned model is already in the cache, as on a machine that ran an explicit rotation
-        /// before. The retry finds it ready and sends the hub no request. The model comes from
-        /// `XBERG_ORIENTATION_TEST_MODEL`; without it the test is skipped unless `XBERG_REQUIRE_MODELS=1`. ~keep
-        #[test]
-        fn a_cached_model_is_ready_with_no_hub_request() {
+        /// Runs `child` with the pinned model in its cache; without the model the test is skipped unless
+        /// `XBERG_REQUIRE_MODELS=1`. ~keep
+        fn run_with_the_cached_model(child: &str) -> Option<LocalHub> {
             let Some(model) = std::env::var_os("XBERG_ORIENTATION_TEST_MODEL") else {
                 assert_ne!(
                     std::env::var("XBERG_REQUIRE_MODELS").as_deref(),
                     Ok("1"),
                     "provide the pinned orientation model"
                 );
-                return;
+                return None;
             };
             let cache = tempfile::TempDir::new().unwrap();
             let cached = cache.path().join(
@@ -1154,12 +1152,16 @@ mod tests {
             );
             std::fs::create_dir_all(&cached).unwrap();
             std::fs::copy(model, cached.join(MODEL_FILE)).unwrap();
-            let hub = run_child_in_cache(
-                "a_cached_model_is_ready_with_no_hub_request_child",
-                cache.path(),
-                false,
-                false,
-            );
+            Some(run_child_in_cache(child, cache.path(), false, false))
+        }
+
+        /// The pinned model is already in the cache, as on a machine that ran an explicit rotation
+        /// before. The retry finds it ready and sends the hub no request. ~keep
+        #[test]
+        fn a_cached_model_is_ready_with_no_hub_request() {
+            let Some(hub) = run_with_the_cached_model("a_cached_model_is_ready_with_no_hub_request_child") else {
+                return;
+            };
             assert_eq!(
                 hub.requests.lock().unwrap().len(),
                 0,
@@ -1182,6 +1184,80 @@ mod tests {
                     let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
                     assert!(retry.classifier_ready().await, "a cached model is ready");
                 });
+        }
+
+        #[cfg(all(feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        #[test]
+        fn only_a_turned_page_is_recognized_a_second_time() {
+            run_with_the_cached_model("only_a_turned_page_is_recognized_a_second_time_child");
+        }
+
+        /// The first read is made to look poor and longer than a certificate holds, so each page takes the
+        /// classifier route. The upright page is recognized once and keeps its first read. ~keep
+        #[cfg(all(feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        #[test]
+        #[ignore = "run in an isolated subprocess by only_a_turned_page_is_recognized_a_second_time"]
+        fn only_a_turned_page_is_recognized_a_second_time_child() {
+            use crate::ocr::tesseract_backend::read_counter;
+
+            const UPRIGHT: usize = 48_530_001;
+            const SIDEWAYS: usize = 48_530_002;
+            if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
+                return;
+            }
+            let upright = image::load_from_memory(include_bytes!(
+                "../../../../tests/fixtures/ocr/monospace_rent_roll_page.png"
+            ))
+            .unwrap();
+            let sideways = upright.rotate90();
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            for (page, key) in [(upright, UPRIGHT), (sideways, SIDEWAYS)] {
+                let mut png = std::io::Cursor::new(Vec::new());
+                page.write_to(&mut png, image::ImageFormat::Png).unwrap();
+                let ocr = OcrConfig {
+                    language: vec!["eng".into()],
+                    security_limits: Some(SecurityLimits {
+                        max_archive_size: key,
+                        ..Default::default()
+                    }),
+                    backend_options: Some(serde_json::json!({ "use_cache": false })),
+                    ..Default::default()
+                };
+                let config = ExtractionConfig {
+                    ocr: Some(ocr.clone()),
+                    ..Default::default()
+                };
+                let result = runtime.block_on(async {
+                    let backend: Arc<dyn OcrBackend> = Arc::new(crate::ocr::tesseract_backend::TesseractBackend::new());
+                    let raster = Arc::new(png.into_inner());
+                    let mut primary = backend.process_image(&raster, &ocr).await.unwrap();
+                    assert_eq!(read_counter::recognitions(key), 1, "the first read");
+                    primary.tables.clear();
+                    primary.content = "zzq ".repeat(1025);
+                    primary.metadata.additional.insert("mean_text_conf".into(), 10.into());
+                    OrientationRetry::new(&config, OcrQualityThresholds::default())
+                        .after_ocr(
+                            &backend,
+                            raster.into(),
+                            (&ocr, &ocr),
+                            Ok(primary),
+                            None,
+                            RecognitionRecovery::TableOrProse,
+                        )
+                        .await
+                        .unwrap()
+                });
+                assert_eq!(read_counter::reads(key), 2, "both pages ask for the classifier read");
+                if key == UPRIGHT {
+                    assert_eq!(read_counter::recognitions(key), 1, "an upright page is recognized once");
+                    assert_eq!(result.content, "zzq ".repeat(1025));
+                } else {
+                    assert_eq!(read_counter::recognitions(key), 2, "a turned page is recognized again");
+                }
+            }
         }
 
         #[test]
