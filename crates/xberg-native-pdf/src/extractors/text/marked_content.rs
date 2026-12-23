@@ -140,8 +140,10 @@ impl<'doc> TextExtractor<'doc> {
     /// lies under it.
     pub(super) fn push_span(&mut self, mut span: TextSpan, render_mode: u8, invisible: bool) {
         // ~keep Layout text that the page does not paint is decoration that no reader sees. Only here is the render
-        // mode known, so the span is retyped: a raw read keeps it, and a filter on the type drops it.
-        if matches!(render_mode, 3 | 7) && span.artifact_type == Some(ArtifactType::Layout) {
+        // mode known, so the span is retyped: a raw read keeps it, and a filter on the type drops it. A blank run
+        // shows nothing to hide and can be the only space between two words, so it keeps its type.
+        let unpainted_text = matches!(render_mode, 3 | 7) && !span.text.trim().is_empty();
+        if unpainted_text && span.artifact_type == Some(ArtifactType::Layout) {
             span.artifact_type = Some(ArtifactType::UnpaintedLayout);
         }
         if (!self.skip_nonpainting_text || !matches!(render_mode, 3 | 7))
