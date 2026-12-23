@@ -214,6 +214,8 @@ async fn ocr_input_sizes(
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },
+            #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+            probe_layout_inputs: None,
         },
         &mut OcrRoutingState::default(),
         String::new(),

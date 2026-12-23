@@ -43,6 +43,7 @@ and in the upstream project itself.
 - **(pdf): `/Length` defaults to 40 bits for encryption version 2.**
 - **(pdf): All-digit glyph names resolve to the one-byte character code they spell.** Only a whole `/Differences` name, in a non-Type3 font, at a code its base encoding leaves without a character.
 - **(pdf): A `/Differences` name outranks the Symbol and ZapfDingbats tables.** The tables still apply to codes the array does not name.
+- **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 
 ## [1.0.1] - 2026-08-20
 

@@ -74,6 +74,31 @@ async fn ccitt_partial_hidden_layer_recovers_all_raster_words_in_order() {
 }
 
 #[tokio::test]
+async fn ccitt_partial_hidden_layer_recovers_all_words_in_default_markdown_and_plain() {
+    assert_eq!(
+        ExtractionConfig::default().output_format,
+        xberg::OutputFormat::Markdown,
+        "Markdown is the default output format"
+    );
+    let default = read(CCITT_PARTIAL, &config(false)).await;
+    let expected = SOURCE.split_whitespace().collect::<Vec<_>>();
+    assert_eq!(default.content.split_whitespace().collect::<Vec<_>>(), expected);
+    assert_eq!(
+        default.pages.as_deref().unwrap()[0]
+            .content
+            .split_whitespace()
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(default.metadata.ocr_used);
+    assert!(default.tables.is_empty());
+
+    let mut plain = config(false);
+    plain.output_format = xberg::OutputFormat::Plain;
+    assert_read_with_config(CCITT_PARTIAL, &plain, true).await;
+}
+
+#[tokio::test]
 async fn ccitt_hidden_layer_in_separate_content_stream_preserves_exact_words() {
     let complete = include_bytes!("fixtures/ocr/hidden_layer_ccitt_2425/ccitt-complete-split.pdf");
     assert_fixture(
