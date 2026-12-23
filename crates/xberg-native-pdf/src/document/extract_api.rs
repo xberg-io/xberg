@@ -1438,9 +1438,9 @@ impl PdfDocument {
             ReadingOrder::TopToBottom => {
                 crate::utils::sort_by_visual_rows(
                     &mut spans,
-                    |span| span.bbox.y,
+                    |span| span.reading_order_y(),
                     |span| span.bbox.x,
-                    |span| span.font_size.max(span.bbox.height),
+                    |span| span.font_size.max(span.reading_order_height()),
                 );
             }
             ReadingOrder::ColumnAware => {
@@ -1696,6 +1696,60 @@ impl PdfDocument {
             // (urx - llx, ury - lly), not the raw upper-right corner. A
             // non-zero-origin MediaBox (e.g. `[10 -100 622 692]`) previously
             // reported 622x692 instead of the true 612x792. ~keep
+            page_width: media_box.2 - media_box.0,
+            page_height: media_box.3 - media_box.1,
+        })
+    }
+
+    /// Like [`Self::extract_page_spans_with_options`] with optional-content layers excluded and
+    /// optional preserved script geometry / CMSY witnesses.
+    ///
+    /// Empty `excluded_layers` goes through the same cached read as
+    /// [`Self::extract_page_spans_with_options`] / [`Self::extract_page_spans_with_cmsy_capture`].
+    #[doc(hidden)]
+    pub fn extract_page_spans_filtered_with_options(
+        &self,
+        page_index: usize,
+        reading_order: ReadingOrder,
+        excluded_layers: HashSet<String>,
+        preserve_script_geometry: bool,
+        witnesses: Option<&mut Vec<crate::layout::TextSpan>>,
+    ) -> Result<crate::layout::PageText> {
+        let spans = if excluded_layers.is_empty() {
+            if preserve_script_geometry {
+                self.cached_page_spans(page_index, ScriptGeometry::Preserve, witnesses)?
+            } else {
+                self.cached_page_spans(page_index, ScriptGeometry::Flatten, None)?
+            }
+        } else {
+            let script_geometry = if preserve_script_geometry {
+                ScriptGeometry::Preserve
+            } else {
+                ScriptGeometry::Flatten
+            };
+            let capture_cmsy = preserve_script_geometry && witnesses.is_some();
+            let page = self.interpret_page_spans(PageInterpretation {
+                page_index,
+                config: crate::extractors::TextExtractionConfig::default(),
+                excluded_layers,
+                excluded_inks: HashSet::new(),
+                script_geometry,
+                visibility: TextVisibility::All,
+                capture_cmsy,
+                pair_geometries: false,
+                caller: "filtered_page_spans",
+            })?;
+            self.record_mc_actualtext(page_index, page.mc_actualtext.as_deref().cloned());
+            if let (Some(output), Some(found)) = (witnesses, &page.cmsy) {
+                output.clone_from(found);
+            }
+            page.spans.as_ref().clone()
+        };
+        let spans = self.order_extracted_spans(page_index, reading_order, spans)?;
+        let media_box = self.get_page_media_box(page_index)?;
+        Ok(crate::layout::PageText {
+            spans,
+            chars: Vec::new(),
             page_width: media_box.2 - media_box.0,
             page_height: media_box.3 - media_box.1,
         })

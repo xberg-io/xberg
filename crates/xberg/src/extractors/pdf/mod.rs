@@ -1251,8 +1251,15 @@ fn inject_unrepresented_table_elements(doc: &mut InternalDocument, allow_injecti
 /// already present verbatim somewhere in the document (the containment check
 /// is what keeps the plain-text path, which already has the value, from
 /// getting a duplicate).
-fn inject_unrepresented_form_field_elements(doc: &mut InternalDocument, form_fields: &[crate::types::PdfFormField]) {
-    for field in form_fields {
+fn inject_unrepresented_form_field_elements(
+    doc: &mut InternalDocument,
+    form_fields: &[crate::types::PdfFormField],
+    hidden_form_fields: &std::collections::HashSet<usize>,
+) {
+    for (index, field) in form_fields.iter().enumerate() {
+        if hidden_form_fields.contains(&index) {
+            continue;
+        }
         let Some(value) = field.value.as_ref().filter(|v| !v.is_empty()) else {
             continue;
         };
@@ -4243,6 +4250,7 @@ impl PdfExtractor {
             pdf_page_labels,
             pdf_page_coordinate_frames,
             mut outlined_ocr_pages,
+            hidden_form_fields,
         ) = native_output.extraction;
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -4590,7 +4598,7 @@ impl PdfExtractor {
         // Issue #64: surface filled field values in rendered content for
         // output shapes (Markdown/HTML/Djot) that the plain-text widget
         // splice in `native::text` never touches.
-        inject_unrepresented_form_field_elements(&mut doc, &pdf_form_fields);
+        inject_unrepresented_form_field_elements(&mut doc, &pdf_form_fields, &hidden_form_fields);
         doc.form_fields = pdf_form_fields;
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

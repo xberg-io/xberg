@@ -528,15 +528,14 @@ fn group_lines(all_spans: &[TextSpan], indices: &[usize], bridge_scripts: bool) 
     let mut order: Vec<usize> = indices.to_vec();
     order.sort_by(|&a, &b| {
         all_spans[b]
-            .bbox
-            .y
-            .total_cmp(&all_spans[a].bbox.y)
+            .reading_order_y()
+            .total_cmp(&all_spans[a].reading_order_y())
             .then_with(|| all_spans[a].bbox.left().total_cmp(&all_spans[b].bbox.left()))
     });
     let mut y_buckets: Vec<Vec<usize>> = Vec::new();
     let mut anchor_y = f32::NAN;
     for index in order {
-        let y = all_spans[index].bbox.y;
+        let y = all_spans[index].reading_order_y();
         if y_buckets.is_empty() || (anchor_y - y).abs() > XYCUT_LINE_Y_TOLERANCE_PTS {
             anchor_y = y;
             y_buckets.push(Vec::new());
@@ -975,7 +974,7 @@ impl XYCutStrategy {
         // we want DESCENDING Y here). ~keep
         let mut order: Vec<usize> = (0..spans.len()).collect();
         order.sort_by(|&a, &b| {
-            let y_cmp = crate::utils::safe_float_cmp(spans[b].bbox.top(), spans[a].bbox.top());
+            let y_cmp = crate::utils::safe_float_cmp(spans[b].reading_order_y(), spans[a].reading_order_y());
             if y_cmp != std::cmp::Ordering::Equal {
                 return y_cmp;
             }
@@ -1035,7 +1034,7 @@ impl XYCutStrategy {
             // Same-line: top within 1 pt of last's top — fold without
             // applying indent/leading checks (both spans belong to the
             // SAME wrapped-heading line, e.g. two bold Tj segments). ~keep
-            let same_line = (span.bbox.top() - last.bbox.top()).abs() <= 1.0;
+            let same_line = (span.reading_order_y() - last.reading_order_y()).abs() <= 1.0;
 
             // Rows are sorted by top across the WHOLE page, so a heading
             // opening the other column can sort between a wrapped heading's
@@ -1066,16 +1065,20 @@ impl XYCutStrategy {
             // line_height = max of the two spans' bbox heights, plus a
             // floor of font_size to handle ascender-only / descender-only
             // glyphs with collapsed bboxes. ~keep
-            let line_h = last.bbox.height.max(span.bbox.height).max(last.font_size).max(1.0);
+            let line_h = last
+                .reading_order_height()
+                .max(span.reading_order_height())
+                .max(last.font_size)
+                .max(1.0);
             let leading_tolerance = line_h * 1.5;
 
             // PDF coords: y grows up, so the wrapped line sits at a
             // SMALLER bbox.top than the previous line. The gap between
             // last's bottom and span's top should fit inside the leading
             // tolerance. ~keep
-            let last_bottom = last.bbox.top();
+            let last_bottom = last.reading_order_y();
             // ~keep
-            let span_top = span.bbox.top();
+            let span_top = span.reading_order_y();
             let vertical_gap = (last_bottom - span_top).abs();
 
             let indent_ok = span.bbox.left() >= last.bbox.left() - indent_tolerance
@@ -1105,7 +1108,7 @@ impl XYCutStrategy {
                 }
                 let mut distinct_lines = std::collections::BTreeSet::new();
                 for &i in &span_indices {
-                    distinct_lines.insert(spans[i].bbox.top().round() as i32);
+                    distinct_lines.insert(spans[i].reading_order_y().round() as i32);
                 }
                 if distinct_lines.len() < 2 {
                     return None;
@@ -3712,7 +3715,7 @@ impl XYCutStrategy {
         let mut sorted: Vec<_> = spans.iter().collect();
 
         sorted.sort_by(|a, b| {
-            let y_cmp = crate::utils::safe_float_cmp(b.bbox.top(), a.bbox.top());
+            let y_cmp = crate::utils::safe_float_cmp(b.reading_order_y(), a.reading_order_y());
             if y_cmp != std::cmp::Ordering::Equal {
                 return y_cmp;
             }
@@ -3743,9 +3746,9 @@ impl XYCutStrategy {
         let mut sorted: Vec<usize> = indices.to_vec();
         sorted.sort_by(|&a, &b| {
             crate::utils::row_aware_span_cmp(
-                all_spans[a].bbox.y,
+                all_spans[a].reading_order_y(),
                 all_spans[a].bbox.x,
-                all_spans[b].bbox.y,
+                all_spans[b].reading_order_y(),
                 all_spans[b].bbox.x,
             )
         });
@@ -4622,6 +4625,20 @@ mod tests {
             vec!["A1", "A2", "B1", "B2"],
             "two distinct 14pt-apart lines must stay in row-major order, not interleave by X"
         );
+    }
+
+    /// #4944: XY-cut's final sort starts a vertical span at its top/start, not at the lower end
+    /// of its column, so a shorter column to the right is not read before a longer one to its
+    /// left when both start on the same line. ~keep
+    #[test]
+    fn sort_indices_orders_vertical_spans_by_start_not_lower_end() {
+        let mut long_left = make_span_text(440.0, 500.0, 20.0, 200.0, "long", 20.0);
+        long_left.wmode = 1;
+        let mut short_right = make_span_text(500.0, 640.0, 20.0, 60.0, "short", 20.0);
+        short_right.wmode = 1;
+        let spans = vec![long_left, short_right];
+        let strategy = XYCutStrategy::new();
+        assert_eq!(strategy.sort_indices(&spans, &[0, 1]), vec![0, 1]);
     }
 
     fn stepped_prose_spans(slope: f32) -> Vec<TextSpan> {
