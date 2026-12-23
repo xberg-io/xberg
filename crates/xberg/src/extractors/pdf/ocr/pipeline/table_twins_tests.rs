@@ -1,8 +1,6 @@
 use super::*;
 use crate::types::internal::OcrWordBox;
 
-const IMAGE: (u32, u32) = (1000, 1000);
-
 fn table(rows: &[&[&str]]) -> Table {
     Table {
         cells: rows
@@ -20,8 +18,8 @@ fn table(rows: &[&[&str]]) -> Table {
     }
 }
 
-/// A read whose line `n` stands at `0.1 * n`; `text` holds the lines that the engine left in the text.
-fn read(lines: &[&str], text: &[&str]) -> InternalDocument {
+/// A read whose line `n` stands at `0.1 * n`.
+fn read(lines: &[&str]) -> InternalDocument {
     let mut doc = InternalDocument::new("pdf");
     for (number, line) in lines.iter().enumerate() {
         let top = number as f32 * 0.1;
@@ -35,30 +33,12 @@ fn read(lines: &[&str], text: &[&str]) -> InternalDocument {
                 .collect(),
         );
     }
-    for line in text {
-        let mut element = InternalElement::text(
-            ElementKind::OcrText {
-                level: OcrElementLevel::Block,
-            },
-            *line,
-            0,
-        );
-        // The last read line with these words: the engine took the earlier ones for its table.
-        let number = lines.iter().rposition(|read| read == line).unwrap_or(lines.len());
-        element.bbox = Some(BoundingBox {
-            x0: 0.0,
-            y0: number as f64 * 100.0,
-            x1: 1000.0,
-            y1: number as f64 * 100.0 + 50.0,
-        });
-        doc.push_element(element);
-    }
     doc
 }
 
 #[test]
 fn one_of_two_tables_with_the_same_words_goes() {
-    let doc = read(&["Year Total", "1967 377"], &[]);
+    let doc = read(&["Year Total", "1967 377"]);
     let areas = [
         table(&[&["Year", "Total"], &["1967", "377"]]),
         table(&[&["Year", "Total"], &["1967", "377"]]),
@@ -71,7 +51,7 @@ fn one_of_two_tables_with_the_same_words_goes() {
 
 #[test]
 fn the_table_with_more_read_words_stays_over_the_table_with_more_cells() {
-    let doc = read(&["Year Total", "1967 377", "1968 410"], &[]);
+    let doc = read(&["Year Total", "1967 377", "1968 410"]);
     let read_words = table(&[&["Year", "Total"], &["1967", "377"], &["1968", "410"]]);
     let more_cells = table(&[
         &["Year", "Total", "x", "y"],
@@ -88,7 +68,7 @@ fn the_table_with_more_read_words_stays_over_the_table_with_more_cells() {
 
 #[test]
 fn tables_that_do_not_overlap_both_stay() {
-    let doc = read(&["Year Total"], &[]);
+    let doc = read(&["Year Total"]);
     let mut below = table(&[&["Year", "Total"]]);
     below.bounding_box = Some(BoundingBox {
         x0: 0.0,
@@ -101,51 +81,6 @@ fn tables_that_do_not_overlap_both_stay() {
         repeated_tables(&[table(&[&["Year", "Total"]]), below], 1, &doc),
         [false, false]
     );
-}
-
-#[test]
-fn a_word_that_only_the_dropped_engine_table_holds_goes_back_to_the_text() {
-    // The engine took both of its lines out of the text for its own table.
-    let doc = read(&["Year Total", "1967 377 revised", "Notes below"], &["Notes below"]);
-    let areas = [
-        table(&[&["1967", "377", "revised"]]),
-        table(&[&["Year", "Total"], &["1967", "377"]]),
-    ];
-    let dropped = repeated_tables(&areas, 1, &doc);
-    assert_eq!(dropped, [true, false]);
-
-    let restored = with_lines_of_dropped_tables(&doc, &areas, 1, &dropped, IMAGE);
-
-    let text: Vec<&str> = restored.elements.iter().map(|element| element.text.as_str()).collect();
-    assert_eq!(text, ["Year Total\n1967 377 revised", "Notes below"]);
-}
-
-/// The text holds the line below the table area, so the row of the same words in the area is missing.
-#[test]
-fn a_row_of_a_dropped_table_comes_back_when_a_line_outside_it_reads_the_same() {
-    let doc = read(&["Total 377", "", "", "", "", "", "", "", "Total 377"], &["Total 377"]);
-    let areas = [table(&[&["Total", "377"]])];
-
-    let restored = with_lines_of_dropped_tables(&doc, &areas, 1, &[true], IMAGE);
-
-    let lines: Vec<&str> = restored.elements.iter().map(|element| element.text.as_str()).collect();
-    assert_eq!(lines, ["Total 377", "Total 377"]);
-}
-
-#[test]
-fn a_row_of_a_dropped_table_comes_back_when_one_box_covers_it_and_an_equal_line() {
-    let mut doc = read(&["Total 377", "", "", "", "", "", "", "", "Total 377"], &["Total 377"]);
-    doc.elements[0].bbox = Some(BoundingBox {
-        x0: 0.0,
-        y0: 0.0,
-        x1: 1000.0,
-        y1: 1000.0,
-    });
-    let areas = [table(&[&["Total", "377"]])];
-
-    let restored = with_lines_of_dropped_tables(&doc, &areas, 1, &[true], IMAGE);
-
-    assert_eq!(restored.elements.len(), 2);
 }
 
 #[test]
@@ -172,7 +107,7 @@ fn a_dropped_table_leaves_both_lists_and_the_ids_stay_in_step() {
 
 #[test]
 fn a_read_without_word_boxes_keeps_the_engine_table() {
-    let mut doc = read(&["Year Total"], &[]);
+    let mut doc = read(&["Year Total"]);
     doc.ocr_word_lines.clear();
     // With no read words to count, the function of the native route takes the table with more cells.
     let areas = [

@@ -1257,20 +1257,10 @@ impl PageOcrContext<'_> {
             ));
 
             // ~keep Tables first, then lines: a line must not go for a table that is dropped here.
-            let mut restored_doc = None;
             if let (Some(ocr_doc), Some(_)) = (ocr_result.ocr_internal_document.as_ref(), detection) {
                 let engine = backend_table_places.len();
                 let dropped = super::super::table_twins::repeated_tables(&page_table_areas, engine, ocr_doc);
                 if dropped.contains(&true) {
-                    if let std::borrow::Cow::Owned(doc) = super::super::table_twins::with_lines_of_dropped_tables(
-                        ocr_doc,
-                        &page_table_areas,
-                        engine,
-                        &dropped,
-                        (ocr_layout_width, ocr_layout_height),
-                    ) {
-                        restored_doc = Some(doc);
-                    }
                     let places: Vec<usize> = backend_table_places
                         .clone()
                         .chain(first_recognized_table..collected_tables.len())
@@ -1286,7 +1276,7 @@ impl PageOcrContext<'_> {
                 }
             }
 
-            if let Some(ocr_doc) = restored_doc.as_ref().or(ocr_result.ocr_internal_document.as_ref()) {
+            if let Some(ocr_doc) = ocr_result.ocr_internal_document.as_ref() {
                 let read_doc = ocr_doc;
                 // ~keep A table already prints these lines. Only a page with layout is filtered: without
                 // it the backend itself removes the lines that its tables hold.

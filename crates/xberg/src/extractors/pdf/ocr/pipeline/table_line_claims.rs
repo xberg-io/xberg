@@ -87,14 +87,12 @@ pub(super) fn unprinted_region_text(
         .collect()
 }
 
-pub(super) struct PrintedLine<'a> {
+struct PrintedLine<'a> {
     element: usize,
     text: &'a str,
     /// The byte where the line starts in the text of its element.
     start: usize,
     place: Option<LineBox>,
-    /// The index of the word line of the read that this text line is.
-    pub(super) words: Option<usize>,
 }
 
 /// `doc` without the lines that stand inside the box of a table and that its rows hold. Each word of a
@@ -188,20 +186,20 @@ fn line_in_tables<'a>(line: &PrintedLine<'a>, tables: &[Table]) -> LineInTables<
 /// row that the engine took for its table, is not its place. When the read has more equal lines than
 /// the text, the engine took some of them for a table, so the text lines take those outside `tables`
 /// first. An element of one line may take its own box. ~keep
-pub(super) fn printed_lines<'a>(
+fn printed_lines<'a>(
     doc: &'a InternalDocument,
     tables: &[Table],
     image: (u32, u32),
 ) -> Vec<PrintedLine<'a>> {
-    let mut word_lines: HashMap<String, Vec<(usize, LineBox)>> = HashMap::new();
-    for (index, words) in doc.ocr_word_lines.iter().enumerate() {
+    let mut word_lines: HashMap<String, Vec<LineBox>> = HashMap::new();
+    for words in &doc.ocr_word_lines {
         let place = words
             .iter()
             .map(|word| (word.bounds[0], word.bounds[1], word.bounds[2], word.bounds[3]))
             .reduce(union);
         if let Some(place) = place {
             let key = line_key(words.iter().map(|word| word.text.as_ref()));
-            word_lines.entry(key).or_default().push((index, place));
+            word_lines.entry(key).or_default().push(place);
         }
     }
 
@@ -217,7 +215,7 @@ pub(super) fn printed_lines<'a>(
     };
     for (key, same) in &mut word_lines {
         if same.len() > in_text.get(key).copied().unwrap_or(0) {
-            same.sort_by_key(|&(_, place)| in_a_table(place));
+            same.sort_by_key(|&place| in_a_table(place));
         }
     }
 
@@ -238,15 +236,14 @@ pub(super) fn printed_lines<'a>(
             let found = word_lines.get_mut(&line_key([text])).and_then(|same| {
                 let position = same
                     .iter()
-                    .position(|&(_, place)| element_box.is_none_or(|area| holds_centre(area, place)))?;
+                    .position(|&place| element_box.is_none_or(|area| holds_centre(area, place)))?;
                 Some(same.remove(position))
             });
             lines.push(PrintedLine {
                 element,
                 text,
                 start,
-                place: found.map(|(_, place)| place).or(own_box),
-                words: found.map(|(index, _)| index),
+                place: found.or(own_box),
             });
         }
     }
@@ -268,7 +265,7 @@ fn line_key<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
         .collect()
 }
 
-pub(super) fn union(a: LineBox, b: LineBox) -> LineBox {
+fn union(a: LineBox, b: LineBox) -> LineBox {
     (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
 }
 
@@ -293,7 +290,7 @@ fn keep_lines(element: &mut InternalElement, lines: &[&PrintedLine<'_>], image: 
 }
 
 /// A box in fractions of the read image as the box and the geometry that an element of the text holds.
-pub(super) fn in_pixels(place: LineBox, image: (u32, u32)) -> (BoundingBox, OcrBoundingGeometry) {
+fn in_pixels(place: LineBox, image: (u32, u32)) -> (BoundingBox, OcrBoundingGeometry) {
     let (width, height) = (f64::from(image.0), f64::from(image.1));
     let bbox = BoundingBox {
         x0: f64::from(place.0) * width,

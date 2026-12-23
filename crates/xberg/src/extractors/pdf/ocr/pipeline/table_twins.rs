@@ -1,15 +1,11 @@
 //! Two tables for one area of an OCR page: one that the OCR engine built and one that the layout model
 //! built. The overlap function of the native route decides which one stays.
 
-use std::borrow::Cow;
-use std::collections::HashSet;
-
-use super::table_line_claims::{in_pixels, printed_lines, union};
 use crate::core::config::layout::TableOverlapPreference;
 use crate::pdf::hierarchy::SegmentData;
 use crate::pdf::structure::{deduplicate_overlapping_tables, printed_words_held};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
-use crate::types::{BoundingBox, OcrElementLevel, Table};
+use crate::types::internal::InternalDocument;
+use crate::types::{BoundingBox, Table};
 
 /// The scale that turns the fractions of a box into coordinates of the size of page points.
 const PAGE_SPAN: f64 = 1000.0;
@@ -18,7 +14,7 @@ const PAGE_SPAN: f64 = 1000.0;
 /// of the read image; the first `engine` of them are the tables of the OCR engine.
 ///
 /// Of two tables for one area, the one that holds more of the read words stays. Without word boxes
-/// the lines that the engine took for its own table cannot go back to the text, so its table stays. ~keep
+/// there is nothing to count, so the table of the engine stays. ~keep
 pub(super) fn repeated_tables(areas: &[Table], engine: usize, doc: &InternalDocument) -> Vec<bool> {
     let mut dropped = vec![false; areas.len()];
     let pairs: Vec<(usize, usize)> = (0..engine.min(areas.len()))
@@ -134,84 +130,6 @@ fn segment(word: &crate::types::internal::OcrWordBox) -> SegmentData {
         ink_extent: None,
         text_style: None,
     }
-}
-
-/// `doc` with the lines that the OCR engine took out of the text for a table that is now dropped.
-/// `areas` and `dropped` are those of [`repeated_tables`]; `image` is the size of the read image. ~keep
-pub(super) fn with_lines_of_dropped_tables<'a>(
-    doc: &'a InternalDocument,
-    areas: &[Table],
-    engine: usize,
-    dropped: &[bool],
-    image: (u32, u32),
-) -> Cow<'a, InternalDocument> {
-    let lost: Vec<BoundingBox> = areas
-        .iter()
-        .zip(dropped)
-        .take(engine)
-        .filter(|&(_, &dropped)| dropped)
-        .filter_map(|(table, _)| table.bounding_box)
-        .collect();
-    if lost.is_empty() {
-        return Cow::Borrowed(doc);
-    }
-
-    let in_text: HashSet<usize> = printed_lines(doc, &areas[..engine.min(areas.len())], image)
-        .iter()
-        .filter_map(|line| line.words)
-        .collect();
-    let mut taken: Vec<(String, (f32, f32, f32, f32))> = Vec::new();
-    for (index, words) in doc.ocr_word_lines.iter().enumerate() {
-        if in_text.contains(&index) {
-            continue;
-        }
-        let Some(bounds) = words
-            .iter()
-            .map(|word| (word.bounds[0], word.bounds[1], word.bounds[2], word.bounds[3]))
-            .reduce(union)
-        else {
-            continue;
-        };
-        let (x, y) = (
-            f64::from((bounds.0 + bounds.2) / 2.0),
-            f64::from((bounds.1 + bounds.3) / 2.0),
-        );
-        if lost.iter().any(|a| a.x0 <= x && x <= a.x1 && a.y0 <= y && y <= a.y1) {
-            let text = words
-                .iter()
-                .map(|word| word.text.as_ref())
-                .collect::<Vec<_>>()
-                .join(" ");
-            taken.push((text, bounds));
-        }
-    }
-    let Some(bounds) = taken.iter().map(|(_, bounds)| *bounds).reduce(union) else {
-        return Cow::Borrowed(doc);
-    };
-
-    let (bbox, geometry) = in_pixels(bounds, image);
-    let text = taken.into_iter().map(|(text, _)| text).collect::<Vec<_>>().join("\n");
-    let mut element = InternalElement::text(
-        ElementKind::OcrText {
-            level: OcrElementLevel::Block,
-        },
-        text,
-        0,
-    );
-    element.page = doc.elements.iter().find_map(|element| element.page);
-    element.bbox = Some(bbox);
-    element.ocr_geometry = Some(geometry);
-
-    let mut restored = doc.clone();
-    let below = restored
-        .elements
-        .iter()
-        .position(|element| element.bbox.is_some_and(|other| other.y0 > bbox.y0));
-    match below {
-        Some(position) if restored.relationships.is_empty() => restored.elements.insert(position, element),
-        _ => restored.elements.push(element),
-    }
-    Cow::Owned(restored)
 }
 
 /// Take the dropped tables of one page out of the tables of the document, with their cell data, and
