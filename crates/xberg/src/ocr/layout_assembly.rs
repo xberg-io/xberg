@@ -32,6 +32,7 @@ pub(crate) struct RecognizedTablesOutcome {
     pub(crate) unrecognized_table_text: Vec<String>,
     /// Index-aligned with `unrecognized_table_text`: where each of those regions stands and the lines
     /// of its text, so that a caller can ask which of them the page already prints there.
+    #[cfg(feature = "pdf")]
     pub(crate) unrecognized_table_regions: Vec<UnrecognizedRegion>,
     /// Index-aligned with tables; cell boxes use the same top-left page-image pixels. ~keep
     pub(crate) grids: Vec<Option<TableGrid>>,
@@ -73,6 +74,7 @@ impl RecognizedTablesOutcome {
 }
 
 /// One `Table` region that did not become a table: its box in page-image pixels and its text, line by line.
+#[cfg(feature = "pdf")]
 #[derive(Debug, Clone)]
 pub(crate) struct UnrecognizedRegion {
     pub(crate) bbox: BBox,
@@ -107,6 +109,7 @@ pub(crate) fn recognize_page_tables_with_fallback(
                 outcome.grids.push(grid);
             }
             TableRegionOutcome::FallbackText(text) => {
+                #[cfg(feature = "pdf")]
                 outcome.unrecognized_table_regions.push(UnrecognizedRegion {
                     bbox: det.bbox,
                     lines: region_lines(&select_table_elements(elements, &det.bbox)),
@@ -164,6 +167,7 @@ fn reading_order_text(elements: &[&OcrElement]) -> String {
 }
 
 /// The printed lines of `elements`: elements whose centres are level, left to right.
+#[cfg(feature = "pdf")]
 fn region_lines(elements: &[&OcrElement]) -> Vec<String> {
     let mut ordered = elements.to_vec();
     ordered.retain(|element| !element.text.trim().is_empty());
@@ -180,6 +184,7 @@ fn region_lines(elements: &[&OcrElement]) -> Vec<String> {
     lines.into_iter().map(|(_, line)| reading_order_in_line(line)).collect()
 }
 
+#[cfg(feature = "pdf")]
 fn reading_order_in_line(mut line: Vec<&OcrElement>) -> String {
     line.sort_by(|left, right| element_center_f32(left).0.total_cmp(&element_center_f32(right).0));
     line.iter()
