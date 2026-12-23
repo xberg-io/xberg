@@ -118,6 +118,43 @@ pub struct Table {
     /// column. ~keep
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cell_annotations: Vec<TableCellAnnotation>,
+
+    /// Internal: what the OCR read of the page holds at this table. `None` for a table with no such
+    /// read, and in every derived document. It is never serialized. `pub` because callers build a table with
+    /// `..Default::default()`, which a private field forbids. ~keep
+    #[doc(hidden)]
+    #[serde(skip)]
+    #[cfg_attr(feature = "api", schema(ignore))]
+    #[cfg_attr(alef, alef(skip))]
+    pub ocr_read: TableOcrRead,
+}
+
+/// The place of an [`OcrTableRead`] on a [`Table`]. Any two are equal, on purpose: the read is a
+/// note for the page assembly and not content of the table. A table fresh from an OCR backend must
+/// equal the same table built by hand, or read back from JSON, where the read is absent. ~keep
+#[doc(hidden)]
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Default)]
+pub struct TableOcrRead(pub Option<Arc<OcrTableRead>>);
+
+impl PartialEq for TableOcrRead {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// The lines of an OCR read of a page, sorted by their place at one table of that page. The page
+/// assembly drops a line of text only when this record shows that the table prints it. ~keep
+#[doc(hidden)]
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OcrTableRead {
+    /// The lines with their centre in the box of the table.
+    pub inside: Vec<String>,
+    /// All other lines of the page.
+    pub outside: Vec<String>,
+    /// The words of `outside` with their own centre in the box.
+    pub strays: Vec<String>,
 }
 
 /// An inline annotation of a single table cell's text, located by grid position.
@@ -153,6 +190,7 @@ impl Default for Table {
             columns: None,
             has_header: true,
             cell_annotations: Vec::new(),
+            ocr_read: TableOcrRead::default(),
         }
     }
 }
@@ -251,6 +289,24 @@ fn default_span() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_table_with_its_read_equals_the_same_table_without_it_and_serializes_the_same() {
+        let plain = Table {
+            cells: vec![vec!["Ada".to_owned(), "38".to_owned()]],
+            ..Default::default()
+        };
+        let mut with_read = plain.clone();
+        with_read.ocr_read = TableOcrRead(Some(Arc::new(OcrTableRead {
+            inside: vec!["Ada 38".to_owned()],
+            ..Default::default()
+        })));
+        assert_eq!(with_read, plain);
+        assert_eq!(
+            serde_json::to_string(&with_read).unwrap(),
+            serde_json::to_string(&plain).unwrap()
+        );
+    }
 
     fn grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
         rows.iter()
