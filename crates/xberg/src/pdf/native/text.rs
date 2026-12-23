@@ -4482,6 +4482,64 @@ mod tests {
         assert!(assemble_page_text(&spans).starts_with("comma 3 5\n\nNext paragraph\n"));
     }
 
+    /// Out-of-order short strings on a page of words: two far apart paragraphs, then four pairs of
+    /// marks with the right one drawn first and 2 pt higher.
+    fn page_of_words_with_marks(render_mode: u8) -> String {
+        let mut content = format!("{render_mode} Tr\n");
+        let mut show = |x: f32, y: f32, text: &str| {
+            content.push_str(&format!("BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({text}) Tj ET\n"));
+        };
+        show(72.0, 700.0, "Remove the front cover of the boiler housing");
+        show(72.0, 640.0, "Measure the temperature inside the chamber");
+        for mark in 0..4 {
+            let y = 420.0 - mark as f32 * 30.0;
+            show(300.0, y + 2.0, &format!("{}A", mark + 1));
+            show(100.0, y, &format!("{}B", mark + 1));
+        }
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>"
+                .to_string(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+        }
+        let xref = pdf.len();
+        pdf.push_str("xref\n0 6\n0000000000 65535 f \n");
+        for offset in offsets {
+            pdf.push_str(&format!("{offset:010} 00000 n \n"));
+        }
+        pdf.push_str(&format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"));
+        let document = xberg_native_pdf::PdfDocument::from_bytes(pdf.into_bytes()).expect("PDF fixture must parse");
+        extract_page_text_column_aware(
+            &document,
+            0,
+            &std::collections::HashSet::new(),
+            NativePageTextOptions::default(),
+        )
+        .expect("page text")
+        .text
+    }
+
+    #[test]
+    fn a_drawn_page_of_words_is_not_rebuilt() {
+        let text = page_of_words_with_marks(0);
+        assert!(text.contains("boiler housing\n\nMeasure"), "{text:?}");
+    }
+
+    #[test]
+    fn an_ocr_layer_of_words_is_rebuilt() {
+        let text = page_of_words_with_marks(3);
+        assert!(text.contains("boiler housing\nMeasure"), "{text:?}");
+    }
+
     #[test]
     fn raised_exponent_in_prose_keeps_its_existing_join() {
         let spans = vec![
