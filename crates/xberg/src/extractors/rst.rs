@@ -804,9 +804,10 @@ impl RstContinuationComments {
 
     fn new(content: &str) -> Self {
         let content = Self::explicit_content(content);
+        let active = content.starts_with(".. ") && !RstExtractor::is_verbatim_directive(content);
         Self {
-            active: content.starts_with(".. ") && !RstExtractor::is_verbatim_directive(content),
-            block_indent: None,
+            active,
+            block_indent: (active && RstExtractor::directive_opens_literal_block(content)).then_some(0),
             comment_indent: None,
         }
     }
@@ -835,7 +836,10 @@ impl RstContinuationComments {
             self.block_indent = None;
         }
         let content = Self::explicit_content(trimmed);
-        if RstExtractor::is_verbatim_directive(content) || RstExtractor::opens_literal_block(content) {
+        if RstExtractor::is_verbatim_directive(content)
+            || RstExtractor::opens_literal_block(content)
+            || RstExtractor::directive_opens_literal_block(content)
+        {
             self.block_indent = Some(indent);
             return false;
         }
@@ -1219,11 +1223,23 @@ impl RstExtractor {
         (!name.is_empty()).then(|| value.trim_start())
     }
 
+    /// Whether `trimmed` is a directive whose text on the directive line is body text ending in `::`,
+    /// so the indented block below it is a literal block, as in `.. note:: See::`. A titled directive
+    /// (`.. admonition:: See::`), a comment, a target or a substitution keeps its line as markup.
+    fn directive_opens_literal_block(trimmed: &str) -> bool {
+        RstReferences::directive(trimmed).is_some_and(|(name, argument)| {
+            BODY_ON_DIRECTIVE_LINE.contains(&name.to_ascii_lowercase().as_str())
+                && !argument.is_empty()
+                && argument.ends_with("::")
+        })
+    }
+
     /// Whether a line ends in `::` as a paragraph introducing a literal block.
     ///
     /// A list item or field list whose content starts with explicit markup (`.. directive`,
     /// comment, target or substitution) holds markup, not prose, so docutils starts no literal
-    /// block at its trailing colons.
+    /// block at its trailing colons, except for a directive whose line text is body text and ends
+    /// in `::` (a note, for instance), whose `::` opens a literal block.
     fn opens_literal_block(trimmed: &str) -> bool {
         if !trimmed.ends_with("::") || trimmed.starts_with("..") {
             return false;
@@ -1231,7 +1247,10 @@ impl RstExtractor {
         let content = Self::list_item_content(trimmed)
             .or_else(|| Self::field_list_content(trimmed))
             .unwrap_or(trimmed);
-        !content.starts_with(".. ")
+        if content.starts_with(".. ") {
+            return Self::directive_opens_literal_block(content);
+        }
+        true
     }
 
     /// Check if a line is just markup (underlines, etc.)
@@ -3889,6 +3908,24 @@ Second paragraph.
              ..        literalw delta\n   golf      hotel\n   ========  =====\n\nOutro.\n",
         ] {
             assert!(shows_marked_line(rst), "{rst:?}");
+        }
+    }
+
+    /// A note in a list item or field whose line text ends in `::` opens a literal block, so a `..` line
+    /// below it is shown as literal text, as docutils shows it (#4888).
+    #[test]
+    fn should_show_a_literal_dot_line_under_a_note_in_a_list_item() {
+        for rst in [
+            "Start alpha.\n\n- .. note:: See::\n\n     .. secretone hidden\n\nOutro bravo.\n",
+            "Start alpha.\n\n- .. note:: See::\n     .. secretone hidden\n\nOutro bravo.\n",
+            "Start alpha.\n\n:Field: .. note:: See::\n\n     .. secretone hidden\n\nOutro bravo.\n",
+            "Start alpha.\n\n:Field: .. note:: See::\n     .. secretone hidden\n\nOutro bravo.\n",
+        ] {
+            let lines = plain_lines(rst);
+            assert!(
+                lines.iter().any(|line| line.contains(".. secretone hidden")),
+                "{rst:?} {lines:?}"
+            );
         }
     }
 

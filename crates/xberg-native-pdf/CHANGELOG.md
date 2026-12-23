@@ -39,6 +39,7 @@ and in the upstream project itself.
 ### Fixed
 
 - **pdf:** text under a legacy CJK CMap (GB-EUC, GBpc-EUC, GBT-EUC, GBTpc-EUC, GBK, GBK2K, B5pc, ETen-B5, HKscs-B5, EUC, KSC-EUC, KSCms-UHC, KSCpc-EUC) is split into codes by the CMap's codespace, so ASCII mixed into it is no longer fused with the next byte and a two-byte `/ToUnicode` codespace no longer overrides it.
+- **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 
 ## [1.0.1] - 2026-08-20
 

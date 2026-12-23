@@ -984,7 +984,7 @@ impl PdfDocument {
     /// around it. Column runs are flushed left-column-then-right-column. This is
     /// the §14.8.3 layout model: full-width BLSEs interleave with columns by
     /// block position, so a mid-body heading is NOT split across the gutter.
-    pub(super) fn reorder_column_major_with_bands(spans: &mut Vec<crate::layout::TextSpan>, gutter_x: f32) {
+    pub(super) fn reorder_column_major_with_bands(spans: &mut [crate::layout::TextSpan], gutter_x: f32) {
         let order = {
             let layout = crate::layout::column_layout_spans(spans, false);
             column_major_order(layout.as_ref(), gutter_x)
