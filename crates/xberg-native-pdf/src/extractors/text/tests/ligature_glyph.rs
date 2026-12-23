@@ -338,6 +338,21 @@ fn an_actual_text_run_includes_the_offsets_of_its_tj_array() {
     assert!((widths[0].1 - 15.6).abs() < 1e-3, "{widths:?}");
 }
 
+/// A leading offset before the array's first glyph places the replacement span at the moved pen
+/// instead of widening it back to the array's start (#4904). ~keep
+#[test]
+fn an_actual_text_run_in_a_tj_array_starts_after_a_leading_offset() {
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), create_test_font());
+    let stream = b"BT /F1 12 Tf 300 600 Td /Span <</ActualText (ff)>> BDC [8000 (x)] TJ EMC ET";
+    let spans = extractor.extract_text_spans(stream).unwrap();
+    let boxes: Vec<_> = spans
+        .iter()
+        .map(|span| (span.text.as_str(), span.bbox.x, span.bbox.width))
+        .collect();
+    assert_eq!(boxes, [("ff", 204.0, 6.0)]);
+}
+
 /// A Td ends the open replacement run, so a Tj after it in the same scope draws no more of the
 /// replaced glyphs and adds nothing to the run.
 #[test]
