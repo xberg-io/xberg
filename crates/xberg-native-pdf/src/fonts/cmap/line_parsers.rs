@@ -377,7 +377,8 @@ fn parse_bfrange_sequential_form(caps: &regex::Captures, budget: &mut usize) -> 
     // code point. Anything longer, or past U+10FFFF, is a string of code units. ~keep
     let dst_start = u32::from_str_radix(&dst_start_str, 16)
         .ok()
-        .filter(|&value| value <= u32::from(char::MAX) || decode_utf16_surrogate_pair(value).is_some());
+        .filter(|&value| value <= u32::from(char::MAX) || decode_utf16_surrogate_pair(value).is_some())
+        .filter(|_| dst_start_str.len() <= 8);
     let Some(dst_start) = dst_start else {
         return parse_bfrange_multi_unit(start, end, &dst_start_str, budget);
     };

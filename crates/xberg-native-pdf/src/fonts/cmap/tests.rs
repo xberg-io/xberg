@@ -767,7 +767,8 @@ fn should_charge_every_notdefrange_record_to_one_budget() {
 #[test]
 fn should_share_one_budget_across_bfrange_and_notdefrange_sections() {
     // Each section alone stays under the cap; the ranges redefine the same codes, so the map never fills. ~keep
-    let ranges = "<0000> <FFFF> <0041>\n".repeat(10);
+    // Destinations above U+FFFF: a range that walks the surrogate block is charged for codes it never inserts. ~keep
+    let ranges = "<0000> <FFFF> <00010000>\n".repeat(10);
     let data = format!(
         "beginbfrange\n{ranges}endbfrange\nbeginbfrange\n{ranges}endbfrange\n\
          beginnotdefrange\n<00010000> <00010000> <0041>\nendnotdefrange"
@@ -785,11 +786,18 @@ fn should_map_nothing_for_a_malformed_long_bfrange_destination() {
     // A stray half code unit, and non-hex digits after two whole units. ~keep
     for data in [
         &b"beginbfrange\n<01> <01> <006600690>\nendbfrange"[..],
+        b"beginbfrange\n<01> <01> <0000000041>\nendbfrange",
         b"beginbfrange\n<01> <01> <00660069GGGG>\nendbfrange",
     ] {
         let cmap = parse_tounicode_cmap(data).unwrap();
         assert!(cmap.is_empty(), "{}", String::from_utf8_lossy(data));
     }
+}
+
+#[test]
+fn should_decode_a_long_zero_prefixed_bfrange_destination_as_code_units() {
+    let cmap = parse_tounicode_cmap(b"beginbfrange\n<01> <01> <000000000041>\nendbfrange").unwrap();
+    assert_eq!(cmap.get(&0x01).as_deref(), Some("\0\0A"));
 }
 
 #[test]
