@@ -15,9 +15,9 @@ use super::pipeline::{WrapHyphen, classify_wrap};
 use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, PdfLine, PdfParagraph};
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::extraction::BoundingBox;
-use xberg_native_pdf::layout::TextSpan;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipKind, RelationshipTarget};
 use crate::types::internal_builder::InternalDocumentBuilder;
+use xberg_native_pdf::layout::TextSpan;
 
 #[path = "assembly/recovered_headers.rs"]
 mod recovered_headers;

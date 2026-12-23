@@ -97,7 +97,10 @@ fn pdf(pages: usize, page_text: &str, buttons: &[Button]) -> Vec<u8> {
                 painted.push_str(&format!(" BT /F1 10 Tf 8 8 Td ({text}) Tj ET"));
             }
             objects.push(stream(
-                &format!("/Type /XObject /Subtype /Form /BBox [{}] /Resources {font}", button.bbox),
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [{}] /Resources {font}",
+                    button.bbox
+                ),
                 &painted,
             ));
         }
@@ -302,7 +305,9 @@ fn the_native_text_read_applies_the_same_rules() {
         ("", vec![Button::default(), Button::default()], 1),
     ];
     for (page_text, buttons, expected) in cases {
-        let text = native_document(page_text, &buttons).extract_text(0).expect("the page text reads");
+        let text = native_document(page_text, &buttons)
+            .extract_text(0)
+            .expect("the page text reads");
         assert_eq!(count(&text, CAPTION), expected, "{text}");
     }
 }
