@@ -231,6 +231,29 @@ fn the_box_of_the_paragraph_shrinks_to_the_lines_that_stay() {
     );
 }
 
+#[test]
+fn a_quadrilateral_shrinks_to_the_lines_that_stay() {
+    let mut doc = page(&["1967 377", "Source: the office"]);
+    doc.elements[0].ocr_geometry = Some(OcrBoundingGeometry::Quadrilateral {
+        points: [(0, 0), (1000, 0), (1000, 1000), (0, 1000)].map(Into::into).to_vec(),
+    });
+
+    let filtered = without_lines_held_by_tables(&doc, &[table(0.0, 0.09, &[&["1967", "377"]])], IMAGE);
+
+    let geometry = &filtered.elements[0].ocr_geometry;
+    assert!(
+        matches!(
+            geometry,
+            Some(OcrBoundingGeometry::Rectangle {
+                top: 100,
+                height: 50,
+                ..
+            })
+        ),
+        "{geometry:?}"
+    );
+}
+
 /// A region over the top `height` pixels of the image, whose text reads as `lines`.
 fn region(height: f32, lines: &[&str]) -> RecognizedTablesOutcome {
     RecognizedTablesOutcome {

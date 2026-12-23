@@ -280,7 +280,7 @@ fn keep_lines(element: &mut InternalElement, lines: &[&PrintedLine<'_>], image: 
     if element.bbox.is_some() {
         element.bbox = Some(bbox);
     }
-    if matches!(element.ocr_geometry, Some(OcrBoundingGeometry::Rectangle { .. })) {
+    if element.ocr_geometry.is_some() {
         element.ocr_geometry = Some(geometry);
     }
 }
