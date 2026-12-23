@@ -1,6 +1,8 @@
-//! The page rebuild for out-of-order short strings runs only on a page whose text is an invisible
-//! OCR layer (#4803). There each string is a word, so the rebuild writes a space between any two
-//! strings, except in scripts without spaces, beside CJK characters and before a combining mark.
+//! The page rebuild for out-of-order short strings. A page whose strings are pieces of words takes it,
+//! drawn or in a text layer, and each seam is judged by its gap (#962). A page whose strings are words
+//! takes it only when the text is an invisible OCR layer (#4803): there the rebuild writes a space
+//! between any two strings, except in scripts without spaces, beside CJK characters, before a
+//! combining mark and at punctuation.
 //!
 //! Each test builds its own page and compares the text with the lines it drew.
 
@@ -50,6 +52,10 @@ fn advance(c: char) -> f32 {
     match c {
         'a'..='z' => f32::from(LOWER[c as usize - 'a' as usize]),
         'A'..='Z' => f32::from(UPPER[c as usize - 'A' as usize]),
+        '-' => 333.0,
+        '/' => 278.0,
+        '"' => 355.0,
+        '\'' => 191.0,
         _ => 556.0,
     }
 }
@@ -141,7 +147,7 @@ impl Page {
         let xref = pdf.len();
         pdf.push_str("xref\n0 9\n0000000000 65535 f \n");
         for offset in offsets {
-            let _ = write!(pdf, "{offset:010} 00000 n \n");
+            let _ = writeln!(pdf, "{offset:010} 00000 n ");
         }
         let _ = write!(pdf, "trailer << /Size 9 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
         pdf.into_bytes()
@@ -387,12 +393,12 @@ fn a_korean_ocr_layer_gets_a_space_only_at_a_wide_gap() {
     assert_lines(&apart.lines, &apart.text());
 }
 
-/// Arabic and Hebrew write spaces between words, so touching strings of their layers stay apart. The
+/// Arabic and Hebrew write spaces between words, so touching words of their layers stay apart. The
 /// check reads each word in either direction: the order of the letters is not the subject here.
 #[test]
 fn touching_words_of_a_right_to_left_ocr_layer_stay_apart() {
     for base in [0x0628, 0x05D0] {
-        let page = script_layer(base, 3, 0.0, &STEP);
+        let page = script_layer(base, 4, 0.0, &STEP);
         let text = page.text();
         let either_way = |word: &str| {
             let reversed: String = word.chars().rev().collect();
@@ -456,15 +462,128 @@ fn a_combining_mark_of_an_ocr_layer_stays_on_its_letter() {
     assert_lines(&lines, &text);
 }
 
-/// A drawn page is not rebuilt, so a word drawn in two pieces with a small gap stays one word.
+/// A drawn page of words is not rebuilt, so a word drawn in two strings with a small gap, the second a
+/// little higher, stays one word.
 #[test]
 fn a_word_of_a_drawing_in_two_pieces_stays_whole() {
     let mut page = drawing(3.5, 8.0);
     page.lines.push("Harbour".to_owned());
     page.put(72.0, 400.0, "Har", 8.0);
-    page.put(72.0 + width("Har", 8.0) + 0.6, 400.0, "bour", 8.0);
+    page.put(72.0 + width("Har", 8.0) + 0.6, 401.8, "bour", 8.0);
     page.add_marks();
     assert_words(&page, &page.text());
+}
+
+/// The words lost before this change on each page of `pieces_of_words_keep_their_words`, by the word
+/// gaps of 1.5, 2, 2.5, 3 and 4 pt: letters in a string (0 is a whole word), uneven baselines, render
+/// mode.
+const LOST_BEFORE: [(usize, bool, u8, [usize; 5]); 16] = [
+    (1, false, 0, [0, 0, 0, 0, 0]),
+    (1, false, 3, [0, 0, 0, 0, 0]),
+    (1, true, 0, [13, 11, 10, 8, 8]),
+    (1, true, 3, [13, 11, 10, 8, 8]),
+    (2, false, 0, [0, 0, 0, 0, 0]),
+    (2, false, 3, [9, 9, 9, 9, 9]),
+    (2, true, 0, [11, 4, 4, 4, 4]),
+    (2, true, 3, [8, 4, 4, 4, 4]),
+    (3, false, 0, [0, 0, 0, 0, 0]),
+    (3, false, 3, [4, 4, 4, 4, 4]),
+    (3, true, 0, [10, 1, 1, 1, 1]),
+    (3, true, 3, [6, 1, 1, 1, 1]),
+    (0, false, 0, [27, 6, 0, 0, 0]),
+    (0, false, 3, [0, 0, 0, 0, 0]),
+    (0, true, 0, [12, 2, 0, 0, 0]),
+    (0, true, 3, [2, 0, 0, 0, 0]),
+];
+
+/// Four lines of the manual, each word cut into strings of `letters` letters, each string placed at its
+/// advance. The baselines are level or uneven, and the words `gap` pt apart.
+fn pieces(letters: usize, uneven: bool, mode: u8, gap: f64) -> Page {
+    // Every capital of these lines is taken at one advance.
+    // In double precision: a hundredth of a point decides what the span assembler joins.
+    let advance_of = |text: &str| {
+        let units: f64 = text
+            .chars()
+            .map(|c| {
+                if c.is_ascii_uppercase() {
+                    667.0
+                } else {
+                    f64::from(advance(c))
+                }
+            })
+            .sum();
+        units * 0.009
+    };
+    let mut page = Page::default();
+    let put = |page: &mut Page, x: f64, y: f64, text: &str| {
+        page.ops
+            .push(format!("BT {mode} Tr /F1 9 Tf 1 0 0 1 {x:.2} {y:.2} Tm ({text}) Tj ET"));
+    };
+    for (i, line) in MANUAL[4..8].iter().enumerate() {
+        page.lines.push((*line).to_owned());
+        let (mut x, mut k) = (72.0, 0);
+        for (n, word) in line.split_whitespace().enumerate() {
+            let step = if letters == 0 { word.len() } else { letters };
+            for piece in word.as_bytes().chunks(step) {
+                let piece = std::str::from_utf8(piece).expect("ASCII");
+                let rise = if uneven {
+                    [0.0, 1.8][(n + i) % 2] + [0.0, 1.0, -0.6][k % 3]
+                } else {
+                    0.0
+                };
+                put(&mut page, x, 700.0 - i as f64 * 16.0 + rise, piece);
+                x += advance_of(piece);
+                k += 1;
+            }
+            x += gap;
+        }
+    }
+    for m in 0..5 {
+        let (a, b) = (format!("{}A", m + 1), format!("{}B", m + 1));
+        put(&mut page, 300.0, 402.0 - f64::from(m) * 30.0, &a);
+        put(&mut page, 100.0, 400.0 - f64::from(m) * 30.0, &b);
+        page.marks.extend([a, b]);
+    }
+    page
+}
+
+/// A string can be a piece of a word, in a drawing or in a text layer. No page of this kind loses more
+/// words than it did before.
+#[test]
+fn pieces_of_words_keep_their_words() {
+    let mut worse = Vec::new();
+    for (letters, uneven, mode, before) in LOST_BEFORE {
+        for (gap, most) in [1.5, 2.0, 2.5, 3.0, 4.0].into_iter().zip(before) {
+            let page = pieces(letters, uneven, mode, gap);
+            let text = page.text();
+            let mut read = counts(words(&text));
+            let lost: usize = counts(page.lines.iter().flat_map(|line| line.split_whitespace()))
+                .into_iter()
+                .map(|(word, count)| count.saturating_sub(read.remove(word).unwrap_or(0)))
+                .sum();
+            if lost > most {
+                worse.push(format!(
+                    "letters {letters} uneven {uneven} mode {mode} gap {gap}: lost {lost}, before {most}\n{text}"
+                ));
+            }
+        }
+    }
+    assert!(worse.is_empty(), "{}", worse.join("\n"));
+}
+
+/// An OCR layer can hold a quote, a hyphen or a slash as a string of its own, which stays on its word.
+#[test]
+fn a_mark_that_touches_its_words_gets_no_space() {
+    for mark in ["-", "/", "\"", "'"] {
+        let mut page = scan(0.6, &DRIFT);
+        let (x, y) = (72.0, 500.0);
+        let first = width("mail", 9.0);
+        page.hidden("F1", x, y, "mail", first);
+        page.hidden("F1", x + first, y + 1.8, mark, width(mark, 9.0));
+        page.hidden("F1", x + first + width(mark, 9.0), y + 3.6, "room", width("room", 9.0));
+        page.lines.push(format!("mail{mark}room"));
+        assert_words(&page, &page.text());
+    }
 }
 
 /// A drawn page with a few invisible strings is not an OCR layer.

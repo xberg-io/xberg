@@ -62,6 +62,12 @@ type PdfTextExtractionResult = (
 const DEFAULT_TOP_MARGIN_FRACTION: f32 = 0.0;
 const DEFAULT_BOTTOM_MARGIN_FRACTION: f32 = 0.0;
 
+/// The most characters of a piece of a word: a string that a producer placed on its own inside a word.
+const MAX_PIECE_CHARS: usize = 3;
+/// A page's strings are words when at least one part in this many of its characters stands in tokens
+/// longer than a piece.
+const MIN_LONG_TOKEN_SHARE_DIVISOR: usize = 4;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageMarginFractions {
     pub(crate) top: f32,
@@ -605,7 +611,7 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
         let prev = &window[0];
         let cur = &window[1];
 
-        if prev.text.chars().count() > 3 || cur.text.chars().count() > 3 {
+        if prev.text.chars().count() > MAX_PIECE_CHARS || cur.text.chars().count() > MAX_PIECE_CHARS {
             continue;
         }
 
@@ -628,32 +634,49 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
     false
 }
 
+/// Whether the strings of a page are words. A producer that places each glyph or letter group on its
+/// own writes pieces of words, and hardly any token of such a page is longer than a piece; in prose
+/// most letters stand in longer words. The count is by token, because the span assembler joins level
+/// pieces across a word space. ~keep
+fn strings_are_words(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    let (mut long, mut all) = (0, 0);
+    for token in spans.iter().flat_map(|span| span.text.split_whitespace()) {
+        let length = token.chars().count();
+        all += length;
+        if length > MAX_PIECE_CHARS {
+            long += length;
+        }
+    }
+    long * MIN_LONG_TOKEN_SHARE_DIVISOR >= all
+}
+
 /// A glyph-fragmented page's text, rebuilt from span positions with its line-wrap hyphens
 /// rejoined as every other plain page's are.
 fn fragmented_page_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
     line_wrap_hyphens::rejoin_line_wrap_hyphens(rebuild_text_from_fragmented_spans(spans))
 }
 
-/// Rebuild readable text from the out-of-order short spans of an OCR layer.
+/// Rebuild readable text from the out-of-order short spans of a page (issue #962).
 ///
-/// An OCR engine places each string at its own box, so the strings of one printed line stand on
-/// slightly different baselines and the page assembly reads them out of order. Only a page whose text
-/// is such an invisible layer takes this path: on drawn text the chained grouping below joins the
-/// words of different lines (#4803).
+/// The page is one of two kinds. Its strings are pieces of words, drawn or in a text layer, and each
+/// seam is judged by its gap. Or its strings are words at boxes that an OCR engine measured, so the
+/// strings of one printed line stand on slightly different baselines; each seam of such a layer is a
+/// word gap. Drawn words do not take this path: the chained grouping below joins the words of
+/// different lines (#4803).
 ///
 /// Algorithm:
 /// 1. Sort spans by y-descending (top-of-page first in PDF coordinates).
 /// 2. Group by chained y-proximity: consecutive spans within COALESCE_THRESHOLD pt
 ///    of the previous span belong to the same visual line.
 /// 3. Within each group sort by x-ascending (left-to-right reading order).
-/// 4. Concatenate with a space between any two spans, because an OCR engine writes a string for
-///    each word. See `push_rebuild_seam` for the seams that are not word gaps.
+/// 4. Concatenate. See `push_rebuild_seam` for the separator of each seam.
 fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
     if spans.is_empty() {
         return String::new();
     }
 
     let notes = numeric_notes(spans);
+    let words = strings_are_words(spans);
     let mut sorted: Vec<&xberg_native_pdf::layout::TextSpan> = spans.iter().collect();
     sorted.sort_by(|a, b| b.bbox.y.total_cmp(&a.bbox.y));
 
@@ -684,7 +707,13 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
             if let Some(prev) = previous {
                 let gap = span.bbox.x - prev_end_x;
                 let script_boundary = needs_numeric_script_boundary(prev, span, &notes, group.get(index + 1).copied());
-                push_rebuild_seam(&mut result, prev, span, gap, line_space_threshold, script_boundary);
+                let seam = Seam {
+                    gap,
+                    line_space_threshold,
+                    script_boundary,
+                    between_words: words,
+                };
+                push_rebuild_seam(&mut result, prev, span, &seam);
             }
             result.push_str(&span.text);
             prev_end_x = span.bbox.x + span.bbox.width;
@@ -694,29 +723,37 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
     result
 }
 
-/// Writes the separator of one seam of the fragmented rebuild. Each span of an OCR layer is a word, so
-/// the seam gets a space, whatever the gap between the boxes, with these exceptions. Beside a CJK
-/// character the space needs a gap wider than the line's test. In a script written without spaces, and
-/// before a combining mark, and at a punctuation mark that attaches to its word, it needs a gap wider than
-/// the right span's own test. A space glyph at the
-/// seam already marks the gap. ~keep
-fn push_rebuild_seam(
-    result: &mut String,
-    prev: &TextSpan,
-    span: &TextSpan,
+/// What one seam of the fragmented rebuild needs beside its two spans.
+struct Seam {
     gap: f32,
+    /// Half the largest font size of the line.
     line_space_threshold: f32,
     script_boundary: bool,
-) {
-    if script_boundary {
+    /// The strings of the page are words, so a seam is a word gap unless an exception holds.
+    between_words: bool,
+}
+
+/// Writes the separator of one seam of the fragmented rebuild.
+///
+/// Between pieces of words, a gap wider than the right span's own test is a space. A script on its
+/// symbol needs a gap wider than the line's test.
+///
+/// Between words, the seam gets a space whatever the gap, except in a script written without spaces,
+/// before a combining mark and at a punctuation mark that attaches: there the right span's test
+/// decides.
+///
+/// In both, a CJK seam needs a gap wider than the line's test, and a space glyph at the seam already
+/// marks the gap. ~keep
+fn push_rebuild_seam(result: &mut String, prev: &TextSpan, span: &TextSpan, seam: &Seam) {
+    if seam.script_boundary {
         result.push(' ');
-    } else if is_beside_cjk(prev, span) {
-        if gap > line_space_threshold {
+    } else if is_beside_cjk(prev, span) || (!seam.between_words && is_script_of(prev, span)) {
+        if seam.gap > seam.line_space_threshold {
             result.push(' ');
         }
     } else if !result.ends_with(char::is_whitespace) && !span.text.starts_with(char::is_whitespace) {
-        if continues_a_word(prev, span) || attaches_punctuation(prev, span) {
-            append_visual_word_gap(result, gap, span.font_size);
+        if !seam.between_words || continues_a_word(prev, span) || attaches_punctuation(prev, span) {
+            append_visual_word_gap(result, seam.gap, span.font_size);
         } else {
             result.push(' ');
         }
@@ -730,12 +767,16 @@ fn is_beside_cjk(prev: &TextSpan, span: &TextSpan) -> bool {
         || span.text.chars().next().is_some_and(is_cjk_seam_char)
 }
 
-/// Whether a seam has a closing mark on its right or an opening mark on its left. An OCR layer can hold such
-/// a mark as a string of its own, which stays on its word unless the gap is wide. ~keep
+/// Whether a seam has a closing mark on its right, an opening mark on its left, or a straight quote,
+/// hyphen or slash on either side. An OCR layer can hold such a mark as a string of its own, which
+/// stays on its word unless the gap is wide. ~keep
 fn attaches_punctuation(prev: &TextSpan, span: &TextSpan) -> bool {
+    const EITHER_SIDE: [char; 5] = ['"', '\'', '-', '\u{2010}', '/'];
     span.text.starts_with([
         ',', '.', ';', ':', '!', '?', ')', ']', '}', '\u{201D}', '\u{2019}', '\u{BB}',
     ]) || prev.text.ends_with(['(', '[', '{', '\u{201C}', '\u{2018}', '\u{AB}'])
+        || span.text.starts_with(EITHER_SIDE)
+        || prev.text.ends_with(EITHER_SIDE)
 }
 
 /// Whether the right span of a seam can continue the word of the left one: either side of the seam
@@ -752,6 +793,14 @@ fn continues_a_word(prev: &TextSpan, span: &TextSpan) -> bool {
 /// halfwidth form (U+FF00 to U+FFEF): the blocks the native span assembler's CJK test knows. ~keep
 fn is_cjk_seam_char(c: char) -> bool {
     is_cjk_char(c) || matches!(c as u32, 0x3000..=0x303F | 0xFF00..=0xFFEF)
+}
+
+/// A smaller span off its symbol's baseline, lowered or raised by its matrix or by `Ts`, is a script
+/// of that symbol, such as `c` with subscript `B`. The size and rise bounds are those of
+/// `needs_numeric_script_boundary`. ~keep
+fn is_script_of(base: &TextSpan, script: &TextSpan) -> bool {
+    script.font_size < base.font_size * 0.8
+        && (script.text_rise.abs() >= 0.10 || (script.bbox.y - base.bbox.y).abs() >= base.font_size * 0.1)
 }
 
 // A small digit beside another digit can be a footnote or a power. Require a
@@ -3931,11 +3980,12 @@ fn extract_page_text_column_aware(
     } else if let Some(repaired) = repair_rotated_spans(&page_text_data.spans) {
         repaired
     } else if is_fragmented_span_list(&page_text_data.spans)
-        && doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN
+        && (!strings_are_words(&page_text_data.spans)
+            || doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN)
     {
         tracing::debug!(
             span_count = page_text_data.spans.len(),
-            "out-of-order OCR layer — rebuilding text from span positions"
+            "out-of-order short strings — rebuilding text from span positions"
         );
         fragmented_page_text(&with_math_as_latex(doc, page_index, &page_text_data.spans))
     } else if financial_rows.is_none()
@@ -4480,8 +4530,8 @@ mod tests {
     #[test]
     fn numeric_footnote_controls_keep_existing_joins() {
         for (body, script, size, expected, rebuilt) in [
-            ("3", "5", 12.0, "35", "3 5"),
-            ("x", "2", 8.0, "x2", "x 2"),
+            ("3", "5", 12.0, "35", "35"),
+            ("x", "2", 8.0, "x2", "x2"),
             ("there are 2", "2", 8.0, "there are 22", "there are 2 2"),
             ("2", "32+1", 8.0, "232+1", "2 32+1"),
         ] {
@@ -4541,11 +4591,9 @@ mod tests {
         .map(|index| vec![span_with_width("c", 100.0, 500.0, 5.6, 12.0, 12.0), index])
     }
 
-    /// The rebuild serves only OCR layers, where such a seam is two words, such as a small word beside a
-    /// large one.
     #[test]
-    fn fragmented_rebuild_spaces_a_script_off_its_symbol() {
-        for (spans, expected) in symbol_with_index().iter().zip(["c B", "c v", "c 3"]) {
+    fn fragmented_rebuild_keeps_a_script_on_its_symbol() {
+        for (spans, expected) in symbol_with_index().iter().zip(["cB", "cv", "c3"]) {
             assert_eq!(rebuild_text_from_fragmented_spans(spans), expected);
         }
     }
@@ -4574,6 +4622,10 @@ mod tests {
             assert_eq!(touching("word", mark), format!("word{mark}"));
         }
         for mark in ["(", "[", "{", "\u{201C}", "\u{2018}", "\u{AB}"] {
+            assert_eq!(touching(mark, "word"), format!("{mark}word"));
+        }
+        for mark in ["\"", "'", "-", "\u{2010}", "/"] {
+            assert_eq!(touching("word", mark), format!("word{mark}"));
             assert_eq!(touching(mark, "word"), format!("{mark}word"));
         }
         let apart = vec![
@@ -4624,14 +4676,34 @@ mod tests {
         assert_eq!(rebuild_text_from_fragmented_spans(&spans), "A B");
     }
 
+    /// The rebuild of two strings on a page whose strings are words: a long word on another line makes
+    /// it one.
+    fn rebuild_between_words(left: &str, right: &str, x: f32) -> String {
+        let spans = vec![
+            span_with_width(left, 100.0, 500.0, 10.0, 10.0, 10.0),
+            span_with_width(right, x, 501.0, 14.0, 10.0, 10.0),
+            span_with_width("elsewhere", 100.0, 400.0, 45.0, 10.0, 10.0),
+        ];
+        let text = rebuild_text_from_fragmented_spans(&spans);
+        text.strip_suffix("\nelsewhere")
+            .expect("the long word keeps its line")
+            .to_string()
+    }
+
+    #[test]
+    fn fragmented_rebuild_joins_touching_pieces_of_a_word() {
+        let spans = vec![
+            span_with_width("Re", 100.0, 500.0, 10.0, 10.0, 10.0),
+            span_with_width("ad", 110.0, 501.0, 10.0, 10.0, 10.0),
+            span_with_width("it", 123.0, 500.0, 8.0, 10.0, 10.0),
+        ];
+        assert_eq!(rebuild_text_from_fragmented_spans(&spans), "Read it");
+    }
+
     #[test]
     fn fragmented_rebuild_writes_a_space_between_two_strings_that_touch_or_overlap() {
         for x in [110.0, 109.0, 106.0] {
-            let spans = vec![
-                span_with_width("key", 100.0, 500.0, 10.0, 10.0, 10.0),
-                span_with_width("word", x, 501.0, 14.0, 10.0, 10.0),
-            ];
-            assert_eq!(rebuild_text_from_fragmented_spans(&spans), "key word");
+            assert_eq!(rebuild_between_words("key", "word", x), "key word");
         }
     }
 
@@ -4646,11 +4718,7 @@ mod tests {
             ("e", "\u{301}", "e\u{301}"),
             ("\u{5D0}", "\u{5B8}", "\u{5D0}\u{5B8}"),
         ] {
-            let spans = vec![
-                span_with_width(left, 100.0, 500.0, 10.0, 10.0, 10.0),
-                span_with_width(right, 110.0, 500.0, 10.0, 10.0, 10.0),
-            ];
-            assert_eq!(rebuild_text_from_fragmented_spans(&spans), expected);
+            assert_eq!(rebuild_between_words(left, right, 110.0), expected);
         }
     }
 
