@@ -290,8 +290,14 @@ public func ocrBackendSupportsLanguageFor<GenericIntoRustString: IntoRustString>
 public func ortSessionOptions() -> OrtSessionOptions {
     OrtSessionOptions(ptr: __swift_bridge__$ort_session_options())
 }
+public func ortSessionsPerModel() -> UInt {
+    __swift_bridge__$ort_sessions_per_model()
+}
 public func setOrtSessionOptions(_ options: OrtSessionOptions) -> () {
     __swift_bridge__$set_ort_session_options({options.isOwned = false; return options.ptr;}())
+}
+public func setOrtSessionsPerModel(_ sessions: Int32) -> () {
+    __swift_bridge__$set_ort_sessions_per_model(sessions)
 }
 public func tableToMarkdown(_ table: Table) -> RustString {
     RustString(ptr: __swift_bridge__$table_to_markdown({table.isOwned = false; return table.ptr;}()))
@@ -547,6 +553,11 @@ func __swift_bridge__SwiftOcrBackendBox_alef_shutdown (_ this: UnsafeMutableRawP
     { let rustString = Unmanaged<SwiftOcrBackendBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftOcrBackendBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftOcrBackendBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftOcrBackendBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftOcrBackendBox$alef_process_image")
 func __swift_bridge__SwiftOcrBackendBox_alef_process_image (_ this: UnsafeMutableRawPointer, _ image_bytes: UnsafeMutableRawPointer, _ config: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftOcrBackendBox>.fromOpaque(this).takeUnretainedValue().alef_process_image(image_bytes: RustVec(ptr: image_bytes), config: RustString(ptr: config)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -632,6 +643,11 @@ func __swift_bridge__SwiftPostProcessorBox_alef_shutdown (_ this: UnsafeMutableR
     { let rustString = Unmanaged<SwiftPostProcessorBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftPostProcessorBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftPostProcessorBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftPostProcessorBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftPostProcessorBox$alef_process")
 func __swift_bridge__SwiftPostProcessorBox_alef_process (_ this: UnsafeMutableRawPointer, _ result: UnsafeMutableRawPointer, _ config: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftPostProcessorBox>.fromOpaque(this).takeUnretainedValue().alef_process(result: RustString(ptr: result), config: RustString(ptr: config)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -677,6 +693,11 @@ func __swift_bridge__SwiftValidatorBox_alef_shutdown (_ this: UnsafeMutableRawPo
     { let rustString = Unmanaged<SwiftValidatorBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftValidatorBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftValidatorBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftValidatorBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftValidatorBox$alef_validate")
 func __swift_bridge__SwiftValidatorBox_alef_validate (_ this: UnsafeMutableRawPointer, _ result: UnsafeMutableRawPointer, _ config: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftValidatorBox>.fromOpaque(this).takeUnretainedValue().alef_validate(result: RustString(ptr: result), config: RustString(ptr: config)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -710,6 +731,11 @@ func __swift_bridge__SwiftDocumentExtractorBox_alef_initialize (_ this: UnsafeMu
 @_cdecl("__swift_bridge__$SwiftDocumentExtractorBox$alef_shutdown")
 func __swift_bridge__SwiftDocumentExtractorBox_alef_shutdown (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftDocumentExtractorBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
+}
+
+@_cdecl("__swift_bridge__$SwiftDocumentExtractorBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftDocumentExtractorBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftDocumentExtractorBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
 }
 
 @_cdecl("__swift_bridge__$SwiftDocumentExtractorBox$alef_extract")
@@ -752,6 +778,11 @@ func __swift_bridge__SwiftEmbeddingBackendBox_alef_shutdown (_ this: UnsafeMutab
     { let rustString = Unmanaged<SwiftEmbeddingBackendBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftEmbeddingBackendBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftEmbeddingBackendBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftEmbeddingBackendBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftEmbeddingBackendBox$alef_dimensions")
 func __swift_bridge__SwiftEmbeddingBackendBox_alef_dimensions (_ this: UnsafeMutableRawPointer) -> UInt {
     Unmanaged<SwiftEmbeddingBackendBox>.fromOpaque(this).takeUnretainedValue().alef_dimensions()
@@ -780,6 +811,11 @@ func __swift_bridge__SwiftRendererBox_alef_initialize (_ this: UnsafeMutableRawP
 @_cdecl("__swift_bridge__$SwiftRendererBox$alef_shutdown")
 func __swift_bridge__SwiftRendererBox_alef_shutdown (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftRendererBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
+}
+
+@_cdecl("__swift_bridge__$SwiftRendererBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftRendererBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftRendererBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
 }
 
 @_cdecl("__swift_bridge__$SwiftRendererBox$alef_render_result")
@@ -812,6 +848,11 @@ func __swift_bridge__SwiftRerankerBackendBox_alef_shutdown (_ this: UnsafeMutabl
     { let rustString = Unmanaged<SwiftRerankerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftRerankerBackendBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftRerankerBackendBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftRerankerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
+}
+
 @_cdecl("__swift_bridge__$SwiftRerankerBackendBox$alef_rerank")
 func __swift_bridge__SwiftRerankerBackendBox_alef_rerank (_ this: UnsafeMutableRawPointer, _ query: UnsafeMutableRawPointer, _ documents: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftRerankerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_rerank(query: RustString(ptr: query), documents: RustVec(ptr: documents)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -835,6 +876,11 @@ func __swift_bridge__SwiftTokenizerBackendBox_alef_initialize (_ this: UnsafeMut
 @_cdecl("__swift_bridge__$SwiftTokenizerBackendBox$alef_shutdown")
 func __swift_bridge__SwiftTokenizerBackendBox_alef_shutdown (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftTokenizerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_shutdown().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
+}
+
+@_cdecl("__swift_bridge__$SwiftTokenizerBackendBox$alef_bridge_last_call_was_default")
+func __swift_bridge__SwiftTokenizerBackendBox_alef_bridge_last_call_was_default (_ this: UnsafeMutableRawPointer) -> Bool {
+    Unmanaged<SwiftTokenizerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_bridge_last_call_was_default()
 }
 
 @_cdecl("__swift_bridge__$SwiftTokenizerBackendBox$alef_count_tokens")

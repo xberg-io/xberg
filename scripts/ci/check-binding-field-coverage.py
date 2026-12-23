@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Guard against a config field that is silently absent from every generated binding.
 
-GH#1745. `mise run alef:verify` (`alef verify --exit-code`) is a freshness check: it
+GH#1745. `mise run alef:verify` (`alef verify`) is a freshness check: it
 recomputes each generated file's expected hash from a hash of its own generation
 inputs and compares that to what is committed. It is green whenever a fresh
 regeneration WOULD reproduce the committed tree -- and it is equally green when a

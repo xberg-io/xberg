@@ -226,6 +226,32 @@ pub(super) fn same_line_segments_are_adjacent(prev_seg: &SegmentData, next_seg: 
     same_line_gap_in_em(prev_seg, next_seg).is_some_and(|gap| gap.abs() <= SEGMENT_GAP_SPACE_RATIO)
 }
 
+/// Whether two runs on one visual line abut horizontally within the word-space gap threshold,
+/// measured against the trailing run's font size. Unlike geometry-only spacing checks this does
+/// not require equal baselines or font sizes, so a style or size change and slight baseline
+/// jitter still read as one run. `true` when either run has no measurable advance extent keeps
+/// the text-only decision for synthetic positions.
+pub(super) fn same_line_segments_abut(previous_seg: &SegmentData, next_seg: &SegmentData) -> bool {
+    let (previous_left, previous_right) = previous_seg.upright_advance_extent();
+    let (next_left, next_right) = next_seg.upright_advance_extent();
+    if !(previous_left.is_finite()
+        && previous_right.is_finite()
+        && previous_right > previous_left
+        && next_left.is_finite()
+        && next_right.is_finite()
+        && next_right > next_left)
+    {
+        return true;
+    }
+    let font_size = previous_seg.font_size;
+    let font_size = if font_size.is_finite() && font_size > 0.0 {
+        font_size
+    } else {
+        1.0
+    };
+    (next_left - previous_right).abs() <= font_size * SEGMENT_GAP_SPACE_RATIO
+}
+
 /// Returns true if the character is a CJK ideograph, Hiragana, Katakana, or Hangul.
 pub(crate) fn is_cjk_char(c: char) -> bool {
     let cp = c as u32;

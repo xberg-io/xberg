@@ -290,6 +290,10 @@ pub mod ocr;
 /// OCR-consuming feature domain. Deliberately ungated — see the module docs.
 pub(crate) mod ocr_metadata_keys;
 
+/// hOCR element attribute keys shared across feature domains. Deliberately
+/// ungated so non-`ocr` builds can read keys the parser writes.
+pub(crate) mod hocr_attributes;
+
 pub mod doctor;
 
 #[cfg(any(

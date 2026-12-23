@@ -2971,9 +2971,11 @@ const PARAGRAPH_FULL_WIDTH_FURNITURE_FRACTION: f32 = 0.55;
 /// break vote's absence, never force one -- so a corridor found here that later turns out
 /// not to be a real column gutter can only leave two segments un-merged, never wrongly
 /// merge or reorder anything. ~keep
-fn page_column_corridor(lines: &[SegmentData]) -> Option<(f32, f32)> {
+pub(super) fn page_column_corridor_segments<'a>(
+    lines: impl IntoIterator<Item = &'a SegmentData>,
+) -> Option<(f32, f32)> {
     let mut extents: Vec<(f32, f32)> = lines
-        .iter()
+        .into_iter()
         .filter(|line| !line.text.trim().is_empty())
         .map(SegmentData::upright_advance_extent)
         .filter(|&(left, right)| left.is_finite() && right.is_finite() && right > left)
@@ -3015,6 +3017,10 @@ fn page_column_corridor(lines: &[SegmentData]) -> Option<(f32, f32)> {
         .filter(|&(left, right)| right - left <= max_gutter);
     let first = qualifying.next()?;
     qualifying.next().is_none().then_some(first)
+}
+
+fn page_column_corridor(lines: &[SegmentData]) -> Option<(f32, f32)> {
+    page_column_corridor_segments(lines)
 }
 
 // A late script may follow more spans than the glyph-attachment lookback. Keep only the current
@@ -7616,6 +7622,24 @@ pub(crate) fn margin_band_of_extent(bottom: f32, top: f32, frame: PageBandFrame)
     if bottom >= frame.top_band_edge() {
         Some(true)
     } else if top <= frame.bottom_band_edge() {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Which margin band the extent `bottom..top` reaches into: `Some(true)` when any of it lies in
+/// the top band, `Some(false)` when any of it lies in the bottom band, `None` when it lies in the
+/// body between them.
+///
+/// The cross-page repeated-text filter uses this one test both to count a paragraph as a margin
+/// line and to decide whether `include_headers` or `include_footers` keeps it, so a line
+/// straddling a band edge is never removed as one band while failing the keep decision for the
+/// same band.
+pub(crate) fn margin_band_reached_by_extent(bottom: f32, top: f32, frame: PageBandFrame) -> Option<bool> {
+    if top > frame.top_band_edge() {
+        Some(true)
+    } else if bottom < frame.bottom_band_edge() {
         Some(false)
     } else {
         None
