@@ -11,6 +11,9 @@ use std::io::Cursor;
 
 type DataStream<'a> = cfb::Stream<Cursor<&'a [u8]>>;
 
+/// [MS-DOC] PrcData.cbGrpprl is a signed byte count.
+const MAX_GROUP_BYTES: i16 = 0x3fa2;
+
 mod chpx;
 mod cp1252;
 mod images;

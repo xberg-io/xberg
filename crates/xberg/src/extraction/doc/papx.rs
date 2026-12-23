@@ -11,12 +11,15 @@
 //! "Determining Level Number of a Paragraph", which is what keeps a list's
 //! sequence running across the headings between its paragraphs.
 
+use std::collections::hash_map::Entry;
 use std::io::{Read, Seek, SeekFrom};
 
 use ahash::AHashMap;
 
-use super::DataStream;
 use super::list_numbers::{DocListMembership, ListFormats, NumberingState};
+use super::{DataStream, MAX_GROUP_BYTES};
+use crate::error::{Result, XbergError};
+use crate::extractors::security::{SecurityBudget, SecurityError};
 
 /// `FibRgFcLcb97` pair holding `fcPlcfBtePapx`/`lcbPlcfBtePapx`.
 const FIB_FC_LCB_IDX_PLCF_BTE_PAPX: usize = 13;
@@ -246,23 +249,47 @@ fn style_and_grpprl_at(page: &[u8], b_offset: u8) -> Option<(u16, &[u8])> {
 }
 
 /// [MS-DOC] 2.6.2: an indirect GrpPrlAndIstd has style zero and a single sprmPHugePapx.
-/// Read just the referenced properties, since /Data can also hold large pictures.
-fn huge_papx(data: Option<&mut DataStream<'_>>, istd: u16, grpprl: &[u8]) -> Option<Vec<u8>> {
-    let stream = data?;
-    if istd != 0 || grpprl.len() != 6 || !grpprl.starts_with(&SPRM_P_HUGE_PAPX.to_le_bytes()) {
+fn huge_papx_offset(istd: u16, grpprl: &[u8]) -> Option<u32> {
+    if istd != 0 {
         return None;
     }
-    let offset = u64::from(u32::from_le_bytes(grpprl[2..].try_into().ok()?));
-    stream.seek(SeekFrom::Start(offset)).ok()?;
-    let mut cb = [0; 2];
-    stream.read_exact(&mut cb).ok()?;
-    let len = u16::from_le_bytes(cb);
-    if len < 10 || offset + 2 + u64::from(len) > stream.len() {
-        return None;
+    let operand = grpprl.strip_prefix(&SPRM_P_HUGE_PAPX.to_le_bytes())?;
+    Some(u32::from_le_bytes(operand.try_into().ok()?))
+}
+
+#[derive(Clone, Copy, Default)]
+struct ParagraphProperties {
+    list: Option<ListBinding>,
+    table: Option<TableParagraph>,
+}
+
+impl ParagraphProperties {
+    fn parse(grpprl: &[u8]) -> Self {
+        Self {
+            list: list_binding_from_grpprl(grpprl),
+            table: table_paragraph_from_grpprl(grpprl),
+        }
     }
-    let mut properties = vec![0; usize::from(len)];
-    stream.read_exact(&mut properties).ok()?;
-    Some(properties)
+
+    fn read(stream: &mut DataStream<'_>, offset: u32, budget: &mut SecurityBudget) -> Result<Self> {
+        let validation = |error: SecurityError| XbergError::validation(error.to_string());
+        let mut cb = [0; 2];
+        budget.account_text(cb.len()).map_err(validation)?;
+        if stream.seek(SeekFrom::Start(u64::from(offset))).is_err() || stream.read_exact(&mut cb).is_err() {
+            return Ok(Self::default());
+        }
+        let len = i16::from_le_bytes(cb);
+        if !(10..=MAX_GROUP_BYTES).contains(&len) {
+            return Ok(Self::default());
+        }
+        let len = len as usize;
+        budget.account_text(len).map_err(validation)?;
+        let mut properties = vec![0; len];
+        if stream.read_exact(&mut properties).is_err() {
+            return Ok(Self::default());
+        }
+        Ok(Self::parse(&properties))
+    }
 }
 
 /// Read one `FibRgFcLcb97` pair, rejecting an absent or empty structure.
@@ -382,56 +409,64 @@ impl ParagraphListIndex {
     /// Returns an empty index rather than an error whenever the structures are
     /// absent or malformed: list membership is additive, and a document whose
     /// paragraph properties cannot be read must still yield its text.
+    /// Exhausting the shared parse budget is a hard error.
     pub(super) fn build(
         word_doc: &[u8],
         table_stream: &[u8],
         rg_fc_lcb_offset: usize,
         mut data: Option<DataStream<'_>>,
-    ) -> Self {
+        budget: &mut SecurityBudget,
+    ) -> Result<Self> {
         let mut index = Self::default();
 
-        let pair = rg_fc_lcb_offset + FIB_FC_LCB_IDX_PLCF_BTE_PAPX * 8;
-        let Some(fc_bytes) = word_doc.get(pair..pair + 8) else {
-            return index;
+        let Some((fc, lcb)) = read_fc_lcb(word_doc, rg_fc_lcb_offset, FIB_FC_LCB_IDX_PLCF_BTE_PAPX) else {
+            return Ok(index);
         };
-        let fc = u32::from_le_bytes([fc_bytes[0], fc_bytes[1], fc_bytes[2], fc_bytes[3]]) as usize;
-        let lcb = u32::from_le_bytes([fc_bytes[4], fc_bytes[5], fc_bytes[6], fc_bytes[7]]) as usize;
         if lcb < 4 {
-            return index;
+            return Ok(index);
         }
         let Some(plex) = table_stream.get(fc..fc + lcb) else {
-            return index;
+            return Ok(index);
         };
 
         // PlcfBtePapx: (n+1) FCs then n 4-byte page numbers, whose low 22 bits
         // are the FKP page index. ~keep
         let n = (lcb - 4) / 8;
+        // Pages can share offsets. Cache the decoded properties, including failed reads.
+        let mut resolved = AHashMap::new();
         for i in 0..n {
             let pn_at = (n + 1) * 4 + i * 4;
             let Some(raw) = plex.get(pn_at..pn_at + 4) else {
                 break;
             };
             let pn = (u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) & 0x003F_FFFF) as usize;
-            index.absorb_fkp_page(word_doc, pn, &mut data);
+            index.absorb_fkp_page(word_doc, pn, data.as_mut(), &mut resolved, budget)?;
         }
         index.table_runs.sort_unstable_by_key(|&(_, end, _)| end);
         index.style_runs.sort_unstable_by_key(|&(_, end, _)| end);
 
-        index
+        Ok(index)
     }
 
-    fn absorb_fkp_page(&mut self, word_doc: &[u8], pn: usize, data: &mut Option<DataStream<'_>>) {
+    fn absorb_fkp_page(
+        &mut self,
+        word_doc: &[u8],
+        pn: usize,
+        mut data: Option<&mut DataStream<'_>>,
+        resolved: &mut AHashMap<u32, ParagraphProperties>,
+        budget: &mut SecurityBudget,
+    ) -> Result<()> {
         let Some(page) = word_doc.get(pn * FKP_PAGE_LEN..(pn + 1) * FKP_PAGE_LEN) else {
-            return;
+            return Ok(());
         };
         let crun = usize::from(page[FKP_PAGE_LEN - 1]);
         if crun == 0 {
-            return;
+            return Ok(());
         }
         // rgfc holds crun+1 FCs, then rgbx holds crun BxPap entries.
         let rgbx_at = (crun + 1) * 4;
         if rgbx_at + crun * BX_PAP_LEN > FKP_PAGE_LEN - 1 {
-            return;
+            return Ok(());
         }
 
         for i in 0..crun {
@@ -454,17 +489,29 @@ impl ParagraphListIndex {
             if start_fc < end_fc {
                 self.style_runs.push((start_fc, end_fc, istd));
             }
-            let indirect = huge_papx(data.as_mut(), istd, grpprl);
-            let grpprl = indirect.as_deref().unwrap_or(grpprl);
-            if let Some(binding) = list_binding_from_grpprl(grpprl) {
+            let properties = if let Some(stream) = data.as_deref_mut()
+                && let Some(offset) = huge_papx_offset(istd, grpprl)
+            {
+                budget
+                    .step()
+                    .map_err(|error| XbergError::validation(error.to_string()))?;
+                match resolved.entry(offset) {
+                    Entry::Occupied(entry) => *entry.get(),
+                    Entry::Vacant(entry) => *entry.insert(ParagraphProperties::read(stream, offset, budget)?),
+                }
+            } else {
+                ParagraphProperties::parse(grpprl)
+            };
+            if let Some(binding) = properties.list {
                 self.by_end_fc.insert(end_fc, binding);
             }
-            if let Some(table) = table_paragraph_from_grpprl(grpprl)
+            if let Some(table) = properties.table
                 && start_fc < end_fc
             {
                 self.table_runs.push((start_fc, end_fc, table));
             }
         }
+        Ok(())
     }
 
     /// Table membership of the paragraph whose mark ends at `end_fc`: the run
@@ -514,12 +561,13 @@ impl ListTables {
         table_stream: &[u8],
         rg_fc_lcb_offset: usize,
         data: Option<DataStream<'_>>,
-    ) -> Self {
-        Self {
-            index: ParagraphListIndex::build(word_doc, table_stream, rg_fc_lcb_offset, data),
+        budget: &mut SecurityBudget,
+    ) -> Result<Self> {
+        Ok(Self {
+            index: ParagraphListIndex::build(word_doc, table_stream, rg_fc_lcb_offset, data, budget)?,
             formats: ListFormats::build(table_stream, word_doc, rg_fc_lcb_offset),
             styles: StyleSheet::build(word_doc, table_stream, rg_fc_lcb_offset),
-        }
+        })
     }
 
     /// Declared heading level for the paragraph whose mark ends at `end_fc`.
@@ -772,6 +820,17 @@ mod tests {
     }
 
     #[test]
+    fn huge_papx_requires_style_zero() {
+        assert_eq!(huge_papx_offset(1, &[0x46, 0x66, 3, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn huge_papx_requires_the_right_opcode() {
+        // sprmPItap has the same operand width.
+        assert_eq!(huge_papx_offset(0, &[0x49, 0x66, 3, 0, 0, 0]), None);
+    }
+
+    #[test]
     fn a_zero_boffset_paragraph_has_no_papx() {
         let page = vec![0u8; FKP_PAGE_LEN];
         assert!(
@@ -828,7 +887,7 @@ mod tests {
 
     #[test]
     fn build_returns_an_empty_index_rather_than_failing_on_a_missing_plex() {
-        let index = ParagraphListIndex::build(&[], &[], 0, None);
+        let index = ParagraphListIndex::build(&[], &[], 0, None, &mut SecurityBudget::with_defaults()).expect("index");
         assert_eq!(index.len(), 0, "text extraction must survive unreadable properties");
     }
 
@@ -864,7 +923,14 @@ mod tests {
         let cslw = usize::from(u16::from_le_bytes([word_doc[cslw_offset], word_doc[cslw_offset + 1]]));
         let rg_fc_lcb_offset = cslw_offset + 2 + cslw * 4 + 2;
 
-        let index = ParagraphListIndex::build(&word_doc, &table_stream, rg_fc_lcb_offset, None);
+        let index = ParagraphListIndex::build(
+            &word_doc,
+            &table_stream,
+            rg_fc_lcb_offset,
+            None,
+            &mut SecurityBudget::with_defaults(),
+        )
+        .expect("index");
 
         assert_eq!(
             index.len(),

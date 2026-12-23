@@ -863,15 +863,20 @@ fn should_split_table_cells_and_rows_at_their_marks() {
     );
 }
 
-fn doc_with_huge_papx(data: &[u8]) -> Vec<u8> {
-    use std::io::Write;
+const HUGE_PAPX: &[u8] = &[0x46, 0x66, 3, 0, 0, 0];
 
+fn doc_with_huge_papx(data: &[u8]) -> Vec<u8> {
     // Both rows reference the same PrcData at a nonzero offset in /Data.
-    let indirect = &[0x46, 0x66, 3, 0, 0, 0];
     let bytes = build_utf16_doc_with_papx(
         "A\x07\x07\x07B\x07C\x07\x07",
-        &[(0..3, IN_TABLE), (3..4, indirect), (4..8, IN_TABLE), (8..9, indirect)],
+        &[(0..3, IN_TABLE), (3..4, HUGE_PAPX), (4..8, IN_TABLE), (8..9, HUGE_PAPX)],
     );
+    with_data(bytes, data)
+}
+
+fn with_data(bytes: Vec<u8>, data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+
     let mut comp = cfb::CompoundFile::open(Cursor::new(bytes)).expect("open CFB");
     comp.create_stream("/Data")
         .expect("Data stream")
@@ -893,6 +898,63 @@ fn should_read_row_ends_from_huge_papx() {
         table_marks(&result),
         [("A", cell), ("", cell), ("", row), ("B", cell), ("C", cell), ("", row)]
     );
+}
+
+#[test]
+fn should_read_list_binding_from_huge_papx() {
+    // sprmPIlfo = 7 and sprmPIlvl = 2 occur only in /Data.
+    let data = [0, 0, 0, 10, 0, 0x0b, 0x46, 7, 0, 0x0a, 0x26, 2, 0x03, 0x24, 0];
+    let bytes = with_data(build_utf16_doc_with_papx("A\r", &[(0..2, HUGE_PAPX)]), &data);
+    let mut comp = cfb::CompoundFile::open(Cursor::new(bytes.as_slice())).expect("open CFB");
+    let word = read_stream(&mut comp, "/WordDocument").expect("WordDocument");
+    let table = read_stream(&mut comp, "/1Table").expect("1Table");
+    let index = papx::ParagraphListIndex::build(
+        &word,
+        &table,
+        test_rg_fc_lcb_offset(),
+        comp.open_stream("/Data").ok(),
+        &mut crate::extractors::security::SecurityBudget::with_defaults(),
+    )
+    .expect("paragraph index");
+    // Text starts at FC 900 and contains two UTF-16 code units.
+    assert_eq!(
+        index.binding_for_paragraph_end(904),
+        Some(papx::ListBinding { ilfo: 7, ilvl: 2 })
+    );
+}
+
+#[test]
+fn should_charge_each_huge_papx_offset_once_even_when_records_overlap() {
+    // Two 10-byte property groups at offsets 0 and 3. Only one record plus text fits.
+    let data = [10, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let limits = crate::extractors::security::SecurityLimits {
+        max_content_size: 16,
+        ..Default::default()
+    };
+    let extract = |first: &[u8]| {
+        let bytes = build_utf16_doc_with_papx("A\rB\r", &[(0..2, first), (2..4, HUGE_PAPX)]);
+        extract_doc_with_limits(&with_data(bytes, &data), None, &limits, true)
+    };
+    extract(HUGE_PAPX).expect("same offset twice");
+    let result = extract(&[0x46, 0x66, 0, 0, 0, 0]);
+    assert!(matches!(result, Err(XbergError::Validation { .. })));
+}
+
+#[test]
+fn should_bound_huge_papx_size() {
+    for (size, expected) in [(0x3fa2_u16, 2), (0x3fa3, 0), (0xffff, 0)] {
+        let mut data = vec![0, 0, 0];
+        data.extend_from_slice(&size.to_le_bytes());
+        data.extend_from_slice(ROW_END);
+        data.resize(5 + usize::from(size), 0);
+        let result = extract_doc_text(&doc_with_huge_papx(&data)).expect("DOC extraction");
+        let rows = result
+            .paragraphs
+            .iter()
+            .filter(|p| p.table.is_some_and(|mark| mark.row_end))
+            .count();
+        assert_eq!(rows, expected, "length {size:#x}");
+    }
 }
 
 #[test]
