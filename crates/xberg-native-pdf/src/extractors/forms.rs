@@ -391,6 +391,69 @@ impl FormExtractor {
         result
     }
 
+    /// Whether a field's widget annotation is suppressed by `/F` (`Invisible`, `Hidden`, or `NoView`).
+    ///
+    /// A field with `/Kids` is hidden only when all its kids are hidden (or none resolve), so a
+    /// visible widget keeps the field's value visible. Without `/Kids`, the field's own `/F` decides.
+    pub fn field_is_hidden(doc: &PdfDocument, field: &FormField) -> bool {
+        let Some(reference) = field.object_ref else {
+            return false;
+        };
+        Self::field_object_is_hidden(doc, reference, &mut HashSet::new())
+    }
+
+    fn field_object_is_hidden(doc: &PdfDocument, reference: ObjectRef, visited: &mut HashSet<ObjectRef>) -> bool {
+        if !visited.insert(reference) {
+            return false;
+        }
+        let Ok(object) = doc.load_object_shared(reference) else {
+            return false;
+        };
+        let Some(dict) = object.as_dict() else {
+            return false;
+        };
+        let Some(kids) = dict.get("Kids") else {
+            return Self::annotation_dict_is_hidden(doc, dict);
+        };
+        let Some(kids) = Self::resolve_object(doc, kids)
+            .ok()
+            .and_then(|kids| kids.as_array().cloned())
+        else {
+            return false;
+        };
+        let mut widgets = 0usize;
+        let mut hidden = 0usize;
+        for kid in kids {
+            match kid.as_reference() {
+                Some(kid_ref) => {
+                    widgets += 1;
+                    if Self::field_object_is_hidden(doc, kid_ref, visited) {
+                        hidden += 1;
+                    }
+                }
+                None => {
+                    let Some(kid_dict) = kid.as_dict() else {
+                        continue;
+                    };
+                    widgets += 1;
+                    if Self::annotation_dict_is_hidden(doc, kid_dict) {
+                        hidden += 1;
+                    }
+                }
+            }
+        }
+        widgets > 0 && hidden == widgets
+    }
+
+    fn annotation_dict_is_hidden(doc: &PdfDocument, dict: &std::collections::HashMap<String, Object>) -> bool {
+        let flags = dict
+            .get("F")
+            .and_then(|flags| Self::resolve_object(doc, flags).ok())
+            .and_then(|flags| flags.as_integer())
+            .unwrap_or(0) as u32;
+        flags & (0x1 | 0x2 | 0x20) != 0
+    }
+
     /// Extract AcroForm fields associated with widgets on visible pages.
     pub fn extract_visible_page_fields(doc: &PdfDocument) -> Result<Vec<FormField>> {
         if doc
