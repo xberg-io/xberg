@@ -73,8 +73,8 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
   `COPYING.MPL` texts are reproduced below.
   librevenge's OLE2 reader is derived from POLE and carries a **BSD-3-Clause** notice, also
   reproduced below.
-- **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge and libwpd
-  release tarballs as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
+- **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge release
+  tarball and a `git archive` snapshot of libwpd as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
   script decompresses them (checksum-verified at extract time), compiles them from source, and
   statically links them together with a small C++ shim. MPL-2.0 is file-level (weak) copyleft and
   explicitly permits static linking into a larger, differently-licensed work; obligations are
