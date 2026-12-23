@@ -207,6 +207,8 @@ pub(super) struct PageOcrContext<'a> {
     native_ink_owned: bool,
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     native_placed_words: std::collections::HashSet<String>,
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    hidden_layer_alignment: Option<f64>,
     #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     tall_source_used: bool,
     #[cfg(feature = "pdf")]

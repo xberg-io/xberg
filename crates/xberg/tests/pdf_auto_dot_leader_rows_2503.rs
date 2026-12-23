@@ -176,10 +176,30 @@ fn regular_dashes_in_place_of_leader_dots_do_not_form_a_table() {
 #[test]
 fn explicit_psm6_scan_publishes_each_owned_leader_row_once() {
     let result = extract_with_psm(&tinted_scan(), Some(6));
+    let [table] = result.tables.as_slice() else {
+        panic!("expected one owned table, found {}", result.tables.len());
+    };
+    assert_eq!(table.cells.len(), 13);
     let [page] = result.pages.as_deref().unwrap() else {
         panic!("one scan page");
     };
     for content in [&result.content, &page.content] {
+        let values: Vec<&str> = content
+            .split_whitespace()
+            .filter(|token| SOURCE_ROWS.iter().flatten().any(|value| value == token))
+            .collect();
+        assert_eq!(
+            values,
+            SOURCE_ROWS.iter().flatten().copied().collect::<Vec<_>>(),
+            "{content}: every source value appears once and in order"
+        );
+        for label in LABELS {
+            assert_eq!(
+                content.lines().filter(|line| line.starts_with(label)).count(),
+                1,
+                "{content}: row {label} must appear once"
+            );
+        }
         for (label, literal) in [
             ("Tree planting", "Tree planting .......... 97 623,093 (8,538)"),
             ("Parks and trails", "Parks and trails........ 83 994,034 67,217"),

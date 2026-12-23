@@ -545,6 +545,122 @@ where
     work()
 }
 
+#[cfg(feature = "pdf")]
+#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+pub(crate) fn check_pdf_blocking_stop(token: Option<&crate::cancellation::CancellationToken>) -> Result<()> {
+    let Some(token) = token else {
+        return Ok(());
+    };
+    if token.is_cancelled() {
+        return Err(crate::XbergError::Cancelled);
+    }
+    if token.time_limit_reached() {
+        return Err(crate::XbergError::Timeout {
+            elapsed_ms: 0,
+            limit_ms: 0,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+const BLOCKING_STOP_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+enum BlockingThreadOutcome<T> {
+    Completed(Result<T>),
+    Panicked(Box<dyn std::any::Any + Send + 'static>),
+}
+
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn blocking_panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_string()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic payload".to_string()
+    }
+}
+
+/// Run blocking PDF work off the async task and stop waiting when `token` cancels or the time
+/// limit ends, instead of holding the timer task until the blocking call returns.
+///
+/// Render, OCR rasterization and render-admission hooks may not yield, and a page render that
+/// never returns would otherwise keep `extraction_timeout_secs` from firing. The work runs on its
+/// own named thread rather than Tokio's blocking pool: an uncooperative hook or renderer cannot
+/// be cancelled in Rust, and a detached thread must not hold up runtime teardown after the caller
+/// has already returned. The thread detaches; its result is dropped if the caller stopped waiting.
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+pub(crate) async fn spawn_pdf_blocking_until_stopped<F, T>(
+    token: Option<&crate::cancellation::CancellationToken>,
+    work: F,
+) -> Result<T>
+where
+    F: FnOnce() -> Result<T> + Send + 'static,
+    T: Send + 'static,
+{
+    check_pdf_blocking_stop(token)?;
+    let token = token.cloned();
+    let wrapped = crate::core::extractor::cacheability::blocking(work);
+    #[cfg(all(test, feature = "ocr-pipeline"))]
+    let wrapped = crate::plugins::registry::carry_test_ocr_backend(wrapped);
+    let worker_token = token.clone();
+    let (sender, mut receiver) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("xberg-pdf-blocking".to_string())
+        .spawn(move || {
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                check_pdf_blocking_stop(worker_token.as_ref())?;
+                wrapped()
+            }));
+            let outcome = match outcome {
+                Ok(result) => BlockingThreadOutcome::Completed(result),
+                Err(payload) => BlockingThreadOutcome::Panicked(payload),
+            };
+            let _ = sender.send(outcome);
+        })
+        .map_err(|error| crate::XbergError::Other(format!("failed to spawn native PDF blocking task: {error}")))?;
+
+    loop {
+        check_pdf_blocking_stop(token.as_ref())?;
+        let received = if token.is_some() {
+            match tokio::time::timeout(BLOCKING_STOP_POLL_INTERVAL, &mut receiver).await {
+                Ok(received) => received,
+                Err(_) => continue,
+            }
+        } else {
+            receiver.await
+        };
+        return match received {
+            Ok(BlockingThreadOutcome::Completed(result)) => result,
+            Ok(BlockingThreadOutcome::Panicked(payload)) => Err(crate::XbergError::Other(format!(
+                "native PDF extraction task failed: task panicked with message {:?}",
+                blocking_panic_message(payload.as_ref())
+            ))),
+            Err(_) => Err(crate::XbergError::Other(
+                "native PDF blocking task ended without a result".to_string(),
+            )),
+        };
+    }
+}
+
+#[cfg(all(feature = "pdf", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
+#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+pub(crate) async fn spawn_pdf_blocking_until_stopped<F, T>(
+    token: Option<&crate::cancellation::CancellationToken>,
+    work: F,
+) -> Result<T>
+where
+    F: FnOnce() -> Result<T>,
+{
+    check_pdf_blocking_stop(token)?;
+    work()
+}
+
 /// The PDF bytes an extraction reads: borrowed from an in-memory caller, or a shared buffer
 /// the native engine takes over without a copy.
 enum PdfSource<'a> {
@@ -4307,6 +4423,8 @@ impl PdfExtractor {
                     #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                     native_only: &mut native_only_layout_inputs,
                 },
+                #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+                probe_layout_inputs: None,
             },
             &mut routing,
             native_text,
