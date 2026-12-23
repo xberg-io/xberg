@@ -251,7 +251,8 @@
 /// Invalidate cached spreadsheets whose final view expanded far-apart cells into a dense table (#4869). ~keep
 /// Invalidate cached PDFs that lost a vertical-writing text column near the left edge of its page (#4866). ~keep
 /// Invalidate cached OCR results of transparent images whose dark labels over transparent pixels stored as black were read as black on black (#4868). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 148;
+/// Invalidate cached DOC results that lost table row ends or list bindings stored in the Data stream (#4861). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 149;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

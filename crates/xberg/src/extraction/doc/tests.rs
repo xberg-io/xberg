@@ -1,4 +1,5 @@
 use super::*;
+use crate::extractors::security::{SecurityBudget, SecurityLimits};
 
 #[test]
 fn test_cp1252_to_char_ascii() {
@@ -771,31 +772,21 @@ fn should_keep_the_paragraphs_after_an_unterminated_field_begin() {
 /// `PapxFkp` page giving each run of characters (`start..end`, char indices,
 /// together covering `text`) the paragraph-property grpprl beside it.
 pub(crate) fn build_utf16_doc_with_papx(text: &str, runs: &[(std::ops::Range<usize>, &[u8])]) -> Vec<u8> {
+    build_papx_pages(text, &[runs])
+}
+
+type PapxRun<'a> = (std::ops::Range<usize>, &'a [u8]);
+
+fn build_papx_pages(text: &str, pages: &[&[PapxRun<'_>]]) -> Vec<u8> {
     const TEXT_OFFSET: usize = 900;
     let units: Vec<u16> = text.encode_utf16().collect();
     let fc = |char_index: usize| (TEXT_OFFSET + char_index * 2) as u32;
     let page_offset = (TEXT_OFFSET + units.len() * 2).div_ceil(512) * 512;
 
-    let mut word_doc = build_fib(page_offset + 512, units.len() as u32, 0, 0, 0);
+    let mut word_doc = build_fib(page_offset + 512 * pages.len(), units.len() as u32, 0, 0, 0);
     for (i, unit) in units.iter().enumerate() {
         write_u16(&mut word_doc, TEXT_OFFSET + i * 2, *unit);
     }
-
-    // PapxFkp: crun+1 FCs, crun 13-byte BxPap entries, then the PAPXs, each ~keep
-    // a cb byte and 2*cb-1 bytes of istd (0) plus grpprl; crun in the last byte. ~keep
-    let page = &mut word_doc[page_offset..page_offset + 512];
-    let crun = runs.len();
-    let mut papx_at = 256usize;
-    for (i, (range, grpprl)) in runs.iter().enumerate() {
-        page[i * 4..i * 4 + 4].copy_from_slice(&fc(range.start).to_le_bytes());
-        page[(i + 1) * 4..(i + 2) * 4].copy_from_slice(&fc(range.end).to_le_bytes());
-        page[(crun + 1) * 4 + i * 13] = (papx_at / 2) as u8;
-        let cb = (2 + grpprl.len() + 1).div_ceil(2);
-        page[papx_at] = cb as u8;
-        page[papx_at + 3..papx_at + 3 + grpprl.len()].copy_from_slice(grpprl);
-        papx_at += (1 + cb * 2 - 1).div_ceil(2) * 2;
-    }
-    page[511] = crun as u8;
 
     let plc_pcd = build_plc_pcd(&[TestPiece {
         cp_start: 0,
@@ -803,16 +794,41 @@ pub(crate) fn build_utf16_doc_with_papx(text: &str, runs: &[(std::ops::Range<usi
         fc_raw: TEXT_OFFSET as u32,
     }]);
     let mut table_stream = build_table_stream(&mut word_doc, &plc_pcd);
-    // PlcfBtePapx: the FCs the one page covers, then its page number. ~keep
+    // PlcfBtePapx contains one more FC than page numbers.
     let plcf_at = table_stream.len();
     table_stream.extend_from_slice(&fc(0).to_le_bytes());
-    table_stream.extend_from_slice(&fc(units.len()).to_le_bytes());
-    table_stream.extend_from_slice(&((page_offset / 512) as u32).to_le_bytes());
+    for (page, runs) in word_doc[page_offset..].as_chunks_mut::<512>().0.iter_mut().zip(pages) {
+        write_papx_page(page, runs, fc);
+        table_stream.extend_from_slice(&fc(runs.last().expect("nonempty FKP").0.end).to_le_bytes());
+    }
+    for i in 0..pages.len() {
+        table_stream.extend_from_slice(&((page_offset / 512 + i) as u32).to_le_bytes());
+    }
     let pair = test_rg_fc_lcb_offset() + 13 * 8;
     write_u32(&mut word_doc, pair, plcf_at as u32);
-    write_u32(&mut word_doc, pair + 4, 12);
+    write_u32(&mut word_doc, pair + 4, (table_stream.len() - plcf_at) as u32);
 
     build_doc_ole(&word_doc, &table_stream)
+}
+
+fn write_papx_page(page: &mut [u8], runs: &[PapxRun<'_>], fc: impl Fn(usize) -> u32) {
+    // PapxFkp: crun+1 FCs, crun 13-byte BxPap entries, then the PAPXs, each ~keep
+    // with an istd (0) and grpprl; crun in the last byte. ~keep
+    let crun = runs.len();
+    let mut papx_at = 256usize;
+    for (i, (range, grpprl)) in runs.iter().enumerate() {
+        page[i * 4..i * 4 + 4].copy_from_slice(&fc(range.start).to_le_bytes());
+        page[(i + 1) * 4..(i + 2) * 4].copy_from_slice(&fc(range.end).to_le_bytes());
+        page[(crun + 1) * 4 + i * 13] = (papx_at / 2) as u8;
+        let size = 2 + grpprl.len();
+        // Even-sized records use a zero cb and a second length byte.
+        let len_at = papx_at + usize::from(size.is_multiple_of(2));
+        page[len_at] = size.div_ceil(2) as u8;
+        let start = len_at + 3;
+        page[start..start + grpprl.len()].copy_from_slice(grpprl);
+        papx_at = start + grpprl.len();
+    }
+    page[511] = crun as u8;
 }
 
 const IN_TABLE: &[u8] = &[0x16, 0x24, 0x01];
@@ -858,6 +874,187 @@ fn should_split_table_cells_and_rows_at_their_marks() {
             ("After", None),
         ]
     );
+}
+
+const HUGE_PAPX: &[u8] = &[0x46, 0x66, 3, 0, 0, 0];
+
+fn doc_with_huge_papx(data: &[u8]) -> Vec<u8> {
+    // Both rows reference the same PrcData at a nonzero offset in /Data.
+    let bytes = build_utf16_doc_with_papx(
+        "A\x07\x07\x07B\x07C\x07\x07",
+        &[(0..3, IN_TABLE), (3..4, HUGE_PAPX), (4..8, IN_TABLE), (8..9, HUGE_PAPX)],
+    );
+    with_data(bytes, data)
+}
+
+fn with_data(bytes: Vec<u8>, data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+
+    let mut comp = cfb::CompoundFile::open(Cursor::new(bytes)).expect("open CFB");
+    comp.create_stream("/Data")
+        .expect("Data stream")
+        .write_all(data)
+        .expect("write PrcData");
+    comp.into_inner().into_inner()
+}
+
+#[test]
+fn should_read_row_ends_from_huge_papx() {
+    let mut data = vec![0, 0, 0, 12, 0];
+    data.extend_from_slice(ROW_END);
+    data.extend_from_slice(&[0x49, 0x66, 1, 0, 0, 0]); // sprmPItap
+    let result = extract_doc_text(&doc_with_huge_papx(&data)).expect("DOC extraction");
+
+    let cell = Some((true, false));
+    let row = Some((false, true));
+    assert_eq!(
+        table_marks(&result),
+        [("A", cell), ("", cell), ("", row), ("B", cell), ("C", cell), ("", row)]
+    );
+}
+
+fn papx_index(bytes: &[u8], budget: &mut SecurityBudget) -> papx::ParagraphListIndex {
+    let mut comp = cfb::CompoundFile::open(Cursor::new(bytes)).expect("open CFB");
+    let word = read_stream(&mut comp, "/WordDocument").expect("WordDocument");
+    let table = read_stream(&mut comp, "/1Table").expect("1Table");
+    papx::ParagraphListIndex::build(
+        &word,
+        &table,
+        test_rg_fc_lcb_offset(),
+        comp.open_stream("/Data").ok(),
+        budget,
+    )
+    .expect("paragraph index")
+}
+
+#[test]
+fn should_share_huge_papx_chains_across_fkp_pages() {
+    // A leading reference overrides any list properties that follow it.
+    let data = [
+        0, 0, 0, // padding
+        10, 0, 0x46, 0x66, 15, 0, 0, 0, 0x0b, 0x46, 1, 0, // 3 -> 15 ~keep
+        10, 0, 0x46, 0x66, 27, 0, 0, 0, 0x0b, 0x46, 2, 0, // 15 -> 27 ~keep
+        10, 0, 0x0b, 0x46, 7, 0, 0x0a, 0x26, 2, 0x03, 0x24, 0, // 27: list 7, level 2
+    ];
+    let middle = &[0x46, 0x66, 15, 0, 0, 0];
+    let bytes = build_papx_pages(
+        "A\rB\rC\r",
+        &[&[(0..2, HUGE_PAPX)], &[(2..4, HUGE_PAPX), (4..6, middle)]],
+    );
+    let mut budget = SecurityBudget::from_limits(&SecurityLimits {
+        max_content_size: 3 * (2 + 10),
+        ..Default::default()
+    });
+    let index = papx_index(&with_data(bytes, &data), &mut budget);
+    // Each two-character paragraph occupies four bytes starting at FC 900.
+    for end in [904, 908, 912] {
+        assert_eq!(
+            index.binding_for_paragraph_end(end),
+            Some(papx::ListBinding { ilfo: 7, ilvl: 2 })
+        );
+    }
+    assert!(budget.account_text(1).is_err(), "each record charged exactly once");
+}
+
+#[test]
+fn should_resolve_huge_papx_row_ends_and_stop_at_cycles() {
+    // Two records at offsets 3 and 15. The second either ends a row or points back.
+    for (property, expected) in [(ROW_END, 2), (HUGE_PAPX, 0)] {
+        let mut data = vec![0, 0, 0, 10, 0, 0x46, 0x66, 15, 0, 0, 0, 0x0b, 0x46, 0, 0, 10, 0];
+        data.extend_from_slice(property);
+        data.extend_from_slice(&[0x0b, 0x46, 0, 0]);
+        let result = extract_doc_text(&doc_with_huge_papx(&data)).expect("DOC extraction");
+        let marks = table_marks(&result);
+        assert_eq!(
+            marks.iter().filter(|(_, mark)| *mark == Some((false, true))).count(),
+            expected
+        );
+        assert_eq!(marks.iter().filter(|(_, mark)| *mark == Some((true, false))).count(), 4);
+    }
+}
+
+#[test]
+fn should_skip_truncated_huge_papx_before_charging_its_payload() {
+    let limits = SecurityLimits {
+        max_content_size: 13,
+        ..Default::default()
+    };
+    let mut data = vec![0, 0, 0, 12, 0];
+    data.extend_from_slice(ROW_END);
+    let extract = |data: &[u8]| extract_doc_with_limits(&doc_with_huge_papx(data), None, &limits, true);
+    let result = extract(&data).expect("truncated record leaves room for the text");
+    let cell = Some((true, false));
+    assert_eq!(
+        table_marks(&result.text),
+        [("A", cell), ("", cell), ("B", cell), ("C", cell)]
+    );
+    data.extend_from_slice(&[0x49, 0x66, 1, 0, 0, 0]);
+    assert!(matches!(extract(&data), Err(XbergError::Validation { .. })));
+}
+
+#[test]
+fn should_read_list_binding_from_huge_papx() {
+    // sprmPIlfo = 7 and sprmPIlvl = 2 occur only in /Data.
+    let data = [0, 0, 0, 10, 0, 0x0b, 0x46, 7, 0, 0x0a, 0x26, 2, 0x03, 0x24, 0];
+    let bytes = with_data(build_utf16_doc_with_papx("A\r", &[(0..2, HUGE_PAPX)]), &data);
+    let index = papx_index(&bytes, &mut SecurityBudget::with_defaults());
+    // Text starts at FC 900 and contains two UTF-16 code units.
+    assert_eq!(
+        index.binding_for_paragraph_end(904),
+        Some(papx::ListBinding { ilfo: 7, ilvl: 2 })
+    );
+}
+
+#[test]
+fn should_charge_each_huge_papx_offset_once_even_when_records_overlap() {
+    // Two 10-byte property groups at offsets 0 and 3. Only one record plus text fits.
+    let data = [10, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let limits = SecurityLimits {
+        max_content_size: 16,
+        ..Default::default()
+    };
+    let extract = |first: &[u8]| {
+        let bytes = build_utf16_doc_with_papx("A\rB\r", &[(0..2, first), (2..4, HUGE_PAPX)]);
+        extract_doc_with_limits(&with_data(bytes, &data), None, &limits, true)
+    };
+    extract(HUGE_PAPX).expect("same offset twice");
+    let result = extract(&[0x46, 0x66, 0, 0, 0, 0]);
+    assert!(matches!(result, Err(XbergError::Validation { .. })));
+}
+
+#[test]
+fn should_bound_huge_papx_size() {
+    for (size, expected) in [(0x3fa2_u16, 2), (0x3fa3, 0), (0xffff, 0)] {
+        let mut data = vec![0, 0, 0];
+        data.extend_from_slice(&size.to_le_bytes());
+        data.extend_from_slice(ROW_END);
+        data.resize(5 + usize::from(size), 0);
+        let result = extract_doc_text(&doc_with_huge_papx(&data)).expect("DOC extraction");
+        let rows = result
+            .paragraphs
+            .iter()
+            .filter(|p| p.table.is_some_and(|mark| mark.row_end))
+            .count();
+        assert_eq!(rows, expected, "length {size:#x}");
+    }
+}
+
+#[test]
+fn should_ignore_invalid_huge_papx_without_losing_cells() {
+    // Offset outside /Data, undersized PrcData, and a truncated property list.
+    for size in [0, 6, 12] {
+        let mut data = Vec::new();
+        if size != 0 {
+            data.extend_from_slice(&[0, 0, 0, size, 0]);
+            data.extend_from_slice(ROW_END);
+        }
+        let result = extract_doc_text(&doc_with_huge_papx(&data)).expect("DOC extraction");
+        let cell = Some((true, false));
+        assert_eq!(
+            table_marks(&result),
+            [("A", cell), ("", cell), ("B", cell), ("C", cell)]
+        );
+    }
 }
 
 /// A cell of several paragraphs: all but the last end with paragraph marks.
