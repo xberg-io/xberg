@@ -600,7 +600,8 @@ fn is_no_next_key(error: &nom::Err<nom::error::Error<&[u8]>>) -> bool {
 #[derive(Default)]
 struct Resync {
     active: bool,
-    depth: usize,
+    /// The closer each container opened during the search still waits for.
+    open: Vec<Token<'static>>,
     tokens: usize,
 }
 
@@ -613,17 +614,20 @@ impl Resync {
     }
 
     /// Whether `token` is skipped. A container opened on the way is skipped whole, so its names are
-    /// not read as keys. `None` once the search has read more than [`MAX_RESYNC_TOKENS`]. ~keep
+    /// not read as keys. `None` once the search has read more than [`MAX_RESYNC_TOKENS`], or at a
+    /// `>>` inside an unclosed array, where which dictionary it ends cannot be told. ~keep
     fn skips(&mut self, token: &Token) -> Option<bool> {
         // `endobj` or `stream` means the dictionary was never closed. ~keep
         let unclosed = matches!(token, Token::ObjEnd | Token::StreamStart);
-        let next_key = self.depth == 0 && matches!(token, Token::Name(_) | Token::DictEnd);
+        let next_key = self.open.is_empty() && matches!(token, Token::Name(_) | Token::DictEnd);
         if !self.active || unclosed || next_key {
             return Some(false);
         }
         match token {
-            Token::ArrayStart | Token::DictStart => self.depth += 1,
-            Token::ArrayEnd | Token::DictEnd => self.depth = self.depth.saturating_sub(1),
+            Token::ArrayStart => self.open.push(Token::ArrayEnd),
+            Token::DictStart => self.open.push(Token::DictEnd),
+            Token::ArrayEnd if self.open.last() == Some(&Token::ArrayEnd) => drop(self.open.pop()),
+            Token::DictEnd if self.open.pop() != Some(Token::DictEnd) => return None,
             _ => {}
         }
         self.count().then_some(true)
@@ -631,8 +635,11 @@ impl Resync {
 
     /// Step over one byte that starts no token. `None` at an unclosed string, or past the bound. ~keep
     fn skip_byte<'a>(&mut self, input: &'a [u8]) -> Option<&'a [u8]> {
-        match input.trim_ascii_start() {
-            [] | [b'(', ..] => None,
+        // A commented delimiter is not one, so the comment goes whole. ~keep
+        let (input, _) = crate::lexer::skip_ws(input).ok()?;
+        match input {
+            [] => None,
+            [b'(', ..] => None,
             [_, rest @ ..] => self.count().then_some(rest),
         }
     }

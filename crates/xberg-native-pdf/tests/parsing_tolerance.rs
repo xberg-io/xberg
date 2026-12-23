@@ -104,3 +104,30 @@ fn one_unparsable_dictionary_value_drops_only_that_entry() {
     assert_eq!(dict.get("C").and_then(Object::as_string), Some(&b"kept"[..]));
     assert!(dict.get("D").and_then(Object::as_dict).is_some());
 }
+
+#[test]
+fn recovery_never_moves_an_entry_into_a_nested_dictionary() {
+    let file = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [] /Count 0 >>",
+        "<< /Inner << /Bad [s >> /Keep 2 >>",
+    ]);
+    let loaded = PdfDocument::from_bytes(file).unwrap().load_object(ObjectRef::new(3, 0));
+
+    let moved = loaded.ok().is_some_and(|object| {
+        object
+            .as_dict()
+            .and_then(|dict| dict.get("Inner"))
+            .and_then(Object::as_dict)
+            .is_some_and(|inner| inner.contains_key("Keep"))
+    });
+    assert!(!moved);
+}
+
+#[test]
+fn recovery_skips_a_commented_delimiter_with_its_comment() {
+    let object = load("<< /A 1 /B % >>\n} /C 2 >>");
+    let dict = object.as_dict().unwrap();
+
+    assert_eq!(dict.get("C"), Some(&Object::Integer(2)));
+}

@@ -28,6 +28,42 @@ fn stream(content: &str) -> String {
     format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len())
 }
 
+/// A non-isolated group blended with `Multiply` is painted twice: once for colour, once for its
+/// source alpha. Both passes must draw the same glyphs.
+#[test]
+fn a_replayed_group_draws_its_last_budgeted_glyph() {
+    let empty = stream("0 0 d0");
+    let square = stream("1000 0 d0 1 0 0 rg 0 0 1000 1000 re f");
+    let content = stream(&format!("BT /F 10 Tf ({}) Tj ET /M gs /X Do", "a".repeat(BUDGET - 1)));
+    let form = "BT /F 20 Tf 10 10 Td (b) Tj ET";
+    let form = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] /Group << /S /Transparency >> \
+         /Resources << /Font << /F 5 0 R >> >> /Length {} >>\nstream\n{form}\nendstream",
+        form.len()
+    );
+    let file = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> \
+         /ExtGState << /M << /BM /Multiply >> >> /XObject << /X 8 0 R >> >> >>",
+        &content,
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] \
+         /CharProcs << /a 6 0 R /b 7 0 R >> /Encoding << /Differences [97 /a /b] >> /FirstChar 97 \
+         /LastChar 98 /Widths [0 1000] >>",
+        &empty,
+        &square,
+        &form,
+    ]);
+    assert!(red_at_the_square(file));
+}
+
+fn red_at_the_square(file: Vec<u8>) -> bool {
+    let doc = PdfDocument::from_bytes(file).expect("fixture parses");
+    let page = render_page(&doc, 0, &RenderOptions::with_dpi(72).as_raw()).expect("render page 0");
+    let i = ((20 * page.width + 20) * 4) as usize;
+    page.data[i..i + 3] == [255, 0, 0]
+}
+
 /// Whether the red square glyph `b`, shown after `before` empty `a` glyphs, is painted.
 fn square_painted_after(before: usize) -> bool {
     let empty = stream("0 0 d0");
@@ -47,10 +83,7 @@ fn square_painted_after(before: usize) -> bool {
         &empty,
         &square,
     ]);
-    let doc = PdfDocument::from_bytes(file).expect("fixture parses");
-    let page = render_page(&doc, 0, &RenderOptions::with_dpi(72).as_raw()).expect("render page 0");
-    let i = ((20 * page.width + 20) * 4) as usize;
-    page.data[i..i + 3] == [255, 0, 0]
+    red_at_the_square(file)
 }
 
 #[test]

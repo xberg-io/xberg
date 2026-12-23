@@ -159,3 +159,35 @@ fn xref_stream_applies_the_whole_filter_chain() {
     assert_eq!(xref.get(1).map(|e| e.offset), Some(9));
     assert_eq!(xref.get(2).map(|e| e.offset), Some(60));
 }
+
+#[test]
+fn a_comment_before_the_trailer_dictionary_keeps_prev() {
+    let (pdf, xref_offset) = incremental_pdf("");
+    let keyword = pdf.windows(9).rposition(|w| w == b"trailer<<").unwrap();
+    let mut commented = pdf[..keyword].to_vec();
+    commented.extend_from_slice(b"trailer % written by a producer\n");
+    commented.extend_from_slice(&pdf[keyword + 7..]);
+
+    let xref = parse_xref(&mut Cursor::new(&commented), xref_offset).unwrap();
+
+    assert!(xref.trailer().is_some_and(|t| t.contains_key("Prev")));
+    assert!(xref.get(1).is_some(), "object 1 lives only in revision 1");
+}
+
+#[test]
+fn a_stream_trailer_without_a_usable_root_leaves_catalog_discovery_on() {
+    let mut pdf = b"%PDF-1.5\n".to_vec();
+    push_object(&mut pdf, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+    push_object(&mut pdf, 2, "<< /Type /Pages /Kids [] /Count 0 >>");
+    push_object(
+        &mut pdf,
+        3,
+        "<< /Type /XRef /Size 4 /W [1 4 2] /Root null /Length 7 >>\nstream\n\0\0\0\0\0\0\0\nendstream",
+    );
+    pdf.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+
+    let (_, trailer, _) = reconstruct_xref(&mut Cursor::new(&pdf)).unwrap();
+
+    let root = trailer.as_dict().and_then(|t| t.get("Root"));
+    assert!(root.is_some_and(|root| root.as_reference().is_some()), "{trailer:?}");
+}

@@ -6,6 +6,23 @@
 
 use super::*;
 
+/// A `/Kids` array, shared with the object cache when it is indirect so no walk copies it.
+pub(super) enum PageKids<'a> {
+    Direct(&'a [Object]),
+    Indirect(std::sync::Arc<Object>),
+}
+
+impl std::ops::Deref for PageKids<'_> {
+    type Target = [Object];
+
+    fn deref(&self) -> &[Object] {
+        match self {
+            Self::Direct(kids) => kids,
+            Self::Indirect(object) => object.as_array().map_or(&[], Vec::as_slice),
+        }
+    }
+}
+
 impl PdfDocument {
     fn inheritable_value_is_resolvable(&self, value: &Object) -> bool {
         let Some(reference) = value.as_reference() else {
@@ -369,15 +386,12 @@ impl PdfDocument {
 
     /// The `/Kids` of a page tree node. Like any object it may be an indirect reference (ISO 32000-1
     /// §7.3.10), which every page walk must follow or pages come out in the object scan's order.
-    pub(super) fn page_kids<'a>(
-        &self,
-        node: &'a std::collections::HashMap<String, Object>,
-    ) -> Option<std::borrow::Cow<'a, [Object]>> {
+    pub(super) fn page_kids<'a>(&self, node: &'a std::collections::HashMap<String, Object>) -> Option<PageKids<'a>> {
         match node.get("Kids")? {
-            Object::Array(kids) => Some(std::borrow::Cow::Borrowed(kids)),
+            Object::Array(kids) => Some(PageKids::Direct(kids)),
             Object::Reference(reference) => {
                 let target = self.load_object_shared(*reference).ok()?;
-                target.as_array().map(|kids| std::borrow::Cow::Owned(kids.clone()))
+                target.as_array().is_some().then_some(PageKids::Indirect(target))
             }
             _ => None,
         }

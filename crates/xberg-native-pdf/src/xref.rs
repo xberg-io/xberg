@@ -719,12 +719,10 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
     // trailer entries are available via xref.trailer(). ~keep
     let remaining_text = format!("{trailer_rest}\n{}", lines[line_idx..].join("\n"));
     if !remaining_text.trim().is_empty() {
-        let trimmed = remaining_text.trim();
-        if (trimmed.starts_with("<<")
-            || trimmed.starts_with("<< ")
-            || trimmed.starts_with("<<\n")
-            || trimmed.starts_with("<<\r"))
-            && let Ok((_, trailer_obj)) = parse_object(trimmed.as_bytes())
+        // A comment may stand between the keyword and the dictionary. ~keep
+        if let Ok((start, _)) = crate::lexer::skip_ws(remaining_text.as_bytes())
+            && start.starts_with(b"<<")
+            && let Ok((_, trailer_obj)) = parse_object(start)
             && let Some(dict) = trailer_obj.as_dict()
         {
             xref.set_trailer(dict.clone());

@@ -371,6 +371,10 @@ fn xref_stream_trailers(contents: &[u8]) -> Vec<(usize, Object)> {
         for key in ["Type", "W", "Index", "Length", "Filter", "DecodeParms"] {
             dict.remove(key);
         }
+        // A damaged /Root must not stop the Catalog search. ~keep
+        if dict.get("Root").is_some_and(|root| root.as_reference().is_none()) {
+            dict.remove("Root");
+        }
         found.push((start, Object::Dictionary(dict)));
     }
     found

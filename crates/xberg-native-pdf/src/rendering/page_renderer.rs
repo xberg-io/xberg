@@ -2645,6 +2645,7 @@ impl PageRenderer {
             };
             let mut work_fallback = None;
             self.form_entry = Some(group_entry.clone());
+            let type3_glyphs_left = self.type3_glyphs_left;
             let result = if is_knockout {
                 // §11.4.6.2: snapshot the initial backdrop, then composite
                 // each element separately against it. The accumulator
@@ -2698,6 +2699,7 @@ impl PageRenderer {
                         knockout: is_knockout && work_fallback.is_none(),
                         entry: &group_entry,
                         group_rect,
+                        type3_glyphs_left,
                     },
                 );
                 if let Err(error) = recovered {
