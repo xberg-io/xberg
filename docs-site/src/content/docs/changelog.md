@@ -340,6 +340,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **ocr:** a dense poorly scanned page no longer spends minutes in OCR table processing after Tesseract returns. Row detection, small-marker adoption and row/column alignment avoid whole-page scans, and table detection stops between its stages and regions when `extraction_timeout_secs` is reached, omitting that page's remaining tables with a `time_limit` warning naming the page (#4876).
+- **pdf:** a numbered list of math exercises set in columns is no longer reconstructed as a table, so the math pass keeps its formulas and source exponents instead of splitting the list into table cells. The cache version moves to 169 (#4969).
 - **xlsx:** `spreadsheet_options.final_view` chooses the sparse layout by visible content, not only a bounding box over 100 million positions, so a two-cell sheet just under that span stays a small table instead of allocating gigabytes (#4930).
 - **xlsx:** `spreadsheet_options.final_view` caps sparse rows and columns by visible content only: zeros hidden by the sheet, hidden number formats and merged cells no longer fill the 1000-row/50-column cap and drop a later visible value (#4931).
 - **xlsx:** the default view renders a tall sheet sparsely instead of skipping it when far-apart cells span far more rows than its populated cells justify, keeping its cells (#4932).
