@@ -337,8 +337,11 @@ pub(crate) enum ByteMode {
 /// declare: one-byte codes beside longer ones.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LegacyCodespace {
-    /// Two bytes after a lead of 0x81-0xFE: GBK, GB-EUC, ETen-B5, HKscs-B5, KSC-EUC, KSCms-UHC, EUC.
-    Common,
+    /// Two bytes after a lead of `first_lead`-0xFE: GBK and KSCms-UHC from 0x81, HKscs-B5 from
+    /// 0x87, HKgccs-B5 from 0x8A, and GB-EUC, KSC-EUC, ETen-B5 and the other HK B5 sets from 0xA1.
+    Common { first_lead: u8 },
+    /// EUC-H/V (Japan1): 0xA1-0xFE leads, plus the 0x8E single shift before a half-width kana byte.
+    EucJp,
     /// GBpc-EUC, GBTpc-EUC and B5pc: 0xFD-0xFF are single bytes.
     MacChinese,
     /// KSCpc-EUC: 0x81-0x84 and 0xFE are single bytes.
@@ -365,8 +368,19 @@ impl LegacyCodespace {
             Some(Self::Gbk2k)
         } else if name.starts_with("CNS-EUC") {
             Some(Self::CnsEuc)
+        } else if name.starts_with("EUC-") {
+            Some(Self::EucJp)
         } else if ["EUC", "GBK", "B5", "KSCms"].iter().any(|family| name.contains(family)) {
-            Some(Self::Common)
+            let first_lead = if name.starts_with("HKscs") {
+                0x87
+            } else if name.starts_with("HKgccs") {
+                0x8A
+            } else if name.starts_with("GBK") || name.starts_with("KSCms") {
+                0x81
+            } else {
+                0xA1
+            };
+            Some(Self::Common { first_lead })
         } else {
             None
         }
@@ -377,12 +391,14 @@ impl LegacyCodespace {
         let Some(&lead) = rest.first() else {
             return 1;
         };
-        let lead_range = match self {
-            Self::MacChinese => 0x81..=0xFC,
-            Self::MacKorean => 0x85..=0xFD,
-            Self::Common | Self::Gbk2k | Self::CnsEuc => 0x81..=0xFE,
+        let is_lead = match self {
+            Self::Common { first_lead } => (first_lead..=0xFE).contains(&lead),
+            Self::EucJp | Self::CnsEuc => lead == 0x8E || (0xA1..=0xFE).contains(&lead),
+            Self::MacChinese => (0xA1..=0xFC).contains(&lead),
+            Self::MacKorean => (0xA1..=0xFD).contains(&lead),
+            Self::Gbk2k => (0x81..=0xFE).contains(&lead),
         };
-        if !lead_range.contains(&lead) {
+        if !is_lead {
             return 1;
         }
         let length = match (self, rest.get(1)) {
@@ -1095,7 +1111,7 @@ mod tests {
     /// the string cuts short stays one byte.
     #[test]
     fn legacy_codespaces_split_each_family_by_its_single_and_multi_byte_ranges() {
-        let cases: [(&str, &[u8], &[usize]); 8] = [
+        let cases: [(&str, &[u8], &[usize]); 14] = [
             ("GBpc-EUC-H", &[0xFD, 0x41, 0xFE, 0x41, 0xD6, 0xD0], &[1, 1, 1, 1, 2]),
             ("GBTpc-EUC-H", &[0xFD, 0x41, 0xD6, 0xD0], &[1, 1, 2]),
             ("B5pc-H", &[0xFD, 0x41, 0xFE, 0x41, 0xA4, 0xA4], &[1, 1, 1, 1, 2]),
@@ -1104,6 +1120,12 @@ mod tests {
             ("GBK2K-H", &[0x81, 0x39, 0xEE, 0x39, 0x32], &[4, 1]),
             ("GBK-EUC-H", &[0x41, 0xD6], &[1, 1]),
             ("CNS-EUC-V", &[0x8E, 0xA1, 0xA1], &[1, 2]),
+            ("KSC-EUC-H", &[0x81, 0x41, 0xC7, 0xD1], &[1, 1, 2]),
+            ("GB-EUC-H", &[0xA0, 0x41, 0xD6, 0xD0], &[1, 1, 2]),
+            ("ETen-B5-H", &[0x87, 0x41, 0xA4, 0xA4], &[1, 1, 2]),
+            ("HKscs-B5-H", &[0x86, 0x41, 0x87, 0x41], &[1, 1, 2]),
+            ("KSCms-UHC-H", &[0x81, 0x41], &[2]),
+            ("EUC-H", &[0x8E, 0xA6, 0x90, 0x41, 0xA4, 0xA2], &[2, 1, 1, 2]),
         ];
         for (name, bytes, expected) in cases {
             let codespace = LegacyCodespace::from_name(name).expect("legacy CMap name");
