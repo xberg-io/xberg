@@ -1185,7 +1185,7 @@ mod route_witnesses {
     pub(super) const SCAN: &str = "usgs-ofr20221090-p7.pdf";
     /// A page whose tables exist only when the staged layout model loads and finds them.
     const TABLE_PAGE: &str = "nist-fips-197-upd1-p31.pdf";
-    const TABLE_PAGE_TABLES: usize = 4;
+    const TABLE_PAGE_TABLES: usize = 3;
     /// The two backend names that the Tesseract conversion writes on an OCR element.
     const TESSERACT_BACKENDS: [&str; 2] = ["tesseract", "tesseract-iterator"];
 
@@ -1272,6 +1272,48 @@ mod route_witnesses {
         let Some(page) = listed_page(SCAN) else { return };
         let problems = scan_problems(&read(&page, Route::OcrLayout));
         assert!(problems.is_empty(), "{SCAN}: {problems:?}");
+    }
+
+    /// A page, a text of one of its tables or beside it, and why a forced OCR read printed it
+    /// another number of times than once (#4825).
+    const PRINTED_ONCE: [(&str, &str, &str); 4] = [
+        (
+            "budget-fy1997-historical-tables-p26.pdf",
+            "3,967.7",
+            "two tables stand for one area",
+        ),
+        (
+            "budget-fy1997-historical-tables-p110.pdf",
+            "377,000,000,000",
+            "the page text repeats a row of a recognized table",
+        ),
+        (
+            "fr-2026-08190-hcbs-p15.pdf",
+            "experienced",
+            "a region that is no table repeats the page text",
+        ),
+        (
+            "irs-i1040tt--2024-p26.pdf",
+            "Earned Income Credit (EIC) Table - Continued",
+            "the dropped table of a pair alone held this line",
+        ),
+    ];
+
+    #[test]
+    fn forced_ocr_read_prints_each_text_of_a_table_once() {
+        let mut problems = Vec::new();
+        for (name, text, why) in PRINTED_ONCE {
+            let Some(page) = listed_page(name) else { return };
+            let mut config = Route::OcrLayout.config();
+            config.ocr_mode = xberg::OcrMode::Force;
+            let document = extract_uri_document_blocking(&page, Some("application/pdf"), &config)
+                .unwrap_or_else(|e| panic!("extract {page:?}: {e}"));
+            let count = document.content.matches(text).count();
+            if count != 1 {
+                problems.push(format!("{name}: {text:?} printed {count} times; {why}"));
+            }
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
     }
 
     #[test]

@@ -710,6 +710,13 @@ impl PageOcrContext<'_> {
             super::document::normalize_mixed_ocr_document_page(&mut document, document_page_number);
             public_ocr_pages.insert(document_page_number, document);
         }
+        // ~keep The line filter below compares in fractions of the read image, the frame of the word
+        // boxes. Read the backend tables before any step moves their boxes into another frame.
+        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+        let mut page_table_areas = super::super::table_line_claims::in_fractions_of(
+            ocr_result.tables.iter().map(|table| &**table),
+            resolved_ocr_layout_dimensions(&ocr_result.metadata, encoded_batch[offset].2, encoded_batch[offset].3),
+        );
         // An upright, scale-only stock table is kept by implicit orientation selection.
         // Preserve its source dimensions for paragraphs while putting the table in the detached owner's render frame.
         #[cfg(all(
@@ -779,6 +786,8 @@ impl PageOcrContext<'_> {
                 resolved_ocr_layout_dimensions(&ocr_result.metadata, encoded_batch[offset].2, encoded_batch[offset].3);
             rescale_ocr_bboxes_to_page_box(None, &mut backend_tables, table_px_width, table_px_height, page_box);
         }
+        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+        let backend_table_places = collected_tables.len()..collected_tables.len() + backend_tables.len();
         collected_tables.append(&mut backend_tables);
 
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1226,6 +1235,7 @@ impl PageOcrContext<'_> {
             } else {
                 RecognizedTableFrame::ImagePixels
             };
+            let first_recognized_table = collected_tables.len();
             append_recognized_tables(
                 &recognized_tables,
                 document_page_number,
@@ -1233,8 +1243,56 @@ impl PageOcrContext<'_> {
                 &mut collected_tables,
                 &mut collected_table_grids,
             );
+            let mut tables_in_pixels = Vec::new();
+            append_recognized_tables(
+                &recognized_tables,
+                document_page_number,
+                RecognizedTableFrame::ImagePixels,
+                &mut tables_in_pixels,
+                &mut Vec::new(),
+            );
+            page_table_areas.extend(super::super::table_line_claims::in_fractions_of(
+                &tables_in_pixels,
+                (ocr_render_width, ocr_render_height),
+            ));
 
-            if let Some(ref ocr_doc) = ocr_result.ocr_internal_document {
+            // ~keep Tables first, then lines: a line must not go for a table that is dropped here.
+            if let (Some(ocr_doc), Some(_)) = (ocr_result.ocr_internal_document.as_ref(), detection) {
+                let engine = backend_table_places.len();
+                let dropped = super::super::table_twins::repeated_tables(&page_table_areas, engine, ocr_doc);
+                if dropped.contains(&true) {
+                    let places: Vec<usize> = backend_table_places
+                        .clone()
+                        .chain(first_recognized_table..collected_tables.len())
+                        .collect();
+                    super::super::table_twins::remove_tables(
+                        &places,
+                        &dropped,
+                        &mut collected_tables,
+                        &mut collected_table_grids,
+                    );
+                    let mut dropped = dropped.iter();
+                    page_table_areas.retain(|_| dropped.next() != Some(&true));
+                }
+            }
+
+            if let Some(ocr_doc) = ocr_result.ocr_internal_document.as_ref() {
+                let read_doc = ocr_doc;
+                // ~keep A table already prints these lines. Only a page with layout is filtered: without
+                // it the backend itself removes the lines that its tables hold.
+                let filtered_doc = detection.map(|_| {
+                    super::super::table_line_claims::without_lines_held_by_tables(
+                        ocr_doc,
+                        &page_table_areas,
+                        (ocr_layout_width, ocr_layout_height),
+                    )
+                });
+                let emptied_by_tables = matches!(
+                    &filtered_doc,
+                    Some(std::borrow::Cow::Owned(doc))
+                        if doc.elements.iter().all(|element| element.text.trim().is_empty())
+                );
+                let ocr_doc = filtered_doc.as_deref().unwrap_or(ocr_doc);
                 // Same lookup as the per-page `page_rotation_degrees` computed above for
                 // the backend call (#760) -- that one is scoped to the join_set/backend
                 // loop and does not survive to here, so it is recomputed identically:
@@ -1367,7 +1425,12 @@ impl PageOcrContext<'_> {
                 }
                 append_unrecognized_table_fallback_paragraphs(
                     &mut paragraphs,
-                    &recognized_tables.unrecognized_table_text,
+                    &super::super::table_line_claims::unprinted_region_text(
+                        &recognized_tables,
+                        read_doc,
+                        (ocr_render_width, ocr_render_height),
+                        (ocr_layout_width, ocr_layout_height),
+                    ),
                 );
                 apply_ocr_layout_content_filter(&mut paragraphs, config);
                 #[cfg(feature = "pdf")]
@@ -1449,7 +1512,7 @@ impl PageOcrContext<'_> {
                         (ocr_render_width, ocr_render_height),
                     )
                 });
-                pages_text_claimed_by_tables[page_idx] = ocr_doc.ocr_text_claimed_by_tables;
+                pages_text_claimed_by_tables[page_idx] = ocr_doc.ocr_text_claimed_by_tables || emptied_by_tables;
             }
 
             if capture_rasters {

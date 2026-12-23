@@ -1,0 +1,131 @@
+//! Two tables for one area of an OCR page: one that the OCR engine built and one that the layout model
+//! built. The overlap function of the native route decides which one stays.
+
+use crate::core::config::layout::TableOverlapPreference;
+use crate::pdf::hierarchy::SegmentData;
+use crate::pdf::structure::{deduplicate_overlapping_tables_by, printed_words_held};
+use crate::types::Table;
+use crate::types::internal::InternalDocument;
+
+/// The scale that turns the fractions of a box into coordinates of the size of page points.
+const PAGE_SPAN: f64 = 1000.0;
+
+/// Which tables of one page repeat another and go. `areas` holds each table with its box in fractions
+/// of the read image; the first `engine` of them are the tables of the OCR engine.
+///
+/// Of two tables for one area, the one that holds more of the read words stays. Without word boxes
+/// there is nothing to count, so the table of the engine stays. ~keep
+pub(super) fn repeated_tables(areas: &[Table], engine: usize, doc: &InternalDocument) -> Vec<bool> {
+    let mut dropped = vec![false; areas.len()];
+    let engine = engine.min(areas.len());
+    let mixed_overlap = areas[..engine]
+        .iter()
+        .any(|first| areas[engine..].iter().any(|second| overlap(first, second)));
+    if !mixed_overlap {
+        return dropped;
+    }
+
+    let words: Vec<&str> = doc
+        .ocr_word_lines
+        .iter()
+        .flatten()
+        .map(|word| word.text.as_ref())
+        .collect();
+    let held: Vec<usize> = areas.iter().map(|table| printed_words_held(table, &words)).collect();
+    let preference = |first: usize, second: usize| match held[first].cmp(&held[second]) {
+        _ if words.is_empty() => TableOverlapPreference::Native,
+        std::cmp::Ordering::Greater => TableOverlapPreference::Native,
+        std::cmp::Ordering::Less => TableOverlapPreference::Layout,
+        std::cmp::Ordering::Equal => TableOverlapPreference::Content,
+    };
+    let segments = vec![doc.ocr_word_lines.iter().flatten().map(segment).collect()];
+    let mut tables: Vec<Table> = areas.iter().enumerate().map(in_points).collect();
+    deduplicate_overlapping_tables_by(&mut tables, engine, &preference, &segments);
+    for (index, dropped) in dropped.iter_mut().enumerate() {
+        let id = index.to_string();
+        *dropped = !tables.iter().any(|table| table.table_id.as_deref() == Some(&id));
+    }
+    dropped
+}
+
+/// The table as the overlap function takes it: on one page, in coordinates of the size of page
+/// points, with its index as its id.
+fn in_points((index, area): (usize, &Table)) -> Table {
+    let mut table = area.clone();
+    table.table_id = Some(index.to_string());
+    table.page_number = 1;
+    if let Some(bbox) = table.bounding_box.as_mut() {
+        (bbox.x0, bbox.x1) = (bbox.x0 * PAGE_SPAN, bbox.x1 * PAGE_SPAN);
+        (bbox.y0, bbox.y1) = (bbox.y0 * PAGE_SPAN, bbox.y1 * PAGE_SPAN);
+    }
+    table
+}
+
+fn overlap(first: &Table, second: &Table) -> bool {
+    first
+        .bounding_box
+        .zip(second.bounding_box)
+        .is_some_and(|(a, b)| a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
+}
+
+fn segment(word: &crate::types::internal::OcrWordBox) -> SegmentData {
+    let [left, top, right, bottom] = word.bounds.map(|edge| edge * PAGE_SPAN as f32);
+    SegmentData {
+        text: word.text.to_string(),
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
+        font_size: bottom - top,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        baseline_y: top,
+        rotation_degrees: 0.0,
+        assigned_role: None,
+        inferred_space_offsets: Vec::new(),
+        ocr_heading_spans: None,
+        heading_text: None,
+        ink_extent: None,
+        text_style: None,
+    }
+}
+
+/// Take the dropped tables of one page out of the tables of the document, with their cell data, and
+/// number the rest again. `places` holds the index in `tables` of each entry of `dropped`. ~keep
+pub(super) fn remove_tables(
+    places: &[usize],
+    dropped: &[bool],
+    tables: &mut Vec<Table>,
+    grids: &mut Vec<crate::types::internal::table_grid::TableGridSidecar>,
+) {
+    let mut gone: Vec<usize> = places
+        .iter()
+        .zip(dropped)
+        .filter(|&(_, &dropped)| dropped)
+        .map(|(&place, _)| place)
+        .collect();
+    gone.sort_unstable();
+    let Some(&first) = gone.first() else {
+        return;
+    };
+    for &place in gone.iter().rev() {
+        let table = tables.remove(place);
+        if let Some(position) = grids.iter().position(|grid| grid.table == table) {
+            grids.remove(position);
+        }
+    }
+    for (index, table) in tables.iter_mut().enumerate().skip(first) {
+        if table.table_id.as_deref().is_some_and(|id| id.starts_with("table-")) {
+            let id = Some(format!("table-{}", index + 1));
+            if let Some(grid) = grids.iter_mut().find(|grid| grid.table == *table) {
+                grid.table.table_id.clone_from(&id);
+            }
+            table.table_id = id;
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "table_twins_tests.rs"]
+mod tests;

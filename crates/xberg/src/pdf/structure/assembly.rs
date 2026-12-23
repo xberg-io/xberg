@@ -925,25 +925,133 @@ fn token_counts_within(inner: &TokenCounts, outer: &TokenCounts) -> bool {
 /// where a line suppressed on another row's cell can be lost. ~keep
 fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
     let line_counts = token_counts([line]);
-    if line_counts.is_empty() {
-        return true;
-    }
-    rows.iter().any(|row| token_counts_within(&line_counts, row))
-        || (0..rows.len()).any(|start| {
+    line_counts.is_empty() || rows_holding_line(&line_counts, rows).is_some()
+}
+
+/// The rows that carry a line with these tokens, as [`line_is_carried_by_rows`] reads it.
+fn rows_holding_line(line_counts: &TokenCounts, rows: &[TokenCounts]) -> Option<std::ops::Range<usize>> {
+    let one_row = rows.iter().position(|row| token_counts_within(line_counts, row));
+    one_row.map(|row| row..row + 1).or_else(|| {
+        (0..rows.len()).find_map(|start| {
             let mut joined = TokenCounts::new();
-            for row in &rows[start..] {
+            for (offset, row) in rows[start..].iter().enumerate() {
+                // Other lines took all its words. The rows around it are not neighbours. ~keep
+                if row.is_empty() {
+                    return None;
+                }
                 for (token, count) in row {
                     *joined.entry(token.clone()).or_insert(0) += count;
                 }
-                if !token_counts_within(&joined, &line_counts) {
-                    return false;
+                if !token_counts_within(&joined, line_counts) {
+                    return None;
                 }
-                if joined == line_counts {
-                    return true;
+                if joined == *line_counts {
+                    return Some(start..start + offset + 1);
                 }
             }
-            false
+            None
         })
+    })
+}
+
+/// How many of the printed `words` the cells of `table` hold, each word of the table counted once.
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+pub(crate) fn printed_words_held(table: &crate::types::Table, words: &[&str]) -> usize {
+    let held = table_coverage_token_counts(table);
+    token_counts(words.iter().copied())
+        .iter()
+        .map(|(token, &count)| count.min(held.get(token).copied().unwrap_or(0)))
+        .sum()
+}
+
+/// One printed line and the tables, by index, that it stands in.
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+pub(crate) struct LineInTables<'a> {
+    pub(crate) text: &'a str,
+    /// The tables whose box holds the line: one row, or whole neighbouring rows, of one of them can hold it.
+    pub(crate) within: Vec<usize>,
+    /// Pairs of tables whose boxes hold the line only together: it needs a row of each.
+    pub(crate) across: Vec<(usize, usize)>,
+}
+
+/// Which of `lines` the rows of `tables` hold. Each word of a table stands for one of them. A line
+/// that one row holds pays first, so that a longer note made of the words of two rows does not take
+/// the words of the row lines; then the longer line pays first. A line with no token is not
+/// reported: no row stands for it. ~keep
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+pub(crate) fn lines_held_by_tables(lines: &[LineInTables<'_>], tables: &[&crate::types::Table]) -> Vec<bool> {
+    let mut rows: Vec<Vec<TokenCounts>> = tables.iter().map(|table| table_row_tokens(table)).collect();
+    let counts: Vec<TokenCounts> = lines.iter().map(|line| token_counts([line.text])).collect();
+    let mut order: Vec<usize> = (0..lines.len()).filter(|&index| !counts[index].is_empty()).collect();
+    order.sort_by_key(|&index| {
+        let in_one_row = lines[index]
+            .within
+            .iter()
+            .any(|&table| rows[table].iter().any(|row| token_counts_within(&counts[index], row)));
+        (!in_one_row, std::cmp::Reverse(counts[index].values().sum::<usize>()))
+    });
+    let mut held = vec![false; lines.len()];
+    for index in order {
+        let line = &lines[index];
+        let owed = &counts[index];
+        let in_one_table = line
+            .within
+            .iter()
+            .find_map(|&table| rows_holding_line(owed, &rows[table]).map(|holding| (table, holding)));
+        if let Some((table, holding)) = in_one_table {
+            pay(owed.clone(), rows[table][holding].iter_mut());
+            held[index] = true;
+            continue;
+        }
+        let through_two = line.across.iter().find_map(|&(left, right)| {
+            row_of_each(owed, &rows[left], &rows[right]).map(|found| ((left, right), found))
+        });
+        if let Some(((left, right), (left_row, right_row))) = through_two {
+            let unpaid = pay(owed.clone(), std::iter::once(&mut rows[left][left_row]));
+            pay(unpaid, std::iter::once(&mut rows[right][right_row]));
+            held[index] = true;
+        }
+    }
+    held
+}
+
+/// A row of each side that together hold the line, each of them with a word of it.
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn row_of_each(line: &TokenCounts, left: &[TokenCounts], right: &[TokenCounts]) -> Option<(usize, usize)> {
+    let shares = |row: &TokenCounts| line.keys().any(|token| row.contains_key(token));
+    left.iter()
+        .enumerate()
+        .filter(|&(_, row)| shares(row))
+        .find_map(|(first, first_row)| {
+            right
+                .iter()
+                .enumerate()
+                .filter(|&(_, row)| shares(row))
+                .find(|&(_, second_row)| {
+                    line.iter().all(|(token, &count)| {
+                        let held = |row: &TokenCounts| row.get(token).copied().unwrap_or(0);
+                        held(first_row) + held(second_row) >= count
+                    })
+                })
+                .map(|(second, _)| (first, second))
+        })
+}
+
+/// Take the words of a line out of `rows`, and return the words that they do not have.
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn pay<'a>(mut owed: TokenCounts, rows: impl Iterator<Item = &'a mut TokenCounts>) -> TokenCounts {
+    for row in rows {
+        for (token, available) in row.iter_mut() {
+            if let Some(count) = owed.get_mut(token) {
+                let paid = (*count).min(*available);
+                *count -= paid;
+                *available -= paid;
+            }
+        }
+        row.retain(|_, count| *count > 0);
+    }
+    owed.retain(|_, count| *count > 0);
+    owed
 }
 
 pub(super) fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
@@ -972,7 +1080,8 @@ fn positioned_line_rect(line: &PdfLine) -> Option<(f32, f32, f32, f32)> {
         .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
-fn rect_is_covered_by_box(rect: (f32, f32, f32, f32), bbox: BoundingBox) -> bool {
+/// Whether enough of `rect` lies in `bbox`. Both hold the low edge before the high edge on each axis. ~keep
+pub(crate) fn rect_is_covered_by_box(rect: (f32, f32, f32, f32), bbox: BoundingBox) -> bool {
     let (left, bottom, right, top) = rect;
     let para_area = (right - left) * (top - bottom);
     if !(para_area.is_finite() && para_area > 0.0) {
