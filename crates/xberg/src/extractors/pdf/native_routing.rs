@@ -157,6 +157,41 @@ async fn route_auto_or_native(
     route_auto_fallback(route, routing, native_text, scope, &no_text).await
 }
 
+/// Runs a read of `pages` pages that the caller did not ask for. The time limit does not fail the
+/// extraction: the page loop starts no batch that the time left does not cover, and a read that does not
+/// come back is dropped. `None` then: the native text stays, with a warning.
+pub(super) async fn read_within_limit<T>(
+    config: &ExtractionConfig,
+    routing: &mut OcrRoutingState,
+    pages: usize,
+    run: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    if let Some(token) = config.cancel_token.as_ref() {
+        token.pace_page_reads();
+        // The page loop paces itself. This bound is for a read that does not come back. ~keep
+        if let Some((deadline, end_work)) = token.page_read_pace() {
+            let left = deadline
+                .saturating_duration_since(web_time::Instant::now())
+                .saturating_sub(end_work);
+            let run = tokio::time::timeout(left, run).await.ok();
+            if run.is_none() {
+                token.note_stage_cut();
+                crate::core::diagnostics::push_warning(
+                    &mut routing.fallback_warnings,
+                    "timeout",
+                    format!(
+                        "OCR did not finish within extraction_timeout_secs, so the text layer of {pages} pages \
+                         is kept."
+                    ),
+                );
+            }
+            return run;
+        }
+    }
+    Some(run.await)
+}
+
 /// Reads the pages whose text layer holds no text, when nothing else selects a page. The caller did
 /// not ask for OCR, so neither a failed read nor the time limit fails the extraction: the native text
 /// stays, with the pages that were read in time. The pages go through the per-page route even when
@@ -171,10 +206,6 @@ async fn read_symbol_layer_pages(
         return Ok((native_text, ExtractionMethod::Native));
     };
     let config = route.config;
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    if let Some(token) = config.cancel_token.as_ref() {
-        token.pace_page_reads();
-    }
     let fabricated = route.pdf_metadata.pdf_specific.fabricated_text_pages.as_deref();
     let run = ocr::extract_mixed_ocr_native_with_layout_pages(
         &native_text,
@@ -185,38 +216,9 @@ async fn read_symbol_layer_pages(
         route.layout_pages,
         (&[], &[]),
     );
-    // The page loop paces itself. This bound is for a read that does not come back. ~keep
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let run = match config
-        .cancel_token
-        .as_ref()
-        .and_then(|token| Some((token, token.page_read_pace()?)))
-    {
-        Some((token, (deadline, end_work))) => {
-            let left = deadline
-                .saturating_duration_since(web_time::Instant::now())
-                .saturating_sub(end_work);
-            match tokio::time::timeout(left, run).await {
-                Ok(run) => run,
-                Err(_elapsed) => {
-                    token.note_stage_cut();
-                    crate::core::diagnostics::push_warning(
-                        &mut routing.fallback_warnings,
-                        "timeout",
-                        format!(
-                            "OCR did not finish within extraction_timeout_secs, so the text layer of \
-                             {} pages is kept.",
-                            pages.len()
-                        ),
-                    );
-                    return Ok((native_text, ExtractionMethod::Native));
-                }
-            }
-        }
-        None => run.await,
+    let Some(run) = read_within_limit(config, routing, pages.len(), run).await else {
+        return Ok((native_text, ExtractionMethod::Native));
     };
-    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
-    let run = run.await;
     match run {
         Ok(mixed_run) => Ok(adopt_mixed_run(routing, mixed_run)),
         Err(error @ crate::XbergError::Cancelled) => Err(error),

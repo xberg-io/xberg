@@ -420,6 +420,62 @@ fn a_table_grid_dotted_leaders_and_filled_squares_are_not_text() {
     }
 }
 
+/// The ink that the check finds on the page of `content`.
+fn ink_of(content: &str) -> uncovered::Uncovered {
+    uncovered::measure(&page_with_content(content), 0, usize::MAX, u64::MAX).expect("the page renders")
+}
+
+/// Rows of stroked boxes, `width` by `height` points, with a gap of 4 points.
+fn hollow_boxes(rows: u32, columns: u32, width: u32, height: u32) -> String {
+    spaced_boxes(rows, columns, width, height, 4)
+}
+
+/// [`hollow_boxes`] with a gap of `gap` points.
+fn spaced_boxes(rows: u32, columns: u32, width: u32, height: u32, gap: u32) -> String {
+    let mut content = String::from("0.5 w\n");
+    for row in 0..rows {
+        (0..columns).for_each(|column| {
+            let (x, y) = (20 + column * (width + gap), 100 + row * (height + 10));
+            content += &format!("{x} {y} {width} {height} re S\n");
+        });
+    }
+    content
+}
+
+#[test]
+fn a_mark_is_a_glyph_only_at_the_height_of_a_glyph() {
+    assert_eq!(ink_of(&hollow_boxes(4, 16, 8, 8)).marks, 64);
+    assert_eq!(ink_of(&hollow_boxes(4, 12, 30, 30)).marks, 0, "taller than a glyph");
+    // A box of 1 point with its stroke is 1.5 points: under the least height at every pixel alignment.
+    // The gap of 2 points lets boxes of that size chain into rows. ~keep
+    assert_eq!(ink_of(&spaced_boxes(4, 16, 1, 1, 2)).marks, 0, "smaller than a glyph");
+}
+
+#[test]
+fn a_mark_much_wider_than_high_is_not_a_glyph() {
+    assert_eq!(ink_of(&hollow_boxes(4, 6, 40, 10)).marks, 24);
+    assert_eq!(ink_of(&hollow_boxes(4, 6, 75, 10)).marks, 0);
+}
+
+#[test]
+fn light_ink_on_a_dark_ground_is_measured() {
+    let found = ink_of(&format!("0 g 0 0 612 792 re f 1 g\n{}", outlined_rows_ops()));
+    assert_eq!((found.text_rows, found.marks), (3, 48));
+}
+
+#[test]
+fn slanted_straight_strokes_are_not_marks() {
+    let mut hatching = String::from("1 w\n");
+    for row in 0..4 {
+        (0..16).for_each(|column| {
+            let (x, y) = (72 + column * 12, 400 - row * 30);
+            hatching += &format!("{x} {y} m {} {} l S\n", x + 8, y + 8);
+        });
+    }
+    assert_eq!(ink_of(&hatching).marks, 0);
+    assert_eq!(ink_of(&stroked_letters(3)).marks, 48, "crossed strokes are letters");
+}
+
 #[test]
 fn a_chart_under_margin_text_is_not_sent() {
     // Thin rules, wide bars and glyph-sized markers on a slope: vector ink that is not text. ~keep

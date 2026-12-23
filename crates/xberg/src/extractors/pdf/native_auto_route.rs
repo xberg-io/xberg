@@ -15,7 +15,7 @@ use super::native_layout_readers_configured;
     any(feature = "formula-recognition", feature = "liter-llm")
 ))]
 use super::native_routing::NativeOnlyLayoutInputs;
-use super::native_routing::{OcrRouteInputs, OcrRoutingState, adopt_mixed_run};
+use super::native_routing::{OcrRouteInputs, OcrRoutingState, adopt_mixed_run, read_within_limit};
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::picture_layer;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -966,7 +966,18 @@ async fn run_selected_pages(
     (bounds, pages): (&[crate::types::PageBoundary], &[u32]),
     gate: &AutoGate,
 ) -> Result<(String, ExtractionMethod)> {
-    match run_targeted_pages_ocr(route, gate, &native_text, bounds, pages).await {
+    let run = run_targeted_pages_ocr(route, gate, &native_text, bounds, pages);
+    // The checks of the other routes leave these pages native, so only their read gives way to the limit. ~keep
+    let added = &route.outlined_ocr_pages.uncovered;
+    let run = if pages.iter().all(|page| added.contains(page)) {
+        let Some(run) = read_within_limit(route.config, routing, pages.len(), run).await else {
+            return Ok((native_text, ExtractionMethod::Native));
+        };
+        run
+    } else {
+        run.await
+    };
+    match run {
         Ok(mixed_run) => Ok(adopt_mixed_run(routing, mixed_run)),
         Err(e @ crate::XbergError::Cancelled) => Err(e),
         Err(e) => selected_pages_failed(routing, native_text, bounds, pages, e),
