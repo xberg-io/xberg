@@ -273,7 +273,8 @@
 /// Invalidate cached PDFs whose CNS-EUC-H or CNS-EUC-V unmapped or damaged codes printed raw characters or a made-up character (#4978). ~keep
 /// Invalidate cached PDFs whose numbered math exercises in columns were reconstructed as a table instead of left to the math pass (#4969). ~keep
 /// Invalidate cached PDFs whose clipped form lost a word after a glyph with no text, whose small `TJ` offset split a touching word, or whose spacing accent changed order (#4977). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 170;
+/// Invalidate cached PDFs whose trailer literal /ID or in-place /Encrypt strings with non-UTF-8 bytes were lossily decoded before key derivation (#4980). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 171;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
