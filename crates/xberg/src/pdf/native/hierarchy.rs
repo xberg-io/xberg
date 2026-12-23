@@ -132,7 +132,8 @@ impl ArtifactRetention {
             ArtifactType::Pagination(PaginationSubtype::Other)
             | ArtifactType::Layout
             | ArtifactType::Page
-            | ArtifactType::Background => false,
+            | ArtifactType::Background
+            | ArtifactType::UnpaintedLayout => false,
         }
     }
 }
@@ -1642,9 +1643,9 @@ fn table_extents(
     tables
 }
 
-/// ~keep The tag that replaces an untyped pagination tag on the display rows `low..high`: a header in the top
-/// band, a page number in the bottom band, none outside both. A run with no finite extent has no position, so it
-/// keeps the untyped tag, which `ArtifactRetention` drops in every mode.
+/// ~keep The tag that replaces a tag typed by its place (untyped pagination or layout) on the display rows
+/// `low..high`: a header in the top band, a page number in the bottom band, none outside both. A run with no finite
+/// extent has no position, so it takes the untyped pagination tag, which `ArtifactRetention` drops in every mode.
 fn untyped_tag_at_rows(
     low: f32,
     high: f32,

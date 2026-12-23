@@ -403,6 +403,80 @@ fn layout_text_outside_a_clip_path_is_printed_as_untagged_text_is() {
     assert_count(&pages, "Clipped untagged poppy", "clipped untagged text", |_| 1);
 }
 
+/// Text of another artifact does not print because a layout run stands before it on the line or around it.
+#[test]
+fn text_of_another_artifact_beside_a_layout_run_stays_dropped() {
+    for tag in [
+        "/Type /Page",
+        "/Type /Background",
+        TYPED_HEADER,
+        "/Type /Pagination /Subtype /Watermark",
+    ] {
+        let beside = Page {
+            drawing: format!(
+                "/Artifact << {LAYOUT} >> BDC\nq BT /F1 10 Tf 72 500 Td (Shownlayout ) Tj ET Q\nEMC\n\
+                 /Artifact << {tag} >> BDC\nq BT /F1 10 Tf 133 500 Td (Otherword) Tj ET Q\nEMC\n"
+            ),
+            ..Page::new(vec![line(None, 700, BODY)])
+        };
+        let nested = Page {
+            drawing: format!(
+                "/Artifact << {tag} >> BDC\n/Artifact << {LAYOUT} >> BDC\n\
+                 q BT /F1 10 Tf 72 500 Td (Otherword) Tj ET Q\nEMC\nEMC\n"
+            ),
+            ..Page::new(vec![line(None, 700, BODY)])
+        };
+        let pages = [with_body(beside, 420)];
+        assert_count(&pages, "Shownlayout", &format!("layout run before {tag}"), |_| 1);
+        assert_count(
+            &[with_body(nested, 420)],
+            "Otherword",
+            &format!("nested in {tag}"),
+            |_| 0,
+        );
+        assert_count(
+            &pages,
+            "Otherword",
+            &format!("after a layout run, {tag}"),
+            |(headers, _)| usize::from(headers && tag == TYPED_HEADER),
+        );
+    }
+}
+
+#[test]
+fn layout_text_drawn_invisibly_and_then_shown_at_one_place_is_read_once() {
+    for (first, second) in [("3 Tr", ""), ("", "3 Tr"), ("7 Tr", "")] {
+        let at = |state| Line {
+            state,
+            ..line(Some(LAYOUT), 500, "Echoed layout marigold")
+        };
+        let page = Page::new(vec![line(None, 700, BODY), at(first), at(second)]);
+        let pages = [with_body(page, 420)];
+        assert_count(
+            &pages,
+            "Echoed layout marigold",
+            &format!("copies {first:?} then {second:?}"),
+            |_| 1,
+        );
+    }
+}
+
+#[test]
+fn a_background_artifact_inside_a_word_leaves_the_word_whole() {
+    let page = Page {
+        drawing: "q BT /F1 10 Tf 72 500 Td (Marma) Tj ET Q\n\
+                  /Artifact << /Type /Background >> BDC\nq BT /F1 10 Tf 102.01 500 Td (lade jar) Tj ET Q\nEMC\n"
+            .to_string(),
+        ..Page::new(vec![line(None, 700, BODY)])
+    };
+    assert_count(
+        &[with_body(page, 420)],
+        "Marmalade jar",
+        "background inside a word",
+        |_| 1,
+    );
+}
+
 #[test]
 fn layout_text_that_the_page_prints_twice_at_one_place_is_read_once() {
     for second in [None, Some(LAYOUT)] {
@@ -795,11 +869,11 @@ fn prime_page(tag: Option<&str>, right_x: f32) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// An untyped pagination tag in the body is body text, so a prime inside it is a prime between two
+/// A tag typed by its place is body text in the body, so a prime inside it is a prime between two
 /// operands like any other. The reading-order passes see the tag as extracted, and the prime capture
 /// sees the tag typed by its position.
 #[test]
-fn a_prime_inside_an_untyped_tag_in_the_body_stays_with_its_operands() {
+fn a_prime_inside_a_tag_typed_by_place_in_the_body_stays_with_its_operands() {
     let plain = extract(&prime_page(None, 119.7), OFF);
     let apart = extract(&prime_page(None, 160.0), OFF);
     assert!(plain.contains("RP"), "the page keeps its operand: {plain}");
@@ -807,12 +881,12 @@ fn a_prime_inside_an_untyped_tag_in_the_body_stays_with_its_operands() {
         plain, apart,
         "control: a right operand that is not adjacent leaves no prime witness, and the page reads differently"
     );
-    for mode in MODES {
-        let tagged = extract(&prime_page(Some(UNTYPED), 119.7), mode);
+    for (mode, tag) in MODES.into_iter().flat_map(|mode| [(mode, UNTYPED), (mode, LAYOUT)]) {
+        let tagged = extract(&prime_page(Some(tag), 119.7), mode);
         let plain = extract(&prime_page(None, 119.7), mode);
         assert_eq!(
             tagged, plain,
-            "headers={} footers={}: the tag must not change how the prime reads",
+            "headers={} footers={}: {tag} must not change how the prime reads",
             mode.0, mode.1
         );
     }

@@ -1,8 +1,8 @@
-//! Text under a `/Layout` artifact tag that the page does not paint stays in a raw read, typed as background, so that a
+//! Text under a `/Layout` artifact tag that the page does not paint stays in a raw read, with a type of its own, so that a
 //! caller who filters on the artifact type leaves it out and the span and character reads hold the same text.
 
 use xberg_native_pdf::PdfDocument;
-use xberg_native_pdf::extractors::text::ArtifactType;
+use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
 
 const HIDDEN: &str = "Hidden marigold";
 const CLIP_ONLY: &str = "Clipmode zinnia";
@@ -21,8 +21,14 @@ fn pdf() -> Vec<u8> {
 
 /// The spans of one `/Layout` text object that shows `operators` from one start point.
 fn layout_line(operators: &str) -> Vec<(String, Option<ArtifactType>)> {
-    let content = format!("/Artifact << /Type /Layout >> BDC\nq BT /F1 11 Tf 72 700 Td {operators} ET Q\nEMC\n");
-    let document = PdfDocument::from_bytes(pdf_of(&content)).expect("the fixture opens");
+    spans_of(&format!(
+        "/Artifact << /Type /Layout >> BDC\nq BT /F1 11 Tf 72 700 Td {operators} ET Q\nEMC\n"
+    ))
+}
+
+/// The spans of a page that holds `content`, without the blank ones.
+fn spans_of(content: &str) -> Vec<(String, Option<ArtifactType>)> {
+    let document = PdfDocument::from_bytes(pdf_of(content)).expect("the fixture opens");
     let spans = document.extract_spans(0).expect("page 0 reads");
     spans
         .into_iter()
@@ -60,7 +66,7 @@ fn pdf_of(content: &str) -> Vec<u8> {
 }
 
 #[test]
-fn a_raw_read_holds_unpainted_layout_text_as_background() {
+fn a_raw_read_holds_unpainted_layout_text_with_its_own_type() {
     let document = PdfDocument::from_bytes(pdf()).expect("the fixture opens");
     let spans = document.extract_spans(0).expect("page 0 reads");
     let tag_of = |text: &str| {
@@ -71,8 +77,8 @@ fn a_raw_read_holds_unpainted_layout_text_as_background() {
             .artifact_type
             .clone()
     };
-    assert_eq!(tag_of(HIDDEN), Some(ArtifactType::Background));
-    assert_eq!(tag_of(CLIP_ONLY), Some(ArtifactType::Background));
+    assert_eq!(tag_of(HIDDEN), Some(ArtifactType::UnpaintedLayout));
+    assert_eq!(tag_of(CLIP_ONLY), Some(ArtifactType::UnpaintedLayout));
     assert_eq!(tag_of(SHOWN), Some(ArtifactType::Layout));
 }
 
@@ -86,14 +92,14 @@ fn shown_text_after_an_invisible_space_stays_layout_text() {
 }
 
 #[test]
-fn unpainted_text_after_shown_text_is_background() {
+fn unpainted_text_after_shown_text_has_its_own_type() {
     let spans = layout_line("0 Tr (Shown first ) Tj 3 Tr (hidden tail) Tj");
 
     assert_eq!(
         spans,
         [
             ("Shown first".to_string(), Some(ArtifactType::Layout)),
-            ("hidden tail".to_string(), Some(ArtifactType::Background)),
+            ("hidden tail".to_string(), Some(ArtifactType::UnpaintedLayout)),
         ]
     );
 }
@@ -114,10 +120,127 @@ fn unpainted_and_shown_runs_do_not_join() {
     assert_eq!(
         spans,
         [
-            ("Hidden head".to_string(), Some(ArtifactType::Background)),
+            ("Hidden head".to_string(), Some(ArtifactType::UnpaintedLayout)),
             ("shown tail".to_string(), Some(ArtifactType::Layout)),
         ]
     );
+}
+
+/// Mode 7 adds the text to the clip path and paints nothing, as mode 3 does.
+#[test]
+fn a_change_to_clip_only_text_inside_a_run_ends_the_run() {
+    let spans = layout_line("0 Tr (Shown first ) Tj 7 Tr (clip tail) Tj");
+
+    assert_eq!(
+        spans,
+        [
+            ("Shown first".to_string(), Some(ArtifactType::Layout)),
+            ("clip tail".to_string(), Some(ArtifactType::UnpaintedLayout)),
+        ]
+    );
+}
+
+/// Outside a layout tag a render mode change does not end a run, under no tag or under another one.
+#[test]
+fn a_render_mode_change_outside_a_layout_tag_keeps_the_run() {
+    let shown = "q BT /F1 11 Tf 72 700 Td 0 Tr (Mar) Tj 3 Tr (gin) Tj ET Q\n";
+
+    assert_eq!(spans_of(shown), [("Margin".to_string(), None)]);
+    assert_eq!(
+        spans_of(&format!("/Artifact << /Type /Page >> BDC\n{shown}EMC\n")),
+        [("Margin".to_string(), Some(ArtifactType::Page))]
+    );
+}
+
+/// Two copies of one word at one spot, one painted and one not, in both orders.
+#[test]
+fn an_unpainted_copy_does_not_stand_for_the_shown_copy() {
+    for (first, second) in [(3, 0), (0, 3)] {
+        let copy = |mode: u8| format!("q BT /F1 11 Tf 72 700 Td {mode} Tr (Marigold) Tj ET Q\n");
+        let spans = spans_of(&format!(
+            "/Artifact << /Type /Layout >> BDC\n{}{}EMC\n",
+            copy(first),
+            copy(second)
+        ));
+
+        assert!(
+            spans.contains(&("Marigold".to_string(), Some(ArtifactType::Layout))),
+            "modes {first} then {second}: {spans:?}"
+        );
+    }
+}
+
+/// One line of two text objects, the first under `first` and the second under `second`.
+fn two_runs(first: Option<&str>, second: Option<&str>) -> Vec<(String, Option<ArtifactType>)> {
+    let run = |tag: Option<&str>, x: u32, text: &str| {
+        let show = format!("q BT /F1 11 Tf {x} 700 Td ({text}) Tj ET Q\n");
+        tag.map_or_else(|| show.clone(), |tag| format!("/Artifact << {tag} >> BDC\n{show}EMC\n"))
+    };
+    // "Alpha " is 32.4 points wide in 11 point Helvetica.
+    spans_of(&format!("{}{}", run(first, 72, "Alpha "), run(second, 105, "omega")))
+}
+
+#[test]
+fn a_layout_run_does_not_join_the_text_of_another_artifact() {
+    let layout = "/Type /Layout";
+    for (other, tag) in [
+        ("/Type /Page", ArtifactType::Page),
+        ("/Type /Background", ArtifactType::Background),
+    ] {
+        assert_eq!(
+            two_runs(Some(layout), Some(other)),
+            [
+                ("Alpha".to_string(), Some(ArtifactType::Layout)),
+                ("omega".to_string(), Some(tag.clone()))
+            ]
+        );
+        assert_eq!(
+            two_runs(Some(other), Some(layout)),
+            [
+                ("Alpha".to_string(), Some(tag)),
+                ("omega".to_string(), Some(ArtifactType::Layout))
+            ]
+        );
+    }
+    assert_eq!(
+        two_runs(Some(layout), None),
+        [
+            ("Alpha".to_string(), Some(ArtifactType::Layout)),
+            ("omega".to_string(), None)
+        ]
+    );
+    assert_eq!(two_runs(None, Some(layout)), [("Alpha omega".to_string(), None)]);
+}
+
+/// A real background artifact inside a word is joined to it, as before the layout tag was read.
+#[test]
+fn a_background_run_inside_a_word_leaves_the_word_whole() {
+    let content = "q BT /F1 11 Tf 72 700 Td (Marma) Tj ET Q\n\
+                   /Artifact << /Type /Background >> BDC\nq BT /F1 11 Tf 105.01 700 Td (lade jar) Tj ET Q\nEMC\n";
+
+    assert_eq!(spans_of(content), [("Marmalade jar".to_string(), None)]);
+}
+
+#[test]
+fn a_layout_run_nested_in_another_artifact_takes_its_type() {
+    for (outer, tag) in [
+        ("/Type /Page", ArtifactType::Page),
+        (
+            "/Type /Pagination /Subtype /Header",
+            ArtifactType::Pagination(PaginationSubtype::Header),
+        ),
+        (
+            "/Type /Pagination /Subtype /Watermark",
+            ArtifactType::Pagination(PaginationSubtype::Watermark),
+        ),
+    ] {
+        let content = format!(
+            "/Artifact << {outer} >> BDC\n/Artifact << /Type /Layout >> BDC\n\
+             q BT /F1 11 Tf 72 700 Td (Nested) Tj ET Q\nEMC\nEMC\n"
+        );
+
+        assert_eq!(spans_of(&content), [("Nested".to_string(), Some(tag))]);
+    }
 }
 
 #[test]
