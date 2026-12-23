@@ -168,6 +168,8 @@ impl<'doc> TextExtractor<'doc> {
 
         self.deduplicate_overlapping_spans();
 
+        self.stamp_span_styles();
+
         self.merge_adjacent_spans();
 
         // Resolve each span's font resource alias (e.g. "F1") to the resolved
@@ -191,6 +193,24 @@ impl<'doc> TextExtractor<'doc> {
         self.resolve_span_font_provenance();
 
         std::mem::take(&mut self.spans)
+    }
+
+    /// Add each span's `/BaseFont` to its style runs when `read_styles` is set.
+    /// Runs while the spans still carry the raw resource alias, which keys `self.fonts`, so a font
+    /// that does not resolve, or has no `/BaseFont`, reports no font and never its alias.
+    fn stamp_span_styles(&mut self) {
+        if !self.read_styles {
+            return;
+        }
+        for span in &mut self.spans {
+            let base_font = self
+                .fonts
+                .get(span.font_name.as_str())
+                .map_or("", |f| f.base_font.as_str());
+            if let Some(style) = span.style.as_mut() {
+                style.set_font(base_font);
+            }
+        }
     }
 
     /// Resolve each span's font resource alias to its `/BaseFont` name and

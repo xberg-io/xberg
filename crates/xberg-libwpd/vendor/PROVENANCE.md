@@ -21,10 +21,10 @@ boost install.
 - The archive is the upstream release tarball, byte for byte; `build.rs`
   compiles `src/lib/` and includes `inc/`.
 - Cross-check: Arch Linux, Homebrew and Fedora pin the `.tar.xz` of the same
-  release (SHA-256
-  `8ffaf60e29ba53a2becb662502987044d718cd5a79ee0dee173a8839b0f31360`, which the
-  SourceForge download matched), and that archive extracts to the same tree as
-  this `.tar.gz`.
+  release (Arch Linux and Homebrew by SHA-256
+  `8ffaf60e29ba53a2becb662502987044d718cd5a79ee0dee173a8839b0f31360`, Fedora by
+  SHA-512; the SourceForge download matched), and that archive extracts to the
+  same tree as this `.tar.gz`.
 
 ## libwpd 0.10.3+git95274434
 

@@ -949,6 +949,7 @@ fn numeric_segment(number: Number, bbox: Rect, scale: f32, font_size: f32) -> cr
         ocr_heading_spans: None,
         heading_text: None,
         ink_extent: None,
+        text_style: None,
         inferred_space_offsets: Vec::new(),
     }
 }

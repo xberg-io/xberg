@@ -1905,6 +1905,7 @@ async fn test_nfc_normalization_decomposes_to_composed() {
 async fn test_nfc_normalization_idempotent_on_ascii() {
     let doc = make_doc("Hello, world! 123", "text/plain");
     let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
         postprocessor: Some(crate::core::config::PostProcessorConfig {
             enabled: false,
             ..Default::default()

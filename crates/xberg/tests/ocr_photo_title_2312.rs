@@ -59,7 +59,16 @@ async fn extract_png(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocume
 }
 
 async fn extract_primary(bytes: &[u8], word_count: u32, table_count: usize) -> ExtractedDocument {
-    let document = extract_png(bytes, &png_config()).await;
+    extract_primary_with_config(bytes, &png_config(), word_count, table_count).await
+}
+
+async fn extract_primary_with_config(
+    bytes: &[u8],
+    config: &ExtractionConfig,
+    word_count: u32,
+    table_count: usize,
+) -> ExtractedDocument {
+    let document = extract_png(bytes, config).await;
     assert_eq!(document.tables.len(), table_count);
     let pages = document.pages.as_ref().expect("requested page output");
     assert_eq!(pages.len(), 1);
@@ -167,7 +176,11 @@ async fn leaves_a_partially_recognized_sign_at_its_existing_location() {
 
 #[tokio::test]
 async fn leaves_a_recognized_numeric_sign_untouched() {
-    let document = extract_primary(NUMERIC, 3, 0).await;
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..png_config()
+    };
+    let document = extract_primary_with_config(NUMERIC, &config, 3, 0).await;
     assert_eq!(document.content, "NORTH GATE 42");
 }
 
@@ -460,14 +473,18 @@ async fn pruning_in_markdown_keeps_the_title_and_drops_the_headings_made_of_nois
 
 #[tokio::test]
 async fn pruning_keeps_a_partial_sign_and_a_numeric_sign() {
-    let partial = extract_png(PARTIAL, &pruned_config()).await;
+    let plain = || ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..pruned_config()
+    };
+    let partial = extract_png(PARTIAL, &plain()).await;
     // The Tesseract 5.5.5 read of the unpruned page holds letter-shaped noise lines ("oe", "a")
     // that the symbol-noise rule does not treat as noise, so they stay around the one real word. ~keep
     assert_eq!(
         partial.content,
         "oe\n\noe\n\noe\n\n*\n\na\n\na\n\na\n\noe\n\nNORTH\n\nATE\na\n\na\n\na\n\noe\n\noe\n\noe\n\noe\n\noe\n\noe\n\nom"
     );
-    let numeric = extract_png(NUMERIC, &pruned_config()).await;
+    let numeric = extract_png(NUMERIC, &plain()).await;
     assert_eq!(numeric.content, "NORTH GATE 42");
 }
 

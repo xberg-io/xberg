@@ -25,10 +25,11 @@ fn wp5_document() -> Vec<u8> {
 
 fn directory_entry(name: &str, kind: u8, child: u32, start: u32, size: u32) -> [u8; 128] {
     let mut entry = [0u8; 128];
-    for (slot, unit) in entry.chunks_exact_mut(2).zip(name.encode_utf16()) {
-        slot.copy_from_slice(&unit.to_le_bytes());
+    let (slots, _) = entry.as_chunks_mut::<2>();
+    for (slot, unit) in slots.iter_mut().zip(name.encode_utf16()) {
+        *slot = unit.to_le_bytes();
     }
-    let name_bytes = u16::try_from((name.len() + 1) * 2).expect("short name");
+    let name_bytes = u16::try_from((name.encode_utf16().count() + 1) * 2).expect("short name");
     entry[64..66].copy_from_slice(&name_bytes.to_le_bytes());
     entry[66] = kind;
     entry[67] = 1;
@@ -101,8 +102,19 @@ fn should_extract_the_document_inside_a_well_formed_ole_container() {
 }
 
 #[test]
-fn should_reject_an_ole_container_whose_block_chain_is_longer_than_the_file() {
+fn should_reject_an_ole_container_whose_directory_chain_is_longer_than_the_file() {
     let result = xberg_libwpd::extract_document(&ole_file(100));
+
+    assert!(matches!(result, Err(WpdError::UnsupportedFormat)), "got {result:?}");
+}
+
+/// librevenge 0.0.7 sizes chains from the file, so a cut file yields no partial text.
+#[test]
+fn should_reject_a_truncated_ole_container() {
+    let mut file = ole_file(0);
+    file.pop();
+
+    let result = xberg_libwpd::extract_document(&file);
 
     assert!(matches!(result, Err(WpdError::UnsupportedFormat)), "got {result:?}");
 }
