@@ -18,6 +18,8 @@ use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipKind, RelationshipTarget};
 use crate::types::internal_builder::InternalDocumentBuilder;
 
+#[path = "assembly/ocr_table_lines.rs"]
+mod ocr_table_lines;
 #[path = "assembly/recovered_headers.rs"]
 mod recovered_headers;
 #[cfg(test)]
@@ -1357,6 +1359,40 @@ fn assemble_page_elements_with_tables(
 ) -> (Vec<ParagraphElementPosition>, u32) {
     let merged_paragraphs = merge_split_line_paragraphs(paragraphs, hyphen_witnesses);
     let paragraphs = merged_paragraphs.as_ref();
+
+    let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
+        .iter()
+        .zip(closed_box)
+        .filter(|(table, _)| !crate::table_to_markdown(table).trim().is_empty())
+        .map(|(&table, &boxed)| (table, TableTokenCoverage::new(table, boxed)))
+        .collect();
+    let mut printed_by_tables: std::collections::HashSet<usize> = paragraphs
+        .iter()
+        .enumerate()
+        .filter(|(_, para)| {
+            let effective_text = paragraph_effective_text(para, hyphen_witnesses);
+            para.caption_for.is_none()
+                && table_token_counts.iter().any(|(table, counts)| {
+                    paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts, hyphen_witnesses)
+                })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    // The check of a whole paragraph comes first and its answer stands, so a page never prints more
+    // than with that check alone. The boxes of turned text are in another frame than the tables. ~keep
+    let without_table_lines = turned.is_none().then(|| {
+        ocr_table_lines::without_printed_lines(
+            paragraphs,
+            &table_token_counts,
+            hyphen_witnesses,
+            &mut printed_by_tables,
+        )
+    });
+    let paragraphs = without_table_lines
+        .as_ref()
+        .and_then(Option::as_deref)
+        .unwrap_or(paragraphs);
+
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
 
@@ -1386,25 +1422,10 @@ fn assemble_page_elements_with_tables(
     // Tables nested in one table's upper half share its reading top; their own tops order them.
     positioned.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.0.total_cmp(&a.0.0)));
 
-    let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
-        .iter()
-        .zip(closed_box)
-        .filter(|(table, _)| !crate::table_to_markdown(table).trim().is_empty())
-        .map(|(&table, &boxed)| (table, TableTokenCoverage::new(table, boxed)))
-        .collect();
-
     let ordered_paragraphs: Vec<(usize, &PdfParagraph)> = paragraphs
         .iter()
         .enumerate()
-        .filter(|(_, para)| {
-            if para.caption_for.is_some() {
-                return false;
-            }
-            let effective_text = paragraph_effective_text(para, hyphen_witnesses);
-            !table_token_counts.iter().any(|(table, counts)| {
-                paragraph_is_covered_and_carried_by_table(para, &effective_text, table, counts, hyphen_witnesses)
-            })
-        })
+        .filter(|(index, para)| para.caption_for.is_none() && !printed_by_tables.contains(index))
         .collect();
     let mut tables_at_slot: Vec<Vec<&crate::types::Table>> =
         (0..=ordered_paragraphs.len()).map(|_| Vec::new()).collect();
@@ -4060,6 +4081,8 @@ fn guess_furniture_layer(para: &PdfParagraph) -> ContentLayer {
 
 #[cfg(test)]
 mod tests {
+    mod ocr_table_lines;
+
     use crate::pdf::hierarchy::SegmentData;
 
     use super::super::types::PdfLine;

@@ -131,6 +131,20 @@ pub(crate) fn backfill_public_tables(result: &mut ExtractedDocument) {
     }
 }
 
+/// Drop the OCR read that each table carries to the page assembly, which is over here. A table of a
+/// prebuilt page and its equal in `doc.tables` both lose it, so they still compare equal. ~keep
+fn drop_table_reads(doc: &mut InternalDocument) {
+    for table in &mut doc.tables {
+        table.ocr_read.0 = None;
+    }
+    let pages = doc.prebuilt_pages.iter_mut().flatten();
+    for table in pages.flat_map(|page| page.tables.iter_mut()) {
+        if table.ocr_read.0.is_some() {
+            Arc::make_mut(table).ocr_read.0 = None;
+        }
+    }
+}
+
 /// The public `tables` of a derived document: a table that a page already holds an equal `Arc` of
 /// takes that allocation instead of keeping a second copy of the grid, so `tables` and
 /// `pages[n].tables` are stored (and held in memory) once. A table on no page keeps its own
@@ -1206,6 +1220,7 @@ fn derive(
         pages::adopt_canonical_ocr_headings(&mut doc);
     }
     resolve_relationships(&mut doc);
+    drop_table_reads(&mut doc);
     // Before the pages copy the tables. ~keep
     crate::rendering::table_math::publish_cell_annotations(&mut doc);
     align_header_flag_with_retained_grids(&mut doc);

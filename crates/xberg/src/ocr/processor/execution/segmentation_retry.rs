@@ -1143,6 +1143,7 @@ mod tests {
             ocr_elements: None,
             hocr_document: None,
             retained_hocr_read: None,
+            table_reads: Vec::new(),
         };
         assert!(super::super::rebuild_merged_page(&mut page, inputs, filter, rejected));
         page

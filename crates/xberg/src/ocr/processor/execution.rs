@@ -75,7 +75,7 @@ use crate::ocr::types::TesseractConfig;
 use crate::types::extraction::BoundingBox;
 use crate::types::formats::RetainedHocrRead;
 use crate::types::internal::{ElementKind, InternalDocument};
-use crate::types::{OcrExtractionResult, OcrTable, OcrTableBoundingBox};
+use crate::types::{OcrExtractionResult, OcrTable, OcrTableBoundingBox, OcrTableRead};
 use std::collections::HashMap;
 use std::env;
 use std::sync::Arc;
@@ -1321,6 +1321,9 @@ pub(crate) fn serialize_hocr_occurrences(
 #[path = "execution/hocr_occurrence_tests.rs"]
 mod hocr_occurrence_tests;
 
+#[path = "execution/table_reads.rs"]
+mod table_reads;
+
 /// Tesseract's call into [`drop_document_elements_claimed_by_tables`] (#1571). `hocr_document` is parsed from the raw
 /// hOCR before table detection runs, and `build_content_with_inline_tables` repairs only the `content`
 /// string (and is skipped for Plain/Djot output), so the element tree needs this regardless of
@@ -1343,7 +1346,7 @@ fn publish_hocr_table_rows(
     config: &TesseractConfig,
     policy: ImageOcrPolicy,
     limits: &SecurityLimits,
-) {
+) -> Vec<Option<OcrTableRead>> {
     let leader_aware = matches!(
         policy,
         ImageOcrPolicy::StandaloneAutoTableRows | ImageOcrPolicy::StandaloneDotLeaderRows
@@ -1358,9 +1361,10 @@ fn publish_hocr_table_rows(
             *document = *reconciled;
             claim_rows_left_by_proof(document, tables);
         }
-        return;
+        return Vec::new();
     }
 
+    let reads = table_reads::of(hocr, tables);
     let allow_dot_leader = policy == ImageOcrPolicy::StandaloneDotLeaderRows;
     let reconciled = hocr.and_then(|hocr| {
         tsv.and_then(|tsv| {
@@ -1388,6 +1392,7 @@ fn publish_hocr_table_rows(
     } else {
         filter_elements_covered_by_tables(document, tables, leader_aware);
     }
+    reads
 }
 
 /// Claim the rows a leader-aware proof could not match out of the document it returned. The proof
@@ -3090,6 +3095,7 @@ pub(super) fn perform_ocr_source(
         ocr_elements,
         hocr_document,
         retained_hocr_read,
+        table_reads: Vec::new(),
     };
 
     let detected = if config.enable_table_detection && !vertical_read {
@@ -3173,6 +3179,7 @@ pub(super) fn perform_ocr_source(
         internal_document: page.hocr_document,
         raw_ocr_source_frame: image.raw_ocr_source_frame,
         retained_hocr_read: page.retained_hocr_read,
+        table_reads: page.table_reads,
     })
 }
 
@@ -4026,7 +4033,7 @@ impl OcrRequest<'_> {
             document.ocr_text_claimed_by_tables = true;
         } else if let Some(document) = page.hocr_document.as_mut() {
             // Reparse raw hOCR only if the initial dictionary pass kept every line. ~keep
-            publish_hocr_table_rows(
+            page.table_reads = publish_hocr_table_rows(
                 document,
                 &mut page.tables,
                 hocr_for_tables.filter(|_| dictionary_filtered_line_count == 0),
@@ -4254,6 +4261,8 @@ struct PageAssembly {
     ocr_elements: Option<Vec<OcrElement>>,
     hocr_document: Option<InternalDocument>,
     retained_hocr_read: Option<RetainedHocrRead>,
+    /// The read behind each entry of `tables`, by index.
+    table_reads: Vec<Option<OcrTableRead>>,
 }
 
 /// The page and receipts the table phase reads while reconstructing its regions.
@@ -7162,6 +7171,7 @@ mod tests {
                 internal_document: None,
                 raw_ocr_source_frame: None,
                 retained_hocr_read: None,
+                table_reads: Vec::new(),
             };
             cache
                 .set_cached_result(
@@ -7682,6 +7692,7 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            table_reads: Vec::new(),
         };
         cache
             .set_cached_result(&image_hash, "tesseract", &config_str, None, &marker)
