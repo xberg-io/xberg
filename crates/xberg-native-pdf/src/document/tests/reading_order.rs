@@ -449,6 +449,7 @@ fn test_column_aware_reads_column1_before_column2() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         }
     }
@@ -531,6 +532,7 @@ fn test_column_aware_sparse_two_column_follows_stream_order() {
             ligature_glyph: false,
             sheared: false,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         }
     }
@@ -606,6 +608,7 @@ fn test_column_aware_sparse_2x2_table_stays_row_major() {
             ligature_glyph: false,
             sheared: false,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         }
     }
@@ -675,6 +678,7 @@ fn test_rowspan_label_skips_spans_aligned_with_dense_column() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         }
     }
@@ -751,6 +755,7 @@ fn test_rowspan_skips_numbered_reference_continuation() {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         }
     }

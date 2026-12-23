@@ -277,3 +277,6 @@ mod profile_based_space_tests;
 
 #[cfg(test)]
 mod decimal_merge_tests;
+
+#[cfg(test)]
+mod style_run_tests;

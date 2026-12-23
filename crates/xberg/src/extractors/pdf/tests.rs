@@ -12618,3 +12618,18 @@ async fn a_pdf_extraction_does_not_refuse_deskew_when_the_ocr_route_never_reads_
         );
     }
 }
+
+/// The colour and font of a text run are read only when the document structure is built. A flat
+/// extraction output is the same either way, so the output cannot pin the gate: this does.
+#[cfg(feature = "pdf")]
+#[test]
+fn extracts_text_style_follows_include_document_structure() {
+    let flat = ExtractionConfig::default();
+    assert!(!flat.include_document_structure);
+    assert!(!extracts_text_style(&flat));
+    let structured = ExtractionConfig {
+        include_document_structure: true,
+        ..ExtractionConfig::default()
+    };
+    assert!(extracts_text_style(&structured));
+}
