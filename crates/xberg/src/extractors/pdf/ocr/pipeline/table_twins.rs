@@ -3,7 +3,7 @@
 
 use crate::core::config::layout::TableOverlapPreference;
 use crate::pdf::hierarchy::SegmentData;
-use crate::pdf::structure::{deduplicate_overlapping_tables, printed_words_held};
+use crate::pdf::structure::{deduplicate_overlapping_tables_by, printed_words_held};
 use crate::types::Table;
 use crate::types::internal::InternalDocument;
 
@@ -17,11 +17,11 @@ const PAGE_SPAN: f64 = 1000.0;
 /// there is nothing to count, so the table of the engine stays. ~keep
 pub(super) fn repeated_tables(areas: &[Table], engine: usize, doc: &InternalDocument) -> Vec<bool> {
     let mut dropped = vec![false; areas.len()];
-    let pairs: Vec<(usize, usize)> = (0..engine.min(areas.len()))
-        .flat_map(|first| (engine..areas.len()).map(move |second| (first, second)))
-        .filter(|&(first, second)| overlap(&areas[first], &areas[second]))
-        .collect();
-    if pairs.is_empty() {
+    let engine = engine.min(areas.len());
+    let mixed_overlap = areas[..engine]
+        .iter()
+        .any(|first| areas[engine..].iter().any(|second| overlap(first, second)));
+    if !mixed_overlap {
         return dropped;
     }
 
@@ -31,73 +31,34 @@ pub(super) fn repeated_tables(areas: &[Table], engine: usize, doc: &InternalDocu
         .flatten()
         .map(|word| word.text.as_ref())
         .collect();
-    let segments = vec![doc.ocr_word_lines.iter().flatten().map(segment).collect()];
-    let preference = |&(first, second): &(usize, usize)| match printed_words_held(&areas[first], &words)
-        .cmp(&printed_words_held(&areas[second], &words))
-    {
+    let held: Vec<usize> = areas.iter().map(|table| printed_words_held(table, &words)).collect();
+    let preference = |first: usize, second: usize| match held[first].cmp(&held[second]) {
         _ if words.is_empty() => TableOverlapPreference::Native,
         std::cmp::Ordering::Greater => TableOverlapPreference::Native,
         std::cmp::Ordering::Less => TableOverlapPreference::Layout,
         std::cmp::Ordering::Equal => TableOverlapPreference::Content,
     };
-
-    // One preference holds for one call: one call when every pair agrees, else one call for each pair. ~keep
-    let first = preference(&pairs[0]);
-    if pairs.iter().all(|pair| preference(pair) == first) {
-        arbitrate(
-            areas,
-            engine,
-            (0..areas.len()).collect(),
-            first,
-            &segments,
-            &mut dropped,
-        );
-    } else {
-        for pair in &pairs {
-            if !dropped[pair.0] && !dropped[pair.1] {
-                arbitrate(
-                    areas,
-                    engine,
-                    vec![pair.0, pair.1],
-                    preference(pair),
-                    &segments,
-                    &mut dropped,
-                );
-            }
-        }
+    let segments = vec![doc.ocr_word_lines.iter().flatten().map(segment).collect()];
+    let mut tables: Vec<Table> = areas.iter().enumerate().map(in_points).collect();
+    deduplicate_overlapping_tables_by(&mut tables, engine, &preference, &segments);
+    for (index, dropped) in dropped.iter_mut().enumerate() {
+        let id = index.to_string();
+        *dropped = !tables.iter().any(|table| table.table_id.as_deref() == Some(&id));
     }
     dropped
 }
 
-fn arbitrate(
-    areas: &[Table],
-    engine: usize,
-    members: Vec<usize>,
-    preference: TableOverlapPreference,
-    segments: &[Vec<SegmentData>],
-    dropped: &mut [bool],
-) {
-    let mut tables: Vec<Table> = members
-        .iter()
-        .map(|&index| {
-            let mut table = areas[index].clone();
-            table.table_id = Some(index.to_string());
-            table.page_number = 1;
-            if let Some(bbox) = table.bounding_box.as_mut() {
-                (bbox.x0, bbox.x1) = (bbox.x0 * PAGE_SPAN, bbox.x1 * PAGE_SPAN);
-                (bbox.y0, bbox.y1) = (bbox.y0 * PAGE_SPAN, bbox.y1 * PAGE_SPAN);
-            }
-            table
-        })
-        .collect();
-    let engine_members = members.iter().filter(|&&index| index < engine).count();
-    deduplicate_overlapping_tables(&mut tables, engine_members, preference, segments);
-    for index in members {
-        let id = index.to_string();
-        if !tables.iter().any(|table| table.table_id.as_deref() == Some(&id)) {
-            dropped[index] = true;
-        }
+/// The table as the overlap function takes it: on one page, in coordinates of the size of page
+/// points, with its index as its id.
+fn in_points((index, area): (usize, &Table)) -> Table {
+    let mut table = area.clone();
+    table.table_id = Some(index.to_string());
+    table.page_number = 1;
+    if let Some(bbox) = table.bounding_box.as_mut() {
+        (bbox.x0, bbox.x1) = (bbox.x0 * PAGE_SPAN, bbox.x1 * PAGE_SPAN);
+        (bbox.y0, bbox.y1) = (bbox.y0 * PAGE_SPAN, bbox.y1 * PAGE_SPAN);
     }
+    table
 }
 
 fn overlap(first: &Table, second: &Table) -> bool {

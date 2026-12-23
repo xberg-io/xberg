@@ -67,6 +67,38 @@ fn the_table_with_more_read_words_stays_over_the_table_with_more_cells() {
     assert_eq!(repeated_tables(&[more_cells, read_words], 1, &doc), [true, false]);
 }
 
+/// A table over `top..bottom` of the page, across its width.
+fn table_over(top: f64, bottom: f64, rows: &[&[&str]]) -> Table {
+    let mut table = table(rows);
+    table.bounding_box = Some(BoundingBox {
+        x0: 0.0,
+        y0: top,
+        x1: 1.0,
+        y1: bottom,
+    });
+    table
+}
+
+#[test]
+fn a_table_comes_back_when_the_table_that_replaced_it_goes() {
+    let doc = read(&["alpha bravo", "charlie delta", "echo foxtrot", "golf hotel"]);
+    let areas = [
+        table_over(0.0, 0.9, &[&["alpha", "bravo"], &["charlie", "delta"]]),
+        // The engine table holds more read words than this one, so it replaces it.
+        table_over(0.0, 0.3, &[&["alpha"]]),
+        // This one holds more read words than the engine table, which then goes.
+        table_over(
+            0.5,
+            0.9,
+            &[&["charlie", "delta"], &["echo", "foxtrot"], &["golf", "hotel"]],
+        ),
+    ];
+
+    let dropped = repeated_tables(&areas, 1, &doc);
+
+    assert_eq!(dropped, [true, false, false]);
+}
+
 #[test]
 fn tables_that_do_not_overlap_both_stay() {
     let doc = read(&["Year Total"]);

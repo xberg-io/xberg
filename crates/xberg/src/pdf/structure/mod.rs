@@ -35,7 +35,7 @@ pub(crate) use list_marker::is_bullet_glyph;
 pub(crate) use paragraphs::text_ends_sentence;
 pub(crate) use pipeline::SegmentStructureConfig;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-pub(crate) use pipeline::deduplicate_overlapping_tables;
+pub(crate) use pipeline::deduplicate_overlapping_tables_by;
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use pipeline::extract_document_structure_from_segments;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

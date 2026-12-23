@@ -1992,10 +1992,21 @@ pub(super) fn fused_text_repairs<'a>(
 /// overlaps and [`TableOverlapPreference::Content`]. A mixed removal holds only while its winner
 /// stays: when a later pass removes the winner, the pair is set aside and the page is resolved
 /// again. Each round sets aside at least one new pair, so the rounds end.
-pub(crate) fn deduplicate_overlapping_tables(
+pub(super) fn deduplicate_overlapping_tables(
     tables: &mut Vec<crate::types::Table>,
     native_count: usize,
     preference: crate::core::config::layout::TableOverlapPreference,
+    page_segments: &[Vec<SegmentData>],
+) -> Vec<bool> {
+    deduplicate_overlapping_tables_by(tables, native_count, &|_, _| preference, page_segments)
+}
+
+/// [`deduplicate_overlapping_tables`] with a preference for each pair. `preference` takes the two
+/// indices into `tables`, the native one first for a mixed pair. ~keep
+pub(crate) fn deduplicate_overlapping_tables_by(
+    tables: &mut Vec<crate::types::Table>,
+    native_count: usize,
+    preference: &dyn Fn(usize, usize) -> crate::core::config::layout::TableOverlapPreference,
     page_segments: &[Vec<SegmentData>],
 ) -> Vec<bool> {
     use crate::core::config::layout::TableOverlapPreference;
@@ -2009,12 +2020,16 @@ pub(crate) fn deduplicate_overlapping_tables(
     let mut evidence = OverlapEvidence::new(page_segments);
     to_remove.extend(enclosing_native_duplicates(tables, native_count, &mut evidence));
 
-    if preference != TableOverlapPreference::Native {
-        // A complete split cohort is one structural alternative to its native source
-        // cohort. Select it atomically for every non-Native preference: pairwise
-        // content weighting could otherwise mix incompatible rows from both grids.
-        let replacements = side_by_side_layout_replacements(tables, native_count, &to_remove);
-        for (parents, children) in replacements {
+    // A complete split cohort is one structural alternative to its native source
+    // cohort. Select it atomically unless a pair of it prefers Native: pairwise
+    // content weighting could otherwise mix incompatible rows from both grids.
+    for (parents, children) in side_by_side_layout_replacements(tables, native_count, &to_remove) {
+        let prefers_native = parents.iter().any(|&parent| {
+            children
+                .iter()
+                .any(|&child| preference(parent, child) == TableOverlapPreference::Native)
+        });
+        if !prefers_native {
             protected_layout_children.extend(children);
             to_remove.extend(parents);
         }
@@ -2182,7 +2197,7 @@ pub(super) fn overlap_loser(
 pub(super) fn resolve_overlaps(
     tables: &[crate::types::Table],
     native_count: usize,
-    preference: crate::core::config::layout::TableOverlapPreference,
+    preference: &dyn Fn(usize, usize) -> crate::core::config::layout::TableOverlapPreference,
     protected_layout_children: &ahash::AHashSet<usize>,
     evidence: &mut OverlapEvidence<'_>,
     to_remove: &mut ahash::AHashSet<usize>,
@@ -2238,7 +2253,7 @@ pub(super) fn resolve_overlaps(
                 let native_first = mixed_origin.then_some(i_is_native);
                 let loser = overlap_loser(
                     tables,
-                    preference,
+                    preference(i, j),
                     protected_layout_children,
                     (i, j),
                     native_first,
