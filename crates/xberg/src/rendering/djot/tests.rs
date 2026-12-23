@@ -186,6 +186,38 @@ fn test_render_djot_table() {
 }
 
 #[test]
+fn should_render_inline_markup_in_table_cells_from_published_annotations() {
+    let table = crate::types::Table {
+        cells: vec![
+            vec!["Name".to_string(), "Where".to_string()],
+            vec!["guide".to_string(), "See the guide".to_string()],
+            vec!["call".to_string(), "Use run()".to_string()],
+        ],
+        cell_annotations: vec![
+            crate::types::TableCellAnnotation {
+                row: 1,
+                col: 1,
+                annotation: crate::types::builder::link(4, 13, "https://example.com/guide", None),
+            },
+            crate::types::TableCellAnnotation {
+                row: 2,
+                col: 1,
+                annotation: crate::types::builder::code(4, 9),
+            },
+        ],
+        ..Default::default()
+    };
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_table(table, None, None);
+    let out = render_djot(&b.build());
+    assert!(
+        out.contains("| guide | See [the guide](https://example.com/guide) |"),
+        "{out}"
+    );
+    assert!(out.contains("| call | Use `run()` |"), "{out}");
+}
+
+#[test]
 fn test_render_djot_image() {
     let mut b = InternalDocumentBuilder::new("test");
     let image = crate::types::ExtractedImage {
