@@ -28,6 +28,13 @@ pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 /// Upper bound on the filters one stream may name; real PDFs chain two or three.
 const MAX_STREAM_FILTERS: usize = 32;
 
+/// Per ISO 32000-2:2020 Section 7.6.3, object streams (/Type /ObjStm) and cross-reference streams
+/// (/Type /XRef) shall NOT be encrypted; decrypting one fails on the AES block size. ~keep
+fn is_never_encrypted_stream(stream: &Object) -> bool {
+    matches!(stream, Object::Stream { dict, .. }
+        if dict.get("Type").and_then(|t| t.as_name()).is_some_and(|name| name == "ObjStm" || name == "XRef"))
+}
+
 impl PdfDocument {
     /// Open a PDF document from in-memory bytes.
     ///
@@ -516,6 +523,38 @@ impl PdfDocument {
         self.decode_stream_with_encryption_and_expected_size(stream_obj, obj_ref, None, false, None)
     }
 
+    /// [`Self::resolve_object`] for an object whose stream the caller decodes itself: in an
+    /// encrypted file the returned stream's data is already decrypted under its own object number
+    /// (ISO 32000-1 §7.6.2), so [`Object::decode_stream_data`] reads it. The result must not go to
+    /// [`Self::decode_stream_with_encryption`], which would decrypt it a second time.
+    pub(crate) fn resolve_decrypted(&self, object: &Object) -> Result<Object> {
+        let resolved = self.resolve_object(object)?;
+        let (Some(reference), Object::Stream { dict, data }) = (object.as_reference(), &resolved) else {
+            return Ok(resolved);
+        };
+        let direct_filters = self.resolve_indirect_filters(&resolved)?;
+        let crypt_names_identity = self.first_crypt_filter_is_identity(direct_filters.as_ref().unwrap_or(&resolved))?;
+        let handler_ref = self.encryption_handler.lock_or_recover();
+        let Some(handler) = handler_ref.as_ref() else {
+            drop(handler_ref);
+            return Ok(resolved);
+        };
+        if is_never_encrypted_stream(&resolved) || crypt_names_identity == Some(true) {
+            drop(handler_ref);
+            return Ok(resolved);
+        }
+        if crypt_names_identity == Some(false) {
+            return Err(Error::UnsupportedFilter(
+                "Crypt filter naming a non-Identity crypt filter".to_string(),
+            ));
+        }
+        let decrypted = handler.decrypt_stream(data, reference.id, u32::from(reference.generation))?;
+        Ok(Object::Stream {
+            dict: dict.clone(),
+            data: decrypted.into(),
+        })
+    }
+
     pub(crate) fn decode_image_stream_with_encryption(
         &self,
         stream_obj: &Object,
@@ -716,18 +755,7 @@ impl PdfDocument {
         let direct_filters = self.resolve_indirect_filters(stream_obj)?;
         let stream_obj = direct_filters.as_ref().unwrap_or(stream_obj);
 
-        // Per ISO 32000-2:2020 Section 7.6.3, object streams (/Type /ObjStm)
-        // and cross-reference streams (/Type /XRef) shall NOT be encrypted.
-        // Skip decryption for these stream types to avoid AES block-size errors
-        // on data that was never encrypted in the first place. ~keep
-        let is_unencrypted_stream_type = if let Object::Stream { dict, .. } = stream_obj {
-            dict.get("Type")
-                .and_then(|t| t.as_name())
-                .map(|name| name == "ObjStm" || name == "XRef")
-                .unwrap_or(false)
-        } else {
-            false
-        };
+        let is_unencrypted_stream_type = is_never_encrypted_stream(stream_obj);
 
         let crypt_names_identity = self.first_crypt_filter_is_identity(stream_obj)?;
         let is_identity_crypt_stream = crypt_names_identity == Some(true);

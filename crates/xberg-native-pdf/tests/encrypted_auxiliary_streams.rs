@@ -1,0 +1,325 @@
+//! In an encrypted file every stream is encrypted under its own object number
+//! (ISO 32000-1 §7.6.2), including the ones only reached through a resource:
+//! Indexed palettes, ICC profiles, function streams and mesh shading data.
+//!
+//! The fixture is encrypted with AES-256 revision 5 through the RustCrypto
+//! primitives, not through this crate's own key handling.
+
+use sha2::{Digest, Sha256};
+
+use xberg_native_pdf::PdfDocument;
+use xberg_native_pdf::rendering::{RenderOptions, render_page};
+
+const FILE_KEY: [u8; 32] = [
+    0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7, 0xC0, 0xC1, 0xC2,
+    0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7,
+];
+const USER_VALIDATION_SALT: [u8; 8] = *b"UVALSLT!";
+const USER_KEY_SALT: [u8; 8] = *b"UKEYSLT!";
+const OWNER_VALIDATION_SALT: [u8; 8] = *b"OVALSLT!";
+const OWNER_KEY_SALT: [u8; 8] = *b"OKEYSLT!";
+const STREAM_IV: [u8; 16] = [0x5A; 16];
+const PERMS_P: i32 = -1028;
+
+fn sha256(parts: &[&[u8]]) -> Vec<u8> {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p);
+    }
+    h.finalize().to_vec()
+}
+
+fn aes256_cbc_nopad(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8> {
+    use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::NoPadding};
+    let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(key, iv).expect("key/iv");
+    let mut buf = data.to_vec();
+    let len = buf.len();
+    enc.encrypt_padded::<NoPadding>(&mut buf, len)
+        .expect("encrypt")
+        .to_vec()
+}
+
+fn aes256_cbc_pkcs7(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8> {
+    use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
+    let enc = cbc::Encryptor::<aes::Aes256>::new_from_slices(key, iv).expect("key/iv");
+    let mut buf = vec![0u8; data.len() + 16];
+    buf[..data.len()].copy_from_slice(data);
+    enc.encrypt_padded::<Pkcs7>(&mut buf, data.len())
+        .expect("encrypt")
+        .to_vec()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+fn build_constant_cmyk_icc(l_byte: u8) -> Vec<u8> {
+    let in_chan: u8 = 4;
+    let out_chan: u8 = 3;
+    let grid: u8 = 2;
+    let mut lut = Vec::with_capacity(2048);
+
+    lut.extend_from_slice(&0x6d66_7431u32.to_be_bytes());
+    lut.extend_from_slice(&0u32.to_be_bytes());
+    lut.push(in_chan);
+    lut.push(out_chan);
+    lut.push(grid);
+    lut.push(0);
+
+    let identity: [i32; 9] = [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x0001_0000];
+    for v in identity {
+        lut.extend_from_slice(&(v as u32).to_be_bytes());
+    }
+    for _ in 0..in_chan {
+        for i in 0..256u16 {
+            lut.push(i as u8);
+        }
+    }
+    let grid_size = (grid as usize).pow(in_chan as u32);
+    for _ in 0..grid_size {
+        lut.push(l_byte);
+        lut.push(128);
+        lut.push(128);
+    }
+    for _ in 0..out_chan {
+        for i in 0..256u16 {
+            lut.push(i as u8);
+        }
+    }
+
+    let mut profile = vec![0u8; 128];
+    let total_size: u32 = 128 + 4 + 12 + lut.len() as u32;
+    profile[0..4].copy_from_slice(&total_size.to_be_bytes());
+    profile[8..12].copy_from_slice(&0x0240_0000u32.to_be_bytes());
+    profile[12..16].copy_from_slice(b"prtr");
+    profile[16..20].copy_from_slice(b"CMYK");
+    profile[20..24].copy_from_slice(b"Lab ");
+    profile[36..40].copy_from_slice(b"acsp");
+    profile[64..68].copy_from_slice(&0u32.to_be_bytes());
+    profile[68..72].copy_from_slice(&0x0000_F6D6u32.to_be_bytes());
+    profile[72..76].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    profile[76..80].copy_from_slice(&0x0000_D32Du32.to_be_bytes());
+
+    profile.extend_from_slice(&1u32.to_be_bytes());
+    profile.extend_from_slice(&0x4132_4230u32.to_be_bytes());
+    profile.extend_from_slice(&144u32.to_be_bytes());
+    profile.extend_from_slice(&(lut.len() as u32).to_be_bytes());
+    profile.extend_from_slice(&lut);
+
+    profile
+}
+
+/// A dictionary object, or a stream object whose data is encrypted.
+enum Body {
+    Dictionary(String),
+    Stream(String, Vec<u8>),
+}
+
+/// An R5 AES-256 file with empty passwords holding `objects` as `1 0 R` onwards.
+fn encrypted_pdf(objects: &[Body]) -> Vec<u8> {
+    let mut u_entry = sha256(&[b"", &USER_VALIDATION_SALT]);
+    u_entry.extend_from_slice(&USER_VALIDATION_SALT);
+    u_entry.extend_from_slice(&USER_KEY_SALT);
+    let ue_entry = aes256_cbc_nopad(&sha256(&[b"", &USER_KEY_SALT]), &[0u8; 16], &FILE_KEY);
+    let mut o_entry = sha256(&[b"", &OWNER_VALIDATION_SALT, &u_entry]);
+    o_entry.extend_from_slice(&OWNER_VALIDATION_SALT);
+    o_entry.extend_from_slice(&OWNER_KEY_SALT);
+    let oe_entry = aes256_cbc_nopad(&sha256(&[b"", &OWNER_KEY_SALT, &u_entry]), &[0u8; 16], &FILE_KEY);
+    let mut perms_plain = [0u8; 16];
+    perms_plain[..4].copy_from_slice(&PERMS_P.to_le_bytes());
+    perms_plain[4..8].copy_from_slice(&[0xFF; 4]);
+    perms_plain[8] = b'T';
+    perms_plain[9..12].copy_from_slice(b"adb");
+    let perms_entry = aes256_cbc_nopad(&FILE_KEY, &[0u8; 16], &perms_plain);
+
+    let mut out: Vec<u8> = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        match body {
+            Body::Dictionary(dict) => out.extend_from_slice(dict.as_bytes()),
+            Body::Stream(entries, plaintext) => {
+                let mut data = STREAM_IV.to_vec();
+                data.extend_from_slice(&aes256_cbc_pkcs7(&FILE_KEY, &STREAM_IV, plaintext));
+                out.extend_from_slice(format!("<< {entries} /Length {} >>\nstream\n", data.len()).as_bytes());
+                out.extend_from_slice(&data);
+                out.extend_from_slice(b"\nendstream");
+            }
+        }
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let encrypt_id = objects.len() + 1;
+    offsets.push(out.len());
+    out.extend_from_slice(
+        format!(
+            "{encrypt_id} 0 obj\n<< /Filter /Standard /V 5 /R 5 /Length 256 \
+             /CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >> \
+             /StmF /StdCF /StrF /StdCF /P {PERMS_P} /EncryptMetadata true \
+             /O <{}> /U <{}> /OE <{}> /UE <{}> /Perms <{}> >>\nendobj\n",
+            hex(&o_entry),
+            hex(&u_entry),
+            hex(&oe_entry),
+            hex(&ue_entry),
+            hex(&perms_entry),
+        )
+        .as_bytes(),
+    );
+    let xref = out.len();
+    let size = encrypt_id + 1;
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {size} /Root 1 0 R /Encrypt {encrypt_id} 0 R \
+             /ID [<0123456789ABCDEF0123456789ABCDEF> <0123456789ABCDEF0123456789ABCDEF>] >>\n\
+             startxref\n{xref}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+/// One 100x100 page painting `content` with `resources`; the objects in `extra` start at `5 0 R`.
+fn document(catalog_entries: &str, resources: &str, content: &str, extra: Vec<Body>) -> PdfDocument {
+    let mut objects = vec![
+        Body::Dictionary(format!("<< /Type /Catalog /Pages 2 0 R {catalog_entries} >>")),
+        Body::Dictionary("<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        Body::Dictionary(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << {resources} >> >>"
+        )),
+        Body::Stream(String::new(), content.as_bytes().to_vec()),
+    ];
+    objects.extend(extra);
+    let doc = PdfDocument::from_bytes(encrypted_pdf(&objects)).expect("parse");
+    assert!(
+        doc.authenticate(b"").expect("authenticate"),
+        "empty password opens the file"
+    );
+    doc
+}
+
+fn centre_colour(doc: &PdfDocument) -> [u8; 3] {
+    let page = render_page(doc, 0, &RenderOptions::default()).expect("page renders");
+    let pixels = image::load_from_memory(&page.data).expect("PNG decodes").to_rgb8();
+    pixels.get_pixel(pixels.width() / 2, pixels.height() / 2).0
+}
+
+/// An 8x8 image (the smallest extraction keeps) indexing the red entry of a palette held in its own stream.
+fn indexed_image_document() -> PdfDocument {
+    document(
+        "",
+        "/XObject << /Im 5 0 R >>",
+        "q 100 0 0 100 0 0 cm /Im Do Q",
+        vec![
+            Body::Stream(
+                "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 8 \
+                 /ColorSpace [/Indexed /DeviceRGB 1 6 0 R]"
+                    .to_string(),
+                vec![0; 64],
+            ),
+            Body::Stream(String::new(), vec![255, 0, 0, 0, 0, 255]),
+        ],
+    )
+}
+
+#[test]
+fn indexed_palette_stream_is_decrypted_for_extraction() {
+    let images = indexed_image_document().extract_images(0).expect("images extract");
+    assert_eq!(images.len(), 1);
+    let pixels = images[0].to_dynamic_image().expect("image decodes").to_rgb8();
+    assert_eq!(pixels.get_pixel(0, 0).0, [255, 0, 0]);
+}
+
+#[test]
+fn indexed_palette_stream_is_decrypted_for_rendering() {
+    assert_eq!(centre_colour(&indexed_image_document()), [255, 0, 0]);
+}
+
+/// A page filled with tint 1 of a Separation whose transform is object `5 0 R`.
+fn separation_document(extra: Vec<Body>) -> PdfDocument {
+    document(
+        "",
+        "/ColorSpace << /S [/Separation /Spot /DeviceRGB 5 0 R] >>",
+        "/S cs 1 scn 0 0 100 100 re f",
+        extra,
+    )
+}
+
+fn green_calculator() -> Body {
+    Body::Stream(
+        "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1]".to_string(),
+        b"{ pop 0 1 0 }".to_vec(),
+    )
+}
+
+#[test]
+fn calculator_function_stream_is_decrypted() {
+    assert_eq!(
+        centre_colour(&separation_document(vec![green_calculator()])),
+        [0, 255, 0]
+    );
+}
+
+#[test]
+fn sampled_function_stream_is_decrypted() {
+    let sampled = Body::Stream(
+        "/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1] /Size [2] /BitsPerSample 8".to_string(),
+        vec![0, 255, 0, 0, 255, 0],
+    );
+    assert_eq!(centre_colour(&separation_document(vec![sampled])), [0, 255, 0]);
+}
+
+#[test]
+fn stitched_sub_function_stream_is_decrypted() {
+    let stitching =
+        Body::Dictionary("<< /FunctionType 3 /Domain [0 1] /Functions [6 0 R] /Bounds [] /Encode [0 1] >>".to_string());
+    assert_eq!(
+        centre_colour(&separation_document(vec![stitching, green_calculator()])),
+        [0, 255, 0]
+    );
+}
+
+#[test]
+fn mesh_shading_stream_is_decrypted() {
+    // One free-form triangle (flag, x, y, r, g, b per vertex) covering the page in blue.
+    let mut mesh = Vec::new();
+    for (x, y) in [(0u8, 0u8), (255, 0), (0, 255)] {
+        mesh.extend_from_slice(&[0, x, y, 0, 0, 255]);
+    }
+    let shading = Body::Stream(
+        "/ShadingType 4 /ColorSpace /DeviceRGB /BitsPerFlag 8 /BitsPerCoordinate 8 \
+         /BitsPerComponent 8 /Decode [0 255 0 255 0 1 0 1 0 1]"
+            .to_string(),
+        mesh,
+    );
+    let doc = document("", "/Shading << /Sh 5 0 R >>", "/Sh sh", vec![shading]);
+    assert_eq!(centre_colour(&doc), [0, 0, 255]);
+}
+
+#[test]
+fn output_intent_profile_stream_is_decrypted() {
+    let profile = Body::Stream("/N 4".to_string(), build_constant_cmyk_icc(0));
+    let doc = document(
+        "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX /DestOutputProfile 5 0 R >>]",
+        "",
+        "",
+        vec![profile],
+    );
+    assert!(doc.output_intent_cmyk_profile().is_some());
+}
+
+#[test]
+fn icc_based_fill_profile_stream_is_decrypted() {
+    // The profile maps every CMYK input to black; unprofiled, 0 0 0 0 is white.
+    let profile = Body::Stream("/N 4".to_string(), build_constant_cmyk_icc(0));
+    let doc = document(
+        "",
+        "/ColorSpace << /I [/ICCBased 5 0 R] >>",
+        "/I cs 0 0 0 0 scn 0 0 100 100 re f",
+        vec![profile],
+    );
+    assert_eq!(centre_colour(&doc), [0, 0, 0]);
+}

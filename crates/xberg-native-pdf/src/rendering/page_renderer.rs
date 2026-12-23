@@ -1634,7 +1634,7 @@ impl PageRenderer {
                 let resolved = doc.resolve_borrowed(shading_res)?;
                 if let Some(shadings) = resolved.as_dict() {
                     if let Some(sh_obj) = shadings.get(name) {
-                        Some(doc.resolve_object(sh_obj)?)
+                        Some(doc.resolve_decrypted(sh_obj)?)
                     } else {
                         None
                     }
@@ -2284,7 +2284,7 @@ impl PageRenderer {
         doc: &PdfDocument,
     ) -> Option<(Object, String)> {
         let shadings = doc.resolve_borrowed(resources.as_dict()?.get("Shading")?).ok()?;
-        let shading = doc.resolve_object(shadings.as_dict()?.get(name)?).ok()?;
+        let shading = doc.resolve_decrypted(shadings.as_dict()?.get(name)?).ok()?;
         let space = resolve_named_space(shading.as_dict()?.get("ColorSpace")?, resources, doc);
         let plan = SpotImagePlan::new(&space, resources, doc)?;
         match (plan.indexed, plan.colorants.as_slice()) {
@@ -2820,7 +2820,7 @@ impl PageRenderer {
         let Some(shading_entry) = pattern.get("Shading") else {
             return Ok(false);
         };
-        let shading_obj = doc.resolve_object(shading_entry)?;
+        let shading_obj = doc.resolve_decrypted(shading_entry)?;
         let matrix: Vec<f32> = pattern
             .get("Matrix")
             .and_then(|o| o.as_array())
@@ -3613,7 +3613,7 @@ impl PageRenderer {
         let transfer = smask
             .transfer
             .as_ref()
-            .and_then(|tr_obj| doc.resolve_object(tr_obj).ok())
+            .and_then(|tr_obj| doc.resolve_decrypted(tr_obj).ok())
             .and_then(|resolved| parse_transfer_function(doc, &resolved));
 
         let mask_data = mask_pixmap.data();
@@ -4524,7 +4524,7 @@ fn parse_type3_transfer_function(
     let k = funcs_arr.len();
     let mut subfunctions: Vec<SMaskTransfer> = Vec::with_capacity(k);
     for f in funcs_arr {
-        let resolved = doc.resolve_object(f).ok()?;
+        let resolved = doc.resolve_decrypted(f).ok()?;
         let parsed = parse_transfer_function(doc, &resolved)?;
         subfunctions.push(parsed);
     }
@@ -4601,7 +4601,7 @@ fn evaluate_devicen_bc_to_rgb(
     }
     let alt_cs_obj = cs_arr.get(2)?;
     let func_obj = cs_arr.get(3)?;
-    let func_resolved = doc.resolve_object(func_obj).ok()?;
+    let func_resolved = doc.resolve_decrypted(func_obj).ok()?;
     let func_dict = func_resolved.as_dict()?;
 
     let altspace_values: Vec<f32> = evaluate_bc_tint_function(doc, &func_resolved, func_dict, bc)?;
@@ -4729,7 +4729,7 @@ fn evaluate_type3_multi(
     };
 
     let sub_obj = funcs_arr.get(i)?;
-    let sub_resolved = doc.resolve_object(sub_obj).ok()?;
+    let sub_resolved = doc.resolve_decrypted(sub_obj).ok()?;
     let sub_dict = sub_resolved.as_dict()?;
     evaluate_bc_tint_function(doc, &sub_resolved, sub_dict, &[encoded])
 }
@@ -5074,7 +5074,7 @@ fn project_bc_altspace_to_rgb_at(
         "Lab" => project_lab_to_rgb(arr.get(1)?, values),
         "ICCBased" => {
             let stream_obj = arr.get(1)?;
-            let stream_resolved = doc.resolve_object(stream_obj).ok()?;
+            let stream_resolved = doc.resolve_decrypted(stream_obj).ok()?;
             project_iccbased_to_rgb(doc, stream_obj.as_reference(), &stream_resolved, values, depth + 1)
         }
         _ => None,

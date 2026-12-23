@@ -203,7 +203,7 @@ impl ColorResolver {
         let Some(stream_obj) = arr.get(1) else {
             return Ok(first_as_gray(components, alpha));
         };
-        let resolved_stream = match ctx.doc.resolve_object(stream_obj) {
+        let resolved_stream = match ctx.doc.resolve_decrypted(stream_obj) {
             Ok(o) => o,
             Err(_) => return Ok(first_as_gray(components, alpha)),
         };
@@ -482,7 +482,7 @@ impl ColorResolver {
             Err(_) => return Ok(invert_tint_fallback(components, alpha)),
         };
 
-        let func_resolved = match ctx.doc.resolve_object(func_obj) {
+        let func_resolved = match ctx.doc.resolve_decrypted(func_obj) {
             Ok(o) => o,
             Err(_) => return Ok(invert_tint_fallback(components, alpha)),
         };
@@ -579,7 +579,7 @@ impl ColorResolver {
         // and an out-of-range one is adjusted to the nearest value in 0..=hival. ~keep
         let idx = (components[0].round().max(0.0) as usize).min(hival);
 
-        let lookup = ctx.doc.resolve_object(&arr[3]).unwrap_or_else(|_| arr[3].clone());
+        let lookup = ctx.doc.resolve_decrypted(&arr[3]).unwrap_or_else(|_| arr[3].clone());
         let palette: Vec<u8> = match &lookup {
             Object::String(bytes) => bytes.clone(),
             Object::Stream { .. } => match lookup.decode_stream_data() {
@@ -1204,7 +1204,7 @@ fn evaluate_type3_stitching(
 ) -> Option<Vec<f32>> {
     let (k, u) = stitching_segment(dict, x)?;
     let funcs = dict.get("Functions").and_then(|o| o.as_array())?;
-    let sub = ctx.doc.resolve_object(funcs.get(k)?).ok()?;
+    let sub = ctx.doc.resolve_decrypted(funcs.get(k)?).ok()?;
     evaluate_tint_function(ctx, &sub, &[u], depth + 1)
 }
 
@@ -1314,7 +1314,7 @@ impl Preparation<'_> {
     }
 
     fn prepare_part(&mut self, function: &Object, depth: usize) -> Option<PreparedTintFunction> {
-        let resolved = self.doc.resolve_object(function).ok()?;
+        let resolved = self.doc.resolve_decrypted(function).ok()?;
         let dict = resolved.as_dict()?;
         let pairs = |key: &str| {
             dict.get(key)
