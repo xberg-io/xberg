@@ -1657,7 +1657,10 @@ mod no_text_pages_tests {
             ("tally marks", "| || ||| |||| ||||| |||| |||\n"),
             ("arrows", "→ → ← ↑ ↓ →→ ← → ↑\n"),
             ("operators", "+ - = / < > += -= <= >= <>\n"),
-            ("rows of number signs with a word", "################ total ################\n"),
+            (
+                "rows of number signs with a word",
+                "################ total ################\n",
+            ),
             ("zero amounts", "$ -    $ -    ( $ - )    % -    ** $ -\n"),
             ("number sign and colon", "# : # : # :\n"),
             ("ditto marks and bullets", "\" \" \" • • • □ □ □ ? ?\n"),
@@ -1674,7 +1677,11 @@ mod no_text_pages_tests {
                 "rules of {leader:?} in many lengths"
             );
             assert!(
-                layer_holds_no_text(&format!("{} {}", words_of('?', 1..=8), String::from(leader).repeat(200))),
+                layer_holds_no_text(&format!(
+                    "{} {}",
+                    words_of('?', 1..=8),
+                    String::from(leader).repeat(200)
+                )),
                 "a rule of {leader:?} under words"
             );
         }
