@@ -9908,7 +9908,9 @@ mod tests {
         use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
         use crate::types::ExtractedDocument;
 
-        struct EmptyOcrBackend3669;
+        struct EmptyOcrBackend3669 {
+            pages: std::sync::Arc<std::sync::Mutex<Vec<Option<u64>>>>,
+        }
 
         #[async_trait::async_trait]
         impl OcrBackend for EmptyOcrBackend3669 {
@@ -9918,7 +9920,13 @@ mod tests {
             fn supports_language(&self, _: &str) -> bool {
                 true
             }
-            async fn process_image(&self, _: &[u8], _config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+                let page = config
+                    .backend_options
+                    .as_ref()
+                    .and_then(|options| options.get("page_number"))
+                    .and_then(serde_json::Value::as_u64);
+                self.pages.lock().unwrap().push(page);
                 Ok(ExtractedDocument::default())
             }
         }
@@ -9938,7 +9946,11 @@ mod tests {
             }
         }
 
-        register_ocr_backend(std::sync::Arc::new(EmptyOcrBackend3669)).unwrap();
+        let captured_pages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        register_ocr_backend(std::sync::Arc::new(EmptyOcrBackend3669 {
+            pages: std::sync::Arc::clone(&captured_pages),
+        }))
+        .unwrap();
         struct BackendGuard(&'static str);
         impl Drop for BackendGuard {
             fn drop(&mut self) {
@@ -9961,6 +9973,11 @@ mod tests {
 
         assert_eq!(doc.images.len(), 3, "one image per frame");
         assert_eq!(doc.page_numbers, vec![1, 2, 3]);
+        assert_eq!(
+            captured_pages.lock().unwrap().as_slice(),
+            &[None, Some(2), Some(3)],
+            "later frames must hand the backend their true page number"
+        );
 
         let result = crate::core::pipeline::run_pipeline(doc, &config).await.unwrap();
         let images = result.images.expect("images");
