@@ -45,6 +45,7 @@ pub(crate) mod orientation_evidence {
     #[derive(Clone, Copy)]
     pub(crate) enum Capture {
         Primary,
+        /// The read of the orientation retry, which is kept only when the classifier turns the page. ~keep
         TwoTableCandidate,
     }
 
@@ -54,6 +55,12 @@ pub(crate) mod orientation_evidence {
 
     pub(crate) const MAX_WORDS: usize = 1024;
     pub(crate) const MAX_BYTES: usize = 128 * 1024;
+
+    pub(super) fn needs_turned_page() -> bool {
+        CAPTURE
+            .try_with(|mode| matches!(mode, Capture::TwoTableCandidate))
+            .unwrap_or(false)
+    }
 
     pub(super) fn take(result: &mut OcrExtractionResult, limit: usize) -> Option<Vec<OcrElement>> {
         let mut evidence = result.ocr_elements.take()?;
@@ -565,6 +572,7 @@ pub(crate) mod read_counter {
     #[derive(Default)]
     struct Counts {
         reads: usize,
+        recognitions: usize,
         probe_reuses: usize,
     }
 
@@ -578,6 +586,22 @@ pub(crate) mod read_counter {
 
     pub(crate) fn reads(key: usize) -> usize {
         READS.lock().unwrap().get(&key).map_or(0, |counts| counts.reads)
+    }
+
+    /// A read that reached recognition; a read the classifier stops does not. ~keep
+    pub(crate) fn record_recognition(config: &super::InternalTesseractConfig) {
+        if let Some(limits) = config.security_limits.as_ref() {
+            READS
+                .lock()
+                .unwrap()
+                .entry(limits.max_archive_size)
+                .or_default()
+                .recognitions += 1;
+        }
+    }
+
+    pub(crate) fn recognitions(key: usize) -> usize {
+        READS.lock().unwrap().get(&key).map_or(0, |counts| counts.recognitions)
     }
 
     pub(crate) fn record_probe_reuse(config: &OcrConfig) {
@@ -765,6 +789,10 @@ impl TesseractBackend {
         let geometry = crate::ocr::preprocessing::geometry_evidence::GeometryEvidence::requested();
         use crate::ocr::processor::script_retry::{MIXED_PDF_KHMER_RETRY, mixed_pdf_khmer_retry_requested};
         let khmer_retry = mixed_pdf_khmer_retry_requested();
+        #[cfg(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32")))]
+        let turned_page_only = orientation_evidence::needs_turned_page();
+        #[cfg(not(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32"))))]
+        let turned_page_only = false;
         let operation = move || {
             #[cfg(not(target_arch = "wasm32"))]
             let _permit = permit;
@@ -776,13 +804,15 @@ impl TesseractBackend {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     MIXED_PDF_KHMER_RETRY.sync_scope(khmer_retry, || {
                         super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
-                            processor.process_source_with_retry(
-                                image_bytes.source(),
-                                &tess_config_clone,
-                                output_format,
-                                policy,
-                                retry_threshold,
-                            )
+                            super::processor::TURNED_PAGE_ONLY.sync_scope(turned_page_only, || {
+                                processor.process_source_with_retry(
+                                    image_bytes.source(),
+                                    &tess_config_clone,
+                                    output_format,
+                                    policy,
+                                    retry_threshold,
+                                )
+                            })
                         })
                     })
                 }))

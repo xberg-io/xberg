@@ -1149,10 +1149,12 @@ mod tests {
     }
 
     fn confident_recovered(content: &str, invalid: f64, words: u32) -> TextAccumulator {
-        let mut recovered = TextAccumulator::default();
-        recovered.lowest_strip_confidence = 100.0;
+        let mut recovered = TextAccumulator {
+            lowest_strip_confidence: 100.0,
+            complete_source_rows: true,
+            ..Default::default()
+        };
         assert!(recovered.add(recognized(content, 95.0, invalid, words)));
-        recovered.complete_source_rows = true;
         recovered
     }
 
@@ -1264,10 +1266,12 @@ mod tests {
     fn confident_complete_strips_replace_a_low_confidence_dictionary_noisy_read() {
         let original = recognized(&repeated_words("ab", 728), 39.0, 0.0, 347);
         let candidate_text = repeated_words("Source", 440);
-        let mut accepted = TextAccumulator::default();
-        accepted.lowest_strip_confidence = 100.0;
+        let mut accepted = TextAccumulator {
+            lowest_strip_confidence: 100.0,
+            complete_source_rows: true,
+            ..Default::default()
+        };
         assert!(accepted.add(recognized(&candidate_text, 95.0, 0.061, 440)));
-        accepted.complete_source_rows = true;
         assert!(should_replace(
             &original.content,
             RecognitionQuality::from_result(&original).unwrap(),
@@ -1282,10 +1286,12 @@ mod tests {
             ),
             "an incomplete strip certificate must not replace the downscaled read"
         );
-        let mut low_confidence = TextAccumulator::default();
-        low_confidence.lowest_strip_confidence = 100.0;
+        let mut low_confidence = TextAccumulator {
+            lowest_strip_confidence: 100.0,
+            complete_source_rows: true,
+            ..Default::default()
+        };
         assert!(low_confidence.add(recognized(&candidate_text, 84.0, 0.061, 440)));
-        low_confidence.complete_source_rows = true;
         assert!(
             !should_replace(
                 &original.content,
