@@ -797,7 +797,7 @@ fn build_papx_pages(text: &str, pages: &[&[PapxRun<'_>]]) -> Vec<u8> {
     // PlcfBtePapx contains one more FC than page numbers.
     let plcf_at = table_stream.len();
     table_stream.extend_from_slice(&fc(0).to_le_bytes());
-    for (page, runs) in word_doc[page_offset..].chunks_exact_mut(512).zip(pages) {
+    for (page, runs) in word_doc[page_offset..].as_chunks_mut::<512>().0.iter_mut().zip(pages) {
         write_papx_page(page, runs, fc);
         table_stream.extend_from_slice(&fc(runs.last().expect("nonempty FKP").0.end).to_le_bytes());
     }
@@ -932,8 +932,8 @@ fn should_share_huge_papx_chains_across_fkp_pages() {
     // A leading reference overrides any list properties that follow it.
     let data = [
         0, 0, 0, // padding
-        10, 0, 0x46, 0x66, 15, 0, 0, 0, 0x0b, 0x46, 1, 0, // 3 -> 15
-        10, 0, 0x46, 0x66, 27, 0, 0, 0, 0x0b, 0x46, 2, 0, // 15 -> 27
+        10, 0, 0x46, 0x66, 15, 0, 0, 0, 0x0b, 0x46, 1, 0, // 3 -> 15 ~keep
+        10, 0, 0x46, 0x66, 27, 0, 0, 0, 0x0b, 0x46, 2, 0, // 15 -> 27 ~keep
         10, 0, 0x0b, 0x46, 7, 0, 0x0a, 0x26, 2, 0x03, 0x24, 0, // 27: list 7, level 2
     ];
     let middle = &[0x46, 0x66, 15, 0, 0, 0];
