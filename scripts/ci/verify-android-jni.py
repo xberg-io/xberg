@@ -9,7 +9,8 @@ from typing import BinaryIO
 
 MACHINES = {"arm64-v8a": 183, "x86_64": 62}
 LIBRARY = "libxberg_jni.so"
-# The NDK's stable native APIs: every other NEEDED library has to travel inside the AAR.
+# The NDK's stable native APIs present at the AAR's minSdk (24; meta/system_libs.json): every other
+# NEEDED library has to travel inside the AAR.
 # https://developer.android.com/ndk/guides/stable_apis
 SYSTEM_LIBRARIES = frozenset(
     f"lib{name}.so"
@@ -20,29 +21,46 @@ SYSTEM_LIBRARIES = frozenset(
         "GLESv3",
         "OpenMAXAL",
         "OpenSLES",
-        "aaudio",
-        "amidi",
         "android",
-        "binder_ndk",
         "c",
         "camera2ndk",
         "dl",
-        "icu",
         "jnigraphics",
         "log",
         "m",
         "mediandk",
-        "nativehelper",
-        "nativewindow",
-        "neuralnetworks",
         "stdc++",
-        "sync",
         "vulkan",
         "z",
     ]
 )
 PT_LOAD, PT_DYNAMIC = 1, 2
 DT_NULL, DT_NEEDED, DT_STRTAB = 0, 1, 5
+SHT_DYNSYM, SHN_UNDEF, STB_GLOBAL = 11, 0, 1
+# A strong import with one of these prefixes comes from the C++ standard or ABI library. NEEDED does
+# not show that one was left out of the link: the library builds, then fails to load. ~keep
+CXX_PREFIXES = ("_Z", "__cxa_", "__gxx_", "__dynamic_cast")
+# The C++ symbols the system libraries export at API 21 (NDK sysroot stubs).
+SYSTEM_CXX_SYMBOLS = {
+    "libc.so": frozenset({"__cxa_atexit", "__cxa_finalize", "__cxa_thread_atexit_impl"}),
+    "libstdc++.so": frozenset(
+        {
+            "_ZSt7nothrow",
+            "_ZdaPv",
+            "_ZdaPvRKSt9nothrow_t",
+            "_ZdlPv",
+            "_ZdlPvRKSt9nothrow_t",
+            "_Znam",
+            "_ZnamRKSt9nothrow_t",
+            "_Znwm",
+            "_ZnwmRKSt9nothrow_t",
+            "__cxa_guard_abort",
+            "__cxa_guard_acquire",
+            "__cxa_guard_release",
+            "__cxa_pure_virtual",
+        }
+    ),
+}
 
 
 def needed_libraries(
@@ -81,6 +99,33 @@ def needed_libraries(
             raise ValueError(f"{label}: invalid NEEDED entry")
         needed.append(value.decode())
     return needed
+
+
+def dynamic_symbols(library: BinaryIO, offset: int, count: int) -> list[tuple[str, bool, bool]]:
+    """Return (name, is_defined, is_global) for each entry of the ELF dynamic symbol table."""
+    library.seek(offset)
+    sections = [struct.unpack("<IIQQQQIIQQ", library.read(64)) for _ in range(count)]
+    symbols = []
+    for section in sections:
+        if section[1] != SHT_DYNSYM or section[6] >= len(sections):
+            continue
+        library.seek(sections[section[6]][4])
+        strings = library.read(sections[section[6]][5])
+        library.seek(section[4])
+        table = library.read(section[5] - section[5] % 24)
+        for name, info, _, index, _, _ in struct.iter_unpack("<IBBHQQ", table):
+            value = strings[name : strings.find(b"\0", name)].decode(errors="replace")
+            symbols.append((value, index != SHN_UNDEF, info >> 4 == STB_GLOBAL))
+    return symbols
+
+
+def unresolved_cxx_symbols(symbols: list[tuple[str, bool, bool]], needed: set[str]) -> list[str]:
+    provided = frozenset().union(*(SYSTEM_CXX_SYMBOLS.get(name, frozenset()) for name in needed))
+    return sorted(
+        name
+        for name, defined, strong in symbols
+        if strong and not defined and name.startswith(CXX_PREFIXES) and name.partition("@")[0] not in provided
+    )
 
 
 def verify_elf(library: BinaryIO, size: int, abi: str, label: str, bundled: frozenset[str]) -> None:
@@ -130,9 +175,15 @@ def verify_elf(library: BinaryIO, size: int, abi: str, label: str, bundled: froz
         raise ValueError(f"{label}: no file-backed executable ELF load segment")
     if dynamic is None:
         raise ValueError(f"{label}: no ELF dynamic segment")
-    missing = sorted(set(needed_libraries(library, loads, dynamic, label)) - SYSTEM_LIBRARIES - bundled)
+    needed = set(needed_libraries(library, loads, dynamic, label))
+    missing = sorted(needed - SYSTEM_LIBRARIES - bundled)
     if missing:
         raise ValueError(f"{label}: NEEDED {', '.join(missing)} is neither an Android system library nor packaged")
+    # A packaged NEEDED library may define the symbol, and that pairing is not resolved here. ~keep
+    if section_offset and not needed & bundled:
+        unresolved = unresolved_cxx_symbols(dynamic_symbols(library, section_offset, section_count), needed)
+        if unresolved:
+            raise ValueError(f"{label}: {len(unresolved)} unresolved C++ symbols, such as {', '.join(unresolved[:3])}")
 
 
 def stage(source: Path, destination: Path) -> None:
@@ -155,7 +206,7 @@ def verify_aar(path: Path) -> None:
                 raise ValueError(f"{path}: expected exactly one {name}, found {found}")
             prefix = f"jni/{abi}/"
             entries = [
-                entry for entry in archive.infolist() if entry.filename.startswith(prefix) and entry.filename != prefix
+                entry for entry in archive.infolist() if entry.filename.startswith(prefix) and not entry.is_dir()
             ]
             bundled = frozenset(entry.filename.removeprefix(prefix) for entry in entries)
             for entry in entries:

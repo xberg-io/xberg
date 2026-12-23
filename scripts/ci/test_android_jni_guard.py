@@ -12,7 +12,7 @@ GUARD = Path(__file__).with_name("verify-android-jni.py")
 LIBRARY = "libxberg_jni.so"
 
 
-def elf(machine: int, needed: tuple[str, ...] = ("libc.so",)) -> bytes:
+def elf(machine: int, needed: tuple[str, ...] = ("libc.so",), imports: tuple[str, ...] = ()) -> bytes:
     """One load segment holding the whole file, and a dynamic segment listing `needed`."""
     header = bytearray(64)
     header[:7] = b"\x7fELF\x02\x01\x01"
@@ -32,7 +32,22 @@ def elf(machine: int, needed: tuple[str, ...] = ("libc.so",)) -> bytes:
     size = strings_at + len(strings)
     load = struct.pack("<II6Q", 1, 5, 0, 0, 0, size, size, 8)
     table = struct.pack("<II6Q", 2, 6, start, start, 0, len(dynamic), len(dynamic), 8)
-    return bytes(header) + load + table + dynamic + strings
+    body = dynamic + strings
+    if imports:
+        names = b"\0"
+        symbols = bytes(24)
+        for name in imports:
+            symbols += struct.pack("<IBBHQQ", len(names), 1 << 4, 0, 0, 0, 0)
+            names += name.encode() + b"\0"
+        symbols_at = start + len(body)
+        names_at = symbols_at + len(symbols)
+        sections = bytes(64)
+        sections += struct.pack("<IIQQQQIIQQ", 0, 11, 0, 0, symbols_at, len(symbols), 2, 1, 8, 24)
+        sections += struct.pack("<IIQQQQIIQQ", 0, 3, 0, 0, names_at, len(names), 0, 0, 1, 0)
+        struct.pack_into("<Q", header, 40, names_at + len(names))
+        struct.pack_into("<2H", header, 58, 64, 3)
+        body += symbols + names + sections
+    return bytes(header) + load + table + body
 
 
 class AndroidJniGuardTests(unittest.TestCase):
@@ -104,6 +119,35 @@ class AndroidJniGuardTests(unittest.TestCase):
                     archive.writestr(f"jni/x86_64/{LIBRARY}", elf(62))
                     for name, data in extra.items():
                         archive.writestr(name, data)
+                result = self.check_guard("verify-aar", aar)
+                assert result.returncode == int(bool(expected)), result.stderr
+                assert expected in result.stderr
+
+    def test_libraries_newer_than_min_sdk_are_rejected_and_directory_records_skipped(self) -> None:
+        for needed, expected in [("libaaudio.so", "NEEDED libaaudio.so is neither"), ("libvulkan.so", "")]:
+            with self.subTest(needed=needed), tempfile.TemporaryDirectory() as directory:
+                aar = Path(directory) / "release.aar"
+                with zipfile.ZipFile(aar, "w") as archive:
+                    archive.writestr("jni/arm64-v8a/", b"")
+                    archive.writestr("jni/arm64-v8a/nested/", b"")
+                    archive.writestr(f"jni/arm64-v8a/{LIBRARY}", elf(183, (needed,)))
+                    archive.writestr(f"jni/x86_64/{LIBRARY}", elf(62))
+                result = self.check_guard("verify-aar", aar)
+                assert result.returncode == int(bool(expected)), result.stderr
+                assert expected in result.stderr
+
+    def test_cxx_imports_need_a_system_provider(self) -> None:
+        system = ("libc.so", "libstdc++.so")
+        for needed, imports, expected in [
+            (system, ("_Znwm", "__cxa_guard_acquire", "__cxa_atexit", "malloc"), ""),
+            (system, ("__cxa_throw",), "1 unresolved C++ symbols, such as __cxa_throw"),
+            (("libc.so",), ("_Znwm",), "1 unresolved C++ symbols, such as _Znwm"),
+        ]:
+            with self.subTest(imports=imports, needed=needed), tempfile.TemporaryDirectory() as directory:
+                aar = Path(directory) / "release.aar"
+                with zipfile.ZipFile(aar, "w") as archive:
+                    archive.writestr(f"jni/arm64-v8a/{LIBRARY}", elf(183, needed, imports))
+                    archive.writestr(f"jni/x86_64/{LIBRARY}", elf(62))
                 result = self.check_guard("verify-aar", aar)
                 assert result.returncode == int(bool(expected)), result.stderr
                 assert expected in result.stderr
