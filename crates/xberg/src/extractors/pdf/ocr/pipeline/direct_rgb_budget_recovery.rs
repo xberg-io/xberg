@@ -72,7 +72,7 @@ fn certified_rgb_document(
     let mut context = super::XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref());
     for page in 0..page_count {
         context.check_cancelled()?;
-        if !super::super::document::native_preservation_is_automatic(config, (page + 1) as u32)
+        if !super::super::document::budget_recovery_preserves_native(config, (page + 1) as u32)
             || !certified_rgb_page(document, page, &limits, &mut context)?
         {
             return Ok(false);
