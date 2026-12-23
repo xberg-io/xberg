@@ -1331,6 +1331,7 @@ impl<'doc> TextExtractor<'doc> {
                         &rendering,
                         (2 * char_index + 1) as f32 * char_width_device,
                         effective_font_size,
+                        self.state_stack.current().text_wmode,
                     );
                     if let Some(hold) = self.emit_hold()
                         && !unpainted_white

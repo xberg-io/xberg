@@ -531,6 +531,7 @@ impl<'doc> TextExtractor<'doc> {
                                                 &rendering,
                                                 tx * rendering.advance_scale(),
                                                 effective_font_size,
+                                                self.state_stack.current().text_wmode,
                                             );
                                             self.push_char(space_char, centre);
                                         }

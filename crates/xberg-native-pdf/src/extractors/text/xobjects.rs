@@ -69,8 +69,11 @@ impl FormClip {
 /// The centre on the page of the box that a run of glyphs fills. The box starts at `origin`, runs `advance`
 /// along the image of the text x axis and `size` along the image of the text y axis under `rendering`,
 /// which is `Tm × CTM` (ISO 32000-1 §9.4.4). Both lengths are signed and in page units, as a span's box
-/// holds them, so a flip, a turn, a slant or a negative size needs no case of its own. ~keep
-pub(super) fn glyph_box_centre(origin: Point, rendering: &Matrix, advance: f32, size: f32) -> Point {
+/// holds them, so a flip, a turn, a slant or a negative size needs no case of its own.
+///
+/// In vertical writing (`wmode` 1, §9.7.4.3) the run goes along the image of the text y axis instead: its
+/// `advance` is negative and its glyphs stand centred on the pen, so `size` does not move the centre. ~keep
+pub(super) fn glyph_box_centre(origin: Point, rendering: &Matrix, advance: f32, size: f32, wmode: u8) -> Point {
     let advance_scale = rendering.advance_scale();
     let cross_scale = rendering.cross_scale();
     let u = if advance_scale > 0.0 {
@@ -79,6 +82,7 @@ pub(super) fn glyph_box_centre(origin: Point, rendering: &Matrix, advance: f32, 
         0.0
     };
     let v = if cross_scale > 0.0 { size / cross_scale } else { 0.0 };
+    let (u, v) = if wmode == 0 { (u, v) } else { (0.0, u) };
     Point {
         x: origin.x + 0.5 * (u * rendering.a + v * rendering.c),
         y: origin.y + 0.5 * (u * rendering.b + v * rendering.d),

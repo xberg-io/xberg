@@ -273,12 +273,11 @@ fn assert_glyph_in_both_layers(matrix: &str, kept: bool) {
     assert_holds(&document, 0, &expected, matrix);
 }
 
-// The names of the next tests state the reading that was reported. The clip no longer snaps an angle:
-// it judges each glyph where its own matrix puts it.
+// The clip snaps no angle: it judges each glyph where its own matrix puts it.
 
 /// Turned by 4 degrees, the middle of the glyph is 5.2 above its start, not 5.
 #[test]
-fn both_layers_read_a_turn_of_4_degrees_as_level() {
+fn both_layers_judge_a_turn_of_4_degrees_where_it_stands() {
     assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 5.7", true);
     assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 5.9", false);
     assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 6.1", false);
@@ -286,7 +285,7 @@ fn both_layers_read_a_turn_of_4_degrees_as_level() {
 
 /// Turned by 88 degrees, the middle of the glyph is 3.17 above its start, not 3.
 #[test]
-fn both_layers_read_a_turn_of_88_degrees_as_a_quarter_turn() {
+fn both_layers_judge_a_turn_of_88_degrees_where_it_stands() {
     assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 7.7", true);
     assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 7.9", false);
     assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 8.1", false);
@@ -309,9 +308,86 @@ fn both_layers_hang_a_nearly_level_mirrored_glyph_below_its_baseline() {
 }
 
 #[test]
-fn both_layers_read_a_turn_of_6_degrees_as_a_turn() {
+fn both_layers_judge_a_turn_of_6_degrees_where_it_stands() {
     assert_glyph_in_both_layers("0.994522 0.104528 -0.104528 0.994522 170 5.6", true);
     assert_glyph_in_both_layers("0.994522 0.104528 -0.104528 0.994522 170 5.9", false);
+}
+
+/// Every character of each layer, the spaces too, sorted.
+fn with_spaces(document: &PdfDocument) -> (String, String) {
+    let spans = document.extract_spans(0).expect("spans");
+    let characters = document.extract_chars(0).expect("chars");
+    let mut in_spans: Vec<char> = spans.iter().flat_map(|span| span.text.chars()).collect();
+    let mut in_characters: Vec<char> = characters.iter().map(|character| character.char).collect();
+    in_spans.sort_unstable();
+    in_characters.sort_unstable();
+    (in_spans.into_iter().collect(), in_characters.into_iter().collect())
+}
+
+/// The word gap of a `TJ` array is a space in both layers, and the clip judges it where it stands. The
+/// space starts at 118: the span layer gives it a width of 2.5, the character layer the 6 of the gap.
+/// The first word is bold and ends in a digit: the span layer then holds a space only where the clip kept
+/// the space, and adds none of its own when it joins the two. The text matrix flips the line, so it hangs
+/// below y 50: in a turned form, the two matrices give another place when they are taken in the wrong order.
+#[test]
+fn a_space_between_two_words_is_judged_where_it_stands() {
+    let content = "BT /F1 10 Tf 1 0 0 -1 100 50 Tm [(KE1) -600 (KE1)] TJ ET";
+    let read = |right_edge: f32, placement: &str| {
+        let form = form([90.0, 40.0, right_edge, 52.0], "", content);
+        let page = (format!("q {placement} cm /Fm0 Do Q"), 4);
+        with_spaces(&document_in_font("/BaseFont /Courier-Bold ", &[form], &[page]))
+    };
+    for placement in ["1 0 0 1 100 300", "0 1 -1 0 400 100", "-1 0 0 -1 500 500"] {
+        assert_eq!(read(121.0, placement), (" 1EK".into(), " 1EK".into()), "{placement}");
+        assert_eq!(read(118.5, placement), (" 1EK".into(), "1EK".into()), "{placement}");
+    }
+}
+
+/// The characters of both layers for six glyphs of a vertical-writing font, drawn down from the pen at
+/// (100, 100) in a form with the box `bbox`, on a page that places the form with `placement`.
+fn vertical_line(bbox: [f32; 4], placement: &str) -> (String, String) {
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange \
+                <0000> <FFFF> endcodespacerange 1 beginbfrange <0041> <0046> <0041> endbfrange \
+                endcmap end end";
+    let content = "BT /F2 10 Tf 100 100 Td <004100420043004400450046> Tj ET";
+    let [x0, y0, x1, y1] = bbox;
+    let objects = [
+        format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Courier /DW 1000 /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>"
+            .to_string(),
+        "<< /Type /Font /Subtype /Type0 /BaseFont /Courier /Encoding /Identity-V /DescendantFonts [5 0 R] \
+         /ToUnicode 4 0 R >>"
+            .to_string(),
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [{x0} {y0} {x1} {y1}] /Resources << /Font << /F2 6 0 R >> >> \
+             /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    let page = (format!("q {placement} cm /Fm0 Do Q"), 7);
+    layers(&document(&objects, &[page]), 0)
+}
+
+/// A vertical line runs down from the pen, centred on it: here from (100, 100) to (100, 40).
+#[test]
+fn a_vertical_line_is_judged_where_it_runs() {
+    for placement in [
+        "1 0 0 1 100 300",
+        "0 1 -1 0 400 100",
+        "-1 0 0 -1 500 500",
+        "1 0 0 -1 100 500",
+    ] {
+        let (spans, characters) = vertical_line([90.0, 35.0, 110.0, 105.0], placement);
+        assert_eq!(
+            (spans.as_str(), characters.as_str()),
+            ("ABCDEF", "ABCDEF"),
+            "inside, {placement}"
+        );
+        // This box holds the place a level line of the same six glyphs would take.
+        let (spans, characters) = vertical_line([60.0, 100.0, 80.0, 112.0], placement);
+        assert_eq!((spans.as_str(), characters.as_str()), ("", ""), "outside, {placement}");
+    }
 }
 
 /// A form that covers most of the page keeps the text outside its box.

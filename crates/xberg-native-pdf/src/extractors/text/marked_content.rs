@@ -156,7 +156,8 @@ impl<'doc> TextExtractor<'doc> {
                     x: span.bbox.x,
                     y: span.bbox.y,
                 };
-                let centre = xobjects::glyph_box_centre(origin, rendering, span.bbox.width, span.bbox.height);
+                let centre =
+                    xobjects::glyph_box_centre(origin, rendering, span.bbox.width, span.bbox.height, span.wmode);
                 self.span_centres.push((span.sequence, centre));
             }
             push_held(&mut self.spans, &mut self.span_holds, span, hold);
