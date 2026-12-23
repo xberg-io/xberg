@@ -173,6 +173,7 @@ impl From<TextContent> for TextSpan {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         }
     }
@@ -351,6 +352,7 @@ mod tests {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         };
 

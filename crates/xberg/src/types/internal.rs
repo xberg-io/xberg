@@ -321,6 +321,15 @@ pub struct InternalDocument {
     #[serde(skip)]
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     pub ocr_text_claimed_by_tables: bool,
+
+    /// The words of each line of the hOCR read this document comes from, with their boxes. All lines are of
+    /// one page: a read of more pages holds those of its first page. The second read of a scan without
+    /// binarization writes the lines it changes or adds here too. A reader keys a line by its words, so a
+    /// line that any other edit changed matches no read. Empty for every other document. Never crosses the
+    /// plugin-bridge JSON wire format.
+    #[serde(skip)]
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    pub ocr_word_lines: Vec<Vec<OcrWordBox>>,
 }
 
 impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
@@ -500,6 +509,8 @@ impl InternalDocument {
             ocr_coordinate_frame: None,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
             ocr_text_claimed_by_tables: false,
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_word_lines: Vec::new(),
         }
     }
 
@@ -554,6 +565,16 @@ impl InternalDocument {
             .collect::<Vec<_>>()
             .join("\n")
     }
+}
+
+/// One word of an hOCR line: its text and its box as fractions of the page box of the read, `[left, top,
+/// right, bottom]` with the top edge at zero. A word with no box in the hOCR holds zeros. `pub` for the same
+/// reason as `OcrPageCoordinateFrame`: a field of `InternalDocument` cannot be `pub(crate)`. ~keep
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OcrWordBox {
+    pub text: Box<str>,
+    pub bounds: [f32; 4],
 }
 
 #[cfg_attr(alef, alef(skip))]

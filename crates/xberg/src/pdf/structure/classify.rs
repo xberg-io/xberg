@@ -3122,6 +3122,7 @@ mod tests {
                 ocr_heading_spans: None,
                 heading_text: None,
                 ink_extent: None,
+                text_style: None,
                 inferred_space_offsets: Vec::new(),
             })
             .collect();
@@ -3793,6 +3794,7 @@ mod tests {
                 ocr_heading_spans: None,
                 heading_text: None,
                 ink_extent: None,
+                text_style: None,
                 inferred_space_offsets: Vec::new(),
             })
             .collect();
@@ -4664,6 +4666,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         }];
         let lines = vec![super::super::types::PdfLine {
@@ -5860,6 +5863,7 @@ mod tests {
                     ocr_heading_spans: None,
                     heading_text: None,
                     ink_extent: None,
+                    text_style: None,
                     inferred_space_offsets: Vec::new(),
                 }],
                 baseline_y: Some(700.0 - i as f32 * 12.0),
