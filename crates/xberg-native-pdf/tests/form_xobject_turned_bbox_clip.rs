@@ -1,53 +1,101 @@
-//! The Form XObject `/BBox` clip (ISO 32000-1:2008 §8.10.1) judges turned text where it lies.
+//! The Form XObject `/BBox` clip (ISO 32000-1:2008 §8.10.1) judges each glyph box where the page shows it.
 //!
-//! The box of a turned run holds the run's own extents: the width is the advance along its baseline.
-//! The clip once compared that box with the form's box on the page, so a turned line was judged at a
-//! place where it is not: a line inside the box was dropped, and a line outside it could be kept.
+//! The clip once read the box of a span or a character as a page rectangle. That box holds the run's own
+//! extents, so a turned, flipped or mirrored line was judged at a place where it is not: a line inside the
+//! form's box was dropped, and a line outside it could be kept.
 //!
-//! Every PDF here is built by hand.
+//! Every PDF here is built by hand. The tests read both layers: spans and characters.
 
 use xberg_native_pdf::PdfDocument;
 
-/// The form's box, in form space: room for a line of 30 Courier characters at 10 pt.
-const FORM_BOX: &str = "[0 -3 200 10]";
-/// The line the box holds. 24 characters, 144 pt at 10 pt Courier.
-const INSIDE: &str = "footer line in the frame";
+/// Twelve Courier characters; each one advances 0.6 of the size.
+const LINE: &str = "KEEPKEEPKEEP";
+/// Where the text matrix puts the line in form space.
+const START: (f32, f32) = (100.0, 50.0);
 
-/// A page that places a form through `placement`. The form draws [`INSIDE`] at its origin and
-/// `outside`, when given, at `outside_at` in form space.
-fn pdf(placement: &str, outside: Option<(&str, f32, f32)>) -> Vec<u8> {
-    let mut form = format!("BT /F1 10 Tf 0 0 Td ({INSIDE}) Tj ET\n");
-    if let Some((text, x, y)) = outside {
-        form.push_str(&format!("BT /F1 10 Tf {x} {y} Td ({text}) Tj ET\n"));
-    }
-    document(placement, &form)
+/// The linear parts of the matrix that places the form on the page.
+const PLACEMENTS: [(&str, [f32; 4]); 10] = [
+    ("upright", [1.0, 0.0, 0.0, 1.0]),
+    ("turned 90", [0.0, 1.0, -1.0, 0.0]),
+    ("turned 180", [-1.0, 0.0, 0.0, -1.0]),
+    ("turned 270", [0.0, -1.0, 1.0, 0.0]),
+    ("mirrored", [-1.0, 0.0, 0.0, 1.0]),
+    ("flipped", [1.0, 0.0, 0.0, -1.0]),
+    ("swapped", [0.0, 1.0, 1.0, 0.0]),
+    ("counter-swapped", [0.0, -1.0, -1.0, 0.0]),
+    ("turned 30", [0.86603, 0.5, -0.5, 0.86603]),
+    ("turned 6", [0.99452, 0.10453, -0.10453, 0.99452]),
+];
+
+/// The linear parts of the text matrix.
+const TEXT_MATRICES: [(&str, [f32; 4]); 7] = [
+    ("upright", [1.0, 0.0, 0.0, 1.0]),
+    ("flipped", [1.0, 0.0, 0.0, -1.0]),
+    ("mirrored", [-1.0, 0.0, 0.0, 1.0]),
+    ("turned 90", [0.0, 1.0, -1.0, 0.0]),
+    ("turned 180", [-1.0, 0.0, 0.0, -1.0]),
+    ("turned 270", [0.0, -1.0, 1.0, 0.0]),
+    ("slanted", [1.0, 0.0, 0.5, 1.0]),
+];
+
+/// How the content stream shows [`LINE`], and how many character widths the run covers.
+const SHOWS: [(&str, &str, f32); 2] = [
+    ("Tj", "(KEEPKEEPKEEP) Tj", 12.0),
+    ("TJ with a word gap", "[(KEEPKE) -600 (EPKEEP)] TJ", 13.0),
+];
+
+/// The box, in form space, of the glyphs of a run of `widths` characters drawn from [`START`].
+fn glyph_bounds(text_matrix: [f32; 4], size: f32, scaling: f32, widths: f32) -> [f32; 4] {
+    let advance = widths * 0.6 * size * scaling / 100.0;
+    let [a, b, c, d] = text_matrix;
+    let corners = [(0.0, 0.0), (advance, 0.0), (0.0, size), (advance, size)]
+        .map(|(x, y)| (START.0 + x * a + y * c, START.1 + x * b + y * d));
+    let xs = corners.map(|corner| corner.0);
+    let ys = corners.map(|corner| corner.1);
+    [
+        xs.into_iter().fold(f32::INFINITY, f32::min),
+        ys.into_iter().fold(f32::INFINITY, f32::min),
+        xs.into_iter().fold(f32::NEG_INFINITY, f32::max),
+        ys.into_iter().fold(f32::NEG_INFINITY, f32::max),
+    ]
 }
 
-/// A page that places a form through `placement`. The form draws [`INSIDE`] and one `Q` through the
-/// text matrix `matrix`.
-fn pdf_with_glyph(matrix: &str) -> Vec<u8> {
-    let form = format!("BT /F1 10 Tf 0 0 Td ({INSIDE}) Tj ET\nBT /F1 10 Tf {matrix} Tm (Q) Tj ET\n");
-    document("1 0 0 1 300 300", &form)
+/// A form XObject with the box `bbox`, its own font resources and the content `content`.
+fn form(bbox: [f32; 4], resources: &str, content: &str) -> String {
+    let [x0, y0, x1, y1] = bbox;
+    format!(
+        "<< /Type /XObject /Subtype /Form /BBox [{x0} {y0} {x1} {y1}] /Resources << /Font << /F1 3 0 R >> \
+         {resources}>> /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    )
 }
 
-/// A one-page document whose form [`FORM_BOX`] draws `form` and is placed through `placement`.
-fn document(placement: &str, form: &str) -> Vec<u8> {
-    let page = format!("q {placement} cm /Fm0 Do Q\n");
+/// A document with one page for each of `pages`: a content stream that names its form `/Fm0`, and the
+/// object number of that form. `forms` are the objects from number 4 up.
+fn document(forms: &[String], pages: &[(String, usize)]) -> PdfDocument {
+    document_in_font("", forms, pages)
+}
 
-    let objects = [
+/// [`document`] with `font` added to the dictionary of its Courier font.
+fn document_in_font(font: &str, forms: &[String], pages: &[(String, usize)]) -> PdfDocument {
+    let first_page = 4 + forms.len();
+    let kids: Vec<String> = (0..pages.len())
+        .map(|i| format!("{} 0 R", first_page + 2 * i))
+        .collect();
+    let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
-         /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 6 0 R >> >> >>"
-            .to_string(),
-        format!("<< /Length {} >>\nstream\n{page}\nendstream", page.len()),
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_string(),
-        format!(
-            "<< /Type /XObject /Subtype /Form /BBox {FORM_BOX} /Resources << /Font << /F1 5 0 R >> >> \
-             /Length {} >>\nstream\n{form}\nendstream",
-            form.len()
-        ),
+        format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()),
+        format!("<< /Type /Font /Subtype /Type1 /BaseFont /Courier {font}>>"),
     ];
+    objects.extend_from_slice(forms);
+    for (index, (content, form)) in pages.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R \
+             /Resources << /Font << /F1 3 0 R >> /XObject << /Fm0 {form} 0 R >> >> >>",
+            first_page + 2 * index + 1
+        ));
+        objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
+    }
 
     let mut buf = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
@@ -62,185 +110,162 @@ fn document(placement: &str, form: &str) -> Vec<u8> {
         buf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
     }
     buf.extend_from_slice(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-    buf
+    PdfDocument::from_bytes(buf).expect("parse")
 }
 
-/// The non-space characters of the span layer and of the character layer.
-fn layers(bytes: Vec<u8>) -> (String, String) {
-    let document = PdfDocument::from_bytes(bytes).expect("parse");
-    let spans = document
-        .extract_spans(0)
-        .expect("spans")
-        .iter()
-        .flat_map(|span| span.text.chars())
-        .filter(|character| !character.is_whitespace())
-        .collect();
-    let characters = document
-        .extract_chars(0)
-        .expect("chars")
-        .iter()
-        .map(|character| character.char)
-        .filter(|character| !character.is_whitespace())
-        .collect();
-    (spans, characters)
-}
-
-fn sorted(text: &str) -> Vec<char> {
-    let mut characters: Vec<char> = text.chars().filter(|character| !character.is_whitespace()).collect();
+fn sorted(characters: impl Iterator<Item = char>) -> String {
+    let mut characters: Vec<char> = characters.filter(|c| !c.is_whitespace()).collect();
     characters.sort_unstable();
-    characters
+    characters.into_iter().collect()
 }
 
-/// Both layers hold the line inside the box, and nothing else.
-fn assert_only_the_inside_line(bytes: Vec<u8>) {
-    let (spans, characters) = layers(bytes);
-    assert_eq!(sorted(&spans), sorted(INSIDE), "span layer: {spans:?}");
-    assert_eq!(sorted(&characters), sorted(INSIDE), "character layer: {characters:?}");
+/// The non-space characters of the span layer and of the character layer, each sorted.
+fn layers(document: &PdfDocument, page: usize) -> (String, String) {
+    let spans = document.extract_spans(page).expect("spans");
+    let characters = document.extract_chars(page).expect("chars");
+    (
+        sorted(spans.iter().flat_map(|span| span.text.chars())),
+        sorted(characters.iter().map(|character| character.char)),
+    )
 }
 
-#[test]
-fn a_line_at_90_degrees_inside_the_box_is_kept() {
-    assert_only_the_inside_line(pdf("0 1 -1 0 300 300", None));
+/// Both layers of page `page` hold the characters of `expected`, in any order.
+fn assert_holds(document: &PdfDocument, page: usize, expected: &str, case: &str) {
+    let expected = sorted(expected.chars());
+    let (spans, characters) = layers(document, page);
+    assert_eq!(spans, expected, "span layer, {case}");
+    assert_eq!(characters, expected, "character layer, {case}");
 }
 
-#[test]
-fn a_line_at_180_degrees_inside_the_box_is_kept() {
-    assert_only_the_inside_line(pdf("-1 0 0 -1 400 400", None));
-}
-
-#[test]
-fn a_line_at_270_degrees_inside_the_box_is_kept() {
-    assert_only_the_inside_line(pdf("0 -1 1 0 300 500", None));
-}
-
-#[test]
-fn a_slanted_line_inside_the_box_is_kept() {
-    assert_only_the_inside_line(pdf("-0.70711 0.70711 -0.70711 -0.70711 400 300", None));
-}
-
-/// A mirrored line reads from right to left on the page, and its glyphs stand above the baseline.
-#[test]
-fn a_mirrored_line_inside_the_box_is_kept() {
-    assert_only_the_inside_line(pdf("-1 0 0 1 400 400", None));
-}
-
-#[test]
-fn an_upright_line_outside_the_box_is_dropped() {
-    assert_only_the_inside_line(pdf("1 0 0 1 300 300", Some(("DRAFT COPY", 0.0, 300.0))));
-}
-
-/// The line stands 60 pt outside the box. Its width read as a page width puts its middle back inside.
-#[test]
-fn a_turned_line_outside_the_box_is_dropped() {
-    let outside = "DRAFT COPY OF A PAGE";
-    assert_only_the_inside_line(pdf("0 1 -1 0 300 300", Some((outside, 0.0, 60.0))));
-    assert_only_the_inside_line(pdf("0 -1 1 0 300 500", Some((outside, 0.0, -60.0))));
-}
-
-/// The line stands just above the box. Each of its characters, read as an upright box, has its
-/// middle inside.
-#[test]
-fn a_turned_line_just_outside_the_box_is_dropped() {
-    assert_only_the_inside_line(pdf("0 1 -1 0 300 300", Some(("DRAFT COPY", 0.0, 12.0))));
-}
-
-#[test]
-fn a_turned_line_far_from_the_box_is_dropped() {
-    for placement in [
-        "-1 0 0 -1 400 400",
-        "-0.70711 0.70711 -0.70711 -0.70711 400 300",
-        "-1 0 0 1 400 400",
-    ] {
-        assert_only_the_inside_line(pdf(placement, Some(("DRAFT COPY", 0.0, 100.0))));
+/// Draw [`LINE`] in a form for every placement, text matrix, sign of the size and of the horizontal
+/// scaling, and show operator, with the form's box `shift` away from the glyphs. Returns the cases whose
+/// layers do not hold `expected`.
+fn grid(shift: f32, expected: &str) -> Vec<String> {
+    let mut failures = Vec::new();
+    let expected = sorted(expected.chars());
+    for (placement_name, [a, b, c, d]) in PLACEMENTS {
+        let page = format!("q {a} {b} {c} {d} 300 400 cm /Fm0 Do Q");
+        for (matrix_name, matrix) in TEXT_MATRICES {
+            for (size, scaling) in [(10.0_f32, 100.0_f32), (10.0, -100.0), (-10.0, 100.0), (-10.0, -100.0)] {
+                for (show_name, show, widths) in SHOWS {
+                    let [x0, y0, x1, y1] = glyph_bounds(matrix, size, scaling, widths);
+                    let [a, b, c, d] = matrix;
+                    let content = format!(
+                        "BT /F1 {size} Tf {scaling} Tz {a} {b} {c} {d} {} {} Tm {show} ET",
+                        START.0, START.1
+                    );
+                    let form = form([x0 + shift, y0, x1 + shift, y1], "", &content);
+                    let document = document(&[form], &[(page.clone(), 4)]);
+                    let (spans, characters) = layers(&document, 0);
+                    // With nothing to keep, a layer holds no space either.
+                    let stray = expected.is_empty()
+                        && !(document.extract_spans(0).expect("spans").is_empty()
+                            && document.extract_chars(0).expect("chars").is_empty());
+                    if spans != expected || characters != expected || stray {
+                        failures.push(format!(
+                            "placement {placement_name}, text {matrix_name}, size {size}, scaling {scaling}, \
+                             {show_name}: spans {spans:?}, characters {characters:?}"
+                        ));
+                    }
+                }
+            }
+        }
     }
+    failures
 }
 
-/// Each glyph below stands where the two layers once disagreed, a few tenths of a point from the
-/// edge of the box. Both layers must give the same answer.
-fn assert_glyph_in_both_layers(matrix: &str, kept: bool) {
-    let (spans, characters) = layers(pdf_with_glyph(matrix));
-    let expected = sorted(&format!("{INSIDE}{}", if kept { "Q" } else { "" }));
-    assert_eq!(sorted(&spans), expected, "span layer, {matrix}: {spans:?}");
-    assert_eq!(
-        sorted(&characters),
-        expected,
-        "character layer, {matrix}: {characters:?}"
+#[test]
+fn every_line_inside_the_box_is_kept() {
+    let failures = grid(0.0, LINE);
+    assert!(
+        failures.is_empty(),
+        "{} cases:\n{}",
+        failures.len(),
+        failures.join("\n")
     );
 }
 
-/// A turn of 4 degrees reads as level.
 #[test]
-fn both_layers_read_a_turn_of_4_degrees_as_level() {
-    assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 5.9", true);
-    assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 6.1", false);
+fn every_line_outside_the_box_is_dropped() {
+    let failures = grid(500.0, "");
+    assert!(
+        failures.is_empty(),
+        "{} cases:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
-/// A turn of 88 degrees reads as a quarter turn.
+/// The line stands outside the box, close enough that its box read as a page rectangle has its middle
+/// inside: a whole line for the span layer, and each character for the character layer.
 #[test]
-fn both_layers_read_a_turn_of_88_degrees_as_a_quarter_turn() {
-    assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 7.9", true);
-    assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 8.1", false);
+fn a_turned_line_just_outside_the_box_is_dropped() {
+    for (outside, placement, y) in [
+        ("DRAFT COPY OF A PAGE", "0 1 -1 0 300 300", 60),
+        ("DRAFT COPY OF A PAGE", "0 -1 1 0 300 500", -60),
+        ("DRAFT COPY", "0 1 -1 0 300 300", 12),
+    ] {
+        let content = format!("BT /F1 10 Tf 0 0 Td (inside) Tj ET BT /F1 10 Tf 0 {y} Td ({outside}) Tj ET");
+        let page = format!("q {placement} cm /Fm0 Do Q");
+        let document = document(&[form([0.0, -3.0, 200.0, 10.0], "", &content)], &[(page, 4)]);
+        assert_holds(&document, 0, "inside", &format!("{outside} at {y} through {placement}"));
+    }
 }
 
-/// A mirrored glyph that is level hangs below its baseline.
-#[test]
-fn both_layers_hang_a_level_mirrored_glyph_below_its_baseline() {
-    assert_glyph_in_both_layers("1 0 0 -1 170 12", true);
-    assert_glyph_in_both_layers("1 0 0 -1 170 0", false);
+/// Two forms: number 4 draws `hidden` high up in a large box, number 5 draws `shown` and then number 4
+/// inside a box that does not reach `hidden`.
+fn nested_forms() -> [String; 2] {
+    [
+        form([0.0, 0.0, 200.0, 200.0], "", "BT /F1 10 Tf 0 100 Td (hidden) Tj ET"),
+        form(
+            [0.0, 0.0, 200.0, 50.0],
+            "/XObject << /Fm1 4 0 R >> ",
+            "BT /F1 10 Tf 0 0 Td (shown) Tj ET /Fm1 Do",
+        ),
+    ]
 }
 
-#[test]
-fn both_layers_hang_a_nearly_level_mirrored_glyph_below_its_baseline() {
-    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 12", true);
-    // Read as level, this glyph is a tenth of a point inside the box. Turned by its 3 degrees it is out.
-    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 15.9", true);
-    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 17", false);
-}
-
-/// A turn of 6 degrees stays a turn.
-#[test]
-fn both_layers_read_a_turn_of_6_degrees_as_a_turn() {
-    assert_glyph_in_both_layers("0.994522 0.104528 -0.104528 0.994522 170 5.6", true);
-    assert_glyph_in_both_layers("0.994522 0.104528 -0.104528 0.994522 170 5.9", false);
-}
-
-/// Both layers hold [`INSIDE`], shown by `show` in a form placed through `placement`.
-///
-/// A negative font size draws the glyphs back from their start and below their baseline, and negative
-/// horizontal scaling turns the advance around. Each line below still lies inside the box.
-fn assert_the_line_is_kept(placement: &str, show: &str) {
-    assert_only_the_inside_line(document(placement, &format!("BT /F1 {show} ({INSIDE}) Tj ET\n")));
-}
-
-#[test]
-fn a_negative_size_under_a_flipped_text_matrix_is_kept() {
-    assert_the_line_is_kept("1 0 0 1 300 300", "-10 Tf -100 Tz 1 0 0 -1 0 0 Tm");
+fn placed(form: usize) -> (String, usize) {
+    ("q 1 0 0 1 100 100 cm /Fm0 Do Q".to_string(), form)
 }
 
 #[test]
-fn a_negative_size_under_a_flipped_form_is_kept() {
-    assert_the_line_is_kept("1 0 0 -1 300 300", "-10 Tf -100 Tz 0 5 Td");
+fn the_box_of_an_outer_form_clips_the_form_inside_it() {
+    assert_holds(&document(&nested_forms(), &[placed(5)]), 0, "shown", "nested");
 }
 
+/// One form drawn at one place, alone on one page and inside a form with a small box on another. The
+/// text read for one page must not serve the other.
 #[test]
-fn a_negative_size_at_90_degrees_is_kept() {
-    assert_the_line_is_kept("0 1 -1 0 300 300", "-10 Tf 150 5 Td");
+fn a_clipped_walk_of_a_form_is_not_reused_without_the_clip() {
+    let clipped_first = document(&nested_forms(), &[placed(5), placed(4)]);
+    assert_holds(&clipped_first, 0, "shown", "the outer form, read first");
+    assert_holds(&clipped_first, 1, "hidden", "the inner form, read second");
+
+    let alone_first = document(&nested_forms(), &[placed(4), placed(5)]);
+    assert_holds(&alone_first, 0, "hidden", "the inner form, read first");
+    assert_holds(&alone_first, 1, "shown", "the outer form, read second");
 }
 
+/// One glyph that stands for two letters is judged letter by letter: each takes its half of the advance.
 #[test]
-fn a_negative_size_at_180_degrees_is_kept() {
-    assert_the_line_is_kept("-1 0 0 -1 400 400", "-10 Tf 150 5 Td");
+fn each_letter_of_a_ligature_is_judged_where_it_stands() {
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /T def /CMapType 2 def \
+                1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <51> <00660069> endbfchar \
+                endcmap end end";
+    let cmap = format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len());
+    // The glyph runs from 198.5 to 204.5 and the box ends at 200: the first letter is inside it.
+    let content = "BT /F1 10 Tf 198.5 0 Td (Q) Tj ET";
+    let forms = [cmap, form([0.0, -3.0, 200.0, 10.0], "", content)];
+    let page = ("q 1 0 0 1 100 300 cm /Fm0 Do Q".to_string(), 5);
+    let document = document_in_font("/ToUnicode 4 0 R ", &forms, &[page]);
+    assert_eq!(layers(&document, 0).1, "f");
 }
 
-/// The line runs from the right edge of the box back to x 56, a point above the bottom of the box.
+/// A form that covers most of the page keeps the text outside its box.
 #[test]
-fn a_negative_horizontal_scaling_at_90_degrees_is_kept() {
-    assert_the_line_is_kept("0 1 -1 0 300 300", "10 Tf -100 Tz 200 1 Td");
-}
-
-/// The line stands 30 pt above the box.
-#[test]
-fn a_turned_line_with_a_negative_size_outside_the_box_is_dropped() {
-    let form = format!("BT /F1 10 Tf 0 0 Td ({INSIDE}) Tj ET\nBT /F1 -10 Tf 150 40 Td (DRAFT COPY) Tj ET\n");
-    assert_only_the_inside_line(document("0 1 -1 0 300 300", &form));
+fn a_form_that_wraps_the_page_keeps_its_text() {
+    let wrapper = form([0.0, 0.0, 612.0, 600.0], "", "BT /F1 10 Tf 0 700 Td (body) Tj ET");
+    let page = "q /Fm0 Do Q".to_string();
+    assert_holds(&document(&[wrapper], &[(page, 4)]), 0, "body", "page wrapper");
 }

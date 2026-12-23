@@ -195,6 +195,9 @@ pub(crate) struct CachedFormSpans {
     /// `paints_invisible_text`), relative to the Form's first sequence, so a hit drops the same
     /// unpainted white text as the walk that stored it.
     invisible: Vec<(usize, crate::geometry::Rect)>,
+    /// Sequence and glyph box centre of each span, relative to the Form's first sequence, so a hit inside
+    /// another form is clipped by that form's box as the walk would be.
+    centres: Vec<(usize, crate::geometry::Point)>,
     sequence_len: usize,
     pub(crate) descendants: FormDescendantPlacements,
     /// Weak references retain allocation identity without retaining font data.
@@ -233,6 +236,7 @@ impl CachedFormSpans {
             spans,
             pen_continuations: Vec::new(),
             invisible: Vec::new(),
+            centres: Vec::new(),
             sequence_len: sequence.len(),
             descendants,
             fonts,
@@ -282,6 +286,22 @@ impl CachedFormSpans {
             self.invisible
                 .iter()
                 .map(|&(sequence, bbox)| (sequence + sequence_start, bbox)),
+        );
+    }
+
+    pub(crate) fn with_centres(mut self, centres: &[(usize, crate::geometry::Point)], sequence_start: usize) -> Self {
+        self.centres = centres
+            .iter()
+            .filter_map(|&(sequence, centre)| Some((sequence.checked_sub(sequence_start)?, centre)))
+            .collect();
+        self
+    }
+
+    pub(crate) fn replay_centres(&self, destination: &mut Vec<(usize, crate::geometry::Point)>, sequence_start: usize) {
+        destination.extend(
+            self.centres
+                .iter()
+                .map(|&(sequence, centre)| (sequence + sequence_start, centre)),
         );
     }
 

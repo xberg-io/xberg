@@ -709,7 +709,7 @@ impl<'doc> TextExtractor<'doc> {
         tracing::trace!(target: LOG_TARGET, "PUSH space span with offset_semantic={}", span.offset_semantic);
 
         let invisible = super::paints_invisible_text(state);
-        self.push_span(span, state.render_mode, invisible);
+        self.push_span(span, state.render_mode, invisible, &text_matrix.multiply(&ctm));
 
         // Do NOT advance the text matrix here. The caller drives the
         // matrix forward by the *actual* TJ offset via
@@ -1121,7 +1121,7 @@ impl<'doc> TextExtractor<'doc> {
                 span.offset_semantic
             );
 
-            self.push_span(span, buffer.render_mode, buffer.invisible);
+            self.push_span(span, buffer.render_mode, buffer.invisible, &buffer.rendering);
         }
         Ok(())
     }
@@ -1176,7 +1176,8 @@ impl<'doc> TextExtractor<'doc> {
             let effective_font_size = font_size * across_scale;
             // A character advances along the baseline: the length of the image of the x unit vector
             // under `Tm × CTM` (ISO 32000-1 §9.4.4). A horizontal shear leaves it at `|a|`. ~keep
-            let advance_scale = text_matrix.multiply(&ctm).advance_scale();
+            let rendering = text_matrix.multiply(&ctm);
+            let advance_scale = rendering.advance_scale();
 
             let glyph_width_font_units = if let Some(widths) = simple_widths.as_ref() {
                 widths[char_code as usize]
@@ -1323,8 +1324,17 @@ impl<'doc> TextExtractor<'doc> {
                     let unpainted_white = drop_regions
                         .as_ref()
                         .is_some_and(|painted| !painted.iter().any(|region| region.intersects(&text_char.bbox)));
+                    // The pen is at `pos`; this character stands `char_index` widths along the baseline,
+                    // so its centre is half of `2 × char_index + 1` widths from there. ~keep
+                    let centre = xobjects::glyph_box_centre(
+                        pos,
+                        &rendering,
+                        (2 * char_index + 1) as f32 * char_width_device,
+                        effective_font_size,
+                    );
                     if let Some(hold) = self.emit_hold()
                         && !unpainted_white
+                        && self.inside_form_clips(centre)
                     {
                         super::marked_content::push_held(&mut self.chars, &mut self.char_holds, text_char, hold);
                     }

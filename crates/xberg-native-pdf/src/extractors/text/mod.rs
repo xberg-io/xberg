@@ -22,9 +22,8 @@ use crate::fonts::unicode_decode::{
     DecodePolicy, TextCharIter, decode_text_to_unicode, marks_symbol_font_losses, strip_subset_prefix,
     with_fallback_extraction_char_to_unicode, without_symbol_marker,
 };
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::layout::font_name::intern_font_name;
-use crate::layout::text_block::{matrix_mirrors, snap_run_angle};
 use crate::layout::{Color, FontName, FontWeight, TextChar, TextSpan};
 use crate::object::{Object, ObjectRef};
 use crate::pipeline::config::WordBoundaryMode;
@@ -1881,6 +1880,8 @@ struct TjBuffer {
     /// Pre-computed horizontal scale factor (CTM × text_matrix).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
+    /// `Tm × CTM` at the start of the run, for where its glyphs lie against a form's /BBox.
+    rendering: Matrix,
     /// The run keeps a horizontal baseline and slants its glyphs (see `Matrix::shears_upright_run`).
     sheared: bool,
     /// Display rotation of this run in degrees, snapped to a quadrant when near
@@ -2021,10 +2022,14 @@ fn edge_rounding_error(coordinate: f32) -> f32 {
 /// and 96% (dropped). ~keep
 const ROOMLESS_SPACE_OVERLAP: f32 = 0.9;
 
-/// The angle a run is laid out at, from the composed `CTM × T_m` rotation block,
-/// `θ = atan2(b, a)`, snapped by [`snap_run_angle`].
+/// Snap a run's display rotation (from the composed `CTM × T_m` rotation block,
+/// `θ = atan2(b, a)`) to the nearest of `0 / 90 / 180 / -90` when it is within
+/// `SNAP_TOL_DEG` of one, and treat everything within tolerance of `0` as exactly
+/// horizontal (`0.0`). Mirrored text (negative matrix determinant) is reported as
+/// its raw angle, not snapped, so it is never confused with a clean rotation.
 fn snap_run_rotation(combined: &Matrix) -> f32 {
-    let (a, b, c) = (combined.a, combined.b, combined.c);
+    const SNAP_TOL_DEG: f32 = 5.0;
+    let (a, b, c, d) = (combined.a, combined.b, combined.c, combined.d);
     // Pure horizontal/180° fast path: b and c ~ 0 covers both 0° (a,d > 0)
     // and 180° (a,d < 0) — sin(0°) and sin(180°) are both 0, so the
     // off-diagonal terms alone can't tell them apart. Check the sign of
@@ -2032,14 +2037,33 @@ fn snap_run_rotation(combined: &Matrix) -> f32 {
     if b.abs() < 1e-4 && c.abs() < 1e-4 {
         return if a < 0.0 { 180.0 } else { 0.0 };
     }
-    snap_run_angle(b.atan2(a).to_degrees(), run_is_mirrored(combined))
+    let mut deg = b.atan2(a).to_degrees();
+    while deg > 180.0 {
+        deg -= 360.0;
+    }
+    while deg <= -180.0 {
+        deg += 360.0;
+    }
+    // Mirror (det < 0): leave the raw angle; the reading-order path treats any
+    // non-zero rotation as a separate block regardless, and snapping a mirror to
+    // a quadrant would misrepresent it. ~keep
+    let det = a * d - b * c;
+    if det < 0.0 {
+        return if deg.abs() < SNAP_TOL_DEG { 0.0 } else { deg };
+    }
+    for &q in &[0.0_f32, 90.0, 180.0, -90.0] {
+        if (deg - q).abs() <= SNAP_TOL_DEG {
+            return q;
+        }
+    }
+    deg
 }
 
 /// Negative determinant of the composed text rendering matrix: the run is
 /// mirrored, so `rotation_degrees` alone cannot describe its frame (a mirrored
 /// 90° run and a clean 90° run carry the same angle but opposite across-axes).
 fn run_is_mirrored(combined: &Matrix) -> bool {
-    matrix_mirrors(combined.a, combined.b, combined.c, combined.d)
+    combined.a * combined.d - combined.b * combined.c < 0.0
 }
 
 impl TjBuffer {
@@ -2117,6 +2141,7 @@ impl TjBuffer {
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
+            rendering: state.text_matrix.multiply(&state.ctm),
             sheared: Matrix::shears_upright_run(&state.text_matrix, &state.ctm),
             rotation_degrees,
             mirrored: run_is_mirrored(&combined),
@@ -2548,6 +2573,10 @@ pub struct TextExtractor<'doc> {
     /// Painted regions of `invisible_text_page`, read at the first white glyph of a char run
     /// (`None` until then).
     char_painted_regions: Option<Option<Arc<Vec<Rect>>>>,
+    /// Sequence and glyph box centre on the page of each span drawn in a form, for the form clip.
+    span_centres: Vec<(usize, Point)>,
+    /// The clips of the figure forms whose content is running, outermost first.
+    form_clips: Vec<xobjects::FormClip>,
     /// Extracted characters (for backward compatibility)
     chars: Vec<TextChar>,
     /// Whether the last glyph that was not a space stood for more than one letter (a ligature).

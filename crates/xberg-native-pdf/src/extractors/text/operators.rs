@@ -525,7 +525,14 @@ impl<'doc> TextExtractor<'doc> {
                                                 !painted.iter().any(|region| region.intersects(&space_char.bbox))
                                             });
                                         if !unpainted_white {
-                                            self.push_char(space_char);
+                                            let rendering = text_matrix.multiply(&ctm);
+                                            let centre = xobjects::glyph_box_centre(
+                                                pos,
+                                                &rendering,
+                                                tx * rendering.advance_scale(),
+                                                effective_font_size,
+                                            );
+                                            self.push_char(space_char, centre);
                                         }
                                     }
 

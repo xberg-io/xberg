@@ -137,8 +137,9 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// `invisible` says the span paints no ink of its own ([`super::paints_invisible_text`]); such a
     /// span is noted so [`Self::drop_unpainted_invisible_text`] can drop it unless painted content
-    /// lies under it.
-    pub(super) fn push_span(&mut self, span: TextSpan, render_mode: u8, invisible: bool) {
+    /// lies under it. `rendering` is the `Tm × CTM` that placed the glyphs; a span drawn in a form records
+    /// the centre of its glyph box for the form clip.
+    pub(super) fn push_span(&mut self, span: TextSpan, render_mode: u8, invisible: bool, rendering: &Matrix) {
         if (!self.skip_nonpainting_text || !matches!(render_mode, 3 | 7))
             && let Some(hold) = self.emit_hold()
         {
@@ -149,6 +150,14 @@ impl<'doc> TextExtractor<'doc> {
             }
             if render_mode == 3 && self.xobject_depth == 0 {
                 self.ocr_layer_spans.insert(SpanKey::of(&span));
+            }
+            if self.xobject_depth != 0 {
+                let origin = Point {
+                    x: span.bbox.x,
+                    y: span.bbox.y,
+                };
+                let centre = xobjects::glyph_box_centre(origin, rendering, span.bbox.width, span.bbox.height);
+                self.span_centres.push((span.sequence, centre));
             }
             push_held(&mut self.spans, &mut self.span_holds, span, hold);
         }
@@ -203,9 +212,12 @@ impl<'doc> TextExtractor<'doc> {
             .clone()
     }
 
-    /// Emit a character, unless the current state suppresses it.
-    pub(super) fn push_char(&mut self, ch: TextChar) {
-        if let Some(hold) = self.emit_hold() {
+    /// Emit a character whose glyph box has its centre at `centre`, unless the current state or a
+    /// form clip suppresses it.
+    pub(super) fn push_char(&mut self, ch: TextChar, centre: Point) {
+        if let Some(hold) = self.emit_hold()
+            && self.inside_form_clips(centre)
+        {
             push_held(&mut self.chars, &mut self.char_holds, ch, hold);
         }
     }

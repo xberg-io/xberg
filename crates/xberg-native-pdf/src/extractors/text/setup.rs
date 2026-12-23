@@ -60,6 +60,8 @@ impl<'doc> TextExtractor<'doc> {
             nested_xobject_placements: Vec::new(),
             cached_xobject_refs: HashMap::new(),
             xobject_depth: 0,
+            form_clips: Vec::new(),
+            span_centres: Vec::new(),
             xobject_subtree_depth: Some(0),
             xobject_decode_count: 0,
             config,
@@ -276,6 +278,7 @@ impl<'doc> TextExtractor<'doc> {
         self.forget_drawn_end();
         self.pen_continuations.clear();
         self.ocr_layer_spans.clear();
+        self.span_centres.clear();
     }
 
     pub(crate) fn density_probe_font_height(&self) -> f32 {
