@@ -16,6 +16,22 @@ fn pdf() -> Vec<u8> {
             format!("/Artifact << /Type /Layout >> BDC\nq BT {mode} Tr /F1 11 Tf 72 {y} Td ({text}) Tj ET Q\nEMC\n")
         })
         .collect();
+    pdf_of(&content)
+}
+
+/// The spans of one `/Layout` text object that shows `operators` from one start point.
+fn layout_line(operators: &str) -> Vec<(String, Option<ArtifactType>)> {
+    let content = format!("/Artifact << /Type /Layout >> BDC\nq BT /F1 11 Tf 72 700 Td {operators} ET Q\nEMC\n");
+    let document = PdfDocument::from_bytes(pdf_of(&content)).expect("the fixture opens");
+    let spans = document.extract_spans(0).expect("page 0 reads");
+    spans
+        .into_iter()
+        .filter(|span| !span.text.trim().is_empty())
+        .map(|span| (span.text.trim().to_string(), span.artifact_type))
+        .collect()
+}
+
+fn pdf_of(content: &str) -> Vec<u8> {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
@@ -58,6 +74,50 @@ fn a_raw_read_holds_unpainted_layout_text_as_background() {
     assert_eq!(tag_of(HIDDEN), Some(ArtifactType::Background));
     assert_eq!(tag_of(CLIP_ONLY), Some(ArtifactType::Background));
     assert_eq!(tag_of(SHOWN), Some(ArtifactType::Layout));
+}
+
+/// A render mode change does not end a run of `Tj` strings by itself, so the invisible space that some producers
+/// show before a line would give the line its mode.
+#[test]
+fn shown_text_after_an_invisible_space_stays_layout_text() {
+    let spans = layout_line("3 Tr ( ) Tj 0 Tr (Shown after space) Tj");
+
+    assert_eq!(spans, [("Shown after space".to_string(), Some(ArtifactType::Layout))]);
+}
+
+#[test]
+fn unpainted_text_after_shown_text_is_background() {
+    let spans = layout_line("0 Tr (Shown first ) Tj 3 Tr (hidden tail) Tj");
+
+    assert_eq!(
+        spans,
+        [
+            ("Shown first".to_string(), Some(ArtifactType::Layout)),
+            ("hidden tail".to_string(), Some(ArtifactType::Background)),
+        ]
+    );
+}
+
+/// Bold by outline changes between fill and fill-and-stroke inside a word. Both modes paint, so the run goes on.
+#[test]
+fn a_change_between_painting_modes_keeps_one_word() {
+    let spans = layout_line("0 Tr (Out) Tj 2 Tr (lined) Tj 1 Tr (word) Tj");
+
+    assert_eq!(spans, [("Outlinedword".to_string(), Some(ArtifactType::Layout))]);
+}
+
+/// Two text arrays are two runs that the span merge would join, and a joined span has one tag.
+#[test]
+fn unpainted_and_shown_runs_do_not_join() {
+    let spans = layout_line("3 Tr [(Hidden head )] TJ 0 Tr [(shown tail)] TJ");
+
+    assert_eq!(
+        spans,
+        [
+            ("Hidden head".to_string(), Some(ArtifactType::Background)),
+            ("shown tail".to_string(), Some(ArtifactType::Layout)),
+        ]
+    );
 }
 
 #[test]

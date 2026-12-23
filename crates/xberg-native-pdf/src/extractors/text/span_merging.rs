@@ -182,6 +182,15 @@ impl<'doc> TextExtractor<'doc> {
                 }
             };
 
+            // ~keep A joined span has one tag. A background run joined to a shown run would give the shown text
+            // its tag, or the background text the other one.
+            let is_background = |span: &TextSpan| span.artifact_type == Some(ArtifactType::Background);
+            if is_background(&current) != is_background(&span) {
+                merged.push(current);
+                current_span = Some(span);
+                continue;
+            }
+
             // Spans drawn under different writing modes must never merge,
             // even when their baselines coincide. A horizontal (`wmode=0`)
             // span advances along x; a vertical (`wmode=1`) span advances
