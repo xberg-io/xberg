@@ -1055,7 +1055,6 @@ async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error()
                 )
             });
         if warning.message.starts_with("OCR did not finish") {
-            eprintln!("limit {secs}s: the whole read was given up");
             continue;
         }
         let first_unread: usize = warning
@@ -1064,7 +1063,6 @@ async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error()
             .nth(1)
             .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
             .unwrap_or_else(|| panic!("the warning names no page: {}", warning.message));
-        eprintln!("limit {secs}s: page {first_unread} is the first unread one");
         if first_unread == 2 {
             continue;
         }
