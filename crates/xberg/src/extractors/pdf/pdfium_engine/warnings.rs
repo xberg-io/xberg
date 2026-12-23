@@ -175,6 +175,7 @@ mod tests {
     fn quiet_config() -> ExtractionConfig {
         ExtractionConfig {
             pdf_options: Some(quiet_pdf_options()),
+            output_format: OutputFormat::Plain,
             ..Default::default()
         }
     }
@@ -193,7 +194,10 @@ mod tests {
 
     #[test]
     fn should_warn_about_the_default_enabled_table_and_form_options_only() {
-        let warnings = messages(&ExtractionConfig::default());
+        let warnings = messages(&ExtractionConfig {
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        });
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(warnings[0].contains("extract_tables"));
         assert!(warnings[1].contains("extract_form_fields"));
