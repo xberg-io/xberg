@@ -31,27 +31,18 @@ don't map cleanly onto Markdown's fixed-column pipe-table syntax.
 
 ## Building
 
-`build.rs` downloads the librevenge and libwpd release tarballs (checksum
-verified) and compiles them from source together with the shim into one
-static library, using the C++ toolchain via the `cc` crate. Both libraries
-are built against their **MPL-2.0** arm.
-
-Downloaded sources are cached in a workspace-relative directory (derived from
-`OUT_DIR`) so they survive `cargo clean`, mirroring `xberg-tesseract`. Override
-the location with `XBERG_LIBWPD_CACHE_DIR`.
+`build.rs` decompresses the librevenge, libwpd and boost-header archives
+committed under `vendor/` (checksum verified) and compiles them together with
+the shim into one static library, using the C++ toolchain via the `cc` crate.
+Nothing is downloaded and no system boost is needed. See
+[`vendor/PROVENANCE.md`](vendor/PROVENANCE.md) for the upstream sources.
 
 ### Requirements
 
 - A C++17 compiler.
-- **boost headers.** librevenge and libwpd both use header-only `boost::spirit`
-  at build time. Install boost (`brew install boost`, `apt-get install
-  libboost-dev`, or on Windows `vcpkg install boost-spirit:x64-windows-static-md
-  boost-serialization:x64-windows-static-md`)
-  or point `BOOST_INCLUDE_DIR` at a directory containing `boost/version.hpp`.
-- zlib (librevenge's zip stream links against it) — system zlib on
-  Linux/macOS, or `vcpkg install zlib:x64-windows-static-md` on Windows
-  (resolved via `VCPKG_ROOT`/`VCPKG_INSTALLATION_ROOT`, matching the
-  `x64-windows-static-md` triplet this workspace's CI installs it with).
+- zlib for librevenge's zip stream: built from source by `libz-sys` on Linux
+  and macOS; on Windows with MSVC, `vcpkg install zlib:x64-windows-static-md`
+  (resolved via `VCPKG_ROOT`/`VCPKG_INSTALLATION_ROOT`).
 
 ## Platform support
 
@@ -62,7 +53,8 @@ toolchain.
 
 ## Licensing
 
-This crate is MIT. libwpd and librevenge are used under their MPL-2.0 arm; their
-source is fetched at build time and is not redistributed in this repository.
-MPL-2.0 is file-level copyleft and permits static linking into a
-differently-licensed larger work.
+This crate is MIT. libwpd and librevenge are used under their MPL-2.0 arm, and
+their unmodified source archives are redistributed under `vendor/`. librevenge's
+OLE2 reader (`RVNGOLEStream`) is derived from POLE and carries a BSD-3-Clause
+notice, and the boost headers are BSL-1.0. MPL-2.0 is file-level copyleft and
+permits static linking into a differently-licensed larger work.

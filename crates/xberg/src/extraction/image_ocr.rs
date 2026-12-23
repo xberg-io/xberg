@@ -1081,15 +1081,15 @@ mod tests {
         assert_eq!(images[0].data, png, "the returned image keeps its alpha");
     }
 
-    /// Issue #4716: a transparent picture whose colour channels carry content must reach the
-    /// backend as stored, not composited onto a new background.
+    /// Issue #4868: dark labels on a transparent canvas whose hidden pixels are stored as black
+    /// must reach OCR composited onto white, so black ink is not read on a black background.
     #[tokio::test]
     #[serial_test::serial]
-    async fn transparent_picture_with_content_reaches_ocr_as_stored() {
+    async fn transparent_picture_with_dark_content_reaches_ocr_on_white() {
         crate::plugins::register_ocr_backend(Arc::new(test_support::PixelsBackend::default()))
             .expect("register pixels OCR backend");
         let _registration = RegistrationGuard(test_support::PIXELS_BACKEND_NAME);
-        let mut picture = image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 0]));
+        let mut picture = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
         picture.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
         picture.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
         let mut png = Vec::new();
@@ -1114,7 +1114,7 @@ mod tests {
             .expect("embedded-image OCR must succeed");
 
         let read = images[0].ocr_result.as_ref().expect("OCR result");
-        assert_eq!(read.content, "[10, 20, 30, 40, 50, 60]");
+        assert_eq!(read.content, "[10, 20, 30, 147, 152, 157, 255, 255, 255]");
         assert_eq!(images[0].data, png, "the returned image is unchanged");
     }
 

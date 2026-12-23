@@ -65,6 +65,12 @@ impl ChunkSizer for TokenizerBackendSizer {
             None => chunk.chars().count(),
         }
     }
+
+    /// A prefix the backend counts as nothing is sized by its characters, which says nothing
+    /// about a longer text that the backend does count.
+    fn prefix_can_reject(&self, prefix: &str) -> bool {
+        self.0.count_tokens(prefix) != 0
+    }
 }
 
 #[cfg(feature = "chunking-tokenizers")]
@@ -462,8 +468,10 @@ mod tests {
     }
 
     #[cfg(feature = "chunking-tokenizers")]
-    #[test]
-    fn tokenizer_backend_counting_nothing_in_whitespace_is_not_a_failure() {
+    mod tokenizer_backend {
+        use super::*;
+        use crate::chunking::text_splitter::TextSplitter;
+
         struct WordTokenizer;
         impl crate::plugins::Plugin for WordTokenizer {
             fn name(&self) -> &str {
@@ -484,11 +492,27 @@ mod tests {
                 text.split_whitespace().count()
             }
         }
-        let sizer = TokenizerBackendSizer(Arc::new(WordTokenizer));
-        let mark = tokenizer_failure_mark();
 
-        assert_eq!(sizer.try_size(" \n\n "), Some(0));
-        assert_eq!(sizer.size(" \n\n "), 4, "the splitter keeps the character fallback");
-        assert_eq!(tokenizer_failure_since(mark), None);
+        #[test]
+        fn tokenizer_backend_counting_nothing_in_whitespace_is_not_a_failure() {
+            let sizer = TokenizerBackendSizer(Arc::new(WordTokenizer));
+            let mark = tokenizer_failure_mark();
+
+            assert_eq!(sizer.try_size(" \n\n "), Some(0));
+            assert_eq!(sizer.size(" \n\n "), 4, "the splitter keeps the character fallback");
+            assert_eq!(tokenizer_failure_since(mark), None);
+        }
+
+        #[test]
+        fn leading_whitespace_prefix_does_not_reject_a_fitting_section() {
+            let text = "\n".to_owned() + &" ".repeat(600) + "\nword\n\nend";
+            let config = ChunkConfig::new(64)
+                .with_sizer(TokenizerBackendSizer(Arc::new(WordTokenizer)))
+                .with_trim(false);
+
+            let chunks = TextSplitter::new(config).chunks(&text).collect::<Vec<_>>();
+
+            assert_eq!(chunks, [text.as_str()]);
+        }
     }
 }

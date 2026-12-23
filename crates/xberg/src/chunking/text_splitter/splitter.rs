@@ -545,18 +545,27 @@ where
         if retry == Retry::SkipSemantic {
             return (None, None);
         }
+        let mut previous_level = None;
         self.chunk_sizer.find_correct_level(
             self.cursor,
             &self.capacity,
             self.semantic_split
                 .levels_in_remaining_text(self.cursor)
                 .filter_map(|level| {
+                    let lower_level = previous_level.replace(level);
                     self.semantic_split
                         .semantic_chunks(self.cursor, remaining_text, level)
                         .next()
-                        .map(|(_, str)| (level, str))
+                        .map(|(_, str)| (level, str, lower_level))
                 })
-                .filter(|&(_, str)| !(retry != Retry::First && is_mark_only(str))),
+                .filter(|&(_, str, _)| !(retry != Retry::First && is_mark_only(str))),
+            |lower_level, section_end| {
+                lower_level
+                    .into_iter()
+                    .flat_map(|level| self.semantic_split.semantic_chunks(self.cursor, remaining_text, level))
+                    .map(|(offset, str)| offset + str.len())
+                    .take_while(move |end| *end <= section_end)
+            },
             self.trim,
         )
     }
@@ -605,10 +614,11 @@ where
             self.cursor,
             &self.capacity,
             FallbackLevel::iter()
-                .filter_map(|level| level.sections(window).next().map(|(_, str)| (level, str)))
-                .filter(|&(level, str)| {
+                .filter_map(|level| level.sections(window).next().map(|(_, str)| (level, str, None)))
+                .filter(|&(level, str, _)| {
                     !(retry != Retry::First && level == FallbackLevel::Sentence && is_mark_only(str))
                 }),
+            |_, _| std::iter::empty(),
             self.trim,
         );
 

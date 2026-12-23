@@ -1023,7 +1023,10 @@ mod build_tesseract {
         if target_macos {
             println!("cargo:rustc-link-lib=c++");
         } else if is_android_target(&target) {
+            // `libc++_static.a` does not contain the ABI library. `.cargo/config.toml` sets
+            // `CXXSTDLIB` so `cc` does not add `libc++_shared.so`, which no artifact ships. ~keep
             println!("cargo:rustc-link-lib=c++_static");
+            println!("cargo:rustc-link-lib=c++abi");
             println!("cargo:rustc-link-lib=log");
         } else if target_linux {
             if target_musl {
