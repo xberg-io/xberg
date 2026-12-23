@@ -935,6 +935,10 @@ fn rows_holding_line(line_counts: &TokenCounts, rows: &[TokenCounts]) -> Option<
         (0..rows.len()).find_map(|start| {
             let mut joined = TokenCounts::new();
             for (offset, row) in rows[start..].iter().enumerate() {
+                // Other lines took all its words. The rows around it are not neighbours. ~keep
+                if row.is_empty() {
+                    return None;
+                }
                 for (token, count) in row {
                     *joined.entry(token.clone()).or_insert(0) += count;
                 }

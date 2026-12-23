@@ -136,6 +136,18 @@ fn row_lines_pay_before_a_longer_note_made_of_two_rows() {
 }
 
 #[test]
+fn a_row_that_another_line_took_keeps_the_rows_around_it_apart() {
+    let doc = page(&["gamma delta", "alpha beta epsilon zeta"]);
+    let tables = [table(
+        0.0,
+        1.0,
+        &[&["alpha", "beta"], &["gamma", "delta"], &["epsilon", "zeta"]],
+    )];
+
+    assert_eq!(kept(&doc, &tables), "alpha beta epsilon zeta");
+}
+
+#[test]
 fn a_line_of_two_whole_rows_leaves() {
     let doc = page(&["Year Total 1967 377"]);
     let tables = [table(0.0, 1.0, &[&["Year", "Total"], &["1967", "377"]])];
