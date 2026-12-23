@@ -38,6 +38,7 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): Overprint removal respects text size and direction.** Two copies are one only within half the text size across the line (at most 2 pt) and in the same direction.
 - **(pdf): A show string past 32,767 bytes is read whole.**
 - **(pdf): No decimal point is invented between digit runs.** The split-box merge that joined `123456` and `72` as `123456.72` is removed (upstream #2694).
 

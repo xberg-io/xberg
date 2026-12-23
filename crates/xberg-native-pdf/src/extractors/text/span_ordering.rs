@@ -373,30 +373,40 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// Geometric check — require BOTH position AND text to match. Split out
     /// of `deduplicate_overlapping_spans` unchanged, for file size. ~keep
-    fn is_geometric_duplicate_span(
-        span: &TextSpan,
-        y_rounded: i32,
-        x: f32,
-        prev_y_rounded: Option<i32>,
-        prev_x: Option<f32>,
-        prev_text: Option<&str>,
-    ) -> bool {
-        let (Some(prev_y), Some(prev_x_val), Some(prev_txt)) = (prev_y_rounded, prev_x, prev_text) else {
+    fn is_geometric_duplicate_span(span: &TextSpan, previous: Option<&TextSpan>) -> bool {
+        let Some(previous) = previous else {
             return false;
         };
         let char_count = span.text.chars().count().max(1) as f32;
         let per_glyph_width = (span.bbox.width / char_count).max(0.1);
         let threshold = (per_glyph_width * Self::DEDUP_OVERLAP_RATIO).min(Self::DEDUP_OVERLAP_CAP_PT);
-        y_rounded == prev_y && (x - prev_x_val).abs() < threshold && span.text == prev_txt
+        span.bbox.y.round() == previous.bbox.y.round()
+            && (span.bbox.y - previous.bbox.y).abs() < Self::same_line_reach(span, span.bbox.height)
+            && (span.bbox.x - previous.bbox.x).abs() < threshold
+            && span.text == previous.text
+            && Self::same_direction(span.rotation_degrees, previous.rotation_degrees)
+    }
+
+    /// How far apart two copies of one run may lie across their line: within half
+    /// the run's size, so lines of small text set closer than 2 pt stay apart. ~keep
+    pub(crate) fn same_line_reach(span: &TextSpan, cross_extent: f32) -> f32 {
+        let size = span.font_size.abs().max(cross_extent.abs()).max(0.1);
+        (0.5 * size).min(2.0)
+    }
+
+    /// Runs drawn from one origin in different directions are different text. ~keep
+    pub(crate) fn same_direction(a: f32, b: f32) -> bool {
+        let difference = (a - b).rem_euclid(360.0);
+        !(1.0..=359.0).contains(&difference)
     }
 
     /// Content-based deduplication — require positions to OVERLAP. Split out
     /// of `deduplicate_overlapping_spans`. Short runs are included so a fake-bold
     /// overprint is deduplicated, on the per-glyph advance bar PHASE 1 uses, so
     /// repeated letters a full advance apart are not confused with one. ~keep
-    fn is_content_duplicate_span(span: &TextSpan, seen_content: &AHashMap<String, Vec<(f32, f32)>>) -> bool {
+    fn is_content_duplicate_span(span: &TextSpan, seen_content: &AHashMap<String, Vec<(f32, f32, f32)>>) -> bool {
         // A quarter-turned run advances along the page's Y axis, so the overlap
-        // bar applies to Y and the 2 pt line tolerance to X. ~keep
+        // bar applies to Y and the line tolerance to X. ~keep
         let vertical = (span.rotation_degrees.rem_euclid(180.0) - 90.0).abs() < 45.0;
         let advance_extent = if vertical { span.bbox.height } else { span.bbox.width };
         let per_glyph_width = (advance_extent / span.text.chars().count().max(1) as f32).max(0.1);
@@ -405,14 +415,15 @@ impl<'doc> TextExtractor<'doc> {
         } else {
             (per_glyph_width * Self::DEDUP_OVERLAP_RATIO).min(Self::DEDUP_OVERLAP_CAP_PT)
         };
+        let line_reach = Self::same_line_reach(span, if vertical { span.bbox.width } else { span.bbox.height });
         seen_content.get(&span.text).is_some_and(|seen| {
-            seen.iter().any(|(prev_x_val, prev_y_val)| {
+            seen.iter().any(|(prev_x_val, prev_y_val, prev_rotation)| {
                 let (along, cross) = if vertical {
                     ((span.bbox.y - prev_y_val).abs(), (span.bbox.x - prev_x_val).abs())
                 } else {
                     ((span.bbox.x - prev_x_val).abs(), (span.bbox.y - prev_y_val).abs())
                 };
-                cross < 2.0 && along < x_bar
+                cross < line_reach && along < x_bar && Self::same_direction(span.rotation_degrees, *prev_rotation)
             })
         })
     }
@@ -435,27 +446,15 @@ impl<'doc> TextExtractor<'doc> {
         let old_len = self.spans.len();
         let spans = std::mem::take(&mut self.spans);
         let mut deduplicated: Vec<TextSpan> = Vec::with_capacity(old_len);
-        let mut prev_y_rounded: Option<i32> = None;
-        let mut prev_x: Option<f32> = None;
         // The most recent positions a string was kept at: one slot misses an overprint. ~keep
         const MAX_TRACKED_POSITIONS: usize = 32;
-        let mut seen_content: AHashMap<String, Vec<(f32, f32)>> = AHashMap::new();
+        let mut seen_content: AHashMap<String, Vec<(f32, f32, f32)>> = AHashMap::new();
 
         let mut geometric_skips = 0;
         let mut content_skips = 0;
 
         for span in spans {
-            let y_rounded = span.bbox.y.round() as i32;
-            let x = span.bbox.x;
-
-            let geometric_duplicate = Self::is_geometric_duplicate_span(
-                &span,
-                y_rounded,
-                x,
-                prev_y_rounded,
-                prev_x,
-                deduplicated.last().map(|kept| kept.text.as_str()),
-            );
+            let geometric_duplicate = Self::is_geometric_duplicate_span(&span, deduplicated.last());
             let content_duplicate = Self::is_content_duplicate_span(&span, &seen_content);
 
             if geometric_duplicate {
@@ -463,13 +462,11 @@ impl<'doc> TextExtractor<'doc> {
             } else if content_duplicate {
                 content_skips += 1;
             } else {
-                prev_y_rounded = Some(y_rounded);
-                prev_x = Some(x);
                 let at = seen_content.entry(span.text.clone()).or_default();
                 if at.len() == MAX_TRACKED_POSITIONS {
                     at.remove(0);
                 }
-                at.push((span.bbox.x, span.bbox.y));
+                at.push((span.bbox.x, span.bbox.y, span.rotation_degrees));
                 deduplicated.push(span);
             }
         }
@@ -523,10 +520,11 @@ impl<'doc> TextExtractor<'doc> {
     /// overflow-checked build (observed on 1008.3918v2.pdf). Split out of
     /// `dedup_stroke_fill_overlap` unchanged, for file size. ~keep
     fn grid_has_iou_duplicate(
-        grid: &AHashMap<(i32, i32), Vec<crate::geometry::Rect>>,
+        grid: &AHashMap<(i32, i32), Vec<(crate::geometry::Rect, f32)>>,
         cx: i32,
         cy: i32,
         b: &crate::geometry::Rect,
+        rotation: f32,
         threshold: f32,
     ) -> bool {
         for gx in cx.saturating_sub(1)..=cx.saturating_add(1) {
@@ -534,7 +532,9 @@ impl<'doc> TextExtractor<'doc> {
                 let Some(others) = grid.get(&(gx, gy)) else {
                     continue;
                 };
-                if others.iter().any(|other| Self::bbox_iou(b, other) >= threshold) {
+                if others.iter().any(|(other, drawn)| {
+                    Self::same_direction(rotation, *drawn) && Self::bbox_iou(b, other) >= threshold
+                }) {
                     return true;
                 }
             }
@@ -555,7 +555,7 @@ impl<'doc> TextExtractor<'doc> {
         // finds every match the full scan would. Only runs for text ≥ 2 chars
         // (shorter candidates rely on downstream positional dedup). ~keep
         const CELL: f32 = 16.0;
-        type Grid = AHashMap<(i32, i32), Vec<crate::geometry::Rect>>;
+        type Grid = AHashMap<(i32, i32), Vec<(crate::geometry::Rect, f32)>>;
         let mut seen: AHashMap<String, Grid> = AHashMap::new();
         let mut kept: Vec<TextSpan> = Vec::with_capacity(old_len);
         let mut skipped = 0usize;
@@ -571,11 +571,15 @@ impl<'doc> TextExtractor<'doc> {
             let cy = ((b.y + b.height * 0.5) / CELL).floor() as i32;
             let is_dup = seen
                 .get(&key)
-                .is_some_and(|grid| Self::grid_has_iou_duplicate(grid, cx, cy, &b, 0.7));
+                .is_some_and(|grid| Self::grid_has_iou_duplicate(grid, cx, cy, &b, span.rotation_degrees, 0.7));
             if is_dup {
                 skipped += 1;
             } else {
-                seen.entry(key).or_default().entry((cx, cy)).or_default().push(b);
+                seen.entry(key)
+                    .or_default()
+                    .entry((cx, cy))
+                    .or_default()
+                    .push((b, span.rotation_degrees));
                 kept.push(span);
             }
         }

@@ -5,6 +5,7 @@
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
 use super::*;
+use crate::extractors::TextExtractor;
 use crate::text::cjk_ranges::is_vertical_text_cjk;
 
 /// The rotated reading frame a page's spans were mapped into.
@@ -1046,8 +1047,9 @@ impl PdfDocument {
                     // Without the text comparison, distinct lines that happen to
                     // overlap spatially (e.g., due to small Tm-scaled offsets)
                     // would be silently dropped. ~keep
-                    let y_same = (prev.bbox.y - span.bbox.y).abs() < 2.0;
-                    if y_same
+                    let line_reach = TextExtractor::same_line_reach(span, span.bbox.height);
+                    if (prev.bbox.y - span.bbox.y).abs() < line_reach
+                        && TextExtractor::same_direction(prev.rotation_degrees, span.rotation_degrees)
                         && span.bbox.x >= prev.bbox.x - 0.5
                         && span_end_x <= prev_end_x + 0.5
                         && span.text == prev.text
