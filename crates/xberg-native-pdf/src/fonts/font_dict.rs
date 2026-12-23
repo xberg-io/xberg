@@ -5754,10 +5754,12 @@ impl FontInfo {
         let Some(name) = self.diff_glyph_names.get(&code) else {
             return false;
         };
-        // A decimal name counts only where it was applied to the encoding. ~keep
+        // A decimal name counts only where it was applied to the encoding, which it never is for a
+        // Type 3 font, even when its base encoding gives the same character. ~keep
         glyph_name_to_unicode_string(name).is_some()
-            || matches!(&self.encoding, Encoding::Custom(map)
-                if decimal_glyph_name_to_unicode(name).is_some_and(|c| map.get(&code) == Some(&c)))
+            || (self.subtype != "Type3"
+                && matches!(&self.encoding, Encoding::Custom(map)
+                    if decimal_glyph_name_to_unicode(name).is_some_and(|c| map.get(&code) == Some(&c))))
     }
 
     /// Check if this is a symbolic font based on FontDescriptor flags.

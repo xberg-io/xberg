@@ -100,3 +100,12 @@ fn a_type3_font_does_not_read_decimal_glyph_names_as_character_codes() {
     let text = extract_font("Type3", "", "Drawn", 32, "[1 /72 /105]", "0102");
     assert!(!text.contains('H') && !text.contains('i'), "{text:?}");
 }
+
+#[test]
+fn a_type3_decimal_name_does_not_override_the_symbol_table() {
+    // The base encoding gives code 97 an `a`, the same character `/97` spells.
+    assert_eq!(
+        extract_font("Type3", "/BaseEncoding /WinAnsiEncoding", "Symbol", 4, "[97 /97]", "61"),
+        "\u{03B1}"
+    );
+}
