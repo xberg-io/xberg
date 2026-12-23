@@ -13,7 +13,7 @@ mod helpers;
 use async_trait::async_trait;
 use helpers::{BytesInput, extract_bytes_document_blocking, extract_bytes_documents_blocking};
 use std::sync::Arc;
-use xberg::core::config::{ExtractionConfig, OcrConfig, PageConfig};
+use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat, PageConfig};
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::PageContent;
 use xberg::{ExtractInput, ExtractedDocument, FileExtractionConfig, XbergError};
@@ -175,6 +175,7 @@ fn ocr_config(keep_native_content: bool) -> ExtractionConfig {
             keep_native_content,
             ..Default::default()
         }),
+        output_format: OutputFormat::Plain,
         use_cache: false,
         ..Default::default()
     }
@@ -184,6 +185,7 @@ fn ocr_config(keep_native_content: bool) -> ExtractionConfig {
 fn text_layer_config() -> ExtractionConfig {
     ExtractionConfig {
         ocr_mode: xberg::OcrMode::Disabled,
+        output_format: OutputFormat::Plain,
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()

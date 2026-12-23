@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use xberg::text::redaction::redact_with_entities;
 use xberg::{
-    ExternalRedactionFinding, ExtractInput, ExtractedDocument, ExtractionConfig, RedactionConfig,
+    ExternalRedactionFinding, ExtractInput, ExtractedDocument, ExtractionConfig, OutputFormat, RedactionConfig,
     extract_with_external_redaction,
 };
 
@@ -87,6 +87,7 @@ fn should_filter_file_findings_below_the_score_threshold() {
 #[tokio::test]
 async fn should_filter_request_scoped_findings_below_the_score_threshold() {
     let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
         redaction: Some(RedactionConfig {
             min_score: Some(0.8),
             ..Default::default()

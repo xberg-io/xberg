@@ -3519,6 +3519,7 @@ mod tests {
         std::fs::write(&path, content).unwrap();
         let config = crate::core::config::ExtractionConfig {
             use_cache: false,
+            output_format: crate::core::config::OutputFormat::Plain,
             ..Default::default()
         };
 

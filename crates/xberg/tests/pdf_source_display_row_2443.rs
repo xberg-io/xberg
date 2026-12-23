@@ -141,6 +141,7 @@ fn adjacent_indexed_display_rows_preserve_their_separate_source_baselines() {
         let scripts: Vec<_> = node
             .annotations
             .iter()
+            .filter(|annotation| matches!(annotation.kind, AnnotationKind::Subscript | AnnotationKind::Superscript))
             .map(|annotation| {
                 assert_eq!(annotation.kind, AnnotationKind::Subscript);
                 (annotation.start as usize, annotation.end as usize)

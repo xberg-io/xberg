@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use serial_test::serial;
 use std::borrow::Cow;
 use std::sync::Arc;
-use xberg::core::config::{ExtractionConfig, PostProcessorConfig};
+use xberg::core::config::{ExtractionConfig, OutputFormat, PostProcessorConfig};
 use xberg::core::pipeline::{clear_processor_cache, run_pipeline};
 use xberg::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::plugins::registry::get_post_processor_registry;
@@ -170,7 +170,10 @@ async fn test_pipeline_empty_no_processors() {
     clear_processor_registry();
 
     let doc = mock_doc("original content");
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let processed = run_pipeline(doc, &config).await.expect("Async operation failed");
     assert_eq!(processed.content, "original content");
@@ -275,6 +278,7 @@ async fn test_pipeline_postprocessing_disabled() {
 
     let doc = mock_doc("start");
     let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
         postprocessor: Some(PostProcessorConfig {
             enabled: false,
             enabled_processors: None,
