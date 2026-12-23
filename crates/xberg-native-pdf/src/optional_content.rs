@@ -71,7 +71,8 @@ pub fn compute_default_off_ocgs(doc: &PdfDocument) -> HashSet<String> {
         None => return off,
     };
 
-    let base_state = d_dict.get("BaseState").and_then(|o| o.as_name()).unwrap_or("ON");
+    let base_state_obj = resolve_indirect(d_dict.get("BaseState"), doc);
+    let base_state = base_state_obj.as_deref().and_then(Object::as_name).unwrap_or("ON");
     let on_set = collect_ocg_name_set(d_dict.get("ON"), doc);
     let off_set = collect_ocg_name_set(d_dict.get("OFF"), doc);
 
@@ -251,19 +252,14 @@ fn collect_ocmd_ocg_names(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<Object> {
 /// optional-content scope (OCG or OCMD).
 ///
 /// Semantics:
-///  - **OCG** (dict has `/Name`): excluded iff the name is in `excluded`.
+///  - **OCG** (dict has `/Name` and is not an OCMD): excluded iff the name is in `excluded`.
 ///  - **OCMD** (dict has `/Type /OCMD`): if `/VE` is present, evaluate the
 ///    visibility expression tree (`/And`, `/Or`, `/Not`); otherwise apply
 ///    the `/P` policy (`AnyOn` default) over the `/OCGs` membership where
 ///    `on = !excluded`. Content is excluded iff the result is "hidden".
 pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocument, excluded: &HashSet<String>) -> bool {
-    if let Some(ocg_name) = props_dict.get("Name") {
-        return ocg_name_is_excluded(ocg_name, excluded);
-    }
-
-    if let Some(Object::Name(t)) = props_dict.get("Type")
-        && t == "OCMD"
-    {
+    // An OCMD may carry a `/Name` too, so `/Type` decides which dictionary this is. ~keep
+    if props_dict.get("Type").and_then(Object::as_name) == Some("OCMD") {
         // /VE takes precedence over /P per ISO 32000-1 §8.11.2.4. ~keep
         if let Some(ve) = props_dict.get("VE") {
             return !evaluate_visibility_expression(ve, doc, excluded);
@@ -283,7 +279,9 @@ pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocumen
         return ocmd_is_hidden(&names, policy, excluded);
     }
 
-    false
+    props_dict
+        .get("Name")
+        .is_some_and(|name| ocg_name_is_excluded(name, excluded))
 }
 
 /// Evaluate an OCMD `/VE` visibility expression to a boolean visibility state.
