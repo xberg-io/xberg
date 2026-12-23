@@ -5,7 +5,7 @@ use crate::core::config::layout::TableOverlapPreference;
 use crate::pdf::hierarchy::SegmentData;
 use crate::pdf::structure::{deduplicate_overlapping_tables, printed_words_held};
 use crate::types::internal::InternalDocument;
-use crate::types::{BoundingBox, Table};
+use crate::types::Table;
 
 /// The scale that turns the fractions of a box into coordinates of the size of page points.
 const PAGE_SPAN: f64 = 1000.0;

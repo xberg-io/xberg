@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::BoundingBox;
 use crate::types::internal::OcrWordBox;
 
 fn table(rows: &[&[&str]]) -> Table {
