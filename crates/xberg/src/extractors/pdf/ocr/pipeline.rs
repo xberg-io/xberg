@@ -1429,6 +1429,8 @@ struct MixedOcrContext<'a> {
     native_words_covered_pages: ahash::AHashSet<u32>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     native_ink_owned_pages: ahash::AHashSet<u32>,
+    /// The redrawn OCR rows of each margin-only page (see `OcrReadEvidence::band_redrawn_rows`).
+    band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     alternative_raster_pages: ahash::AHashSet<u32>,
     page_mean_confidence: ahash::AHashMap<u32, f64>,
@@ -1815,6 +1817,7 @@ impl<'a> MixedOcrContext<'a> {
             native_words_covered_pages: ahash::AHashSet::new(),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             native_ink_owned_pages: ahash::AHashSet::new(),
+            band_redrawn_rows: ahash::AHashMap::new(),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             alternative_raster_pages: ahash::AHashSet::new(),
             page_mean_confidence: ahash::AHashMap::new(),
@@ -1923,6 +1926,7 @@ impl<'a> MixedOcrContext<'a> {
                 .single_native_type0_page
                 .filter(|_| self.page_count == 1 && idx == 0)
                 .map(std::sync::Arc::from),
+            band_kept: self.pages.band_kept.to_vec(),
             ..Default::default()
         }
     }
@@ -3386,6 +3390,7 @@ impl MixedOcrContext<'_> {
         if let Some(matched) = read_evidence.matched_layer_occurrences {
             self.matched_layer_occurrences.insert(page_number, matched);
         }
+        self.band_redrawn_rows.extend(read_evidence.band_redrawn_rows);
         if noise_verdicts.iter().any(|verdict| !verdict.discarded) {
             self.noise_verdict_pages.insert(page_number);
         }
@@ -4210,6 +4215,9 @@ impl MixedOcrContext<'_> {
             upright_width,
             upright_height,
         );
+        // After the undo: a read that was turned back has no word boxes left (see `undo_result_rotation`). ~keep
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        self.capture_band_redrawn_rows(page_idx, &extraction_result);
         if let Some(usage) = extraction_result.llm_usage.take() {
             self.accumulated_llm_usage.extend(usage);
         }
@@ -4294,6 +4302,33 @@ impl MixedOcrContext<'_> {
         }
         self.ocr_results.insert(page_number, extraction_result.content);
         Ok(())
+    }
+
+    /// Record the redrawn OCR rows of a margin-only page (see `OcrReadEvidence::band_redrawn_rows`). The word
+    /// boxes of the read are fractions of the raster of the whole page: a read that was turned back has none,
+    /// and a page with raw margins is not read from that raster. ~keep
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    fn capture_band_redrawn_rows(&mut self, page_idx: usize, extraction_result: &crate::types::ExtractedDocument) {
+        let page_number = (page_idx + 1) as u32;
+        let Some(document) = extraction_result.ocr_internal_document.as_ref() else {
+            return;
+        };
+        let rows = super::native_word_coverage::redrawn_rows_of_read(
+            (self.render_doc.as_ref(), page_idx),
+            (self.pages.band_kept, page_number),
+            self.config.pdf_options.as_ref(),
+            &document.ocr_word_lines,
+            super::hidden_layer::preview_byte_limit(self.config),
+            &|| {
+                self.config
+                    .cancel_token
+                    .as_ref()
+                    .is_some_and(|token| token.is_cancelled())
+            },
+        );
+        if !rows.is_empty() {
+            self.band_redrawn_rows.insert(page_number, rows);
+        }
     }
 
     /// Records how much of a probed page's hidden layer lies on the words of the page's read. A read in
@@ -5259,6 +5294,7 @@ impl MixedOcrContext<'_> {
         };
         if let Some(layers) = layers {
             let mut geometry = MergeGeometrySession::new(self.content, self.config);
+            let no_redrawn_rows = ahash::AHashSet::new();
             for (page_number, text) in accepted_replacements.iter_mut() {
                 if geometry.cancelled() {
                     break;
@@ -5357,6 +5393,7 @@ impl MixedOcrContext<'_> {
                             source,
                             read,
                             super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
+                            self.band_redrawn_rows.get(page_number).unwrap_or(&no_redrawn_rows),
                         )
                     } else {
                         mixed_layer_lines_to_put_first(
@@ -6565,6 +6602,7 @@ async fn extract_with_ocr_with_unpruned_text(
             content,
             raw_page_paragraphs: &raw_page_paragraphs,
             band_kept: &band_kept,
+            band_redrawn: &read_evidence.band_redrawn_rows,
         },
         text,
         page_texts,
@@ -6606,7 +6644,7 @@ fn budget_retry_backend(
     // to validate before a source retry could replace the read. ~keep
     if !render_refused_by_source_image_budget(&failed.error)
         || config.requests_scanned_pages()
-        || !super::document::native_preservation_is_automatic(config, 1)
+        || !super::document::budget_recovery_preserves_native(config, 1)
         || config.pages.as_ref().is_some_and(|pages| pages.insert_page_markers)
         || !uses_default_ocr_pipeline(ocr)
         // A language change is a different recognition request, not a render recovery. ~keep
@@ -6766,7 +6804,8 @@ pub(crate) struct PageOcrHints {
     /// has chosen its output, a page whose OCR text is judged recognition noise gets its layer
     /// first.
     pub(crate) native_page_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
-    /// The margin-only pages of a whole-document run: the OCR read of each keeps its native band lines.
+    /// The margin-only pages: the OCR read of each keeps its native band lines, and a page read records
+    /// which of its rows redraw the text layer.
     pub(crate) band_kept: Vec<u32>,
     /// The layers the mixed route's page decision compares each page's OCR text with, for the
     /// per-page calls that carry no `native_page_layers`.
@@ -6861,6 +6900,9 @@ pub(super) struct OcrReadEvidence {
     /// The read words shown at a native word's own place (see `read_words_at_native_place`).
     #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
     native_placed_words: std::collections::HashSet<String>,
+    /// For each margin-only page, the keys of the OCR rows that read only glyph ink of the text layer over a
+    /// flat ground (see `redrawn_row_keys`).
+    band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
 }
 
 #[cfg(all(
@@ -8656,6 +8698,7 @@ fn with_run_layers_first(
             run.verdicts,
             run.page_index_offset,
             config,
+            run.band_redrawn,
             remaining,
         );
         if let Some(warning) = super::super::unmapped_glyphs::lost_glyph_warning(lost, config) {
@@ -8716,6 +8759,8 @@ struct RunLayerSources<'a> {
     content: Option<&'a bytes::Bytes>,
     raw_page_paragraphs: &'a [RunPageParagraphs],
     band_kept: &'a [u32],
+    /// The redrawn OCR rows of each margin-only page of the run (see `OcrReadEvidence::band_redrawn_rows`).
+    band_redrawn: &'a ahash::AHashMap<u32, ahash::AHashSet<String>>,
 }
 
 #[cfg(all(
@@ -9513,6 +9558,7 @@ async fn run_ocr_pipeline_stages(
                             not(target_arch = "wasm32")
                         ))]
                         region_replay_raster: read_evidence.region_replay_raster,
+                        band_redrawn_rows: read_evidence.band_redrawn_rows,
                         ..Default::default()
                     }
                 };
@@ -9567,6 +9613,7 @@ async fn run_ocr_pipeline_stages(
                             content: inputs.content,
                             raw_page_paragraphs: &stage_raw_paragraphs,
                             band_kept: &band_kept,
+                            band_redrawn: &selected_read_evidence.band_redrawn_rows,
                         },
                         text,
                         stage_page_texts,
@@ -9697,6 +9744,7 @@ async fn run_ocr_pipeline_stages(
                     content: inputs.content,
                     raw_page_paragraphs: &raw_page_paragraphs,
                     band_kept: &band_kept,
+                    band_redrawn: &read_evidence.band_redrawn_rows,
                 },
                 text,
                 page_texts,
@@ -10376,6 +10424,8 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
         bbox.y1 = y0.max(y1);
     };
     if let Some(doc) = result.ocr_internal_document.as_mut() {
+        // The word boxes are fractions of the raster as it was read, and are not turned back with the rest. ~keep
+        doc.ocr_word_lines.clear();
         let raw_resize = result.raw_ocr_source_frame.is_some();
         for element in &mut doc.elements {
             if let Some(bbox) = element.bbox.as_mut() {
@@ -11042,6 +11092,7 @@ mod mixed_fallback_furniture_tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         };
         PdfParagraph {

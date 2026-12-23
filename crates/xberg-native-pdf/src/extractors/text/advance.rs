@@ -680,7 +680,7 @@ impl<'doc> TextExtractor<'doc> {
             char_widths: vec![space_width],
             char_x_offsets: Vec::new(),
             heading_level: None,
-            rotation_degrees: snap_run_rotation(&state.ctm.multiply(&state.text_matrix)),
+            rotation_degrees: snap_run_rotation(&state.text_matrix.multiply(&state.ctm)),
             wmode: state.text_wmode,
             text_rise: if state.font_size > 0.0 {
                 state.text_rise / state.font_size
@@ -691,9 +691,18 @@ impl<'doc> TextExtractor<'doc> {
             ligature_glyph: false,
             inferred_space_offsets: vec![0],
             sheared: false,
-            mirrored: run_is_mirrored(&state.ctm.multiply(&state.text_matrix)),
+            mirrored: run_is_mirrored(&state.text_matrix.multiply(&state.ctm)),
             page_rotation_applied: 0,
             ink_extent: None,
+            style: self.read_styles.then(|| {
+                crate::layout::TextStyles::new(
+                    crate::layout::TextStyle::of_fill(
+                        Color::new(state.fill_color_rgb.0, state.fill_color_rgb.1, state.fill_color_rgb.2),
+                        state.fills_default_black(),
+                    ),
+                    1,
+                )
+            }),
         };
         self.span_sequence_counter += 1;
 
@@ -982,7 +991,7 @@ impl<'doc> TextExtractor<'doc> {
             let width = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
             let total_width = width * buffer.user_h_scale;
             // A word drawn a second time on itself (faux bold) goes before the span is built. ~keep
-            buffer.drop_redrawn_draws();
+            let redrawn = buffer.drop_redrawn_draws();
 
             // Use pre-computed values from buffer creation (avoids
             // matrix multiply + sqrt + HashMap lookup per flush) ~keep
@@ -1043,6 +1052,10 @@ impl<'doc> TextExtractor<'doc> {
                 }
             }
 
+            let style = self
+                .read_styles
+                .then(|| buffer.text_styles(&text, TjBuffer::styles_fit(redrawn, &text)))
+                .flatten();
             let mut span = TextSpan {
                 provenance: None,
                 text,
@@ -1092,6 +1105,7 @@ impl<'doc> TextExtractor<'doc> {
                 mirrored: buffer.mirrored,
                 page_rotation_applied: 0,
                 ink_extent: None,
+                style,
             };
             span.set_ink_x_range(buffer.user_ink_range());
             self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
@@ -1228,7 +1242,7 @@ impl<'doc> TextExtractor<'doc> {
             let (r, g, b) = fill_color_rgb;
             let color = Color::new(r, g, b);
 
-            let final_matrix = ctm.multiply(&text_matrix);
+            let final_matrix = text_matrix.multiply(&ctm);
             let rotation_degrees = final_matrix.b.atan2(final_matrix.a).to_degrees();
 
             let char_count = glyph.chars.len();

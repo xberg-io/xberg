@@ -736,6 +736,20 @@ impl<'doc> TextExtractor<'doc> {
                     merged_char_count,
                     "char_widths must stay in lockstep with merged text"
                 );
+                // The style runs ride along in the same lockstep and decide nothing. ~keep
+                if let Some(runs) = current.style.as_mut() {
+                    let carried = span.style.as_ref().is_some_and(|other| {
+                        runs.append(
+                            current_chars_before,
+                            merged_char_count.saturating_sub(span_char_count),
+                            span_char_count,
+                            other,
+                        )
+                    });
+                    if !carried {
+                        current.style = None;
+                    }
+                }
 
                 // Preserve the merged-in glyph's TRUE origin for scrambled-RTL
                 // producers (e.g. /ReversedChars + per-glyph /ActualText Arabic,

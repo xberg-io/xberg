@@ -5,10 +5,17 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(feature = "office")]
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 mod helpers;
 use helpers::extract_bytes_document;
+
+fn plain_config() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    }
+}
 
 /// An `<outline>` with a `_note` attribute should have the note text present
 /// in the extracted content, associated with its outline item.
@@ -49,7 +56,7 @@ async fn should_not_include_note_text_when_outline_has_no_underscore_note_attrib
   </body>
 </opml>"#;
 
-    let result = extract_bytes_document(opml, "text/x-opml", &ExtractionConfig::default())
+    let result = extract_bytes_document(opml, "text/x-opml", &plain_config())
         .await
         .expect("Should extract OPML without _note attribute");
 
@@ -103,7 +110,7 @@ async fn should_surface_note_when_outline_has_no_text_attribute() {
   </body>
 </opml>"#;
 
-    let result = extract_bytes_document(opml, "text/x-opml", &ExtractionConfig::default())
+    let result = extract_bytes_document(opml, "text/x-opml", &plain_config())
         .await
         .expect("Should extract OPML with empty-text outline carrying a _note");
 

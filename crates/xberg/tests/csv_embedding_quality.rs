@@ -3,12 +3,15 @@
 mod helpers;
 use helpers::extract_bytes_document;
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 /// Header and data rows should use the shared space-separated table rendering.
 #[tokio::test]
 async fn test_csv_preserves_header_value_association() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let csv = b"Name,Age,City\nAlice,30,NYC\nBob,25,LA\n";
 
     let result = extract_bytes_document(csv, "text/csv", &config).await.unwrap();
@@ -19,7 +22,10 @@ async fn test_csv_preserves_header_value_association() {
 /// Rows should remain one line each without extractor-specific labels.
 #[tokio::test]
 async fn test_csv_row_grouping() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let csv = b"Name,Score\nAlice,95\nBob,88\nCarol,72\n";
 
     let result = extract_bytes_document(csv, "text/csv", &config).await.unwrap();
@@ -30,7 +36,10 @@ async fn test_csv_row_grouping() {
 /// Empty cells should retain their column position in canonical table rendering.
 #[tokio::test]
 async fn test_csv_skips_empty_values() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let csv = b"Name,Age,City\nAlice,,NYC\nBob,25,LA\n";
 
     let result = extract_bytes_document(csv, "text/csv", &config).await.unwrap();
@@ -41,7 +50,10 @@ async fn test_csv_skips_empty_values() {
 /// The tables field should still contain the full parsed structure.
 #[tokio::test]
 async fn test_csv_tables_field_unchanged() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let csv = b"Name,Age\nAlice,30\nBob,25\n";
 
     let result = extract_bytes_document(csv, "text/csv", &config).await.unwrap();
@@ -55,7 +67,10 @@ async fn test_csv_tables_field_unchanged() {
 /// Rows shorter than the header should not panic; extra headers are skipped.
 #[tokio::test]
 async fn test_csv_short_row_no_panic() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let csv = b"Name,Age,City\nAlice,30\nBob,25,LA\n";
 
     let result = extract_bytes_document(csv, "text/csv", &config).await.unwrap();
@@ -66,7 +81,10 @@ async fn test_csv_short_row_no_panic() {
 /// Rows where all cells are empty should be omitted entirely.
 #[tokio::test]
 async fn test_csv_all_empty_data_rows() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let csv = b"Name,Age\n,,\nAlice,30\n";
 
     let result = extract_bytes_document(csv, "text/csv", &config).await.unwrap();
@@ -77,7 +95,10 @@ async fn test_csv_all_empty_data_rows() {
 /// When no header is detected, should fall back to space-separated output.
 #[tokio::test]
 async fn test_csv_no_header_fallback() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let csv = b"Alice,NYC,Engineer\nBob,LA,Designer\n";
 
     let result = extract_bytes_document(csv, "text/csv", &config).await.unwrap();
@@ -93,7 +114,10 @@ async fn test_csv_no_header_fallback() {
 /// Header-only CSV (no data rows) should still produce output.
 #[tokio::test]
 async fn test_csv_header_only() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let csv = b"Name,Age,City\n";
 
     let result = extract_bytes_document(csv, "text/csv", &config).await.unwrap();
@@ -110,7 +134,10 @@ async fn test_csv_real_file_header_value() {
         return;
     }
     let content = std::fs::read(&path).unwrap();
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let result = extract_bytes_document(&content, "text/csv", &config).await.unwrap();
 

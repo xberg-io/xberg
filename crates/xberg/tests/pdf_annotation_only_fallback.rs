@@ -1,6 +1,6 @@
 #![cfg(feature = "pdf")]
 
-use xberg::core::config::{ExtractInput, OcrConfig, PdfConfig};
+use xberg::core::config::{ExtractInput, OcrConfig, OutputFormat, PdfConfig};
 use xberg::{ExtractionConfig, ResultFormat, extract};
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -230,9 +230,16 @@ fn extraction_config() -> ExtractionConfig {
     }
 }
 
+fn plain_extraction_config() -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..extraction_config()
+    }
+}
+
 #[tokio::test]
 async fn should_recover_visible_annotation_text_when_native_page_body_is_empty() {
-    let config = extraction_config();
+    let config = plain_extraction_config();
     let result = extract(
         ExtractInput::from_bytes(rotated_pdf(None, AnnotationOptions::default()), PDF_MIME, None),
         &config,
@@ -265,7 +272,7 @@ async fn should_recover_visible_annotation_text_when_native_page_body_is_empty()
 
 #[tokio::test]
 async fn should_not_include_free_text_annotation_when_native_body_is_non_empty() {
-    let config = extraction_config();
+    let config = plain_extraction_config();
     let result = extract(
         ExtractInput::from_bytes(
             rotated_pdf(Some(BODY_TEXT), AnnotationOptions::default()),
@@ -374,7 +381,7 @@ async fn should_not_recover_contents_hidden_inside_normal_appearance() {
 
 #[tokio::test]
 async fn should_recover_visible_contents_when_normal_appearance_is_absent() {
-    let config = extraction_config();
+    let config = plain_extraction_config();
     let result = extract(
         ExtractInput::from_bytes(
             rotated_pdf(
@@ -398,7 +405,7 @@ async fn should_recover_visible_contents_when_normal_appearance_is_absent() {
 
 #[tokio::test]
 async fn should_recover_annotation_into_its_exact_page_and_element() {
-    let config = extraction_config();
+    let config = plain_extraction_config();
     let result = extract(
         ExtractInput::from_bytes(
             two_page_pdf_with_second_page_annotation([100.0, 100.0, 250.0, 140.0], None),
@@ -483,7 +490,7 @@ async fn should_not_recover_annotation_outside_crop_box() {
 
 #[tokio::test]
 async fn should_recover_reversed_free_text_rectangle() {
-    let config = extraction_config();
+    let config = plain_extraction_config();
     let result = extract(
         ExtractInput::from_bytes(
             rotated_pdf(
@@ -692,7 +699,7 @@ async fn should_retain_each_page_from_document_capable_backend_on_byte_input() {
         document_called: None,
     }))
     .expect("document OCR backend must register");
-    let mut config = extraction_config();
+    let mut config = plain_extraction_config();
     config.ocr_mode = xberg::OcrMode::Force;
     config.ocr = Some(OcrConfig {
         enabled: true,

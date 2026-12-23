@@ -195,6 +195,10 @@ impl BoxBounds {
         self.intersection_area(other) / self.area().min(other.area()).max(1.0)
     }
 
+    fn same_place_share(&self, other: &Self) -> f64 {
+        self.intersection_area(other) / self.area().max(other.area()).max(1.0)
+    }
+
     fn to_u32_geometry(self) -> OcrBoundingGeometry {
         let left = self.left.max(0.0).round() as u32;
         let top = self.top.max(0.0).round() as u32;
@@ -700,6 +704,8 @@ struct LineChange {
     new_text: String,
     bounds: BoxBounds,
     added_words: Vec<AddedWord>,
+    /// Every word of the changed line, in the order of `new_text`.
+    words: Vec<Word>,
 }
 
 #[derive(Clone, Debug)]
@@ -712,27 +718,36 @@ struct NewLine {
     before_line: Option<usize>,
 }
 
-fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
-    if candidate.key.is_empty() {
+/// Whether `known` already occupies the place `candidate` maps to, whatever either reads there.
+///
+/// Two reads of one printed word may disagree on its text; adding the second reading beside the
+/// first prints both. A shared place therefore keeps one word: the default read's word stays and
+/// the candidate word is skipped, while a candidate word at a place the default read left empty
+/// is still added. Same-text boxes shifted within a word height also coincide.
+fn word_shares_place(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
+    if known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE
+        || (!candidate.key.is_empty()
+            && known.key == candidate.key
+            && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE)
+    {
+        return true;
+    }
+    if candidate.key.is_empty() || known.key != candidate.key {
         return false;
     }
     let tolerance = (mapped.height() * SAME_WORD_TOLERANCE).max(12.0);
-    existing.iter().any(|known| {
-        known.key == candidate.key
-            && (known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
-                || ((known.bounds.center_x() - mapped.center_x()).abs() <= tolerance
-                    && (known.bounds.center_y() - mapped.center_y()).abs() <= tolerance))
-    })
+    (known.bounds.center_x() - mapped.center_x()).abs() <= tolerance
+        && (known.bounds.center_y() - mapped.center_y()).abs() <= tolerance
+}
+
+fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
+    existing.iter().any(|known| word_shares_place(known, candidate, mapped))
 }
 
 fn coincides_anywhere(primary: &[TextLine], candidate: &Word, mapped: &BoxBounds) -> bool {
-    primary.iter().any(|line| {
-        line.words.iter().any(|known| {
-            !candidate.key.is_empty()
-                && known.key == candidate.key
-                && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE
-        })
-    })
+    primary
+        .iter()
+        .any(|line| word_coincides(&line.words, candidate, mapped))
 }
 
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
@@ -840,6 +855,7 @@ fn merge_line(
         new_text,
         bounds,
         added_words: added,
+        words,
     })
 }
 

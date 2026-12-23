@@ -9,7 +9,8 @@ use std::path::Path;
 use tempfile::tempdir;
 use xberg::core::mime::validate_mime_type;
 use xberg::{
-    ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionResult, detect_mime_type, extract, extract_batch,
+    ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionResult, OutputFormat, detect_mime_type, extract,
+    extract_batch,
 };
 
 fn trim_trailing_newlines(value: &str) -> &str {
@@ -51,7 +52,10 @@ async fn test_extract_file_basic() {
     let mut file = File::create(&file_path).expect("Operation failed");
     file.write_all(b"Hello, Xberg!").expect("Operation failed");
 
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
     let result = extract(file_input(&file_path, None), &config).await;
 
     assert!(result.is_ok(), "Basic file extraction should succeed");
