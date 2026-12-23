@@ -335,6 +335,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **wordperfect:** three Greek characters in WordPerfect 5 documents decode correctly (capital sigma, final sigma, rho symbol), and UTF-8 text or HTML with non-ASCII characters is no longer detected as WordPerfect.
 - **security:** caller extraction config may no longer set LLM transport or credential fields under `redaction.ner.llm` (`api_key`, `base_url`, `load_env`, `headers`, `providers`, `bedrock`, `credential_provider`), and a remote REST or MCP caller may not add, change or wake that stage unless the server operator defines it unchanged or sets `XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1`.
 - **extract:** plain-text extraction runs its decode and paragraph build on the blocking pool for inputs at or above `OFFLOAD_MIN_TEXT_BYTES` and checks cancellation while it builds, so `extraction_timeout_secs` returns `Timeout` near the limit on bytes, file and batch routes instead of running synchronously past it; large plain-text inputs now stop promptly when the deadline arrives (GHSA-gf6x-xfm2-phfc).
 - **structured:** a batch whose only validation errors are explicit null values on object fields (type, enum or const mismatch) keeps its valid fields and blank nulls with a partial-success outcome when no batch validates strictly; missing required fields, wrong non-null values and cross-field or other schema violations still reject the batch. `per_batch_errors` now records one entry per validation error for the batch instead of one per failed batch, keeping the `batch {idx}: schema validation failed: ...` prefix and appending the JSON pointer as `(at {pointer})`. Core-only follow-up: callers that strip schema-rejected nulls before validation, such as the enterprise structured post-processor tracked by xberg-io/xberg-enterprise#3537, must preserve explicit nulls or use recovery for this behavior to apply (#4771).
@@ -652,6 +653,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **wordperfect:** the vendored libwpd is an unreleased upstream snapshot (`95274434`, the future 0.10.4) that fixes an integer wrap in a stream bounds check and hangs and excessive memory use on damaged files.
 - **wordperfect:** the vendored librevenge is 0.0.7 (was 0.0.6), which hardens its OLE2 and Zip readers against damaged input; an OLE2 container whose block chain is longer than the file is now rejected instead of being sized from the chain.
 - **pdf:** embedded-file collection now bounds the `/EmbeddedFiles` name-tree walk by `security_limits.max_files_in_archive` entries and `security_limits.max_archive_size` aggregate encoded stream bytes before cloning stream content, stopping with one processing warning instead of cloning a stream for every `/Names` entry.
 

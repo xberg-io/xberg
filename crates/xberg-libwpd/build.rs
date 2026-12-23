@@ -46,9 +46,9 @@ mod build_libwpd {
     use std::path::{Path, PathBuf};
 
     const LIBREVENGE_VERSION: &str = "0.0.7";
-    const LIBWPD_VERSION: &str = "0.10.3";
+    const LIBWPD_VERSION: &str = "0.10.3+git95274434";
     const LIBREVENGE_SHA256: &str = "0b1b6e777bf2de9a73043dd3aeaebc22223b29d42a975f748f94c5ced50a95ab";
-    const LIBWPD_SHA256: &str = "ca3575282acff8c952c12160433ad7e73e803ff3f070b8442c7ffa1f3a19f9ae";
+    const LIBWPD_SHA256: &str = "c3a57bdbf915bb8c7f8409316f61bf9370e7b8cb7cfa479bd17eb4749915dabc";
     // Our own `bcp` output, not a third-party download, but pinned anyway so an
     // accidental corruption of the committed archive fails the build loudly
     // (see vendor/PROVENANCE.md). ~keep
@@ -224,7 +224,7 @@ mod build_libwpd {
     /// not. GCC/clang accept the narrowing (which is why only MSVC failed), so the
     /// cast is a no-op everywhere else.
     ///
-    /// The vendored source is re-extracted from `vendor/libwpd-0.10.3.tar.gz` into
+    /// The vendored source is re-extracted from `vendor/libwpd-0.10.3+git95274434.tar.gz` into
     /// `OUT_DIR` on every build, so we patch that fresh copy rather than the
     /// committed tarball — patching the tarball would break the `LIBWPD_SHA256`
     /// provenance invariant. Panics if the anchor is gone so a future libwpd bump
@@ -264,7 +264,7 @@ mod build_libwpd {
         );
         let wpd = extract(
             out_dir,
-            "libwpd-0.10.3.tar.gz",
+            "libwpd-0.10.3+git95274434.tar.gz",
             Some(LIBWPD_SHA256),
             &format!("libwpd-{LIBWPD_VERSION}"),
         );
@@ -336,7 +336,7 @@ mod build_libwpd {
         println!("cargo:rerun-if-changed=src/shim.cpp");
         println!("cargo:rerun-if-changed=src/msvc_compat.h");
         println!("cargo:rerun-if-changed=vendor/librevenge-0.0.7.tar.gz");
-        println!("cargo:rerun-if-changed=vendor/libwpd-0.10.3.tar.gz");
+        println!("cargo:rerun-if-changed=vendor/libwpd-0.10.3+git95274434.tar.gz");
         println!("cargo:rerun-if-changed=vendor/boost-subset.tar.gz");
 
         if targeting_windows() {
