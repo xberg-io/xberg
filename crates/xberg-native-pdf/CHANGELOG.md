@@ -22,6 +22,9 @@ and in the upstream project itself.
   `PdfDocument::dropped_white_text_spans()` returns `(page index, span count)` for each page that dropped some.
 - **(pdf): `Color::is_white()` tells whether every channel of a colour reaches the white-paint threshold.**
   The text reader and the painted-region check use the same threshold.
+- **(pdf): `FormExtractor::field_is_hidden` reports whether a form field's widget is suppressed by `/F` (`Invisible`, `Hidden`, or `NoView`), resolving indirect `/F` entries and treating a `/Kids` field as hidden only when all its kids are hidden.**
+- **(pdf): `PdfDocument::extract_page_spans_filtered_with_options` (doc-hidden) extracts ordered page spans with optional-content layers excluded and optional CMSY witnesses.**
+  The structured extraction path uses it to omit default-off optional-content layers in Markdown, Djot, and HTML output.
 
 ### Removed
 
@@ -41,6 +44,7 @@ and in the upstream project itself.
 - **(pdf): Overprint removal respects text size and direction.** The position checks treat two copies as one only within half the text size across the line (at most 2 pt); every overprint check requires the same direction.
 - **(pdf): A show string past 32,767 bytes is read whole.**
 - **(pdf): No decimal point is invented between digit runs.** The split-box merge that joined `123456` and `72` as `123456.72` is removed (upstream #2694).
+- **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 
 ## [1.0.1] - 2026-08-20
