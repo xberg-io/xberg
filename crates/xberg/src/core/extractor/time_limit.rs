@@ -20,6 +20,25 @@ pub(crate) const PARTIAL_RESULT_GRACE: Duration = Duration::from_secs(10);
 
 const WARNING_SOURCE: &str = "timeout";
 
+/// The wait of a timer around a whole entry point: a batch input or a server job. Paced page reads
+/// end by themselves at the limit, so that the text they keep is returned; the outer timer gives
+/// them [`PARTIAL_RESULT_GRACE`] to do it. Any other work gets no time beyond `limit`.
+pub(crate) async fn await_outer<F>(
+    future: &mut F,
+    limit: Duration,
+    token: Option<&CancellationToken>,
+) -> std::result::Result<F::Output, tokio::time::error::Elapsed>
+where
+    F: std::future::Future + Unpin,
+{
+    match tokio::time::timeout(limit, &mut *future).await {
+        Err(_elapsed) if token.is_some_and(CancellationToken::has_paced_reads) => {
+            tokio::time::timeout(PARTIAL_RESULT_GRACE, future).await
+        }
+        outcome => outcome,
+    }
+}
+
 /// Starts the limit on `token`: records its deadline for the post-processing stages that check it
 /// between batches (a model call that never yields keeps the timeout future from firing).
 pub(super) fn arm(token: Option<&CancellationToken>, secs: u64) {
@@ -50,7 +69,8 @@ pub(super) fn for_entry_point(
     })
 }
 
-/// The limit passed. Asks an extraction whose page loop is running on `token` to stop at the
+/// The limit passed. Asks an extraction whose page loop is running on `token`, or whose page reads
+/// are paced, to stop at the
 /// next page boundary and returns the token to await the extraction for [`PARTIAL_RESULT_GRACE`]
 /// more. Any other extraction is cancelled and gets the timeout error at once.
 pub(super) fn begin_grace(
@@ -61,7 +81,7 @@ pub(super) fn begin_grace(
     if token.is_some_and(CancellationToken::is_cancelled) {
         return Err(XbergError::Cancelled);
     }
-    match token.filter(|token| token.page_loop_running()) {
+    match token.filter(|token| token.keeps_partial_result()) {
         Some(token) => {
             token.request_stop();
             Ok(token)

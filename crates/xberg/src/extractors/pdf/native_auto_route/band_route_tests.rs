@@ -299,7 +299,7 @@ async fn gate_of_three_pages(scope: GateScope) -> AutoGate {
         route.outlined_ocr_pages.margin_only = vec![3];
         let mut routing = OcrRoutingState::default();
         let independent = independent_gate_decision(&route, &text, scope);
-        evaluate_auto_gate(&mut route, &mut routing, &text, scope, independent)
+        evaluate_auto_gate(&mut route, &mut routing, &text, scope, independent, &[])
             .await
             .expect("the gate evaluates")
             .1

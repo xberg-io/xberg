@@ -110,6 +110,11 @@ fn add_text(operators: &mut String, rows: &[usize], scale: f32, bottom: f32, ren
 fn make_raster() -> Stream {
     let mut operators = String::new();
     add_text(&mut operators, COMPLETE, 1.0, 0.0, 0, None);
+    raster_of(operators)
+}
+
+/// A picture of the text that `operators` draw on one page.
+fn raster_of(operators: String) -> Stream {
     let vector = PdfDocument::from_bytes(page_pdf(operators, None)).expect("open synthetic source page");
     let rendered = rendering::render_page(&vector, 0, &rendering::RenderOptions::with_dpi(RASTER_DPI))
         .expect("render independent vector source text");
@@ -843,4 +848,236 @@ async fn confident_ocr_keeps_an_invisible_layer_that_lies_off_the_words_of_the_p
     for word in junk_words(PARTIAL) {
         assert!(kept.contains(&word.as_str()), "the layer word {word} was replaced");
     }
+}
+
+/// A hidden layer whose letters and digits are all replaced by symbols, so that it holds no text.
+fn symbol_layer(rows: &[usize]) -> String {
+    const SYMBOLS: &[u8] = b"!#$%+=?@^{|}~";
+    let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\n".to_owned();
+    add_text(&mut operators, rows, 1.0, 0.0, 3, None);
+    for &index in rows {
+        let text = LINES[index].1;
+        let junk: String = text
+            .chars()
+            .map(|c| match c {
+                ' ' => ' ',
+                other => char::from(SYMBOLS[(u32::from(other) as usize) % SYMBOLS.len()]),
+            })
+            .collect();
+        operators = operators.replace(&format!("({text})"), &format!("({junk})"));
+    }
+    operators
+}
+
+fn default_config_with_pages() -> ExtractionConfig {
+    ExtractionConfig {
+        ocr: None,
+        ..default_tesseract()
+    }
+}
+
+#[tokio::test]
+async fn a_default_config_reads_a_scanned_page_whose_hidden_layer_holds_only_symbols() {
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let native = extract(
+        &pdf,
+        &ExtractionConfig {
+            ocr_mode: xberg::OcrMode::Disabled,
+            ..default_config_with_pages()
+        },
+    )
+    .await;
+    assert!(!native.content.chars().any(char::is_alphanumeric), "{}", native.content);
+
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+    assert!(automatic.metadata.ocr_used);
+    assert_eq!(words(&automatic), expected(COMPLETE));
+}
+
+#[tokio::test]
+async fn a_symbol_layer_page_is_read_inside_a_document_with_native_pages() {
+    let mut native_operators = String::new();
+    add_text(&mut native_operators, COMPLETE, 1.0, 0.0, 0, None);
+    let pdf = pages_pdf(vec![
+        (native_operators, None),
+        (symbol_layer(COMPLETE), Some(make_raster())),
+    ]);
+
+    let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+    for page in 0..2 {
+        assert_page_words(&automatic, page, &expected(COMPLETE));
+    }
+    assert!(
+        automatic.pages.as_ref().expect("pages")[0].ocr_confidence.is_none(),
+        "the native page was read by OCR"
+    );
+}
+
+/// A scan of a table of zero amounts under a hidden layer that says the same.
+fn amounts_scan(rows: &[&str]) -> (Vec<u8>, usize) {
+    let text = |render_mode: u8| {
+        let mut operators = format!("BT /F1 12 Tf {render_mode} Tr\n");
+        for (index, row) in rows.iter().enumerate() {
+            let y = 720 - 22 * index;
+            let row = row.replace('(', "\\(").replace(')', "\\)");
+            writeln!(operators, "1 0 0 1 72 {y} Tm ({row}) Tj").expect("write a row");
+        }
+        operators.push_str("ET\n");
+        operators
+    };
+    let layer = format!("q 612 0 0 792 0 0 cm /Scan Do Q\n{}", text(3));
+    let dollars = rows.iter().map(|row| row.matches('$').count()).sum();
+    (page_pdf(layer, Some(raster_of(text(0)))), dollars)
+}
+
+#[tokio::test]
+async fn a_hidden_layer_of_zero_amounts_is_not_read() {
+    let dashes = ["$ -    $ -    ( $ - )    $ -    % -    $ -    ** $ -"; 12];
+    let mut headed = vec!["Quarterly Balance Sheet"];
+    headed.extend(dashes);
+    for rows in [&dashes[..], &headed[..]] {
+        let (pdf, dollars) = amounts_scan(rows);
+
+        let automatic = extract(&pdf, &default_config_with_pages()).await;
+
+        assert!(!automatic.metadata.ocr_used, "{}", automatic.content);
+        assert_eq!(automatic.content.matches('$').count(), dollars, "{}", automatic.content);
+    }
+}
+
+/// A render that runs on past the time limit and its grace leaves both time limits due when it
+/// returns. The text layer must still come back.
+#[cfg(feature = "bundle-tessdata-eng")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
+    use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
+
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let config = ExtractionConfig {
+        extraction_timeout_secs: Some(3),
+        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            RenderAdmissionDecision::Admit
+        })),
+        ..default_config_with_pages()
+    };
+
+    let document = extract(&pdf, &config).await;
+
+    assert!(!document.content.trim().is_empty(), "the text layer was lost");
+    assert!(
+        !document.content.chars().any(char::is_alphanumeric),
+        "{}",
+        document.content
+    );
+    assert!(
+        document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "timeout"),
+        "{:?}",
+        document.processing_warnings
+    );
+}
+
+/// The batch entry point has its own timer around each input. It must give the same grace.
+#[cfg(feature = "bundle-tessdata-eng")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch() {
+    use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
+
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let config = ExtractionConfig {
+        extraction_timeout_secs: Some(3),
+        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            RenderAdmissionDecision::Admit
+        })),
+        ..default_config_with_pages()
+    };
+    let inputs = vec![ExtractInput::from_bytes(pdf, "application/pdf", None)];
+
+    let batch = xberg::extract_batch(inputs, &config).await.expect("the batch runs");
+
+    assert!(batch.errors.is_empty(), "{:?}", batch.errors);
+    let document = &batch.results[0];
+    assert!(!document.content.trim().is_empty(), "the text layer was lost");
+    assert!(
+        document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "timeout"),
+        "{:?}",
+        document.processing_warnings
+    );
+}
+
+// ~keep Needs an unoptimized build: an optimized one reads the pages before the shortest limit.
+#[cfg(all(feature = "bundle-tessdata-eng", debug_assertions))]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error() {
+    const SCANS: usize = 40;
+    let mut native_operators = String::new();
+    add_text(&mut native_operators, COMPLETE, 1.0, 0.0, 0, None);
+    let raster = make_raster();
+    let mut pages = vec![(native_operators, None)];
+    pages.extend((0..SCANS).map(|_| (symbol_layer(COMPLETE), Some(raster.clone()))));
+    let pdf = pages_pdf(pages);
+
+    // A loaded host can read no page within a limit, or meet a page slower than every page before
+    // it. The limit is then tried longer.
+    for secs in [6, 12, 24, 48, 96] {
+        let config = ExtractionConfig {
+            extraction_timeout_secs: Some(secs),
+            concurrency: Some(xberg::core::config::ConcurrencyConfig {
+                max_threads: Some(1),
+                ..Default::default()
+            }),
+            ..default_config_with_pages()
+        };
+        let input = ExtractInput::from_bytes(pdf.clone(), "application/pdf", None);
+        let mut batch = match xberg::extract(input, &config).await {
+            Err(xberg::XbergError::Timeout { .. }) => continue,
+            other => other.expect("a document that reaches the time limit returns the pages it finished"),
+        };
+        assert!(batch.errors.is_empty(), "{:?}", batch.errors.len());
+        let document = batch.results.remove(0);
+        let warning = document
+            .processing_warnings
+            .iter()
+            .find(|warning| warning.source == "timeout")
+            .unwrap_or_else(|| {
+                panic!(
+                    "the limit must cut the document short: {:?}",
+                    document.processing_warnings
+                )
+            });
+        if warning.message.starts_with("OCR did not finish") {
+            continue;
+        }
+        let first_unread: usize = warning
+            .message
+            .split("page ")
+            .nth(1)
+            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+            .unwrap_or_else(|| panic!("the warning names no page: {}", warning.message));
+        if first_unread == 2 {
+            continue;
+        }
+        let pages = document.pages.as_deref().expect("page contents");
+        for page in &pages[..first_unread - 1] {
+            let read: Vec<&str> = page.content.split_whitespace().collect();
+            assert_eq!(read, expected(COMPLETE), "page {}", page.page_number);
+        }
+        let unread = &pages[first_unread - 1].content;
+        assert!(!unread.trim().is_empty(), "the unread page lost its native text");
+        assert!(
+            !unread.chars().any(char::is_alphanumeric),
+            "page {first_unread} was read"
+        );
+        return;
+    }
+    panic!("no limit tried read a scanned page");
 }

@@ -18,6 +18,7 @@
     "pdf",
     "tables"
   ],
+  "logo": "assets/logo.png",
   "skills": "./skills/",
   "mcpServers": {
     "xberg": {

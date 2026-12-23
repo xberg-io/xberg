@@ -75,6 +75,37 @@ pub struct CancellationToken {
     stop: Arc<StopState>,
     /// Per-input page budget, copied by value when scoping a request.
     pub(crate) pdf_page_limit: Option<usize>,
+    /// Shared with every scoped token, so that an outer timer and the reads under it see each other.
+    pacing: Arc<Pacing>,
+}
+
+/// What an outer timer and the paced page reads below it tell each other.
+#[derive(Debug, Default)]
+struct Pacing {
+    /// Set when page reads are paced.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    paced: AtomicBool,
+    /// The timer around this one, which the same reads are under.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    outer: Option<Arc<Pacing>>,
+    /// The end of a server job, and when the job was given it.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    job: Arc<OnceLock<(Instant, Instant)>>,
 }
 
 /// Per-call options for the extraction entry points that accept them.
@@ -160,6 +191,21 @@ struct StopState {
     first_unread_page: AtomicU32,
     deadline: OnceLock<Instant>,
     stage_cut: AtomicBool,
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    end_work: OnceLock<std::time::Duration>,
+    /// When the time limit was set.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    armed: OnceLock<Instant>,
 }
 
 impl Default for StopState {
@@ -170,6 +216,20 @@ impl Default for StopState {
             first_unread_page: AtomicU32::new(NO_UNREAD_PAGE),
             deadline: OnceLock::new(),
             stage_cut: AtomicBool::new(false),
+            #[cfg(all(
+                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "pdf",
+                feature = "tokio-runtime",
+                not(target_arch = "wasm32")
+            ))]
+            end_work: OnceLock::new(),
+            #[cfg(all(
+                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "pdf",
+                feature = "tokio-runtime",
+                not(target_arch = "wasm32")
+            ))]
+            armed: OnceLock::new(),
         }
     }
 }
@@ -231,6 +291,40 @@ impl CancellationToken {
             cancelled: Arc::clone(&self.cancelled),
             stop: Arc::default(),
             pdf_page_limit: self.pdf_page_limit,
+            pacing: Arc::clone(&self.pacing),
+        }
+    }
+
+    /// The token for the work under one more outer timer. That timer sees only the reads of its own
+    /// work, so a token that several documents or calls share does not give one the grace of another.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn timer_scope(&self) -> Self {
+        let pacing = Pacing {
+            #[cfg(all(
+                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "pdf",
+                feature = "tokio-runtime",
+                not(target_arch = "wasm32")
+            ))]
+            paced: AtomicBool::new(false),
+            #[cfg(all(
+                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "pdf",
+                feature = "tokio-runtime",
+                not(target_arch = "wasm32")
+            ))]
+            outer: Some(Arc::clone(&self.pacing)),
+            #[cfg(all(
+                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "pdf",
+                feature = "tokio-runtime",
+                not(target_arch = "wasm32")
+            ))]
+            job: Arc::clone(&self.pacing.job),
+        };
+        Self {
+            pacing: Arc::new(pacing),
+            ..self.clone()
         }
     }
 
@@ -246,6 +340,13 @@ impl CancellationToken {
     #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
     pub(crate) fn set_deadline(&self, deadline: Instant) {
         let _ = self.stop.deadline.set(deadline);
+        #[cfg(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        let _ = self.stop.armed.set(Instant::now());
     }
 
     /// Whether the extraction time limit has been reached: a stop was requested or the deadline
@@ -262,7 +363,79 @@ impl CancellationToken {
             .is_some_and(|deadline| Instant::now() >= *deadline)
     }
 
-    /// Record that a post-processing stage gave up its output because the time limit was reached.
+    /// Pace the page reads that follow so that the extraction ends inside its time limit. The time used
+    /// until now stands for the work that is left after the reads.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn pace_page_reads(&self) {
+        let job_start = || self.pacing.job.get().map(|(_, start)| start);
+        if let Some(armed) = self.stop.armed.get().or_else(job_start) {
+            let _ = self.stop.end_work.set(armed.elapsed());
+            let mut pacing = Some(&self.pacing);
+            while let Some(timer) = pacing {
+                timer.paced.store(true, Ordering::Relaxed);
+                pacing = timer.outer.as_ref();
+            }
+        }
+    }
+
+    /// The instant the limit ends and the time to leave before it, for paced page reads.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn page_read_pace(&self) -> Option<(Instant, std::time::Duration)> {
+        let job_end = self.pacing.job.get().map(|(end, _)| *end);
+        let deadline = self.stop.deadline.get().copied().into_iter().chain(job_end).min()?;
+        Some((deadline, *self.stop.end_work.get()?))
+    }
+
+    /// Whether page reads under this token are paced, so that an outer timer owes them the grace.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn has_paced_reads(&self) -> bool {
+        #[cfg(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        {
+            self.pacing.paced.load(Ordering::Relaxed)
+        }
+        #[cfg(not(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        )))]
+        {
+            false
+        }
+    }
+
+    /// Give the page reads of a server job its end, which one timer sets for all its documents.
+    #[cfg(any(test, feature = "api"))]
+    pub(crate) fn set_job_limit(&self, limit: std::time::Duration) {
+        #[cfg(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        {
+            let now = Instant::now();
+            let _ = self.pacing.job.set((now + limit, now));
+        }
+        let _ = limit;
+    }
+
+    /// Record that a post-processing stage, or a paced page read, gave up output because of the time limit.
     pub(crate) fn note_stage_cut(&self) {
         self.stop.stage_cut.store(true, Ordering::Relaxed);
     }
@@ -290,6 +463,22 @@ impl CancellationToken {
     #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
     pub(crate) fn page_loop_running(&self) -> bool {
         self.stop.active_page_loops.load(Ordering::Relaxed) > 0
+    }
+
+    /// Whether an extraction at its limit can still return a partial result: a page loop is running,
+    /// or its page reads are paced, so a read may have given up and the rest of the work remains.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn keeps_partial_result(&self) -> bool {
+        #[cfg(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        if self.stop.end_work.get().is_some() {
+            return true;
+        }
+        self.page_loop_running()
     }
 
     /// Record that a page loop stopped before reading `page` (1-based). The lowest page wins.
@@ -403,6 +592,7 @@ impl<'de> Deserialize<'de> for CancellationToken {
             cancelled: Arc::new(AtomicBool::new(cancelled)),
             stop: Arc::default(),
             pdf_page_limit: None,
+            pacing: Arc::default(),
         })
     }
 }
@@ -632,6 +822,31 @@ mod tests {
         assert!(scoped.is_cancelled());
         let next_extraction = caller.scoped();
         assert!(!next_extraction.stop_requested());
+    }
+
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[test]
+    fn paced_reads_reach_their_own_timer_and_the_one_around_it_only() {
+        let job = CancellationToken::new();
+        let (first, second) = (job.timer_scope(), job.timer_scope());
+        let reads = first.scoped();
+        reads.set_deadline(Instant::now());
+        reads.pace_page_reads();
+
+        assert!(first.has_paced_reads());
+        assert!(
+            job.has_paced_reads(),
+            "the timer around the document owes the grace too"
+        );
+        assert!(!second.has_paced_reads(), "another document must not get the grace");
+        assert!(!job.timer_scope().has_paced_reads(), "a later document must not get it");
+        job.cancel();
+        assert!(first.is_cancelled());
     }
 
     #[test]

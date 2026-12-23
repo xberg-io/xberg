@@ -2553,13 +2553,56 @@ impl MixedOcrContext<'_> {
             .cancel_token
             .as_ref()
             .map(crate::cancellation::CancellationToken::enter_page_loop);
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        let mut longest_batch = std::time::Duration::ZERO;
         for batch_start in (0..self.total).step_by(self.batch_size) {
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            if self.stop_before_batch(batch_start, longest_batch) {
+                break;
+            }
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            let started = web_time::Instant::now();
             if !self.run_page_batch(batch_start).await? {
                 break;
+            }
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            {
+                longest_batch = longest_batch.max(started.elapsed());
             }
         }
         drop(page_loop);
         Ok(())
+    }
+
+    /// For paced reads: whether the time left does not cover one more batch as long as the longest
+    /// so far plus the work after the reads. The pages from `batch_start` on are then recorded as
+    /// unread, and a warning says how many.
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    fn stop_before_batch(&mut self, batch_start: usize, longest_batch: std::time::Duration) -> bool {
+        let Some(token) = self.config.cancel_token.clone() else {
+            return false;
+        };
+        let Some((deadline, end_work)) = token.page_read_pace() else {
+            return false;
+        };
+        if deadline.saturating_duration_since(web_time::Instant::now()) >= longest_batch + end_work {
+            return false;
+        }
+        let pending: Vec<usize> = self.page_indices[batch_start..].to_vec();
+        crate::core::diagnostics::push_warning(
+            &mut self.accumulated_warnings,
+            "timeout",
+            format!(
+                "OCR stopped early to stay within extraction_timeout_secs: {} of {} pages were not read, and \
+                 page {} is the first of them. Their text layer is kept.",
+                pending.len(),
+                self.total,
+                pending[0] + 1
+            ),
+        );
+        token.note_stage_cut();
+        self.mark_pages_unread(Some(token), pending.into_iter());
+        true
     }
 
     fn stop_token(&self) -> Option<crate::cancellation::CancellationToken> {
