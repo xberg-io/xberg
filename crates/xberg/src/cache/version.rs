@@ -253,8 +253,9 @@
 /// Invalidate cached PDFs whose sideways line in a column gutter was measured by its flattened box and split the next column's sentence (#4864). ~keep
 /// Invalidate cached OCR results of transparent images whose dark labels over transparent pixels stored as black were read as black on black (#4868). ~keep
 /// Invalidate cached DOC results that lost table row ends or list bindings stored in the Data stream (#4861). ~keep
+/// Invalidate cached PDFs whose partial hidden text layer was not recovered with its headings and tables (#4812). ~keep
 /// Invalidate cached results of the `pdfium` PDF backend, whose spacing, line breaks and margin filtering changed with pdfium build 7763 (#702). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 151;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 152;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
