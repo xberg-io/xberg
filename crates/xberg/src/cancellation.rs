@@ -539,6 +539,7 @@ impl<'de> Deserialize<'de> for CancellationToken {
             cancelled: Arc::new(AtomicBool::new(cancelled)),
             stop: Arc::default(),
             pdf_page_limit: None,
+            pacing: Arc::default(),
         })
     }
 }
