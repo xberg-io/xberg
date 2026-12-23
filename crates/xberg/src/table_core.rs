@@ -243,15 +243,12 @@ fn right_edge(word: &HocrWord) -> u32 {
 
 /// Whether two of `group`'s tokens sit in the same row.
 fn shares_a_row(group: &[&HocrWord], row_positions: &[u32]) -> bool {
-    let mut seen = vec![false; row_positions.len()];
-    group
+    let mut rows: Vec<usize> = group
         .iter()
         .filter_map(|word| find_row_index(row_positions, word))
-        .any(|row| {
-            let already = seen[row];
-            seen[row] = true;
-            already
-        })
+        .collect();
+    rows.sort_unstable();
+    rows.windows(2).any(|pair| pair[0] == pair[1])
 }
 
 /// Split a left-edge group that holds two columns (xberg-io/xberg#1909).
@@ -540,20 +537,27 @@ pub(crate) fn detect_rows(words: &[HocrWord], row_threshold_ratio: f64) -> Vec<u
         .iter()
         .filter_map(|group| median_row_position(group))
         .collect();
+    rows.sort_unstable();
     let half_height = median_height / 2;
     for word in tall_words {
         let bottom = word.top.saturating_add(word.height);
-        let overlaps_seeded_row = rows.iter().any(|&row_y| {
-            let band_top = row_y.saturating_sub(half_height);
-            let band_bottom = row_y.saturating_add(half_height);
-            bottom.min(band_bottom).saturating_sub(word.top.max(band_top)) > 0
-        });
+        // A seeded row overlaps the word only when its band starts above the word's bottom and
+        // ends below the word's top; both are monotone in `row_y`, so only this window can hold
+        // an overlapping row. ~keep
+        let start = rows.partition_point(|&row_y| row_y.saturating_add(half_height) <= word.top);
+        let end = rows.partition_point(|&row_y| row_y.saturating_sub(half_height) < bottom);
+        let overlaps_seeded_row = start < end
+            && rows[start..end].iter().any(|&row_y| {
+                let band_top = row_y.saturating_sub(half_height);
+                let band_bottom = row_y.saturating_add(half_height);
+                bottom.min(band_bottom).saturating_sub(word.top.max(band_top)) > 0
+            });
         if !overlaps_seeded_row {
-            rows.push(word.y_center() as u32);
+            let at = rows.partition_point(|&row_y| row_y < word.y_center() as u32);
+            rows.insert(at, word.y_center() as u32);
         }
     }
 
-    rows.sort_unstable();
     rows
 }
 
@@ -883,37 +887,44 @@ fn adopt_small_row_neighbours(rows: &mut [Vec<&HocrWord>], median_height: u32, m
         return;
     }
     let small_limit = median_height.saturating_mul(4) / 5;
+    let max_dy = f64::from(median_height);
+    // Index the possible bases by vertical band so each small word only looks at bases within
+    // one median height of its own centre instead of scanning the whole page. ~keep
+    let mut bases: HashMap<i64, Vec<(usize, usize, &HocrWord)>> = HashMap::new();
+    let band = |center: f64| (center / max_dy).floor() as i64;
+    for (row_index, row) in rows.iter().enumerate() {
+        for (position, &word) in row.iter().enumerate() {
+            if word.height > 0 && word.text.trim_end().ends_with(char::is_alphabetic) {
+                bases
+                    .entry(band(word.y_center()))
+                    .or_default()
+                    .push((row_index, position, word));
+            }
+        }
+    }
     let mut moves: Vec<(*const HocrWord, usize, usize)> = Vec::new();
     for (from, row) in rows.iter().enumerate() {
         for &word in row {
             if word.height == 0 || word.height > small_limit {
                 continue;
             }
-            let mut best: Option<(usize, u32)> = None;
-            for (target, other_row) in rows.iter().enumerate() {
-                if target == from {
-                    continue;
-                }
-                for &base in other_row {
-                    if base.height <= word.height
-                        || base.left > word.left
-                        || !base.text.trim_end().ends_with(char::is_alphabetic)
-                    {
-                        continue;
-                    }
-                    let gap = word.left.saturating_sub(base.left.saturating_add(base.width));
-                    if f64::from(gap) > merge_gap {
-                        continue;
-                    }
-                    if (base.y_center() - word.y_center()).abs() > f64::from(median_height) {
-                        continue;
-                    }
-                    if best.is_none_or(|(_, left)| base.left > left) {
-                        best = Some((target, base.left));
-                    }
-                }
-            }
-            if let Some((target, _)) = best {
+            let center = word.y_center();
+            let center_band = band(center);
+            let best = [center_band - 1, center_band, center_band + 1]
+                .into_iter()
+                .filter_map(|lookup_band| bases.get(&lookup_band))
+                .flatten()
+                .copied()
+                .filter(|&(target, _, base)| {
+                    target != from
+                        && base.height > word.height
+                        && base.left <= word.left
+                        && f64::from(word.left.saturating_sub(base.left.saturating_add(base.width))) <= merge_gap
+                        && (base.y_center() - center).abs() <= max_dy
+                })
+                // Most outstretched valid base; the earliest row/position breaks a tie. ~keep
+                .max_by_key(|&(target, position, base)| (base.left, std::cmp::Reverse((target, position))));
+            if let Some((target, _, _)) = best {
                 moves.push((word as *const HocrWord, from, target));
             }
         }
@@ -2119,6 +2130,13 @@ fn region_gap(first: &[usize], second: &[usize], words: &[HocrWord]) -> u32 {
 /// A scan's column jitter is a fraction of a word's height, so callers pass the average word height.
 #[cfg(any(feature = "ocr", paddle_ocr))]
 fn columns_align(anchor: &[usize], fragment: &[usize], words: &[HocrWord], tolerance: u32, minimum: usize) -> bool {
+    let mut anchor_lefts: Vec<u32> = anchor.iter().map(|&index| words[index].left).collect();
+    anchor_lefts.sort_unstable();
+    let aligns = |left: u32| {
+        let at = anchor_lefts.partition_point(|&anchor_left| anchor_left < left);
+        at < anchor_lefts.len() && anchor_lefts[at].abs_diff(left) <= tolerance
+            || at > 0 && anchor_lefts[at - 1].abs_diff(left) <= tolerance
+    };
     let mut matched = 0usize;
     let mut seen: Vec<u32> = Vec::new();
     for &fragment_index in fragment {
@@ -2127,10 +2145,7 @@ fn columns_align(anchor: &[usize], fragment: &[usize], words: &[HocrWord], toler
             continue;
         }
         seen.push(left);
-        if anchor
-            .iter()
-            .any(|&anchor_index| words[anchor_index].left.abs_diff(left) <= tolerance)
-        {
+        if aligns(left) {
             matched += 1;
             if matched >= minimum {
                 return true;
@@ -5244,5 +5259,355 @@ mod tests {
         let table = reconstruct_table(&words, 20, 0.5);
         assert_eq!(table[0].len(), 2);
         assert!(table[0][0].starts_with("ROW0001 "));
+    }
+
+    #[test]
+    fn small_marker_moves_to_the_row_of_the_touching_taller_word() {
+        let base = word("specifications", 100, 100, 120, 32);
+        let marker = word("33", 224, 94, 16, 12);
+        let other = word("another", 100, 200, 120, 32);
+        let mut rows = vec![vec![&base], vec![&marker], vec![&other]];
+        adopt_small_row_neighbours(&mut rows, 32, 19.2);
+        assert_eq!(rows[0].len(), 2);
+        assert!(std::ptr::eq(rows[0][1], &marker));
+        assert!(rows[1].is_empty());
+    }
+
+    #[test]
+    fn small_marker_adoption_keeps_the_earliest_base_on_a_left_tie() {
+        let first = word("alpha", 100, 100, 120, 32);
+        let marker = word("33", 224, 100, 16, 12);
+        let later = word("beta", 100, 110, 120, 32);
+        let mut rows = vec![vec![&first], vec![&marker], vec![&later]];
+        adopt_small_row_neighbours(&mut rows, 32, 19.2);
+        assert_eq!(rows[0].len(), 2);
+        assert!(std::ptr::eq(rows[0][1], &marker));
+        assert_eq!(rows[1].len(), 0, "the marker must move once to the earliest tied base");
+    }
+
+    /// `adopt_small_row_neighbours` as the original whole-page scan: strict `>` keeps the first
+    /// encountered base on a left-edge tie, so the spatial index's tie ordering can be compared
+    /// against it independently.
+    fn adopt_small_row_neighbours_oracle(rows: &mut [Vec<&HocrWord>], median_height: u32, merge_gap: f64) {
+        if median_height == 0 {
+            return;
+        }
+        let small_limit = median_height.saturating_mul(4) / 5;
+        let mut moves: Vec<(*const HocrWord, usize, usize)> = Vec::new();
+        for (from, row) in rows.iter().enumerate() {
+            for &word in row {
+                if word.height == 0 || word.height > small_limit {
+                    continue;
+                }
+                let mut best: Option<(usize, u32)> = None;
+                for (target, base) in rows
+                    .iter()
+                    .enumerate()
+                    .filter(|&(target, _)| target != from)
+                    .flat_map(|(target, other_row)| other_row.iter().map(move |&base| (target, base)))
+                {
+                    if base.height <= word.height
+                        || base.left > word.left
+                        || !base.text.trim_end().ends_with(char::is_alphabetic)
+                    {
+                        continue;
+                    }
+                    let gap = word.left.saturating_sub(base.left.saturating_add(base.width));
+                    if f64::from(gap) > merge_gap {
+                        continue;
+                    }
+                    if (base.y_center() - word.y_center()).abs() > f64::from(median_height) {
+                        continue;
+                    }
+                    if best.is_none_or(|(_, left)| base.left > left) {
+                        best = Some((target, base.left));
+                    }
+                }
+                if let Some((target, _)) = best {
+                    moves.push((word as *const HocrWord, from, target));
+                }
+            }
+        }
+        for (pointer, from, to) in moves {
+            if let Some(position) = rows[from].iter().position(|word| std::ptr::eq(*word, pointer)) {
+                let word = rows[from].remove(position);
+                rows[to].push(word);
+            }
+        }
+    }
+
+    #[test]
+    fn spatially_indexed_small_marker_adoption_matches_the_whole_page_scan() {
+        let mut rng = Xorshift(0x005e_eda1_1ce5_u64);
+        let mut moved_cases = 0usize;
+        for case in 0..200 {
+            let words: Vec<HocrWord> = (0..120)
+                .map(|index| {
+                    let height = match rng.below(5) {
+                        0 => 0,
+                        1 => 16 + rng.below(30),
+                        _ => 5 + rng.below(9),
+                    };
+                    let text = match rng.below(4) {
+                        0 => format!("{index}"),
+                        1 => format!("w{index} "),
+                        _ => format!("word{index}a"),
+                    };
+                    word(&text, rng.below(900), rng.below(160), 8 + rng.below(70), height)
+                })
+                .collect();
+            let row_count = 1 + rng.below(15) as usize;
+            let assignments: Vec<usize> = (0..words.len()).map(|_| rng.below(row_count as u32) as usize).collect();
+            let build = || {
+                let mut rows: Vec<Vec<&HocrWord>> = vec![Vec::new(); row_count];
+                for (word, &row) in words.iter().zip(&assignments) {
+                    rows[row].push(word);
+                }
+                rows
+            };
+            let median_height = 5 + rng.below(45);
+            let merge_gap = f64::from(median_height) * 0.6;
+            let mut actual = build();
+            let mut expected = build();
+            adopt_small_row_neighbours(&mut actual, median_height, merge_gap);
+            adopt_small_row_neighbours_oracle(&mut expected, median_height, merge_gap);
+            let pointers = |rows: &[Vec<&HocrWord>]| {
+                rows.iter()
+                    .map(|row| row.iter().map(|word| *word as *const HocrWord).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(pointers(&actual), pointers(&expected), "case {case}");
+            let mut original_counts = vec![0usize; row_count];
+            for &row in &assignments {
+                original_counts[row] += 1;
+            }
+            if actual.iter().map(Vec::len).ne(original_counts.iter().copied()) {
+                moved_cases += 1;
+            }
+        }
+        assert!(moved_cases > 100, "too few moving cases: {moved_cases}");
+    }
+
+    /// `shares_a_row` as the original per-word scan, keeping its row-index `seen` table.
+    fn shares_a_row_oracle(group: &[&HocrWord], row_positions: &[u32]) -> bool {
+        let mut seen = vec![false; row_positions.len()];
+        group
+            .iter()
+            .filter_map(|word| find_row_index(row_positions, word))
+            .any(|row| {
+                let already = seen[row];
+                seen[row] = true;
+                already
+            })
+    }
+
+    #[test]
+    fn shares_a_row_matches_its_linear_scan() {
+        let mut rng = Xorshift(0x0051_a2e5_a0d1);
+        let mut shared_cases = 0usize;
+        let mut duplicate_group_cases = 0usize;
+        for case in 0..600 {
+            let words = random_row_words(&mut rng);
+            let rows = detect_rows(&words, [0.0, 0.5, 1.0][case % 3]);
+            let mut duplicated = rows.clone();
+            duplicated.extend(rows.iter().step_by(2).copied());
+            duplicated.sort_unstable();
+            let extremes = vec![0, 0, 1, u32::MAX - 1, u32::MAX, u32::MAX];
+            let empty = Vec::new();
+            for positions in [&rows, &duplicated, &extremes, &empty] {
+                for _ in 0..4 {
+                    let len = rng.below(9) as usize;
+                    let group: Vec<&HocrWord> = if words.is_empty() {
+                        Vec::new()
+                    } else {
+                        (0..len)
+                            .map(|_| &words[rng.below(words.len() as u32) as usize])
+                            .collect()
+                    };
+                    let expected = shares_a_row_oracle(&group, positions);
+                    assert_eq!(
+                        shares_a_row(&group, positions),
+                        expected,
+                        "case {case}, rows {positions:?}, group {group:?}"
+                    );
+                    shared_cases += usize::from(expected);
+                    duplicate_group_cases += usize::from(group.windows(2).any(|pair| std::ptr::eq(pair[0], pair[1])));
+                }
+                if !words.is_empty() {
+                    let group = vec![&words[0], &words[0], &words[0]];
+                    assert_eq!(
+                        shares_a_row(&group, positions),
+                        shares_a_row_oracle(&group, positions),
+                        "duplicate row indices: case {case}, rows {positions:?}"
+                    );
+                    duplicate_group_cases += usize::from(!positions.is_empty());
+                }
+            }
+        }
+        assert!(shared_cases > 100, "too few shared-row cases: {shared_cases}");
+        assert!(
+            duplicate_group_cases > 100,
+            "too few duplicate-group cases: {duplicate_group_cases}"
+        );
+    }
+
+    /// `columns_align` as the original whole-fragment scan over every anchor left.
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    fn columns_align_oracle(
+        anchor: &[usize],
+        fragment: &[usize],
+        words: &[HocrWord],
+        tolerance: u32,
+        minimum: usize,
+    ) -> bool {
+        let mut matched = 0usize;
+        let mut seen: Vec<u32> = Vec::new();
+        for &fragment_index in fragment {
+            let left = words[fragment_index].left;
+            if seen.iter().any(|&seen_left| seen_left.abs_diff(left) <= tolerance) {
+                continue;
+            }
+            seen.push(left);
+            if anchor
+                .iter()
+                .any(|&anchor_index| words[anchor_index].left.abs_diff(left) <= tolerance)
+            {
+                matched += 1;
+                if matched >= minimum {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn columns_align_matches_its_linear_scan_across_duplicates_and_boundaries() {
+        let words = vec![
+            word("anchor-a", 10, 0, 8, 8),
+            word("duplicate-left", 10, 8, 8, 8),
+            word("anchor-far", 40, 16, 8, 8),
+            word("at-minus", 5, 24, 8, 8),
+            word("past-minus", 4, 32, 8, 8),
+            word("at-plus", 15, 40, 8, 8),
+            word("past-plus", 16, 48, 8, 8),
+            word("far-at-minus", 35, 56, 8, 8),
+            word("far-past-minus", 34, 64, 8, 8),
+            word("edge-max", u32::MAX, 72, 8, 8),
+            word("edge-max-near", u32::MAX - 5, 80, 8, 8),
+        ];
+        let anchor = [2, 1, 0];
+        assert!(columns_align(&anchor, &[3], &words, 5, 1));
+        assert!(!columns_align(&anchor, &[4], &words, 5, 1));
+        assert!(columns_align(&anchor, &[5], &words, 5, 1));
+        assert!(!columns_align(&anchor, &[6], &words, 5, 1));
+        assert!(columns_align(&[2, 0], &[7], &words, 5, 1));
+        assert!(!columns_align(&[2, 0], &[8], &words, 5, 1));
+        assert!(columns_align(&[9], &[10], &words, 5, 1));
+        assert_eq!(
+            columns_align(&anchor, &[3, 5], &words, 5, 2),
+            columns_align_oracle(&anchor, &[3, 5], &words, 5, 2)
+        );
+
+        let mut rng = Xorshift(0x0c01_2026);
+        let lefts = [
+            0u32,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            15,
+            20,
+            u32::MAX - 5,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
+        let mut true_cases = 0usize;
+        let mut false_cases = 0usize;
+        for case in 0..1200 {
+            let words: Vec<HocrWord> = (0..24)
+                .map(|_| {
+                    let left = lefts[rng.below(lefts.len() as u32) as usize];
+                    word("w", left, 0, 5, 5)
+                })
+                .collect();
+            let tolerance = rng.below(7);
+            let anchor_len = rng.below(8) as usize;
+            let anchor: Vec<usize> = (0..anchor_len)
+                .map(|_| rng.below(words.len() as u32) as usize)
+                .collect();
+            let fragment_len = rng.below(8) as usize;
+            let fragment: Vec<usize> = (0..fragment_len)
+                .map(|_| rng.below(words.len() as u32) as usize)
+                .collect();
+            let minimum = rng.below(4) as usize;
+            let expected = columns_align_oracle(&anchor, &fragment, &words, tolerance, minimum);
+            assert_eq!(
+                columns_align(&anchor, &fragment, &words, tolerance, minimum),
+                expected,
+                "case {case}, tolerance {tolerance}, minimum {minimum}, anchor {anchor:?}, \
+                 fragment {fragment:?}, lefts {:?}",
+                words.iter().map(|word| word.left).collect::<Vec<_>>()
+            );
+            if expected {
+                true_cases += 1;
+            } else {
+                false_cases += 1;
+            }
+        }
+        assert!(true_cases > 200, "too few aligned cases: {true_cases}");
+        assert!(false_cases > 200, "too few unaligned cases: {false_cases}");
+    }
+
+    /// A noisy scan's word soup can hold more than twelve thousand false words in one region.
+    /// Reconstructing it must stay near-linear rather than comparing every small word against
+    /// every word on the page (GH#4876).
+    #[test]
+    fn noisy_word_soup_reconstructs_quickly() {
+        let mut state = 0xd17e_d17e_u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 32) as u32
+        };
+        let mut words = Vec::with_capacity(12_486);
+        for index in 0..12_486u32 {
+            let left = next() % 2_800;
+            let top = next() % 4_000;
+            let width = 10 + next() % 70;
+            let height = if index % 3 == 0 {
+                18 + next() % 24
+            } else {
+                6 + next() % 8
+            };
+            words.push(HocrWord {
+                text: if index % 5 == 0 {
+                    "12".to_string()
+                } else {
+                    format!("w{index}")
+                },
+                left,
+                top,
+                width,
+                height,
+                confidence: 0.0,
+            });
+        }
+        let started = std::time::Instant::now();
+        let _ = reconstruct_table_with_columns(&words, 50, 0.5);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(20),
+            "noisy OCR table reconstruction took {:?} for {} words",
+            started.elapsed(),
+            words.len()
+        );
     }
 }
