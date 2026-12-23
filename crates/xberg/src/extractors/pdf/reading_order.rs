@@ -200,6 +200,32 @@ fn is_separated_above(blocks: &[OrderBlock], upper: usize, lower: usize) -> bool
         })
 }
 
+/// Make `heads`, already sorted, honour every [`is_separated_above`] pair.
+///
+/// The sort compares only neighbors and its comparator is intransitive, so a head can end up before one that must be
+/// read first. Each such predecessor moves in front of it; an already consistent list is unchanged. ~keep
+#[cfg(feature = "layout-detection")]
+fn hoist_separated_heads(blocks: &[OrderBlock], mut pending: Vec<usize>) -> Vec<usize> {
+    let mut ordered = Vec::with_capacity(pending.len());
+    while let Some(&first) = pending.first() {
+        let mut next = first;
+        // The bound stops a cycle that degenerate, near-zero-height blocks could form. ~keep
+        for _ in 0..pending.len() {
+            let upper = pending
+                .iter()
+                .copied()
+                .find(|&other| other != next && is_separated_above(blocks, other, next));
+            match upper {
+                Some(upper) => next = upper,
+                None => break,
+            }
+        }
+        pending.retain(|&head| head != next);
+        ordered.push(next);
+    }
+    ordered
+}
+
 /// Build the up/down predecessor maps over `blocks`.
 ///
 /// Port of docling `_init_ud_maps`: an edge `i → j` exists when `i` is strictly
@@ -370,6 +396,7 @@ fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> 
             reading_order_cmp(&blocks[a], &blocks[b])
         }
     });
+    let heads = hoist_separated_heads(blocks, heads);
 
     let mut visited = vec![false; n];
     let mut order = Vec::with_capacity(n);
@@ -1722,6 +1749,22 @@ mod tests {
         ];
 
         assert_eq!(order_blocks_by_graph(&blocks, Some(600.0)), [0, 1, 2, 5, 3, 4]);
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn a_separated_head_is_read_first_even_when_the_sort_never_compares_the_pair() {
+        // The heads sort to [1, 0, 3, 2], although blocks 2 and 3 are both separated above block 1.
+        let blocks = vec![
+            order_block(40.0, 20.0, 90.0, 60.0),
+            order_block(50.0, 50.0, 110.0, 60.0),
+            order_block(110.0, 170.0, 170.0, 220.0),
+            order_block(110.0, 200.0, 210.0, 230.0),
+            order_block(90.0, 140.0, 140.0, 150.0),
+            order_block(110.0, 60.0, 170.0, 90.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, None), [3, 2, 4, 5, 1, 0]);
     }
 
     #[cfg(feature = "layout-detection")]
