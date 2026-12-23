@@ -380,6 +380,10 @@ enum PredictorPlacement<'a> {
     PerFilter(&'a [Option<DecodeParams>]),
 }
 
+/// Name the object layer gives an LZW stage declaring `/EarlyChange 0`: the general pipeline takes
+/// filter names, not their parameters. ~keep
+pub(crate) const LZW_LATE_CHANGE_FILTER: &str = "LZWDecode/LateChange";
+
 pub(crate) fn is_lzw_filter(filter: &str) -> bool {
     matches!(normalize_filter_name(filter), Ok("LZWDecode"))
 }
@@ -396,6 +400,9 @@ fn decode_filter(
     output_limit: usize,
     expected_size: Option<usize>,
 ) -> Result<Vec<u8>> {
+    if filter_name == LZW_LATE_CHANGE_FILTER {
+        return lzw::decode_late_change(input, output_limit);
+    }
     match expected_size {
         Some(expected) if matches!(normalize_filter_name(filter_name), Ok("FlateDecode")) => {
             FlateDecoder::default().decode_presized(input, output_limit, expected)

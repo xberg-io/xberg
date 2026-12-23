@@ -21,15 +21,20 @@ pub struct LzwDecoder;
 
 impl StreamDecoder for LzwDecoder {
     fn decode(&self, input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
-        match decode_lzw_weezl(input, max_output_bytes, None) {
-            WeezlAttempt::Recovered(data) => Ok(data),
-            // A cap violation is not a "this decoder can't handle it" failure the custom
-            // fallback might succeed at differently — it is a real property of the stream's
-            // expansion, so re-decoding the same input through an independent implementation
-            // would only repeat the same bounded allocation for no benefit. ~keep
-            WeezlAttempt::CapExceeded(err) => Err(err),
-            WeezlAttempt::Failed => decode_lzw_custom(input, max_output_bytes),
+        // `/EarlyChange 1` is the default (ISO 32000-1 Table 8), and a late-change decoder can accept
+        // such a stream and return wrong bytes. The late-change attempt still reads streams that use
+        // late change without declaring it. ~keep
+        for early_change in [true, false] {
+            match decode_lzw_weezl(input, max_output_bytes, early_change, false) {
+                WeezlAttempt::Recovered(data) => return Ok(data),
+                // A cap violation is not a "this decoder can't handle it" failure another decoder
+                // might succeed at differently — it is a real property of the stream's expansion,
+                // so re-decoding would only repeat the same bounded allocation. ~keep
+                WeezlAttempt::CapExceeded(err) => return Err(err),
+                WeezlAttempt::Failed => {}
+            }
         }
+        decode_lzw_custom(input, max_output_bytes)
     }
 
     fn name(&self) -> &str {
@@ -37,8 +42,17 @@ impl StreamDecoder for LzwDecoder {
     }
 }
 
+/// Decodes a stream that declares `/EarlyChange 0`.
+pub(super) fn decode_late_change(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
+    match decode_lzw_weezl(input, max_output_bytes, false, false) {
+        WeezlAttempt::Recovered(data) => Ok(data),
+        WeezlAttempt::CapExceeded(error) => Err(error),
+        WeezlAttempt::Failed => LzwDecoder.decode(input, max_output_bytes),
+    }
+}
+
 pub(super) fn decode_complete(input: &[u8], limit: usize, early_change: bool) -> Result<Vec<u8>> {
-    match decode_lzw_weezl(input, limit, Some(early_change)) {
+    match decode_lzw_weezl(input, limit, early_change, true) {
         WeezlAttempt::Recovered(data) => Ok(data),
         WeezlAttempt::CapExceeded(error) => Err(error),
         WeezlAttempt::Failed => Err(Error::Decode("LZWDecode: incomplete code stream".into())),
@@ -64,12 +78,11 @@ enum WeezlAttempt {
 /// chunks via `decode_bytes` rather than `Decoder::decode`'s single unbounded call so a
 /// dense LZW stream aborts mid-decode instead of materialising its full expansion before
 /// anything checks it (GH#1764).
-fn decode_lzw_weezl(input: &[u8], max_output_bytes: usize, complete_early_change: Option<bool>) -> WeezlAttempt {
+fn decode_lzw_weezl(input: &[u8], max_output_bytes: usize, early_change: bool, complete: bool) -> WeezlAttempt {
     use weezl::{BitOrder, LzwStatus, decode::Decoder as WeezlDecoder};
 
     // PDF uses MSB bit order, 8-bit minimum code size ~keep
-    let complete = complete_early_change.is_some();
-    let mut decoder = if complete_early_change == Some(true) {
+    let mut decoder = if early_change {
         WeezlDecoder::with_tiff_size_switch(BitOrder::Msb, 8)
     } else {
         WeezlDecoder::new(BitOrder::Msb, 8)
@@ -304,6 +317,7 @@ impl<'a> BitReader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::object::Object;
     use weezl::{BitOrder, encode::Encoder as LzwEncoder};
 
     fn reference_table() -> std::collections::HashMap<u16, Vec<u8>> {
@@ -444,6 +458,44 @@ mod tests {
         let invalid = b"This is not LZW compressed data";
         let result = decoder.decode(invalid, 0);
         assert!(result.is_err());
+    }
+
+    /// Pseudo-random bytes whose `/EarlyChange 1` encoding the late-change decoder accepts, returning
+    /// a short result with no error.
+    fn early_change_sample() -> Vec<u8> {
+        let mut seed = 0x4993_41f0_a3a1_1fba_u64;
+        (0..1187)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed % 16) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn default_decoding_reads_early_change_data() {
+        let data = early_change_sample();
+        let encoded = LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
+            .encode(&data)
+            .unwrap();
+        assert_eq!(LzwDecoder.decode(&encoded, 0).unwrap(), data);
+    }
+
+    #[test]
+    fn a_stream_declaring_early_change_zero_is_decoded_with_late_change() {
+        let data = early_change_sample();
+        let encoded = LzwEncoder::new(BitOrder::Msb, 8).encode(&data).unwrap();
+        let params = std::collections::HashMap::from([("EarlyChange".to_string(), Object::Integer(0))]);
+        let stream = Object::Stream {
+            dict: std::collections::HashMap::from([
+                ("Filter".to_string(), Object::Name("LZWDecode".to_string())),
+                ("DecodeParms".to_string(), Object::Dictionary(params)),
+            ]),
+            data: encoded.into(),
+        };
+        assert_eq!(stream.decode_stream_data().unwrap(), data);
     }
 
     #[test]

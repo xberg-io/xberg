@@ -277,10 +277,11 @@ impl Object {
             });
         };
         let decrypted_data = decrypt_stream_data(data, decryption_fn, obj_num, gen_num)?;
-        let filters = dict.get("Filter").map(extract_filter_names).unwrap_or_default();
+        let mut filters = dict.get("Filter").map(extract_filter_names).unwrap_or_default();
         if filters.is_empty() {
             return Ok(decrypted_data.into_owned());
         }
+        mark_late_change_lzw(&mut filters, dict.get("DecodeParms"));
         let decode_params = extract_decode_params(dict.get("DecodeParms"));
         let typed = dict.get("Type").and_then(|t| t.as_name()) == Some("ObjStm");
         let options = if typed {
@@ -348,7 +349,11 @@ impl Object {
                 if byte_limit.is_some() && !valid_form_filter_entry(filter) {
                     return Err(Error::Decode("invalid Form filter entry".into()));
                 }
-                let filters = filter.map(extract_filter_names).unwrap_or_default();
+                let mut filters = filter.map(extract_filter_names).unwrap_or_default();
+                // The bounded Form decoder reads `/EarlyChange` itself. ~keep
+                if byte_limit.is_none() {
+                    mark_late_change_lzw(&mut filters, dict.get("DecodeParms"));
+                }
 
                 if filters.is_empty() {
                     if let Some(limit) = byte_limit
@@ -437,6 +442,24 @@ fn decode_bounded_form_filters(
         return Err(Error::Decode(format!("filtered stream exceeds {limit} bytes")));
     }
     Ok(decoded)
+}
+
+fn mark_late_change_lzw(filters: &mut [String], decode_parms: Option<&Object>) {
+    for (index, filter) in filters.iter_mut().enumerate() {
+        let parms = match decode_parms {
+            Some(Object::Array(stages)) => stages.get(index).and_then(Object::as_dict),
+            Some(Object::Dictionary(parms)) if index == 0 => Some(parms),
+            _ => None,
+        };
+        if crate::decoders::is_lzw_filter(filter)
+            && matches!(
+                parms.and_then(|parms| parms.get("EarlyChange")),
+                Some(Object::Integer(0))
+            )
+        {
+            *filter = crate::decoders::LZW_LATE_CHANGE_FILTER.to_string();
+        }
+    }
 }
 
 fn form_lzw_early_changes(filters: &[String], decode_parms: Option<&Object>) -> Result<Vec<bool>> {
