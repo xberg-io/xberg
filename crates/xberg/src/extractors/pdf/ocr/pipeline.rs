@@ -2710,6 +2710,81 @@ impl MixedOcrContext<'_> {
         self.failed_page_errors.insert(page_idx, error);
     }
 
+    /// Admit and render this batch's pages for OCR. With a runtime, the blocking admission hook
+    /// and rasterization run off the extraction task so the time limit can stop waiting for them.
+    async fn render_batch_pages(
+        &self,
+        render_pages: &[usize],
+        security_limits: &crate::extractors::security::SecurityLimits,
+    ) -> crate::Result<(
+        Vec<(usize, image::DynamicImage)>,
+        Vec<(usize, crate::XbergError)>,
+        super::rendering::PageRasterDpis,
+    )> {
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        {
+            let render_doc = std::sync::Arc::clone(&self.render_doc);
+            let page_rotations = self.page_rotations.clone();
+            let pages = render_pages.to_vec();
+            let limits = security_limits.clone();
+            let preprocessing_render_dpi = self.preprocessing_render_dpi;
+            let admission_hook = self.config.render_admission_hook.clone();
+            let images_configs: ahash::AHashMap<usize, Option<crate::core::config::ImageExtractionConfig>> = pages
+                .iter()
+                .map(|&idx| (idx, self.images_for_page(idx).cloned()))
+                .collect();
+            let token = self.config.cancel_token.clone();
+            let wait_token = token.clone();
+            let (rendered, warnings) =
+                crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {
+                    let images_config = |idx: usize| images_configs.get(&idx).and_then(Option::as_ref);
+                    crate::pdf::render::capture_render_warnings(|| {
+                        let admitted_pages = admit_render_pages(
+                            &render_doc,
+                            &pages,
+                            &limits,
+                            images_config,
+                            preprocessing_render_dpi,
+                            admission_hook.as_ref(),
+                        );
+                        crate::extractors::pdf::check_pdf_blocking_stop(token.as_ref())?;
+                        Ok(render_selected_pages_with_image_config(
+                            &render_doc,
+                            &page_rotations,
+                            &admitted_pages,
+                            &limits,
+                            images_config,
+                            preprocessing_render_dpi,
+                        ))
+                    })
+                })
+                .await?;
+            for warning in warnings {
+                crate::pdf::render::record_render_warning(warning);
+            }
+            Ok(rendered)
+        }
+        #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+        {
+            let admitted_pages = admit_render_pages(
+                &self.render_doc,
+                render_pages,
+                security_limits,
+                |idx| self.images_for_page(idx),
+                self.preprocessing_render_dpi,
+                self.config.render_admission_hook.as_ref(),
+            );
+            Ok(render_selected_pages_with_image_config(
+                &self.render_doc,
+                &self.page_rotations,
+                &admitted_pages,
+                security_limits,
+                |idx| self.images_for_page(idx),
+                self.preprocessing_render_dpi,
+            ))
+        }
+    }
+
     /// Render and read one batch. Returns `false` when the caller asked the loop to stop.
     async fn run_page_batch(&mut self, batch_start: usize) -> OcrRunResult<bool> {
         // The extraction time limit asks for the pages read so far: the pages of the batches
@@ -2755,60 +2830,46 @@ impl MixedOcrContext<'_> {
         let render_pages: &[usize] = &batch_pages;
 
         #[cfg(feature = "layout-detection")]
-        let (page_images, render_failures, batch_raster_dpis) = {
-            if let Some(images) = self.layout_images_for_mixed() {
-                let mut page_images = Vec::with_capacity(batch_end - batch_start);
-                let mut render_failures = Vec::new();
-                for &page_idx in render_pages {
-                    match images.get(page_idx) {
-                        Some(image) => page_images.push((page_idx, image.clone())),
-                        None => render_failures.push((
-                            page_idx,
-                            crate::XbergError::Ocr {
-                                message: format!("prepared layout image missing for page {}", page_idx + 1),
-                                source: None,
-                            },
-                        )),
-                    }
+        let batch_render = if let Some(images) = self.layout_images_for_mixed() {
+            let mut page_images = Vec::with_capacity(batch_end - batch_start);
+            let mut render_failures = Vec::new();
+            for &page_idx in render_pages {
+                match images.get(page_idx) {
+                    Some(image) => page_images.push((page_idx, image.clone())),
+                    None => render_failures.push((
+                        page_idx,
+                        crate::XbergError::Ocr {
+                            message: format!("prepared layout image missing for page {}", page_idx + 1),
+                            source: None,
+                        },
+                    )),
                 }
-                (page_images, render_failures, super::rendering::PageRasterDpis::new())
-            } else {
-                let admitted_pages = admit_render_pages(
-                    &self.render_doc,
-                    render_pages,
-                    &security_limits,
-                    |idx| self.images_for_page(idx),
-                    self.preprocessing_render_dpi,
-                    self.config.render_admission_hook.as_ref(),
-                );
-                render_selected_pages_with_image_config(
-                    &self.render_doc,
-                    &self.page_rotations,
-                    &admitted_pages,
-                    &security_limits,
-                    |idx| self.images_for_page(idx),
-                    self.preprocessing_render_dpi,
-                )
             }
+            Ok((page_images, render_failures, super::rendering::PageRasterDpis::new()))
+        } else {
+            self.render_batch_pages(render_pages, &security_limits).await
         };
         #[cfg(not(feature = "layout-detection"))]
-        let (page_images, render_failures, batch_raster_dpis) = {
-            let admitted_pages = admit_render_pages(
-                &self.render_doc,
-                render_pages,
-                &security_limits,
-                |idx| self.images_for_page(idx),
-                self.preprocessing_render_dpi,
-                self.config.render_admission_hook.as_ref(),
-            );
-            render_selected_pages_with_image_config(
-                &self.render_doc,
-                &self.page_rotations,
-                &admitted_pages,
-                &security_limits,
-                |idx| self.images_for_page(idx),
-                self.preprocessing_render_dpi,
-            )
+        let batch_render = self.render_batch_pages(render_pages, &security_limits).await;
+        let (page_images, render_failures, batch_raster_dpis) = match batch_render {
+            Ok(rendered) => rendered,
+            Err(crate::XbergError::Cancelled) => return Err(crate::XbergError::Cancelled.into()),
+            Err(error) => {
+                let time_limit = self
+                    .config
+                    .cancel_token
+                    .as_ref()
+                    .filter(|token| token.time_limit_reached())
+                    .cloned();
+                if let Some(token) = time_limit {
+                    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                    token.request_stop();
+                    let pending: Vec<usize> = self.page_indices[batch_start..].to_vec();
+                    self.mark_pages_unread(Some(token), pending.into_iter());
+                    return Ok(false);
+                }
+                return Err(error.into());
+            }
         };
         self.raster_dpis.extend(batch_raster_dpis);
         let mut budget_refused: Vec<(usize, crate::XbergError)> = Vec::new();
@@ -3292,6 +3353,7 @@ impl MixedOcrContext<'_> {
                             images_config: self.images_for_page(idx).cloned(),
                             preprocessing_dpi: preprocessing_render_dpi,
                             admission_hook: self.config.render_admission_hook.clone(),
+                            cancel_token: config.cancel_token.clone(),
                         },
                     );
                     continue;
@@ -3304,9 +3366,16 @@ impl MixedOcrContext<'_> {
                     // blocking worker that rendered them.
                     let (retry_images, retry_failures, retry_dpis, retry_warnings) = match *rendered {
                         Ok(rendered) => rendered,
+                        Err(crate::XbergError::Cancelled) => {
+                            return Err(crate::XbergError::Cancelled.into());
+                        }
                         Err(error) => {
                             pending_pages.remove(&idx);
-                            self.record_page_failure(idx, error);
+                            if let Some(token) = self.time_limit_token() {
+                                self.mark_pages_unread(Some(token), std::iter::once(idx));
+                            } else {
+                                self.record_page_failure(idx, error);
+                            }
                             continue;
                         }
                     };
