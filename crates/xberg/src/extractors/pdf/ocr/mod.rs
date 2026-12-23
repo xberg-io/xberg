@@ -55,7 +55,7 @@ pub(super) use hidden_layer::VisibleRasterProof;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use hidden_layer::embedded_gap_placement;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-pub(in crate::extractors::pdf) use hidden_layer::preview_byte_limit;
+pub(in crate::extractors::pdf) use hidden_layer::{adds_text_preserving_native, preview_byte_limit};
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod layer_token_recovery;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -124,8 +124,16 @@ pub(crate) use tall_source::try_replace_standalone;
 ))]
 pub(super) use tall_source::with_document_region_ocr_budget;
 
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+pub(in crate::extractors::pdf) use pipeline::HiddenLayerProbeLayout;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) use pipeline::probe_incomplete_hidden_layers;
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf"
+))]
+pub(in crate::extractors::pdf) use pipeline::{PreparedLayoutInputs, prepare_layout_inputs_for_pages};
 
 #[cfg(all(
     any(feature = "ocr", feature = "ocr-pipeline"),
