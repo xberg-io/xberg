@@ -103,6 +103,11 @@ pub(crate) const NATIVE_TABLE_GRID_ATTRIBUTE: &str = "xberg:internal:native-tabl
 /// the text cannot tell the two apart.
 pub(crate) const ADMONITION_BODY_ATTRIBUTE: &str = "xberg:internal:admonition-body";
 
+/// Set on an XML element whose `name` attribute names a KML data field. The structured renderers
+/// then write that name, whatever it reads like. The namespace that decides it is not kept on the
+/// element, so the XML extractor records the decision.
+pub(crate) const KML_FIELD_NAME_ATTRIBUTE: &str = "xberg:internal:kml-field-name";
+
 #[cfg_attr(alef, alef(skip))]
 /// The internal flat document representation.
 ///
@@ -882,6 +887,7 @@ pub(crate) fn is_internal_only_attribute(key: &str) -> bool {
         || key == MEASURED_FONT_SIZE_ATTRIBUTE
         || key == NATIVE_TABLE_GRID_ATTRIBUTE
         || key == ADMONITION_BODY_ATTRIBUTE
+        || key == KML_FIELD_NAME_ATTRIBUTE
         || key == DOC_NESTED_TABLE_PARENT_ATTRIBUTE
         || key == crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE
         || key == crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE
