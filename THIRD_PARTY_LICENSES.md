@@ -44,7 +44,7 @@ platforms). The Rust crate texts are collected from the same graphs `cargo deny`
 | ICU Unicode libraries, needed by the ONNX Runtime on Alpine (`icu`) | Unicode-3.0 | Alpine 3.24.3 package `icu-libs` | `T-e55522d81edc` |
 | ICU Unicode libraries, needed by the ONNX Runtime on Alpine (`icu`) | Unicode-3.0 | Alpine edge package `icu-libs` | `T-e55522d81edc` |
 | image processing library used by Tesseract (`leptonica`) | BSD-2-Clause | 1.87.0 — [pinned source](https://codeload.github.com/DanBloomberg/leptonica/zip/13275a278eb55b5746e33f95fbf5a2c8f604b3ab) | `T-87829abb5bbb` |
-| document import framework used by libwpd (vendored source archive) (`librevenge`) | MPL-2.0 | 0.0.7 — built from the vendored source archive | `T-fab3dd6bdab2` |
+| document import framework used by libwpd (vendored source archive) (`librevenge`) | MPL-2.0 AND BSD-3-Clause | 0.0.7 — built from the vendored source archive | `T-71b25023cdd8`, `T-fab3dd6bdab2` |
 | WordPerfect parser (built from the vendored source archive) (`libwpd`) | MPL-2.0 | 0.10.3 — built from the vendored source archive | `T-fab3dd6bdab2` |
 | Noto Emoji (embedded emoji form font) (`noto-emoji`) | OFL-1.1 | embedded asset `crates/xberg-native-pdf/src/fonts/assets/NotoEmoji-Regular.ttf` at sha256 `415dc62903785741` | `T-5adcc08a7714`, `T-8eea8287e587` |
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | 1.32.0 — [pinned source](https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg) |  |
@@ -71,6 +71,8 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
 - **License:** libwpd 0.10.3 and librevenge 0.0.7 are dual-licensed
   **MPL-2.0 OR LGPL-2.1+**. Xberg builds and links them under the **MPL-2.0** arm; both
   `COPYING.MPL` texts are reproduced below.
+  librevenge's OLE2 reader is derived from POLE and carries a **BSD-3-Clause** notice, also
+  reproduced below.
 - **Linking:** **Static, from source.** `xberg-libwpd` vendors the upstream librevenge and libwpd
   release tarballs as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`; its build
   script decompresses them (checksum-verified at extract time), compiles them from source, and
@@ -16114,6 +16116,52 @@ SOFTWARE.
 ```
 
 Applies to: rqrr-zeroize 0.10.1
+
+### T-71b25023cdd8
+
+Source: `NOTICE-POLE`. Applies to 1 entry.
+
+```text
+/* librevenge
+
+   Original source: POLE - Portable C++ library to access OLE Storage
+   Copyright (C) 2002-2005 Ariya Hidayat <ariya@kde.org>
+
+   Performance optimization: Dmitry Fedorov
+   Copyright 2009 <www.bioimage.ucsb.edu> <www.dimin.net>
+
+   Fix for more than 236 mbat block entries : Michel Boudinot
+   Copyright 2010 <Michel.Boudinot@inaf.cnrs-gif.fr>
+
+   Version: 0.4
+
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions
+   are met:
+   * Redistributions of source code must retain the above copyright notice,
+     this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+   * Neither the name of the authors nor the names of its contributors may be
+     used to endorse or promote products derived from this software without
+     specific prior written permission.
+
+   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+   AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+   IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+   ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+   LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+   CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+   SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+   INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+   CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+   ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+   THE POSSIBILITY OF SUCH DAMAGE.
+*/
+```
+
+Applies to: `librevenge`
 
 ### T-728536b4160e
 

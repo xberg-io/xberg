@@ -84,8 +84,13 @@ sha256 = "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
 
 [[component]]
 id = "librevenge"
-license = "MPL-2.0"
+license = "MPL-2.0 AND BSD-3-Clause"
 summary = "document import framework used by libwpd (vendored source archive)"
+
+[[component.texts]]
+name = "NOTICE-POLE"
+path = "scripts/ci/notices/vendored/librevenge/NOTICE-POLE"
+sha256 = "71b25023cdd807e74f2d5473ac82e0e199a5e5d5665279f1650c1aea207c72cf"
 
 [[component.texts]]
 name = "COPYING.MPL"
@@ -96,6 +101,11 @@ sha256 = "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
 version = "0.0.7"
 url = ""
 sha256 = "0b1b6e777bf2de9a73043dd3aeaebc22223b29d42a975f748f94c5ced50a95ab"
+
+[[component.pin.texts]]
+name = "NOTICE-POLE"
+path = "scripts/ci/notices/vendored/librevenge/NOTICE-POLE"
+sha256 = "71b25023cdd807e74f2d5473ac82e0e199a5e5d5665279f1650c1aea207c72cf"
 
 [[component.pin.texts]]
 name = "COPYING.MPL"
