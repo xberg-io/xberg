@@ -563,12 +563,13 @@ run_mixed_plain_cases() {
   for test_name in \
     detected_scan_without_native_elements_renders_the_accepted_table \
     selected_scan_renders_prose_before_and_after_the_ocr_table \
-    selected_scan_keeps_section_labels_that_table_assembly_drops; do
+    selected_scan_keeps_section_labels_that_table_assembly_drops \
+    selected_scan_keeps_repeated_table_captions_and_plain_rows; do
     run_exact "mixed_tables::$test_name" --test pdf_all_pages_native_preservation_2768
   done
   run_exact 'extractors::pdf::ocr::pipeline::mixed_plain::inline_group_tests::mixed_plain_drops_a_repeat_of_projected_prose' --lib
-  if [ "$((passed - before))" -ne 8 ]; then
-    printf 'Expected 8 executed mixed Plain tests, observed %s\n' "$((passed - before))" >&2
+  if [ "$((passed - before))" -ne 9 ]; then
+    printf 'Expected 9 executed mixed Plain tests, observed %s\n' "$((passed - before))" >&2
     exit 1
   fi
 }
