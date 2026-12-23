@@ -680,7 +680,7 @@ impl<'doc> TextExtractor<'doc> {
             char_widths: vec![space_width],
             char_x_offsets: Vec::new(),
             heading_level: None,
-            rotation_degrees: snap_run_rotation(&state.ctm.multiply(&state.text_matrix)),
+            rotation_degrees: snap_run_rotation(&state.text_matrix.multiply(&state.ctm)),
             wmode: state.text_wmode,
             text_rise: if state.font_size > 0.0 {
                 state.text_rise / state.font_size
@@ -691,7 +691,7 @@ impl<'doc> TextExtractor<'doc> {
             ligature_glyph: false,
             inferred_space_offsets: vec![0],
             sheared: false,
-            mirrored: run_is_mirrored(&state.ctm.multiply(&state.text_matrix)),
+            mirrored: run_is_mirrored(&state.text_matrix.multiply(&state.ctm)),
             page_rotation_applied: 0,
             ink_extent: None,
             style: self.read_styles.then(|| {
@@ -1242,7 +1242,7 @@ impl<'doc> TextExtractor<'doc> {
             let (r, g, b) = fill_color_rgb;
             let color = Color::new(r, g, b);
 
-            let final_matrix = ctm.multiply(&text_matrix);
+            let final_matrix = text_matrix.multiply(&ctm);
             let rotation_degrees = final_matrix.b.atan2(final_matrix.a).to_degrees();
 
             let char_count = glyph.chars.len();
