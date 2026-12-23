@@ -228,7 +228,7 @@ where
             "invalid {backend_name} backend_options: expected a JSON object"
         )));
     }
-    // The PDF OCR route stamps `source_dpi`, `page_rotation_degrees`, and (GH#1894)
+    // The PDF OCR route stamps `source_dpi`, `page_rotation_degrees`, `page_number`, and (GH#1894)
     // `known_full_page_scan` into every backend's shared `backend_options` object regardless of
     // which backend will read it (xberg#1672,
     // `extractors::pdf::ocr::pipeline::ocr_config_with_page_rotation_hint`), and
@@ -243,6 +243,7 @@ where
         obj.remove(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION);
         obj.remove(crate::core::config::ocr::PAGE_ROTATION_DEGREES_BACKEND_OPTION);
         obj.remove(crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION);
+        obj.remove(crate::core::config::ocr::PAGE_NUMBER_BACKEND_OPTION);
         obj.remove("use_cache");
     }
     serde_json::from_value(value)
@@ -515,7 +516,11 @@ mod tests {
     /// source_dpi, expected one of ...` for every one of the four candle backends.
     #[test]
     fn should_ignore_pdf_pipeline_hint_keys_in_candle_backend_options() {
-        let hints = serde_json::json!({"source_dpi": 150.0, "page_rotation_degrees": 270});
+        let hints = serde_json::json!({
+            "source_dpi": 150.0,
+            "page_rotation_degrees": 270,
+            "page_number": 3,
+        });
 
         let trocr: TrocrBackendOptions = parse_backend_options(Some(&hints), "candle-trocr").unwrap();
         assert_eq!(trocr, TrocrBackendOptions::default());
@@ -531,7 +536,7 @@ mod tests {
 
         // A hint alongside a real option must still combine correctly, not disappear with the
         // rest of the object.
-        let mixed = serde_json::json!({"source_dpi": 150.0, "task": "table"});
+        let mixed = serde_json::json!({"source_dpi": 150.0, "page_number": 3, "task": "table"});
         let paddle_mixed: PaddleOcrVlBackendOptions =
             parse_backend_options(Some(&mixed), "candle-paddleocr-vl").unwrap();
         assert_eq!(paddle_mixed.task, Some(PaddleOcrVlTaskKind::Table));
