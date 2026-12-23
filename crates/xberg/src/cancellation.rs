@@ -161,19 +161,19 @@ struct StopState {
     deadline: OnceLock<Instant>,
     stage_cut: AtomicBool,
     #[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
     end_work: OnceLock<std::time::Duration>,
     /// When the time limit was set.
     #[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
     armed: OnceLock<Instant>,
 }
 
@@ -186,18 +186,18 @@ impl Default for StopState {
             deadline: OnceLock::new(),
             stage_cut: AtomicBool::new(false),
             #[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "pdf",
+                feature = "tokio-runtime",
+                not(target_arch = "wasm32")
+            ))]
             end_work: OnceLock::new(),
             #[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+                any(feature = "ocr", feature = "ocr-pipeline"),
+                feature = "pdf",
+                feature = "tokio-runtime",
+                not(target_arch = "wasm32")
+            ))]
             armed: OnceLock::new(),
         }
     }
@@ -301,11 +301,11 @@ impl CancellationToken {
     /// Pace the page reads that follow so that the extraction ends inside its time limit. The time used
     /// until now stands for the work that is left after the reads.
     #[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
     pub(crate) fn pace_page_reads(&self) {
         if let Some(armed) = self.stop.armed.get() {
             let _ = self.stop.end_work.set(armed.elapsed());
@@ -314,11 +314,11 @@ impl CancellationToken {
 
     /// The instant the limit ends and the time to leave before it, for paced page reads.
     #[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
-    feature = "tokio-runtime",
-    not(target_arch = "wasm32")
-))]
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
     pub(crate) fn page_read_pace(&self) -> Option<(Instant, std::time::Duration)> {
         Some((*self.stop.deadline.get()?, *self.stop.end_work.get()?))
     }

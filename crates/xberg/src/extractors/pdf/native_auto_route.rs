@@ -1521,7 +1521,10 @@ mod no_text_pages_tests {
             "a run of four leaders does not count"
         );
         let few_letters = format!("abcdefg{}", "#".repeat(93));
-        assert!(layer_holds_no_text(&few_letters), "seven letters in a hundred characters");
+        assert!(
+            layer_holds_no_text(&few_letters),
+            "seven letters in a hundred characters"
+        );
         assert!(!layer_holds_no_text(""), "an empty layer");
         assert!(!layer_holds_no_text(" \n\t "), "a blank layer");
         assert!(!layer_holds_no_text("abcdefghi#"), "ordinary text");
@@ -1536,7 +1539,10 @@ mod no_text_pages_tests {
         ] {
             let table = rows.repeat(12);
             assert!(!layer_holds_no_text(&table), "{rows:?}");
-            assert!(!layer_holds_no_text(&format!("Balance Sheet\n{table}")), "under a heading: {rows:?}");
+            assert!(
+                !layer_holds_no_text(&format!("Balance Sheet\n{table}")),
+                "under a heading: {rows:?}"
+            );
         }
         assert!(
             layer_holds_no_text(&"$ % # ? @ ^ { } ~ !\n".repeat(4)),

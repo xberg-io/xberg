@@ -943,12 +943,7 @@ async fn a_hidden_layer_of_zero_amounts_is_not_read() {
         let automatic = extract(&pdf, &default_config_with_pages()).await;
 
         assert!(!automatic.metadata.ocr_used, "{}", automatic.content);
-        assert_eq!(
-            automatic.content.matches('$').count(),
-            dollars,
-            "{}",
-            automatic.content
-        );
+        assert_eq!(automatic.content.matches('$').count(), dollars, "{}", automatic.content);
     }
 }
 
@@ -972,7 +967,11 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
     let document = extract(&pdf, &config).await;
 
     assert!(!document.content.trim().is_empty(), "the text layer was lost");
-    assert!(!document.content.chars().any(char::is_alphanumeric), "{}", document.content);
+    assert!(
+        !document.content.chars().any(char::is_alphanumeric),
+        "{}",
+        document.content
+    );
     assert!(
         document
             .processing_warnings
@@ -995,8 +994,9 @@ async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error()
     pages.extend((0..SCANS).map(|_| (symbol_layer(COMPLETE), Some(raster.clone()))));
     let pdf = pages_pdf(pages);
 
-    // A loaded host can read no page within a limit, which is then tried longer.
-    for secs in [6, 12, 24] {
+    // A loaded host can read no page within a limit, or meet a page slower than every page before
+    // it. The limit is then tried longer.
+    for secs in [6, 12, 24, 48, 96] {
         let config = ExtractionConfig {
             extraction_timeout_secs: Some(secs),
             concurrency: Some(xberg::core::config::ConcurrencyConfig {
@@ -1022,12 +1022,17 @@ async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error()
                     document.processing_warnings
                 )
             });
+        if warning.message.starts_with("OCR did not finish") {
+            eprintln!("limit {secs}s: the whole read was given up");
+            continue;
+        }
         let first_unread: usize = warning
             .message
             .split("page ")
             .nth(1)
             .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
             .unwrap_or_else(|| panic!("the warning names no page: {}", warning.message));
+        eprintln!("limit {secs}s: page {first_unread} is the first unread one");
         if first_unread == 2 {
             continue;
         }

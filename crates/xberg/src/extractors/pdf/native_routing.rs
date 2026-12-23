@@ -187,7 +187,11 @@ async fn read_symbol_layer_pages(
     );
     // The page loop paces itself. This bound is for a read that does not come back. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let run = match config.cancel_token.as_ref().and_then(|token| Some((token, token.page_read_pace()?))) {
+    let run = match config
+        .cancel_token
+        .as_ref()
+        .and_then(|token| Some((token, token.page_read_pace()?)))
+    {
         Some((token, (deadline, end_work))) => {
             let left = deadline
                 .saturating_duration_since(web_time::Instant::now())
@@ -229,7 +233,10 @@ async fn read_symbol_layer_pages(
             crate::core::diagnostics::push_warning(
                 &mut routing.fallback_warnings,
                 "ocr",
-                format!("OCR failed ({error}), so the text layer of {} pages is kept.", pages.len()),
+                format!(
+                    "OCR failed ({error}), so the text layer of {} pages is kept.",
+                    pages.len()
+                ),
             );
             Ok((native_text, ExtractionMethod::Native))
         }
