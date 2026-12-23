@@ -194,7 +194,7 @@ pub(crate) fn read_truncated_xlsx_sheet<R: Read + Seek>(
             )
             .map(|grid| {
                 push_truncation_warning(name, kept_rows, kept.sheet.limit, warnings);
-                final_view::process_display_grid(name, grid)
+                final_view::process_display_grid(name, grid, warnings)
             })
         }
         XlsxSheetView::Raw => Ok(kept.finish(name, warnings)),
