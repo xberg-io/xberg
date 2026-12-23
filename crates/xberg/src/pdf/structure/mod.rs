@@ -26,7 +26,7 @@ pub(crate) mod types;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use assembly::assemble_single_page_document;
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-pub(crate) use assembly::{LineInTables, lines_held_by_tables, rect_is_covered_by_box};
+pub(crate) use assembly::{LineInTables, lines_held_by_tables, printed_words_held, rect_is_covered_by_box};
 #[allow(unused_imports)]
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use assembly::{assemble_internal_document, assemble_internal_document_ref};
@@ -34,6 +34,8 @@ pub(crate) use classify::is_math_operator;
 pub(crate) use list_marker::is_bullet_glyph;
 pub(crate) use paragraphs::text_ends_sentence;
 pub(crate) use pipeline::SegmentStructureConfig;
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+pub(crate) use pipeline::deduplicate_overlapping_tables;
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use pipeline::extract_document_structure_from_segments;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

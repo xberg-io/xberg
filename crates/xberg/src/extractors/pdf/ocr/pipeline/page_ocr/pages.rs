@@ -786,6 +786,8 @@ impl PageOcrContext<'_> {
                 resolved_ocr_layout_dimensions(&ocr_result.metadata, encoded_batch[offset].2, encoded_batch[offset].3);
             rescale_ocr_bboxes_to_page_box(None, &mut backend_tables, table_px_width, table_px_height, page_box);
         }
+        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+        let backend_table_places = collected_tables.len()..collected_tables.len() + backend_tables.len();
         collected_tables.append(&mut backend_tables);
 
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -1233,6 +1235,7 @@ impl PageOcrContext<'_> {
             } else {
                 RecognizedTableFrame::ImagePixels
             };
+            let first_recognized_table = collected_tables.len();
             append_recognized_tables(
                 &recognized_tables,
                 document_page_number,
@@ -1253,7 +1256,37 @@ impl PageOcrContext<'_> {
                 (ocr_render_width, ocr_render_height),
             ));
 
-            if let Some(ref ocr_doc) = ocr_result.ocr_internal_document {
+            // ~keep Tables first, then lines: a line must not go for a table that is dropped here.
+            let mut restored_doc = None;
+            if let (Some(ocr_doc), Some(_)) = (ocr_result.ocr_internal_document.as_ref(), detection) {
+                let engine = backend_table_places.len();
+                let dropped = super::super::table_twins::repeated_tables(&page_table_areas, engine, ocr_doc);
+                if dropped.contains(&true) {
+                    if let std::borrow::Cow::Owned(doc) = super::super::table_twins::with_lines_of_dropped_tables(
+                        ocr_doc,
+                        &page_table_areas,
+                        engine,
+                        &dropped,
+                        (ocr_layout_width, ocr_layout_height),
+                    ) {
+                        restored_doc = Some(doc);
+                    }
+                    let places: Vec<usize> = backend_table_places
+                        .clone()
+                        .chain(first_recognized_table..collected_tables.len())
+                        .collect();
+                    super::super::table_twins::remove_tables(
+                        &places,
+                        &dropped,
+                        &mut collected_tables,
+                        &mut collected_table_grids,
+                    );
+                    let mut dropped = dropped.iter();
+                    page_table_areas.retain(|_| dropped.next() != Some(&true));
+                }
+            }
+
+            if let Some(ocr_doc) = restored_doc.as_ref().or(ocr_result.ocr_internal_document.as_ref()) {
                 // ~keep A table already prints these lines. Only a page with layout is filtered: without
                 // it the backend itself removes the lines that its tables hold.
                 let filtered_doc = detection.map(|_| {

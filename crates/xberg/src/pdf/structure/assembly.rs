@@ -950,6 +950,16 @@ fn rows_holding_line(line_counts: &TokenCounts, rows: &[TokenCounts]) -> Option<
     })
 }
 
+/// How many of the printed `words` the cells of `table` hold, each word of the table counted once.
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+pub(crate) fn printed_words_held(table: &crate::types::Table, words: &[&str]) -> usize {
+    let held = table_coverage_token_counts(table);
+    token_counts(words.iter().copied())
+        .iter()
+        .map(|(token, &count)| count.min(held.get(token).copied().unwrap_or(0)))
+        .sum()
+}
+
 /// One printed line and the tables, by index, that it stands in.
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 pub(crate) struct LineInTables<'a> {

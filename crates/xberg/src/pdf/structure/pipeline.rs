@@ -16,6 +16,8 @@ use crate::pdf::hierarchy::{BoundingBox, SegmentData, TextBlock, assign_heading_
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+pub(crate) use self::tables::deduplicate_overlapping_tables;
 use self::tables::*;
 #[cfg(test)]
 use super::assembly::assemble_internal_document;

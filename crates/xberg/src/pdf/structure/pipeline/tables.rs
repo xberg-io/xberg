@@ -1992,7 +1992,7 @@ pub(super) fn fused_text_repairs<'a>(
 /// overlaps and [`TableOverlapPreference::Content`]. A mixed removal holds only while its winner
 /// stays: when a later pass removes the winner, the pair is set aside and the page is resolved
 /// again. Each round sets aside at least one new pair, so the rounds end.
-pub(super) fn deduplicate_overlapping_tables(
+pub(crate) fn deduplicate_overlapping_tables(
     tables: &mut Vec<crate::types::Table>,
     native_count: usize,
     preference: crate::core::config::layout::TableOverlapPreference,
