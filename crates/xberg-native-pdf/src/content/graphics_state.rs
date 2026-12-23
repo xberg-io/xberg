@@ -140,7 +140,7 @@ impl Matrix {
     /// Multiply this matrix with another matrix.
     ///
     /// Matrix multiplication is not commutative: A * B ≠ B * A.
-    /// The result represents first applying `other`, then applying `self`.
+    /// The result represents first applying `self`, then applying `other`.
     ///
     /// # Examples
     ///

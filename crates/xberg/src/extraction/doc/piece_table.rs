@@ -81,6 +81,7 @@ impl Word97Layout {
 pub(super) fn extract_text_word97(
     word_doc: &[u8],
     table_stream: &[u8],
+    data: Option<DataStream<'_>>,
     warnings: &mut Vec<ProcessingWarning>,
     picture_limits: Option<&crate::extractors::security::SecurityLimits>,
     include_hidden_text: bool,
@@ -102,7 +103,7 @@ pub(super) fn extract_text_word97(
     if let Some(piece_table) = clx::read_piece_table(clx, budget)? {
         let scripts = chpx::ScriptIndex::read(word_doc, table_stream, fib.pairs, budget, warnings)?;
         let tables = DocTables {
-            lists: papx::ListTables::build(word_doc, table_stream, fib.pairs),
+            lists: papx::ListTables::build(word_doc, table_stream, fib.pairs, data, budget)?,
             stories: StoryTables::read(word_doc, table_stream, fib.pairs, &fib.ranges),
             picture_limits,
             scripts,

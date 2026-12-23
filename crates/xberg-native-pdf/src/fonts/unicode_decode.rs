@@ -322,6 +322,8 @@ pub(crate) enum ByteMode {
     TwoByte,
     /// Shift-JIS variable-width (1 or 2 bytes depending on lead byte)
     ShiftJIS,
+    /// CNS-EUC-H/V: one-byte ASCII, two-byte plane-1 codes, four-byte `0x8E` planes.
+    CnsEuc,
     /// Variable-width codespace declared by an embedded `/Encoding` CMap
     /// stream that mixes byte widths (e.g. 1-byte ASCII plus 2-byte CJK,
     /// GH #1631). Each code's width is resolved per-position via
@@ -362,6 +364,14 @@ pub(crate) fn get_byte_mode(font: Option<&FontInfo>) -> ByteMode {
 
     if let Some(mode) = byte_mode_from_embedded_codespace(font) {
         return mode;
+    }
+
+    // CNS-EUC mixes one-byte ASCII with two- and four-byte CNS codes; the
+    // predefined name fixes that codespace ahead of any ToUnicode width. ~keep
+    if let crate::fonts::Encoding::Standard(name) = &font.encoding
+        && name.starts_with("CNS-EUC")
+    {
+        return ByteMode::CnsEuc;
     }
 
     // If the ToUnicode CMap declares a 2-byte codespace range, always use
@@ -425,6 +435,8 @@ fn byte_mode_from_standard_encoding_name(name: &str) -> ByteMode {
         ByteMode::TwoByte
     } else if name.contains("RKSJ") {
         ByteMode::ShiftJIS
+    } else if name.starts_with("CNS-EUC") {
+        ByteMode::CnsEuc
     } else if name.contains("EUC")
         || name.contains("GBK")
         || name.contains("GBpc")
@@ -478,6 +490,19 @@ impl<'a> Iterator for TextCharIter<'a> {
                 } else {
                     (b as u32, 1)
                 }
+            }
+            ByteMode::CnsEuc => {
+                let rest = &self.bytes[self.index..];
+                let lead = rest[0];
+                let len = if lead == 0x8E && rest.len() >= 4 {
+                    4
+                } else if (0xA1..=0xFE).contains(&lead) && rest.len() >= 2 {
+                    2
+                } else {
+                    1
+                };
+                let code = rest[..len].iter().fold(0u32, |code, &b| (code << 8) | u32::from(b));
+                (code, len)
             }
             ByteMode::Codespace(cid_map) => {
                 let len = cid_map.code_length(self.bytes, self.index).max(1);
