@@ -752,6 +752,15 @@ fn run_of_width_10() -> TjBuffer {
     buffer
 }
 
+/// A restated run keeps the offsets after its last glyph in the unit of its width.
+#[test]
+fn a_restated_run_restates_its_trailing_offset() {
+    let mut buffer = run_of_width_10();
+    buffer.trailing_offset = -4.0;
+    buffer.restate_width_under_stretched_tm(0.5, 5.0);
+    assert_eq!((buffer.accumulated_width, buffer.trailing_offset), (5.0, -2.0));
+}
+
 /// The origin of a stretching `Tm` may sit up to two ULPs of its coordinate past the pen and still start
 /// at it; three ULPs is a gap.
 #[test]

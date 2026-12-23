@@ -20,7 +20,7 @@ fn space_span_after_a_turned_run_is_as_high_as_the_run() {
     extractor
         .run_content_stream(format!("BT /F1 1 Tf {TURNED_270}").as_bytes())
         .unwrap();
-    extractor.insert_space_as_span(true).unwrap();
+    extractor.insert_space_as_span(true, 0.25).unwrap();
     let space = extractor.spans.last().expect("space span");
     assert_eq!(space.text, " ");
     assert!(
@@ -165,7 +165,7 @@ fn space_span_after_a_split_turned_and_flipped_matrix_keeps_the_rendered_frame()
     extractor
         .run_content_stream(b"q 0 1 1 0 300 60 cm BT /F1 10 Tf 1 0 0 -1 0 0 Tm")
         .unwrap();
-    extractor.insert_space_as_span(true).unwrap();
+    extractor.insert_space_as_span(true, 0.0).unwrap();
     let space = extractor.spans.last().expect("space span");
     assert_eq!(space.text, " ");
     assert_eq!(space.rotation_degrees, 90.0);
@@ -182,7 +182,7 @@ fn space_span_after_a_turned_tm_under_swapped_ctm_keeps_its_mirror_and_rotation(
     extractor
         .run_content_stream(b"q 0 1 1 0 300 60 cm BT /F1 10 Tf 0 1 -1 0 0 0 Tm")
         .unwrap();
-    extractor.insert_space_as_span(true).unwrap();
+    extractor.insert_space_as_span(true, 0.0).unwrap();
     let space = extractor.spans.last().expect("space span");
     assert_eq!(space.rotation_degrees, 0.0);
     assert!(

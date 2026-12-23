@@ -579,7 +579,7 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Insert a space character as a separate span. `closes_ltr_run` says the run the space follows
     /// ends in a left-to-right character.
-    pub(super) fn insert_space_as_span(&mut self, closes_ltr_run: bool) -> Result<()> {
+    pub(super) fn insert_space_as_span(&mut self, closes_ltr_run: bool, gap: f32) -> Result<()> {
         let mcid_scope = self.current_mcid_scope();
         let state = self.state_stack.current();
         let font_size = state.font_size;
@@ -709,7 +709,21 @@ impl<'doc> TextExtractor<'doc> {
         tracing::trace!(target: LOG_TARGET, "PUSH space span with offset_semantic={}", span.offset_semantic);
 
         let invisible = super::paints_invisible_text(state);
-        self.push_span(span, state.render_mode, invisible);
+        // A form's /BBox clip judges the space in the middle of the `TJ` gap, as it does in the character
+        // layer. The box of the span is not that gap: it is narrower, and in text units. ~keep
+        let rendering = text_matrix.multiply(&ctm);
+        let origin = Point {
+            x: span.bbox.x,
+            y: span.bbox.y,
+        };
+        self.push_span(
+            span,
+            state.render_mode,
+            invisible,
+            &rendering,
+            origin,
+            gap * rendering.advance_scale(),
+        );
 
         // Do NOT advance the text matrix here. The caller drives the
         // matrix forward by the *actual* TJ offset via
@@ -769,7 +783,7 @@ impl<'doc> TextExtractor<'doc> {
             -offset / 1000.0 * state.font_size
         };
         *last += adv;
-        buffer.add_width(adv);
+        buffer.add_offset_width(adv);
         buffer.pullback = (buffer.pullback - adv).max(0.0);
     }
 
@@ -1115,7 +1129,20 @@ impl<'doc> TextExtractor<'doc> {
                 span.offset_semantic
             );
 
-            self.push_span(span, buffer.render_mode, buffer.invisible);
+            // The pen and the run of the glyphs. A vertical span's box is the column, so it gives neither. ~keep
+            let origin = Point {
+                x: buffer.user_pos_x,
+                y: buffer.user_pos_y,
+            };
+            let glyph_run = (width - buffer.trailing_offset) * buffer.user_h_scale;
+            self.push_span(
+                span,
+                buffer.render_mode,
+                buffer.invisible,
+                &buffer.rendering,
+                origin,
+                glyph_run,
+            );
         }
         Ok(())
     }
@@ -1170,7 +1197,8 @@ impl<'doc> TextExtractor<'doc> {
             let effective_font_size = font_size * across_scale;
             // A character advances along the baseline: the length of the image of the x unit vector
             // under `Tm × CTM` (ISO 32000-1 §9.4.4). A horizontal shear leaves it at `|a|`. ~keep
-            let advance_scale = text_matrix.multiply(&ctm).advance_scale();
+            let rendering = text_matrix.multiply(&ctm);
+            let advance_scale = rendering.advance_scale();
 
             let glyph_width_font_units = if let Some(widths) = simple_widths.as_ref() {
                 widths[char_code as usize]
@@ -1317,8 +1345,24 @@ impl<'doc> TextExtractor<'doc> {
                     let unpainted_white = drop_regions
                         .as_ref()
                         .is_some_and(|painted| !painted.iter().any(|region| region.intersects(&text_char.bbox)));
+                    // The pen is at `pos`; this character stands `char_index` steps along the writing axis,
+                    // so its centre is half of `2 × char_index + 1` steps from there. A step is the glyph
+                    // width, or in vertical writing the signed advance. ~keep
+                    let step = if wmode == 0 {
+                        char_width_device
+                    } else {
+                        rendered_advance_per_char
+                    };
+                    let centre = xobjects::glyph_box_centre(
+                        pos,
+                        &rendering,
+                        (2 * char_index + 1) as f32 * step,
+                        effective_font_size,
+                        wmode,
+                    );
                     if let Some(hold) = self.emit_hold()
                         && !unpainted_white
+                        && self.inside_form_clips(centre)
                     {
                         super::marked_content::push_held(&mut self.chars, &mut self.char_holds, text_char, hold);
                     }

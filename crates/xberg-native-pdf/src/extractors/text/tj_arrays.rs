@@ -138,7 +138,20 @@ impl<'doc> TextExtractor<'doc> {
         self.capture_cmsy_witness(&span, &buffer, resource.as_deref());
         self.span_sequence_counter += 1;
 
-        self.push_span(span, buffer.render_mode, buffer.invisible);
+        // The pen and the run of the glyphs. A vertical span's box is the column, so it gives neither. ~keep
+        let origin = Point {
+            x: buffer.user_pos_x,
+            y: buffer.user_pos_y,
+        };
+        let glyph_run = (buffer.accumulated_width - buffer.trailing_offset) * buffer.user_h_scale;
+        self.push_span(
+            span,
+            buffer.render_mode,
+            buffer.invisible,
+            &buffer.rendering,
+            origin,
+            glyph_run,
+        );
         Ok(())
     }
 
@@ -669,7 +682,7 @@ impl<'doc> TextExtractor<'doc> {
 
         if !buffer_ends_with_space && !next_element_starts_with_space {
             match set_back_depth {
-                None => self.insert_space_as_span(closes_ltr_run)?,
+                None => self.insert_space_as_span(closes_ltr_run, self.tj_offset_advance(offset))?,
                 Some(depth) => self.insert_space_past_drawn_run(offset, depth, closes_ltr_run)?,
             }
         }
@@ -738,7 +751,7 @@ impl<'doc> TextExtractor<'doc> {
         match self.current_drawn_end() {
             Some(end) if past_end > self.tj_offset_advance(self.calculate_adaptive_tj_threshold()) => {
                 self.state_stack.current_mut().text_matrix = end;
-                let inserted = self.insert_space_as_span(closes_ltr_run);
+                let inserted = self.insert_space_as_span(closes_ltr_run, past_end);
                 self.state_stack.current_mut().text_matrix = pen;
                 inserted
             }
