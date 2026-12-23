@@ -307,6 +307,20 @@ fn should_report_formula_metadata_at_sheet_positions() {
 }
 
 #[test]
+fn should_report_ods_formula_metadata_at_sheet_positions() {
+    let bytes = ods_with_table_rows(
+        r#"<table:table-row table:number-rows-repeated="2"><table:table-cell/></table:table-row>
+        <table:table-row><table:table-cell/><table:table-cell office:value-type="float" office:value="1"/></table:table-row>
+        <table:table-row table:number-rows-repeated="2"><table:table-cell/></table:table-row>
+        <table:table-row><table:table-cell table:number-columns-repeated="3"/><table:table-cell table:formula="of:=1+1" office:value-type="float" office:value="2"/></table:table-row>"#,
+    );
+
+    let (workbook, _) = read_excel_bytes(&bytes, ".ods", &test_limits(10_000)).unwrap();
+
+    assert_eq!(workbook.metadata["formulas_Data"], "D6=of:=1+1");
+}
+
+#[test]
 fn should_report_formula_metadata_of_a_truncated_sheet_at_sheet_positions() {
     let limits = SecurityLimits {
         max_table_cells: 6,
