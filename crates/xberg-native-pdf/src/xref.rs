@@ -954,9 +954,11 @@ fn parse_xref_stream<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<Cros
         // check, since its rows repeat and compress past 100:1; any other size keeps the check. ~keep
         let tag_bytes = usize::from(decode_params.as_ref().is_some_and(|params| params.predictor >= 10));
         let expected_size = declared_entries as usize * (entry_size + tag_bytes);
+        let mut filters = [filter_name];
+        crate::object::mark_late_change_lzw(&mut filters, stream_dict.get("DecodeParms"));
         crate::decoders::decode_stream_with_params_and_expected_size(
             &stream_data,
-            &[filter_name],
+            &filters,
             decode_params.as_ref(),
             expected_size,
         )?

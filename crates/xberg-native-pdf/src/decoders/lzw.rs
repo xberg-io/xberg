@@ -24,17 +24,22 @@ impl StreamDecoder for LzwDecoder {
         // `/EarlyChange 1` is the default (ISO 32000-1 Table 8), and a late-change decoder can accept
         // such a stream and return wrong bytes. The late-change attempt still reads streams that use
         // late change without declaring it. ~keep
+        // The expansion depends on the code-width mode, so data read in the wrong mode can cross the
+        // cap while the other mode stays inside it. A cap error stands only when both fail. ~keep
+        let mut cap_error = None;
         for early_change in [true, false] {
             match decode_lzw_weezl(input, max_output_bytes, early_change, false) {
                 WeezlAttempt::Recovered(data) => return Ok(data),
-                // A cap violation is not a "this decoder can't handle it" failure another decoder
-                // might succeed at differently — it is a real property of the stream's expansion,
-                // so re-decoding would only repeat the same bounded allocation. ~keep
-                WeezlAttempt::CapExceeded(err) => return Err(err),
+                WeezlAttempt::CapExceeded(err) => {
+                    cap_error.get_or_insert(err);
+                }
                 WeezlAttempt::Failed => {}
             }
         }
-        decode_lzw_custom(input, max_output_bytes)
+        match cap_error {
+            Some(err) => Err(err),
+            None => decode_lzw_custom(input, max_output_bytes),
+        }
     }
 
     fn name(&self) -> &str {

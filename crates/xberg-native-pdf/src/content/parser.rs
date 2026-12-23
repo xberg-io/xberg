@@ -1198,13 +1198,12 @@ fn skip_inline_image_scan(data: &[u8], start: usize) -> usize {
                 || data[j + 2].is_ascii_whitespace()
                 || matches!(data[j + 2], b'(' | b'<' | b'[' | b'/' | b'%');
             if before_ok && after_ok {
-                j += 2;
-                break;
+                return j + 2;
             }
         }
         j += 1;
     }
-    j
+    len
 }
 
 /// Handles the `Tf` operator during the forward CTM scan: pushes the
@@ -1979,10 +1978,7 @@ fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
 /// Offset just past the inline image whose `BI` ends at `after_bi`, or `end` when the image is not
 /// closed within `data[..end]`.
 fn inline_image_end(data: &[u8], after_bi: usize, end: usize) -> usize {
-    match inline_image_extent(&data[after_bi..end]) {
-        Ok((rest, _)) => end - rest.len(),
-        Err(_) => end,
-    }
+    skip_inline_image_scan(&data[..end], after_bi.min(end))
 }
 
 /// Whether `data[start..end]` contains a `Q` operator with no matching `q`
@@ -3502,44 +3498,59 @@ fn inline_image_extent(input: &[u8]) -> IResult<&[u8], (HashMap<String, Object>,
         }
     }
 
-    // The run of white space after `ID`. §8.9.7 makes only one byte of it the delimiter unless the
+    // The run of white space (Table 1) after `ID`. §8.9.7 makes only one byte of it the delimiter unless the
     // data is ASCII-encoded; the rest are sample bytes when a length says so. ~keep
-    let run = remaining
-        .iter()
-        .take_while(|&&b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-        .count();
+    let run = remaining.iter().take_while(|&&b| is_whitespace(b)).count();
 
     if let Some(length) = inline_image_length(&dict) {
         let one = if remaining.starts_with(b"\r\n") { 2 } else { 1 };
-        for start in std::iter::once(one).chain(0..=run) {
-            if start <= run
-                && let Some((data, after)) = remaining.get(start..).and_then(|rest| split_at_ei(rest, length))
-            {
-                return Ok((after, (dict, data)));
+        // `token` is the first byte at or after a candidate's end that is not white space. The ends
+        // only grow over `0..=run`, so it is found once per white-space run, not once per candidate. ~keep
+        let mut token = 0;
+        for (order, start) in std::iter::once(one).chain(0..=run).enumerate() {
+            if start > run {
+                continue;
+            }
+            let Some(end) = start.checked_add(length).filter(|&end| end <= remaining.len()) else {
+                continue;
+            };
+            // The first two candidates are not in increasing order. ~keep
+            if order < 2 || token < end {
+                token = end + remaining[end..].iter().take_while(|&&b| is_whitespace(b)).count();
+            }
+            if let Some(after) = strip_ei(&remaining[token..]) {
+                return Ok((after, (dict, &remaining[start..end])));
             }
         }
     }
 
-    remaining = &remaining[run..];
+    // Without a usable length, a leading NUL or form feed is the delimiter itself; otherwise the
+    // text white space is skipped. ~keep
+    let skip = if matches!(remaining.first(), Some(b'\x00' | b'\x0C')) {
+        1
+    } else {
+        remaining
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+            .count()
+    };
+    remaining = &remaining[skip..];
     let (_, ei_pos) = find_ei_operator(remaining)?;
     Ok((&remaining[ei_pos + 3..], (dict, &remaining[..ei_pos])))
 }
 
-/// Splits `input` into `length` data bytes and what follows the `EI` after them, or `None` when no
-/// `EI` stands there.
-fn split_at_ei(input: &[u8], length: usize) -> Option<(&[u8], &[u8])> {
-    let (data, rest) = input.split_at_checked(length)?;
-    let space = rest.iter().take_while(|&&b| is_whitespace(b)).count();
-    let after = rest[space..].strip_prefix(b"EI")?;
+/// What follows the `EI` operator that `input` starts with, or `None` when it starts with none.
+fn strip_ei(input: &[u8]) -> Option<&[u8]> {
+    let after = input.strip_prefix(b"EI")?;
     after
         .first()
         .is_none_or(|&b| is_whitespace_or_delimiter(b))
-        .then_some((data, after))
+        .then_some(after)
 }
 
 /// The byte length of an inline image's data: `/L` or `/Length` (ISO 32000-2), else the size of
-/// unfiltered samples (§8.9.5.2). `None` for filtered data without `/L`, and for a named colour
-/// space, whose component count is in the page resources.
+/// unfiltered samples (§8.9.5.2). `None` for filtered data without `/L`, and for a colour space name
+/// that may refer to the page resources, which hold its component count.
 fn inline_image_length(dict: &HashMap<String, Object>) -> Option<usize> {
     let get = |short: &str, long: &str| dict.get(short).or_else(|| dict.get(long));
     let integer = |short, long| get(short, long).and_then(Object::as_integer);
@@ -3558,8 +3569,8 @@ fn inline_image_length(dict: &HashMap<String, Object>) -> Option<usize> {
     } else {
         let components = match get("CS", "ColorSpace")? {
             Object::Name(name) => match name.as_str() {
-                "G" | "DeviceGray" | "CalGray" | "I" | "Indexed" => 1,
-                "RGB" | "DeviceRGB" | "CalRGB" => 3,
+                "G" | "DeviceGray" => 1,
+                "RGB" | "DeviceRGB" => 3,
                 "CMYK" | "DeviceCMYK" => 4,
                 _ => return None,
             },
@@ -5648,6 +5659,44 @@ mod tests {
         let (data, shown) = image_and_shown_text(b"BI /W 9 /H 9 /BPC 8 /CS /G ID abcd EI BT (after) Tj ET");
         assert_eq!(data, b"abcd");
         assert_eq!(shown, [b"after".to_vec()]);
+    }
+
+    #[test]
+    fn a_nul_or_form_feed_after_id_is_the_delimiter() {
+        for delimiter in [b'\x00', b'\x0C'] {
+            for length in [&b"/L 2 "[..], b""] {
+                let mut stream = b"BI /W 2 /H 1 /BPC 8 /CS /G /F /Fl ".to_vec();
+                stream.extend_from_slice(length);
+                stream.extend_from_slice(b"ID");
+                stream.push(delimiter);
+                stream.extend_from_slice(b"AB EI BT (after) Tj ET");
+                let (data, shown) = image_and_shown_text(&stream);
+                assert_eq!(data, b"AB");
+                assert_eq!(shown, [b"after".to_vec()]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_resource_colour_space_name_gives_no_inline_image_length() {
+        let dict = |space: &str| {
+            HashMap::from([
+                ("W".to_string(), Object::Integer(8)),
+                ("H".to_string(), Object::Integer(1)),
+                ("BPC".to_string(), Object::Integer(8)),
+                ("CS".to_string(), Object::Name(space.to_string())),
+            ])
+        };
+        for space in ["CalGray", "CalRGB", "Indexed", "I"] {
+            assert_eq!(inline_image_length(&dict(space)), None, "{space}");
+        }
+        assert_eq!(inline_image_length(&dict("G")), Some(8));
+    }
+
+    #[test]
+    fn a_restore_after_an_image_with_a_bad_dictionary_is_seen() {
+        let stream = b"BI /W ID X EI Q";
+        assert!(has_unbalanced_restore(stream, 0, stream.len()));
     }
 
     #[test]

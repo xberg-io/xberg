@@ -444,7 +444,7 @@ fn decode_bounded_form_filters(
     Ok(decoded)
 }
 
-fn mark_late_change_lzw(filters: &mut [String], decode_parms: Option<&Object>) {
+pub(crate) fn mark_late_change_lzw(filters: &mut [String], decode_parms: Option<&Object>) {
     for (index, filter) in filters.iter_mut().enumerate() {
         let parms = match decode_parms {
             Some(Object::Array(stages)) => stages.get(index).and_then(Object::as_dict),
