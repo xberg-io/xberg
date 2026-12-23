@@ -533,6 +533,11 @@ fn collect_widget_field_values(doc: &xberg_native_pdf::PdfDocument, page_index: 
     let mut widgets: Vec<(f64, String)> = annotations
         .into_iter()
         .filter(|a| a.subtype_enum == xberg_native_pdf::AnnotationSubtype::Widget)
+        .filter(|a| {
+            !a.flags.is_invisible()
+                && !a.flags.is_hidden()
+                && !a.flags.contains(xberg_native_pdf::AnnotationFlags::NO_VIEW)
+        })
         .filter_map(|a| {
             let value = a.field_value?.trim().to_string();
             if value.is_empty() {
@@ -607,9 +612,9 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
             continue;
         }
 
-        let y_gap = (prev.bbox.y - cur.bbox.y).abs();
+        let y_gap = (prev.reading_order_y() - cur.reading_order_y()).abs();
 
-        let eff_height = prev.bbox.height.max(cur.bbox.height);
+        let eff_height = prev.reading_order_height().max(cur.reading_order_height());
         let same_line = if eff_height > 0.0 {
             y_gap < eff_height * 0.5
         } else {
@@ -650,13 +655,13 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
 
     let notes = numeric_notes(spans);
     let mut sorted: Vec<&xberg_native_pdf::layout::TextSpan> = spans.iter().collect();
-    sorted.sort_by(|a, b| b.bbox.y.total_cmp(&a.bbox.y));
+    sorted.sort_by(|a, b| b.reading_order_y().total_cmp(&a.reading_order_y()));
 
     let mut groups: Vec<Vec<&xberg_native_pdf::layout::TextSpan>> = Vec::new();
     for span in sorted {
         let belongs = groups.last().is_some_and(|g| {
-            let prev_y = g.last().unwrap().bbox.y;
-            (span.bbox.y - prev_y).abs() <= COALESCE_THRESHOLD
+            let prev_y = g.last().unwrap().reading_order_y();
+            (span.reading_order_y() - prev_y).abs() <= COALESCE_THRESHOLD
         });
         if belongs {
             groups.last_mut().unwrap().push(span);
@@ -689,9 +694,10 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
     result
 }
 
-/// Writes the separator of one seam of the fragmented rebuild: a space at a numeric script boundary,
-/// at a guarded seam wider than the line's test, or at a gap wider than the right span's own test;
-/// none where a space glyph already marks the gap. ~keep
+/// Writes the separator of one seam of the fragmented rebuild: a word space beside a
+/// vertical-writing span, a space at a numeric script boundary, at a guarded seam wider than the
+/// line's test, or at a gap wider than the right span's own test; none where a space glyph already
+/// marks the gap. ~keep
 fn push_rebuild_seam(
     result: &mut String,
     prev: &TextSpan,
@@ -700,7 +706,11 @@ fn push_rebuild_seam(
     line_space_threshold: f32,
     script_boundary: bool,
 ) {
-    if script_boundary {
+    if prev.wmode != 0 || span.wmode != 0 {
+        if !result.ends_with(char::is_whitespace) && !span.text.starts_with(char::is_whitespace) {
+            result.push(' ');
+        }
+    } else if script_boundary {
         result.push(' ');
     } else if keeps_line_word_gap(prev, span) {
         if gap > line_space_threshold {
@@ -1017,10 +1027,10 @@ fn append_span_separator(
 
     // Everything below runs in the pair's shared upright frame: identical to the
     // raw page axes when the pair is unrotated, axis-swapped when it is not.
-    let (previous_start, previous_end) = upright_advance_extent(previous);
-    let (span_start, span_end) = upright_advance_extent(span);
-    let (previous_baseline, _) = upright_cross_extent(previous);
-    let (span_baseline, _) = upright_cross_extent(span);
+    let (previous_start, _) = upright_advance_extent(previous);
+    let (span_start, _) = upright_advance_extent(span);
+    let previous_baseline = span_reading_order_y(previous);
+    let span_baseline = span_reading_order_y(span);
     let baseline_gap = (previous_baseline - span_baseline).abs();
 
     let reset_threshold = previous.font_size.max(span.font_size) * ROW_RESET_MIN_BACKTRACK_EMS;
@@ -1045,27 +1055,69 @@ fn append_span_separator(
         return;
     }
 
-    let effective_height = span.bbox.height.max(previous.bbox.height).max(span.font_size * 0.5);
+    let effective_height = span
+        .reading_order_height()
+        .max(previous.reading_order_height())
+        .max(span.font_size * 0.5);
     if baseline_gap < effective_height * 0.5 {
-        let visual_gap = if span_start < previous_start && has_rtl_content(previous, span) {
-            previous_start - span_end
-        } else {
-            span_start - previous_end
-        };
-        // Two turned spans whose extents overlap past the kerning limit do not continue each other, in
-        // either order: a script drawn beside a run (an exponent, an index) is its own word.
-        let starts_inside =
-            !is_unrotated(span) && is_ltr_pair(previous, span) && visual_gap < -span.font_size * VISUAL_WORD_GAP_RATIO;
-        if starts_inside {
-            text.push(' ');
-        } else {
-            append_visual_word_gap(text, visual_gap, span.font_size);
-        }
+        push_same_line_separator(text, previous, span);
     } else if baseline_gap > paragraph_gap_threshold && !column_change::continues_into_next_column(previous, span, body)
     {
         text.push_str("\n\n");
     } else {
         text.push('\n');
+    }
+}
+
+/// Write the separator between two spans on one visual line.
+fn push_same_line_separator(
+    text: &mut String,
+    previous: &xberg_native_pdf::layout::TextSpan,
+    span: &xberg_native_pdf::layout::TextSpan,
+) {
+    // A vertical-writing span advances down its column, so the horizontal x-gap is the distance
+    // between columns (or between a column and the text beside it). Never glue it to a neighbour
+    // just because the x extents touch or overlap: a column boundary is a word/block boundary.
+    if span.wmode != 0 || previous.wmode != 0 {
+        push_word_space(text, previous, span);
+        return;
+    }
+    let (previous_start, previous_end) = upright_advance_extent(previous);
+    let (span_start, span_end) = upright_advance_extent(span);
+    let visual_gap = if span_start < previous_start && has_rtl_content(previous, span) {
+        previous_start - span_end
+    } else {
+        span_start - previous_end
+    };
+    // Two turned spans whose extents overlap past the kerning limit do not continue each other, in
+    // either order: a script drawn beside a run (an exponent, an index) is its own word.
+    let starts_inside =
+        !is_unrotated(span) && is_ltr_pair(previous, span) && visual_gap < -span.font_size * VISUAL_WORD_GAP_RATIO;
+    if starts_inside {
+        text.push(' ');
+    } else {
+        append_visual_word_gap(text, visual_gap, span.font_size);
+    }
+}
+
+/// Put a space between two spans unless one side already carries whitespace.
+fn push_word_space(
+    text: &mut String,
+    previous: &xberg_native_pdf::layout::TextSpan,
+    span: &xberg_native_pdf::layout::TextSpan,
+) {
+    if !previous.text.ends_with(char::is_whitespace) && !span.text.starts_with(char::is_whitespace) {
+        text.push(' ');
+    }
+}
+
+/// The cross-axis coordinate a span starts at in reading order: a vertical-writing span starts at
+/// the top of its column, while a horizontal (possibly rotated) span keeps its upright baseline.
+fn span_reading_order_y(span: &xberg_native_pdf::layout::TextSpan) -> f32 {
+    if span.wmode != 0 {
+        span.reading_order_y()
+    } else {
+        upright_cross_extent(span).0
     }
 }
 
@@ -1203,7 +1255,7 @@ fn assemble_ordered_page_text<'a>(
     notes: &HashMap<&str, &xberg_native_pdf::layout::TextSpan>,
     mut observe: impl FnMut(usize, usize),
 ) -> String {
-    let mut heights: Vec<f32> = spans.iter().map(|span| span.bbox.height).collect();
+    let mut heights: Vec<f32> = spans.iter().map(|span| span.reading_order_height()).collect();
     heights.sort_by(|a, b| a.total_cmp(b));
     let median_height = if heights.is_empty() {
         1.0
@@ -1394,7 +1446,7 @@ pub(crate) fn reorder_sparse_two_column_page(
         let right_column = usize::from(right.bbox.x >= split_x);
         left_column
             .cmp(&right_column)
-            .then_with(|| right.bbox.y.total_cmp(&left.bbox.y))
+            .then_with(|| right.reading_order_y().total_cmp(&left.reading_order_y()))
             .then_with(|| left.bbox.x.total_cmp(&right.bbox.x))
     });
     true
@@ -2907,7 +2959,7 @@ fn opens_story(
 }
 
 fn line_y_of(spans: &[xberg_native_pdf::layout::TextSpan], line: &SpanLine) -> Option<f32> {
-    line.first().map(|&index| spans[index].bbox.y)
+    line.first().map(|&index| spans[index].reading_order_y())
 }
 
 /// Whether `lines` hold inked spans on both sides of `split_x`.
@@ -3014,9 +3066,8 @@ fn region_rows(spans: &[xberg_native_pdf::layout::TextSpan], region: &[usize]) -
     let mut order = region.to_vec();
     order.sort_by(|&a, &b| {
         spans[b]
-            .bbox
-            .y
-            .total_cmp(&spans[a].bbox.y)
+            .reading_order_y()
+            .total_cmp(&spans[a].reading_order_y())
             .then_with(|| spans[a].bbox.x.total_cmp(&spans[b].bbox.x))
     });
     group_into_lines(spans, &order)
@@ -4563,6 +4614,17 @@ mod tests {
             ];
             assert_eq!(rebuild_text_from_fragmented_spans(&spans), expected);
         }
+    }
+
+    /// #4945: short fragmented vertical CJK columns are separate word/block boundaries, not one
+    /// unspaced Chinese line, so the rebuild puts a space at the seam between them. ~keep
+    #[test]
+    fn fragmented_rebuild_separates_short_vertical_cjk_columns() {
+        let mut left = span_with_width("第", 100.0, 500.0, 10.0, 20.0, 10.0);
+        left.wmode = 1;
+        let mut right = span_with_width("回", 102.0, 500.0, 10.0, 20.0, 10.0);
+        right.wmode = 1;
+        assert_eq!(rebuild_text_from_fragmented_spans(&[left, right]), "第 回");
     }
 
     /// A span that holds only a space glyph already marks the gap on both of its sides: the rebuild

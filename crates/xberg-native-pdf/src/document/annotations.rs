@@ -138,9 +138,7 @@ impl PdfDocument {
 
             // Check /F flags — skip invisible/hidden/noview annotations
             // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView ~keep
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
-            {
+            if self.annotation_is_suppressed(dict) {
                 continue;
             }
 
@@ -388,9 +386,7 @@ impl PdfDocument {
                 continue;
             }
 
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
-            {
+            if self.annotation_is_suppressed(dict) {
                 continue;
             }
 
@@ -613,9 +609,7 @@ impl PdfDocument {
 
             // Check /F flags — skip invisible/hidden annotations
             // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView ~keep
-            if let Some(Object::Integer(f)) = dict.get("F")
-                && *f & (0x1 | 0x2 | 0x20) != 0
-            {
+            if self.annotation_is_suppressed(dict) {
                 continue;
             }
 
