@@ -29,6 +29,10 @@ const MIN_LINE_TOKEN_OVERLAP_DENOMINATOR: usize = 2;
 const MAX_LINE_VERTICAL_DISTANCE: f64 = 1.5;
 /// Weight of line-box proximity against shared-word share when pairing candidate and default lines.
 const LINE_POSITION_WEIGHT: f64 = 1.0;
+/// Shared leading characters that mark a longer retry word as completing a truncated default word.
+const MIN_FRAGMENT_PREFIX_CHARS: usize = 3;
+/// Longest a completing retry word may be relative to the fragment it completes.
+const MAX_FRAGMENT_LENGTH_MULTIPLE: usize = 2;
 /// Largest anchor sample used to estimate the coordinate frame shared by the two reads.
 const MAX_FIT_ANCHORS: usize = 512;
 
@@ -249,6 +253,7 @@ struct Word {
     key: String,
     text: String,
     bounds: BoxBounds,
+    confidence: f64,
     element_index: Option<usize>,
     original: Option<OcrElement>,
 }
@@ -315,6 +320,7 @@ fn word_from_element(element: &OcrElement, index: usize, keep_original: bool) ->
         key: word_key(text),
         text: text.to_owned(),
         bounds,
+        confidence: element.confidence.recognition,
         element_index: Some(index),
         original: keep_original.then(|| element.clone()),
     })
@@ -754,6 +760,7 @@ struct AddedWord {
     key: String,
     text: String,
     bounds: BoxBounds,
+    confidence: f64,
     original: OcrElement,
 }
 
@@ -793,21 +800,48 @@ struct NewLine {
 /// Two reads of one printed word may disagree on its text; adding the second reading beside the
 /// first prints both. A shared place therefore keeps one word: the default read's word stays and
 /// the candidate word is skipped, while a candidate word at a place the default read left empty
-/// is still added. Same-text boxes shifted within a word height also coincide.
+/// is still added. Same-text boxes shifted within a word height also coincide. A distinct word at
+/// a shared place is kept when the retry reads it more confidently or completes a fragment of the
+/// word the default read cut short, so a weak first reading does not hide the right word.
 fn word_shares_place(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
-    if known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE
-        || (!candidate.key.is_empty()
-            && known.key == candidate.key
-            && known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE)
-    {
-        return true;
+    if candidate.key.is_empty() {
+        return known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE;
     }
-    if candidate.key.is_empty() || known.key != candidate.key {
+    let same_word = known.key == candidate.key;
+    if known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE {
+        return same_word || !candidate_reads_better(known, candidate);
+    }
+    if !same_word {
         return false;
+    }
+    if known.bounds.overlap_share(mapped) >= MIN_OVERLAP_SHARE {
+        return true;
     }
     let tolerance = (mapped.height() * SAME_WORD_TOLERANCE).max(12.0);
     (known.bounds.center_x() - mapped.center_x()).abs() <= tolerance
         && (known.bounds.center_y() - mapped.center_y()).abs() <= tolerance
+}
+
+fn candidate_reads_better(known: &Word, candidate: &Word) -> bool {
+    if candidate.confidence > known.confidence {
+        return true;
+    }
+    let known_chars = known.key.chars().count();
+    let candidate_chars = candidate.key.chars().count();
+    if known_chars < 2 || candidate_chars <= known_chars || candidate_chars > known_chars * MAX_FRAGMENT_LENGTH_MULTIPLE
+    {
+        return false;
+    }
+    if candidate.key.contains(known.key.as_str()) {
+        return true;
+    }
+    let shared_prefix = known
+        .key
+        .chars()
+        .zip(candidate.key.chars())
+        .take_while(|(known_char, candidate_char)| known_char == candidate_char)
+        .count();
+    shared_prefix >= MIN_FRAGMENT_PREFIX_CHARS && shared_prefix * 2 >= known_chars
 }
 
 fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
@@ -882,6 +916,7 @@ fn merge_line(
                     key: word.key.clone(),
                     text: word.text.clone(),
                     bounds: word.bounds,
+                    confidence: word.confidence,
                     element_index: None,
                     original: None,
                 };
@@ -897,6 +932,7 @@ fn merge_line(
             key: candidate_word.key.clone(),
             text: candidate_word.text.clone(),
             bounds: mapped,
+            confidence: candidate_word.confidence,
             original,
         });
     }
@@ -908,6 +944,7 @@ fn merge_line(
         key: word.key.clone(),
         text: word.text.clone(),
         bounds: word.bounds,
+        confidence: word.confidence,
         element_index: None,
         original: None,
     }));
@@ -963,6 +1000,7 @@ fn merge_new_line(
             key: candidate_word.key.clone(),
             text: candidate_word.text.clone(),
             bounds: mapped,
+            confidence: candidate_word.confidence,
             original,
         });
     }

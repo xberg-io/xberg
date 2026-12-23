@@ -114,8 +114,9 @@ impl ExtractionConfig {
         matches!(self.requested_ocr_strategy(), OcrStrategy::ScannedPages { .. })
     }
 
-    /// Whether every page was asked to be OCR'd, even if OCR is also disabled.
+    /// Whether OCR was explicitly requested for every page or for selected pages, even if OCR is also
+    /// disabled.
     pub(crate) fn requests_forced_ocr(&self) -> bool {
-        self.ocr_switches().force_ocr
+        self.ocr_switches().force_ocr || self.requests_ocr_pages()
     }
 }
