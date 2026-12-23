@@ -324,6 +324,8 @@ async fn direct_mixed_route_reuses_the_contradicted_pages_probe_read() {
             &bytes::Bytes::copy_from_slice(&pdf),
             config,
             None,
+            #[cfg(feature = "layout-detection")]
+            None,
             (super::super::NativeKeptPages::default(), Some(Arc::clone(&reuse))),
         )
         .await
@@ -394,6 +396,8 @@ async fn final_mixed_route_frees_a_retained_read_it_did_not_take() {
         (&[1], &[]),
         &bytes::Bytes::copy_from_slice(&pdf),
         &config,
+        None,
+        #[cfg(feature = "layout-detection")]
         None,
         (super::super::NativeKeptPages::default(), Some(Arc::clone(&reuse))),
     )

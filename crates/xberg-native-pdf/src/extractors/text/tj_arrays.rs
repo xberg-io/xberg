@@ -580,32 +580,44 @@ impl<'doc> TextExtractor<'doc> {
             let fresh = self.flush_buffer_at_tj_word_boundary(array, idx, offset, buffer)?;
             Ok((fresh, true))
         } else {
-            // Sub-threshold offset: matrix advances but the
-            // current buffer keeps accumulating, so apply
-            // the offset unconditionally here as well. ~keep
-            let at_positioned_pen = self.positioned_pen == Some(self.state_stack.current().text_matrix);
-            self.advance_position_for_offset(offset)?;
-            // A sub-threshold offset moves the pen but not the end of the run drawn last: the pen
-            // stays the positioned pen until a glyph or an offset past the threshold moves it. ~keep
-            let pen = self.state_stack.current().text_matrix;
-            if at_positioned_pen && self.drawn_end.is_none_or(|end| self.baseline_reach(pen, end).0 >= 0.0) {
-                self.positioned_pen = Some(pen);
-            }
-            // Fold the same displacement into the buffer's
-            // advance record. Historically only the text matrix
-            // moved, so these kerning/word-space offsets were
-            // dropped from `char_widths`/`accumulated_width` —
-            // leaving the span's reconstructed per-glyph positions
-            // drifting behind the true render (poppler/PDFium/
-            // pymupdf all fold the offset into the advance). On
-            // justified body text drawn as one continuous buffer,
-            // the many small post-space offsets accumulate into a
-            // multi-point undershoot. Folding keeps
-            // `sum(char_widths) == accumulated_width == matrix
-            // advance` by construction. ~keep
-            self.fold_offset_into_buffer(&mut buffer, offset);
+            self.apply_subthreshold_tj_offset(offset, &mut buffer)?;
             Ok((buffer, false))
         }
+    }
+
+    /// Apply a sub-threshold `TJ` offset: the matrix advances while the current buffer keeps
+    /// accumulating. ~keep
+    fn apply_subthreshold_tj_offset(&mut self, offset: f32, buffer: &mut TjBuffer) -> Result<()> {
+        let at_positioned_pen = self.positioned_pen == Some(self.state_stack.current().text_matrix);
+        let leading = buffer.is_empty() && buffer.char_widths.is_empty() && buffer.accumulated_width == 0.0;
+        self.advance_position_for_offset(offset)?;
+        // A leading offset moves the pen before the first glyph: the run starts at the moved
+        // pen, not at the position where the array began (#4904). ~keep
+        if leading && offset != 0.0 {
+            let pen_continuation = buffer.pen_continuation;
+            *buffer = TjBuffer::new_with_provenance_cache(
+                self.state_stack.current(),
+                self.current_mcid,
+                self.cached_current_font.clone(),
+                &self.font_provenance_cache,
+            );
+            buffer.pen_continuation = pen_continuation;
+        }
+        // A sub-threshold offset moves the pen but not the end of the run drawn last: the pen
+        // stays the positioned pen until a glyph or an offset past the threshold moves it. ~keep
+        let pen = self.state_stack.current().text_matrix;
+        if at_positioned_pen && self.drawn_end.is_none_or(|end| self.baseline_reach(pen, end).0 >= 0.0) {
+            self.positioned_pen = Some(pen);
+        }
+        // Fold the same displacement into the buffer's advance record. Historically only the text
+        // matrix moved, so these kerning/word-space offsets were dropped from
+        // `char_widths`/`accumulated_width` — leaving the span's reconstructed per-glyph positions
+        // drifting behind the true render (poppler/PDFium/pymupdf all fold the offset into the
+        // advance). On justified body text drawn as one continuous buffer, the many small
+        // post-space offsets accumulate into a multi-point undershoot. Folding keeps
+        // `sum(char_widths) == accumulated_width == matrix advance` by construction. ~keep
+        self.fold_offset_into_buffer(buffer, offset);
+        Ok(())
     }
 
     /// A `TJ` offset past the word-boundary threshold: flush the current
