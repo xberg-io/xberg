@@ -237,15 +237,14 @@ fn group_spans_into_lines<'a>(
     let mut order: Vec<usize> = (0..spans.len()).collect();
     order.sort_by(|&left, &right| {
         spans[right]
-            .bbox
-            .y
-            .total_cmp(&spans[left].bbox.y)
+            .reading_order_y()
+            .total_cmp(&spans[left].reading_order_y())
             .then_with(|| spans[left].bbox.x.total_cmp(&spans[right].bbox.x))
     });
     let mut lines: Vec<Vec<&xberg_native_pdf::layout::TextSpan>> = Vec::new();
     let mut anchor_y = f32::NAN;
     for index in order {
-        let y = spans[index].bbox.y;
+        let y = spans[index].reading_order_y();
         if lines.is_empty() || (anchor_y - y).abs() > PROSE_LINE_Y_TOLERANCE_PTS {
             anchor_y = y;
             lines.push(Vec::new());
@@ -287,7 +286,7 @@ fn side_support(spans: Vec<&xberg_native_pdf::layout::TextSpan>) -> SideSupport 
             let monospace_count = line.iter().filter(|span| span.is_monospace).count();
             prose_like(&joined, monospace_count, line.len())
         })
-        .map(|line| line.first().map_or(0.0, |span| span.bbox.y))
+        .map(|line| line.first().map_or(0.0, |span| span.reading_order_y()))
         .collect();
     prose_line_ys.sort_by(f32::total_cmp);
     prose_line_ys.dedup_by(|left, right| (*left - *right).abs() <= PROSE_LINE_Y_TOLERANCE_PTS);
@@ -405,7 +404,7 @@ fn two_up_gutter(spans: &[xberg_native_pdf::layout::TextSpan], page_width: f32, 
     let line_ys = |side: Vec<&xberg_native_pdf::layout::TextSpan>| -> Vec<f32> {
         group_spans_into_lines(&side)
             .iter()
-            .filter_map(|line| line.first().map(|span| span.bbox.y))
+            .filter_map(|line| line.first().map(|span| span.reading_order_y()))
             .collect()
     };
     let left_ys = line_ys(usable.iter().copied().filter(|span| span.bbox.x < gutter_x).collect());
@@ -1740,10 +1739,22 @@ fn project_final_span(
     let is_bold = span.font_weight == xberg_native_pdf::layout::text_block::FontWeight::Bold;
     let bbox = &span.bbox;
 
-    let pdf_baseline_y = if script_geometry == ScriptGeometry::Preserve {
+    let pdf_baseline_y = if span.wmode != 0 {
+        // A vertical-writing span's box starts at the lower end of its column; its reading
+        // baseline/start is the top of that box, independent of the column's length. ~keep
+        span.reading_order_y()
+    } else if script_geometry == ScriptGeometry::Preserve {
         bbox.y + span.text_rise * span.font_size
     } else {
         bbox.y
+    };
+    // A vertical-writing span's bbox.height is the advance length of the whole column, not a
+    // line height: keeping it beside the top-based y would extend the segment box a second
+    // column length upward and distort paragraph gaps and table bounds. ~keep
+    let segment_height = if span.wmode != 0 {
+        span.reading_order_height()
+    } else {
+        bbox.height
     };
 
     let assigned_role = span.mcid.and_then(|mcid| mcid_roles.get(&mcid).copied()).flatten();
@@ -1756,7 +1767,7 @@ fn project_final_span(
         x: bbox.x,
         y: pdf_baseline_y,
         width: bbox.width,
-        height: bbox.height,
+        height: segment_height,
         font_size: span.font_size,
         is_bold,
         is_italic: span.is_italic,
@@ -3511,6 +3522,30 @@ mod tests {
             2,
             "fewer oblique characters than upright drops the watermark"
         );
+    }
+
+    /// #4944: a vertical-writing span projects to a segment box no taller than its line, starting
+    /// at the column top, instead of extending another column length upward past the page. ~keep
+    #[test]
+    fn vertical_span_projection_keeps_the_box_at_its_start_with_a_line_height() {
+        let mut span = xberg_native_pdf::layout::TextSpan {
+            text: "αβγδεζηθι".to_string(),
+            bbox: xberg_native_pdf::geometry::Rect::new(440.0, 480.0, 20.0, 240.0),
+            font_size: 20.0,
+            wmode: 1,
+            ..Default::default()
+        };
+        let segment = super::project_flat_painted_span(&span);
+        assert_eq!(segment.x, 440.0);
+        assert_eq!(segment.y, 720.0);
+        assert_eq!(segment.baseline_y, 720.0);
+        assert_eq!(segment.height, 20.0);
+        assert_eq!(segment.y + segment.height, 740.0);
+
+        span.wmode = 0;
+        let horizontal = super::project_flat_painted_span(&span);
+        assert_eq!(horizontal.y, 480.0);
+        assert_eq!(horizontal.height, 240.0);
     }
 
     /// The text hierarchy's span path drops an untagged diagonal watermark, and keeps it when the
