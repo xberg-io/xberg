@@ -482,6 +482,7 @@ fn hash_span(out: &mut Digest, span: &TextSpan) {
         inferred_space_offsets: _,
         sheared,
         ink_extent: _,
+        style: _,
     } = span;
     let Rect { x, y, width, height } = *bbox;
     let Color { r, g, b } = *color;

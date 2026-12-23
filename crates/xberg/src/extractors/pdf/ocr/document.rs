@@ -230,7 +230,14 @@ pub(crate) fn layer_lines_absent_from_ocr<'a>(layer: &'a str, ocr_text: &str) ->
     for (row, pair) in paired.rows.iter().zip(&paired.pairs) {
         match pair {
             Some((_, RowPairing::Equal)) => {}
-            Some((at, _)) => {
+            Some((
+                at,
+                RowPairing::Formatted
+                | RowPairing::Table
+                | RowPairing::Lacking
+                | RowPairing::Redrawn
+                | RowPairing::Misread,
+            )) => {
                 restore.misread.push(paired.misread_row(*at, row));
                 restore.rows.push(*row);
             }
@@ -251,8 +258,21 @@ enum RowPairing {
     Table,
     /// The OCR row text lacks only characters of the native row that are no letter or digit. ~keep
     Lacking,
+    /// The OCR row is a second reading of the native row: every word of it reads the layer words under it, one
+    /// with letters where the layer drew marks alone, and lies on glyph ink of the text layer over a flat ground
+    /// (`BandPage::redrawn`), and its letters and digits hold those of the native row as one run. It leaves as a
+    /// lacking row does. ~keep
+    Redrawn,
     /// The OCR row misreads the native row (`MisreadCandidates::take_best`). ~keep
     Misread,
+}
+/// The page a band pairing reads: whether its OCR page is structured, and the keys of its OCR rows that read
+/// only ink the text layer drew over a flat ground. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[derive(Clone, Copy)]
+pub(crate) struct BandPage<'a> {
+    pub(crate) structured: bool,
+    pub(crate) redrawn: &'a ahash::AHashSet<String>,
 }
 /// The source rows of a layer and, for each, the OCR row it took and how. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -269,15 +289,15 @@ impl PairedRows<'_> {
     }
 }
 /// Pairs each source row of `layer` with one OCR occurrence at most, and each OCR occurrence with one
-/// row at most: equal rows first, then marked rows, then (on a band page) the Markdown and lacking
-/// passes, then misreads. `band` is `None` off the band rule. On a band page it is `Some(structured)`:
-/// a native row with a literal pipe pairs by key only with an OCR row that holds a pipe in its cell
-/// text (the outer pipes of a table row are delimiters), since a pipe the OCR row lacks is native
-/// content; and when `structured` is true, a table row of the OCR text (a
-/// row that opens and ends with a pipe) is no plain row: no pass that lets an OCR row leave takes it,
-/// and only the table pass lets it cover a native row. ~keep
+/// row at most: equal rows first, then marked rows, then (on a band page) the Markdown, lacking and redrawn
+/// passes, then misreads. `band` is `None` off the band rule. On a band page it holds `structured` and the
+/// redrawn OCR rows of the page. There a native row with a literal pipe pairs by key only with an OCR row that
+/// holds a pipe in its cell text (the outer pipes of a table row are delimiters), since a pipe the OCR row
+/// lacks is native content; and when `structured` is true, a table row of the OCR text (a row that opens and
+/// ends with a pipe) is no plain row: no pass that lets an OCR row leave takes it, and only the table pass
+/// lets it cover a native row. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> PairedRows<'a> {
+fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<BandPage<'_>>) -> PairedRows<'a> {
     let raw: Vec<&str> = ocr_text.lines().collect();
     let (lines, ocr): (Vec<usize>, Vec<String>) = raw
         .iter()
@@ -291,7 +311,7 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
     }
     let rows: Vec<&str> = layer_source_rows(layer).collect();
     let keys: Vec<String> = rows.iter().map(|row| line_key(row)).collect();
-    let structured = band == Some(true);
+    let structured = band.is_some_and(|band| band.structured);
     let table_shaped = |at: usize| {
         let row = raw[lines[at]].trim();
         row.len() > 1 && row.starts_with('|') && row.ends_with('|')
@@ -340,7 +360,8 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
         |row| patterns[row].is_some(),
         |row, at| patterns[row].as_ref().is_some_and(|pattern| pattern.is_match(&ocr[at])),
     );
-    if let Some(structured) = band {
+    if let Some(band) = band {
+        let structured = band.structured;
         let text: Vec<String> = ocr.iter().map(|key| markdown_text_key(key)).collect();
         let table_row = |at: usize| structured && table_shaped(at);
         let leaves = |at: usize| !table_row(at);
@@ -357,6 +378,17 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
             RowPairing::Lacking,
             |_| true,
             |row, at| leaves(at) && lacks_only_marks(&text[at], &keys[row]),
+        );
+        // The letters of a redrawn row beyond the layer words lie where the layer drew marks alone: they are
+        // those marks read as letters, whatever letters the engine chose. The words of the read hold no
+        // Markdown escape, so a row is known by its text as Markdown too. ~keep
+        let redrawn = |at: usize| band.redrawn.contains(&ocr[at]) || band.redrawn.contains(&text[at]);
+        pair_free_rows(
+            &mut pairs,
+            &mut used,
+            RowPairing::Redrawn,
+            |_| true,
+            |row, at| leaves(at) && redrawn(at) && holds_native_run(&ocr[at], &keys[row]),
         );
         pair_free_rows(
             &mut pairs,
@@ -1469,7 +1501,7 @@ pub(crate) struct LayerFirst {
 /// row it reads; every other delimiter stays. Fuzzy page confirmation uses `whole_words`
 /// separately. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn line_key(line: &str) -> String {
+pub(super) fn line_key(line: &str) -> String {
     line.replace("\\|", " ")
         .split(|c: char| c.is_whitespace() || c == '|')
         .filter(|word| !word.is_empty())
@@ -1980,13 +2012,37 @@ fn lacks_only_marks(read: &str, native: &str) -> bool {
         false
     })
 }
+/// Whether the letters and digits of `read` hold those of `native` as one unbroken run. This picks the native
+/// row of a redrawn OCR row and does not judge the other letters of the read: `redrawn_row_keys` has proved
+/// that each of them lies on a mark of the layer. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn holds_native_run(read: &str, native: &str) -> bool {
+    let fold = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let native_run = fold(native);
+    !native_run.is_empty() && fold(read).contains(&native_run)
+}
 /// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
 /// confirms the layer. A plain OCR row paired with a native row other than by equality leaves, and
 /// the native row prints. A block of its own keeps its row; it holds the native row only when it reads
-/// every character of it as Markdown text. ~keep
+/// every character of it as Markdown text. `redrawn` holds the keys of the OCR rows of the page that read
+/// only glyph ink of the layer over a flat ground (see `RowPairing::Redrawn`). ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {
-    let paired = pair_layer_rows(layer, ocr_text, Some(plain_rows.rows.is_some()));
+pub(crate) fn band_lines_to_put_first(
+    layer: &str,
+    ocr_text: &str,
+    mut plain_rows: PlainOcrRows,
+    redrawn: &ahash::AHashSet<String>,
+) -> Option<LayerFirst> {
+    let band = BandPage {
+        structured: plain_rows.rows.is_some(),
+        redrawn,
+    };
+    let paired = pair_layer_rows(layer, ocr_text, Some(band));
     let mut restore = RowsToRestore::default();
     for (row, pair) in paired.rows.iter().zip(&paired.pairs) {
         let Some((at, pairing)) = *pair else {
@@ -2160,11 +2216,15 @@ mod matched_layer_occurrences;
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[path = "document/restored_row_budget.rs"]
-mod restored_row_budget;
+pub(crate) mod restored_row_budget;
 
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 #[path = "document/restored_row_budget_tests.rs"]
 mod restored_row_budget_tests;
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "document/restored_row_copy_tests.rs"]
+mod restored_row_copy_tests;
 
 /// The restored native rows, then the OCR text of a page without the rows that misread one of
 /// them. ~keep
@@ -2707,6 +2767,7 @@ pub(super) fn put_layers_first_in_run(
         verdicts,
         page_index_offset,
         config,
+        &ahash::AHashMap::new(),
         |_, _, _| NativePrepend::Original,
     )
 }
@@ -2724,6 +2785,7 @@ pub(super) fn put_layers_first_in_run_with_recovered_rows(
     verdicts: &[super::scoring::OcrPageNoiseVerdict],
     page_index_offset: usize,
     config: &ExtractionConfig,
+    band_redrawn: &ahash::AHashMap<u32, ahash::AHashSet<String>>,
     remaining: impl Fn(u32, &str, &str) -> NativePrepend,
 ) -> usize {
     let marker_format = super::super::ocr_page_marker_format(config);
@@ -2755,7 +2817,8 @@ pub(super) fn put_layers_first_in_run_with_recovered_rows(
         };
         let plain_rows = PlainOcrRows::of_page(doc.as_deref(), Some(page));
         let first = if layers.band_kept.contains(&page) {
-            band_lines_to_put_first(source, read, plain_rows)
+            let none = ahash::AHashSet::new();
+            band_lines_to_put_first(source, read, plain_rows, band_redrawn.get(&page).unwrap_or(&none))
         } else {
             layer_lines_to_put_first(
                 source,
@@ -3250,6 +3313,8 @@ pub(super) fn undo_auto_rotate_document_bboxes(
     if correction_degrees == 0 {
         return;
     }
+    // The word boxes are fractions of the processed image: a corrected rotation leaves them in the wrong frame. ~keep
+    doc.ocr_word_lines.clear();
     // Prefer the backend's own reported processed-image size; fall back to the
     // swap a lossless quarter-turn of the original raster implies, in case a
     // future backend sets `auto_rotated` without the paired width/height keys.
@@ -6157,6 +6222,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         };
         let line = crate::pdf::structure::types::PdfLine {
