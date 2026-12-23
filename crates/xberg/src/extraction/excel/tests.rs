@@ -575,6 +575,111 @@ fn should_preserve_pathological_sparse_xlsx_output_after_reopening_reader() {
     assert_eq!(sheet.markdown, "## Sheet1\n\n| Start |  |\n| --- | --- |\n|  | End |\n");
 }
 
+#[test]
+fn should_keep_far_apart_cells_in_final_view_gh4869() {
+    let limits = SecurityLimits {
+        max_table_cells: 20_000_000_000,
+        ..Default::default()
+    };
+    let expected_cells = vec![
+        vec!["a".to_string(), String::new()],
+        vec![String::new(), "b".to_string()],
+    ];
+    for (last, col_count) in [("CV1048576", 100usize), ("XFD1048576", 16_384)] {
+        let bytes = make_xlsx_with_worksheet(&format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+            <row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c></row>
+            <row r="1048576"><c r="{last}" t="inlineStr"><is><t>b</t></is></c></row>
+            </sheetData></worksheet>"#
+        ));
+        let (raw, raw_warnings) =
+            read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions::default())
+                .expect("the default view extracts");
+        let (final_view, final_warnings) =
+            read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+                .expect("the final view extracts");
+
+        assert_eq!(
+            raw.sheets[0].markdown, "## Sheet1\n\n| a |  |\n| --- | --- |\n|  | b |\n",
+            "{last}"
+        );
+        assert_eq!(final_view.sheets[0].markdown, raw.sheets[0].markdown, "{last}");
+        assert_eq!(final_view.sheets[0].table_cells, Some(expected_cells.clone()), "{last}");
+        assert_eq!(final_view.sheets[0].row_count, 1_048_576, "{last}");
+        assert_eq!(final_view.sheets[0].col_count, col_count, "{last}");
+        assert_eq!(final_view.sheets[0].cell_count, 2, "{last}");
+        assert!(
+            !raw_warnings
+                .iter()
+                .chain(&final_warnings)
+                .any(|warning| { warning.message.contains("truncated") || warning.message.contains("Truncated") }),
+            "{last}: {final_warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn should_apply_final_view_filters_to_far_apart_cells_gh4869() {
+    let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+        <cols><col min="3" max="3" hidden="1"/></cols>
+        <sheetData>
+        <row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="B1" t="inlineStr"><is><t>covered</t></is></c><c r="C1" t="inlineStr"><is><t>hidden column</t></is></c></row>
+        <row r="2" hidden="1"><c r="A2" t="inlineStr"><is><t>hidden row</t></is></c></row>
+        <row r="1048576"><c r="CV1048576" s="1"><v>12.5</v></c><c r="XFD1048576" t="inlineStr"><is><t>=DDE("cmd")</t></is></c></row>
+        </sheetData>
+        <mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells>
+        </worksheet>"#;
+    let styles = styles_with_format(
+        "0.00",
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#,
+    );
+    let bytes = make_xlsx(
+        r#"<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets>"#,
+        WORKSHEET_REL,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet_xml.as_bytes().to_vec()),
+            ("xl/styles.xml", styles.into_bytes()),
+        ],
+    );
+    let limits = SecurityLimits {
+        max_table_cells: 20_000_000_000,
+        ..Default::default()
+    };
+    let (workbook, warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
+            .expect("the final view extracts");
+    let sheet = &workbook.sheets[0];
+    assert_eq!(
+        sheet.markdown,
+        "## Sheet1\n\n| a |  |  |  |\n| --- | --- | --- | --- |\n|  |  | 12.50 | =DDE(\"cmd\") |\n"
+    );
+    assert_eq!(
+        sheet.table_cells,
+        Some(vec![
+            vec!["a".to_string(), String::new(), String::new(), String::new()],
+            vec![
+                String::new(),
+                String::new(),
+                "12.50".to_string(),
+                "=DDE(\"cmd\")".to_string(),
+            ],
+        ])
+    );
+    assert_eq!(sheet.row_count, 1_048_575);
+    assert_eq!(sheet.col_count, 16_383);
+    assert_eq!(sheet.cell_count, 3);
+    let warning = warnings
+        .iter()
+        .find(|warning| warning.source == "excel_dde_scan")
+        .expect("the external formula warning is recorded");
+    assert!(warning.message.contains("Sheet1!R1048576C16384"), "{warning:?}");
+    assert!(warning.message.contains("DDE"), "{warning:?}");
+    assert!(
+        !warnings.iter().any(|warning| warning.message.contains("runcated")),
+        "{warnings:?}"
+    );
+}
+
 mod external_formula_warnings;
 mod revisions;
 mod spreadsheet_compatibility;
