@@ -456,6 +456,19 @@ fn page_has_usable_native_text(text: &str) -> bool {
             .all(|character| character.is_whitespace() || super::unmapped_glyphs::is_lost_glyph(character))
 }
 
+#[cfg(feature = "pdf")]
+struct PageTextLayerSignals<'a> {
+    forced_pages: &'a [u32],
+    scanned_pages: &'a [u32],
+    fabricated_text_pages: &'a [u32],
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    implausible_text_pages: &'a [u32],
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    plausible_pages: &'a std::collections::HashSet<u32>,
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    thresholds: &'a crate::core::config::OcrQualityThresholds,
+}
+
 /// Whether a page's native text layer is usable for applying the embedded-image policy.
 ///
 /// Requires explicit scan-grading metadata (fail closed when metadata extraction skipped the
@@ -463,26 +476,17 @@ fn page_has_usable_native_text(text: &str) -> bool {
 /// builds requires the same per-page quality and language-plausibility verdicts the OCR gate
 /// uses. A page with too little prose for a verdict is treated conservatively as not usable.
 #[cfg(feature = "pdf")]
-fn page_has_usable_text_layer(
-    page_number: u32,
-    text: &str,
-    forced_pages: &[u32],
-    scanned_pages: &[u32],
-    fabricated_text_pages: &[u32],
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] implausible_text_pages: &[u32],
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] plausible_pages: &std::collections::HashSet<u32>,
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] thresholds: &crate::core::config::OcrQualityThresholds,
-) -> bool {
-    if forced_pages.contains(&page_number)
-        || scanned_pages.contains(&page_number)
-        || fabricated_text_pages.contains(&page_number)
+fn page_has_usable_text_layer(page_number: u32, text: &str, signals: &PageTextLayerSignals<'_>) -> bool {
+    if signals.forced_pages.contains(&page_number)
+        || signals.scanned_pages.contains(&page_number)
+        || signals.fabricated_text_pages.contains(&page_number)
     {
         return false;
     }
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    if implausible_text_pages.contains(&page_number)
-        || !plausible_pages.contains(&page_number)
-        || super::ocr::evaluate_native_text_for_ocr(text, Some(1), thresholds).fallback
+    if signals.implausible_text_pages.contains(&page_number)
+        || !signals.plausible_pages.contains(&page_number)
+        || super::ocr::evaluate_native_text_for_ocr(text, Some(1), signals.thresholds).fallback
     {
         return false;
     }
@@ -558,25 +562,23 @@ fn text_layer_image_actions_for(
             TextLayerImageAction::Downscale(images.effective_text_layer_max_image_dimension())
         }
     };
+    let signals = PageTextLayerSignals {
+        forced_pages,
+        scanned_pages,
+        fabricated_text_pages,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        implausible_text_pages,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        plausible_pages: &plausible_pages,
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        thresholds: &thresholds,
+    };
     page_texts
         .into_iter()
         .enumerate()
         .filter_map(|(index, text)| {
             let page_number = index as u32 + 1;
-            page_has_usable_text_layer(
-                page_number,
-                text,
-                forced_pages,
-                scanned_pages,
-                fabricated_text_pages,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                implausible_text_pages,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                &plausible_pages,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                &thresholds,
-            )
-            .then_some((page_number, action))
+            page_has_usable_text_layer(page_number, text, &signals).then_some((page_number, action))
         })
         .collect()
 }
@@ -2277,6 +2279,7 @@ mod tests {
             ocr_heading_spans: None,
             heading_text: None,
             ink_extent: None,
+            text_style: None,
             inferred_space_offsets: Vec::new(),
         };
         let mut segments = vec![

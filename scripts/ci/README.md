@@ -145,10 +145,8 @@ Each workflow passes `--build-outcome` to `report`. The nightly workflow also pa
 The reporter writes the body again, in place, each time the group changes. The body always shows the current state:
 
 1. One summary line: the number of documents, the format, the first bad commit with its date, the real words lost
-   (with the number of numbers among them), the noise tokens lost, and the trend of the last change.
-   If no document of the group lost a real word, the title and the summary line say "lose only OCR noise" and
-   the line counts the noise tokens only.
-2. A table of the 10 worst documents: document, real words lost, noise lost, and at most 5 example words.
+   (with the number of numbers among them), and the trend of the last change.
+2. A table of the 10 worst documents: document, real words lost, and at most 5 example words.
    The table counts the other documents in a last row. A group of one document shows its full path; a larger group
    shortens a long path in the middle. If a document lost the same words as a document above it, the example cell
    ends with "(same as <path>)". The two rows stay separate.
@@ -163,69 +161,142 @@ The state of the group is in a hidden marker at the end of the body. The reporte
 A comment is one short note, never a list of words. It names the commit and the day, the documents that recovered,
 the documents that got worse or lost fewer words (at most 10 names for each group), and the size of the group now:
 
-> At a1431fc (17 Dec): 3 documents read all their words again: 10075815, 138102346 and nougat_047. None got worse.
+> At a1431fc (17 Dec): 3 documents have no lost word left: 10075815, 138102346 and nougat_047. None got worse.
 > Now 28 documents, 312 real words.
 
-The note says "1 document reads all its words again" for one document and "N documents read all their words again" for more.
+The note says "1 document has no lost word left" for one document and "N documents have no lost word left" for more.
 
-A run that changes nothing writes no comment. A group filed in an older form is rewritten once into this form,
-with no comment unless a document recovered.
+A run that changes nothing writes no comment. A change in a word that is not counted writes nothing.
+A group filed before the grading has no `oracle` mark in its state. The next run grades it again and rewrites it
+once, with no comment unless a document recovered. The group closes when no counted word is left.
 
-#### Real words and noise
+A person owns an issue when it has an assignee or a `reopened` event. The reporter never closes such an issue.
 
-A lost token is a real word or noise, counted apart (`is_noise`). The rule needs no word list for any script but
-Latin, so a lost page in any language files:
+#### Which lost words count
 
-- A number is real, of any length. The summary line shows how many of the real words are numbers, as `(N numbers)`.
-- A token with a letter beside a digit is real: a part number (`PN1042`), unit (`H2O`, `mp3`) or identifier. A mixed-case
-  name (`GitHub`, `PostgreSQL`) is real too; case changes do not prove noise.
-- A run of Chinese, Japanese (with the prolonged sound mark), Thai, Lao, Khmer, Myanmar or Tibetan text is real at any
-  length, but only a run that holds at least one letter of the script: a detached combining mark (a lone Thai tone mark)
-  is noise. The tokenizer keeps the combining marks of Thai, Indic, Arabic and Hebrew text inside the token.
-- Any other token is noise when it holds an underscore or no letter or digit, repeats a character three times in a row,
-  or is a single Latin letter (a single letter of another script is a word).
-- A Latin token of 2 or 3 letters is also noise unless `zipf_frequency(token.lower(), language) >= 4.0` for one of
-  `en`, `de`, `fr`, `es`, `it`, `pt` and `nl`. Every longer Latin token, and every token of another script, is real.
+The run counts a lost word only where an independent reading of the document holds it. One grading decides the
+`LOST` lines, the rows of `findings.json`, the issues and the exit code. A word counts when the reading holds more
+copies than the document now reads. The count is the smaller of the copies lost and the copies missing from the document.
 
-The package is pinned in `scripts/ci/corpus-baseline/python-requirements.txt`. On a workstation, run
-`python3 -m pip install -r scripts/ci/corpus-baseline/python-requirements.txt` before `corpus-baseline.py run`. The test
-job and the check job of the workflow install it. The tests that run in one process replace the lists with a small
-stand-in, so they need no package.
+The reading is the first of these that exists:
 
-A noise token is still counted and listed. The example words in the table are the most lost words of a document: words of 4 or more letters first, then shorter
-words, then numbers. `findings.json` keeps both counts for each document.
+1. The ground-truth file that belongs to this document and to no other. It is `ground_truth/<folder of the document>/<name>.txt`
+   (`images/a.png` has `ground_truth/images/a.txt`), then `ground_truth/<extension>/<name>.txt` when no other document
+   has the same name and extension, then `ground_truth/<folder of the document>/<name>.md`. A file that two documents
+   could take is never taken by its name alone. Two documents with the same bytes count as one document, so copies
+   share their truth. A file under `ground_truth/` is a truth file, never a second document with the same name.
+2. The text layer of a PDF, read with `pdftotext` (at least 10 words).
+3. The source text of a text format (`rst`, `tex`, `latex`, `md`, `html`, `txt`, `json`, `xml`, `csv`, `tsv`, `org`).
+   Markup is read through a parser of the Python standard library, and the reading holds what the extractor prints:
+   - `html` and `htm`: the text, and the values of `alt` and `src` of an `img` and of `aria-label` of an `svg`. A tag
+     name, an attribute name, any other value (a link address, a class), a comment and the body of a `script` or a
+     `style` are no words of the reading. The body of a `math/tex` script is read, because it is an equation.
+     A tag inside a word (`<span>W</span>ord`) does not part it.
+   - `xml`: the text, the CDATA sections, the element names, and the names and values of the attributes. The extractor
+     prints an element as `name (attribute: value)`. A comment and a namespace declaration are no words of the
+     reading. A file that is not well-formed has no reading.
+4. For an epub, the text of its XHTML members and the `alt` of each `img`, read with the `zipfile` module and the same
+   HTML parser. An epub that lists one of its XHTML members as encrypted has no reading.
+5. For an `ipynb` notebook, its cell sources and one text form of each output: the form that the extractor writes
+   (`text/plain` at the plain output format; else the first of `text/latex`, `text/html`, `text/markdown` and
+   `text/plain` that holds text). An error output gives its name, its message and its traceback. The codes that
+   colour a terminal text are removed, and the text after a carriage return overwrites the start of its line, as a
+   terminal shows it. Image data and attachments are not read.
 
-#### Which losses reach an issue
+Where a reading exists, it decides. A word that the reading lacks does not count, so a short ground truth hides it.
+A word is a run of Unicode letters, digits and underscores in NFC. There is no case folding, no word list and no length floor.
+A hyphen or soft hyphen at the end of a line joins the word to the first letter of the next non-blank line, unless that
+letter is a capital. The join applies to every reading and to the text of both builds, so a word that a build repairs is
+neither lost nor gained. A word that a hyphen joins in one build and splits in the other is not lost either: the run
+also holds the other reading of each hyphen between two words (the two halves, or the two words as one word). The
+reference keeps the other readings of its build in `other/`, beside `words/`. A copy that the new build holds only in
+the other reading is not missing, unless the reference held it in its other reading too. The rule holds in both
+directions: `well-known` in the reference and `wellknown` in the new build is no loss either. Only the copies of
+`wellknown` that the reference did not have stand for the pair.
 
-A document that lost words is filed, or kept in a group, only when it lost at least 1 counted token (`counted_weight`,
-`MIN_COUNTED_LOSS`). A lost token counts for each occurrence: a word lost 40 times is 40 counted tokens. A real token
-counts 1; a run of an unsegmented script counts `max(1, length // 4)` per occurrence, so even a short run counts 1.
-Noise never counts, so a document that lost only `Pe`, `ee`, `rrr` or `w_N` opens and grows no issue, though
-`findings.json` keeps them.
+The words of a build are the words of its content. The config sets `content_filter` to keep headers, footers and
+footnotes in the content, so a word that a build moves from the body to a header is not lost. The config does not set
+`include_document_structure`: with the plain output, the structure changes the content itself.
 
-A document that went through OCR (`ocr` in the manifest of the reference or of the run) also gets credit for the counted
-tokens it gained: OCR cuts and joins the same text differently from one build to the next (`Commer` against
-`Commercial`), so a gained token offsets a lost one only when it plausibly is the same word, pair by pair (a maximum matching, so each token is used once). Two tokens match when
-one is a prefix or suffix of the other and the shorter holds at least 3 letters, or when they are at most two edits
-apart and the shorter holds at least 4 letters (combining marks are not letters). Each pair is credited for at most the
-occurrences both sides hold, so one gained occurrence does not cancel a word the document lost many times (losing
-`invoice` 200 times against one `invoices` still files). These limits mean a shorter OCR loss (for example `Rate` read as
-`Ratify`) gets no credit and can still file. The matching does a bounded amount of work (`MAX_MATCH_WORK` comparisons and edges); past that bound, or if it fails, the document gets no credit and its loss files, so the shard is never lost to it. Other documents get no credit.
+A file is read at its own encoding: a byte-order mark first, then the encoding that markup declares in its first
+1024 bytes, then UTF-8 when the bytes hold no NUL. Any other file is read at the
+encoding that the `charset-normalizer` package detects, so Shift-JIS, EUC-JP, KOI8-R, Windows-1251, Windows-1252 and
+UTF-16 without a byte-order mark read as text. When the package accepts Windows-1252 with no more mess than its own
+pick, the file is read as Windows-1252: for Western text the package often picks another Latin code page that reads
+the same bytes as equally clean text but turns `Ø` into `Ř` and `ñ` into `ń`. A file that the package finds no
+encoding for has no reading.
 
-A document that falls under the filter still fails the check, so an open issue that holds it keeps it and does not call
-it recovered; a group whose documents all fall under the filter stays open and makes no recovered claim. A document that does not read, times out or is removed is filed as before. The check itself fails on every
-lost word. The tokenizer keeps combining marks inside tokens, so a reference from before this change differs for Thai,
-Indic, Arabic and Hebrew documents.
+Only a declaration names the encoding of markup: the XML declaration of an `html`, `htm`, `xml` or epub page, and
+the `<meta charset>` or `<meta http-equiv="content-type">` of an `html`, `htm` or epub page. The same words in the
+text, a script or a comment declare nothing. A declared encoding that cannot read its own declaration is ignored, such
+as UTF-16 in a page of single bytes.
 
-Rebaselining replaces the reference. The next complete report closes every open group tied to the old reference as
-`not_planned` (the keep-open behaviour above holds only while the reference is unchanged), and the new reference may
-already include the losses of those groups. Record the unresolved regression details of open issues before rebaselining.
+A document with no reading counts all its lost words, unless OCR read it in the reference or in the new build. An OCR
+document with no reading counts none. When a document lost words and none of them counts, the run prints
+`UNCONFIRMED <path> reading=<source>: <n> lost tokens, none counted` and goes on. The source is `ground-truth`,
+`text-layer`, `source` or `none`. An `UNCONFIRMED` document never fails the run and files no issue.
+
+A reading that cannot be made is no reading. If `pdftotext` times out, exits with an error or finds no PDF, the
+document has no reading, and the two rules above apply. A text format that writes a character as an escape (`html`,
+`htm`, `xml`: character references; `json`: string escapes) is read after its escapes are decoded.
+
+The manifest of a reference names the format of its word lists in a `# words-format <n>` line. A reference without the
+line was written before the line-end join, so its words cannot be compared with this run. The run then prints one
+`NOTCOMPARED` line, grades no word and still checks the status of every document. It writes its own lists in the
+current format, and the next green run publishes them as the reference.
+
+A run that grades no word (`NOTCOMPARED`, `FORMAT`) sets `words_graded` to false in `findings.json`. A `FORMAT` run
+fails as a whole, so its report changes no group. The report of a `NOTCOMPARED` run leaves each document that lost
+words as it is, and closes no issue for it. A document that did not read before and reads now still recovers, except in
+a group filed before the grading. The old report wrote a failed read over the lost words, so such a group can still owe
+a word, and the run leaves it as it is.
+
+A document that lost words and then fails to read keeps its lost words, with the copies that bring them back. The issue
+shows the failure until the document reads again. Only a run that grades the words can close the issue.
+
+The config file `corpus-baseline/config.json` sets `output_format`. The reference run and the nightly run read it, so
+both read the content at the same format and a change of the default of the extractor moves neither. `run` stops when
+the config names no format. The manifest of a reference records the format in a `# output-format <name>` line. If the
+reference names another format, or none, the run prints one `FORMAT` finding, grades no word and fails. The report
+names the finding in the run issue, and that issue stays open. `merge` refuses parts of two formats.
+
+`pdftotext` is part of poppler. Run `apt-get install poppler-utils` or `brew install poppler` before `corpus-baseline.py run`.
+Then run `pip install -r scripts/ci/corpus-baseline/python-requirements.txt` for the encoding detector. The run stops
+with the install command if either is missing. The workflows install both. A counted lost word fails the run.
+
+The example words in the table are the most lost words of a document: words of 4 or more letters first, then shorter
+words, then numbers. `findings.json` holds the counted words of each document only.
+
+#### Tokens
+
+A token keeps the combining marks of Thai, Indic, Arabic and Hebrew text and the Japanese prolonged sound mark inside
+the word, so a reference from before this change differs for documents in those scripts.
+
+#### Rebaselining
+
+Rebaselining replaces the reference, and the new reference may include the losses of open groups. A rebaseline never
+closes an issue by itself. Each group records, for each document, the lost words and the copies of each word that the
+reference held, less the copies that did not count: as a word, and in the other reading of a hyphen. A word is back
+when the comparison of a run finds none of these copies missing, so `well-known` brings back `wellknown`. The next
+complete report grades each open group of the old reference against the words of its run:
+
+- When every document holds every lost word again, the group closes as completed, with a comment that names the new
+  reference.
+- Else the group stays open, and one comment lists the documents whose words are back, the documents that still lose
+  words, and the documents that cannot be graded. A later run with the same result writes nothing.
+
+A document cannot be graded when the run did not read it, or when its group recorded no word list for it: a group filed
+before this rule, or a document that lost more words than its row lists. Such a group stays open until a person closes
+it with a reason. In a group filed before this rule, a document that failed to read and reads now cannot be graded
+either, and the comment says why. The findings artifact of each shard holds the word lists of the run for this grading.
+
+#### Tokenizer version
+
 A reference records the tokenizer that built it (`# tokenizer N` in `manifest.tsv`, `TOKENIZER_VERSION` in the script).
 `run` refuses a reference with another number, or with none, and fails with a message to rebaseline, so a changed
 tokenizer, a rollback included, never reports its token differences as lost words. A reference written before the line
-existed is refused too: there is no safe migration, because the old tokens cannot be told from the new ones. The first
-run after this change fails until one manual run with `rebaseline` replaces the reference. Raise `TOKENIZER_VERSION`
-whenever a change alters what a token is.
+existed is refused too: there is no safe migration, because the old tokens cannot be told from the new ones. Raise
+`TOKENIZER_VERSION` whenever a change alters what a token is.
 
 ## Features
 

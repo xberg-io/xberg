@@ -17,7 +17,7 @@
 
 use std::io::{Cursor, Write};
 use xberg::SecurityLimits;
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 use xberg::types::document_structure::{AnnotationKind, NodeContent};
 use xberg::types::uri::UriKind;
 use zip::write::{FileOptions, ZipWriter};
@@ -101,6 +101,7 @@ fn encrypted_odt_bytes(manifest: &str) -> Vec<u8> {
 fn document_structure_config() -> ExtractionConfig {
     ExtractionConfig {
         include_document_structure: true,
+        output_format: OutputFormat::Plain,
         ..Default::default()
     }
 }
@@ -118,9 +119,16 @@ async fn should_preserve_text_of_span_nested_inside_span_issue_93() {
     );
 
     let bytes = odt_bytes(styles, body);
-    let result = extract_bytes_document(&bytes, ODT_MIME, &ExtractionConfig::default())
-        .await
-        .expect("extraction should succeed");
+    let result = extract_bytes_document(
+        &bytes,
+        ODT_MIME,
+        &ExtractionConfig {
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        },
+    )
+    .await
+    .expect("extraction should succeed");
 
     assert_eq!(
         result.content.trim(),
@@ -398,6 +406,7 @@ async fn should_allow_nested_inline_wrappers_at_configured_depth() {
             max_xml_depth: 3,
             ..SecurityLimits::default()
         }),
+        output_format: OutputFormat::Plain,
         ..ExtractionConfig::default()
     };
 

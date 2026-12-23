@@ -17,6 +17,9 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// The `base_font` of a font dictionary that has no `/BaseFont` entry.
+pub(crate) const UNNAMED_BASE_FONT: &str = "Unknown";
+
 /// Expanded `cfirst clast` entries a single font's /W or /W2 may spend. ~keep
 const MAX_CID_RANGE_INSERTS: usize = 1_000_000;
 
@@ -870,7 +873,7 @@ impl FontInfo {
         let base_font = font_dict
             .get("BaseFont")
             .and_then(|obj| obj.as_name())
-            .unwrap_or("Unknown")
+            .unwrap_or(UNNAMED_BASE_FONT)
             .to_string();
 
         let subtype = font_dict

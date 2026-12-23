@@ -1,5 +1,11 @@
 {
   "use_cache": false,
+  "output_format": "plain",
+  "content_filter": {
+    "include_headers": true,
+    "include_footers": true,
+    "include_footnotes": true
+  },
   "ocr": {
     "enabled": true,
     "backend": "tesseract",

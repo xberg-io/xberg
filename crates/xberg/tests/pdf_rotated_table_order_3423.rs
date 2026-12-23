@@ -7,7 +7,7 @@
 mod helpers;
 
 use helpers::extract_bytes_document_blocking;
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 const ROWS: [[&str; 3]; 3] = [
     ["Engine oil", "6.0 quarts (5.7L)", "Motorcraft SAE 5W-20"],
@@ -94,7 +94,22 @@ fn extracted_rows(pdf: &[u8]) -> Vec<String> {
         enable_quality_processing: false,
         ..Default::default()
     };
-    let document = extract_bytes_document_blocking(pdf, "application/pdf", &config).unwrap();
+    rows_from_config(pdf, &config)
+}
+
+fn extracted_rows_plain(pdf: &[u8]) -> Vec<String> {
+    let config = ExtractionConfig {
+        ocr_mode: xberg::OcrMode::Disabled,
+        use_cache: false,
+        enable_quality_processing: false,
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
+    rows_from_config(pdf, &config)
+}
+
+fn rows_from_config(pdf: &[u8], config: &ExtractionConfig) -> Vec<String> {
+    let document = extract_bytes_document_blocking(pdf, "application/pdf", config).unwrap();
     document
         .content
         .lines()
@@ -120,7 +135,10 @@ const DRAW_ORDERS: [[usize; 9]; 3] = [
 #[test]
 fn upright_table_reads_row_by_row() {
     for order in DRAW_ORDERS {
-        assert_eq!(extracted_rows(&build_pdf(0, Rows::Down, 0, &order)), rows_in([0, 1, 2]));
+        assert_eq!(
+            extracted_rows_plain(&build_pdf(0, Rows::Down, 0, &order)),
+            rows_in([0, 1, 2])
+        );
     }
 }
 
@@ -128,7 +146,7 @@ fn upright_table_reads_row_by_row() {
 fn table_rotated_90_in_content_stream_reads_row_by_row() {
     for order in DRAW_ORDERS {
         assert_eq!(
-            extracted_rows(&build_pdf(90, Rows::Down, 0, &order)),
+            extracted_rows_plain(&build_pdf(90, Rows::Down, 0, &order)),
             rows_in([0, 1, 2])
         );
     }
@@ -138,7 +156,7 @@ fn table_rotated_90_in_content_stream_reads_row_by_row() {
 fn table_rotated_180_in_content_stream_reads_row_by_row() {
     for order in DRAW_ORDERS {
         assert_eq!(
-            extracted_rows(&build_pdf(180, Rows::Down, 0, &order)),
+            extracted_rows_plain(&build_pdf(180, Rows::Down, 0, &order)),
             rows_in([0, 1, 2])
         );
     }
@@ -148,7 +166,7 @@ fn table_rotated_180_in_content_stream_reads_row_by_row() {
 fn table_rotated_270_in_content_stream_reads_row_by_row() {
     for order in DRAW_ORDERS {
         assert_eq!(
-            extracted_rows(&build_pdf(270, Rows::Down, 0, &order)),
+            extracted_rows_plain(&build_pdf(270, Rows::Down, 0, &order)),
             rows_in([0, 1, 2])
         );
     }
@@ -159,14 +177,20 @@ fn table_rotated_270_in_content_stream_reads_row_by_row() {
 #[test]
 fn issue_geometry_rotated_90_reads_top_to_bottom_with_labels_beside_values() {
     for order in DRAW_ORDERS {
-        assert_eq!(extracted_rows(&build_pdf(90, Rows::Up, 0, &order)), rows_in([2, 1, 0]));
+        assert_eq!(
+            extracted_rows_plain(&build_pdf(90, Rows::Up, 0, &order)),
+            rows_in([2, 1, 0])
+        );
     }
 }
 
 #[test]
 fn issue_geometry_rotated_270_reads_top_to_bottom_with_labels_beside_values() {
     for order in DRAW_ORDERS {
-        assert_eq!(extracted_rows(&build_pdf(270, Rows::Up, 0, &order)), rows_in([2, 1, 0]));
+        assert_eq!(
+            extracted_rows_plain(&build_pdf(270, Rows::Up, 0, &order)),
+            rows_in([2, 1, 0])
+        );
     }
 }
 
@@ -175,7 +199,7 @@ fn issue_geometry_rotated_270_reads_top_to_bottom_with_labels_beside_values() {
 fn rotate_90_page_with_90_degree_matrix_reads_row_by_row() {
     let order = DRAW_ORDERS[2];
     assert_eq!(
-        extracted_rows(&build_pdf(90, Rows::Down, 90, &order)),
+        extracted_rows_plain(&build_pdf(90, Rows::Down, 90, &order)),
         rows_in([0, 1, 2])
     );
 }

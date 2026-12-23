@@ -153,6 +153,7 @@ impl PdfDocument {
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
+            style: None,
             inferred_space_offsets: Vec::new(),
         }
     }
@@ -614,6 +615,7 @@ impl PdfDocument {
                 mirrored: false,
                 page_rotation_applied: 0,
                 ink_extent: None,
+                style: None,
                 inferred_space_offsets: Vec::new(),
             });
         }

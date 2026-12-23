@@ -1665,6 +1665,64 @@ mod tests {
         );
     }
 
+    #[test]
+    fn should_reject_redaction_llm_transport_config_in_mcp_per_input_override() {
+        let value = serde_json::json!({
+            "kind": "bytes",
+            "data": [115, 97, 102, 101],
+            "mime_type": "text/plain",
+            "config": {
+                "redaction": {
+                    "ner": {
+                        "backend": "llm",
+                        "llm": {"model": "openai/gpt-4o-mini", "api_key": "must-not-leak"}
+                    }
+                }
+            }
+        });
+
+        let error =
+            parse_extract_input(value, &ExtractionConfig::default()).expect_err("caller credential must be rejected");
+
+        assert_eq!(
+            error.message,
+            "Caller extraction config may not set redaction.ner.llm.api_key"
+        );
+        assert!(
+            !error.message.contains("must-not-leak"),
+            "rejection must not include caller-controlled values"
+        );
+    }
+
+    #[test]
+    fn should_reject_mcp_http_redaction_llm_stage_that_would_use_server_env_credentials() {
+        let server = XbergMcp::with_config(ExtractionConfig::default()).for_http(false, false);
+        let config = serde_json::json!({
+            "redaction": {"ner": {"backend": "llm", "llm": {"model": "openai/gpt-4o-mini"}}}
+        });
+        let expected = "Caller extraction config may not use the server's \
+             LLM credentials for redaction.ner.llm; the server operator must set \
+             XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1 to allow it";
+
+        let error = server
+            .request_config(Some(config.clone()))
+            .expect_err("a caller redaction LLM stage needs the operator's opt-in");
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert_eq!(error.message, expected);
+
+        let input = serde_json::json!({
+            "kind": "bytes",
+            "data": [115, 97, 102, 101],
+            "mime_type": "text/plain",
+            "config": config
+        });
+        let input = parse_extract_input(input, &ExtractionConfig::default()).expect("input parses");
+        let error = server
+            .reject_remote_input_llm_stage(&input, &ExtractionConfig::default())
+            .expect_err("a per-input redaction LLM stage needs the operator's opt-in");
+        assert_eq!(error.message, expected);
+    }
+
     fn vlm_stage_input() -> serde_json::Value {
         serde_json::json!({
             "kind": "bytes",
