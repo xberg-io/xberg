@@ -339,6 +339,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** images whose colour space is a one-element array such as `[/DeviceRGB]` are rendered and extracted.
+- **pdf:** a PNG-predicted stream with a partial last row keeps the bytes it holds instead of failing to decode.
+- **pdf:** a JPEG 2000 codestream declaring more tiles than it can hold is refused before decoding.
+- **pdf:** one page runs at most 50,000 Type 3 glyph procedures, so a self-showing glyph cannot stall rendering.
+- **pdf:** a Pattern colour space naming Pattern as its underlying space no longer overflows the stack.
+- **pdf:** a page tree whose `/Kids` is an indirect reference keeps its page order.
+- **pdf:** the backslash of an undefined string escape is dropped, and NUL bytes in hex strings are skipped as white space.
+- **pdf:** a dictionary with one unparsable value keeps its other entries.
+- **pdf:** `/ca` and `/CA` outside 0..1 are clamped, and an odd-length dash array draws dashes instead of a solid line.
 - **android:** the Android libraries link the C++ standard library statically. The published `xberg-android` AAR needed `libc++_shared.so` without shipping it, so it failed to load in apps that did not bring their own. The AAR release gate now rejects a `NEEDED` library that is neither an Android system library nor packaged in the AAR.
 - **xlsx:** `spreadsheet_options.final_view` no longer expands far-apart cells into a dense table: a sheet whose stored cells span more than 100 million positions renders only its used rows and columns like the raw sparse path, so two cells at opposite corners stay a small table without gigabytes of memory (#4869).
 - **pdf:** a line turned 90 degrees no longer reaches across the next column from its flattened stored box and splits the sentence beside it; column detection and page assembly measure rotated spans by the box they paint on the page, so sideways labels and turned lines stay outside the columns they stand beside (#4864).
@@ -353,6 +362,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ocr:** a tall scanned grayscale JPEG page with default settings recovers its words from source-image strips after the whole-page render exceeds the image working budget, instead of failing, as it already did with an `ocr` block (#4798).
 - **rst:** inline links, roles and literals inside table cells render like the paragraph above them instead of staying raw source text, and a comment below a directive, comment or target on a list-item or field line ending in `::` stays hidden instead of being read as a literal block (#4850, #4858).
 - **markdown:** links, code spans and other inline markup inside table cells survive rendering, and links in table cells are recorded in `uris` (#4850). `Table.cell_annotations` and `table_to_markdown` carry those inline marks for both readers.
+- **pdf:** a `trailer<<...>>` written on one line, or with a nested dictionary, keeps its `/Prev` and `/XRefStm`, so incrementally updated and hybrid files merge their older sections.
+- **pdf:** xref reconstruction reads trailer entries from xref-stream dictionaries, so a damaged file keeps `/Encrypt`, `/ID` and `/Info`.
+- **pdf:** an in-use xref offset at or past the end of the file falls back to a header scan instead of failing with `UnexpectedEof`.
+- **pdf:** xref streams apply every filter in `/Filter` with its own `/DecodeParms` entry.
 - **ocr:** the vendored Tesseract no longer compiles the build machine's Cargo output directory into native libraries as its fallback tessdata directory (ported from tesseract-rs 0.4.3). Xberg always passes a data path, so extraction is unchanged; a direct `xberg-tesseract` caller that passes an empty path without `TESSDATA_PREFIX` now resolves language data in the working directory (on Windows, a `tessdata` folder beside the executable comes first).
 - **models:** on Linux cgroup v1 and hybrid hosts, Xet downloads now find the container memory limit through `/proc/<pid>/mountinfo` instead of sizing buffers from host memory, by backporting sysinfo `ce09e951` and `515e40d8` into the vendored copy.
 - **ocr:** long scanned pages recovered from full-size source strips no longer lose their words to a garbled downscaled read. Strip acceptance compares counted words and confidence instead of a text length that merged unbinarized-retry words can inflate, and complete confidently legible strips can replace a read below the confidence floor even when their dictionary-invalid ratio exceeds the uncalibrated 5% strip ceiling but stays within a 10% ceiling and any configured threshold; a legible downscaled read, an incomplete strip certificate, a low-confidence or fragmented strip and a lowered dictionary threshold still keep the fallback (#4800).
