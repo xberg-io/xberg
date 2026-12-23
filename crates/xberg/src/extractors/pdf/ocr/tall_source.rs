@@ -539,6 +539,7 @@ async fn recover(
         };
     };
     let mut config = ocr_config_with_page_rotation_hint(config, 0, Some(source.dpi), true, false, false).into_owned();
+    crate::core::config::ocr::stamp_page_number_hint(&mut config, u32::try_from(attempt.page + 1).unwrap_or(u32::MAX));
     config.element_config = (!ink_rows.is_empty()).then_some(crate::types::OcrElementConfig {
         include_elements: true,
         min_level: crate::types::OcrElementLevel::Line,

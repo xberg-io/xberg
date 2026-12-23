@@ -395,3 +395,118 @@ fn a_colour_is_white_from_the_paint_threshold_on_every_channel() {
     assert!(!Color::new(1.0, 0.5, 1.0).is_white());
     assert!(!Color::black().is_white());
 }
+
+fn layout_test_span(text: &str, x: f32, rotation_degrees: f32) -> TextSpan {
+    let mut span = TextSpan {
+        text: text.to_string(),
+        bbox: Rect::new(x, 100.0, 80.0, 10.0),
+        font_size: 10.0,
+        ..TextSpan::default()
+    };
+    span.rotation_degrees = rotation_degrees;
+    span
+}
+
+fn assert_stored_frame_unchanged(before: &[TextSpan], after: &[TextSpan]) {
+    assert_eq!(after.len(), before.len());
+    for (before, after) in before.iter().zip(after) {
+        assert_eq!(after.bbox, before.bbox, "{}: stored box must be kept", before.text);
+        assert_eq!(
+            after.rotation_degrees, before.rotation_degrees,
+            "{}: stored rotation must be kept",
+            before.text
+        );
+    }
+}
+
+#[test]
+fn column_layout_spans_keeps_stored_boxes_on_a_mostly_turned_page() {
+    let mut page = vec![layout_test_span("upright", 50.0, 0.0)];
+    for i in 0..3 {
+        page.push(layout_test_span(&format!("turned {i}"), 150.0 + 20.0 * i as f32, 90.0));
+    }
+
+    let layout = column_layout_spans(&page, false);
+    assert!(
+        matches!(layout, std::borrow::Cow::Borrowed(_)),
+        "a mostly turned page must keep the stored frame"
+    );
+    assert_stored_frame_unchanged(&page, &layout);
+
+    let kept = column_layout_spans(&page, true);
+    assert_stored_frame_unchanged(&page, &kept);
+}
+
+#[test]
+fn column_layout_spans_keeps_stored_boxes_on_a_upright_rotated_tie_page() {
+    let page = vec![
+        layout_test_span("upright 0", 50.0, 0.0),
+        layout_test_span("turned 0", 150.0, 90.0),
+        layout_test_span("upright 1", 50.0, 0.0),
+        layout_test_span("turned 1", 170.0, 90.0),
+    ];
+
+    let layout = column_layout_spans(&page, false);
+    assert!(
+        matches!(layout, std::borrow::Cow::Borrowed(_)),
+        "equal upright and rotated counts must keep the stored frame"
+    );
+    assert_stored_frame_unchanged(&page, &layout);
+}
+
+#[test]
+fn column_layout_spans_normalizes_turned_spans_under_a_strict_upright_majority() {
+    let page = vec![
+        layout_test_span("upright 0", 50.0, 0.0),
+        layout_test_span("upright 1", 70.0, 0.0),
+        layout_test_span("turned", 150.0, 90.0),
+    ];
+    let expected_box = page[2].page_bbox();
+    assert_ne!(expected_box, page[2].bbox, "fixture must move the turned box");
+
+    let layout = column_layout_spans(&page, false);
+    assert!(matches!(layout, std::borrow::Cow::Owned(_)));
+    assert_eq!(layout[0].bbox, page[0].bbox);
+    assert_eq!(layout[1].bbox, page[1].bbox);
+    assert_eq!(layout[2].bbox, expected_box);
+}
+
+#[test]
+fn column_layout_spans_clears_rotation_fields_when_keep_rotation_is_false() {
+    let mut turned = layout_test_span("turned", 100.0, -90.0);
+    turned.mirrored = true;
+    turned.page_rotation_applied = 90;
+    let expected_box = turned.page_bbox();
+    assert_ne!(expected_box, turned.bbox, "fixture must move the turned box");
+    let page = vec![
+        layout_test_span("upright 0", 50.0, 0.0),
+        turned,
+        layout_test_span("upright 1", 70.0, 0.0),
+    ];
+
+    let layout = column_layout_spans(&page, false);
+    assert_eq!(layout[1].bbox, expected_box);
+    assert_eq!(layout[1].rotation_degrees, 0.0);
+    assert!(!layout[1].mirrored);
+    assert_eq!(layout[1].page_rotation_applied, 0);
+}
+
+#[test]
+fn column_layout_spans_keeps_rotation_fields_when_keep_rotation_is_true() {
+    let mut turned = layout_test_span("turned", 100.0, -90.0);
+    turned.mirrored = true;
+    turned.page_rotation_applied = 90;
+    let expected_box = turned.page_bbox();
+    assert_ne!(expected_box, turned.bbox, "fixture must move the turned box");
+    let page = vec![
+        layout_test_span("upright 0", 50.0, 0.0),
+        turned,
+        layout_test_span("upright 1", 70.0, 0.0),
+    ];
+
+    let layout = column_layout_spans(&page, true);
+    assert_eq!(layout[1].bbox, expected_box);
+    assert_eq!(layout[1].rotation_degrees, -90.0);
+    assert!(layout[1].mirrored);
+    assert_eq!(layout[1].page_rotation_applied, 90);
+}

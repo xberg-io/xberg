@@ -1090,3 +1090,105 @@ fn column_major_band_reorder_keeps_dominant_rotated_fixture_unchanged() {
         "dominant rotated spans must keep their stored boxes and order"
     );
 }
+
+/// A sideways span whose stored box reaches into the central gutter must not move the gutter:
+/// `measure_single_central_gutter` reads its page-space box even when the caller passes the
+/// stored spans.
+#[test]
+fn measure_single_central_gutter_uses_sideways_page_boxes() {
+    let mut spans = Vec::new();
+    for i in 0..8 {
+        let y = 700.0 - 14.0 * i as f32;
+        spans.push(make_test_span(&format!("left column row {i}"), 50.0, y, 120.0, 10.0));
+        spans.push(make_test_span(&format!("right column row {i}"), 300.0, y, 150.0, 10.0));
+    }
+    let mut turned = make_test_span("ARCHIVE COPY 0007", 100.0, 660.0, 120.0, 8.0);
+    turned.rotation_degrees = -90.0;
+    let page_box = turned.page_bbox();
+    assert!((page_box.x - 100.0).abs() < 0.01, "page box x: {page_box:?}");
+    assert!((page_box.width - 8.0).abs() < 0.01, "page box width: {page_box:?}");
+    assert_eq!(turned.bbox.x + turned.bbox.width, 220.0);
+    spans.push(turned);
+
+    assert_eq!(
+        PdfDocument::measure_single_central_gutter(&spans),
+        Some(235.0),
+        "gutter must be read from the sideways line's page box, not its stored run box"
+    );
+}
+
+/// A sideways span whose stored box closes a tight gutter must not leave the columns fused:
+/// `topological_block_order` measures the single central gutter from the page-space boxes.
+/// Two sideways lines put two stored boxes in the corridor, above the density probe's 1%
+/// straddler tolerance, so falling back to the stored boxes loses the gutter and fuses the
+/// columns.
+#[test]
+fn topo_single_central_gutter_uses_sideways_page_boxes() {
+    let mut spans = Vec::new();
+    for k in 0..8 {
+        let y = 200.0 - k as f32 * 24.0;
+        spans.push(make_test_span(
+            &format!("left column body sentence number {k} here"),
+            0.0,
+            y,
+            90.0,
+            20.0,
+        ));
+        spans.push(make_test_span(
+            &format!("right column body sentence number {k} here"),
+            108.0,
+            y,
+            90.0,
+            20.0,
+        ));
+    }
+    for (text, y) in [("ARCHIVE COPY 0007", 100.0), ("ARCHIVE COPY 0008", 140.0)] {
+        let mut turned = make_test_span(text, 80.0, y, 40.0, 8.0);
+        turned.rotation_degrees = -90.0;
+        let page_box = turned.page_bbox();
+        assert!(page_box.right() < 90.0, "page box must stay inside the left column");
+        assert!(turned.bbox.right() > 90.0, "stored box must reach into the gutter");
+        spans.push(turned);
+    }
+
+    let out = PdfDocument::topological_block_order(&spans).expect("tight-gutter columns must stay separate");
+    let texts: Vec<&str> = out.iter().map(|s| s.text.as_str()).collect();
+    let mut expected: Vec<String> = (0..8)
+        .map(|k| format!("left column body sentence number {k} here"))
+        .collect();
+    expected.insert(4, "ARCHIVE COPY 0008".to_string());
+    expected.insert(7, "ARCHIVE COPY 0007".to_string());
+    expected.extend((0..8).map(|k| format!("right column body sentence number {k} here")));
+    assert_eq!(
+        texts,
+        expected.iter().map(String::as_str).collect::<Vec<_>>(),
+        "tight-gutter columns must emit left column, sideways lines, then right column"
+    );
+}
+
+/// Two sideways spans whose stored boxes straddle the central corridor must not hide it:
+/// `density_central_gutter` normalizes them to their page-space boxes before the straddle
+/// projection, leaving the corridor empty.
+#[test]
+fn density_central_gutter_uses_sideways_page_boxes() {
+    let mut spans = Vec::new();
+    for i in 0..8 {
+        let y = 700.0 - i as f32 * 14.0;
+        spans.push(corridor_span("left column body text here ok", 0.0, y, 90.0));
+        spans.push(corridor_span("right column body text here ok", 108.0, y, 90.0));
+    }
+    for (text, y) in [("ARCHIVE COPY 0007", 100.0), ("ARCHIVE COPY 0008", 140.0)] {
+        let mut turned = make_test_span(text, 80.0, y, 40.0, 8.0);
+        turned.rotation_degrees = -90.0;
+        let page_box = turned.page_bbox();
+        assert!(page_box.right() < 90.0, "page box must stay inside the left column");
+        assert!(turned.bbox.right() > 108.0, "stored box must reach across the corridor");
+        spans.push(turned);
+    }
+
+    assert_eq!(
+        PdfDocument::density_central_gutter(&spans),
+        Some(99.4),
+        "gutter must be read from the sideways lines' page boxes, not their stored boxes"
+    );
+}

@@ -1427,6 +1427,31 @@ impl PdfDocument {
         self.order_onpage_spans(page_index, reading_order, spans)
     }
 
+    /// Top-to-bottom ordering anchor: a short sideways label standing in the outer page margin
+    /// aligns with the row it belongs to, while body text and figure labels keep their run
+    /// baseline so their existing reading order is preserved.
+    fn top_to_bottom_anchor(span: &crate::layout::TextSpan, page_width: f32) -> f32 {
+        if span.wmode != 0 {
+            return span.reading_order_y();
+        }
+        if span.rotation_degrees == 0.0 {
+            return span.bbox.y;
+        }
+        let painted = span.page_bbox();
+        let font = if span.font_size.is_finite() && span.font_size > 0.0 {
+            span.font_size
+        } else {
+            painted.height
+        };
+        let in_side_margin = painted.x <= page_width * 0.1 || painted.right() >= page_width * 0.9;
+        let short_label = painted.height <= font * 2.5 && painted.width <= font * 2.5;
+        if in_side_margin && short_label {
+            crate::layout::column_tail::page_vertical_anchor(span)
+        } else {
+            span.bbox.y
+        }
+    }
+
     /// [`Self::order_extracted_spans`] after off-page spans are dropped.
     fn order_onpage_spans(
         &self,
@@ -1436,11 +1461,15 @@ impl PdfDocument {
     ) -> Result<Vec<crate::layout::TextSpan>> {
         match reading_order {
             ReadingOrder::TopToBottom => {
+                let page_width = self
+                    .get_page_media_box(page_index)
+                    .map(|(left, _, right, _)| right - left)
+                    .unwrap_or(f32::INFINITY);
                 crate::utils::sort_by_visual_rows(
                     &mut spans,
-                    |span| span.bbox.y,
+                    |span| Self::top_to_bottom_anchor(span, page_width),
                     |span| span.bbox.x,
-                    |span| span.font_size.max(span.bbox.height),
+                    |span| span.font_size.max(span.reading_order_height()),
                 );
             }
             ReadingOrder::ColumnAware => {

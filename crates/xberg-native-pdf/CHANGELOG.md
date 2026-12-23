@@ -46,8 +46,11 @@ and in the upstream project itself.
 - **(pdf): `/Length` defaults to 40 bits for encryption version 2.**
 - **(pdf): All-digit glyph names resolve to the one-byte character code they spell.** Only a whole `/Differences` name, in a non-Type3 font, at a code its base encoding leaves without a character.
 - **(pdf): A `/Differences` name outranks the Symbol and ZapfDingbats tables.** The tables still apply to codes the array does not name.
+- **pdf:** a `TJ` offset after a glyph with no text moves the following word to the pen it sets, so a word drawn in a clipped form is kept, a small offset between arrays no longer splits a touching word, and a spacing accent drawn before the letter it overlaps stays before it (#4977).
 - **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
+- **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` no longer prints a raw character code for an unmapped code or a made-up character for a damaged four-byte code; an unmapped, truncated, or invalid code becomes U+FFFD and the surrounding text keeps its order (#4978).
+- **pdf:** an AES-128 or RC4-128 PDF that opens with the empty password is no longer reported as password-protected when the trailer writes its `/ID` or an in-place `/Encrypt` dictionary's `/O` and `/U` as literal strings containing bytes that are not valid UTF-8; the trailer is parsed from the original bytes so the derived key matches producers such as `pdfseparate` (#4980).
 
 ## [1.0.1] - 2026-08-20
 

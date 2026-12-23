@@ -1599,3 +1599,140 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
         }
     }
 }
+
+/// A page after the first needs its true page number in the backend options and must keep the
+/// backend's own processing warnings (here the table-detection `time_limit` warning) instead of
+/// dropping them with the OCR result.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[tokio::test]
+async fn embedded_image_recovery_on_page_two_stamps_page_and_forwards_warnings() {
+    use crate::core::config::{ExtractionConfig, OcrConfig};
+    use crate::extractors::security::SecurityBudget;
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::{ExtractedDocument, ProcessingWarning};
+    use std::sync::{Arc, Mutex};
+
+    struct PageTwoBackend {
+        pages: Arc<Mutex<Vec<Option<u64>>>>,
+    }
+
+    impl Plugin for PageTwoBackend {
+        fn name(&self) -> &str {
+            "page-two-warning-backend"
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for PageTwoBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            let page = config
+                .backend_options
+                .as_ref()
+                .and_then(|options| options.get("page_number"))
+                .and_then(serde_json::Value::as_u64);
+            self.pages.lock().unwrap().push(page);
+            Ok(ExtractedDocument {
+                content: "Recovered embedded image text from page two.".to_string(),
+                processing_warnings: vec![ProcessingWarning {
+                    source: std::borrow::Cow::Borrowed("time_limit"),
+                    message: std::borrow::Cow::Borrowed(
+                        "OCR table detection on page 2 stopped after extraction_timeout_secs was reached; \
+                         the page's remaining tables were omitted",
+                    ),
+                }],
+                ..Default::default()
+            })
+        }
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
+        }
+    }
+
+    fn two_page_pdf_with_image_on_second_page() -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode(&image::RgbImage::new(32, 24), 32, 24, image::ColorType::Rgb8.into())
+            .unwrap();
+        let mut doc = Document::with_version("1.7");
+        let pages = doc.new_object_id();
+        let image = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 32, "Height" => 24,
+                "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "Filter" => "DCTDecode",
+            },
+            jpeg,
+        ));
+        let blank_content = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let image_content = doc.add_object(Stream::new(dictionary! {}, b"q 72 0 0 72 0 0 cm /Im0 Do Q".to_vec()));
+        let page_one = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 72.into(), 72.into()],
+            "Contents" => blank_content,
+        });
+        let page_two = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 72.into(), 72.into()],
+            "Contents" => image_content,
+            "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => image } },
+        });
+        doc.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![page_one.into(), page_two.into()], "Count" => 2,
+            }),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).unwrap();
+        bytes
+    }
+
+    let pages = Arc::new(Mutex::new(Vec::new()));
+    let backend: Arc<dyn OcrBackend> = Arc::new(PageTwoBackend {
+        pages: Arc::clone(&pages),
+    });
+    let pdf = two_page_pdf_with_image_on_second_page();
+    let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf).expect("two-page fixture must open");
+    let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+    let context = XObjectRecoveryContext::with_budget(&mut budget, None);
+    let outcome = recover_page_text_from_image_xobjects(&backend, &doc, 1, 2, &OcrConfig::default(), context)
+        .await
+        .expect("page two embedded image recovery")
+        .expect("page two paints an embedded image");
+
+    let captured = pages.lock().unwrap().clone();
+    assert!(!captured.is_empty(), "page two's embedded image must reach the backend");
+    assert!(
+        captured.iter().all(|page| *page == Some(2)),
+        "page two's embedded image must carry page_number 2: {captured:?}"
+    );
+    assert!(
+        outcome
+            .warnings
+            .iter()
+            .any(|warning| warning.source == "time_limit" && warning.message.contains("page 2")),
+        "the backend's page-two warning must survive recovery: {:?}",
+        outcome.warnings
+    );
+}

@@ -265,7 +265,8 @@ impl ImageExtractor {
                     let frame_config = frame_config.as_ref();
                     #[cfg(not(feature = "pdf"))]
                     let frame_config = config;
-                    Box::pin(self.ocr_one_image(&frame_bytes, mime_type, frame_config)).await
+                    let frame_config = frame_config_for_page(frame_config, page_number);
+                    Box::pin(self.ocr_one_image(&frame_bytes, mime_type, &frame_config)).await
                 }
                 None => Err(crate::XbergError::parsing(format!(
                     "TIFF frame {page_number} has an unreadable directory"
@@ -323,6 +324,21 @@ impl ImageExtractor {
         doc.mime_type = mime_type.to_string();
         Ok(doc)
     }
+}
+
+/// The frame's extraction config with its true page number stamped into the OCR options, so a
+/// frame after the first reports its own page on timeout warnings and OCR elements.
+fn frame_config_for_page<'a>(
+    config: &'a crate::core::config::ExtractionConfig,
+    page_number: u32,
+) -> std::borrow::Cow<'a, crate::core::config::ExtractionConfig> {
+    if page_number <= 1 {
+        return std::borrow::Cow::Borrowed(config);
+    }
+    let mut config = config.clone();
+    let ocr = config.ocr.get_or_insert_with(Default::default);
+    crate::core::config::ocr::stamp_page_number_hint(ocr, page_number);
+    std::borrow::Cow::Owned(config)
 }
 
 /// Word-weighted OCR figures across the frames that were read.

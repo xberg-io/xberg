@@ -7011,7 +7011,14 @@ fn decode_cjk_raw_charcode(char_code: u32, enc_name: &str, cid_system_info: &Opt
     let ordering = cid_system_info.as_ref().map(|i| i.ordering.as_str()).unwrap_or("");
 
     if enc_name.starts_with("CNS-EUC") {
-        return super::cns_euc::decode_cns_euc_char(char_code, enc_name.ends_with("-V")).map(String::from);
+        // Every CNS-EUC code belongs to this CMap's codespace: unmapped or
+        // damaged codes must not fall through to the truncated-CID lookup or
+        // raw-codepoint fallback below (GH #4978). ~keep
+        return Some(
+            super::cns_euc::decode_cns_euc_char(char_code, enc_name.ends_with("-V"))
+                .map(String::from)
+                .unwrap_or_else(|| "\u{FFFD}".to_string()),
+        );
     }
 
     // CORPUS-3: the bare Adobe predefined CMaps "H"/"V" are (overwhelmingly)

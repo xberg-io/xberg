@@ -6762,7 +6762,14 @@ fn build_document_structure_with_native(
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let processed_pages: Vec<_> = page_inputs.into_par_iter().map(process_page).fork_safe_collect();
+    let processed_pages: Vec<_> = if cancel_token.is_some_and(|token| token.time_limit_reached()) {
+        // A stopped OCR run can still have abandoned page draws holding every shared Rayon worker.
+        // Building the finished pages must not wait on that pool, or the grace period expires
+        // before the partial result is returned (GH#4968).
+        page_inputs.into_iter().map(process_page).collect()
+    } else {
+        page_inputs.into_par_iter().map(process_page).fork_safe_collect()
+    };
     #[cfg(target_arch = "wasm32")]
     let processed_pages: Vec<_> = page_inputs.into_iter().map(process_page).collect();
     let mut all_page_paragraphs = Vec::with_capacity(processed_pages.len());
