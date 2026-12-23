@@ -3805,20 +3805,23 @@ pub(crate) fn baseline_is_inside_page_margins(
 
 /// Whether a span escapes the header/footer furniture bands.
 ///
-/// Unrotated spans keep the original single-baseline test byte-for-byte: their
-/// origin y is representative of a shallow horizontal line of text. A rotated
-/// run's origin is not — a side stamp anchored in the footer band can extend
-/// most of the way up the page, and testing only its origin deleted the whole
-/// run as furniture (`rotated_text_repair.rs`). Its midpoint is the equivalent
-/// representative interior point, so a stamp genuinely confined to the band is
-/// still dropped. ~keep
+/// Unrotated horizontal spans keep the original single-baseline test
+/// byte-for-byte: their origin y is representative of a shallow horizontal line
+/// of text. A rotated run's origin is not — a side stamp anchored in the footer
+/// band can extend most of the way up the page, and testing only its origin
+/// deleted the whole run as furniture (`rotated_text_repair.rs`). An upright
+/// vertical-writing span's box starts at the lower end of its column, which is
+/// not a baseline either: testing it dropped a whole column that ran past the
+/// page bottom or ended inside the bottom margin (#4908). Both use the midpoint
+/// of their page-y extent as the representative interior point, so a run
+/// genuinely confined to the band is still dropped. ~keep
 fn span_is_inside_page_margins(
     span: &xberg_native_pdf::layout::TextSpan,
     page_bottom: f32,
     page_top: f32,
     margins: PageMarginFractions,
 ) -> bool {
-    if is_unrotated(span) {
+    if is_unrotated(span) && span.wmode == 0 {
         return baseline_is_inside_page_margins(span.bbox.y, page_bottom, page_top, margins);
     }
     let (low, high) = span.page_y_extent();
@@ -4631,6 +4634,28 @@ mod tests {
             spans.iter().map(|span| span.text.as_str()).collect::<Vec<_>>(),
             ["side stamp"],
             "a rotated run reaching into the body must survive while one confined to the band is dropped"
+        );
+    }
+
+    /// #4908: an upright vertical-writing span's box starts at the lower end of its
+    /// column, so a column ending 3 pt past the page bottom or inside the bottom margin
+    /// must be tested at its interior midpoint; a column genuinely confined to the band
+    /// is still dropped. ~keep
+    #[test]
+    fn should_keep_a_vertical_column_that_reaches_out_of_the_bottom_band() {
+        let mut past_bottom = span_with_width("past edge", 300.0, -3.0, 20.0, 200.0, 20.0);
+        past_bottom.wmode = 1;
+        let mut in_margin = span_with_width("vertical footer column", 300.0, 1.0, 20.0, 200.0, 20.0);
+        in_margin.wmode = 1;
+        let mut confined = span_with_width("footer column", 60.0, 10.0, 20.0, 30.0, 20.0);
+        confined.wmode = 1;
+
+        let mut spans = vec![past_bottom, in_margin, confined];
+        retain_spans_inside_page_margins(&mut spans, 0.0, 792.0, PageMarginFractions { top: 0.0, bottom: 0.06 });
+
+        assert_eq!(
+            spans.iter().map(|span| span.text.as_str()).collect::<Vec<_>>(),
+            ["past edge", "vertical footer column"]
         );
     }
 

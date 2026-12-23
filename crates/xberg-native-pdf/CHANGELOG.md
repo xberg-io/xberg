@@ -31,7 +31,7 @@ and in the upstream project itself.
 ### Changed
 
 - **(pdf): System-font discovery uses the published `fontdb` 0.24.0 crate, with its `memmap` feature, instead of the vendored copy in `src/vendor/fontdb`.**
-  `fontdb`, `slotmap` and `memmap2` rejoin the dependency graph. Font files are memory-mapped during the system-font scan, so truncating an installed font during the scan can end the process with `SIGBUS`. `fontdb` parses with its own copy of `ttf-parser` and logs through `log` under the `fontdb` target.
+  `fontdb`, `slotmap` and `memmap2` rejoin the dependency graph. Font files are memory-mapped during the system-font scan, so truncating an installed font during the scan can end the process with `SIGBUS`. `fontdb` parses with its own copy of `ttf-parser` and logs through `log` under the `fontdb` target. A face without a PostScript name is no longer loaded, and a face without an `OS/2` table counts as Regular 400.
 
 - **(pdf): JPEG full-frame decoding, image extraction and image-budget headers use `zune-jpeg`; lossless JPEG and reduced-IDCT scaling stay on `jpeg-decoder`, keeping CMYK/YCCK and ICC handling unchanged (#4760).**
 
@@ -42,6 +42,7 @@ and in the upstream project itself.
 ### Fixed
 
 - **(pdf): On Linux, a symbol font that fontconfig names as the generic serif or sans-serif family no longer draws non-embedded text as symbols.**
+- **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 
 ## [1.0.1] - 2026-08-20
 
