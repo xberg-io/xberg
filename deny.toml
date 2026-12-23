@@ -126,6 +126,7 @@ skip = [
   { crate = "md-5@0.10.6", reason = "via flutter_rust_bridge_macros" },
   { crate = "miniz_oxide@0.8.9", reason = "via exr, heifer, png" },
   { crate = "nom@7.1.3", reason = "via cexpr, iso6709parse, nom, spm_precompiled" },
+  { crate = "object@0.39.1", reason = "via ar_archive_writer (build dependency of psm, stacker, xberg-php)" },
   { crate = "parking_lot@0.12.5", reason = "via candle-core, moka, prometheus, referencing and others" },
   { crate = "parking_lot_core@0.9.12", reason = "via dashmap, parking_lot" },
   { crate = "pulldown-cmark@0.9.6", reason = "via skeptic" },
