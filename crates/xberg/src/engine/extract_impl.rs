@@ -682,7 +682,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                         index,
                         source,
                         uri,
-                        config: resolved_config,
+                        config: Arc::unwrap_or_clone(scope_item_timer(Arc::new(resolved_config))),
                     });
                     continue;
                 }
@@ -730,6 +730,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                             };
                         }
                     };
+                let resolved_config = scope_item_timer(resolved_config);
                 let timeout_secs = resolved_config.extraction_timeout_secs;
                 let cancel_token = resolved_config.cancel_token.clone();
                 let item = run_batch_item(index, source, timeout_secs, cancel_token, || async move {
@@ -1606,6 +1607,19 @@ fn resolve_batch_input_config<I: BatchInputRef>(
     }
     resolved.ensure_cancel_token();
     Ok(Arc::new(resolved))
+}
+
+/// The config of one batch input that has a timer of its own, with a token scoped to that timer.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn scope_item_timer(mut config: Arc<ExtractionConfig>) -> Arc<ExtractionConfig> {
+    if config.extraction_timeout_secs.is_some() {
+        let config = Arc::make_mut(&mut config);
+        config.cancel_token = config
+            .cancel_token
+            .as_ref()
+            .map(crate::cancellation::CancellationToken::timer_scope);
+    }
+    config
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
