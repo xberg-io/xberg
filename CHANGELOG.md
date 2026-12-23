@@ -336,6 +336,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **xlsx:** `spreadsheet_options.final_view` no longer expands far-apart cells into a dense table: a sheet whose stored cells span more than 100 million positions renders only its used rows and columns like the raw sparse path, so two cells at opposite corners stay a small table without gigabytes of memory (#4869).
 - **pdf:** a vertical label in the page body tagged `/Artifact << /Type /Pagination >>` with no subtype is kept instead of dropped as a page number when a turned `cm` and a flipped `Tm` place it; the text rendering matrix is composed as `Tm × CTM`, so the span box points up the page as drawn (#4859).
 - **ocr:** the unbinarized retry of a scanned PDF page no longer prints two readings of one printed word: a word the second read places on a box the default read already fills is skipped instead of added beside it, while words only the second read finds at empty places and on lines only that read has are still added (#4824).
 - **ocr:** a tall scanned grayscale JPEG page with default settings recovers its words from source-image strips after the whole-page render exceeds the image working budget, instead of failing, as it already did with an `ocr` block (#4798).

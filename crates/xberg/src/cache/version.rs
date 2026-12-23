@@ -246,7 +246,8 @@
 /// Invalidate cached spreadsheets whose external formula warning counted its cell from the start of the extracted table (#4845). ~keep
 /// Invalidate cached RST and Markdown results whose table cells kept raw markup or lost links and code spans, and RST results whose comments below a list-item or field directive showed (#4850, #4858). ~keep
 /// Invalidate cached PDFs whose turned CTM with a flipped Tm dropped a vertical pagination-tagged label in the page body (#4859). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 143;
+/// Invalidate cached spreadsheets whose final view expanded far-apart cells into a dense table (#4869). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 144;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
