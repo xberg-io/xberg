@@ -311,3 +311,29 @@ fn distant_markdown_heading_is_not_sized_for_every_chunk() {
     let sized = sizer.0.get();
     assert!(sized < 50 * text.len(), "sized {sized} bytes of {}", text.len());
 }
+
+struct Words;
+
+impl ChunkSizer for Words {
+    fn size(&self, chunk: &str) -> usize {
+        chunk.split_whitespace().count()
+    }
+}
+
+#[test]
+fn a_probed_prefix_within_capacity_does_not_accept_the_whole_section() {
+    // The first probe, past 32 bytes, holds two long words; the whole section holds twelve.
+    let line = "x".repeat(20);
+    let text = [line.as_str(); 12].join("\n") + "\n\nend";
+    let config = ChunkConfig {
+        capacity: 4.into(),
+        overlap: 0,
+        sizer: Words,
+        trim: true,
+    };
+
+    let chunks = TextSplitter::new(config).chunks(&text).collect::<Vec<_>>();
+
+    let full = [line.as_str(); 4].join("\n");
+    assert_eq!(chunks, [full.as_str(), full.as_str(), full.as_str(), "end"]);
+}

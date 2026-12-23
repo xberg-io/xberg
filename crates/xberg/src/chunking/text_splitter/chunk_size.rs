@@ -186,6 +186,12 @@ pub trait ChunkSizer {
     fn max_size_for_bytes(&self, _byte_len: usize) -> Option<usize> {
         None
     }
+
+    /// Whether the size of `prefix` also rules out longer texts that start with it. A sizer that
+    /// substitutes another measure for some texts returns `false` for them.
+    fn prefix_can_reject(&self, _prefix: &str) -> bool {
+        true
+    }
 }
 
 impl<T> ChunkSizer for &T
@@ -198,6 +204,10 @@ where
 
     fn max_size_for_bytes(&self, byte_len: usize) -> Option<usize> {
         (*self).max_size_for_bytes(byte_len)
+    }
+
+    fn prefix_can_reject(&self, prefix: &str) -> bool {
+        (*self).prefix_can_reject(prefix)
     }
 }
 
@@ -212,6 +222,10 @@ where
     fn max_size_for_bytes(&self, byte_len: usize) -> Option<usize> {
         self.deref().max_size_for_bytes(byte_len)
     }
+
+    fn prefix_can_reject(&self, prefix: &str) -> bool {
+        self.deref().prefix_can_reject(prefix)
+    }
 }
 
 impl<T> ChunkSizer for RefMut<'_, T>
@@ -225,6 +239,10 @@ where
     fn max_size_for_bytes(&self, byte_len: usize) -> Option<usize> {
         self.deref().max_size_for_bytes(byte_len)
     }
+
+    fn prefix_can_reject(&self, prefix: &str) -> bool {
+        self.deref().prefix_can_reject(prefix)
+    }
 }
 
 impl<T> ChunkSizer for Box<T>
@@ -237,6 +255,10 @@ where
 
     fn max_size_for_bytes(&self, byte_len: usize) -> Option<usize> {
         self.deref().max_size_for_bytes(byte_len)
+    }
+
+    fn prefix_can_reject(&self, prefix: &str) -> bool {
+        self.deref().prefix_can_reject(prefix)
     }
 }
 
@@ -252,6 +274,10 @@ where
     fn max_size_for_bytes(&self, byte_len: usize) -> Option<usize> {
         self.as_ref().max_size_for_bytes(byte_len)
     }
+
+    fn prefix_can_reject(&self, prefix: &str) -> bool {
+        self.as_ref().prefix_can_reject(prefix)
+    }
 }
 
 impl<T> ChunkSizer for Rc<T>
@@ -265,6 +291,10 @@ where
     fn max_size_for_bytes(&self, byte_len: usize) -> Option<usize> {
         self.deref().max_size_for_bytes(byte_len)
     }
+
+    fn prefix_can_reject(&self, prefix: &str) -> bool {
+        self.deref().prefix_can_reject(prefix)
+    }
 }
 
 impl<T> ChunkSizer for Arc<T>
@@ -277,6 +307,10 @@ where
 
     fn max_size_for_bytes(&self, byte_len: usize) -> Option<usize> {
         self.as_ref().max_size_for_bytes(byte_len)
+    }
+
+    fn prefix_can_reject(&self, prefix: &str) -> bool {
+        self.as_ref().prefix_can_reject(prefix)
     }
 }
 
@@ -478,7 +512,8 @@ where
     /// How `section` compares to the capacity, without measuring all of a long one when a prefix
     /// ending on a lower boundary is already far enough over. Probes are spaced exponentially.
     ///
-    /// Assumes a sizer never counts a text much below one of its prefixes.
+    /// A prefix only decides when the sizer says it can ([`ChunkSizer::prefix_can_reject`]),
+    /// which assumes such a text is never counted much below that prefix.
     fn section_fits(
         &mut self,
         offset: usize,
@@ -497,8 +532,9 @@ where
             let mut step: usize = 1;
             let mut next_boundary = lower_boundaries.find(|&boundary| boundary >= probe_start);
             while let Some(boundary) = next_boundary.filter(|&boundary| boundary < section_end) {
-                let size = self.chunk_size(offset, &section[..boundary - offset], trim);
-                if size > probe_max {
+                let prefix = &section[..boundary - offset];
+                let size = self.chunk_size(offset, prefix, trim);
+                if size > probe_max && self.sizer.prefix_can_reject(trim.trim(offset, prefix).1) {
                     return capacity.fits(size);
                 }
                 next_boundary = lower_boundaries.nth(step - 1);
