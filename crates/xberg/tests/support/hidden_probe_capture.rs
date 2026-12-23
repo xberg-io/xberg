@@ -1,8 +1,5 @@
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tracing::instrument::WithSubscriber as _;
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -62,30 +59,4 @@ pub(super) async fn capture<F: Future>(
     let result = Box::pin(extraction).with_subscriber(subscriber).await;
     let decisions = std::mem::take(&mut *decisions.lock().expect("decision lock"));
     (result, decisions)
-}
-
-struct EventCounter {
-    message: &'static str,
-    count: Arc<AtomicUsize>,
-}
-
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for EventCounter {
-    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
-        let mut fields = Fields::default();
-        event.record(&mut fields);
-        if fields.0.get("message").map(String::as_str) == Some(self.message) {
-            self.count.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-}
-
-/// Counts log events with the given `message` field while polling `future`.
-pub(super) async fn count_events<F: Future>(future: F, message: &'static str) -> (F::Output, usize) {
-    let count = Arc::new(AtomicUsize::new(0));
-    let subscriber = tracing_subscriber::registry().with(EventCounter {
-        message,
-        count: Arc::clone(&count),
-    });
-    let result = Box::pin(future).with_subscriber(subscriber).await;
-    (result, count.load(Ordering::SeqCst))
 }

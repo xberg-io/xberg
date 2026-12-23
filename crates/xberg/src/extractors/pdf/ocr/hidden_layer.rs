@@ -941,7 +941,7 @@ fn text_like_band(mask: &[bool], width: usize, rows: &Range<usize>) -> bool {
     lower_mode_mask_has_text_structure(mask, width, rows.len(), ink)
 }
 
-pub(super) fn adds_text_preserving_native(native: &str, candidate: &str) -> bool {
+pub(in crate::extractors::pdf) fn adds_text_preserving_native(native: &str, candidate: &str) -> bool {
     let native_words = bounded_words(native);
     let candidate = bounded_words(candidate);
     let (Some(native_words), Some(candidate)) = (native_words, candidate) else {
