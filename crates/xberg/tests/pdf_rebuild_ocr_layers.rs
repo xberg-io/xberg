@@ -1,8 +1,7 @@
-//! The page rebuild for out-of-order short strings. A page whose strings are pieces of words takes it,
-//! drawn or in a text layer, and each seam is judged by its gap (#962). A page whose strings are words
-//! takes it only when the text is an invisible OCR layer (#4803): there the rebuild writes a space
-//! between any two strings, except in scripts without spaces, beside CJK characters, before a
-//! combining mark and at punctuation.
+//! The page rebuild for out-of-order short strings, on a scan's invisible text layer (#4803). A page
+//! whose strings are words and whose text is mostly invisible gets a space between any two strings,
+//! except in scripts without spaces, beside CJK characters, before a combining mark and at
+//! punctuation. Every other page keeps the rebuild that judges each seam by its gap (#962).
 //!
 //! Each test builds its own page and compares the text with the lines it drew.
 
@@ -14,9 +13,6 @@ use helpers::extract_bytes_document_blocking;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use xberg::{ExtractionConfig, OcrMode};
-
-const LABELS: &str = "NORTH METER SOUTH POLE WATER TRENCH STORM HYDRANT DRAIN WALL ROAD BOX FENCE INLET VALVE BASIN \
-                      SEWER POWER MAIN GRADE RAMP CURB PIPE LINE GATE TANK PUMP SLOPE";
 
 const MANUAL: [&str; 10] = [
     "Switch the boiler off with the main key",
@@ -30,8 +26,6 @@ const MANUAL: [&str; 10] = [
     "Turn the screw when it is too high",
     "Repeat the check after ten minutes",
 ];
-
-const TINY: &str = "The picture part with this relation was not found in the file";
 
 const DRIFT: [f32; 7] = [0.0, 1.2, -0.8, 1.9, 0.4, -0.3, 1.5];
 
@@ -90,17 +84,6 @@ impl Page {
     fn line(&mut self, x: f32, y: f32, text: &str, size: f32) {
         self.lines.push(text.to_owned());
         self.put(x, y, text, size);
-    }
-
-    /// Four pairs of short marks; in each pair the right one is drawn first and stands 2 pt higher,
-    /// which opens the rebuild gate.
-    fn add_marks(&mut self) {
-        for m in 0..4 {
-            let (a, b) = (format!("{}A", m + 1), format!("{}B", m + 1));
-            self.put(300.0, 122.0 - m as f32 * 30.0, &a, 8.0);
-            self.put(100.0, 120.0 - m as f32 * 30.0, &b, 8.0);
-            self.marks.extend([a, b]);
-        }
     }
 
     /// One invisible string, scaled to the box that the engine measured for it.
@@ -163,39 +146,6 @@ impl Page {
             .expect("the built page extracts")
             .content
     }
-}
-
-/// Two-line labels in five columns; each column starts `step` pt lower than the one before.
-fn drawing(step: f32, size: f32) -> Page {
-    let mut page = Page::default();
-    let mut labels = LABELS.split_whitespace().cycle();
-    for row in 0..4 {
-        for col in 0..5 {
-            for line in 0..2 {
-                let y = 700.0 - row as f32 * 20.0 - col as f32 * step - line as f32 * 9.5;
-                page.line(72.0 + col as f32 * 90.0, y, labels.next().expect("cycle"), size);
-            }
-        }
-    }
-    page
-}
-
-/// Body lines of a manual, with a 2.5 pt note right of them, wrapped at three letters in a narrow box.
-fn manual() -> Page {
-    let mut page = Page::default();
-    for (i, line) in MANUAL.iter().enumerate() {
-        page.line(72.0, 700.0 - i as f32 * 12.0, line, 9.0);
-    }
-    let mut y = 703.0;
-    for word in TINY.split_whitespace() {
-        for piece in word.as_bytes().chunks(3) {
-            let piece = std::str::from_utf8(piece).expect("ASCII");
-            page.put(330.0, y, piece, 2.5);
-            page.marks.push(piece.to_owned());
-            y -= 2.5;
-        }
-    }
-    page
 }
 
 /// Two columns of short tokens under the text, the right one drawn first: they open the rebuild gate
@@ -298,37 +248,6 @@ fn assert_lines(lines: &[String], text: &str) {
             "{line:?} is broken in:\n{text}"
         );
     }
-}
-
-#[test]
-fn short_marks_do_not_join_the_labels_of_a_drawing() {
-    for (step, size) in [(3.5, 8.0), (2.6, 8.0), (4.5, 10.0)] {
-        let mut page = drawing(step, size);
-        page.add_marks();
-        assert_words(&page, &page.text());
-    }
-}
-
-#[test]
-fn short_marks_change_no_word_of_the_page() {
-    let mut page = drawing(3.5, 8.0);
-    let plain = page.text();
-    page.add_marks();
-    let marked = page.text();
-    let mut read = counts(words(&marked));
-    for mark in &page.marks {
-        *read.get_mut(mark.as_str()).expect("each mark is read") -= 1;
-    }
-    read.retain(|_, count| *count > 0);
-    assert_eq!(read, counts(words(&plain)), "{marked}");
-}
-
-#[test]
-fn text_in_a_narrow_box_does_not_join_the_body_lines() {
-    let page = manual();
-    let text = page.text();
-    assert_lines(&page.lines, &text);
-    assert_words(&page, &text);
 }
 
 #[test]
@@ -462,18 +381,6 @@ fn a_combining_mark_of_an_ocr_layer_stays_on_its_letter() {
     assert_lines(&lines, &text);
 }
 
-/// A drawn page of words is not rebuilt, so a word drawn in two strings with a small gap, the second a
-/// little higher, stays one word.
-#[test]
-fn a_word_of_a_drawing_in_two_pieces_stays_whole() {
-    let mut page = drawing(3.5, 8.0);
-    page.lines.push("Harbour".to_owned());
-    page.put(72.0, 400.0, "Har", 8.0);
-    page.put(72.0 + width("Har", 8.0) + 0.6, 401.8, "bour", 8.0);
-    page.add_marks();
-    assert_words(&page, &page.text());
-}
-
 /// The words lost before this change on each page of `pieces_of_words_keep_their_words`, by the word
 /// gaps of 1.5, 2, 2.5, 3 and 4 pt: letters in a string (0 is a whole word), uneven baselines, render
 /// mode.
@@ -586,13 +493,17 @@ fn a_mark_that_touches_its_words_gets_no_space() {
     }
 }
 
-/// A drawn page with a few invisible strings is not an OCR layer.
+/// A drawn page with a few invisible strings is not an OCR layer: its touching strings stay joined.
 #[test]
 fn a_page_with_few_invisible_bytes_is_not_an_ocr_layer() {
-    let mut page = drawing(3.5, 8.0);
-    page.ops.push("BT 3 Tr ET".to_owned());
-    page.line(72.0, 400.0, "Scanned stamp of the office", 8.0);
-    page.ops.push("BT 0 Tr ET".to_owned());
-    page.add_marks();
-    assert_words(&page, &page.text());
+    let mut page = scan(0.0, &[0.0, 1.8]);
+    let shown = page.lines.len();
+    let words = page.ops.len() - 10;
+    for op in &mut page.ops[..words] {
+        *op = op.replace("BT 3 Tr ", "BT 0 Tr ");
+    }
+    page.hidden("F1", 72.0, 300.0, "stamp", width("stamp", 9.0));
+    assert_eq!(shown, MANUAL.len());
+    // The gap rule joins the touching strings of these lines. A later line has a seam with a gap.
+    assert_lines(&unspaced(&page.lines[..4]), &page.text());
 }

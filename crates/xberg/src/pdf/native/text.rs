@@ -5,11 +5,7 @@ use super::span_geometry::{
     has_same_rotation, is_horizontal_ltr, is_ltr_writing_mode, is_unrotated, upright_advance_extent,
     upright_cross_extent,
 };
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-use crate::core::config::OcrQualityThresholds;
 use crate::core::config::{ExtractionConfig, PageConfig};
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-use crate::extractors::pdf::ocr::page_text_is_rejected;
 use crate::pdf::error::{PdfError, Result};
 use crate::pdf::metadata::PdfExtractionMetadata;
 use crate::pdf::scan_detect::INVISIBLE_TEXT_MIN;
@@ -229,14 +225,9 @@ pub(crate) fn page_boundaries_required(config: &ExtractionConfig) -> bool {
 }
 
 #[derive(Clone, Copy, Default)]
-struct NativePageTextOptions<'c> {
+struct NativePageTextOptions {
     margins: PageMarginFractions,
     preserve_panel_rows: bool,
-    /// The thresholds of the OCR gate, when the caller set any.
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    ocr_thresholds: Option<&'c OcrQualityThresholds>,
-    #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-    no_thresholds: std::marker::PhantomData<&'c ()>,
 }
 
 /// Extract text from a xberg_native_pdf document with optional page boundary tracking.
@@ -267,12 +258,6 @@ fn extract_text_from_native_document(
                 && !config.ocr_mode.forces_all()
                 && !config.pdf_options.as_ref().is_some_and(|pdf| pdf.reading_order)
         }),
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        ocr_thresholds: extraction_config
-            .and_then(|config| config.ocr.as_ref())
-            .and_then(|ocr| ocr.quality_thresholds.as_ref()),
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-        no_thresholds: std::marker::PhantomData,
     };
 
     if let Some(config) = page_config {
@@ -671,13 +656,14 @@ fn fragmented_page_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String 
     line_wrap_hyphens::rejoin_line_wrap_hyphens(rebuild_text_from_fragmented_spans(spans))
 }
 
-/// Rebuild readable text from the out-of-order short spans of a page (issue #962).
-///
-/// The page is one of two kinds. Its strings are pieces of words, drawn or in a text layer, and each
-/// seam is judged by its gap. Or its strings are words at boxes that an OCR engine measured, so the
-/// strings of one printed line stand on slightly different baselines; each seam of such a layer is a
-/// word gap. Drawn words do not take this path, since the chained grouping below joins the words of
-/// different lines (#4803), unless the OCR route depends on it (`read_with_the_same_ocr_route`).
+/// The text of a scan's invisible layer whose strings are words at boxes that an OCR engine measured.
+/// The strings of one printed line stand on slightly different baselines, and each seam is a word
+/// gap (#4803).
+fn scan_layer_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
+    line_wrap_hyphens::rejoin_line_wrap_hyphens(rebuild_lines(spans, true))
+}
+
+/// Rebuild readable text from a glyph-fragmented span list (issue #962).
 ///
 /// Algorithm:
 /// 1. Sort spans by y-descending (top-of-page first in PDF coordinates).
@@ -686,7 +672,7 @@ fn fragmented_page_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String 
 /// 3. Within each group sort by x-ascending (left-to-right reading order).
 /// 4. Concatenate. See `push_rebuild_seam` for the separator of each seam.
 fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
-    rebuild_lines(spans, strings_are_words(spans))
+    rebuild_lines(spans, false)
 }
 
 /// The rebuild with the kind of the page given: `between_words` puts a space at each seam that no
@@ -758,9 +744,9 @@ struct Seam {
 /// Between pieces of words, a gap wider than the right span's own test is a space. A script on its
 /// symbol needs a gap wider than the line's test.
 ///
-/// Between words, the seam gets a space whatever the gap, except in a script written without spaces,
-/// before a combining mark and at a punctuation mark that attaches: there the right span's test
-/// decides.
+/// Between words, the seam gets a space whatever the gap, except inside a number, in a script written
+/// without spaces, before a combining mark and at a punctuation mark that attaches: there the right
+/// span's test decides.
 ///
 /// In both, a CJK seam needs a gap wider than the line's test, and a space glyph at the seam already
 /// marks the gap. ~keep
@@ -772,7 +758,11 @@ fn push_rebuild_seam(result: &mut String, prev: &TextSpan, span: &TextSpan, seam
             result.push(' ');
         }
     } else if !result.ends_with(char::is_whitespace) && !span.text.starts_with(char::is_whitespace) {
-        if !seam.between_words || continues_a_word(prev, span) || attaches_punctuation(prev, span) {
+        if !seam.between_words
+            || continues_a_word(prev, span)
+            || continues_a_number(prev, span)
+            || attaches_punctuation(prev, span)
+        {
             append_visual_word_gap(result, seam.gap, span.font_size);
         } else {
             result.push(' ');
@@ -807,6 +797,24 @@ fn continues_a_word(prev: &TextSpan, span: &TextSpan) -> bool {
     prev.text.chars().next_back().is_some_and(is_spaceless)
         || span.text.chars().next().is_some_and(is_spaceless)
         || starts_with_combining_mark(&span.text)
+}
+
+/// Whether a seam can stand inside a number that a text layer holds as two strings. Both sides of the
+/// seam are numbers, and either one of them is a single digit, or the only separator of the two stands
+/// at the seam. Two numbers of two digits or more with no such separator are two cells of a row. ~keep
+fn continues_a_number(prev: &TextSpan, span: &TextSpan) -> bool {
+    const SEPARATORS: [char; 2] = ['.', ','];
+    let part_of_a_number = |c: char| c.is_numeric() || SEPARATORS.contains(&c);
+    let left = &prev.text[prev.text.trim_end_matches(part_of_a_number).len()..];
+    let right = &span.text[..span.text.len() - span.text.trim_start_matches(part_of_a_number).len()];
+    let (before, after) = (left.trim_end_matches(SEPARATORS), right.trim_start_matches(SEPARATORS));
+    if !before.ends_with(char::is_numeric) || !after.starts_with(char::is_numeric) {
+        return false;
+    }
+    let is_one_digit = |group: Option<&str>| group.is_some_and(|g| g.chars().count() == 1);
+    let one_digit = is_one_digit(before.rsplit(SEPARATORS).next()) || is_one_digit(after.split(SEPARATORS).next());
+    let at_separator = before.len() < left.len() || after.len() < right.len();
+    one_digit || (at_separator && !before.contains(SEPARATORS) && !after.contains(SEPARATORS))
 }
 
 /// A CJK character (Han, kana or Hangul), CJK punctuation (U+3000 to U+303F) or a fullwidth or
@@ -3995,44 +4003,37 @@ fn extract_page_text_column_aware(
     let panel_text = (options.preserve_panel_rows && complete_page && financial_rows.is_none())
         .then(|| render_stepped_panel_text(doc, page_index, &page_text_data.spans))
         .flatten();
-    let ordered_text = || {
-        let spans = (financial_rows.is_none() && !producer_order_applied && !page_text_data.structure_ordered)
-            .then(|| {
-                structured_path_page_spans(
-                    doc,
-                    page_index,
-                    excluded_layers,
-                    options.margins,
-                    page_text_data.raw.as_ref(),
-                )
-            })
-            .flatten();
-        let spans = spans.as_deref().unwrap_or(&page_text_data.spans);
-        assemble_page_text(&with_math_as_latex(doc, page_index, spans))
-    };
-    let rebuilt_text = || {
-        tracing::debug!(
-            span_count = page_text_data.spans.len(),
-            "out-of-order short strings — rebuilding text from span positions"
-        );
-        fragmented_page_text(&with_math_as_latex(doc, page_index, &page_text_data.spans))
-    };
     let mut text = if let Some(repaired) = panel_text {
         repaired
     } else if let Some(repaired) = repair_rotated_spans(&page_text_data.spans) {
         repaired
-    } else if !is_fragmented_span_list(&page_text_data.spans) {
-        ordered_text()
-    } else if !strings_are_words(&page_text_data.spans)
-        || doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN
+    } else if is_fragmented_span_list(&page_text_data.spans) {
+        tracing::debug!(
+            span_count = page_text_data.spans.len(),
+            "glyph fragmentation detected — rebuilding text from span positions (#962)"
+        );
+        let scan_layer = strings_are_words(&page_text_data.spans)
+            && doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN;
+        let spans = with_math_as_latex(doc, page_index, &page_text_data.spans);
+        if scan_layer {
+            scan_layer_text(&spans)
+        } else {
+            fragmented_page_text(&spans)
+        }
+    } else if financial_rows.is_none()
+        && !producer_order_applied
+        && !page_text_data.structure_ordered
+        && let Some(spans) = structured_path_page_spans(
+            doc,
+            page_index,
+            excluded_layers,
+            options.margins,
+            page_text_data.raw.as_ref(),
+        )
     {
-        rebuilt_text()
+        assemble_page_text(&with_math_as_latex(doc, page_index, &spans))
     } else {
-        let as_the_base = || {
-            let spans = with_math_as_latex(doc, page_index, &page_text_data.spans);
-            line_wrap_hyphens::rejoin_line_wrap_hyphens(rebuild_lines(&spans, false))
-        };
-        read_with_the_same_ocr_route(ordered_text(), as_the_base, options)
+        assemble_page_text(&with_math_as_latex(doc, page_index, &page_text_data.spans))
     };
 
     append_missing_widget_values(&mut text, &widgets);
@@ -4042,33 +4043,6 @@ fn extract_page_text_column_aware(
         provenance_counts,
         financial_rows,
     })
-}
-
-/// The text of a drawn page of words whose strings are out of order. It is the ordered read, unless
-/// the OCR gate, its language check included, answers differently for that read and for the gap-only
-/// rebuild, which judges every space by its gap. Then it is that rebuild, so which pages go to OCR
-/// stays the same. ~keep
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn read_with_the_same_ocr_route(
-    ordered: String,
-    gap_only: impl FnOnce() -> String,
-    options: NativePageTextOptions,
-) -> String {
-    let defaults = OcrQualityThresholds::default();
-    let thresholds = options.ocr_thresholds.unwrap_or(&defaults);
-    let rejects = |text: &str| page_text_is_rejected(&apply_text_cleanup(text), thresholds);
-    let gap_only = gap_only();
-    if rejects(&ordered) == rejects(&gap_only) {
-        ordered
-    } else {
-        gap_only
-    }
-}
-
-/// Without OCR there is no route to keep.
-#[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-fn read_with_the_same_ocr_route(ordered: String, _: impl FnOnce() -> String, _: NativePageTextOptions) -> String {
-    ordered
 }
 
 /// The page's spans with each formula rewritten as LaTeX; the spans themselves when the page
@@ -4561,7 +4535,7 @@ mod tests {
     /// How many Tesseract reads the whole extraction of the page makes: none for a page that the OCR
     /// gate reads natively. `key` sets the counter of this test apart.
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
-    fn ocr_reads_of(content: &str, key: usize, thresholds: Option<crate::core::config::OcrQualityThresholds>) -> usize {
+    fn ocr_reads_of(pdf: Vec<u8>, key: usize, thresholds: Option<crate::core::config::OcrQualityThresholds>) -> usize {
         let limits = crate::extractors::security::SecurityLimits {
             max_archive_size: key,
             ..Default::default()
@@ -4576,7 +4550,7 @@ mod tests {
             security_limits: Some(limits),
             ..Default::default()
         };
-        let input = crate::ExtractInput::from_bytes(pdf_of_content(content), "application/pdf", None);
+        let input = crate::ExtractInput::from_bytes(pdf, "application/pdf", None);
         let runtime = tokio::runtime::Runtime::new().expect("runtime");
         runtime
             .block_on(crate::extract(input, &config))
@@ -4585,23 +4559,50 @@ mod tests {
     }
 
     fn text_of_content(content: &str, options: NativePageTextOptions) -> String {
-        let document =
-            xberg_native_pdf::PdfDocument::from_bytes(pdf_of_content(content)).expect("PDF fixture must parse");
+        text_of_pdf(pdf_of_content(content), options)
+    }
+
+    fn text_of_pdf(pdf: Vec<u8>, options: NativePageTextOptions) -> String {
+        let document = xberg_native_pdf::PdfDocument::from_bytes(pdf).expect("PDF fixture must parse");
         extract_page_text_column_aware(&document, 0, &std::collections::HashSet::new(), options)
             .expect("page text")
             .text
     }
 
     fn pdf_of_content(content: &str) -> Vec<u8> {
-        let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        pdf_of_content_and_fields(content, &[])
+    }
+
+    /// One Helvetica page that holds `content`, with one filled text field for each value.
+    fn pdf_of_content_and_fields(content: &str, values: &[String]) -> Vec<u8> {
+        let fields: String = (0..values.len()).map(|field| format!("{} 0 R ", field + 6)).collect();
+        let (form, annotations) = if values.is_empty() {
+            (String::new(), String::new())
+        } else {
+            (
+                format!(" /AcroForm << /Fields [{fields}] >>"),
+                format!(" /Annots [{fields}]"),
+            )
+        };
+        let mut objects = vec![
+            format!("<< /Type /Catalog /Pages 2 0 R{form} >>"),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
-             /Resources << /Font << /F1 5 0 R >> >> >>"
-                .to_string(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+                 /Resources << /Font << /F1 5 0 R >> >>{annotations} >>"
+            ),
             format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         ];
+        for (field, value) in values.iter().enumerate() {
+            let (x, y) = (72 + (field % 6) * 75, 110 - (field / 6) * 16);
+            objects.push(format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (f{field}) /V ({value}) \
+                 /Rect [{x} {y} {} {}] /P 3 0 R >>",
+                x + 30,
+                y + 12
+            ));
+        }
         let mut pdf = String::from("%PDF-1.4\n");
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {
@@ -4609,30 +4610,25 @@ mod tests {
             pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
         }
         let xref = pdf.len();
-        pdf.push_str("xref\n0 6\n0000000000 65535 f \n");
+        let count = objects.len() + 1;
+        pdf.push_str(&format!("xref\n0 {count}\n0000000000 65535 f \n"));
         for offset in offsets {
             pdf.push_str(&format!("{offset:010} 00000 n \n"));
         }
-        pdf.push_str(&format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"));
+        pdf.push_str(&format!(
+            "trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
+        ));
         pdf.into_bytes()
     }
 
-    /// The OCR gate reads the page text. Half of the letters here stand in words that one string
-    /// holds, so the page is one of words; the other half is drawn one glyph at a time, on uneven
-    /// baselines. Only the rebuild joins those, and without it the page goes to OCR.
-    #[test]
+    /// Sixteen rows of words, one of each pair held by one string and the other drawn one glyph at
+    /// a time on uneven baselines, its second half first; then the marks that are read right first.
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    fn a_page_that_only_the_rebuild_keeps_out_of_ocr_is_rebuilt() {
+    fn half_spelled_page(pairs: &[(&str, &str)]) -> String {
         // Helvetica advance widths of the letters a to z, in thousandths of the size.
         const WIDTHS: [u16; 26] = [
             556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556,
             500, 722, 500, 500, 500,
-        ];
-        const PAIRS: [(&str, &str); 4] = [
-            ("boiler", "handle"),
-            ("chamber", "gasket"),
-            ("filter", "nozzle"),
-            ("piston", "washer"),
         ];
         let advance = |letter: u8| f32::from(WIDTHS[usize::from(letter - b'a')]) / 100.0;
         let mut content = String::new();
@@ -4640,7 +4636,7 @@ mod tests {
             content.push_str(&format!("BT /F1 10 Tf 1 0 0 1 {x:.2} {y:.2} Tm ({text}) Tj ET\n"));
         };
         for row in 0..16 {
-            let (mut whole, mut spelled) = PAIRS[row % PAIRS.len()];
+            let (mut whole, mut spelled) = pairs[row % pairs.len()];
             let (y, mut x) = (720.0 - row as f32 * 18.0, 72.0_f32);
             for _ in 0..2 {
                 show(x, y, whole);
@@ -4653,7 +4649,6 @@ mod tests {
                         (at, char::from(letter))
                     })
                     .collect();
-                // The second half of the word is drawn before the first half.
                 let half = places.len() / 2;
                 for index in (half..places.len()).chain(0..half) {
                     let (at, letter) = places[index];
@@ -4668,100 +4663,84 @@ mod tests {
             show(260.0 + mark as f32 * 47.0, y + 3.5, &format!("{}A", mark + 1));
             show(80.0 + mark as f32 * 33.0, y, &format!("{}B", mark + 1));
         }
-        let text = text_of_content(&content, NativePageTextOptions::default());
-        // Each word stands in four rows, twice in each: once as one string and once glyph by glyph.
-        for word in ["handle", "gasket", "nozzle", "washer"] {
-            assert_eq!(text.matches(word).count(), 8, "{word}: {text:?}");
-        }
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
-        assert_eq!(
-            ocr_reads_of(&content, 640 << 20 | 1, None),
-            0,
-            "the gate sent the page to OCR"
-        );
+        content
     }
 
-    /// The other direction. Two lines 4 pt apart hold the same words, so the rebuild writes each
-    /// word twice in a row and the OCR gate rejects its text, which the ordered read would pass.
+    /// A drawn page with filled form fields, which the OCR gate reads natively: its text is what the
+    /// gate reads, so a drawn page keeps the read that it had.
     #[test]
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    fn a_page_that_the_rebuild_sends_to_ocr_keeps_that_route() {
+    fn a_page_with_filled_fields_keeps_its_route() {
+        const PAIRS: [(&str, &str); 8] = [
+            ("boiler", "handle"),
+            ("chamber", "gasket"),
+            ("filter", "nozzle"),
+            ("piston", "washer"),
+            ("sensor", "switch"),
+            ("socket", "spring"),
+            ("bracket", "fitting"),
+            ("cylinder", "rotator"),
+        ];
+        const MORE: [&str; 8] = [
+            "valve", "gauge", "motor", "lever", "flange", "bearing", "coupling", "manifold",
+        ];
+        for (case, (words, fields)) in [(14, 4), (15, 8), (16, 16), (18, 36)].into_iter().enumerate() {
+            let mut content = half_spelled_page(&PAIRS);
+            for word in 0..words {
+                let (x, y) = (72 + (word % 6) * 75, 200 - (word / 6) * 18);
+                content.push_str(&format!(
+                    "BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({}) Tj ET\n",
+                    MORE[word % MORE.len()]
+                ));
+            }
+            let values: Vec<String> = "QXZJVK"
+                .chars()
+                .flat_map(|first| "QXZJVK".chars().map(move |second| format!("{first}{second}")))
+                .take(fields)
+                .collect();
+            let text = text_of_pdf(
+                pdf_of_content_and_fields(&content, &values),
+                NativePageTextOptions::default(),
+            );
+            assert!(values.iter().all(|value| text.contains(value.as_str())), "{text:?}");
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+            assert_eq!(
+                ocr_reads_of(
+                    pdf_of_content_and_fields(&content, &values),
+                    640 << 20 | (4 + case),
+                    None
+                ),
+                0,
+                "the gate sent the page with {fields} fields to OCR"
+            );
+            #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng")))]
+            let _ = case;
+        }
+    }
+
+    /// A drawn page keeps the gap rule, so a number drawn in two strings that touch stays whole, also
+    /// with the second one 2 pt higher than the first.
+    #[test]
+    fn a_number_in_two_strings_of_a_drawn_page_stays_whole() {
         let mut content = String::new();
         let mut show = |x: f32, y: f32, text: &str| {
             content.push_str(&format!("BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({text}) Tj ET\n"));
         };
-        for row in 0..3 {
-            let y = 700.0 - row as f32 * 40.0;
-            for (column, word) in ["main", "valve", "pump", "gauge"].into_iter().enumerate() {
-                show(72.0 + column as f32 * 100.0, y, word);
-                show(122.0 + column as f32 * 100.0, y - 4.0, word);
+        for row in 0..10 {
+            for column in [72.0, 172.0, 272.0] {
+                show(column, 700.0 - row as f32 * 16.0, "main valve pump");
             }
         }
-        // Each pair is read right mark first: the three steps left that make the page fragmented.
+        // The Helvetica advance of "371." at 10 pt is 19.46 pt.
+        show(130.0, 500.0, "371.");
         for mark in 0..5 {
             let y = 380.0 - mark as f32 * 30.0;
             show(122.0, y + 3.5, &format!("{}A", mark + 1));
             show(72.0, y, &format!("{}B", mark + 1));
         }
-        let thresholds = crate::core::config::OcrQualityThresholds {
-            min_words_for_repeat_check: 10,
-            ..Default::default()
-        };
-        let options = NativePageTextOptions {
-            ocr_thresholds: Some(&thresholds),
-            ..Default::default()
-        };
-        let text = text_of_content(&content, options);
-        assert!(text.contains("main main"), "{text:?}");
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
-        assert!(
-            ocr_reads_of(&content, 640 << 20 | 2, Some(thresholds.clone())) > 0,
-            "the gate read the page natively"
-        );
-    }
-
-    /// The gate's second check reads the language. Two lines 4 pt apart are too short to judge; the
-    /// rebuild joins them into prose lines of letters that no language writes, so the gate rejects
-    /// its text and the ordered read would pass.
-    #[test]
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-    fn a_page_that_the_language_check_sends_to_ocr_keeps_that_route() {
-        // AE, Oslash, ae, oslash and germandbls of the standard encoding: all letters of Latin-1.
-        const LETTERS: [&str; 5] = ["\\341", "\\351", "\\361", "\\371", "\\373"];
-        let mut content = String::new();
-        let mut show = |x: f32, y: f32, text: &str| {
-            content.push_str(&format!("BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({text}) Tj ET\n"));
-        };
-        for row in 0..20 {
-            let y = 740.0 - row as f32 * 17.0;
-            for column in 0..6 {
-                let word: String = (0..6)
-                    .map(|at| LETTERS[(row + column * 2 + at) % LETTERS.len()])
-                    .collect();
-                show(72.0 + column as f32 * 80.0, y - 4.0 * (column % 2) as f32, &word);
-            }
-        }
-        for mark in 0..5 {
-            let y = 380.0 - mark as f32 * 30.0;
-            show(260.0 + mark as f32 * 47.0, y + 3.5, &format!("{}A", mark + 1));
-            show(80.0 + mark as f32 * 33.0, y, &format!("{}B", mark + 1));
-        }
+        show(149.46, 502.0, "80453");
         let text = text_of_content(&content, NativePageTextOptions::default());
-        assert!(
-            text.lines().any(|line| line.split_whitespace().count() == 6),
-            "{text:?}"
-        );
-        #[cfg(all(feature = "ocr", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
-        assert!(
-            ocr_reads_of(&content, 640 << 20 | 3, None) > 0,
-            "the gate read the page natively"
-        );
-    }
-
-    #[test]
-    fn a_drawn_page_of_words_is_not_rebuilt() {
-        let text = page_of_words_with_marks(0);
-        assert!(text.contains("boiler housing\n\nMeasure"), "{text:?}");
+        assert!(text.contains("371.80453"), "{text:?}");
     }
 
     #[test]
@@ -4789,7 +4768,7 @@ mod tests {
             span_with_width("An unrelated footnote", 105.0, 20.0, 60.0, 8.0, 8.0),
         ];
         assert!(assemble_page_text(&spans).starts_with("The theorem says that 12 + 1\n"));
-        assert!(rebuild_text_from_fragmented_spans(&spans).starts_with("The theorem says that 1 2 + 1\n"));
+        assert!(rebuild_text_from_fragmented_spans(&spans).starts_with("The theorem says that 12 + 1\n"));
     }
 
     #[test]
@@ -4817,18 +4796,18 @@ mod tests {
 
     #[test]
     fn numeric_footnote_controls_keep_existing_joins() {
-        for (body, script, size, expected, rebuilt) in [
-            ("3", "5", 12.0, "35", "35"),
-            ("x", "2", 8.0, "x2", "x2"),
-            ("there are 2", "2", 8.0, "there are 22", "there are 2 2"),
-            ("2", "32+1", 8.0, "232+1", "2 32+1"),
+        for (body, script, size, expected) in [
+            ("3", "5", 12.0, "35"),
+            ("x", "2", 8.0, "x2"),
+            ("there are 2", "2", 8.0, "there are 22"),
+            ("2", "32+1", 8.0, "232+1"),
         ] {
             let spans = vec![
                 span_with_width(body, 10.0, 100.0, 40.0, 12.0, 12.0),
                 span_with_width(script, 50.1, 100.0, 8.0, size, size),
             ];
             assert_eq!(assemble_page_text(&spans), expected);
-            assert_eq!(rebuild_text_from_fragmented_spans(&spans), rebuilt);
+            assert_eq!(rebuild_text_from_fragmented_spans(&spans), expected);
         }
     }
 
@@ -4867,30 +4846,17 @@ mod tests {
         assert_eq!(fragmented_page_text(&spans), "the perturbagens");
     }
 
-    /// A symbol `c` and an index `B`, `v` or `3`, lowered or raised.
-    fn symbol_with_index() -> [Vec<TextSpan>; 3] {
-        let mut raised = span_with_width("3", 107.6, 500.0, 4.0, 8.0, 8.0);
-        raised.text_rise = 0.33;
-        [
-            span_with_width("B", 107.6, 497.0, 5.0, 8.0, 8.0),
-            span_with_width("v", 107.6, 497.5, 4.0, 7.0, 7.0),
-            raised,
-        ]
-        .map(|index| vec![span_with_width("c", 100.0, 500.0, 5.6, 12.0, 12.0), index])
-    }
-
     #[test]
     fn fragmented_rebuild_keeps_a_script_on_its_symbol() {
-        for (spans, expected) in symbol_with_index().iter().zip(["cB", "cv", "c3"]) {
-            assert_eq!(rebuild_text_from_fragmented_spans(spans), expected);
-        }
-    }
-
-    /// This records the present state of the normal assembly. A joined script would be better.
-    #[test]
-    fn normal_assembly_of_a_script_on_its_symbol() {
-        for (spans, expected) in symbol_with_index().iter().zip(["c B", "c v", "c 3"]) {
-            assert_eq!(assemble_page_text(spans), expected);
+        let mut raised = span_with_width("3", 107.6, 500.0, 4.0, 8.0, 8.0);
+        raised.text_rise = 0.33;
+        for (index, expected) in [
+            (span_with_width("B", 107.6, 497.0, 5.0, 8.0, 8.0), "cB"),
+            (span_with_width("v", 107.6, 497.5, 4.0, 7.0, 7.0), "cv"),
+            (raised, "c3"),
+        ] {
+            let spans = vec![span_with_width("c", 100.0, 500.0, 5.6, 12.0, 12.0), index];
+            assert_eq!(rebuild_text_from_fragmented_spans(&spans), expected);
         }
     }
 
@@ -4902,7 +4868,7 @@ mod tests {
                 span_with_width(left, 100.0, 500.0, 10.0, 10.0, 10.0),
                 span_with_width(right, 110.0, 500.0, 10.0, 10.0, 10.0),
             ];
-            rebuild_text_from_fragmented_spans(&spans)
+            rebuild_lines(&spans, true)
         };
         for mark in [
             ",", ".", ";", ":", "!", "?", ")", "]", "}", "\u{201D}", "\u{2019}", "\u{BB}",
@@ -4920,7 +4886,39 @@ mod tests {
             span_with_width("word", 100.0, 500.0, 10.0, 10.0, 10.0),
             span_with_width(".", 140.0, 500.0, 3.0, 10.0, 10.0),
         ];
-        assert_eq!(rebuild_text_from_fragmented_spans(&apart), "word .");
+        assert_eq!(rebuild_lines(&apart, true), "word .");
+    }
+
+    /// An OCR layer can hold one number as two strings, which stays whole unless the gap is wide. Two
+    /// numbers that touch, such as two cells of a row, stay two.
+    #[test]
+    fn fragmented_rebuild_keeps_a_number_whole() {
+        let seam = |left: &str, right: &str, x: f32| {
+            let spans = vec![
+                span_with_width(left, 100.0, 500.0, 10.0, 10.0, 10.0),
+                span_with_width(right, x, 500.0, 10.0, 10.0, 10.0),
+            ];
+            rebuild_lines(&spans, true)
+        };
+        for (left, right) in [
+            ("9.", "99"),
+            ("999", "9."),
+            ("999", "9,"),
+            ("999", "9%"),
+            ("999", "9)"),
+            ("999", "9km"),
+            ("45.4", "6.5"),
+            ("9,", "999"),
+            ("371.", "80453"),
+            ("4", "634"),
+            ("9", ".5"),
+        ] {
+            assert_eq!(seam(left, right, 110.0), format!("{left}{right}"));
+            assert_eq!(seam(left, right, 140.0), format!("{left} {right}"));
+        }
+        for (left, right) in [("46", "34"), ("12.50", "34.00"), ("word.", "2"), ("2", "words")] {
+            assert_eq!(seam(left, right, 110.0), format!("{left} {right}"));
+        }
     }
 
     /// Han and kana text marks no word with a gap: a gap beside such a character is layout.
@@ -4972,7 +4970,7 @@ mod tests {
             span_with_width(right, x, 501.0, 14.0, 10.0, 10.0),
             span_with_width("elsewhere", 100.0, 400.0, 45.0, 10.0, 10.0),
         ];
-        let text = rebuild_text_from_fragmented_spans(&spans);
+        let text = rebuild_lines(&spans, true);
         text.strip_suffix("\nelsewhere")
             .expect("the long word keeps its line")
             .to_string()
