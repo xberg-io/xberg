@@ -989,7 +989,6 @@ impl<'doc> TextExtractor<'doc> {
             // after it, ends at that glyph, not at the `Tm`'s pen. A `Tm` set back into the run and a
             // word-gap lead in the next `TJ` keep the pen width (`ends_at_continuing_tm`). ~keep
             let width = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
-            let total_width = width * buffer.user_h_scale;
             // A word drawn a second time on itself (faux bold) goes before the span is built. ~keep
             let redrawn = buffer.drop_redrawn_draws();
 
@@ -1059,12 +1058,7 @@ impl<'doc> TextExtractor<'doc> {
             let mut span = TextSpan {
                 provenance: None,
                 text,
-                bbox: Rect {
-                    x: buffer.user_pos_x,
-                    y: buffer.user_pos_y,
-                    width: total_width,
-                    height: effective_font_size,
-                },
+                bbox: buffer.span_bbox(width, effective_font_size),
                 font_name: font_name_buf.into(),
                 font_size: effective_font_size,
                 font_weight,
@@ -1087,7 +1081,7 @@ impl<'doc> TextExtractor<'doc> {
                 artifact_type: self.current_artifact_type(),
                 char_widths: {
                     let mut cw = std::mem::take(&mut buffer.char_widths);
-                    let h = buffer.user_h_scale;
+                    let h = buffer.advance_scale();
                     for w in &mut cw {
                         *w *= h;
                     }

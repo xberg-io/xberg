@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       candle_ops_only:
-        description: "Run only the candle-ops-gpu-tests job (CUDA tensor-op checks); works from any branch"
+        description: "Run only the candle-ops-gpu-tests job (CUDA tensor-op checks)"
         type: boolean
         default: false
 
@@ -389,10 +389,9 @@ jobs:
 
   # Verifies candle's CUDA strided K/V matmul (#4249); the private public-GPU broker in
   # xberg-io/infra runs the same campaign as `candle-strided-kv`.
-  # Unlike the jobs above it is not restricted to main, so a branch can run it:
-  # `gh workflow run ci-gpu.yaml --ref <branch> -f candle_ops_only=true`.
+  # Run it alone with `gh workflow run ci-gpu.yaml --ref main -f candle_ops_only=true`.
   candle-ops-gpu-tests:
-    if: github.ref == 'refs/heads/main' || inputs.candle_ops_only
+    if: github.ref == 'refs/heads/main'
     name: "GPU Tests: Candle CUDA tensor ops"
     runs-on: runner-gpu-l4
     timeout-minutes: 120

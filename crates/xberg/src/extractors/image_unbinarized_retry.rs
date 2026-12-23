@@ -953,10 +953,9 @@ fn merge_new_line(
         };
         let mapped = fit.map_word(candidate_word);
         if coinciding.iter().any(|line| {
-            line.words.iter().any(|known| {
-                word_shares_place(known, candidate_word, &mapped)
-                    || known.bounds.overlap_share(&mapped) >= MIN_OVERLAP_SHARE
-            })
+            line.words
+                .iter()
+                .any(|known| word_shares_place(known, candidate_word, &mapped))
         }) {
             continue;
         }

@@ -1187,6 +1187,24 @@ fn a_unique_candidate_word_that_only_clips_a_small_default_box_is_preserved() {
     assert!(words_of(&primary).contains(&"headline"), "{:?}", words_of(&primary));
 }
 
+#[test]
+fn a_unique_word_on_a_token_disjoint_new_line_that_only_clips_a_small_default_box_is_preserved() {
+    let mut primary = document(&[(
+        "hi header",
+        [10, 10, 300, 40],
+        &[("hi", [10, 28, 30, 40]), ("header", [200, 10, 300, 40])],
+    )]);
+    let candidate = document(&[(
+        "headline page",
+        [10, 10, 300, 40],
+        &[("headline", [10, 10, 110, 40]), ("page", [120, 10, 180, 40])],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    let words = words_of(&primary);
+    assert!(words.contains(&"headline"), "{words:?}");
+    assert!(words.contains(&"page"), "{words:?}");
+}
+
 /// The word boxes that the hOCR parser keeps for `lines`, on a raster of 1000 by 500 pixels.
 fn with_word_lines(mut document: ExtractedDocument, lines: &[LineSpec]) -> ExtractedDocument {
     use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};

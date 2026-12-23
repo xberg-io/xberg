@@ -778,24 +778,90 @@ fn flatten_alpha_for_ocr_png(image: &image::DynamicImage) -> bytes::Bytes {
     bytes::Bytes::from(png)
 }
 
-/// Issue #4716: a transparent picture whose colour channels carry the content is handed to the
-/// OCR engine as stored, so flattening does not replace its pixels.
+/// Issue #4868: dark labels on a transparent canvas whose hidden pixels are stored as black must
+/// be composited onto white, not handed over as stored where OCR reads black on black.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
     all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
 ))]
 #[test]
-fn flatten_alpha_for_ocr_keeps_a_picture_whose_colours_carry_content() {
-    let mut content = image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 0]));
+fn flatten_alpha_for_ocr_composites_content_bearing_dark_ink_onto_white() {
+    let mut content = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
     content.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
     content.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
     let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(content));
 
     let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(flattened.get_pixel(0, 0).0, [10, 20, 30], "the dark label is kept");
+    assert_eq!(
+        flattened.get_pixel(1, 0).0,
+        [147, 152, 157],
+        "partially transparent ink is composited onto white"
+    );
+    assert_eq!(
+        flattened.get_pixel(2, 0).0,
+        [255, 255, 255],
+        "hidden transparent black becomes white"
+    );
+}
+
+/// A content-bearing picture with only light ink keeps its labels visible on a black background,
+/// even when the transparent pixels are stored as black.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_composites_content_bearing_light_ink_onto_black() {
+    let mut content = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
+    content.put_pixel(0, 0, image::Rgba([250, 250, 250, 255]));
+    content.put_pixel(1, 0, image::Rgba([200, 220, 240, 255]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(content));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
 
     assert_eq!(
-        out, data,
-        "a content-bearing transparent picture must be passed as stored"
+        flattened.get_pixel(0, 0).0,
+        [250, 250, 250],
+        "the first light label is kept"
+    );
+    assert_eq!(
+        flattened.get_pixel(1, 0).0,
+        [200, 220, 240],
+        "the second light label is kept"
+    );
+    assert_eq!(
+        flattened.get_pixel(2, 0).0,
+        [0, 0, 0],
+        "hidden transparent black composites onto black"
+    );
+}
+
+/// Issue #4868, keeping the light labels of #4716: a content-bearing picture that also holds light
+/// ink needs a midtone background, since white hides its light labels and black hides its dark ones.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_composites_mixed_ink_onto_a_midtone() {
+    let mut content = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
+    content.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+    content.put_pixel(1, 0, image::Rgba([250, 250, 250, 255]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(content));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(flattened.get_pixel(0, 0).0, [10, 20, 30], "the dark ink is kept");
+    assert_eq!(flattened.get_pixel(1, 0).0, [250, 250, 250], "the light ink is kept");
+    assert_eq!(
+        flattened.get_pixel(2, 0).0,
+        [super::MIXED_INK_BACKGROUND; 3],
+        "mixed dark and light ink keeps a contrasting midtone background"
     );
 }
 
