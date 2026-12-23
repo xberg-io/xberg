@@ -3,6 +3,7 @@ use crate::core::config::OcrConfig;
 use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
 use crate::extractors::security::SecurityLimits;
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
+use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::OcrConfidence;
 use crate::types::ProcessingWarning;
@@ -838,6 +839,53 @@ async fn the_gate_prevents_the_second_read_when_it_does_not_apply() {
         assert!(calls.is_empty(), "{name}: no second Tesseract read");
         assert_eq!(result.content, "alpha bravo delta", "{name}: primary text kept");
     }
+}
+
+/// Record the raster the boxes of `document` are measured in, as a read does.
+fn on_raster(mut document: ExtractedDocument, width: u32, height: u32) -> ExtractedDocument {
+    for (key, side) in [
+        (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, width),
+        (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, height),
+    ] {
+        document.metadata.additional.insert(key.into(), serde_json::json!(side));
+    }
+    document
+}
+
+#[tokio::test]
+async fn a_second_read_on_a_smaller_raster_adds_only_its_new_words_at_their_place() {
+    let smaller = document(&[(
+        "alpha bravo charlie delta",
+        [5, 5, 150, 20],
+        &[
+            ("alpha", [5, 5, 35, 20]),
+            ("bravo", [40, 5, 70, 20]),
+            ("charlie", [75, 5, 110, 20]),
+            ("delta", [115, 5, 150, 20]),
+        ],
+    )]);
+    let primary = on_raster(primary_document(), 400, 100);
+
+    let (result, _) = run_retry(&scan_config(), primary, on_raster(smaller, 200, 50), None).await;
+
+    let result = result.unwrap();
+    assert_eq!(result.content, "alpha bravo charlie delta");
+    assert_eq!(words_of(&result), ["alpha", "bravo", "charlie", "delta"]);
+    let added = result
+        .ocr_elements
+        .iter()
+        .flatten()
+        .find(|element| element.level == OcrElementLevel::Word && element.text == "charlie")
+        .unwrap();
+    assert_eq!(
+        added.geometry,
+        OcrBoundingGeometry::Rectangle {
+            left: 150,
+            top: 10,
+            width: 70,
+            height: 30,
+        }
+    );
 }
 
 #[tokio::test]

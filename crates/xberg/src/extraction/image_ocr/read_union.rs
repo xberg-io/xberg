@@ -6,7 +6,7 @@ use crate::ocr_metadata_keys::{
     OCR_AUTO_ROTATED_METADATA_KEY, OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY,
     OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
 };
-use crate::types::{ExtractedDocument, Metadata, OcrBoundingGeometry, OcrElement, OcrElementLevel};
+use crate::types::{ExtractedDocument, Metadata, OcrElement, OcrElementLevel};
 
 /// The lowest recognition confidence, from 0 to 1, at which the engine is sure of a word.
 ///
@@ -315,7 +315,7 @@ fn added_elements(added: &[Vec<AddedWord<'_>>], scale: (f64, f64)) -> Vec<OcrEle
             previous = Some(element);
             if element.level == OcrElementLevel::Word {
                 if !repeats {
-                    words.push((run, scaled(element, scale)));
+                    words.push((run, element.scaled(scale)));
                 }
             } else if let Some(line) = lines.last_mut().filter(|_| repeats) {
                 line.text.push(' ');
@@ -323,7 +323,7 @@ fn added_elements(added: &[Vec<AddedWord<'_>>], scale: (f64, f64)) -> Vec<OcrEle
             } else {
                 lines.push(OcrElement {
                     text: token.to_string(),
-                    ..scaled(element, scale)
+                    ..element.scaled(scale)
                 });
             }
         }
@@ -340,31 +340,6 @@ fn added_elements(added: &[Vec<AddedWord<'_>>], scale: (f64, f64)) -> Vec<OcrEle
     }
     elements.extend(lines);
     elements
-}
-
-/// `element` with its box scaled by `(scale_x, scale_y)`.
-fn scaled(element: &OcrElement, (scale_x, scale_y): (f64, f64)) -> OcrElement {
-    let x = |value: u32| (f64::from(value) * scale_x).round() as u32;
-    let y = |value: u32| (f64::from(value) * scale_y).round() as u32;
-    let mut element = element.clone();
-    match &mut element.geometry {
-        OcrBoundingGeometry::Rectangle {
-            left,
-            top,
-            width,
-            height,
-        } => {
-            let (right, bottom) = (x(left.saturating_add(*width)), y(top.saturating_add(*height)));
-            (*left, *top) = (x(*left), y(*top));
-            (*width, *height) = (right.saturating_sub(*left), bottom.saturating_sub(*top));
-        }
-        OcrBoundingGeometry::Quadrilateral { points } => {
-            for point in points {
-                (point.x, point.y) = (x(point.x), y(point.y));
-            }
-        }
-    }
-    element
 }
 
 /// The scale from the raster of the read `from` to the raster of the read `to`. Two reads that
@@ -407,6 +382,7 @@ fn applied_turn(metadata: &Metadata) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::OcrBoundingGeometry;
     use crate::types::OcrConfidence;
 
     fn word(text: &str, recognition: f64) -> OcrElement {

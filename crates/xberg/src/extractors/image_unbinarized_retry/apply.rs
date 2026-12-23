@@ -24,7 +24,7 @@ pub(super) fn apply_changes(
 }
 
 /// The size of the raster that the element boxes of the read count pixels of.
-fn raster_size(read: &ExtractedDocument) -> Option<(f64, f64)> {
+pub(super) fn raster_size(read: &ExtractedDocument) -> Option<(f64, f64)> {
     let side = |key: &str| {
         let pixels = read.metadata.additional.get(key)?.as_u64()?;
         u32::try_from(pixels).ok().filter(|pixels| *pixels > 0).map(f64::from)

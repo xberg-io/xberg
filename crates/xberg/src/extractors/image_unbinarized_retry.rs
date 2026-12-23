@@ -59,6 +59,18 @@ pub(super) fn applies(config: &OcrConfig, primary: &ExtractedDocument) -> bool {
             .is_some_and(|elements| has_word_elements(elements))
 }
 
+/// Move the boxes of `read` to the raster of `frame`. The second read of a page can be made on a
+/// smaller raster than the first, and the merge compares the boxes of the two reads.
+fn into_raster_of(read: &mut ExtractedDocument, frame: &ExtractedDocument) {
+    let Some(((width, height), (to_width, to_height))) = apply::raster_size(read).zip(apply::raster_size(frame)) else {
+        return;
+    };
+    let scale = (to_width / width, to_height / height);
+    for element in read.ocr_elements.iter_mut().flatten() {
+        *element = element.scaled(scale);
+    }
+}
+
 fn has_word_elements(elements: &[OcrElement]) -> bool {
     elements
         .iter()
@@ -120,7 +132,8 @@ async fn reread_if_eligible(
     let result = read(config).await;
     check_cancelled(cancel)?;
     match result {
-        Ok(candidate) => {
+        Ok(mut candidate) => {
+            into_raster_of(&mut candidate, &primary);
             let mut merged = primary;
             if merge(&mut merged, &candidate) {
                 tracing::debug!("Added words read only without binarization to the scanned page");

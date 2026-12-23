@@ -405,6 +405,38 @@ fn default_page_number() -> u32 {
     1
 }
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+impl OcrElement {
+    /// This element with its box scaled by `(scale_x, scale_y)`, to move it to another raster of
+    /// the same picture.
+    pub(crate) fn scaled(&self, (scale_x, scale_y): (f64, f64)) -> Self {
+        let x = |value: u32| (f64::from(value) * scale_x).round() as u32;
+        let y = |value: u32| (f64::from(value) * scale_y).round() as u32;
+        let mut element = self.clone();
+        match &mut element.geometry {
+            OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width,
+                height,
+            } => {
+                let (right, bottom) = (x(left.saturating_add(*width)), y(top.saturating_add(*height)));
+                (*left, *top) = (x(*left), y(*top));
+                (*width, *height) = (right.saturating_sub(*left), bottom.saturating_sub(*top));
+            }
+            OcrBoundingGeometry::Quadrilateral { points } => {
+                for point in points {
+                    (point.x, point.y) = (x(point.x), y(point.y));
+                }
+            }
+        }
+        element
+    }
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 impl OcrElement {
     /// Create a new OCR element with minimal required fields.
