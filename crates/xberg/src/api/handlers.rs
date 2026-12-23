@@ -3028,9 +3028,10 @@ mod tests {
 
         let status = store.get(&job_id).expect("the job exists");
         assert_eq!(status.state, JobState::Completed, "{:?}", status.error);
+        let result = status.result_json().expect("a completed job has a result");
         assert_eq!(
-            status.result,
-            Some(serde_json::json!({ "errors": 0, "documents": 2, "warned": 2 }))
+            serde_json::from_str::<serde_json::Value>(result).expect("the result is JSON"),
+            serde_json::json!({ "errors": 0, "documents": 2, "warned": 2 })
         );
     }
 
