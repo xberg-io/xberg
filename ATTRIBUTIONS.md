@@ -311,7 +311,7 @@ The chunking submodule `crates/xberg/src/chunking/text_splitter/` is a trimmed i
 - Dropped the `tiktoken-rs` sizer — unused.
 - Rebuilt against `tokenizers 0.23`.
 - Reconciled with upstream fixes up to v0.33.5: probed chunks are cached at their starting offset (b961563), and the `tokenizers` sizer counts tokens by attention mask so content sharing the padding id is counted (e461f1a). Tokenizers loaded through `chunking::tokenizer_cache` have embedded truncation disabled, as upstream v0.31.0 advises.
-- Ported upstream's distant-section probe (da32637, upstream issue #1177; as in v0.33.6), which the reconciliation above had missed: level selection measures exponentially spaced prefixes of a long section on lower semantic boundaries instead of the whole section. It differs from upstream in keeping the `max_size_for_bytes` guard, keeping the mark-only retry filter, and not probing the fallback levels, which only see a bounded window.
+- Ported upstream's distant-section probe (da32637, upstream issue #1177; as in v0.33.6), which the reconciliation above had missed: level selection measures exponentially spaced prefixes of a long section on lower semantic boundaries instead of the whole section. It differs from upstream in keeping the `max_size_for_bytes` guard, keeping the mark-only retry filter, not probing the fallback levels, which only see a bounded window, and not letting a prefix decide when its size is a substitute (a tokenizer backend counting nothing in it).
 - Renamed feature gate `tokenizers` → `chunking-tokenizers`; the `markdown` splitter is always available because `pulldown-cmark` is already a non-optional xberg dependency.
 - Tightened visibility on internal types to `pub(crate)`.
 - Path rewiring: upstream `crate::*` paths inside the inlined module rewritten relative to the new submodule root.
@@ -368,7 +368,7 @@ Patched copy of `sysinfo` used through a Cargo path override:
 - **Source**: <https://github.com/GuillaumeGomez/sysinfo> v0.39.6, commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec`
 - **License**: MIT, Copyright (c) 2015 Guillaume Gomez (`vendored/sysinfo/LICENSE`, byte-identical to `LICENSE` in the upstream repository; commit `1bc6ed4f7d0dd03606de572a1531a165438b63ec` is "Update crate version to `0.39.6`" dated 2026-07-09, tag `v0.39.6`, `Cargo.toml` version 0.39.6; verified via the GitHub API)
 - **Location**: `vendored/sysinfo/`
-- **Modifications**: iOS network backport and `try_update` for two atomic updates; details, patch checksum and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
+- **Modifications**: iOS network backport, `try_update` for two atomic updates, and upstream cgroup memory limit fixes `ce09e951` and `515e40d8`; details, patch checksums and removal condition in `vendored/sysinfo/XBERG-PATCH.md`
 
 ---
 
@@ -391,7 +391,8 @@ Rust bindings and build scripts for Tesseract and Leptonica, forked as the `xber
 - **License**: MIT
 - **Author**: Cafer Can Gündoğdu
 - **Copyright**: Copyright (c) 2024 Cafer Can Gündoğdu (`LICENSE`, identical at tags `v0.1.20` and `v0.4.0`; HEAD `e56a268e17e1a499189d31c8e6af72420c5132fd`). The upstream text is preserved at `crates/xberg-tesseract/LICENSE-tesseract-rs`; the crate's own `LICENSE` carries only "Copyright (c) 2025-2026 Kreuzberg, Inc." and is not the upstream text
-- **Forked Version**: not recorded. Upstream releases on crates.io include 0.1.13 to 0.1.20 (2024-10 to 2025-07-27), 0.2.0 (2026-03-23), 0.3.0, 0.3.1 and 0.4.0 (2026-07); the fork's base tag cannot be determined from the crate's files
+- **Forked Version**: 0.1.20 (tag `v0.1.20`, commit `335fa3c0c088ebf0e9476205089f9ba0a9688e98`), determined by comparing `src/` of the first import (commit `e7e16d306c`, then `crates/kreuzberg-tesseract`) with upstream history
+- **Ported since the fork**: from 0.4.3, `TESSDATA_PREFIX` is no longer compiled into Tesseract (commit `1e7cb95`)
 - **Location**: `crates/xberg-tesseract/`
 - **Modifications**: as listed in `crates/xberg-tesseract/README.md` (C++17 for Tesseract 5.5.1, cross-compilation CXX detection, architecture validation of cached libraries, MSVC static linking, `OUT_DIR`-based build cache, MinGW support)
 - **Related**: the bundled Tesseract and Leptonica license texts are in `crates/xberg-tesseract/licenses/`

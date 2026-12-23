@@ -10,14 +10,17 @@
 
 #![cfg(feature = "email")]
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 
 mod helpers;
 use helpers::extract_bytes_document_blocking;
 
 #[test]
 fn should_render_extended_headers_when_present() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..Default::default()
+    };
 
     let eml_content = b"From: sender@example.com\r\n\
 To: recipient@example.com\r\n\

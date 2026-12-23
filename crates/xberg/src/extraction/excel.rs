@@ -1061,11 +1061,8 @@ fn column_letters(mut col: u32) -> String {
     String::from_utf8(letters).unwrap_or_default()
 }
 
-/// Render a zero-based `(row, col)` position as an A1-style cell reference
-/// relative to the enumerated range (matching the convention already used by
-/// `extractors::excel::scan_for_dde_warnings`, which reports positions
-/// relative to the extracted `table_cells` grid rather than absolute sheet
-/// coordinates).
+/// Render a zero-based `(row, col)` position as an A1-style cell reference.
+/// Formula and hyperlink metadata pass sheet coordinates.
 fn cell_reference(row: u32, col: u32) -> String {
     format!("{}{}", column_letters(col), row + 1)
 }
