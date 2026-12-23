@@ -21,7 +21,7 @@ use xberg_native_pdf::layout::column_tail::{
     ColumnLine, LINE_Y_TOLERANCE_PTS, closes_column_set, column_line_of, group_into_lines, line_type_size,
     spans_sorted_top_to_bottom,
 };
-use xberg_native_pdf::layout::{RegionClass, TextSpan, classify_region};
+use xberg_native_pdf::layout::{RegionClass, TextSpan, classify_region, column_layout_spans};
 use xberg_native_pdf::structure::McidScope;
 
 /// Per-page fabricated-mapping character counts `(fabricated, total)`, indexed by zero-based
@@ -3365,20 +3365,30 @@ fn apply_span_order(spans: &mut [xberg_native_pdf::layout::TextSpan], order: &[u
 /// sides within `LINE_Y_TOLERANCE_PTS`) can starve `detect_split_x` of the
 /// per-line evidence it needs.
 pub(crate) fn reorder_dense_two_column_page(spans: &mut [xberg_native_pdf::layout::TextSpan], page_width: f32) -> bool {
+    let final_order = {
+        let layout = column_layout_spans(spans, true);
+        let Some(order) = dense_two_column_order(&layout, page_width) else {
+            return false;
+        };
+        order
+    };
+    apply_span_order(spans, &final_order);
+    true
+}
+
+fn dense_two_column_order(spans: &[xberg_native_pdf::layout::TextSpan], page_width: f32) -> Option<Vec<usize>> {
     let content_left = spans.iter().map(|span| span.bbox.x).fold(f32::INFINITY, f32::min);
     let content_right = spans
         .iter()
         .map(|span| span.bbox.x + span.bbox.width)
         .fold(f32::NEG_INFINITY, f32::max);
     if spans.len() < 2 || content_right - content_left < MIN_DENSE_COLUMN_CONTENT_WIDTH_PTS {
-        return false;
+        return None;
     }
 
     let order = spans_sorted_top_to_bottom(spans);
     let lines = group_into_lines(spans, &order);
-    let Some(detected_split_x) = detect_split_x(spans, &lines, page_width) else {
-        return false;
-    };
+    let detected_split_x = detect_split_x(spans, &lines, page_width)?;
     let split_x = snap_split_left_of_hanging_labels(spans, &lines, page_width, detected_split_x);
     let split_x = redirect_split_out_of_content(spans, &lines, page_width, split_x);
     if split_separates_numeric_table_cells(spans, &lines, split_x) {
@@ -3387,13 +3397,11 @@ pub(crate) fn reorder_dense_two_column_page(spans: &mut [xberg_native_pdf::layou
             split_x,
             "dense two-column split refused between a numeric table's value cells"
         );
-        return false;
+        return None;
     }
 
     let bands = build_bands(spans, &lines, NO_WIDTH_FURNITURE, split_x);
-    let Some(mut final_order) = emit_band_order(spans, bands, split_x) else {
-        return false;
-    };
+    let mut final_order = emit_band_order(spans, bands, split_x)?;
     margin_notes::gather_interleaved_margin_notes(spans, page_width, &mut final_order);
 
     tracing::debug!(
@@ -3404,8 +3412,7 @@ pub(crate) fn reorder_dense_two_column_page(spans: &mut [xberg_native_pdf::layou
         span_count = spans.len(),
         "dense two-column page reordered"
     );
-    apply_span_order(spans, &final_order);
-    true
+    Some(final_order)
 }
 
 fn is_paired_table_cell(span: &TextSpan, first: &TextSpan) -> bool {
