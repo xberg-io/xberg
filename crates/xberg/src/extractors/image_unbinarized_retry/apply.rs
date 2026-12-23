@@ -3,8 +3,9 @@ use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS
 use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
-use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
+use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel, Table};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub(super) fn apply_changes(
     primary: &mut ExtractedDocument,
@@ -226,21 +227,21 @@ fn apply_internal_changes(
         .as_ref()
         .is_some_and(|doc| crate::rendering::render_plain(doc) == original_content);
     if let Some(mut doc) = primary.ocr_internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &primary.tables);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.ocr_internal_document = Some(doc);
     }
     if let Some(mut doc) = primary.internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &primary.tables);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.internal_document = Some(doc);
     }
     if !render_matches {
-        update_content_text(&mut primary.content, primary_lines, changes, new_lines);
+        update_content_text(&mut primary.content, primary_lines, changes, new_lines, &primary.tables);
     }
 }
 
@@ -249,6 +250,7 @@ fn update_internal_document(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    read_tables: &[Arc<Table>],
 ) {
     let mut remaining: Vec<usize> = (0..changes.len()).collect();
     for element in &mut doc.elements {
@@ -320,7 +322,7 @@ fn update_internal_document(
             unplaced.push(change);
         }
     }
-    let restored = absent_lines(&document_words(doc), primary_lines, unplaced, |index| {
+    let restored = absent_lines(&document_words(doc, read_tables), primary_lines, unplaced, |index| {
         resolve_line_anchor(doc, primary_lines, changes, index).is_some()
     });
     insert_internal_new_lines(doc, primary_lines, changes, &restored);
@@ -328,13 +330,16 @@ fn update_internal_document(
 }
 
 /// The words of every text and table of `doc`, in order, without the column marks of a table.
-fn document_words(doc: &InternalDocument) -> Vec<&str> {
+/// The words of the elements and tables of `doc`, and of the tables of the read. A row of such a table is
+/// not in the text of an element, but it prints.
+fn document_words<'a>(doc: &'a InternalDocument, read_tables: &'a [Arc<Table>]) -> Vec<&'a str> {
     doc.elements
         .iter()
         .map(|element| element.text.as_str())
         .chain(
             doc.tables
                 .iter()
+                .chain(read_tables.iter().map(|table| &**table))
                 .flat_map(|table| table.cells.iter().flatten().map(String::as_str)),
         )
         .flat_map(words_in)
@@ -771,6 +776,7 @@ fn update_content_text(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    read_tables: &[Arc<Table>],
 ) {
     let mut lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
     let positions = content_line_positions(&lines, primary_lines);
@@ -787,7 +793,8 @@ fn update_content_text(
             unplaced.push(change);
         }
     }
-    let words: Vec<&str> = lines.iter().flat_map(|line| words_in(line)).collect();
+    let cells = read_tables.iter().flat_map(|table| table.cells.iter().flatten());
+    let words: Vec<&str> = lines.iter().chain(cells).flat_map(|line| words_in(line)).collect();
     let restored = absent_lines(&words, primary_lines, unplaced, |index| {
         let expected = updated_line_text(index, primary_lines, changes).trim_end();
         lines.iter().any(|line| line.trim_end() == expected)
