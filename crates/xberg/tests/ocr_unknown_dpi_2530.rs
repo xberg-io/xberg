@@ -140,6 +140,17 @@ fn a_large_scanned_pdf_keeps_its_heading_under_the_native_ocr_budget() {
 
     assert_eq!(output.extraction_method, Some(ExtractionMethod::Ocr));
     assert_eq!(output.content.lines().next(), Some("Quarterly Accounts Report"));
+    let words: Vec<&str> = output.content.split_whitespace().collect();
+    assert_eq!(
+        words.iter().filter(|word| **word == "number").count(),
+        42,
+        "the unbinarized retry keeps every line number word"
+    );
+    assert_eq!(
+        words.iter().filter(|word| **word == "reviewer").count(),
+        42,
+        "the unbinarized retry keeps every reviewer word"
+    );
     let dpi = output.metadata.image_preprocessing.expect("budgeted raster upscale");
     assert_eq!(dpi.target_dpi, 300);
     assert!(dpi.scale_factor > 1.0 && dpi.final_dpi < dpi.target_dpi, "{dpi:?}");
