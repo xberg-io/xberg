@@ -2137,6 +2137,17 @@ mod tests {
     /// reads ran.
     #[cfg(auto_rotate)]
     async fn run_block_retry(primary: ExtractedDocument, recovery: RecognitionRecovery) -> (ExtractedDocument, usize) {
+        let (result, configs) = run_block_retry_with(primary, recovery, vec![table_candidate()]).await;
+        (result, configs.len())
+    }
+
+    /// As `run_block_retry`, with these replies; reports the configuration of each read that ran.
+    #[cfg(auto_rotate)]
+    async fn run_block_retry_with(
+        primary: ExtractedDocument,
+        recovery: RecognitionRecovery,
+        replies: Vec<ExtractedDocument>,
+    ) -> (ExtractedDocument, Vec<OcrConfig>) {
         let models = tempfile::tempdir().unwrap();
         for language in ["eng", "osd"] {
             std::fs::write(models.path().join(format!("{language}.traineddata")), b"fixture").unwrap();
@@ -2153,7 +2164,7 @@ mod tests {
         retry.cached_model_ready.set(true).unwrap();
         let scripted = Arc::new(ScriptedBackend {
             kind: crate::plugins::OcrBackendType::Tesseract,
-            replies: parking_lot::Mutex::new(vec![table_candidate()].into()),
+            replies: parking_lot::Mutex::new(replies.into()),
             rasters: Default::default(),
             configs: Default::default(),
         });
@@ -2169,8 +2180,8 @@ mod tests {
             )
             .await
             .unwrap();
-        let reads = scripted.rasters.lock().len();
-        (result, reads)
+        let configs = std::mem::take(&mut *scripted.configs.lock());
+        (result, configs)
     }
 
     #[tokio::test]
@@ -2196,6 +2207,91 @@ mod tests {
         let (result, reads) = run_block_retry(primary, RecognitionRecovery::TableOrProse).await;
         assert_eq!(reads, 0);
         assert_eq!(result.content, content);
+    }
+
+    #[tokio::test]
+    #[cfg(all(auto_rotate, feature = "pdf"))]
+    async fn a_long_poor_read_of_a_prose_only_caller_is_not_read_again() {
+        let mut primary = inverted_primary();
+        primary.content = "zzq ".repeat(1025);
+        let content = primary.content.clone();
+        let (result, reads) = run_block_retry(primary, RecognitionRecovery::ProseOnly).await;
+        assert_eq!(reads, 0, "a caller that wants prose only keeps its first read");
+        assert_eq!(result.content, content);
+        assert!(result.tables.is_empty());
+    }
+
+    /// Only a read at or under both limits gets the recognition read, which asks for `psm` 1. ~keep
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn the_recognition_read_stops_right_above_the_word_and_the_byte_limit() {
+        const WORDS: usize = 1024;
+        const BYTES: usize = 512 * 1024;
+        for (content, recognition_read) in [
+            ("zzq ".repeat(WORDS), true),
+            ("zzq ".repeat(WORDS + 1), false),
+            ("z".repeat(BYTES), true),
+            ("z".repeat(BYTES + 1), false),
+        ] {
+            let mut primary = inverted_primary();
+            primary.content = content;
+            let size = (primary.content.split_whitespace().count(), primary.content.len());
+            let mut unproved = inverted_primary();
+            unproved.content = "qzx zzq".into();
+            let replies = vec![unproved, table_candidate()];
+            let (_, configs) = run_block_retry_with(primary, RecognitionRecovery::TableOrProse, replies).await;
+            let recognition_reads = configs
+                .iter()
+                .filter(|config| {
+                    config
+                        .tesseract_config
+                        .as_ref()
+                        .is_some_and(|tesseract| tesseract.psm == Some(1))
+                })
+                .count();
+            assert_eq!(
+                recognition_reads,
+                usize::from(recognition_read),
+                "words and bytes {size:?}"
+            );
+            assert_eq!(
+                configs.len(),
+                1 + recognition_reads,
+                "the classifier read always runs: {size:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn a_long_poor_read_of_a_mixed_page_is_replaced_by_a_table_only() {
+        let prose = || {
+            let mut read = table_candidate();
+            read.tables.clear();
+            read.content = "The office pays the rent and the fuel for each month of the year".into();
+            read
+        };
+        let poor = || {
+            let mut primary = inverted_primary();
+            primary.content = "zzq ".repeat(1025);
+            primary
+        };
+        let mixed = RecognitionRecovery::MixedPage { allow_prose: true };
+        let (result, configs) = run_block_retry_with(poor(), mixed, vec![prose()]).await;
+        assert_eq!(configs.len(), 1);
+        assert_eq!(
+            result.content,
+            poor().content,
+            "a turned read with no table does not replace a mixed page"
+        );
+        let (result, _) = run_block_retry_with(poor(), mixed, vec![table_candidate()]).await;
+        assert_eq!(result.tables.len(), 1);
+        let (result, _) = run_block_retry_with(poor(), RecognitionRecovery::TableOrProse, vec![prose()]).await;
+        assert_eq!(
+            result.content,
+            prose().content,
+            "the same read replaces a whole scanned page"
+        );
     }
 
     #[tokio::test]
