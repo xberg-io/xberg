@@ -420,7 +420,7 @@ impl CancellationToken {
     }
 
     /// Give the page reads of a server job its end, which one timer sets for all its documents.
-    #[cfg(any(test, feature = "api"))]
+    #[cfg(feature = "api")]
     pub(crate) fn set_job_limit(&self, limit: std::time::Duration) {
         #[cfg(all(
             any(feature = "ocr", feature = "ocr-pipeline"),
