@@ -3965,7 +3965,6 @@ jobs:
           include-ios-x86_64: "false"
           # Build-only: stages `<triple>/libxberg_swift.a` under libs-dir and assembles nothing.
           targets: ${{ matrix.target }}
-          zig-version: "0.17.0"
 
       - uses: actions/upload-artifact@v7
         with:
