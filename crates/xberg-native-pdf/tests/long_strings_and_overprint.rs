@@ -19,6 +19,13 @@ fn a_tj_array_string_past_32767_bytes_is_read_whole() {
 }
 
 #[test]
+fn a_widely_tracked_string_past_32767_bytes_is_split_into_words() {
+    let content = format!("BT /F1 1 Tf 3 Tc 10 100 Td [({})] TJ ET", "ABCD".repeat(LONG / 4));
+    let text = build_and_extract_page0(&content);
+    assert_eq!(text.split_whitespace().count(), LONG);
+}
+
+#[test]
 fn the_same_word_on_two_lines_of_small_text_is_kept_twice() {
     let text = build_and_extract_page0("BT /F1 1 Tf 1 0 0 1 100 101.5 Tm (Label) Tj 1 0 0 1 100 100 Tm (Label) Tj ET");
     assert_eq!(text.matches("Label").count(), 2, "{text:?}");

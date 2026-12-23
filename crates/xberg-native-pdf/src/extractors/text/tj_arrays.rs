@@ -470,7 +470,6 @@ impl<'doc> TextExtractor<'doc> {
             && buffer.rotation_degrees == 0.0
             && !buffer.mirrored
             && buffer.render_mode == 0
-            && text.len() <= 32_767
             && text
                 .windows(2)
                 .any(|pair| pair[0].is_ascii_alphanumeric() && pair[1].is_ascii_alphanumeric())

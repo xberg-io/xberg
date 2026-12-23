@@ -1365,26 +1365,28 @@ impl PdfDocument {
         let mut i = 0;
         while i < chars.len() {
             let mut j = i;
-            while j < chars.len() {
-                let cc = chars[j] as u32;
-                if (0x80..=0xFF).contains(&cc) {
-                    j += 1;
-                } else {
-                    break;
-                }
+            while j < chars.len() && (0x80..=0xFF).contains(&(chars[j] as u32)) {
+                j += 1;
             }
-            if j - i >= 2 {
-                let bytes: Vec<u8> = chars[i..j].iter().map(|&c| c as u8).collect();
-                if let Ok(decoded) = std::str::from_utf8(&bytes)
-                    && decoded.chars().any(|c| c as u32 > 0xFF)
-                {
-                    out.push_str(decoded);
-                    i = j;
-                    continue;
-                }
+            if j == i {
+                out.push(chars[i]);
+                i += 1;
+                continue;
             }
-            out.push(chars[i]);
-            i += 1;
+            // Only the run's valid UTF-8 tail can decode, and it is found in one pass: retrying
+            // every start position is quadratic in a long run. ~keep
+            let bytes: Vec<u8> = chars[i..j].iter().map(|&c| c as u8).collect();
+            let tail = match bytes.utf8_chunks().last() {
+                Some(chunk) if chunk.invalid().is_empty() => chunk.valid(),
+                _ => "",
+            };
+            if tail.chars().any(|c| c as u32 > 0xFF) {
+                out.extend(&chars[i..j - tail.len()]);
+                out.push_str(tail);
+            } else {
+                out.extend(&chars[i..j]);
+            }
+            i = j;
         }
         out
     }

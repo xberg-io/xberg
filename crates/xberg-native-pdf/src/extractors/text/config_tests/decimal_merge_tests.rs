@@ -335,18 +335,15 @@ fn test_no_decimal_point_is_invented_between_digit_runs() {
         (vec![("8", 100.0, 3.54), ("7", 109.18, 3.54)], 7.0),
     ] {
         let merged = merged_digit_runs(&runs, size);
-        let joined = merged.join(" ");
-        assert!(!joined.contains('.'), "no point is drawn: {merged:?}");
-        let words: Vec<&str> = joined.split_whitespace().collect();
         let expected: Vec<&str> = runs.iter().map(|r| r.0).collect();
-        assert_eq!(words, expected, "both runs survive, apart");
+        assert_eq!(merged, expected, "both runs survive, apart, and no point is added");
     }
 }
 
 #[test]
 fn test_a_drawn_decimal_point_stays() {
     let merged = merged_digit_runs(&[("12", 100.0, 13.2), (".5", 113.2, 9.9)], 12.0);
-    assert_eq!(merged.concat(), "12.5");
+    assert_eq!(merged, ["12.5"]);
 }
 
 #[test]
