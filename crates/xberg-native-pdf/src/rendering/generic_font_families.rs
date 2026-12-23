@@ -151,7 +151,7 @@ mod tests {
             &config,
             format!(
                 "<?xml version=\"1.0\"?><fontconfig><dir>{}</dir>{}{}</fontconfig>",
-                dir.path().display(),
+                quick_xml::escape::escape(dir.path().display().to_string()),
                 alias("serif"),
                 alias("sans-serif"),
             ),
