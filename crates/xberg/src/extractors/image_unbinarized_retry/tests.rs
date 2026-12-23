@@ -299,6 +299,352 @@ fn a_garbled_reread_of_existing_words_adds_no_new_line() {
     assert_eq!(words_of(&primary), original_words);
 }
 
+const PROBE_ROW: LineSpec<'static> = (
+    "Tree planting 97 623,093",
+    [100, 100, 900, 130],
+    &[
+        ("Tree", [100, 100, 170, 130]),
+        ("planting", [180, 100, 320, 130]),
+        ("97", [620, 100, 660, 130]),
+        ("623,093", [780, 100, 900, 130]),
+    ],
+);
+
+#[test]
+fn a_split_row_on_a_second_read_adds_no_duplicate_line() {
+    let mut primary = with_raster_frame(document(&[PROBE_ROW]), 1000, 1000);
+    let candidate = with_raster_frame(
+        document(&[
+            (
+                "Tree planting",
+                [100, 100, 320, 130],
+                &[("Tree", [100, 100, 170, 130]), ("planting", [180, 100, 320, 130])],
+            ),
+            (
+                "97 623,093",
+                [620, 100, 900, 130],
+                &[("97", [620, 100, 660, 130]), ("623,093", [780, 100, 900, 130])],
+            ),
+        ]),
+        1000,
+        1000,
+    );
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "Tree planting 97 623,093");
+}
+
+#[test]
+fn a_misread_label_on_a_second_read_adds_no_duplicate_line() {
+    let mut primary = with_raster_frame(document(&[PROBE_ROW]), 1000, 1000);
+    let candidate = with_raster_frame(
+        document(&[(
+            "Treeplamtirg",
+            [100, 100, 320, 130],
+            &[("Treeplamtirg", [100, 100, 320, 130])],
+        )]),
+        1000,
+        1000,
+    );
+    assert!(!merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "Tree planting 97 623,093");
+}
+
+#[test]
+fn a_repeated_number_on_the_next_row_is_still_added() {
+    let mut primary = document(&[(
+        "prior row 97",
+        [100, 100, 700, 130],
+        &[
+            ("prior", [100, 100, 200, 130]),
+            ("row", [220, 100, 300, 130]),
+            ("97", [600, 100, 640, 130]),
+        ],
+    )]);
+    let candidate = document(&[
+        (
+            "prior row 97",
+            [100, 100, 700, 130],
+            &[
+                ("prior", [100, 100, 200, 130]),
+                ("row", [220, 100, 300, 130]),
+                ("97", [600, 100, 640, 130]),
+            ],
+        ),
+        (
+            "97 623,093",
+            [600, 140, 900, 170],
+            &[("97", [600, 140, 640, 170]), ("623,093", [780, 140, 900, 170])],
+        ),
+    ]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "prior row 97\n\n97 623,093");
+}
+
+#[test]
+fn a_better_retry_reading_replaces_a_misread_table_cell() {
+    use crate::types::Table;
+    use std::sync::Arc;
+    let mut primary = document(&[(
+        "Transfers tn",
+        [362, 1128, 558, 1156],
+        &[("Transfers", [362, 1128, 517, 1156]), ("tn", [532, 1128, 558, 1156])],
+    )]);
+    primary.content = "| Transfers tn | 3,250,000 |\n| --- | --- |\n| Total | 1 |".to_owned();
+    let mut table = Table {
+        cells: vec![
+            vec!["Transfers tn".to_owned(), "3,250,000".to_owned()],
+            vec!["Total".to_owned(), "1".to_owned()],
+        ],
+        page_number: 1,
+        has_header: true,
+        ..Default::default()
+    };
+    table.columns = Some(table.cells[0].clone());
+    primary.tables = vec![Arc::new(table)];
+    let candidate = with_recognition_confidence(
+        document(&[(
+            "Transfers In",
+            [362, 1128, 558, 1156],
+            &[("Transfers", [362, 1128, 517, 1156]), ("In", [532, 1128, 558, 1156])],
+        )]),
+        0.99,
+    );
+    for element in primary.ocr_elements.as_mut().unwrap() {
+        if element.level == OcrElementLevel::Word {
+            element.confidence.recognition = 0.5;
+        }
+    }
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(
+        primary.content.matches("Transfers In").count(),
+        1,
+        "{}",
+        primary.content
+    );
+    assert!(!primary.content.contains("Transfers tn"), "{}", primary.content);
+    assert_eq!(primary.tables[0].cells[0][0], "Transfers In");
+    assert_eq!(primary.tables[0].columns.as_ref().unwrap()[0], "Transfers In");
+    assert_eq!(
+        primary
+            .ocr_elements
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|element| element.level == OcrElementLevel::Word)
+            .map(|element| element.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Transfers", "In"]
+    );
+}
+
+#[test]
+fn an_unmatched_second_read_better_word_does_not_replace_a_non_table_word() {
+    let mut primary = with_recognition_confidence(
+        document(&[("ranber", [10, 10, 70, 40], &[("ranber", [10, 10, 70, 40])])]),
+        0.3,
+    );
+    let candidate = with_recognition_confidence(
+        document(&[("number", [10, 10, 72, 40], &[("number", [10, 10, 72, 40])])]),
+        0.9,
+    );
+    assert!(merge(&mut primary, &candidate));
+    assert!(words_of(&primary).contains(&"ranber"), "{:?}", words_of(&primary));
+    assert!(words_of(&primary).contains(&"number"), "{:?}", words_of(&primary));
+}
+
+#[test]
+fn duplicate_second_read_replacements_collapse_to_the_best_word() {
+    use crate::types::Table;
+    use std::sync::Arc;
+    let mut primary = document(&[("tn", [10, 10, 70, 40], &[("tn", [10, 10, 70, 40])])]);
+    primary.content = "| tn |\n| --- |\n| Total |".to_owned();
+    let mut table = Table {
+        cells: vec![vec!["tn".to_owned()], vec!["Total".to_owned()]],
+        page_number: 1,
+        has_header: true,
+        ..Default::default()
+    };
+    table.columns = Some(table.cells[0].clone());
+    primary.tables = vec![Arc::new(table)];
+    for element in primary.ocr_elements.as_mut().unwrap() {
+        if element.level == OcrElementLevel::Word {
+            element.confidence.recognition = 0.4;
+        }
+    }
+    let mut candidate = document(&[
+        ("In", [10, 10, 70, 40], &[("In", [10, 10, 70, 40])]),
+        ("1n", [12, 10, 72, 40], &[("1n", [12, 10, 72, 40])]),
+    ]);
+    for element in candidate.ocr_elements.as_mut().unwrap() {
+        if element.level == OcrElementLevel::Word {
+            element.confidence.recognition = if element.text == "In" { 0.99 } else { 0.8 };
+        }
+    }
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "| In |\n| --- |\n| Total |");
+    assert_eq!(primary.tables[0].cells[0][0], "In");
+    assert_eq!(primary.tables[0].columns.as_ref().unwrap()[0], "In");
+    assert_eq!(words_of(&primary), ["In"]);
+}
+
+fn table_cell_location(table_index: usize, row: usize, col: usize) -> TableCellLocation {
+    TableCellLocation {
+        table_index,
+        table_id: None,
+        page_number: 1,
+        table_bounds: None,
+        row,
+        col,
+    }
+}
+
+fn annotated_letters_table() -> crate::types::Table {
+    use crate::types::{Table, TableCellAnnotation};
+    Table {
+        cells: vec![
+            vec!["Alpha".to_owned(), "Alpha".to_owned()],
+            vec!["Beta".to_owned(), "Gamma".to_owned()],
+        ],
+        page_number: 1,
+        has_header: true,
+        columns: Some(vec!["Alpha".to_owned(), "Alpha".to_owned()]),
+        cell_annotations: vec![
+            TableCellAnnotation {
+                row: 0,
+                col: 0,
+                annotation: crate::types::builder::superscript(1, 2),
+            },
+            TableCellAnnotation {
+                row: 0,
+                col: 1,
+                annotation: crate::types::builder::superscript(1, 2),
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_table_change_updates_only_its_cell_and_markdown_occurrence() {
+    use std::sync::Arc;
+    let read: [LineSpec; 1] = [("Alpha", [10, 10, 70, 40], &[("Alpha", [10, 10, 70, 40])])];
+    let mut primary = document(&read);
+    let first = annotated_letters_table();
+    let second = annotated_letters_table();
+    primary.content = format!(
+        "{}\n\n{}",
+        crate::table_to_markdown(&first).trim_end(),
+        crate::table_to_markdown(&second).trim_end()
+    );
+    primary.tables = vec![Arc::new(first), Arc::new(second)];
+    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let change = LineChange {
+        line_index: 0,
+        old_text: "Alpha".into(),
+        new_text: "Delta".into(),
+        bounds: lines[0].bounds,
+        added_words: Vec::new(),
+        replaced_words: Vec::new(),
+        table_cell: Some(table_cell_location(1, 0, 0)),
+        words: lines[0].words.clone(),
+    };
+    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    assert_eq!(
+        primary.tables[0].cells,
+        [
+            vec!["Alpha".to_owned(), "Alpha".to_owned()],
+            vec!["Beta".to_owned(), "Gamma".to_owned()]
+        ]
+    );
+    assert_eq!(
+        primary.tables[1].cells,
+        [
+            vec!["Delta".to_owned(), "Alpha".to_owned()],
+            vec!["Beta".to_owned(), "Gamma".to_owned()]
+        ]
+    );
+    assert_eq!(
+        primary.tables[0].columns.as_ref().unwrap(),
+        &["Alpha".to_owned(), "Alpha".to_owned()]
+    );
+    assert_eq!(
+        primary.tables[1].columns.as_ref().unwrap(),
+        &["Delta".to_owned(), "Alpha".to_owned()]
+    );
+    assert_eq!(primary.tables[0].cell_annotations.len(), 2);
+    assert_eq!(primary.tables[1].cell_annotations.len(), 1);
+    assert_eq!(primary.tables[1].cell_annotations[0].row, 0);
+    assert_eq!(primary.tables[1].cell_annotations[0].col, 1);
+    assert_eq!(
+        primary.content,
+        format!(
+            "{}\n\n{}",
+            crate::table_to_markdown(&primary.tables[0]).trim_end(),
+            crate::table_to_markdown(&primary.tables[1]).trim_end()
+        )
+    );
+}
+
+#[test]
+fn a_line_change_without_table_provenance_leaves_table_cells_alone() {
+    use crate::types::Table;
+    use std::sync::Arc;
+    let read: [LineSpec; 1] = [("Alpha", [10, 10, 70, 40], &[("Alpha", [10, 10, 70, 40])])];
+    let mut primary = document(&read);
+    let table = Table {
+        cells: vec![vec!["Alpha".to_owned()]],
+        page_number: 1,
+        has_header: true,
+        ..Default::default()
+    };
+    primary.content = crate::table_to_markdown(&table).trim_end().to_owned();
+    primary.tables = vec![Arc::new(table)];
+    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let change = LineChange {
+        line_index: 0,
+        old_text: "Alpha".into(),
+        new_text: "Beta".into(),
+        bounds: lines[0].bounds,
+        added_words: Vec::new(),
+        replaced_words: Vec::new(),
+        table_cell: None,
+        words: lines[0].words.clone(),
+    };
+    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
+    assert_eq!(primary.content, crate::table_to_markdown(&primary.tables[0]).trim_end());
+}
+
+#[test]
+fn a_table_change_ignores_a_location_with_another_table_identity() {
+    use crate::types::Table;
+    use std::sync::Arc;
+    let read: [LineSpec; 1] = [("Alpha", [10, 10, 70, 40], &[("Alpha", [10, 10, 70, 40])])];
+    let mut primary = document(&read);
+    let table = Table {
+        cells: vec![vec!["Alpha".to_owned()]],
+        page_number: 2,
+        table_id: Some("table-1".to_owned()),
+        has_header: true,
+        ..Default::default()
+    };
+    primary.content = crate::table_to_markdown(&table).trim_end().to_owned();
+    primary.tables = vec![Arc::new(table)];
+    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let change = LineChange {
+        line_index: 0,
+        old_text: "Alpha".into(),
+        new_text: "Beta".into(),
+        bounds: lines[0].bounds,
+        added_words: Vec::new(),
+        replaced_words: Vec::new(),
+        table_cell: Some(table_cell_location(0, 0, 0)),
+        words: lines[0].words.clone(),
+    };
+    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
+}
+
 #[test]
 fn adds_a_line_only_the_second_read_has_in_reading_order() {
     let mut primary = document(&[
@@ -1364,6 +1710,8 @@ fn of_two_rows_alike_only_the_changed_one_takes_new_word_boxes() {
         new_text: "alpha bravo delta".into(),
         bounds: lines[1].bounds,
         added_words: Vec::new(),
+        replaced_words: Vec::new(),
+        table_cell: None,
         words,
     };
     apply::apply_changes(&mut primary, &lines, &[change], &[]);
