@@ -625,6 +625,9 @@ class OutsideCratesTests(unittest.TestCase):
         assert calls[0][:3] == ["cargo", "metadata", "--no-deps"]
         assert calls[0][-2:] == ["--manifest-path", str(root / "Cargo.toml")]
 
+    @unittest.skipUnless(
+        shutil.which("cargo"), "the real workspace is read by `cargo metadata`, and cargo is not on PATH"
+    )
     def test_should_keep_the_crates_of_the_cli_in_the_real_workspace(self) -> None:
         folders = reach.outside_crates(REPO)
         assert folders == sorted(folders) and all(f.endswith("/") for f in folders)

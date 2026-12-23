@@ -50,8 +50,10 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Install the word lists
+      - name: Install pdftotext and the encoding detector
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
             -r scripts/ci/corpus-baseline/python-requirements.txt
@@ -61,7 +63,8 @@ jobs:
         run: >-
           python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
           scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py scripts/ci/test_corpus_report_flow.py
-          scripts/ci/test_corpus_baseline_retry.py
+          scripts/ci/test_corpus_baseline_retry.py scripts/ci/test_corpus_grading.py
+          scripts/ci/test_corpus_grading_inputs.py
 
   build-cli:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
@@ -120,9 +123,12 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      # The run tells a real word from noise with the word lists of the pinned wordfreq package. ~keep
-      - name: Install the word lists
+      # The run reads the text layer of a PDF with pdftotext and detects the encoding of a text file with the pinned
+      # charset-normalizer, to grade a lost word against them. ~keep
+      - name: Install pdftotext and the encoding detector
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
             -r scripts/ci/corpus-baseline/python-requirements.txt
@@ -181,6 +187,7 @@ jobs:
       # second reads of failed documents share --time-limit with the main reads: 5400 s leaves 30 minutes of the
       # 120-minute job limit for the checkout, the corpus fetch, the downloads and the upload. ~keep
       - name: Read the documents of shard ${{ matrix.shard }} and compare them with the reference
+        id: read
         run: |
           on_disk="$(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
           echo "documents on disk: $on_disk"
@@ -203,8 +210,23 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-      # A run step that failed on a lost word wrote its findings first, and the report needs those most. A shard that
-      # died before it wrote them leaves no file, and the report counts that shard as missing. ~keep
+      # The result of the check job is one value for both shards, so the shard records how its own read step ended:
+      # its name, a space and the outcome. The outcome is skipped when a step before the read step failed. ~keep
+      - name: Record how the read step of this shard ended
+        if: >-
+          ${{ always() &&
+          (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          READ_STEP_OUTCOME: ${{ steps.read.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/words"
+          echo "$SHARD $READ_STEP_OUTCOME" > "$RUNNER_TEMP/words/read-outcome.txt"
+
+      # A run step that failed on a lost word wrote its findings first, and the report needs those most. A shard whose
+      # read step was skipped or cancelled and that wrote no findings is named from its outcome file; any other shard
+      # with no findings is counted. A re-run of a failed shard replaces the artifact of its first try. The folder
+      # also holds the word lists of the shard: after a rebaseline the report grades the open issues against them. ~keep
       - name: Upload the findings of this shard
         if: >-
           ${{ always() &&
@@ -212,9 +234,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: corpus-findings-part-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/words/findings.json
+          path: ${{ runner.temp }}/words
           retention-days: 1
           if-no-files-found: ignore
+          overwrite: true
 
   publish:
     if: >-
@@ -248,14 +271,16 @@ jobs:
 
   # The only job that writes to GitHub. It runs after a red `check` too, because a lost word is what it reports, and
   # never on a push or a pull request. A manual run without `rebaseline` is a complete run, so it reports like the
-  # nightly run; a rebaseline run compares nothing and reports nothing. Two reports queue, so a later run reads the
-  # issues that the earlier run wrote. ~keep
+  # nightly run; a rebaseline run compares nothing and reports nothing. A `test` job or a `build-cli` job that failed
+  # leaves the check unrun, and the report names that job. Two reports queue, so a later run reads the issues that the
+  # earlier run wrote. ~keep
   report:
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) &&
-      (needs.check.result == 'success' || needs.check.result == 'failure') }}
-    needs: [check]
+      (needs.check.result == 'success' || needs.check.result == 'failure' || needs.test.result == 'failure' ||
+      needs.build-cli.result == 'failure') }}
+    needs: [test, build-cli, check]
     name: File the word regressions
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -284,7 +309,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REBASELINE: ${{ inputs.rebaseline }}
+          BUILD_OUTCOME: ${{ needs.build-cli.result }}
+          TEST_OUTCOME: ${{ needs.test.result }}
         run: |
           shopt -s nullglob
           python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
-            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --expect 2 parts/*
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --build-outcome "$BUILD_OUTCOME" --test-outcome "$TEST_OUTCOME" \
+            --expect 2 parts/*

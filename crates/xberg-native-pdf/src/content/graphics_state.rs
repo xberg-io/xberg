@@ -426,6 +426,17 @@ pub struct SoftMaskForm {
 }
 
 impl GraphicsState {
+    /// True when the fill is the black of its own colour space, the default text colour of a
+    /// document: `DeviceGray 0`, `DeviceRGB 0 0 0` and `DeviceCMYK 0 0 0 1`. Judged on the source
+    /// colour and never on the converted sRGB, so a near-black fill and a CMYK that converts to the
+    /// same 8-bit value are not black. ~keep
+    pub fn fills_default_black(&self) -> bool {
+        match self.fill_color_space.as_str() {
+            "DeviceCMYK" => self.fill_color_cmyk == Some((0.0, 0.0, 0.0, 1.0)),
+            _ => self.fill_color_rgb == (0.0, 0.0, 0.0),
+        }
+    }
+
     /// Create a new graphics state with default values.
     ///
     /// # Examples
