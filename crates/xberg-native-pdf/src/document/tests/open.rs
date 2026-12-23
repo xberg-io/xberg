@@ -919,3 +919,44 @@ fn an_lzw_stream_with_indirect_decode_parms_is_decoded_with_its_early_change() {
         .expect("decode");
     assert_eq!(decoded, data);
 }
+
+#[test]
+fn an_object_stream_whose_decode_parms_are_a_free_object_does_not_sweep_itself() {
+    let encoded = weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8)
+        .encode(b"5 0 42")
+        .expect("encode");
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [] /Count 0 >>",
+    ]
+    .iter()
+    .enumerate()
+    {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(
+        format!(
+            "3 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /LZWDecode /DecodeParms 4 0 R /Length {} >>\nstream\n",
+            encoded.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&encoded);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    let xref_offset = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(b"0000000000 00000 f \n0000000000 00000 f \n");
+    pdf.extend_from_slice(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n").as_bytes());
+    let doc = PdfDocument::from_bytes(pdf).expect("open");
+
+    let object = doc.load_object(ObjectRef::new(5, 0)).expect("load");
+
+    assert_eq!(object, Object::Integer(42));
+}

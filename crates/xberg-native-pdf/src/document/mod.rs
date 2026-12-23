@@ -665,6 +665,26 @@ thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
     static RESOLVING_STACK: RefCell<HashSet<ObjectRef>> = RefCell::new(HashSet::new());
     static RECURSION_DEPTH: RefCell<u32> = const { RefCell::new(0) };
+    /// Set while this thread sweeps object streams. ~keep
+    static SWEEPING_OBJECT_STREAMS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks this thread's object-stream sweep for as long as it lives. A sweep resolves stream
+/// parameters, and a reference among them to a free object would otherwise start the sweep again
+/// inside itself until the stack is exhausted.
+struct SweepGuard;
+
+impl SweepGuard {
+    /// `None` when this thread is already sweeping.
+    fn enter() -> Option<Self> {
+        (!SWEEPING_OBJECT_STREAMS.replace(true)).then(|| Self)
+    }
+}
+
+impl Drop for SweepGuard {
+    fn drop(&mut self) {
+        SWEEPING_OBJECT_STREAMS.set(false);
+    }
 }
 
 const FONT_IDENTITY_MAX_REFERENCE_DEPTH: usize = 32;

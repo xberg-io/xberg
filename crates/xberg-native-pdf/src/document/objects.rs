@@ -711,6 +711,10 @@ impl PdfDocument {
             }
         }
 
+        let Some(_sweeping) = SweepGuard::enter() else {
+            return;
+        };
+
         tracing::debug!(target: LOG_TARGET, "Sweeping object streams to recover xref-flagged-free objects");
 
         // Find ObjStm candidates by raw pattern search in the file body.

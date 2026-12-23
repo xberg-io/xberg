@@ -3548,16 +3548,22 @@ fn strip_ei(input: &[u8]) -> Option<&[u8]> {
         .then_some(after)
 }
 
-/// The byte length of an inline image's data: `/L` or `/Length` (ISO 32000-2), else the size of
-/// unfiltered samples (§8.9.5.2). `None` for filtered data without `/L`, and for a colour space name
-/// that may refer to the page resources, which hold its component count.
+/// The byte length of an inline image's data: the size of unfiltered samples when the dictionary
+/// determines it, else `/L` or `/Length` (ISO 32000-2). A `/L` that contradicts the sample size is
+/// wrong and could reach the `EI` of a later image. `None` for filtered data without `/L`.
 fn inline_image_length(dict: &HashMap<String, Object>) -> Option<usize> {
+    unfiltered_sample_size(dict).or_else(|| {
+        let length = dict.get("L").or_else(|| dict.get("Length"))?.as_integer()?;
+        usize::try_from(length).ok()
+    })
+}
+
+/// The size of an unfiltered inline image's samples (§8.9.5.2). `None` for filtered data, and for a
+/// colour space name that may refer to the page resources, which hold its component count.
+fn unfiltered_sample_size(dict: &HashMap<String, Object>) -> Option<usize> {
     let get = |short: &str, long: &str| dict.get(short).or_else(|| dict.get(long));
     let integer = |short, long| get(short, long).and_then(Object::as_integer);
 
-    if let Some(length) = integer("L", "Length") {
-        return usize::try_from(length).ok();
-    }
     match get("F", "Filter") {
         None | Some(Object::Null) => {}
         Some(Object::Array(filters)) if filters.is_empty() => {}
@@ -5663,7 +5669,7 @@ mod tests {
 
     #[test]
     fn a_nul_or_form_feed_after_id_is_the_delimiter() {
-        for delimiter in [b'\x00', b'\x0C'] {
+        for delimiter in *b"\x00\x0C" {
             for length in [&b"/L 2 "[..], b""] {
                 let mut stream = b"BI /W 2 /H 1 /BPC 8 /CS /G /F /Fl ".to_vec();
                 stream.extend_from_slice(length);
@@ -5675,6 +5681,38 @@ mod tests {
                 assert_eq!(shown, [b"after".to_vec()]);
             }
         }
+    }
+
+    #[test]
+    fn a_length_that_contradicts_the_sample_size_is_ignored() {
+        let stream = b"BI /W 1 /H 1 /BPC 8 /CS /G /L 52 ID A EI BT (lost) Tj ET BI /W 1 /H 1 /BPC 8 /CS /G ID B EI Q";
+        let ops = parse_content_stream(stream).unwrap();
+        let images: Vec<&[u8]> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Operator::InlineImage { data, .. } => Some(data.as_slice()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(images, [b"A", b"B"]);
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Operator::Tj { text } if text == b"lost"))
+        );
+    }
+
+    #[test]
+    fn a_cr_lf_after_id_is_one_two_byte_delimiter() {
+        // Read as one byte, the data would start at the LF and still end before white space and `EI`.
+        let (data, _) = image_and_shown_text(b"BI /W 2 /H 1 /BPC 8 /CS /G ID\r\nA \nEI BT (after) Tj ET");
+        assert_eq!(data, b"A ");
+    }
+
+    #[test]
+    fn the_unbalanced_restore_check_skips_an_inline_image_from_its_bi() {
+        // Only the dictionary's length shows that the `EI Q` in the data does not end the image.
+        let stream = b"BI /W 8 /H 1 /BPC 8 /CS /G ID ab EI Q \nEI";
+        assert!(!has_unbalanced_restore(stream, 0, stream.len()));
     }
 
     #[test]

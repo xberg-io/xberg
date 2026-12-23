@@ -22,8 +22,8 @@ pub struct LzwDecoder;
 impl StreamDecoder for LzwDecoder {
     fn decode(&self, input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
         // `/EarlyChange 1` is the default (ISO 32000-1 Table 8), and a late-change decoder can accept
-        // such a stream and return wrong bytes. The late-change attempt still reads streams that use
-        // late change without declaring it. ~keep
+        // such a stream and return wrong bytes. The late-change attempt reads undeclared late-change
+        // streams only when the early-change one rejects them; some decode to wrong bytes instead. ~keep
         // The expansion depends on the code-width mode, so data read in the wrong mode can cross the
         // cap while the other mode stays inside it. A cap error stands only when both fail. ~keep
         let mut cap_error = None;
