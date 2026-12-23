@@ -338,6 +338,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **excel:** date and time cells show their time rounded to the nearest second, halves up, with the carry into the minute, hour, day, month and year, instead of cut to the second. A time that reaches the end of the day shows as `00:00:00`, and a date whose time rounds to midnight shows the next day at `00:00:00`; whole dates and durations are unchanged, in both date systems.
 - **ocr:** the unbinarized retry of a scanned PDF page no longer prints two readings of one printed word: a word the second read places on a box the default read already fills is skipped instead of added beside it, while words only the second read finds at empty places and on lines only that read has are still added (#4824).
 - **ocr:** a tall scanned grayscale JPEG page with default settings recovers its words from source-image strips after the whole-page render exceeds the image working budget, instead of failing, as it already did with an `ocr` block (#4798).
 - **ocr:** the vendored Tesseract no longer compiles the build machine's Cargo output directory into native libraries as its fallback tessdata directory (ported from tesseract-rs 0.4.3). Xberg always passes a data path, so extraction is unchanged; a direct `xberg-tesseract` caller that passes an empty path without `TESSDATA_PREFIX` now resolves language data in the working directory (on Windows, a `tessdata` folder beside the executable comes first).

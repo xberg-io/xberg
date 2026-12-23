@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::io::{Read, Seek};
 
-use calamine::{Cell, Data, ExcelDateTime, Range};
+use calamine::{Cell, Data, ExcelDateTime, ExcelDateTimeType, Range};
 
 // ~keep: Calamine retains only the duration flag, so other kinds must be inferred from the serial.
 pub(super) fn format_excel_datetime(dt: &ExcelDateTime) -> String {
@@ -12,7 +12,21 @@ pub(super) fn format_excel_datetime(dt: &ExcelDateTime) -> String {
         return format!("{sign}{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
     }
     let serial = dt.as_f64();
-    let (year, month, day, hour, min, sec, _milli) = dt.to_ymd_hms_milli();
+    // The date system is not exposed, but a value equal to one built with the 1904 flag is in that system.
+    let is_1904 = *dt == ExcelDateTime::new(serial, ExcelDateTimeType::DateTime, true);
+    // Times are shown to the nearest second, halves up. Adding half a second before taking the parts whole
+    // seconds lets calamine's calendar carry into the minute, hour, day, month and year, and a time alone
+    // that reaches the end of the day wraps to 00:00:00.
+    // The calendar ends on its last day. Calamine caps the day there but not the time, so a half second that
+    // would pass that day is not added and the last second stays 23:59:59.
+    let last_day = if is_1904 { 2_957_003.0 } else { 2_958_465.0 };
+    let half_second = if serial + 0.5 / 86_400.0 >= last_day + 1.0 {
+        0.0
+    } else {
+        0.5 / 86_400.0
+    };
+    let rounded = ExcelDateTime::new(serial + half_second, ExcelDateTimeType::DateTime, is_1904);
+    let (year, month, day, hour, min, sec, _milli) = rounded.to_ymd_hms_milli();
     if (0.0..1.0).contains(&serial) {
         format!("{hour:02}:{min:02}:{sec:02}")
     } else if serial.fract() == 0.0 {
