@@ -256,7 +256,8 @@
 /// Invalidate cached PDFs whose partial hidden text layer was not recovered with its headings and tables (#4812). ~keep
 /// Invalidate cached OCR results of scanned tables whose unbinarized retry duplicated dot-leader rows (#4851). ~keep
 /// Invalidate cached RST results that dropped a literal `..` line below a note in a list item or field (#4888). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 153;
+/// Invalidate cached PDFs whose CNS-EUC-H or CNS-EUC-V text was decoded as Big5 (#4890). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 154;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
