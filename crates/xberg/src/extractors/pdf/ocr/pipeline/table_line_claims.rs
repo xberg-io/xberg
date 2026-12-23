@@ -186,11 +186,7 @@ fn line_in_tables<'a>(line: &PrintedLine<'a>, tables: &[Table]) -> LineInTables<
 /// row that the engine took for its table, is not its place. When the read has more equal lines than
 /// the text, the engine took some of them for a table, so the text lines take those outside `tables`
 /// first. An element of one line may take its own box. ~keep
-fn printed_lines<'a>(
-    doc: &'a InternalDocument,
-    tables: &[Table],
-    image: (u32, u32),
-) -> Vec<PrintedLine<'a>> {
+fn printed_lines<'a>(doc: &'a InternalDocument, tables: &[Table], image: (u32, u32)) -> Vec<PrintedLine<'a>> {
     let mut word_lines: HashMap<String, Vec<LineBox>> = HashMap::new();
     for words in &doc.ocr_word_lines {
         let place = words
