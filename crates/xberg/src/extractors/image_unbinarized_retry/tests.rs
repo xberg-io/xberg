@@ -1488,3 +1488,202 @@ fn a_changed_read_with_no_word_boxes_stays_without() {
     assert!(merge(&mut primary, &candidate_document()));
     assert!(word_lines_of(&primary).is_empty(), "{:?}", word_lines_of(&primary));
 }
+
+#[tokio::test]
+async fn a_second_read_on_a_smaller_raster_is_moved_to_the_first_raster_one_time() {
+    let primary = document(&[
+        (
+            "alpha bravo delta",
+            [10, 10, 300, 40],
+            &[
+                ("alpha", [10, 10, 70, 40]),
+                ("bravo", [80, 10, 140, 40]),
+                ("delta", [230, 10, 300, 40]),
+            ],
+        ),
+        (
+            "echo golf",
+            [10, 130, 300, 160],
+            &[("echo", [10, 130, 70, 160]), ("golf", [230, 130, 300, 160])],
+        ),
+    ]);
+    // The same page at half the size, with one more word in each line. ~keep
+    let smaller = document(&[
+        (
+            "alpha bravo charlie delta",
+            [5, 5, 150, 20],
+            &[
+                ("alpha", [5, 5, 35, 20]),
+                ("bravo", [40, 5, 70, 20]),
+                ("charlie", [75, 5, 110, 20]),
+                ("delta", [115, 5, 150, 20]),
+            ],
+        ),
+        (
+            "echo foxtrot golf",
+            [5, 65, 150, 80],
+            &[
+                ("echo", [5, 65, 35, 80]),
+                ("foxtrot", [50, 65, 100, 80]),
+                ("golf", [115, 65, 150, 80]),
+            ],
+        ),
+    ]);
+
+    let (result, _) = run_retry(
+        &scan_config(),
+        with_raster_frame(primary, 400, 200),
+        with_raster_frame(smaller, 200, 100),
+        None,
+    )
+    .await;
+
+    let content = result.unwrap().content;
+    assert_eq!(
+        content.split_whitespace().collect::<Vec<_>>(),
+        ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"]
+    );
+}
+
+const SHOWN_LINE: LineSpec = (
+    "echo golf",
+    [10, 130, 300, 160],
+    &[("echo", [10, 130, 70, 160]), ("golf", [230, 130, 300, 160])],
+);
+
+/// A first read whose noise filter took the upper line out of the text and left its elements. ~keep
+fn read_with_a_filtered_line() -> ExtractedDocument {
+    let mut read = document(&[
+        (
+            "alpha bravo delta",
+            [10, 10, 300, 40],
+            &[
+                ("alpha", [10, 10, 70, 40]),
+                ("bravo", [80, 10, 140, 40]),
+                ("delta", [230, 10, 300, 40]),
+            ],
+        ),
+        SHOWN_LINE,
+    ]);
+    let shown = document(&[SHOWN_LINE]);
+    read.content = shown.content;
+    read.ocr_internal_document = shown.ocr_internal_document;
+    read
+}
+
+#[test]
+fn a_changed_line_that_only_the_elements_hold_still_prints_once() {
+    let mut primary = read_with_a_filtered_line();
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "alpha bravo charlie delta\n\necho golf");
+}
+
+#[test]
+fn a_changed_line_that_only_the_elements_hold_goes_into_text_without_a_document() {
+    let mut primary = read_with_a_filtered_line();
+    primary.ocr_internal_document = None;
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "alpha bravo charlie delta\necho golf");
+}
+
+#[test]
+fn a_changed_line_that_the_text_holds_in_another_shape_is_not_added() {
+    let mut primary = primary_document();
+    primary.content = "**alpha bravo delta**".to_owned();
+    primary.ocr_internal_document = None;
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "**alpha bravo delta**");
+}
+
+#[test]
+fn a_changed_line_inside_a_table_of_the_read_is_not_added() {
+    let mut primary = read_with_a_filtered_line();
+    primary.tables = vec![Arc::new(crate::types::Table {
+        bounding_box: Some(BoundingBox {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 400.0,
+            y1: 80.0,
+        }),
+        ..Default::default()
+    })];
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "echo golf");
+}
+
+/// The backend joins a word that wraps across two lines, so neither line stands in the text as the elements
+/// hold it. ~keep
+#[test]
+fn a_changed_line_that_the_text_holds_with_a_joined_word_is_not_added() {
+    let mut primary = document(&[
+        (
+            "alpha bravo del-",
+            [10, 10, 300, 40],
+            &[
+                ("alpha", [10, 10, 70, 40]),
+                ("bravo", [80, 10, 140, 40]),
+                ("del-", [230, 10, 300, 40]),
+            ],
+        ),
+        (
+            "ta echo",
+            [10, 50, 300, 80],
+            &[("ta", [10, 50, 40, 80]), ("echo", [50, 50, 110, 80])],
+        ),
+    ]);
+    primary.content = "alpha bravo delta\necho".to_owned();
+    primary.ocr_internal_document = None;
+    let candidate = document(&[(
+        "alpha bravo charlie del-",
+        [10, 10, 300, 40],
+        &[
+            ("alpha", [10, 10, 70, 40]),
+            ("bravo", [80, 10, 140, 40]),
+            ("charlie", [150, 10, 220, 40]),
+            ("del-", [230, 10, 300, 40]),
+        ],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "alpha bravo delta\necho");
+}
+
+/// The text after a second read added `charlie` to the line `words` of the elements, when the text of the
+/// first read is `text`.
+fn text_after_a_change(words: &[&str], text: &str) -> String {
+    let read = |words: &[&str]| {
+        let boxed: Vec<(String, [u32; 4])> = (0u32..)
+            .zip(words)
+            .map(|(place, word)| ((*word).to_owned(), [10 + place * 70, 10, 70 + place * 70, 40]))
+            .collect();
+        let width = boxed.last().unwrap().1[2];
+        document_owned(&[(words.join(" "), [10, 10, width, 40], boxed)])
+    };
+    let mut primary = read(words);
+    primary.content = text.to_owned();
+    primary.ocr_internal_document = None;
+    let mut longer = words.to_vec();
+    longer.push("charlie");
+    assert!(merge(&mut primary, &read(&longer)));
+    primary.content
+}
+
+#[test]
+fn a_line_is_added_when_most_of_its_words_or_one_of_its_numbers_is_missing() {
+    let cases: [(&[&str], &str, bool); 7] = [
+        (&["alpha", "bravo", "delta", "echo"], "alpha bravo", false),
+        (&["alpha", "bravo", "delta", "echo"], "alpha", true),
+        (&["alpha", "bravo"], "golf", true),
+        (&["alpha", "bravo"], "alpha", false),
+        (&["alpha"], "golf", true),
+        (&["alpha", "bravo", "delta", "97"], "alpha bravo delta", true),
+        (&["alpha", "bravo", "delta", "97"], "alpha bravo 97", false),
+    ];
+    for (words, text, added) in cases {
+        let expected = if added {
+            format!("{text}\n{} charlie", words.join(" "))
+        } else {
+            text.to_owned()
+        };
+        assert_eq!(text_after_a_change(words, text), expected, "{words:?} in {text:?}");
+    }
+}
