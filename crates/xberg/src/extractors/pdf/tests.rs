@@ -10498,26 +10498,6 @@ async fn a_stage_failure_on_the_native_worker_reaches_the_calling_task() {
     .await;
 }
 
-/// A panicking blocking task fails the call with the same `Other` error the Tokio blocking task
-/// reported, instead of resuming the panic on the extracting task.
-#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-#[tokio::test]
-async fn a_stage_panic_on_the_blocking_pdf_thread_returns_an_error() {
-    let error = super::spawn_pdf_blocking_until_stopped(None, || -> Result<()> { panic!("worker exploded") })
-        .await
-        .expect_err("a panicking worker must fail the call");
-    let message = error.to_string();
-    assert!(matches!(&error, crate::XbergError::Other(_)), "got {error:?}");
-    assert!(
-        message.starts_with("native PDF extraction task failed:"),
-        "unexpected error message: {message}"
-    );
-    assert!(
-        message.contains("worker exploded"),
-        "unexpected error message: {message}"
-    );
-}
-
 /// ~keep A mixed PDF whose native page and scanned page each hold a table, extracted with the layout
 /// model and without the table model. The native pass and the OCR pass each raise the
 /// `pdf_tables` warning, and the returned document must carry it once.

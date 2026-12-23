@@ -265,26 +265,16 @@ impl<'a> PageOcrContext<'a> {
                         })?;
                 let default_security_limits = crate::extractors::security::SecurityLimits::default();
                 let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-                let render_doc = std::sync::Arc::clone(doc);
-                let page_rotations = page_rotations.clone();
-                let limits = security_limits.clone();
-                let images_config = config.images.clone();
-                let cancel_token = config.cancel_token.clone();
-                let wait_token = cancel_token.clone();
-                let rendered =
-                    crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {
-                        crate::pdf::render::capture_render_warnings(|| {
-                            render_full_pdf_ocr_batch_with_dpi(
-                                &render_doc,
-                                &page_rotations,
-                                batch_start..batch_end,
-                                &limits,
-                                images_config.as_ref(),
-                                preprocessing_render_dpi,
-                            )
-                        })
-                    })
-                    .await;
+                let rendered = crate::pdf::render::capture_render_warnings(|| {
+                    render_full_pdf_ocr_batch_with_dpi(
+                        doc,
+                        page_rotations,
+                        batch_start..batch_end,
+                        security_limits,
+                        config.images.as_ref(),
+                        preprocessing_render_dpi,
+                    )
+                });
                 let ((pages, batch_raster_dpis), warnings) = match rendered {
                     Ok(rendered) => rendered,
                     Err(error) => {

@@ -170,20 +170,19 @@ impl PipelineTrial {
         let limits = self.config.security_limits.clone().unwrap_or_default();
         let idx = self.index;
         let rotation = self.page.rotation;
-        let (((_, image), dpi), warnings) =
-            crate::extractors::pdf::spawn_pdf_blocking_until_stopped(self.config.cancel_token.as_ref(), move || {
-                crate::pdf::render::capture_render_warnings(|| {
-                    super::super::rendering::render_one_selected_page(
-                        &pdf,
-                        rotation,
-                        idx,
-                        &limits,
-                        Some(&images_config()),
-                        None,
-                    )
-                })
+        let (((_, image), dpi), warnings) = super::super::super::spawn_pdf_blocking(move || {
+            crate::pdf::render::capture_render_warnings(|| {
+                super::super::rendering::render_one_selected_page(
+                    &pdf,
+                    rotation,
+                    idx,
+                    &limits,
+                    Some(&images_config()),
+                    None,
+                )
             })
-            .await?;
+        })
+        .await?;
         self.check_stop()?;
         Ok((image, dpi, warnings))
     }
@@ -426,28 +425,12 @@ pub(super) async fn retry(
         return Err(crate::XbergError::Cancelled);
     }
     let render_doc = Arc::clone(&pdf);
-    let (((_, bytes, width, height), raster_dpi), warnings) =
-        crate::extractors::pdf::spawn_pdf_blocking_until_stopped(cancel, move || {
-            crate::pdf::render::capture_render_warnings(|| {
-                super::super::rendering::render_one_full_pdf_ocr_page_with_dpi(
-                    &render_doc,
-                    &[],
-                    index,
-                    &limits,
-                    None,
-                    None,
-                )
-            })
+    let (((_, bytes, width, height), raster_dpi), warnings) = super::super::super::spawn_pdf_blocking(move || {
+        crate::pdf::render::capture_render_warnings(|| {
+            super::super::rendering::render_one_full_pdf_ocr_page_with_dpi(&render_doc, &[], index, &limits, None, None)
         })
-        .await
-        .map_err(|error| {
-            let stopped_without_deadline =
-                cancel.is_some_and(|token| token.stop_requested() && !token.deadline_elapsed());
-            match error {
-                crate::XbergError::Timeout { .. } if stopped_without_deadline => crate::XbergError::Cancelled,
-                error => error,
-            }
-        })?;
+    })
+    .await?;
     if cancel.is_some_and(|token| token.stop_requested()) {
         return Err(crate::XbergError::Cancelled);
     }

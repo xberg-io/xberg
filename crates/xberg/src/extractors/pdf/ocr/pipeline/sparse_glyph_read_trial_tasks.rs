@@ -98,7 +98,6 @@ pub(in super::super) struct RetryRenderRequest {
     pub(in super::super) images_config: Option<crate::core::config::ImageExtractionConfig>,
     pub(in super::super) preprocessing_dpi: Option<i32>,
     pub(in super::super) admission_hook: Option<crate::core::config::RenderAdmissionHook>,
-    pub(in super::super) cancel_token: Option<crate::cancellation::CancellationToken>,
 }
 
 /// Spawn a declined trial's page render at normal density into the batch's page task set.
@@ -120,11 +119,9 @@ pub(in super::super) fn spawn_retry_render(
         images_config,
         preprocessing_dpi,
         admission_hook,
-        cancel_token,
     } = request;
     let task = async move {
-        let wait_token = cancel_token.clone();
-        let rendered = crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {
+        let rendered = super::super::super::super::spawn_pdf_blocking(move || {
             crate::pdf::render::capture_render_warnings(|| {
                 let admitted = super::super::super::rendering::admit_render_pages(
                     &pdf,
@@ -134,7 +131,6 @@ pub(in super::super) fn spawn_retry_render(
                     preprocessing_dpi,
                     admission_hook.as_ref(),
                 );
-                crate::extractors::pdf::check_pdf_blocking_stop(cancel_token.as_ref())?;
                 Ok(super::super::super::rendering::render_selected_pages_with_image_config(
                     &pdf,
                     &rotations,
