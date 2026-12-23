@@ -1,6 +1,5 @@
 use super::{AddedWord, BoxBounds, LineChange, NewLine, TextLine};
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
@@ -14,22 +13,14 @@ pub(super) fn apply_changes(
 ) {
     apply_element_changes(primary, primary_lines, changes, new_lines);
     apply_internal_changes(primary, primary_lines, changes, new_lines);
-    let raster = raster_size(primary);
+    let raster = super::raster_size(primary);
+    let raster = raster.map(|frame| (frame.width, frame.height));
     for doc in [&mut primary.ocr_internal_document, &mut primary.internal_document]
         .into_iter()
         .flatten()
     {
         update_word_lines(&mut doc.ocr_word_lines, raster, primary_lines, changes, new_lines);
     }
-}
-
-/// The size of the raster that the element boxes of the read count pixels of.
-fn raster_size(read: &ExtractedDocument) -> Option<(f64, f64)> {
-    let side = |key: &str| {
-        let pixels = read.metadata.additional.get(key)?.as_u64()?;
-        u32::try_from(pixels).ok().filter(|pixels| *pixels > 0).map(f64::from)
-    };
-    side(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY).zip(side(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY))
 }
 
 /// Keep the word boxes of the read in step with the rows it now prints: a changed row takes the place of the
