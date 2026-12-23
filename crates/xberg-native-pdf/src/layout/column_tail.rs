@@ -26,9 +26,8 @@ pub fn spans_sorted_top_to_bottom(spans: &[TextSpan]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..spans.len()).collect();
     order.sort_by(|&a, &b| {
         spans[b]
-            .bbox
-            .y
-            .total_cmp(&spans[a].bbox.y)
+            .reading_order_y()
+            .total_cmp(&spans[a].reading_order_y())
             .then_with(|| spans[a].bbox.x.total_cmp(&spans[b].bbox.x))
     });
     order
@@ -45,7 +44,7 @@ pub fn group_into_lines(spans: &[TextSpan], order: &[usize]) -> Vec<Vec<usize>> 
     let mut lines: Vec<Vec<usize>> = Vec::new();
     let mut anchor_y = f32::NAN;
     for &index in order {
-        let y = spans[index].bbox.y;
+        let y = spans[index].reading_order_y();
         if lines.is_empty() || (anchor_y - y).abs() > LINE_Y_TOLERANCE_PTS {
             anchor_y = y;
             lines.push(Vec::new());
@@ -103,7 +102,7 @@ pub fn column_line_of(spans: &[TextSpan], line: &[usize], split_x: f32) -> Optio
         }
     }
     (left_ink || right_ink).then(|| ColumnLine {
-        y: spans[first].bbox.y,
+        y: spans[first].reading_order_y(),
         size: line_type_size(spans, line),
         left_ink,
         right_ink,
