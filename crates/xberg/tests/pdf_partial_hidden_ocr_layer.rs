@@ -982,6 +982,38 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
     );
 }
 
+/// The batch entry point has its own timer around each input. It must give the same grace.
+#[cfg(feature = "bundle-tessdata-eng")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch() {
+    use xberg::core::config::{RenderAdmissionDecision, RenderAdmissionHook};
+
+    let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
+    let config = ExtractionConfig {
+        extraction_timeout_secs: Some(3),
+        render_admission_hook: Some(RenderAdmissionHook::new(|_| {
+            std::thread::sleep(std::time::Duration::from_secs(15));
+            RenderAdmissionDecision::Admit
+        })),
+        ..default_config_with_pages()
+    };
+    let inputs = vec![ExtractInput::from_bytes(pdf, "application/pdf", None)];
+
+    let batch = xberg::extract_batch(inputs, &config).await.expect("the batch runs");
+
+    assert!(batch.errors.is_empty(), "{:?}", batch.errors);
+    let document = &batch.results[0];
+    assert!(!document.content.trim().is_empty(), "the text layer was lost");
+    assert!(
+        document
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == "timeout"),
+        "{:?}",
+        document.processing_warnings
+    );
+}
+
 // ~keep Needs an unoptimized build: an optimized one reads the pages before the shortest limit.
 #[cfg(all(feature = "bundle-tessdata-eng", debug_assertions))]
 #[tokio::test(flavor = "multi_thread")]
