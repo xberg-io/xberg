@@ -549,12 +549,47 @@ impl RstReferences<'_> {
                         literal[row] = true;
                     }
                 }
-            } else if trimmed.ends_with("::") && !trimmed.starts_with("..") {
+            } else if trimmed.ends_with("::") && !trimmed.starts_with("..") && !Self::underlines_a_title(lines, index) {
                 Self::mark_literal_block(lines, index, starts[index], bodies[index], &mut literal);
             }
             index += 1;
         }
         literal
+    }
+
+    /// Whether `lines[index]` underlines the title on the line above it. A line of colons also ends the
+    /// introduction of a literal block, so it is an underline only under a title that can open a paragraph
+    /// there, as docutils reads it. It then introduces no literal block.
+    fn underlines_a_title(lines: &[&str], index: usize) -> bool {
+        if index == 0 || !RstExtractor::is_section_underline(lines[index]) {
+            return false;
+        }
+        let underline = lines[index].trim();
+        if !underline.starts_with(':') {
+            return true;
+        }
+        let title = lines[index - 1];
+        let text = title.trim();
+        let is_markup = text == ".."
+            || text == "|"
+            || [".. ", "- ", "* ", "+ ", "| ", ">>> "]
+                .iter()
+                .any(|mark| text.starts_with(mark))
+            || Self::is_field(text);
+        if is_markup {
+            return false;
+        }
+        let Some(above) = index.checked_sub(2).map(|at| lines[at].trim()) else {
+            return true;
+        };
+        // An overline holds a title at any indent. Under the heading before, its own title starts the block
+        above == underline
+            || (Self::column(title) == Self::column(lines[index])
+                && (above.is_empty()
+                    || (RstExtractor::is_section_underline(above)
+                        && index >= 3
+                        && !lines[index - 3].trim().is_empty()
+                        && (index == 3 || lines[index - 4].trim().is_empty()))))
     }
 
     /// Whether the `..` on `lines[row]` starts a table row and not a comment. A row leaves `gap`, the
@@ -815,14 +850,11 @@ impl RstExtractor {
                 }
             }
 
-            if i + 1 < lines.len() {
-                let next_line = lines[i + 1];
-                if Self::is_section_underline(next_line) && !line.trim().is_empty() {
-                    output.push_str(line.trim());
-                    output.push('\n');
-                    i += 2;
-                    continue;
-                }
+            if i + 1 < lines.len() && RstReferences::underlines_a_title(&lines, i + 1) && !line.trim().is_empty() {
+                output.push_str(line.trim());
+                output.push('\n');
+                i += 2;
+                continue;
             }
 
             if line.trim().starts_with(".. code-block::") || line.trim().starts_with(".. code::") {
@@ -1016,7 +1048,10 @@ impl RstExtractor {
         }
         let chars: Vec<char> = trimmed.chars().collect();
         let first = chars[0];
-        matches!(first, '=' | '-' | '~' | '+' | '^' | '"' | '`' | '#' | '*') && chars.iter().all(|c| *c == first)
+        // Three colons can end a short line that introduces a literal block, so a heading needs four ~keep
+        let is_adornment =
+            matches!(first, '=' | '-' | '~' | '+' | '^' | '"' | '`' | '#' | '*') || (first == ':' && chars.len() >= 4);
+        is_adornment && chars.iter().all(|c| *c == first)
     }
 
     /// Check if a line is a list item.
@@ -1711,7 +1746,7 @@ impl RstExtractor {
                 }
             }
 
-            if i + 1 < lines.len() && !trimmed.is_empty() && Self::is_section_underline(lines[i + 1]) {
+            if i + 1 < lines.len() && !trimmed.is_empty() && RstReferences::underlines_a_title(&lines, i + 1) {
                 let underline_char = lines[i + 1].trim().chars().next().unwrap_or('=');
                 if !heading_char_order.contains(&underline_char) {
                     heading_char_order.push(underline_char);
@@ -2244,7 +2279,8 @@ impl RstExtractor {
                     if next.starts_with(' ') || next.starts_with('\t') {
                         break;
                     }
-                    if Self::is_section_underline(next_trimmed) {
+                    // Colons under the second line of a paragraph are no heading underline ~keep
+                    if Self::is_section_underline(next_trimmed) && !next_trimmed.ends_with(':') {
                         break;
                     }
                     if Self::is_markup_line(next) {
@@ -4087,5 +4123,75 @@ Second paragraph.
         assert!(started.elapsed().as_secs() < 10, "took {:?}", started.elapsed());
         let words: usize = doc.elements.iter().map(|e| e.text.matches("text").count()).sum();
         assert_eq!(words, 2_400);
+    }
+
+    /// docutils takes a line of colons as a heading underline, so it introduces no literal block.
+    #[test]
+    fn should_read_a_line_of_colons_under_a_title_as_a_heading_underline() {
+        for rst in [
+            "Section heading\n:::::::::::::::\n\n.. gone\n\nBody text.\n",
+            "Body text.\n\nSection heading\n::::\n\n.. gone\n",
+            "1. Numbered section\n::::::::::::::::::::\n\n.. gone\n\nBody text.\n",
+            // Right under the underline of the heading before it
+            "Body text.\n\nTop\n===\nSection heading\n::::\n\n.. gone\n",
+            // An overline holds a title at any indent
+            "::::::::\n  Title\n::::::::\n\n.. gone\n\nBody text.\n",
+        ] {
+            assert_eq!(
+                elements(rst),
+                elements(&rst.replace(':', "-")),
+                "the colons read as the dashes do: {rst}"
+            );
+            assert!(!plain_lines(rst).join("\n").contains("gone"), "{rst}");
+        }
+    }
+
+    /// Where no title can open a paragraph, the colons introduce a literal block, as they did before.
+    #[test]
+    fn should_keep_the_literal_block_of_colons_that_underline_no_title() {
+        for above in [
+            "- item",
+            "* item",
+            "+ item",
+            "| verse",
+            "|",
+            ">>> print(1)",
+            ":field: value",
+            ".. a comment",
+            "..",
+            "Term\n   its meaning",
+            "First line\nsecond line",
+            "=====  =====\na      b\n=====  =====\nTitle",
+            "=====\nalfa\n=====\nTitle",
+            "- item\nTitle",
+            // A title indented past its underline
+            "Body.\n\n   indented words",
+        ] {
+            let rst = format!("{above}\n::::\n\n   .. shown words\n");
+            let text = plain_lines(&rst).join("\n");
+            assert!(text.contains("shown words"), "{rst:?} {text:?}");
+        }
+        // The colons stay in the paragraph of two lines that they end
+        let lines = plain_lines("First line\nsecond line\n::::\n\n   .. shown words\n");
+        assert_eq!(lines[0], "First line second line ::::", "{lines:?}");
+        // Inside an admonition too, the block that a field and colons introduce is literal, not a comment
+        let rst = ".. note::\n\n   :field: value\n   ::::\n\n      .. shown words\n";
+        let text = plain_lines(rst).join("\n");
+        assert!(text.contains("shown words"), "{rst:?} {text:?}");
+        // Three colons can end a short line that introduces a literal block
+        let lines = plain_lines("Example\n:::\n\n   .. shown words\n");
+        assert_eq!(lines[0], "Example :::", "{lines:?}");
+        assert!(lines.iter().any(|line| line.contains("shown words")), "{lines:?}");
+    }
+
+    /// The document and the metadata reader take the same lines for headings. A list item above colons
+    /// is none, and an indented field below them is no metadata.
+    #[test]
+    fn should_read_no_heading_and_no_metadata_at_colons_under_a_list_item() {
+        let read = elements("- item\n::::\n\n   .. shown words\n");
+        assert!(read.iter().all(|(kind, _)| !kind.starts_with("Heading")), "{read:?}");
+        let mut metadata = AHashMap::new();
+        RstExtractor::extract_text_from_rst("- item\n::::\n\n    :author: quoted\n", &mut metadata);
+        assert!(!metadata.contains_key("author"), "{metadata:?}");
     }
 }
