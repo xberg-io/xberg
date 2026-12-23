@@ -1,4 +1,4 @@
-use super::{MIN_ORIENTATION_CONFIDENCE, insert_dictionary_line_counts, insert_retained_word_confidence_metadata};
+use super::{insert_dictionary_line_counts, insert_retained_word_confidence_metadata, turns_page};
 use crate::ocr::error::OcrError;
 use crate::ocr::hocr_parser::RetainedWordConfidenceStats;
 use crate::ocr::types::TesseractConfig;
@@ -129,7 +129,7 @@ fn insert_orientation(metadata: &mut HashMap<String, serde_json::Value>, detecte
                 serde_json::Number::from_f64(orient_conf as f64).unwrap_or(serde_json::Number::from(0)),
             ),
         );
-        if orient_deg != 0 && orient_conf > MIN_ORIENTATION_CONFIDENCE {
+        if turns_page((orient_deg, orient_conf)) {
             metadata.insert(
                 crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY.to_string(),
                 serde_json::Value::Bool(true),
@@ -140,6 +140,7 @@ fn insert_orientation(metadata: &mut HashMap<String, serde_json::Value>, detecte
 
 #[cfg(test)]
 mod tests {
+    use super::super::MIN_ORIENTATION_CONFIDENCE;
     use super::*;
     use crate::ocr_metadata_keys::{
         OCR_AUTO_ROTATED_METADATA_KEY, OCR_IMAGE_PREPROCESSING_METADATA_KEY, OCR_ORIENTATION_CONFIDENCE_METADATA_KEY,
