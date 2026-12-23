@@ -460,14 +460,8 @@ pub(super) fn stub_inference_run_error() -> XbergError {
 }
 
 /// The output of a layout run that found one `detection` on each page, in order, with the `image` it shows. ~keep
-#[cfg(all(
-    test,
-    paddle_ocr,
-    feature = "pdf",
-    feature = "layout-detection",
-    feature = "ocr",
-    feature = "formula-recognition"
-))]
+#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+#[allow(dead_code)]
 pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::DetectionResult)>) -> LayoutRunOutput {
     let (mut images, mut results, mut hints, mut detections) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let rendered_pages = vec![true; pages.len()];
