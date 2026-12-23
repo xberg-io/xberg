@@ -426,7 +426,7 @@ fn test_key_length_bytes_default_v1() {
 fn test_key_length_bytes_default_v2() {
     let obj = make_encrypt_dict_obj("Standard", 2, 3, &[0u8; 32], &[0u8; 32], -1);
     let ed = EncryptDict::from_object(&obj).unwrap();
-    assert_eq!(ed.key_length_bytes(), 16);
+    assert_eq!(ed.key_length_bytes(), 5);
 }
 
 #[test]
@@ -444,8 +444,15 @@ fn test_key_length_bytes_default_v5() {
 }
 
 #[test]
-fn test_key_length_bytes_default_unknown_v() {
+fn test_key_length_bytes_default_v3() {
     let obj = make_encrypt_dict_obj("Standard", 3, 3, &[0u8; 32], &[0u8; 32], -1);
+    let ed = EncryptDict::from_object(&obj).unwrap();
+    assert_eq!(ed.key_length_bytes(), 5);
+}
+
+#[test]
+fn test_key_length_bytes_default_unknown_v() {
+    let obj = make_encrypt_dict_obj("Standard", 6, 3, &[0u8; 32], &[0u8; 32], -1);
     let ed = EncryptDict::from_object(&obj).unwrap();
     assert_eq!(ed.key_length_bytes(), 16);
 }

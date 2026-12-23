@@ -355,3 +355,25 @@ fn limiting_pages_drops_cached_annotation_summaries() {
         "limit_pages must drop annotation summaries cached for the previous page set"
     );
 }
+
+#[test]
+fn annotation_dictionaries_written_inline_in_annots_are_read() {
+    let pdf = super::common::pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots [<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] \
+         /Contents (Inline note) >> 4 0 R] >>",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 60 150 90] /Contents (Referenced note) >>",
+    ]);
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    let contents: Vec<_> = doc
+        .get_annotations(0)
+        .unwrap()
+        .into_iter()
+        .map(|annotation| annotation.contents)
+        .collect();
+    assert_eq!(
+        contents,
+        [Some("Inline note".to_string()), Some("Referenced note".to_string())]
+    );
+}

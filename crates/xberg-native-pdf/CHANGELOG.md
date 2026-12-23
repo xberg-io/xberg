@@ -36,6 +36,14 @@ and in the upstream project itself.
   `TrueTypeFont::num_glyphs()` caps larger upstream counts at 65,535; width-table work stays bounded to that range.
   Font ascenders and descenders use normalized above/below-baseline signs.
 
+### Fixed
+
+- **(pdf): Direct annotation dictionaries in `/Annots` are read.**
+- **(pdf): Metadata streams are not decrypted when `/EncryptMetadata` is false (`/V` 4 and 5).**
+- **(pdf): `/Length` defaults to 40 bits for encryption versions 2 and 3.**
+- **(pdf): All-digit glyph names resolve to the one-byte character code they spell.** Standard glyph names are tried first.
+- **(pdf): A `/Differences` name outranks the Symbol and ZapfDingbats tables.** The tables still apply to codes the array does not name.
+
 ## [1.0.1] - 2026-08-20
 
 Vendoring-preparation release. Everything here is in service of moving this crate into the

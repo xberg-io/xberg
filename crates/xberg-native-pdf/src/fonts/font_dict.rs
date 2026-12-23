@@ -5068,8 +5068,11 @@ impl FontInfo {
         // "For symbolic fonts, the Encoding entry is ignored; characters are mapped directly
         // using their character codes to glyphs in the font."
         //
-        // Common symbolic fonts: Symbol (Greek/math), ZapfDingbats (decorative) ~keep
-        if self.is_symbolic() {
+        // Common symbolic fonts: Symbol (Greek/math), ZapfDingbats (decorative)
+        //
+        // A `/Differences` name that resolves says what this font's code means (§9.6.6.1), so it
+        // outranks the predefined tables, which describe other fonts. ~keep
+        if self.is_symbolic() && !self.differences_name_resolves(char_code) {
             let font_name_lower = self.base_font.to_lowercase();
 
             // Symbol font: Maps character codes to Greek letters and mathematical symbols
@@ -5725,6 +5728,13 @@ impl FontInfo {
         })
     }
 
+    fn differences_name_resolves(&self, char_code: u32) -> bool {
+        u8::try_from(char_code)
+            .ok()
+            .and_then(|code| self.diff_glyph_names.get(&code))
+            .is_some_and(|name| glyph_name_to_unicode_string(name).is_some())
+    }
+
     /// Check if this is a symbolic font based on FontDescriptor flags.
     ///
     /// Symbolic fonts (bit 3 set in /Flags) contain glyphs outside the Adobe standard
@@ -6028,6 +6038,16 @@ pub(crate) fn glyph_name_to_unicode(glyph_name: &str) -> Option<char> {
         if let (Some(c), None) = (chars.next(), chars.next()) {
             return Some(c);
         }
+    }
+
+    // Last, so that no standard name is read as a number: a name of decimal digits only is taken
+    // as a character code. A producer convention, not a rule of the specification. A simple
+    // font's code is one byte, and a control character is never the intent. ~keep
+    if glyph_name.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(code) = glyph_name.parse::<u8>()
+        && !char::from(code).is_control()
+    {
+        return Some(char::from(code));
     }
 
     tracing::trace!("Unknown glyph name not in Adobe Glyph List: '{}'", glyph_name);
