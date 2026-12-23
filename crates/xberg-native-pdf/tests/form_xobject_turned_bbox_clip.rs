@@ -262,6 +262,58 @@ fn each_letter_of_a_ligature_is_judged_where_it_stands() {
     assert_eq!(layers(&document, 0).1, "f");
 }
 
+/// A line inside the box, and one `Q` through the text matrix `matrix`, a few tenths of a point from
+/// the edge of the box. Both layers must give the same answer.
+fn assert_glyph_in_both_layers(matrix: &str, kept: bool) {
+    let line = "footer line in the frame";
+    let content = format!("BT /F1 10 Tf 0 0 Td ({line}) Tj ET\nBT /F1 10 Tf {matrix} Tm (Q) Tj ET");
+    let page = ("q 1 0 0 1 300 300 cm /Fm0 Do Q".to_string(), 4);
+    let document = document(&[form([0.0, -3.0, 200.0, 10.0], "", &content)], &[page]);
+    let expected = format!("{line}{}", if kept { "Q" } else { "" });
+    assert_holds(&document, 0, &expected, matrix);
+}
+
+// The names of the next tests state the reading that was reported. The clip no longer snaps an angle:
+// it judges each glyph where its own matrix puts it.
+
+/// Turned by 4 degrees, the middle of the glyph is 5.2 above its start, not 5.
+#[test]
+fn both_layers_read_a_turn_of_4_degrees_as_level() {
+    assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 5.7", true);
+    assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 5.9", false);
+    assert_glyph_in_both_layers("0.997564 0.069756 -0.069756 0.997564 170 6.1", false);
+}
+
+/// Turned by 88 degrees, the middle of the glyph is 3.17 above its start, not 3.
+#[test]
+fn both_layers_read_a_turn_of_88_degrees_as_a_quarter_turn() {
+    assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 7.7", true);
+    assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 7.9", false);
+    assert_glyph_in_both_layers("0.034899 0.999391 -0.999391 0.034899 170 8.1", false);
+}
+
+/// A mirrored glyph that is level hangs below its baseline.
+#[test]
+fn both_layers_hang_a_level_mirrored_glyph_below_its_baseline() {
+    assert_glyph_in_both_layers("1 0 0 -1 170 12", true);
+    assert_glyph_in_both_layers("1 0 0 -1 170 0", false);
+}
+
+/// The middle of this glyph is 4.84 below its start.
+#[test]
+fn both_layers_hang_a_nearly_level_mirrored_glyph_below_its_baseline() {
+    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 12", true);
+    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 15.7", true);
+    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 15.9", false);
+    assert_glyph_in_both_layers("0.998630 0.052336 0.052336 -0.998630 170 17", false);
+}
+
+#[test]
+fn both_layers_read_a_turn_of_6_degrees_as_a_turn() {
+    assert_glyph_in_both_layers("0.994522 0.104528 -0.104528 0.994522 170 5.6", true);
+    assert_glyph_in_both_layers("0.994522 0.104528 -0.104528 0.994522 170 5.9", false);
+}
+
 /// A form that covers most of the page keeps the text outside its box.
 #[test]
 fn a_form_that_wraps_the_page_keeps_its_text() {
