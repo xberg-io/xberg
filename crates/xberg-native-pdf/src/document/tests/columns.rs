@@ -1013,3 +1013,80 @@ fn straddle_counter_matches_a_rescan_on_several_layouts() {
         assert!(probed > 1000);
     }
 }
+
+/// `reorder_column_major_with_bands` applies a permutation to the original spans, so a
+/// turned run's stored box keeps its own coordinates while the ordering sees its page-space
+/// box. Fixture mirroring #4864: two columns of six rows and a 90-degree line whose stored
+/// box reaches into the right column and into its rows, while its painted box sits in the
+/// gutter and below the columns.
+#[test]
+fn column_major_band_reorder_preserves_boxes_and_places_sideways_line_after_columns() {
+    let mut spans = Vec::new();
+    for i in 0..6 {
+        let y = 700.0 - 12.0 * i as f32;
+        spans.push(make_test_span(&format!("left column row {i}"), 50.0, y, 90.0, 9.0));
+        spans.push(make_test_span(&format!("right column row {i}"), 300.0, y, 90.0, 9.0));
+    }
+    let mut turned = make_test_span("ARCHIVE COPY 0007", 270.0, 660.0, 80.0, 8.0);
+    turned.rotation_degrees = -90.0;
+    spans.push(turned);
+    let stored: Vec<(String, crate::geometry::Rect, f32)> = spans
+        .iter()
+        .map(|span| (span.text.clone(), span.bbox, span.rotation_degrees))
+        .collect();
+
+    PdfDocument::reorder_column_major_with_bands(&mut spans, 220.0);
+
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    let expected: Vec<String> = (0..6)
+        .map(|i| format!("left column row {i}"))
+        .chain((0..6).map(|i| format!("right column row {i}")))
+        .chain(["ARCHIVE COPY 0007".to_string()])
+        .collect();
+    let expected: Vec<&str> = expected.iter().map(String::as_str).collect();
+    assert_eq!(
+        texts, expected,
+        "turned line belongs after both columns, not between right rows"
+    );
+    let after: Vec<(String, crate::geometry::Rect, f32)> = spans
+        .iter()
+        .map(|span| (span.text.clone(), span.bbox, span.rotation_degrees))
+        .collect();
+    let mut stored_sorted = stored;
+    let mut after_sorted = after;
+    stored_sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    after_sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        after_sorted, stored_sorted,
+        "reorder must not rewrite stored span coordinates or rotation"
+    );
+}
+
+/// A page whose spans are predominantly turned keeps the stored run-local frame for geometry:
+/// the layout view is not built when rotated spans outnumber upright ones, and
+/// `reorder_column_major_with_bands` leaves both order and stored boxes untouched.
+#[test]
+fn column_major_band_reorder_keeps_dominant_rotated_fixture_unchanged() {
+    let mut spans: Vec<TextSpan> = (0..8)
+        .map(|i| {
+            let mut span = make_test_span(&format!("turned row {i}"), 100.0, 700.0 - 20.0 * i as f32, 80.0, 10.0);
+            span.rotation_degrees = 90.0;
+            span
+        })
+        .collect();
+    let expected: Vec<(String, crate::geometry::Rect, f32)> = spans
+        .iter()
+        .map(|span| (span.text.clone(), span.bbox, span.rotation_degrees))
+        .collect();
+
+    PdfDocument::reorder_column_major_with_bands(&mut spans, 150.0);
+
+    let after: Vec<(String, crate::geometry::Rect, f32)> = spans
+        .iter()
+        .map(|span| (span.text.clone(), span.bbox, span.rotation_degrees))
+        .collect();
+    assert_eq!(
+        after, expected,
+        "dominant rotated spans must keep their stored boxes and order"
+    );
+}

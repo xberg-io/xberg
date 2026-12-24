@@ -169,9 +169,12 @@ impl MarkdownExtractor {
         let mut code_lang: Option<String> = None;
         let mut in_code_block = false;
         let mut table_rows: Vec<Vec<String>> = Vec::new();
+        let mut table_row_annotations: Vec<Vec<Vec<TextAnnotation>>> = Vec::new();
         let mut table_columns: Option<Vec<String>> = None;
         let mut current_row: Vec<String> = Vec::new();
+        let mut current_row_annotations: Vec<Vec<TextAnnotation>> = Vec::new();
         let mut current_cell = String::new();
+        let mut current_cell_annotations: Vec<TextAnnotation> = Vec::new();
         let mut in_table_cell = false;
         let mut list_stack: Vec<bool> = Vec::new();
         let mut list_item_text = String::new();
@@ -327,6 +330,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((0, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((0, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((0, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((0, active_text_offset(&list_item_text), None));
                     }
@@ -344,6 +349,11 @@ impl MarkdownExtractor {
                             if start < end {
                                 heading_annotations.push(builder::bold(start, end));
                             }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::bold(start, end));
+                            }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
                             if start < end {
@@ -357,6 +367,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((1, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((1, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((1, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((1, active_text_offset(&list_item_text), None));
                     }
@@ -374,6 +386,11 @@ impl MarkdownExtractor {
                             if start < end {
                                 heading_annotations.push(builder::italic(start, end));
                             }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::italic(start, end));
+                            }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
                             if start < end {
@@ -387,6 +404,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((2, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((2, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((2, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((2, active_text_offset(&list_item_text), None));
                     }
@@ -404,6 +423,11 @@ impl MarkdownExtractor {
                             if start < end {
                                 heading_annotations.push(builder::strikethrough(start, end));
                             }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::strikethrough(start, end));
+                            }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
                             if start < end {
@@ -417,6 +441,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((5, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((5, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((5, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((5, active_text_offset(&list_item_text), None));
                     }
@@ -434,6 +460,11 @@ impl MarkdownExtractor {
                             if start < end {
                                 heading_annotations.push(builder::superscript(start, end));
                             }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::superscript(start, end));
+                            }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
                             if start < end {
@@ -447,6 +478,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((6, active_text_offset(&paragraph_text), None));
                     } else if in_heading {
                         annotation_starts.push((6, active_text_offset(&heading_text), None));
+                    } else if in_table_cell {
+                        annotation_starts.push((6, active_text_offset(&current_cell), None));
                     } else if in_list_item > 0 {
                         annotation_starts.push((6, active_text_offset(&list_item_text), None));
                     }
@@ -463,6 +496,11 @@ impl MarkdownExtractor {
                             let end = active_text_offset(&heading_text);
                             if start < end {
                                 heading_annotations.push(builder::subscript(start, end));
+                            }
+                        } else if in_table_cell {
+                            let end = active_text_offset(&current_cell);
+                            if start < end {
+                                current_cell_annotations.push(builder::subscript(start, end));
                             }
                         } else if in_list_item > 0 {
                             let end = active_text_offset(&list_item_text);
@@ -483,6 +521,8 @@ impl MarkdownExtractor {
                         annotation_starts.push((4, active_text_offset(&paragraph_text), Some((url, title_opt))));
                     } else if in_heading {
                         annotation_starts.push((4, active_text_offset(&heading_text), Some((url, title_opt))));
+                    } else if in_table_cell {
+                        annotation_starts.push((4, active_text_offset(&current_cell), Some((url, title_opt))));
                     } else if in_list_item > 0 {
                         annotation_starts.push((4, active_text_offset(&list_item_text), Some((url, title_opt))));
                     }
@@ -504,6 +544,14 @@ impl MarkdownExtractor {
                                 if start < end {
                                     heading_annotations.push(builder::link(start, end, &url, title.as_deref()));
                                     Some(heading_text[start as usize..end as usize].to_string())
+                                } else {
+                                    None
+                                }
+                            } else if in_table_cell {
+                                let end = active_text_offset(&current_cell);
+                                if start < end {
+                                    current_cell_annotations.push(builder::link(start, end, &url, title.as_deref()));
+                                    Some(current_cell[start as usize..end as usize].to_string())
                                 } else {
                                     None
                                 }
@@ -626,12 +674,29 @@ impl MarkdownExtractor {
                 Event::Start(Tag::Table(_)) => {
                     flush_list_item_text!(block);
                     table_rows.clear();
+                    table_row_annotations.clear();
                     table_columns = None;
                 }
                 Event::End(TagEnd::Table) => {
+                    let cell_annotations = table_row_annotations
+                        .drain(..)
+                        .enumerate()
+                        .flat_map(|(row, annotations)| {
+                            annotations.into_iter().enumerate().flat_map(move |(col, in_cell)| {
+                                in_cell
+                                    .into_iter()
+                                    .map(move |annotation| crate::types::TableCellAnnotation {
+                                        row: row as u32,
+                                        col: col as u32,
+                                        annotation,
+                                    })
+                            })
+                        })
+                        .collect();
                     if !table_rows.is_empty() {
                         let table = Table {
                             cells: std::mem::take(&mut table_rows),
+                            cell_annotations,
                             columns: table_columns.take(),
                             page_number: 1,
                             bounding_box: None,
@@ -642,25 +707,37 @@ impl MarkdownExtractor {
                     }
                     pending_footnote_refs.flush(&mut b, FootnoteRefHolder::Table);
                     table_rows.clear();
+                    table_row_annotations.clear();
                 }
                 Event::Start(Tag::TableHead | Tag::TableRow) => {
                     current_row.clear();
+                    current_row_annotations.clear();
                 }
                 Event::End(TagEnd::TableHead) if !current_row.is_empty() => {
                     // The delimiter row declares the row above it the header row. ~keep
                     table_columns = Some(current_row.clone());
                     table_rows.push(std::mem::take(&mut current_row));
+                    table_row_annotations.push(std::mem::take(&mut current_row_annotations));
                 }
                 Event::End(TagEnd::TableRow) if !current_row.is_empty() => {
                     table_rows.push(std::mem::take(&mut current_row));
+                    table_row_annotations.push(std::mem::take(&mut current_row_annotations));
                 }
                 Event::Start(Tag::TableCell) => {
                     current_cell.clear();
+                    current_cell_annotations.clear();
                     in_table_cell = true;
                 }
                 Event::End(TagEnd::TableCell) => {
                     in_table_cell = false;
-                    current_row.push(current_cell.trim().to_string());
+                    let trimmed = current_cell.trim();
+                    let annotations = adjust_annotations_for_trim(
+                        std::mem::take(&mut current_cell_annotations),
+                        &current_cell,
+                        trimmed,
+                    );
+                    current_row_annotations.push(annotations);
+                    current_row.push(trimmed.to_string());
                     current_cell.clear();
                 }
                 Event::Start(Tag::Image { dest_url, .. }) => {
@@ -791,7 +868,12 @@ impl MarkdownExtractor {
                     } else if in_image {
                         image_alt.push_str(s);
                     } else if in_table_cell {
+                        let start = current_cell.len() as u32;
                         current_cell.push_str(s);
+                        let end = current_cell.len() as u32;
+                        if start < end {
+                            current_cell_annotations.push(builder::code(start, end));
+                        }
                     } else if in_list_item > 0 {
                         let start = list_item_text.len() as u32;
                         list_item_text.push_str(s);

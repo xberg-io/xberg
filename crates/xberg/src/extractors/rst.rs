@@ -549,12 +549,47 @@ impl RstReferences<'_> {
                         literal[row] = true;
                     }
                 }
-            } else if trimmed.ends_with("::") && !trimmed.starts_with("..") {
+            } else if RstExtractor::opens_literal_block(trimmed) && !Self::underlines_a_title(lines, index) {
                 Self::mark_literal_block(lines, index, starts[index], bodies[index], &mut literal);
             }
             index += 1;
         }
         literal
+    }
+
+    /// Whether `lines[index]` underlines the title on the line above it. A line of colons also ends the
+    /// introduction of a literal block, so it is an underline only under a title that can open a paragraph
+    /// there, as docutils reads it. It then introduces no literal block.
+    fn underlines_a_title(lines: &[&str], index: usize) -> bool {
+        if index == 0 || !RstExtractor::is_section_underline(lines[index]) {
+            return false;
+        }
+        let underline = lines[index].trim();
+        if !underline.starts_with(':') {
+            return true;
+        }
+        let title = lines[index - 1];
+        let text = title.trim();
+        let is_markup = text == ".."
+            || text == "|"
+            || [".. ", "- ", "* ", "+ ", "| ", ">>> "]
+                .iter()
+                .any(|mark| text.starts_with(mark))
+            || Self::is_field(text);
+        if is_markup {
+            return false;
+        }
+        let Some(above) = index.checked_sub(2).map(|at| lines[at].trim()) else {
+            return true;
+        };
+        // An overline holds a title at any indent. Under the heading before, its own title starts the block
+        above == underline
+            || (Self::column(title) == Self::column(lines[index])
+                && (above.is_empty()
+                    || (RstExtractor::is_section_underline(above)
+                        && index >= 3
+                        && !lines[index - 3].trim().is_empty()
+                        && (index == 3 || lines[index - 4].trim().is_empty()))))
     }
 
     /// Whether the `..` on `lines[row]` starts a table row and not a comment. A row leaves `gap`, the
@@ -666,10 +701,8 @@ impl RstReferences<'_> {
     /// paragraph ending in `::` or the body of a code or raw directive. A comment is one too: see
     /// `opens_comment`.
     fn opens_inactive_block(trimmed: &str) -> bool {
-        let is_literal_intro = trimmed.ends_with("::") && !trimmed.starts_with("..");
-        let is_code_directive = ["code", "code-block", "sourcecode", "raw", "math"]
-            .iter()
-            .any(|name| trimmed.starts_with(&format!(".. {name}::")));
+        let is_literal_intro = RstExtractor::opens_literal_block(trimmed);
+        let is_code_directive = RstExtractor::is_verbatim_directive(trimmed);
         is_literal_intro || is_code_directive
     }
 
@@ -737,6 +770,87 @@ impl RstReferences<'_> {
     }
 }
 
+/// Tracks whether indented continuation lines of a list item or field body are comments to hide.
+///
+/// A literal block (`Example::`) or verbatim directive nested in explicit markup opens a block
+/// whose lines stay literal until its indentation ends. A comment hides its deeper indented body
+/// until its indentation ends, as in [`RstReferences::collect`]. Other comment lines inside a
+/// directive, comment, target or substitution body are hidden. ~keep
+#[cfg(feature = "office")]
+struct RstContinuationComments {
+    active: bool,
+    block_indent: Option<usize>,
+    comment_indent: Option<usize>,
+}
+
+#[cfg(feature = "office")]
+impl RstContinuationComments {
+    /// The explicit-markup content after any enclosing list-item or field-list markers.
+    fn explicit_content(line: &str) -> &str {
+        let mut content = line.trim();
+        loop {
+            let Some(next) =
+                RstExtractor::list_item_content(content).or_else(|| RstExtractor::field_list_content(content))
+            else {
+                return content;
+            };
+            let next = next.trim_start();
+            if next.len() >= content.len() {
+                return content;
+            }
+            content = next;
+        }
+    }
+
+    fn new(content: &str) -> Self {
+        let content = Self::explicit_content(content);
+        let active = content.starts_with(".. ") && !RstExtractor::is_verbatim_directive(content);
+        Self {
+            active,
+            block_indent: (active && RstExtractor::directive_opens_literal_block(content)).then_some(0),
+            comment_indent: None,
+        }
+    }
+
+    /// Whether a comment body is open and blank lines stay part of its continuation.
+    fn in_comment(&self) -> bool {
+        self.comment_indent.is_some()
+    }
+
+    fn skips(&mut self, line: &str) -> bool {
+        if !self.active {
+            return false;
+        }
+        let trimmed = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        if let Some(comment_indent) = self.comment_indent {
+            if trimmed.is_empty() || indent > comment_indent {
+                return true;
+            }
+            self.comment_indent = None;
+        }
+        if let Some(block_indent) = self.block_indent {
+            if indent > block_indent {
+                return false;
+            }
+            self.block_indent = None;
+        }
+        let content = Self::explicit_content(trimmed);
+        if RstExtractor::is_verbatim_directive(content)
+            || RstExtractor::opens_literal_block(content)
+            || RstExtractor::directive_opens_literal_block(content)
+        {
+            self.block_indent = Some(indent);
+            return false;
+        }
+        if RstReferences::is_comment(content) {
+            self.comment_indent = Some(indent);
+            return true;
+        }
+        false
+    }
+}
+
 #[cfg(feature = "office")]
 impl RstExtractor {
     /// Create a new RST extractor.
@@ -784,15 +898,26 @@ impl RstExtractor {
                 && let Some((key, value)) = Self::parse_field_list_line(line)
             {
                 let mut full_value = value.clone();
+                let mut comment_filter = RstContinuationComments::new(&full_value);
                 while i + 1 < lines.len() {
                     let next = lines[i + 1];
-                    if !next.is_empty() && (next.starts_with("   ") || next.starts_with("\t")) {
-                        full_value.push('\n');
-                        full_value.push_str(next);
+                    if next.trim().is_empty() {
+                        if !comment_filter.in_comment() {
+                            break;
+                        }
                         i += 1;
-                    } else {
+                        continue;
+                    }
+                    if !(next.starts_with("   ") || next.starts_with("\t")) {
                         break;
                     }
+                    if comment_filter.skips(next) {
+                        i += 1;
+                        continue;
+                    }
+                    full_value.push('\n');
+                    full_value.push_str(next);
+                    i += 1;
                 }
                 Self::add_metadata_field(&key, &full_value, metadata);
                 output.push_str(&format!(":{}: {}\n", key, full_value));
@@ -815,14 +940,11 @@ impl RstExtractor {
                 }
             }
 
-            if i + 1 < lines.len() {
-                let next_line = lines[i + 1];
-                if Self::is_section_underline(next_line) && !line.trim().is_empty() {
-                    output.push_str(line.trim());
-                    output.push('\n');
-                    i += 2;
-                    continue;
-                }
+            if i + 1 < lines.len() && RstReferences::underlines_a_title(&lines, i + 1) && !line.trim().is_empty() {
+                output.push_str(line.trim());
+                output.push('\n');
+                i += 2;
+                continue;
             }
 
             if line.trim().starts_with(".. code-block::") || line.trim().starts_with(".. code::") {
@@ -852,7 +974,7 @@ impl RstExtractor {
                 continue;
             }
 
-            if line.trim().ends_with("::") && !line.trim().starts_with(".. ") {
+            if Self::opens_literal_block(line.trim()) {
                 if let Some(display_text) = line.strip_suffix("::")
                     && !display_text.trim().is_empty()
                 {
@@ -1016,7 +1138,10 @@ impl RstExtractor {
         }
         let chars: Vec<char> = trimmed.chars().collect();
         let first = chars[0];
-        matches!(first, '=' | '-' | '~' | '+' | '^' | '"' | '`' | '#' | '*') && chars.iter().all(|c| *c == first)
+        // Three colons can end a short line that introduces a literal block, so a heading needs four ~keep
+        let is_adornment =
+            matches!(first, '=' | '-' | '~' | '+' | '^' | '"' | '`' | '#' | '*') || (first == ':' && chars.len() >= 4);
+        is_adornment && chars.iter().all(|c| *c == first)
     }
 
     /// Check if a line is a list item.
@@ -1070,6 +1195,64 @@ impl RstExtractor {
         false
     }
 
+    /// Whether `trimmed` is a directive whose indented body is kept verbatim.
+    fn is_verbatim_directive(trimmed: &str) -> bool {
+        ["code", "code-block", "sourcecode", "raw", "math"]
+            .iter()
+            .any(|name| trimmed.starts_with(&format!(".. {name}::")))
+    }
+
+    /// The content of a list item line after its bullet or enumerator marker.
+    fn list_item_content(trimmed: &str) -> Option<&str> {
+        if !Self::is_list_item(trimmed) {
+            return None;
+        }
+        for prefix in ["* ", "*\t", "+ ", "+\t", "- ", "-\t", "#. ", "#.\t", "(#) ", "(#)\t"] {
+            if let Some(rest) = trimmed.strip_prefix(prefix) {
+                return Some(rest.trim_start());
+            }
+        }
+        let space_pos = trimmed.find([' ', '\t'])?;
+        Some(trimmed[space_pos + 1..].trim_start())
+    }
+
+    /// The body of a field list line after its `:name:` marker.
+    fn field_list_content(trimmed: &str) -> Option<&str> {
+        let rest = trimmed.strip_prefix(':')?;
+        let (name, value) = rest.split_once(':')?;
+        (!name.is_empty()).then(|| value.trim_start())
+    }
+
+    /// Whether `trimmed` is a directive whose text on the directive line is body text ending in `::`,
+    /// so the indented block below it is a literal block, as in `.. note:: See::`. A titled directive
+    /// (`.. admonition:: See::`), a comment, a target or a substitution keeps its line as markup.
+    fn directive_opens_literal_block(trimmed: &str) -> bool {
+        RstReferences::directive(trimmed).is_some_and(|(name, argument)| {
+            BODY_ON_DIRECTIVE_LINE.contains(&name.to_ascii_lowercase().as_str())
+                && !argument.is_empty()
+                && argument.ends_with("::")
+        })
+    }
+
+    /// Whether a line ends in `::` as a paragraph introducing a literal block.
+    ///
+    /// A list item or field list whose content starts with explicit markup (`.. directive`,
+    /// comment, target or substitution) holds markup, not prose, so docutils starts no literal
+    /// block at its trailing colons, except for a directive whose line text is body text and ends
+    /// in `::` (a note, for instance), whose `::` opens a literal block.
+    fn opens_literal_block(trimmed: &str) -> bool {
+        if !trimmed.ends_with("::") || trimmed.starts_with("..") {
+            return false;
+        }
+        let content = Self::list_item_content(trimmed)
+            .or_else(|| Self::field_list_content(trimmed))
+            .unwrap_or(trimmed);
+        if content.starts_with(".. ") {
+            return Self::directive_opens_literal_block(content);
+        }
+        true
+    }
+
     /// Check if a line is just markup (underlines, etc.)
     fn is_markup_line(line: &str) -> bool {
         let trimmed = line.trim();
@@ -1081,11 +1264,23 @@ impl RstExtractor {
             && matches!(first, '=' | '-' | '~' | '+' | '^' | '"' | '`' | '#' | '*' | '/')
     }
 
+    /// The annotation kind of a standard RST interpreted-text role.
+    fn role_annotation_kind(role: &str) -> Option<AnnotationKind> {
+        match role.to_ascii_lowercase().as_str() {
+            "strong" => Some(AnnotationKind::Bold),
+            "emphasis" | "title-reference" | "title" | "t" => Some(AnnotationKind::Italic),
+            "code" | "literal" => Some(AnnotationKind::Code),
+            "subscript" | "sub" => Some(AnnotationKind::Subscript),
+            "superscript" | "sup" => Some(AnnotationKind::Superscript),
+            _ => None,
+        }
+    }
+
     /// Strip RST inline markup from text and produce annotations with byte offsets
     /// into the stripped text.
     ///
     /// Handles: `**strong**` (bold), `*emphasis*` (italic), ``` ``literal`` ``` (code),
-    /// and `` `interpreted` `` (code).
+    /// `` `interpreted` `` (code), and standard roles such as `:code:`text``.
     fn parse_inline_markup(raw: &str, references: &RstReferences) -> (String, Vec<TextAnnotation>) {
         let mut out = String::with_capacity(raw.len());
         let mut annotations = Vec::new();
@@ -1094,6 +1289,33 @@ impl RstExtractor {
         let mut i = 0;
 
         while i < len {
+            if bytes[i] == b':' && (i == 0 || !raw[..i].chars().next_back().is_some_and(char::is_alphanumeric)) {
+                let after = &raw[i + 1..];
+                if let Some(colon) = after.find(':') {
+                    let role = &after[..colon];
+                    let tick = i + colon + 2;
+                    if !role.is_empty()
+                        && !role.chars().any(|c| c.is_whitespace() || c == ':')
+                        && raw.as_bytes().get(tick) == Some(&b'`')
+                        && let Some(kind) = Self::role_annotation_kind(role)
+                        && let Some(end) = Self::find_closing_single_backtick(raw, tick + 1)
+                    {
+                        let inner = &raw[tick + 1..end];
+                        let start = out.len() as u32;
+                        out.push_str(inner);
+                        let end_off = out.len() as u32;
+                        if start < end_off {
+                            annotations.push(TextAnnotation {
+                                start,
+                                end: end_off,
+                                kind,
+                            });
+                        }
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
             if i + 1 < len
                 && bytes[i] == b'*'
                 && bytes[i + 1] == b'*'
@@ -1548,6 +1770,34 @@ impl RstExtractor {
         }
     }
 
+    /// Push an RST table after reading each cell's inline markup into its annotations.
+    fn push_inline_table(b: &mut InternalDocumentBuilder, cells: Vec<Vec<String>>, references: &RstReferences) -> u32 {
+        let mut parsed_rows = Vec::with_capacity(cells.len());
+        let mut annotations = Vec::new();
+        for (row_index, row) in cells.into_iter().enumerate() {
+            let mut parsed_row = Vec::with_capacity(row.len());
+            for (col_index, cell) in row.into_iter().enumerate() {
+                let (text, cell_annotations) = Self::parse_inline_markup(&cell, references);
+                parsed_row.push(text);
+                annotations.extend(
+                    cell_annotations
+                        .into_iter()
+                        .map(|annotation| crate::types::TableCellAnnotation {
+                            row: row_index as u32,
+                            col: col_index as u32,
+                            annotation,
+                        }),
+                );
+            }
+            parsed_rows.push(parsed_row);
+        }
+        if annotations.is_empty() {
+            b.push_table_from_cells(&parsed_rows, None, None)
+        } else {
+            b.push_table_from_cells_with_annotations(&parsed_rows, annotations, None, None)
+        }
+    }
+
     /// Parse the row/cell structure of a `.. list-table::` directive body.
     ///
     /// A list-table row is a top-level bullet item (`* - <cell>`), and each additional cell in
@@ -1678,17 +1928,28 @@ impl RstExtractor {
                 && let Some((key, value)) = Self::parse_field_list_line(trimmed)
             {
                 let mut full_value = value;
+                let mut comment_filter = RstContinuationComments::new(&full_value);
                 while i + 1 < lines.len() {
                     let next = lines[i + 1];
-                    if !next.is_empty() && (next.starts_with("   ") || next.starts_with("\t")) {
-                        if !full_value.is_empty() {
-                            full_value.push(' ');
+                    if next.trim().is_empty() {
+                        if !comment_filter.in_comment() {
+                            break;
                         }
-                        full_value.push_str(next.trim());
                         i += 1;
-                    } else {
+                        continue;
+                    }
+                    if !(next.starts_with("   ") || next.starts_with("\t")) {
                         break;
                     }
+                    if comment_filter.skips(next) {
+                        i += 1;
+                        continue;
+                    }
+                    if !full_value.is_empty() {
+                        full_value.push(' ');
+                    }
+                    full_value.push_str(next.trim());
+                    i += 1;
                 }
                 b.push_metadata_block(&[(key, full_value)], None);
                 i += 1;
@@ -1711,7 +1972,7 @@ impl RstExtractor {
                 }
             }
 
-            if i + 1 < lines.len() && !trimmed.is_empty() && Self::is_section_underline(lines[i + 1]) {
+            if i + 1 < lines.len() && !trimmed.is_empty() && RstReferences::underlines_a_title(&lines, i + 1) {
                 let underline_char = lines[i + 1].trim().chars().next().unwrap_or('=');
                 if !heading_char_order.contains(&underline_char) {
                     heading_char_order.push(underline_char);
@@ -1866,7 +2127,7 @@ impl RstExtractor {
                 }
                 let cells = Self::parse_list_table_rows(&lines[..end], &mut i);
                 if !cells.is_empty() {
-                    b.push_table_from_cells(&cells, None, None);
+                    Self::push_inline_table(&mut b, cells, &references);
                 }
                 continue;
             }
@@ -1894,7 +2155,7 @@ impl RstExtractor {
                     i += 1;
                 }
                 if !cells.is_empty() {
-                    b.push_table_from_cells(&cells, None, None);
+                    Self::push_inline_table(&mut b, cells, &references);
                 }
                 continue;
             }
@@ -2076,7 +2337,7 @@ impl RstExtractor {
                 let cells = Self::parse_simple_table_cells(&lines[i..end]);
                 i = end;
                 if !cells.is_empty() {
-                    b.push_table_from_cells(&cells, None, None);
+                    Self::push_inline_table(&mut b, cells, &references);
                 }
                 continue;
             }
@@ -2089,7 +2350,7 @@ impl RstExtractor {
                 }
                 let cells = Self::parse_grid_table_cells(&table_lines);
                 if !cells.is_empty() {
-                    b.push_table_from_cells(&cells, None, None);
+                    Self::push_inline_table(&mut b, cells, &references);
                 }
                 continue;
             }
@@ -2126,14 +2387,26 @@ impl RstExtractor {
                         item_trimmed
                     };
                     let mut full_text = text.to_string();
+                    let mut comment_filter = RstContinuationComments::new(&full_text);
                     i += 1;
-                    while i < lines.len()
-                        && !lines[i].trim().is_empty()
-                        && (lines[i].starts_with("   ") || lines[i].starts_with("\t"))
-                        && !Self::is_list_item(lines[i])
-                    {
+                    while i < lines.len() {
+                        let next = lines[i];
+                        if next.trim().is_empty() {
+                            if !comment_filter.in_comment() {
+                                break;
+                            }
+                            i += 1;
+                            continue;
+                        }
+                        if !(next.starts_with("   ") || next.starts_with("\t")) || Self::is_list_item(next) {
+                            break;
+                        }
+                        if comment_filter.skips(next) {
+                            i += 1;
+                            continue;
+                        }
                         full_text.push(' ');
-                        full_text.push_str(lines[i].trim());
+                        full_text.push_str(next.trim());
                         i += 1;
                     }
                     let (parsed_text, item_annotations) = Self::parse_inline_markup(&full_text, &references);
@@ -2143,7 +2416,7 @@ impl RstExtractor {
                 continue;
             }
 
-            if trimmed.ends_with("::") && !trimmed.starts_with(".. ") {
+            if Self::opens_literal_block(trimmed) {
                 if let Some(display_text) = trimmed.strip_suffix("::")
                     && !display_text.is_empty()
                 {
@@ -2244,7 +2517,8 @@ impl RstExtractor {
                     if next.starts_with(' ') || next.starts_with('\t') {
                         break;
                     }
-                    if Self::is_section_underline(next_trimmed) {
+                    // Colons under the second line of a paragraph are no heading underline ~keep
+                    if Self::is_section_underline(next_trimmed) && !next_trimmed.ends_with(':') {
                         break;
                     }
                     if Self::is_markup_line(next) {
@@ -3637,6 +3911,24 @@ Second paragraph.
         }
     }
 
+    /// A note in a list item or field whose line text ends in `::` opens a literal block, so a `..` line
+    /// below it is shown as literal text, as docutils shows it (#4888).
+    #[test]
+    fn should_show_a_literal_dot_line_under_a_note_in_a_list_item() {
+        for rst in [
+            "Start alpha.\n\n- .. note:: See::\n\n     .. secretone hidden\n\nOutro bravo.\n",
+            "Start alpha.\n\n- .. note:: See::\n     .. secretone hidden\n\nOutro bravo.\n",
+            "Start alpha.\n\n:Field: .. note:: See::\n\n     .. secretone hidden\n\nOutro bravo.\n",
+            "Start alpha.\n\n:Field: .. note:: See::\n     .. secretone hidden\n\nOutro bravo.\n",
+        ] {
+            let lines = plain_lines(rst);
+            assert!(
+                lines.iter().any(|line| line.contains(".. secretone hidden")),
+                "{rst:?} {lines:?}"
+            );
+        }
+    }
+
     /// The literal text of a block ends where docutils ends it, and the comment below stays hidden.
     #[test]
     fn should_hide_a_comment_below_literal_text() {
@@ -3908,12 +4200,7 @@ Second paragraph.
         let literal = "charlie  ``=======  =======``\n";
         assert_eq!(
             table_cells(&format!("{HEADER}{literal}golf     hotel\n")),
-            vec![rows(&[
-                cells[0],
-                cells[1],
-                ["charlie", "``=======  =======``"],
-                cells[2]
-            ])]
+            vec![rows(&[cells[0], cells[1], ["charlie", "=======  ======="], cells[2]])]
         );
     }
 
@@ -4087,5 +4374,75 @@ Second paragraph.
         assert!(started.elapsed().as_secs() < 10, "took {:?}", started.elapsed());
         let words: usize = doc.elements.iter().map(|e| e.text.matches("text").count()).sum();
         assert_eq!(words, 2_400);
+    }
+
+    /// docutils takes a line of colons as a heading underline, so it introduces no literal block.
+    #[test]
+    fn should_read_a_line_of_colons_under_a_title_as_a_heading_underline() {
+        for rst in [
+            "Section heading\n:::::::::::::::\n\n.. gone\n\nBody text.\n",
+            "Body text.\n\nSection heading\n::::\n\n.. gone\n",
+            "1. Numbered section\n::::::::::::::::::::\n\n.. gone\n\nBody text.\n",
+            // Right under the underline of the heading before it
+            "Body text.\n\nTop\n===\nSection heading\n::::\n\n.. gone\n",
+            // An overline holds a title at any indent
+            "::::::::\n  Title\n::::::::\n\n.. gone\n\nBody text.\n",
+        ] {
+            assert_eq!(
+                elements(rst),
+                elements(&rst.replace(':', "-")),
+                "the colons read as the dashes do: {rst}"
+            );
+            assert!(!plain_lines(rst).join("\n").contains("gone"), "{rst}");
+        }
+    }
+
+    /// Where no title can open a paragraph, the colons introduce a literal block, as they did before.
+    #[test]
+    fn should_keep_the_literal_block_of_colons_that_underline_no_title() {
+        for above in [
+            "- item",
+            "* item",
+            "+ item",
+            "| verse",
+            "|",
+            ">>> print(1)",
+            ":field: value",
+            ".. a comment",
+            "..",
+            "Term\n   its meaning",
+            "First line\nsecond line",
+            "=====  =====\na      b\n=====  =====\nTitle",
+            "=====\nalfa\n=====\nTitle",
+            "- item\nTitle",
+            // A title indented past its underline
+            "Body.\n\n   indented words",
+        ] {
+            let rst = format!("{above}\n::::\n\n   .. shown words\n");
+            let text = plain_lines(&rst).join("\n");
+            assert!(text.contains("shown words"), "{rst:?} {text:?}");
+        }
+        // The colons stay in the paragraph of two lines that they end
+        let lines = plain_lines("First line\nsecond line\n::::\n\n   .. shown words\n");
+        assert_eq!(lines[0], "First line second line ::::", "{lines:?}");
+        // Inside an admonition too, the block that a field and colons introduce is literal, not a comment
+        let rst = ".. note::\n\n   :field: value\n   ::::\n\n      .. shown words\n";
+        let text = plain_lines(rst).join("\n");
+        assert!(text.contains("shown words"), "{rst:?} {text:?}");
+        // Three colons can end a short line that introduces a literal block
+        let lines = plain_lines("Example\n:::\n\n   .. shown words\n");
+        assert_eq!(lines[0], "Example :::", "{lines:?}");
+        assert!(lines.iter().any(|line| line.contains("shown words")), "{lines:?}");
+    }
+
+    /// The document and the metadata reader take the same lines for headings. A list item above colons
+    /// is none, and an indented field below them is no metadata.
+    #[test]
+    fn should_read_no_heading_and_no_metadata_at_colons_under_a_list_item() {
+        let read = elements("- item\n::::\n\n   .. shown words\n");
+        assert!(read.iter().all(|(kind, _)| !kind.starts_with("Heading")), "{read:?}");
+        let mut metadata = AHashMap::new();
+        RstExtractor::extract_text_from_rst("- item\n::::\n\n    :author: quoted\n", &mut metadata);
+        assert!(!metadata.contains_key("author"), "{metadata:?}");
     }
 }

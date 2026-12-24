@@ -255,19 +255,7 @@ async fn run_byte_extraction(
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> Result<ExtractedDocument> {
-    if config.requests_forced_ocr() && config.effective_disable_ocr() {
-        return Err(crate::XbergError::Validation {
-            message: "ocr_mode forces OCR, but OCR is disabled".to_string(),
-            source: None,
-        });
-    }
-
-    if config.requests_scanned_pages() && config.effective_disable_ocr() {
-        return Err(crate::XbergError::Validation {
-            message: "ocr_mode selects scanned pages for OCR, but OCR is disabled".to_string(),
-            source: None,
-        });
-    }
+    super::validate_forced_ocr(config)?;
 
     let validated_mime = resolve_validated_mime(content, mime_type, config)?;
     let scoped_config = config.without_pdf_limit_for_other_formats(&validated_mime);

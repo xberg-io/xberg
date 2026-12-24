@@ -155,22 +155,19 @@ impl<'doc> TextExtractor<'doc> {
             );
         }
 
-        // Snap super/subscript glyph spans onto the baseline of an
-        // adjacent base span BEFORE row-aware sorting. PDFs raise
-        // or lower the text matrix via the `Ts` (text-rise) operator
-        // for super/subscripts (§9.3.7); the rendered glyphs end up
-        // at a Y offset of typically 0.3–0.5 × font_size from the
-        // baseline. Without the snap, sorting groups all raised
-        // glyphs into a separate Y-band above the body, producing
-        // output like `"1,2 ★ 3,4 5 / Chibueze, …"` instead of
-        // `"Chibueze,1,2★ Caleb,3,4† …"`. ~keep
-        self.sort_spans_preserving_script_geometry();
-
-        self.deduplicate_overlapping_spans();
-
-        self.stamp_span_styles();
-
-        self.merge_adjacent_spans();
+        // ~keep Unpainted layout text is left out later by its type. It is ordered, deduplicated and joined apart
+        // from all other text, so it can neither stand for a shown copy nor split a shown line.
+        let (unpainted, shown): (Vec<TextSpan>, Vec<TextSpan>) = std::mem::take(&mut self.spans)
+            .into_iter()
+            .partition(|span| span.artifact_type == Some(ArtifactType::UnpaintedLayout));
+        self.spans = shown;
+        self.order_and_join_spans();
+        if !unpainted.is_empty() {
+            let shown = std::mem::replace(&mut self.spans, unpainted);
+            self.order_and_join_spans();
+            let unpainted = std::mem::replace(&mut self.spans, shown);
+            self.spans.extend(unpainted);
+        }
 
         // Resolve each span's font resource alias (e.g. "F1") to the resolved
         // /BaseFont name (e.g. "Helvetica", "CIDFont+F1") so extract_spans /
@@ -193,6 +190,26 @@ impl<'doc> TextExtractor<'doc> {
         self.resolve_span_font_provenance();
 
         std::mem::take(&mut self.spans)
+    }
+
+    /// Order the spans, drop repeated copies and join the runs of one line.
+    fn order_and_join_spans(&mut self) {
+        // Snap super/subscript glyph spans onto the baseline of an
+        // adjacent base span BEFORE row-aware sorting. PDFs raise
+        // or lower the text matrix via the `Ts` (text-rise) operator
+        // for super/subscripts (§9.3.7); the rendered glyphs end up
+        // at a Y offset of typically 0.3–0.5 × font_size from the
+        // baseline. Without the snap, sorting groups all raised
+        // glyphs into a separate Y-band above the body, producing
+        // output like `"1,2 ★ 3,4 5 / Chibueze, …"` instead of
+        // `"Chibueze,1,2★ Caleb,3,4† …"`. ~keep
+        self.sort_spans_preserving_script_geometry();
+
+        self.deduplicate_overlapping_spans();
+
+        self.stamp_span_styles();
+
+        self.merge_adjacent_spans();
     }
 
     /// Add each span's `/BaseFont` to its style runs when `read_styles` is set.
