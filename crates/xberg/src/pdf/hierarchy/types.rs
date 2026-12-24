@@ -1,6 +1,8 @@
 //! Shared data types for PDF hierarchy extraction (backend-agnostic).
 
 use super::bounding_box::BoundingBox;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 
 /// A block of text with spatial and semantic information.
 #[cfg_attr(alef, alef(skip))]
@@ -119,36 +121,79 @@ pub struct SegmentData {
 /// a range [`SegmentData::upright_ink_extent`] does not read. ~keep
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct InkExtent {
-    start: f32,
-    end: f32,
+    ink: Option<(f32, f32)>,
+    /// The advance of the first word and of the space after it, from the glyph advances.
+    leading_word: Option<(f32, f32)>,
+    /// Which first word `leading_word` was measured for; a repair that changes the first word drops it.
+    leading_word_key: u64,
     x: f32,
     width: f32,
+}
+
+/// A hash of the first word of `text`, to tell a measured first word from a repaired one.
+fn first_word_key(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.split_whitespace().next().unwrap_or_default().hash(&mut hasher);
+    hasher.finish()
 }
 
 impl SegmentData {
     /// Records `range` as the x range of the segment's visible glyphs for its current `x` and `width`.
     /// A range that is not known, or not a finite, ordered pair, records none.
     pub(crate) fn set_ink_x_range(&mut self, range: Option<(f32, f32)>) {
-        self.ink_extent = range
-            .filter(|&(start, end)| start.is_finite() && end.is_finite() && start <= end)
-            .map(|(start, end)| InkExtent {
-                start,
-                end,
+        let mut held = self.measured_extent();
+        held.ink = range.filter(|&(start, end)| start.is_finite() && end.is_finite() && start <= end);
+        self.ink_extent = (held.ink.is_some() || held.leading_word.is_some()).then_some(held);
+    }
+
+    /// Records the advance of the first word and of the space after it for the current `x` and `width`.
+    /// An advance that is not known, or not finite and positive, records none.
+    pub(crate) fn set_leading_word(&mut self, advance: Option<(f32, f32)>) {
+        let mut held = self.measured_extent();
+        held.leading_word =
+            advance.filter(|&(word, space)| word.is_finite() && space.is_finite() && word > 0.0 && space > 0.0);
+        held.leading_word_key = first_word_key(&self.text);
+        self.ink_extent = (held.ink.is_some() || held.leading_word.is_some()).then_some(held);
+    }
+
+    /// The advance of the first word and of the space after it, when measured for the current `x`,
+    /// `width` and first word of an unrotated segment.
+    pub(crate) fn leading_word_advance(&self) -> Option<(f32, f32)> {
+        self.ink_extent
+            .filter(|held| {
+                self.is_unrotated()
+                    && held.x.to_bits() == self.x.to_bits()
+                    && held.width.to_bits() == self.width.to_bits()
+                    && held.leading_word_key == first_word_key(&self.text)
+            })
+            .and_then(|held| held.leading_word)
+    }
+
+    /// The measurement held for the current `x` and `width`, or an empty one.
+    fn measured_extent(&self) -> InkExtent {
+        match self.ink_extent {
+            Some(held) if held.x.to_bits() == self.x.to_bits() && held.width.to_bits() == self.width.to_bits() => held,
+            _ => InkExtent {
+                ink: None,
+                leading_word: None,
+                leading_word_key: 0,
                 x: self.x,
                 width: self.width,
-            });
+            },
+        }
     }
 
     /// `(start, end)` of the visible glyphs along this segment's reading direction: the measured ink
     /// range of an unrotated segment, else [`Self::upright_advance_extent`].
     pub(crate) fn upright_ink_extent(&self) -> (f32, f32) {
         match self.ink_extent {
-            Some(ink)
-                if self.is_unrotated()
-                    && ink.x.to_bits() == self.x.to_bits()
-                    && ink.width.to_bits() == self.width.to_bits() =>
-            {
-                (ink.start, ink.end)
+            Some(InkExtent {
+                ink: Some(range),
+                x,
+                width,
+                ..
+            }) if self.is_unrotated() && x.to_bits() == self.x.to_bits() && width.to_bits() == self.width.to_bits() => {
+                range
             }
             _ => self.upright_advance_extent(),
         }
@@ -336,6 +381,83 @@ mod tests {
         let mut turned = segment(90.0);
         turned.set_ink_x_range(Some((112.0, 120.0)));
         assert_eq!(turned.upright_ink_extent(), turned.upright_advance_extent());
+    }
+
+    #[test]
+    fn leading_word_advance_is_read_only_at_the_geometry_it_was_measured_at() {
+        let mut held = segment(0.0);
+        held.set_leading_word(Some((18.0, 4.0)));
+        assert_eq!(held.leading_word_advance(), Some((18.0, 4.0)));
+
+        let mut moved = segment(0.0);
+        moved.set_leading_word(Some((18.0, 4.0)));
+        moved.x += 5.0;
+        assert_eq!(moved.leading_word_advance(), None);
+
+        let mut widened = segment(0.0);
+        widened.set_leading_word(Some((18.0, 4.0)));
+        widened.width = 50.0;
+        assert_eq!(widened.leading_word_advance(), None);
+
+        let mut turned = segment(90.0);
+        turned.set_leading_word(Some((18.0, 4.0)));
+        assert_eq!(turned.leading_word_advance(), None);
+    }
+
+    #[test]
+    fn leading_word_advance_is_dropped_when_a_repair_changes_the_first_word() {
+        let mut repaired = segment(0.0);
+        repaired.text = "semi- nars follow".to_string();
+        repaired.set_leading_word(Some((18.0, 4.0)));
+        repaired.text = "nars follow".to_string();
+        assert_eq!(repaired.leading_word_advance(), None);
+
+        let mut spaced = segment(0.0);
+        spaced.text = "alpha beta".to_string();
+        spaced.set_leading_word(Some((18.0, 4.0)));
+        spaced.text = "  alpha gamma".to_string();
+        assert_eq!(spaced.leading_word_advance(), Some((18.0, 4.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_and_ink_range_are_held_together() {
+        let mut both = segment(0.0);
+        both.set_ink_x_range(Some((112.0, 120.0)));
+        both.set_leading_word(Some((18.0, 4.0)));
+        assert_eq!(both.upright_ink_extent(), (112.0, 120.0));
+        assert_eq!(both.leading_word_advance(), Some((18.0, 4.0)));
+        both.set_ink_x_range(None);
+        assert_eq!(both.upright_ink_extent(), (100.0, 140.0));
+        assert_eq!(both.leading_word_advance(), Some((18.0, 4.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_refuses_a_zero_or_infinite_measure() {
+        for advance in [(0.0, 4.0), (18.0, 0.0), (f32::INFINITY, 4.0), (18.0, f32::NAN)] {
+            let mut segment = segment(0.0);
+            segment.set_leading_word(Some(advance));
+            assert_eq!(segment.leading_word_advance(), None, "{advance:?}");
+        }
+    }
+
+    #[test]
+    fn leading_word_advance_is_kept_when_a_moved_segment_drops_its_stale_ink_range() {
+        let mut moved = segment(0.0);
+        moved.set_ink_x_range(Some((112.0, 120.0)));
+        moved.x += 5.0;
+        moved.set_leading_word(Some((18.0, 4.0)));
+        assert_eq!(moved.leading_word_advance(), Some((18.0, 4.0)));
+        assert_eq!(moved.upright_ink_extent(), moved.upright_advance_extent());
+    }
+
+    #[test]
+    fn ink_range_is_kept_when_the_leading_word_advance_is_cleared() {
+        let mut both = segment(0.0);
+        both.set_ink_x_range(Some((112.0, 120.0)));
+        both.set_leading_word(Some((18.0, 4.0)));
+        both.set_leading_word(None);
+        assert_eq!(both.upright_ink_extent(), (112.0, 120.0));
+        assert_eq!(both.leading_word_advance(), None);
     }
 
     #[test]
