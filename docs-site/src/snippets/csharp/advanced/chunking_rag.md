@@ -15,7 +15,7 @@ class RagPipelineExample
                 Overlap = 50,
                 Embedding = new EmbeddingConfig
                 {
-                    Model = new EmbeddingModelType.Preset("all-mpnet-base-v2"),
+                    Model = new EmbeddingModelType.Preset("balanced"),
                     Normalize = true,
                     BatchSize = 16
                 }

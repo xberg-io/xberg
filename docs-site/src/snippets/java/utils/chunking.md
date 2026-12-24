@@ -9,7 +9,7 @@ ExtractionConfig config = ExtractionConfig.builder()
         .withMaxSize(1500L)
         .withOverlap(200L)
         .withEmbedding(EmbeddingConfig.builder()
-            .withModel(new EmbeddingModelType.Preset("text-embedding-all-minilm-l6-v2"))
+            .withModel(new EmbeddingModelType.Preset("fast"))
             .build())
         .build())
     .build();
