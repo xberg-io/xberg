@@ -420,10 +420,17 @@ fn a_picture_stored_sideways_adds_only_its_new_words() {
             ..Default::default()
         }];
         let document = extract(backend, &pages);
-        for (_, line) in UPPER.iter().chain(&LOWER).chain([&read]) {
+        let lines = || UPPER.iter().chain(&LOWER).chain([&read]).map(|(_, line)| *line);
+        for line in lines() {
             let printed = document.content.matches(line).count();
             assert_eq!(printed, 1, "{backend}: {line:?} in {:?}", document.content);
         }
+        // A second copy that lost one of its words is no whole line, so the words are counted too.
+        let mut printed: Vec<&str> = document.content.split_whitespace().collect();
+        let mut expected: Vec<&str> = lines().flat_map(str::split_whitespace).collect();
+        printed.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(printed, expected, "{backend}: the words of {:?}", document.content);
     }
 }
 
