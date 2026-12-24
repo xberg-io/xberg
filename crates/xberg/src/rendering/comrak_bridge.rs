@@ -1385,11 +1385,14 @@ fn streamed_table_markdown(
         let table_node = if first {
             build_table(
                 &arena,
-                rows,
-                has_header,
-                attributes,
-                TableRenderMode::Markdown,
-                Some(num_cols),
+                &TableInput {
+                    cells: rows,
+                    cell_annotations: &[],
+                    has_header,
+                    attributes,
+                    mode: TableRenderMode::Markdown,
+                    columns: Some(num_cols),
+                },
             )?
         } else {
             let mut under_header: Vec<Vec<String>> = Vec::with_capacity(rows.len() + 1);
@@ -1397,11 +1400,14 @@ fn streamed_table_markdown(
             under_header.extend(rows.iter().cloned());
             build_table(
                 &arena,
-                &under_header,
-                true,
-                attributes,
-                TableRenderMode::Markdown,
-                Some(num_cols),
+                &TableInput {
+                    cells: &under_header,
+                    cell_annotations: &[],
+                    has_header: true,
+                    attributes,
+                    mode: TableRenderMode::Markdown,
+                    columns: Some(num_cols),
+                },
             )?
         };
         let root = mk(&arena, NodeValue::Document);
@@ -1467,24 +1473,40 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
 /// `|` line — not a valid GFM table, and not parseable as one on re-read.
 /// Callers should fall back to something else (e.g. the table's flat
 /// `markdown` field) rather than emit that.
-fn build_table<'a>(
-    arena: &'a comrak::Arena<'a>,
-    cells: &[Vec<String>],
+#[derive(Clone, Copy)]
+struct TableInput<'a> {
+    cells: &'a [Vec<String>],
+    cell_annotations: &'a [crate::types::TableCellAnnotation],
     has_header: bool,
-    attributes: Option<&ahash::AHashMap<String, String>>,
+    attributes: Option<&'a ahash::AHashMap<String, String>>,
     mode: TableRenderMode,
     columns: Option<usize>,
-) -> Option<&'a AstNode<'a>> {
+}
+
+fn build_table<'a>(arena: &'a comrak::Arena<'a>, input: &TableInput<'_>) -> Option<&'a AstNode<'a>> {
+    let TableInput {
+        cells,
+        cell_annotations,
+        has_header,
+        attributes,
+        mode,
+        columns,
+    } = *input;
     let num_cols = columns.unwrap_or_else(|| cells.iter().map(|r| r.len()).max().unwrap_or(0));
     if num_cols == 0 {
         return None;
     }
     let synthetic_header_rows = usize::from(!has_header && mode == TableRenderMode::Markdown);
     let line_breaks = has_hard_line_breaks(attributes);
-    let mut annotations = super::table_math::read_annotations(attributes, cells);
-    for (cell, scripts) in super::table_scripts::read_annotations(attributes, cells) {
-        annotations.entry(cell).or_default().extend(scripts);
-    }
+    let annotations = if cell_annotations.is_empty() {
+        let mut annotations = super::table_math::read_annotations(attributes, cells);
+        for (cell, scripts) in super::table_scripts::read_annotations(attributes, cells) {
+            annotations.entry(cell).or_default().extend(scripts);
+        }
+        annotations
+    } else {
+        super::table_math::annotations_from_records(cells, cell_annotations)
+    };
 
     let table_node = mk(
         arena,
@@ -1542,10 +1564,15 @@ fn build_retained_grid_html<'a>(
     let grid = crate::types::document_structure::decode_retained_grid(attributes)?;
     let occupied = crate::extraction::derive::validated_table_grid_occupancy(table, &grid)?;
     let anchors: ahash::AHashMap<_, _> = grid.cells.iter().map(|cell| ((cell.row, cell.col), cell)).collect();
-    let mut annotations = super::table_math::read_annotations(attributes, &table.cells);
-    for (position, scripts) in super::table_scripts::read_annotations(attributes, &table.cells) {
-        annotations.entry(position).or_default().extend(scripts);
-    }
+    let annotations = if table.cell_annotations.is_empty() {
+        let mut annotations = super::table_math::read_annotations(attributes, &table.cells);
+        for (position, scripts) in super::table_scripts::read_annotations(attributes, &table.cells) {
+            annotations.entry(position).or_default().extend(scripts);
+        }
+        annotations
+    } else {
+        super::table_math::table_annotations(table)
+    };
     let options = super::markdown::comrak_options();
     let header_rows = closed_header_rows(&grid);
     let row_html = GridHtmlRows {
@@ -2131,6 +2158,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                     };
                     if stream_tables
                         && table_mode == TableRenderMode::Markdown
+                        && table.cell_annotations.is_empty()
                         && matches!(parent.data.borrow().value, NodeValue::Document)
                         && let Some(written) = streamed_table_markdown(doc, &table.cells, has_header, elem_attributes)
                     {
@@ -2140,7 +2168,17 @@ fn build_comrak_ast_with_table_mode<'a>(
                         streamed_table_paragraph = Some(para);
                         continue;
                     }
-                    match build_table(arena, &table.cells, has_header, elem_attributes, table_mode, None) {
+                    match build_table(
+                        arena,
+                        &TableInput {
+                            cells: &table.cells,
+                            cell_annotations: &table.cell_annotations,
+                            has_header,
+                            attributes: elem_attributes,
+                            mode: table_mode,
+                            columns: None,
+                        },
+                    ) {
                         Some(table_node) => {
                             tracing::trace!(table_index, rows = table.cells.len(), "rendering table");
                             parent.append(table_node);

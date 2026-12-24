@@ -946,9 +946,13 @@ pub(crate) struct MixedOcrRun {
     pub(crate) output: MixedOcrOutput,
     /// The route's layout inputs for the native formula pass, keeping only the replaced pages that
     /// hold a formula region. `None` without a formula model, without layout data, on the early
-    /// returns and the `Prepared` path, and when no replaced page holds a formula region.
+    /// returns, and when no replaced page holds a formula region.
     #[cfg(feature = "formula-recognition")]
     pub(crate) formula_layout_inputs: Option<MixedFormulaLayout>,
+    /// The layout inputs a hidden-layer probe resolved for its own read, so the selected-page
+    /// read that keeps its structured page reuses them instead of running layout again.
+    #[cfg(feature = "layout-detection")]
+    pub(crate) layout_inputs: Option<PreparedLayoutInputs>,
 }
 
 /// The layout inputs of a mixed run's replaced pages, with the provider that this run's own layout pass ended on.
@@ -991,7 +995,75 @@ enum MixedLayoutInputs<'a> {
     feature = "pdf",
     feature = "layout-detection"
 ))]
-type PreparedLayoutInputs = (Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>);
+pub(crate) type PreparedLayoutInputs = (Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>);
+
+/// Prepares layout inputs for the pages a selected-page read or hidden-layer probe will OCR.
+/// Other pages keep an empty placeholder raster and detection so page indices stay aligned
+/// without cloning the full document's rasters and detections.
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "layout-detection"
+))]
+pub(crate) fn prepare_layout_inputs_for_pages(
+    images: &[std::sync::Arc<image::RgbImage>],
+    detections: &[crate::layout::DetectionResult],
+    pages: &[u32],
+) -> Option<PreparedLayoutInputs> {
+    if images.is_empty() || pages.is_empty() {
+        return None;
+    }
+    let mut wanted = vec![false; images.len()];
+    for &page in pages {
+        if let Some(index) = page.checked_sub(1).map(|index| index as usize)
+            && index < images.len()
+        {
+            wanted[index] = true;
+        }
+    }
+    if !wanted.iter().any(|&wanted| wanted) {
+        return None;
+    }
+    let placeholder = std::sync::Arc::new(image::RgbImage::new(0, 0));
+    let sparse_images: Vec<_> = images
+        .iter()
+        .enumerate()
+        .map(|(index, image)| {
+            if wanted[index] {
+                std::sync::Arc::clone(image)
+            } else {
+                std::sync::Arc::clone(&placeholder)
+            }
+        })
+        .collect();
+    let sparse_detections = if detections.len() == sparse_images.len() {
+        detections
+            .iter()
+            .enumerate()
+            .map(|(index, detection)| {
+                if wanted[index] {
+                    detection.clone()
+                } else {
+                    crate::layout::DetectionResult::new(0, 0, Vec::new())
+                }
+            })
+            .collect()
+    } else {
+        tracing::warn!(
+            images = sparse_images.len(),
+            detections = detections.len(),
+            "OCR layout input cardinality mismatch; discarding detections while reusing page rasters"
+        );
+        sparse_images
+            .iter()
+            .map(|image| crate::layout::DetectionResult::new(image.width(), image.height(), Vec::new()))
+            .collect()
+    };
+    Some(super::super::prepare_ocr_layout_inputs(
+        sparse_images,
+        sparse_detections,
+    ))
+}
 
 #[cfg(all(
     any(feature = "ocr", feature = "ocr-pipeline"),
@@ -1163,6 +1235,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
     content: &bytes::Bytes,
     config: &ExtractionConfig,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    #[cfg(feature = "layout-detection")] prepared_layout_inputs: Option<&PreparedLayoutInputs>,
     (kept, probe_reads): (
         NativeKeptPages<'_>,
         Option<std::sync::Arc<super::read_reuse::ProbeReads>>,
@@ -1175,6 +1248,11 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
     } = kept;
     let _release_reads = probe_reads.as_ref().and_then(|reads| reads.release_after_final_read());
     let _ = &layout_pages;
+    #[cfg(feature = "layout-detection")]
+    let layout_inputs = match prepared_layout_inputs {
+        Some(inputs) => MixedLayoutInputs::Prepared(Some(inputs)),
+        None => MixedLayoutInputs::Resolve(layout_pages),
+    };
     extract_mixed_ocr_native_with_layout_inputs(
         native_text,
         boundaries,
@@ -1198,10 +1276,19 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
             AllPagesFailedPolicy::PreserveNative
         },
         #[cfg(feature = "layout-detection")]
-        MixedLayoutInputs::Resolve(layout_pages),
+        layout_inputs,
     )
     .await
     .map_err(crate::XbergError::from)
+}
+
+/// Layout inputs a hidden-layer probe may reuse from the native route, or the page selection
+/// its own layout pass should run for when the native route ran none.
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+pub(in crate::extractors::pdf) struct HiddenLayerProbeLayout<'a> {
+    pub(in crate::extractors::pdf) images: Option<&'a [std::sync::Arc<image::RgbImage>]>,
+    pub(in crate::extractors::pdf) detections: Option<&'a [crate::layout::DetectionResult]>,
+    pub(in crate::extractors::pdf) pages: Option<&'a crate::core::layout_pages::LayoutPageSelection>,
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -1211,6 +1298,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
     scanned_pages: &[u32],
     content: &bytes::Bytes,
     config: &ExtractionConfig,
+    #[cfg(feature = "layout-detection")] layout: HiddenLayerProbeLayout<'_>,
 ) -> crate::Result<Option<MixedOcrRun>> {
     if boundaries.is_empty()
         || scanned_pages.is_empty()
@@ -1220,6 +1308,16 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
     }
     let Some(backend) = super::hidden_layer::stock_backend(config) else {
         return Ok(None);
+    };
+    #[cfg(feature = "layout-detection")]
+    let prepared = layout
+        .images
+        .zip(layout.detections)
+        .and_then(|(images, detections)| prepare_layout_inputs_for_pages(images, detections, scanned_pages));
+    #[cfg(feature = "layout-detection")]
+    let layout_inputs = match prepared.as_ref() {
+        Some(prepared) => MixedLayoutInputs::Prepared(Some(prepared)),
+        None => MixedLayoutInputs::Resolve(layout.pages),
     };
     let result = Box::pin(extract_mixed_ocr_native_with_layout_inputs(
         native_text,
@@ -1242,7 +1340,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
         config,
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
-        MixedLayoutInputs::Resolve(None),
+        layout_inputs,
     ))
     .await;
     super::super::ensure_pdf_not_cancelled(config)?;
@@ -1902,6 +2000,8 @@ impl<'a> MixedOcrContext<'a> {
             probe_reads: self.pages.probe_reads.clone(),
             known_full_page_scan: whole_page_raster,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            probing_hidden_layer: self.probing_hidden_layer,
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             detached_recognition_recovery: Some(if self.whole_document_scan {
                 super::orientation_retry::RecognitionRecovery::TableOrProse
             } else if self.automatic_mixed_prose {
@@ -2198,11 +2298,17 @@ fn resolve_mixed_ocr_routing(
 ) -> crate::Result<MixedOcrRouting> {
     let mut ocr_config_resolved = super::resolve_ocr_config(config).into_owned();
     if probing_hidden_layer {
-        ocr_config_resolved.tesseract_config = Some(crate::types::TesseractConfig {
-            output_format: "text".to_owned(),
+        // Without layout the probe publishes literal text and no tables. With layout detection
+        // the page route needs a recognized structured document to apply the layout hints to,
+        // so Tesseract keeps its hOCR-backed output format there. ~keep
+        let mut tesseract = crate::types::TesseractConfig {
             enable_table_detection: false,
             ..Default::default()
-        });
+        };
+        if !mixed_route_layout_active {
+            tesseract.output_format = "text".to_owned();
+        }
+        ocr_config_resolved.tesseract_config = Some(tesseract);
     }
     if ocr_config_resolved.acceleration.is_none() {
         ocr_config_resolved.acceleration = config.acceleration.clone();
@@ -2241,7 +2347,7 @@ fn resolve_mixed_ocr_routing(
     // already-tested code path instead of duplicating pixel-space layout assembly here. This
     // only fires when a real detection is available for this call, so `--layout` producing
     // nothing (gate skipped every page, or no `config.layout`) leaves the fast path untouched.
-    let effective_pipeline = if probing_hidden_layer {
+    let effective_pipeline = if probing_hidden_layer && !mixed_route_layout_active {
         None
     } else if let Some(pipeline) = ocr_config_owned.effective_pipeline() {
         Some(pipeline)
@@ -2541,13 +2647,56 @@ impl MixedOcrContext<'_> {
             .cancel_token
             .as_ref()
             .map(crate::cancellation::CancellationToken::enter_page_loop);
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        let mut longest_batch = std::time::Duration::ZERO;
         for batch_start in (0..self.total).step_by(self.batch_size) {
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            if self.stop_before_batch(batch_start, longest_batch) {
+                break;
+            }
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            let started = web_time::Instant::now();
             if !self.run_page_batch(batch_start).await? {
                 break;
+            }
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            {
+                longest_batch = longest_batch.max(started.elapsed());
             }
         }
         drop(page_loop);
         Ok(())
+    }
+
+    /// For paced reads: whether the time left does not cover one more batch as long as the longest
+    /// so far plus the work after the reads. The pages from `batch_start` on are then recorded as
+    /// unread, and a warning says how many.
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    fn stop_before_batch(&mut self, batch_start: usize, longest_batch: std::time::Duration) -> bool {
+        let Some(token) = self.config.cancel_token.clone() else {
+            return false;
+        };
+        let Some((deadline, end_work)) = token.page_read_pace() else {
+            return false;
+        };
+        if deadline.saturating_duration_since(web_time::Instant::now()) >= longest_batch + end_work {
+            return false;
+        }
+        let pending: Vec<usize> = self.page_indices[batch_start..].to_vec();
+        crate::core::diagnostics::push_warning(
+            &mut self.accumulated_warnings,
+            "timeout",
+            format!(
+                "OCR stopped early to stay within extraction_timeout_secs: {} of {} pages were not read, and \
+                 page {} is the first of them. Their text layer is kept.",
+                pending.len(),
+                self.total,
+                pending[0] + 1
+            ),
+        );
+        token.note_stage_cut();
+        self.mark_pages_unread(Some(token), pending.into_iter());
+        true
     }
 
     fn stop_token(&self) -> Option<crate::cancellation::CancellationToken> {
@@ -3277,6 +3426,8 @@ impl MixedOcrContext<'_> {
             let page_ocr_hints = PageOcrHints {
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
                 probe_reads: self.pages.probe_reads.clone(),
+                #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+                probing_hidden_layer: self.probing_hidden_layer,
                 source_dpi: rendered_page_source_dpi(&self.render_doc, *page_idx, image.width()),
                 known_full_page_scan: crate::pdf::scan_detect::full_page_raster_density(&self.render_doc, *page_idx)
                     .is_some(),
@@ -3386,13 +3537,26 @@ impl MixedOcrContext<'_> {
         }
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         let _ = read_evidence;
+        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+        if let Some(share) = read_evidence.hidden_layer_alignment {
+            self.hidden_layer_alignment.insert(page_number, share);
+        }
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         if let Some(matched) = read_evidence.matched_layer_occurrences {
             self.matched_layer_occurrences.insert(page_number, matched);
         }
         self.band_redrawn_rows.extend(read_evidence.band_redrawn_rows);
-        if noise_verdicts.iter().any(|verdict| !verdict.discarded) {
-            self.noise_verdict_pages.insert(page_number);
+        let page_index = (page_number - 1) as usize;
+        if let Some(verdict) = noise_verdicts.iter().find(|verdict| verdict.page_index == page_index) {
+            if !verdict.discarded {
+                self.noise_verdict_pages.insert(page_number);
+            }
+            if verdict.low_confidence {
+                self.low_confidence_pages.insert(page_number);
+            }
+            if verdict.dictionary_noise {
+                self.dictionary_noise_pages.insert(page_number);
+            }
         }
         if let Some(metadata) = preprocessing.into_values().next() {
             self.preprocessing_by_page.insert(page_number, metadata);
@@ -4929,6 +5093,9 @@ impl MixedOcrContext<'_> {
     /// actual producing backend. Assess only the direct single-backend route here to avoid
     /// duplicate warnings and guessed pipeline confidence semantics. ~keep
     fn assess_direct_backend_reads(&mut self) {
+        if self.effective_pipeline.is_some() {
+            return;
+        }
         let Some(producing_backend) = self.backend.as_ref() else {
             return;
         };
@@ -5994,16 +6161,37 @@ impl MixedOcrContext<'_> {
         let result = apply_ocr_page_replacements(self.native_text, self.boundaries, &accepted_replacements);
         self.page_failures.sort_by_key(|failure| failure.page);
         #[cfg(feature = "formula-recognition")]
-        let formula_layout_inputs = formula_layout_inputs_for_replaced_pages(
-            self.resolved_layout_inputs.take(),
-            &accepted_replacements,
-            self.config,
-        )
-        .map(|(images, detections)| MixedFormulaLayout {
-            images,
-            detections,
-            acceleration_override: self.resolved_layout_acceleration.take(),
-        });
+        let formula_layout_inputs = if self.pages.hidden_layer_backend.is_some() {
+            None
+        } else if self.resolved_layout_inputs.is_some() {
+            formula_layout_inputs_for_replaced_pages(
+                self.resolved_layout_inputs.take(),
+                &accepted_replacements,
+                self.config,
+            )
+            .map(|(images, detections)| MixedFormulaLayout {
+                images,
+                detections,
+                acceleration_override: self.resolved_layout_acceleration.take(),
+            })
+        } else {
+            let prepared = formula_layout_inputs_for_prepared_replaced_pages(
+                self.layout_inputs_for_mixed(),
+                &accepted_replacements,
+                self.config,
+            );
+            prepared.map(|(images, detections)| MixedFormulaLayout {
+                images,
+                detections,
+                acceleration_override: self.resolved_layout_acceleration.take(),
+            })
+        };
+        #[cfg(feature = "layout-detection")]
+        let layout_inputs = if self.pages.hidden_layer_backend.is_some() {
+            self.resolved_layout_inputs.take()
+        } else {
+            None
+        };
         MixedOcrRun {
             output: (
                 result,
@@ -6023,6 +6211,8 @@ impl MixedOcrContext<'_> {
             ),
             #[cfg(feature = "formula-recognition")]
             formula_layout_inputs,
+            #[cfg(feature = "layout-detection")]
+            layout_inputs,
         }
     }
 }
@@ -6045,8 +6235,49 @@ impl MixedOcrRun {
             ),
             #[cfg(feature = "formula-recognition")]
             formula_layout_inputs: None,
+            #[cfg(feature = "layout-detection")]
+            layout_inputs: None,
         }
     }
+}
+
+/// Clones the layout inputs of the replaced pages that hold a formula region from borrowed
+/// `Prepared` layout inputs. Other pages keep an empty placeholder raster and detection.
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "formula-recognition"
+))]
+pub(super) fn formula_layout_inputs_for_prepared_replaced_pages(
+    inputs: Option<&PreparedLayoutInputs>,
+    replaced_pages: &ahash::AHashMap<u32, String>,
+    config: &ExtractionConfig,
+) -> Option<PreparedLayoutInputs> {
+    crate::extractors::pdf::formula_model_in_effect(config)?;
+    let (images, detections) = inputs?;
+    let mut any_formula_page = false;
+    let mut kept_images = Vec::with_capacity(images.len());
+    let mut kept_detections = Vec::with_capacity(detections.len());
+    for (page_idx, (image, detection)) in images.iter().zip(detections).enumerate() {
+        let has_formula = detection
+            .detections
+            .iter()
+            .any(|region| matches!(region.class_name, crate::layout::LayoutClass::Formula));
+        if has_formula && replaced_pages.contains_key(&(page_idx as u32 + 1)) {
+            any_formula_page = true;
+            kept_images.push(image.clone());
+            kept_detections.push(detection.clone());
+        } else {
+            kept_images.push(image::DynamicImage::new_rgb8(0, 0));
+            kept_detections.push(crate::layout::DetectionResult {
+                page_width: detection.page_width,
+                page_height: detection.page_height,
+                detections: Vec::new(),
+                deformation: detection.deformation.clone(),
+            });
+        }
+    }
+    any_formula_page.then_some((kept_images, kept_detections))
 }
 
 /// Keeps the layout inputs of the replaced pages that hold a formula region, so the formula pass
@@ -6644,7 +6875,7 @@ fn budget_retry_backend(
     // to validate before a source retry could replace the read. ~keep
     if !render_refused_by_source_image_budget(&failed.error)
         || config.requests_scanned_pages()
-        || !super::document::native_preservation_is_automatic(config, 1)
+        || !super::document::budget_recovery_preserves_native(config, 1)
         || config.pages.as_ref().is_some_and(|pages| pages.insert_page_markers)
         || !uses_default_ocr_pipeline(ocr)
         // A language change is a different recognition request, not a render recovery. ~keep
@@ -6798,6 +7029,9 @@ pub(crate) struct PageOcrHints {
     pub(crate) standalone_image: bool,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     pub(crate) detached_recognition_recovery: Option<super::orientation_retry::RecognitionRecovery>,
+    /// The page is read by the hidden-layer probe, so its alignment with the native layer is evidence.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    pub(crate) probing_hidden_layer: bool,
     /// One-indexed document page numbers selected by automatic fabricated-map routing.
     pub(crate) single_block_pages: Option<std::sync::Arc<std::collections::HashSet<u32>>>,
     /// Readable text layers by one-indexed document page, for a whole-document run. After the run
@@ -6903,6 +7137,9 @@ pub(super) struct OcrReadEvidence {
     /// For each margin-only page, the keys of the OCR rows that read only glyph ink of the text layer over a
     /// flat ground (see `redrawn_row_keys`).
     band_redrawn_rows: ahash::AHashMap<u32, ahash::AHashSet<String>>,
+    /// The share of a probed page's hidden layer words that lie on a word of the read.
+    #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+    hidden_layer_alignment: Option<f64>,
 }
 
 #[cfg(all(
@@ -7672,39 +7909,8 @@ fn xobject_recovery_page_document(
 }
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]
-mod xobject_recovery_page_document_tests {
-    use super::*;
-    use crate::types::internal::ElementKind;
-
-    /// #3499: a joined parsed document becomes the page as it is, on its page.
-    #[test]
-    fn a_joined_document_is_the_page_document() {
-        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
-        builder.push_heading(2, "Minutes", None, None);
-        builder.push_table_from_cells(&[vec!["a".to_owned()]], None, None);
-        let page = xobject_recovery_page_document(Some(builder.build()), "ignored flat text", 3);
-        let kinds: Vec<_> = page.elements.iter().map(|element| element.kind).collect();
-        assert_eq!(
-            kinds,
-            [ElementKind::Heading { level: 2 }, ElementKind::Table { table_index: 0 }]
-        );
-        assert!(page.elements.iter().all(|element| element.page == Some(3)));
-        assert_eq!(page.tables[0].page_number, 3);
-    }
-
-    /// Without a joined document the page is the flat recovered text, one block per paragraph.
-    #[test]
-    fn without_a_joined_document_the_page_is_the_flat_text() {
-        let page = xobject_recovery_page_document(None, "# Minutes\n\nBody.", 3);
-        let texts: Vec<_> = page.elements.iter().map(|element| element.text.as_str()).collect();
-        assert_eq!(texts, ["# Minutes", "Body."]);
-        assert!(
-            page.elements
-                .iter()
-                .all(|element| matches!(element.kind, ElementKind::OcrText { .. }))
-        );
-    }
-}
+#[path = "pipeline/xobject_recovery_page_document_tests.rs"]
+mod xobject_recovery_page_document_tests;
 
 /// Last-resort image-XObject recovery for the OCR *pipeline* route, used when every stage
 /// failed outright (#1444).
@@ -7849,205 +8055,12 @@ fn plain_budget_recovery_list_document(
 }
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]
-mod plain_budget_recovery_list_document_tests {
-    use super::*;
-
-    const NOTES: &str = "GENERAL NOTES\n\n1. All lot lines are shown for\n\n1\n\nplanning purposes only.";
-
-    fn plain(backend: &str) -> String {
-        let mut recovery = PipelineXObjectRecoveryOutcome::new(1);
-        recovery.page_texts[0] = NOTES.to_owned();
-        let config = ExtractionConfig {
-            output_format: crate::core::config::OutputFormat::Plain,
-            ocr: Some(crate::core::config::OcrConfig {
-                backend: backend.to_owned(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let document = plain_budget_recovery_list_document(&recovery, &config).expect("the notes hold a list item");
-        crate::extraction::derive::derive_extraction_result(document, false, crate::core::config::OutputFormat::Plain)
-            .content
-    }
-
-    /// The built-in Tesseract's default route reads each page through the synthesized
-    /// Tesseract-to-Paddle pipeline when Paddle is compiled in; that route keeps every recovered
-    /// block its own paragraph, so a numbered note is not joined to the next block.
-    #[test]
-    fn recovered_notes_keep_the_paragraphs_of_the_default_route_of_their_backend() {
-        let listed = "GENERAL NOTES\n\n1. All lot lines are shown for\n1\n\nplanning purposes only.";
-        let tesseract = if cfg!(paddle_ocr) { NOTES } else { listed };
-        assert_eq!(plain("tesseract"), tesseract);
-        assert_eq!(plain("budget-recovery-custom-backend"), listed);
-    }
-}
+#[path = "pipeline/plain_budget_recovery_list_document_tests.rs"]
+mod plain_budget_recovery_list_document_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]
-mod recovered_document_tests {
-    use super::*;
-    use crate::types::internal::InternalDocument;
-
-    /// One page's embedded-image retry as the multi-page recovery receives it.
-    fn read(
-        text: &str,
-        document: Option<InternalDocument>,
-        tables: Vec<crate::types::Table>,
-    ) -> XObjectRecoveryOutcome {
-        XObjectRecoveryOutcome {
-            text: text.to_owned(),
-            text_outside_tables: text.to_owned(),
-            attempted: 1,
-            images: Vec::new(),
-            llm_usage: Vec::new(),
-            tables,
-            formulas: Vec::new(),
-            image_preprocessing: None,
-            tesseract_psm: None,
-            failure_causes: Vec::new(),
-            warnings: Vec::new(),
-            mean_confidence: None,
-            read_is_noise: false,
-            document,
-        }
-    }
-
-    fn parsed_page(heading: &str) -> InternalDocument {
-        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
-        builder.push_heading(1, heading, None, None);
-        builder.build()
-    }
-
-    fn table_on(page_number: u32) -> crate::types::Table {
-        crate::types::Table {
-            cells: vec![vec!["Item".to_owned()]],
-            page_number,
-            ..Default::default()
-        }
-    }
-
-    fn headings(document: &InternalDocument) -> Vec<&str> {
-        document
-            .elements
-            .iter()
-            .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Heading { .. }))
-            .map(|element| element.text.as_str())
-            .collect()
-    }
-
-    /// A page with text that kept only flat text would drop out of the joined document, so the page
-    /// set stays flat. A page with no text and no document does not count as flat text.
-    #[test]
-    fn a_page_set_with_an_unparsed_text_page_stays_flat() {
-        let mut flat_beside_parsed = PipelineXObjectRecoveryOutcome::new(2);
-        append_pipeline_xobject_page(
-            &mut flat_beside_parsed,
-            read("Minutes", Some(parsed_page("Minutes")), vec![]),
-            0,
-            0,
-            false,
-        );
-        append_pipeline_xobject_page(
-            &mut flat_beside_parsed,
-            read("Flat second page.", None, vec![]),
-            1,
-            1,
-            false,
-        );
-        assert!(flat_beside_parsed.recovered_document().is_none());
-
-        let mut blank_beside_parsed = PipelineXObjectRecoveryOutcome::new(2);
-        append_pipeline_xobject_page(
-            &mut blank_beside_parsed,
-            read("Minutes", Some(parsed_page("Minutes")), vec![]),
-            0,
-            0,
-            false,
-        );
-        let joined = blank_beside_parsed
-            .recovered_document()
-            .expect("a blank page beside a parsed page does not keep the recovery flat");
-        assert_eq!(headings(&joined), ["Minutes"]);
-
-        let mut whitespace_beside_parsed = PipelineXObjectRecoveryOutcome::new(2);
-        append_pipeline_xobject_page(
-            &mut whitespace_beside_parsed,
-            read("Minutes", Some(parsed_page("Minutes")), vec![]),
-            0,
-            0,
-            false,
-        );
-        append_pipeline_xobject_page(
-            &mut whitespace_beside_parsed,
-            read("  \n\t ", None, vec![]),
-            1,
-            1,
-            false,
-        );
-        let joined = whitespace_beside_parsed
-            .recovered_document()
-            .expect("a page of whitespace beside a parsed page does not keep the recovery flat");
-        assert_eq!(headings(&joined), ["Minutes"]);
-
-        let mut both_parsed = PipelineXObjectRecoveryOutcome::new(2);
-        for (page, heading) in [(0, "First"), (1, "Second")] {
-            append_pipeline_xobject_page(
-                &mut both_parsed,
-                read(heading, Some(parsed_page(heading)), vec![]),
-                page,
-                page,
-                false,
-            );
-        }
-        let joined = both_parsed
-            .recovered_document()
-            .expect("every page with text is parsed");
-        assert_eq!(headings(&joined), ["First", "Second"]);
-    }
-
-    /// A recovered table of a page with no parsed document has no place in the joined document, so
-    /// the whole recovery stays flat. The same table on the parsed page does not.
-    #[test]
-    fn a_table_on_an_unparsed_page_keeps_the_recovery_flat() {
-        let recovery = |table_page: u32| {
-            let mut recovery = PipelineXObjectRecoveryOutcome::new(2);
-            append_pipeline_xobject_page(
-                &mut recovery,
-                read("Minutes", Some(parsed_page("Minutes")), vec![]),
-                0,
-                0,
-                false,
-            );
-            append_pipeline_xobject_page(&mut recovery, read("", None, vec![table_on(table_page)]), 1, 1, false);
-            recovery
-        };
-        assert!(recovery(2).recovered_document().is_none());
-        assert!(recovery(1).recovered_document().is_some());
-    }
-
-    /// The page document of a page read through a later slot of the recovery belongs to the page it
-    /// was read from: a table on document page 3 sits on a parsed page when the third page of the
-    /// document was read into the first slot.
-    #[test]
-    fn a_recovered_page_is_numbered_by_its_document_page() {
-        let recovery = |table_page: u32| {
-            let mut recovery = PipelineXObjectRecoveryOutcome::new(1);
-            append_pipeline_xobject_page(
-                &mut recovery,
-                read("Minutes", Some(parsed_page("Minutes")), vec![table_on(table_page)]),
-                2,
-                0,
-                false,
-            );
-            recovery
-        };
-        let joined = recovery(3)
-            .recovered_document()
-            .expect("the table is on the page that was read");
-        assert_eq!(headings(&joined), ["Minutes"]);
-        assert!(joined.elements.iter().all(|element| element.page == Some(3)));
-        assert!(recovery(1).recovered_document().is_none());
-    }
-}
+#[path = "pipeline/recovered_document_tests.rs"]
+mod recovered_document_tests;
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) struct XObjectRecoveryContext<'a> {
@@ -9549,6 +9562,8 @@ async fn run_ocr_pipeline_stages(
                         matched_layer_occurrences: read_evidence.matched_layer_occurrences,
                         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                         number_primary_text: read_evidence.number_primary_text,
+                        #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+                        hidden_layer_alignment: read_evidence.hidden_layer_alignment,
                         retained_hocr_read: read_evidence.retained_hocr_read,
                         #[cfg(all(
                             test,
@@ -10885,165 +10900,8 @@ mod time_limit_run_error_tests;
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]
-mod in_flight_page_tests {
-    use super::*;
-    use crate::cancellation::CancellationToken;
-    use std::time::Duration;
-    use tokio::task::JoinSet;
-
-    #[tokio::test]
-    async fn queued_ocr_error_keeps_pre_deadline_classification() {
-        let token = CancellationToken::new();
-        let worker_token = token.clone();
-        let (completed, wait) = tokio::sync::oneshot::channel();
-        let mut join_set = JoinSet::new();
-        join_set.spawn(async move {
-            let completion = capture_ocr_completion(
-                Err::<(), _>(crate::XbergError::Ocr {
-                    message: "original OCR error".to_string(),
-                    source: None,
-                }),
-                Some(&worker_token),
-            );
-            completed.send(()).unwrap();
-            completion
-        });
-        wait.await.unwrap();
-        token.set_deadline(web_time::Instant::now());
-        assert!(token.time_limit_reached());
-
-        let (result, expired) = join_set.join_next().await.unwrap().unwrap();
-        assert!(matches!(result, Err(crate::XbergError::Ocr { message, .. }) if message == "original OCR error"));
-        assert!(expired.is_none());
-    }
-
-    /// A page task that takes `secs` of (paused, virtual) time.
-    fn slow_pages(secs: &[u64]) -> JoinSet<usize> {
-        let mut join_set = JoinSet::new();
-        for (page, &secs) in secs.iter().enumerate() {
-            join_set.spawn(async move {
-                tokio::time::sleep(Duration::from_secs(secs)).await;
-                page
-            });
-        }
-        join_set
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn cancellation_interrupts_the_wait_for_a_stuck_page_during_soft_stop() {
-        let token = CancellationToken::new();
-        token.request_stop();
-        let mut join_set = JoinSet::new();
-        join_set.spawn(std::future::pending::<()>());
-        let started = tokio::time::Instant::now();
-        let mut abandon_at = None;
-        let caller = token.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(STOP_POLL_INTERVAL * 2).await;
-            caller.cancel();
-        });
-
-        let outcome = next_page_task(&mut join_set, Some(&token), &mut abandon_at).await;
-
-        assert!(token.is_cancelled());
-        assert!(
-            started.elapsed() <= STOP_POLL_INTERVAL * 3,
-            "cancellation did not interrupt the page wait"
-        );
-        assert!(matches!(outcome, NextPageTask::Cancelled));
-        assert!(join_set.join_next().await.unwrap().unwrap_err().is_cancelled());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_batch_without_a_stop_is_awaited_to_its_end() {
-        let token = CancellationToken::new();
-        let mut join_set = slow_pages(&[1, 60]);
-        let mut abandon_at = None;
-
-        let mut finished = Vec::new();
-        loop {
-            match next_page_task(&mut join_set, Some(&token), &mut abandon_at).await {
-                NextPageTask::Finished(page) => finished.push(page.unwrap()),
-                NextPageTask::Drained => break,
-                NextPageTask::Cancelled => panic!("no cancellation was requested"),
-                NextPageTask::Abandoned => panic!("no stop was requested"),
-            }
-        }
-        assert_eq!(finished, [0, 1]);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_stop_abandons_the_pages_still_in_flight_after_the_grace_and_keeps_the_finished_ones() {
-        let token = CancellationToken::new();
-        let mut join_set = slow_pages(&[1, 600]);
-        let mut abandon_at = None;
-        let started = tokio::time::Instant::now();
-
-        let first = next_page_task(&mut join_set, Some(&token), &mut abandon_at).await;
-        assert!(
-            matches!(first, NextPageTask::Finished(Ok(0))),
-            "the quick page finishes first"
-        );
-
-        token.request_stop();
-        let second = next_page_task(&mut join_set, Some(&token), &mut abandon_at).await;
-
-        assert!(
-            matches!(second, NextPageTask::Abandoned),
-            "the slow page must be given up"
-        );
-        let waited = started.elapsed();
-        assert!(
-            waited < Duration::from_secs(1) + IN_FLIGHT_PAGE_GRACE + STOP_POLL_INTERVAL * 2,
-            "the batch was awaited for {waited:?}, past the in-flight grace"
-        );
-        assert!(
-            join_set.join_next().await.is_none() || join_set.is_empty(),
-            "the slow task was aborted"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_page_that_finishes_inside_the_grace_after_a_stop_is_kept() {
-        let token = CancellationToken::new();
-        token.request_stop();
-        let mut join_set = slow_pages(&[2]);
-        let mut abandon_at = None;
-
-        let outcome = next_page_task(&mut join_set, Some(&token), &mut abandon_at).await;
-
-        assert!(matches!(outcome, NextPageTask::Finished(Ok(0))));
-    }
-
-    #[test]
-    fn unread_pages_are_recorded_as_failures_with_the_time_limit_error() {
-        let token = CancellationToken::new();
-        let mut failures = Vec::new();
-        let mut errors = ahash::AHashMap::new();
-
-        mark_pages_unread(
-            Some(&token),
-            [4usize, 2].into_iter(),
-            &mut failures,
-            &mut errors,
-            |page| page == 2,
-        );
-
-        assert_eq!(token.first_unread_page(), Some(3));
-        assert_eq!(failures.len(), 2);
-        assert!(
-            failures
-                .iter()
-                .all(|failure| failure.error == TIME_LIMIT_UNREAD_PAGE_ERROR)
-        );
-        assert!(matches!(errors.get(&4), Some(crate::XbergError::Timeout { .. })));
-        let recovered: Vec<_> = failures
-            .iter()
-            .map(|failure| (failure.page, failure.recovered))
-            .collect();
-        assert!(recovered.contains(&(3, true)) && recovered.contains(&(5, false)));
-    }
-}
+#[path = "pipeline/in_flight_page_tests.rs"]
+mod in_flight_page_tests;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn orientation_retry_page_eligible(
     whole_page_raster: bool,
@@ -11069,180 +10927,8 @@ fn layout_orientation_retry_uses_each_siblings_frame() {
 }
 
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-mod mixed_fallback_furniture_tests {
-    use super::*;
-    use crate::core::config::ContentFilterConfig;
-    use crate::pdf::hierarchy::SegmentData;
-    use crate::pdf::structure::types::{PdfLine, PdfParagraph};
-
-    fn paragraph(text: &str, (left, bottom, right, top): (f32, f32, f32, f32)) -> PdfParagraph {
-        let segment = SegmentData {
-            text: text.to_string(),
-            x: left,
-            y: bottom,
-            width: right - left,
-            height: top - bottom,
-            font_size: 12.0,
-            is_bold: false,
-            is_italic: false,
-            is_monospace: false,
-            baseline_y: bottom,
-            rotation_degrees: 0.0,
-            assigned_role: None,
-            ocr_heading_spans: None,
-            heading_text: None,
-            ink_extent: None,
-            text_style: None,
-            inferred_space_offsets: Vec::new(),
-        };
-        PdfParagraph {
-            text: String::new(),
-            lines: vec![PdfLine {
-                native_scripts: Vec::new(),
-                segments: vec![segment],
-                baseline_y: Some(bottom),
-                dominant_font_size: 12.0,
-                is_bold: false,
-                is_monospace: false,
-            }],
-            dominant_font_size: 12.0,
-            heading_level: None,
-            is_bold: false,
-            is_list_item: false,
-            is_code_block: false,
-            is_formula: false,
-            is_page_furniture: false,
-            layout_class: None,
-            layout_region_path: None,
-            ocr_source_spans: Vec::new(),
-            caption_for: None,
-            block_bbox: Some((left, bottom, right, top)),
-            word_count: text.split_whitespace().count(),
-        }
-    }
-
-    fn body_text(index: usize) -> &'static str {
-        match index {
-            0 => "The harbour committee recorded exactly one hundred arrivals for the southern market this evening.",
-            1 => "The orchard committee recorded exactly one hundred shipments for the northern market this morning.",
-            _ => "The railway committee recorded exactly one hundred departures for the western market this afternoon.",
-        }
-    }
-
-    fn text(paragraph: &PdfParagraph) -> String {
-        paragraph
-            .lines
-            .iter()
-            .flat_map(|line| &line.segments)
-            .map(|segment| segment.text.as_str())
-            .collect()
-    }
-
-    /// A page recognition read from a raster stores its paragraphs in raster pixels (here
-    /// 2x the 612x792pt page). The furniture pass must still see the header and the footer
-    /// in the band it knows: the header survives because it is included, the footer goes.
-    #[test]
-    fn raster_scaled_fallback_keeps_the_header_and_drops_the_footer() {
-        let page_numbers = [1u32, 2, 3];
-        let raster: ahash::AHashMap<u32, (u32, u32)> = page_numbers.iter().map(|&page| (page, (1224, 1584))).collect();
-        let mut pages: Vec<Vec<PdfParagraph>> = page_numbers
-            .iter()
-            .map(|&page_number| {
-                vec![
-                    paragraph("ACME ANNUAL REPORT 2026", (100.0, 1500.0, 800.0, 1520.0)),
-                    paragraph(body_text(page_number as usize - 1), (100.0, 700.0, 1100.0, 800.0)),
-                    paragraph(
-                        &format!("CONFIDENTIAL - PAGE {page_number}"),
-                        (100.0, 40.0, 500.0, 60.0),
-                    ),
-                ]
-            })
-            .collect();
-        let header_bbox = pages[0][0].block_bbox;
-
-        strip_fallback_furniture_in_page_points(
-            &mut pages,
-            &page_numbers,
-            &raster,
-            |_| false,
-            |_| (612.0, 792.0),
-            &[792.0; 3],
-            &ContentFilterConfig {
-                include_headers: true,
-                include_footers: false,
-                ..Default::default()
-            },
-        );
-
-        for page in &pages {
-            assert!(
-                page.iter().any(|paragraph| text(paragraph).contains("ACME")),
-                "include_headers keeps the running header: {:?}",
-                page.iter().map(text).collect::<Vec<_>>()
-            );
-            assert!(
-                !page.iter().any(|paragraph| text(paragraph).contains("CONFIDENTIAL")),
-                "the excluded footer must be stripped: {:?}",
-                page.iter().map(text).collect::<Vec<_>>()
-            );
-            assert!(
-                page.iter().any(|paragraph| text(paragraph).contains("committee")),
-                "body text must survive"
-            );
-        }
-        assert_eq!(
-            pages[0][0].block_bbox, header_bbox,
-            "the surviving header geometry must be back in the raster frame"
-        );
-    }
-
-    /// #3898: the mixed route hands the document-global heuristic raster-pixel paragraphs
-    /// (300 dpi, 2550x3300 for a 612x792pt page) with page heights in points. Read against
-    /// 792pt, a form line at pixel y 1600 sits in the top band, so repeating on every page
-    /// it was dropped as running furniture from all but the first.
-    #[test]
-    fn heuristic_furniture_pass_keeps_a_repeated_body_line_read_from_a_raster() {
-        let page_numbers = [1u32, 2, 3, 4];
-        let raster: ahash::AHashMap<u32, (u32, u32)> = page_numbers.iter().map(|&page| (page, (2550, 3300))).collect();
-        let pages: Vec<Vec<PdfParagraph>> = page_numbers
-            .iter()
-            .map(|&page_number| {
-                let mut heading = paragraph(
-                    &format!("Intake Section {page_number}"),
-                    (300.0, 2700.0, 1500.0, 2760.0),
-                );
-                heading.heading_level = Some(2);
-                vec![
-                    heading,
-                    paragraph(body_text(page_number as usize - 1), (300.0, 2400.0, 2250.0, 2600.0)),
-                    paragraph("Field 4:", (300.0, 1600.0, 600.0, 1640.0)),
-                ]
-            })
-            .collect();
-        let config = ExtractionConfig {
-            output_format: crate::core::config::OutputFormat::Markdown,
-            content_filter: Some(ContentFilterConfig::default()),
-            ..ExtractionConfig::default()
-        };
-
-        let doc = heuristically_restructured_ocr_pages_with_furniture_strip(&pages, &[], &config, |pages, filter| {
-            strip_fallback_furniture_in_page_points(
-                pages,
-                &page_numbers,
-                &raster,
-                |_| false,
-                |_| (612.0, 792.0),
-                &[792.0; 4],
-                filter,
-            );
-        })
-        .expect("pages that already carry headings are assembled once the furniture pass ran");
-
-        let plain = crate::rendering::render_plain(&doc);
-        assert_eq!(plain.matches("Field 4:").count(), 4, "{plain}");
-        assert_eq!(plain.matches("Intake Section").count(), 4, "{plain}");
-    }
-}
+#[path = "pipeline/mixed_fallback_furniture_tests.rs"]
+mod mixed_fallback_furniture_tests;
 
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod matched_layer_evidence_tests {

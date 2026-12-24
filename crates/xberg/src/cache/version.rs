@@ -239,8 +239,40 @@
 /// Invalidate cached OCR results of scanned pages whose second read lost a heading inside a table's box (#4608). ~keep
 /// Invalidate cached PDF results with document structure whose text runs lacked the colour and font annotations (#4520, #4521). ~keep
 /// Invalidate cached OCR results and PDFs whose second read repeated words of the first (#4780), and PDFs that split a word cut by a hyphen at a column break (#4821). ~keep
+/// Invalidate cached PDFs whose two-column pages were cut at different lines and whose equation number was a heading (#4549). ~keep
+/// Invalidate cached spreadsheets whose formula metadata counted cell references from the first formula cell (#4840). ~keep
+/// Invalidate cached spreadsheets that lost their short sheets when other sheets were far over the cell limit (#4837). ~keep
+/// Invalidate cached KML and KMZ results whose structured output lacks the names of the data fields (#4835). ~keep
+/// Invalidate cached spreadsheets whose external formula warning counted its cell from the start of the extracted table (#4845). ~keep
+/// Invalidate cached RST and Markdown results whose table cells kept raw markup or lost links and code spans, and RST results whose comments below a list-item or field directive showed (#4850, #4858). ~keep
+/// Invalidate cached PDFs whose turned CTM with a flipped Tm dropped a vertical pagination-tagged label in the page body (#4859). ~keep
+/// Invalidate cached RST results that lacked the text on a directive's line, or that ended a comment or a directive in the wrong place (#4784), and those that read a line right under a simple table as a row, or whose plain text lacked the source line of a link target or the label of a citation (#4602). ~keep
+/// Invalidate cached RST results that read a heading underlined with colons as text (#4839). ~keep
+/// Invalidate cached OCR results of turned scans whose long first read was kept as noise (#4849). ~keep
+/// Invalidate cached spreadsheets whose final view expanded far-apart cells into a dense table (#4869). ~keep
+/// Invalidate cached PDFs that lost a vertical-writing text column near the left edge of its page (#4866). ~keep
+/// Invalidate cached PDFs whose sideways line in a column gutter was measured by its flattened box and split the next column's sentence (#4864). ~keep
+/// Invalidate cached OCR results of transparent images whose dark labels over transparent pixels stored as black were read as black on black (#4868). ~keep
+/// Invalidate cached DOC results that lost table row ends or list bindings stored in the Data stream (#4861). ~keep
+/// Invalidate cached DOC results that kept table rows together when Word stored row ends via sprmPTableProps (#4942). ~keep
+/// Invalidate cached PDFs whose partial hidden text layer was not recovered with its headings and tables (#4812). ~keep
+/// Invalidate cached OCR results of scanned tables whose unbinarized retry duplicated dot-leader rows (#4851). ~keep
+/// Invalidate cached RST results that dropped a literal `..` line below a note in a list item or field (#4888). ~keep
+/// Invalidate cached PDFs whose CNS-EUC-H or CNS-EUC-V text was decoded as Big5 (#4890). ~keep
+/// Invalidate cached PDFs whose Form XObject `/BBox` clip judged a word after a leading `TJ` offset at the array origin instead of the moved pen (#4904). ~keep
+/// Invalidate cached PDFs that lost a vertical-writing text column whose lower end fell past the page bottom or into the bottom margin (#4908). ~keep
+/// Invalidate cached results whose forced-OCR request was served with the native text layer by a build without OCR support (#4880). ~keep
+/// Invalidate cached OCR results of scanned pages whose unbinarized retry hid a whole second-read word behind a fragmented or weaker default-read box (#4910). ~keep
+/// Invalidate cached PDFs whose runs after a leading `TJ` offset started at the moved pen, which turned a page of formulas into a table: that change is taken out again (#4904). ~keep
+/// Invalidate cached OCR results of scanned pages that lost a printed line when the unbinarized retry added a word to it (#4949). ~keep
+/// Invalidate cached PDFs that printed the words of a picture over a text layer a second time (#4897). ~keep
+/// Invalidate cached PDFs whose scan text layer printed with glued words (#4803). ~keep
+/// Invalidate cached PDFs that lacked the text under a layout artifact tag (#4796). ~keep
+/// Invalidate cached PDFs whose list lines joined after an end mark, or whose custom markup format name gave text without headings, lists and tables (#4609). ~keep
+/// Invalidate cached PDFs whose hidden text layer of one symbol was returned in place of the text of the page (#4720). ~keep
+/// Invalidate cached PDF results that lacked the captions of push buttons (#4792). ~keep
 /// Invalidate cached OCR results of poor scan pages whose merged second read dropped words or mixed rows (#4683). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 137;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 169;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -474,6 +506,9 @@ mod tests {
         (124, "b8fa28e0e2afc5a3df97ac050ca10a243b8e03f8db82cb45c270085e94f61a23"),
         (132, "d70bcc46a1580a51536b127cce32359326f0e8074cd6a6fc0be1f0a12699cde4"),
         (133, "ef8cbb5e0ea2bb00e6504d5700eacb56b16b322477d3b7db19e2b8dd388d23eb"),
+        (137, "0366676bd5b8dcd0f1aae7a49d07da0d6f203611d7851d3d3ff114db9b154386"),
+        (166, "f2fdd36791b2e5a399358a971420762591daf1155902f88546c8e31b8477bd41"),
+        (167, "f6a5fc88bab9bbb034833a57d1384005cddfcb6cd025d851c917b92a453d1a70"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

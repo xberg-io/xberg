@@ -42,6 +42,8 @@ mod unreadable_script;
 mod whole_document_hints_tests;
 #[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
 pub(crate) use layout_runner::inherit_test_selected_page_detections;
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(crate) use native_auto_route::layer_holds_no_text;
 pub(crate) mod ocr;
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 mod outline_ocr;
@@ -4307,6 +4309,8 @@ impl PdfExtractor {
                     #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                     native_only: &mut native_only_layout_inputs,
                 },
+                #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+                probe_layout_inputs: None,
             },
             &mut routing,
             native_text,
@@ -4725,8 +4729,17 @@ impl PdfExtractor {
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        if extraction_method == ExtractionMethod::Native {
-            crate::extraction::image_ocr::pdf_gap::publish(native_output.image_gap);
+        {
+            // A page of a mixed document that OCR did not read still prints its layer beside its
+            // pictures, so the layer words go out for that document too. ~keep
+            let published = match extraction_method {
+                ExtractionMethod::Native => native_output.image_gap,
+                _ => crate::extraction::image_ocr::pdf_gap::Published {
+                    layer_words: native_output.image_gap.layer_words,
+                    ..Default::default()
+                },
+            };
+            crate::extraction::image_ocr::pdf_gap::publish(published);
         }
         Ok(doc)
     }

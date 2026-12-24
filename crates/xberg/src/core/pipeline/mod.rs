@@ -737,6 +737,19 @@ async fn run_pipeline_impl(
         not(target_arch = "wasm32")
     ))]
     let mut image_gap_text = None;
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let mut word_boxes = crate::extraction::image_ocr::WordBoxes::wanted_of(placement.layer_words.keys().copied());
+    #[cfg(all(
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(all(feature = "pdf", not(target_arch = "wasm32")))
+    ))]
+    let mut word_boxes = crate::extraction::image_ocr::WordBoxes::default();
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     if config.runs_ocr_on_embedded_images() && !doc.images.is_empty() {
         let image_positions = image_ocr_positions(&doc);
@@ -758,6 +771,7 @@ async fn run_pipeline_impl(
                 backend,
                 config,
                 &native,
+                &mut word_boxes,
                 &mut doc.processing_warnings,
             ))
             .await?;
@@ -803,6 +817,7 @@ async fn run_pipeline_impl(
                 &std::collections::HashMap::new(),
                 &mut doc.processing_warnings,
                 repair_rows.then_some(&mut repaired_rows),
+                &mut word_boxes,
             )
             .await
             {
@@ -824,6 +839,21 @@ async fn run_pipeline_impl(
             }
         }
     }
+
+    // The page prints its text layer, so every renderer below gets only the text that a picture adds
+    // to the layer. The whole reads go back on the pictures after the derivation. ~keep
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    let whole_reads = crate::extraction::image_ocr::layer_words::show_only_new_text(
+        &mut doc,
+        &placement.layer_words,
+        &word_boxes,
+        image_gap_text.as_mut().map(|(_, text)| text),
+    );
 
     // Before the fold: the fold turns an OCR text anchor into a paragraph, and after it the
     // picture of the anchor would read as a picture that nothing shows. ~keep
@@ -965,6 +995,13 @@ async fn run_pipeline_impl(
     #[cfg(not(feature = "redaction"))]
     let mut result =
         crate::extraction::derive::derive_extraction_result(doc, include_structure, config.output_format.clone());
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    whole_reads.put_back(result.images.as_mut());
     if unlisted_annotations.is_some() {
         result.annotations = unlisted_annotations;
     }

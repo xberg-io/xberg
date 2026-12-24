@@ -7,13 +7,15 @@
 
 use crate::cancellation::check_cancelled;
 use crate::core::extractor::cache_context::{CacheDependency, apply_context, fingerprint};
-use crate::core::extractor::cacheability;
+use crate::core::extractor::{cacheability, validate_forced_ocr};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 #[cfg(feature = "otel")]
 use tracing::Instrument;
 
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+use crate::core::extractor::time_limit;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use std::future::Future;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -115,6 +117,7 @@ async fn extract_scoped(
         .validate()
         .and_then(|()| validate_input_options(std::iter::once(&input)))
         .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
+        .and_then(|()| validate_effective_forced_ocr(std::iter::once(&input), config))
     {
         inner.progress.emit(ProgressEvent {
             stage: PROGRESS_STAGE_ERROR.to_string(),
@@ -238,6 +241,7 @@ fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &Extraction
     validate_input_overrides(std::slice::from_ref(input))?;
     let mut resolved = resolve_input_config(input, config)?;
     resolved.validate()?;
+    validate_forced_ocr(&resolved)?;
     // ~keep Explicit page selection opts into layout even when the ordinary native route leaves it disabled.
     // The injected layout is not validated: the plaintext-with-layout rejection is for a caller's own `layout`,
     // and a default config must keep working with explicit page selection.
@@ -364,6 +368,7 @@ async fn extract_batch_scoped<I: BatchInputRef>(
         .validate()
         .and_then(|()| validate_input_options(inputs.iter()))
         .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
+        .and_then(|()| validate_effective_forced_ocr(inputs.iter(), config))
     {
         inner.progress.emit(ProgressEvent {
             stage: BATCH_PROGRESS_STAGE_ERROR.to_string(),
@@ -450,7 +455,8 @@ pub(super) async fn extract_batch_streaming<I: BatchInputRef>(
         config
             .validate()
             .and_then(|()| validate_input_options(inputs.iter()))
-            .and_then(|()| check_cancelled(config.cancel_token.as_ref()))?;
+            .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
+            .and_then(|()| validate_effective_forced_ocr(inputs.iter(), config))?;
         if follow_document_urls(config) && document_url_depth(config) > 0 {
             return extract_batch_streaming_in_windows(inner, inputs, config, on_item).await;
         }
@@ -680,7 +686,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                         index,
                         source,
                         uri,
-                        config: resolved_config,
+                        config: Arc::unwrap_or_clone(scope_item_timer(Arc::new(resolved_config))),
                     });
                     continue;
                 }
@@ -728,6 +734,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                             };
                         }
                     };
+                let resolved_config = scope_item_timer(resolved_config);
                 let timeout_secs = resolved_config.extraction_timeout_secs;
                 let cancel_token = resolved_config.cancel_token.clone();
                 let item = run_batch_item(index, source, timeout_secs, cancel_token, || async move {
@@ -1366,10 +1373,16 @@ where
     Fut: Future<Output = Result<ExtractionResult>>,
 {
     let conversion_started = Instant::now();
-    let future = Box::pin(crate::core::batch_mode::with_batch_mode(conversion));
+    let mut future = Box::pin(crate::core::batch_mode::with_batch_mode(conversion));
 
     let mut result = match shared.config.extraction_timeout_secs {
-        Some(secs) => match tokio::time::timeout(std::time::Duration::from_secs(secs), future).await {
+        Some(secs) => match time_limit::await_outer(
+            &mut future,
+            std::time::Duration::from_secs(secs),
+            shared.config.cancel_token.as_ref(),
+        )
+        .await
+        {
             Ok(inner) => inner,
             Err(_elapsed) => {
                 if let Some(ref token) = shared.config.cancel_token {
@@ -1429,10 +1442,16 @@ where
     Fut: Future<Output = Result<ExtractionResult>>,
 {
     let start = Instant::now();
-    let extraction_future = Box::pin(crate::core::batch_mode::with_batch_mode(Box::pin(extract_fn())));
+    let mut extraction_future = Box::pin(crate::core::batch_mode::with_batch_mode(Box::pin(extract_fn())));
 
     let mut result = match timeout_secs {
-        Some(secs) => match tokio::time::timeout(std::time::Duration::from_secs(secs), extraction_future).await {
+        Some(secs) => match time_limit::await_outer(
+            &mut extraction_future,
+            std::time::Duration::from_secs(secs),
+            cancel_token.as_ref(),
+        )
+        .await
+        {
             Ok(inner) => inner,
             Err(_elapsed) => {
                 if let Some(ref token) = cancel_token {
@@ -1516,6 +1535,17 @@ fn validate_input_overrides<'a>(inputs: impl IntoIterator<Item = &'a ExtractInpu
     Ok(())
 }
 
+fn validate_effective_forced_ocr<'a, I: BatchInputRef>(
+    inputs: impl IntoIterator<Item = &'a I>,
+    base_config: &ExtractionConfig,
+) -> Result<()> {
+    for input in inputs {
+        let resolved = effective_input_config(input, base_config)?;
+        validate_forced_ocr(&resolved)?;
+    }
+    Ok(())
+}
+
 fn resolve_input_config<I: BatchInputRef>(input: &I, base_config: &ExtractionConfig) -> Result<ExtractionConfig> {
     let mut resolved = effective_input_config(input, base_config)?.into_owned();
     // Install a token here, before this item's own timeout wrapper (`run_batch_item`,
@@ -1592,6 +1622,19 @@ fn resolve_batch_input_config<I: BatchInputRef>(
     }
     resolved.ensure_cancel_token();
     Ok(Arc::new(resolved))
+}
+
+/// The config of one batch input that has a timer of its own, with a token scoped to that timer.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn scope_item_timer(mut config: Arc<ExtractionConfig>) -> Arc<ExtractionConfig> {
+    if config.extraction_timeout_secs.is_some() {
+        let config = Arc::make_mut(&mut config);
+        config.cancel_token = config
+            .cancel_token
+            .as_ref()
+            .map(crate::cancellation::CancellationToken::timer_scope);
+    }
+    config
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

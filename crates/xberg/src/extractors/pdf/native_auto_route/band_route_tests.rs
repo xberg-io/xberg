@@ -153,6 +153,8 @@ macro_rules! on_route {
                 #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
                 native_only: &mut native_only,
             },
+            #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+            probe_layout_inputs: None,
         };
         $read
     }};
@@ -299,7 +301,7 @@ async fn gate_of_three_pages(scope: GateScope) -> AutoGate {
         route.outlined_ocr_pages.margin_only = vec![3];
         let mut routing = OcrRoutingState::default();
         let independent = independent_gate_decision(&route, &text, scope);
-        evaluate_auto_gate(&mut route, &mut routing, &text, scope, independent)
+        evaluate_auto_gate(&mut route, &mut routing, &text, scope, independent, &[])
             .await
             .expect("the gate evaluates")
             .1

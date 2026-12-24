@@ -43,6 +43,7 @@ pub(super) fn ensure_builtin_extraction_method(doc: &mut crate::types::internal:
 #[derive(Clone, Copy)]
 struct FileDetectionChecks {
     force_ocr_conflict: bool,
+    force_ocr_unavailable: bool,
     scanned_pages_ocr_conflict: bool,
 }
 
@@ -74,6 +75,11 @@ fn detect_file_mime_blocking(
     if checks.force_ocr_conflict {
         return Err(XbergError::validation(
             "ocr_mode forces OCR, but OCR is disabled".to_string(),
+        ));
+    }
+    if checks.force_ocr_unavailable {
+        return Err(XbergError::validation(
+            super::OCR_SUPPORT_UNAVAILABLE_MESSAGE.to_string(),
         ));
     }
     if checks.scanned_pages_ocr_conflict {
@@ -255,6 +261,7 @@ async fn extract_file_ungated(
         let ocr_disabled = config.effective_disable_ocr();
         let checks = FileDetectionChecks {
             force_ocr_conflict: config.requests_forced_ocr() && ocr_disabled,
+            force_ocr_unavailable: config.requests_forced_ocr() && !super::OCR_SUPPORT_COMPILED,
             scanned_pages_ocr_conflict: config.requests_scanned_pages() && ocr_disabled,
         };
         let detected_mime = detect_file_mime(path, mime_type, config.mime_detection_policy, checks).await?;
@@ -1142,7 +1149,6 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
     ))]
     let (extraction, placement) = crate::extraction::image_ocr::pdf_gap::capture(
         is_builtin
-            && pages.is_none()
             && mime_type == "application/pdf"
             && (crate::extraction::image_ocr::pdf_gap::eligible(config) || config.runs_ocr_on_embedded_images()),
         extraction,

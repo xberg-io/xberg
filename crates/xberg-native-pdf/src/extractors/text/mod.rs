@@ -1862,7 +1862,7 @@ struct TjBuffer {
     /// Set once at buffer creation, never changes (font change flushes buffer).
     cached_font: Option<Arc<FontInfo>>,
     unmapped_type3: bool,
-    /// Pre-computed effective font size (CTM × text_matrix scaling × font_size).
+    /// Pre-computed effective font size (T_m × CTM scaling × font_size).
     /// Computed once at buffer creation to avoid matrix multiply + sqrt per flush.
     effective_font_size: f32,
     /// Pre-computed font weight from cached font reference.
@@ -1877,9 +1877,18 @@ struct TjBuffer {
     /// Avoids two transform_point calls per flush.
     user_pos_x: f32,
     user_pos_y: f32,
-    /// Pre-computed horizontal scale factor (CTM × text_matrix).
+    /// Pre-computed horizontal scale factor (T_m × CTM).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
+    /// Page-space image of the text-space y unit vector under `Tm × CTM`.
+    /// A vertical-writing run advances along this axis with `accumulated_width`
+    /// (ISO 32000-1 §9.4.4), so its bbox must be built from this image instead
+    /// of the horizontal x-axis scale. ~keep
+    user_v_axis: (f32, f32),
+    /// Page-space across-line vector of a vertical-writing run: the text-space
+    /// x em extent mapped by `Tm × CTM`, including the horizontal scaling `Tz`.
+    /// A collapsed x axis gives `(0, 0)`, not an invented width. ~keep
+    user_across: (f32, f32),
     /// The run keeps a horizontal baseline and slants its glyphs (see `Matrix::shears_upright_run`).
     sheared: bool,
     /// Display rotation of this run in degrees, snapped to a quadrant when near
@@ -2020,7 +2029,7 @@ fn edge_rounding_error(coordinate: f32) -> f32 {
 /// and 96% (dropped). ~keep
 const ROOMLESS_SPACE_OVERLAP: f32 = 0.9;
 
-/// Snap a run's display rotation (from the composed `CTM × T_m` rotation block,
+/// Snap a run's display rotation (from the composed `T_m × CTM` rotation block,
 /// `θ = atan2(b, a)`) to the nearest of `0 / 90 / 180 / -90` when it is within
 /// `SNAP_TOL_DEG` of one, and treat everything within tolerance of `0` as exactly
 /// horizontal (`0.0`). Mirrored text (negative matrix determinant) is reported as
@@ -2084,9 +2093,13 @@ impl TjBuffer {
         let unmapped_type3 = cached_font.as_ref().is_some_and(|font| {
             font.subtype == "Type3" && provenance_cache.resolve(font) == crate::fonts::MappingProvenance::Fallback
         });
-        let (user_h_scale, size_scale) = Matrix::text_scales(&state.text_matrix, &state.ctm);
+        let combined = state.text_matrix.multiply(&state.ctm);
+        let (user_h_scale, size_scale) = (combined.advance_scale(), combined.cross_scale());
+        let user_v_axis = (combined.c, combined.d);
+        let across_scale = state.font_size * state.horizontal_scaling / 100.0;
+        let user_across = (across_scale * combined.a, across_scale * combined.b);
         let effective_font_size = state.font_size * size_scale;
-        let combined = state.ctm.multiply(&state.text_matrix);
+
         let font_weight = match &cached_font {
             Some(f) if f.is_bold() => FontWeight::Bold,
             _ => FontWeight::Normal,
@@ -2139,6 +2152,8 @@ impl TjBuffer {
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
+            user_v_axis,
+            user_across,
             sheared: Matrix::shears_upright_run(&state.text_matrix, &state.ctm),
             rotation_degrees,
             mirrored: run_is_mirrored(&combined),
@@ -2160,6 +2175,58 @@ impl TjBuffer {
             tm_gap_sum: 0.0,
             draws: Vec::new(),
             draws_ruled_out: false,
+        }
+    }
+
+    /// User-space scale along the active writing axis: the x axis for horizontal text, the y axis for
+    /// vertical writing. ~keep
+    fn advance_scale(&self) -> f32 {
+        if self.wmode == 0 {
+            self.user_h_scale
+        } else {
+            self.user_v_axis.0.hypot(self.user_v_axis.1)
+        }
+    }
+
+    /// The span's user-space bbox for a run whose signed text-space advance is `advance`.
+    ///
+    /// Horizontal runs keep the historical run-frame box (advance along x, font size high). A vertical
+    /// run advances down the text y axis instead, so its box must cover that physical column; treating
+    /// the signed vertical advance as a width puts the box to the left of the start and drops columns
+    /// near the page edge (#4866). ~keep
+    fn span_bbox(&self, advance: f32, effective_font_size: f32) -> Rect {
+        if self.wmode == 0 {
+            return Rect {
+                x: self.user_pos_x,
+                y: self.user_pos_y,
+                width: advance * self.user_h_scale,
+                height: effective_font_size,
+            };
+        }
+        let (vx, vy) = self.user_v_axis;
+        let (ax, ay) = (advance * vx, advance * vy);
+        let (bx, by) = self.user_across;
+        let xs = [
+            self.user_pos_x,
+            self.user_pos_x + ax,
+            self.user_pos_x + bx,
+            self.user_pos_x + ax + bx,
+        ];
+        let ys = [
+            self.user_pos_y,
+            self.user_pos_y + ay,
+            self.user_pos_y + by,
+            self.user_pos_y + ay + by,
+        ];
+        let min_x = xs.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_x = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let min_y = ys.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_y = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        Rect {
+            x: min_x,
+            y: min_y,
+            width: max_x - min_x,
+            height: max_y - min_y,
         }
     }
 
@@ -2455,12 +2522,14 @@ impl TjBuffer {
 pub enum ArtifactType {
     /// Pagination artifacts (headers, footers, page numbers)
     Pagination(PaginationSubtype),
-    /// Layout artifacts (ruled lines, backgrounds, borders)
+    /// Layout artifacts: ruled lines, borders and decoration. Some producers also put real text under this tag.
     Layout,
     /// Page artifacts (full-page backgrounds, watermarks)
     Page,
     /// Background graphics or decorations
     Background,
+    /// `/Layout` text that its render mode leaves unpainted. No tag in a file names this type.
+    UnpaintedLayout,
 }
 
 /// Pagination artifact subtypes per PDF Spec Section 14.8.2.2.1

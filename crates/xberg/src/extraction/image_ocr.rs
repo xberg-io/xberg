@@ -36,6 +36,14 @@ pub(crate) mod embedded_rows;
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]
+pub(crate) mod layer_words;
+
+#[cfg(all(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
 pub(crate) mod pdf_gap;
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -61,6 +69,56 @@ struct PendingOcrTask {
     /// that differs from the resolution of `config`. The words it adds are kept in the result.
     second_read: Option<crate::core::config::OcrConfig>,
     backend: ResolvedOcrBackend,
+}
+
+/// The word boxes of the pictures that the caller compares with other text. A result reports boxes
+/// only when the caller of the extraction asks for them, so they are kept beside it. ~keep
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+#[derive(Default)]
+pub(crate) struct WordBoxes {
+    /// By `image_index`.
+    by_image: std::collections::HashMap<u32, Vec<crate::types::OcrElement>>,
+}
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+impl WordBoxes {
+    /// Keep the boxes of the pictures with these indices.
+    #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+    pub(crate) fn wanted_of(images: impl Iterator<Item = u32>) -> Self {
+        Self {
+            by_image: images.map(|image_index| (image_index, Vec::new())).collect(),
+        }
+    }
+
+    /// The boxes of a picture, or none when its read reported none.
+    #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+    pub(crate) fn of(&self, image_index: u32) -> &[crate::types::OcrElement] {
+        self.by_image.get(&image_index).map_or(&[], Vec::as_slice)
+    }
+
+    /// Have the read of a task report the box of each word when a picture of the task needs them.
+    fn request(&self, task: &mut PendingOcrTask, images: &[ExtractedImage]) {
+        let is_wanted = |idx: &usize| self.by_image.contains_key(&images[*idx].image_index);
+        if task.indices.iter().any(is_wanted) {
+            task.config.element_config = Some(word_elements());
+        }
+    }
+
+    fn keep(&mut self, image: &ExtractedImage, read: &ExtractedDocument) {
+        if let Some(boxes) = self.by_image.get_mut(&image.image_index) {
+            *boxes = read.ocr_elements.clone().unwrap_or_default();
+        }
+    }
+}
+
+/// The element settings of a read that must report each word with its box.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn word_elements() -> crate::types::OcrElementConfig {
+    crate::types::OcrElementConfig {
+        include_elements: true,
+        min_level: crate::types::OcrElementLevel::Word,
+        ..Default::default()
+    }
 }
 
 /// The OCR backend that one batch of reads resolved to, at one instant of the registry: the backend
@@ -159,6 +217,7 @@ pub(crate) async fn process_images_with_ocr(
     placed_dpis: &std::collections::HashMap<u32, f64>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
     mut repaired_rows: Option<&mut Vec<usize>>,
+    word_boxes: &mut WordBoxes,
 ) -> crate::Result<Vec<ExtractedImage>> {
     // `runs_ocr_on_embedded_images` rather than `config.ocr.is_some()`: this early return
     // was a third separately-written copy of the pipeline's gate, so `ocr_embedded_images:
@@ -180,6 +239,9 @@ pub(crate) async fn process_images_with_ocr(
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
     let max_tasks = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let mut pending = pending_ocr_tasks(&images, placed_dpis, ocr_config, config);
+    for task in &mut pending {
+        word_boxes.request(task, &images);
+    }
 
     let mut join_set: tokio::task::JoinSet<OcrTaskResult> = tokio::task::JoinSet::new();
     while join_set.len() < max_tasks {
@@ -198,7 +260,7 @@ pub(crate) async fn process_images_with_ocr(
         if assembled && let Some(repaired) = repaired_rows.as_deref_mut() {
             repaired.extend(indices.iter().copied());
         }
-        apply_ocr_result(&mut images, &indices, ocr_result, ocr_config, warnings);
+        apply_ocr_result(&mut images, &indices, ocr_result, ocr_config, word_boxes, warnings);
 
         if let Some(task) = pending.pop_front() {
             spawn_ocr_task(&mut join_set, task, repaired_rows.is_some());
@@ -335,11 +397,7 @@ fn build_pending_ocr_tasks(
             // The union needs the place of each word of both reads, and the confidence of each word
             // of the second. The caller's own element settings apply to the joined result. ~keep
             for read in [&mut first_config, second_config] {
-                read.element_config = Some(crate::types::OcrElementConfig {
-                    include_elements: true,
-                    min_level: crate::types::OcrElementLevel::Word,
-                    ..Default::default()
-                });
+                read.element_config = Some(word_elements());
             }
         }
         groups.entry(key).or_default().push(pending.len());
@@ -528,6 +586,7 @@ fn apply_ocr_result(
     indices: &[usize],
     ocr_result: crate::Result<ExtractedDocument>,
     ocr_config: &crate::core::config::OcrConfig,
+    word_boxes: &mut WordBoxes,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) {
     match ocr_result {
@@ -544,6 +603,7 @@ fn apply_ocr_result(
                 // Recursion guard: OCR output must never carry nested images, or an
                 // archive/recursive consumer would extract images out of OCR output. ~keep
                 ocr_document.images = None;
+                word_boxes.keep(&images[idx], &ocr_document);
                 ocr_config.apply_public_element_policy(&mut ocr_document);
                 images[idx].ocr_result = Some(Box::new(ocr_document));
             }
@@ -846,9 +906,16 @@ mod tests {
         }];
         let mut warnings = Vec::new();
 
-        process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None)
-            .await
-            .expect("embedded-image OCR must succeed");
+        process_images_with_ocr(
+            images,
+            &config,
+            &Default::default(),
+            &mut warnings,
+            None,
+            &mut WordBoxes::default(),
+        )
+        .await
+        .expect("embedded-image OCR must succeed");
 
         assert!(warnings.is_empty());
         let observed = observed_max_content_size.lock().unwrap();
@@ -995,7 +1062,14 @@ mod tests {
         // timed-out future aborts them via `JoinSet`'s `Drop` impl.
         let _ = tokio::time::timeout(
             Duration::from_millis(200),
-            process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None),
+            process_images_with_ocr(
+                images,
+                &config,
+                &Default::default(),
+                &mut warnings,
+                None,
+                &mut WordBoxes::default(),
+            ),
         )
         .await;
 
@@ -1072,24 +1146,31 @@ mod tests {
             ..Default::default()
         }];
 
-        let images = process_images_with_ocr(images, &config, &Default::default(), &mut Vec::new(), None)
-            .await
-            .expect("embedded-image OCR must succeed");
+        let images = process_images_with_ocr(
+            images,
+            &config,
+            &Default::default(),
+            &mut Vec::new(),
+            None,
+            &mut WordBoxes::default(),
+        )
+        .await
+        .expect("embedded-image OCR must succeed");
 
         let read = images[0].ocr_result.as_ref().expect("OCR result");
         assert_eq!(read.content, test_support::SHAPED_PIXELS_FLATTENED);
         assert_eq!(images[0].data, png, "the returned image keeps its alpha");
     }
 
-    /// Issue #4716: a transparent picture whose colour channels carry content must reach the
-    /// backend as stored, not composited onto a new background.
+    /// Issue #4868: dark labels on a transparent canvas whose hidden pixels are stored as black
+    /// must reach OCR composited onto white, so black ink is not read on a black background.
     #[tokio::test]
     #[serial_test::serial]
-    async fn transparent_picture_with_content_reaches_ocr_as_stored() {
+    async fn transparent_picture_with_dark_content_reaches_ocr_on_white() {
         crate::plugins::register_ocr_backend(Arc::new(test_support::PixelsBackend::default()))
             .expect("register pixels OCR backend");
         let _registration = RegistrationGuard(test_support::PIXELS_BACKEND_NAME);
-        let mut picture = image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 0]));
+        let mut picture = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
         picture.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
         picture.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
         let mut png = Vec::new();
@@ -1109,12 +1190,19 @@ mod tests {
             ..Default::default()
         }];
 
-        let images = process_images_with_ocr(images, &config, &Default::default(), &mut Vec::new(), None)
-            .await
-            .expect("embedded-image OCR must succeed");
+        let images = process_images_with_ocr(
+            images,
+            &config,
+            &Default::default(),
+            &mut Vec::new(),
+            None,
+            &mut WordBoxes::default(),
+        )
+        .await
+        .expect("embedded-image OCR must succeed");
 
         let read = images[0].ocr_result.as_ref().expect("OCR result");
-        assert_eq!(read.content, "[10, 20, 30, 40, 50, 60]");
+        assert_eq!(read.content, "[10, 20, 30, 147, 152, 157, 255, 255, 255]");
         assert_eq!(images[0].data, png, "the returned image is unchanged");
     }
 
@@ -1152,9 +1240,16 @@ mod tests {
         .collect();
         let mut warnings = Vec::new();
 
-        let images = process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None)
-            .await
-            .expect("embedded-image OCR must succeed");
+        let images = process_images_with_ocr(
+            images,
+            &config,
+            &Default::default(),
+            &mut warnings,
+            None,
+            &mut WordBoxes::default(),
+        )
+        .await
+        .expect("embedded-image OCR must succeed");
 
         assert_eq!(
             calls.load(Ordering::SeqCst),
@@ -1193,9 +1288,16 @@ mod tests {
         }];
         let mut warnings = Vec::new();
 
-        let images = process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None)
-            .await
-            .expect("embedded-image OCR must succeed");
+        let images = process_images_with_ocr(
+            images,
+            &config,
+            &Default::default(),
+            &mut warnings,
+            None,
+            &mut WordBoxes::default(),
+        )
+        .await
+        .expect("embedded-image OCR must succeed");
         let nested = images[0].ocr_result.as_ref().expect("OCR result must be preserved");
 
         assert_eq!(nested.content, "embedded OCR");
@@ -1278,9 +1380,16 @@ mod tests {
                         ..Default::default()
                     }];
                     let mut warnings = Vec::new();
-                    let images = process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None)
-                        .await
-                        .expect("embedded OCR succeeds");
+                    let images = process_images_with_ocr(
+                        images,
+                        &config,
+                        &Default::default(),
+                        &mut warnings,
+                        None,
+                        &mut WordBoxes::default(),
+                    )
+                    .await
+                    .expect("embedded OCR succeeds");
                     assert!(warnings.is_empty());
                     assert_eq!(images[0].ocr_result.as_ref().unwrap().content, "embedded OCR");
                     assert!(cacheability::is_cacheable());
@@ -1308,7 +1417,14 @@ mod tests {
         assert!(result.tables.is_empty());
         let mut images = [crate::types::ExtractedImage::default()];
         let mut warnings = Vec::new();
-        apply_ocr_result(&mut images, &[0], Ok(result), &OcrConfig::default(), &mut warnings);
+        apply_ocr_result(
+            &mut images,
+            &[0],
+            Ok(result),
+            &OcrConfig::default(),
+            &mut WordBoxes::default(),
+            &mut warnings,
+        );
         let tables = &images[0].ocr_result.as_ref().expect("ocr result").tables;
         assert_eq!(tables.len(), 1);
         assert_eq!(tables[0].cells, [["H"], ["v"]]);
@@ -1778,7 +1894,14 @@ mod tests {
         // test can clear it before the read dispatches.
         crate::plugins::registry::with_test_ocr_backend(
             backend,
-            process_images_with_ocr(vec![image], &config, &placed, &mut warnings, None),
+            process_images_with_ocr(
+                vec![image],
+                &config,
+                &placed,
+                &mut warnings,
+                None,
+                &mut WordBoxes::default(),
+            ),
         )
         .await
         .expect("embedded-image OCR must succeed");
@@ -2519,7 +2642,16 @@ mod tests {
                 .write()
                 .register(replacement)
                 .expect("replace the built-in entry after the stock check");
-            pdf_gap::process(image, placement, backend, &config, "", &mut warnings).await
+            pdf_gap::process(
+                image,
+                placement,
+                backend,
+                &config,
+                "",
+                &mut WordBoxes::default(),
+                &mut warnings,
+            )
+            .await
         })
         .await
         .expect("the gap read runs on the backend the stock check resolved");
@@ -2558,7 +2690,14 @@ mod tests {
         let mut warnings = Vec::new();
         let images = crate::plugins::registry::with_test_ocr_backend(
             placeholder,
-            process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None),
+            process_images_with_ocr(
+                images,
+                &config,
+                &Default::default(),
+                &mut warnings,
+                None,
+                &mut WordBoxes::default(),
+            ),
         )
         .await
         .expect("a missing backend fails the reads, not the extraction");
