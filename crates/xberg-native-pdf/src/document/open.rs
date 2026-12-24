@@ -356,7 +356,6 @@ impl PdfDocument {
             page_tree_reports: Mutex::new(HashSet::new()),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
             objstm_recovery_done: Mutex::new(false),
-            objstm_sweep_threads: Mutex::default(),
             objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget::default(),
             xref_reconstructed,
             image_xobject_cache: Mutex::new(HashSet::new()),
@@ -778,6 +777,37 @@ impl PdfDocument {
         Ok(Some(resolved))
     }
 
+    /// A copy of an LZW stream with its indirect `/DecodeParms` and `/EarlyChange` resolved: the
+    /// stream decoders read direct values only, and would take late-change data for early-change.
+    /// `None` when there is nothing to resolve.
+    pub(super) fn resolve_lzw_decode_parms(&self, stream_obj: &Object) -> Option<Object> {
+        let Object::Stream { dict, data } = stream_obj else {
+            return None;
+        };
+        let filters = dict.get("Filter");
+        let has_lzw = match filters {
+            Some(Object::Name(name)) => crate::decoders::is_lzw_filter(name),
+            Some(Object::Array(filters)) => filters
+                .iter()
+                .filter_map(Object::as_name)
+                .any(crate::decoders::is_lzw_filter),
+            _ => false,
+        };
+        if !has_lzw {
+            return None;
+        }
+        let params = self
+            .resolve_form_decode_parms(dict.get("DecodeParms")?, filters)
+            .inspect_err(|error| crate::error::trace_recovery("resolve_lzw_decode_parms", error))
+            .ok()??;
+        let mut dict = dict.clone();
+        dict.insert("DecodeParms".into(), params);
+        Some(Object::Stream {
+            dict,
+            data: data.clone(),
+        })
+    }
+
     fn resolve_form_early_change(&self, params: &mut Object) -> Result<()> {
         if let Object::Dictionary(dict) = params
             && let Some(value @ Object::Reference(_)) = dict.get_mut("EarlyChange")
@@ -801,6 +831,12 @@ impl PdfDocument {
 
         let direct_filters = self.resolve_indirect_filters(stream_obj)?;
         let stream_obj = direct_filters.as_ref().unwrap_or(stream_obj);
+        // The bounded Form path resolves and validates these itself. ~keep
+        let direct_parms = match byte_limit {
+            None => self.resolve_lzw_decode_parms(stream_obj),
+            Some(_) => None,
+        };
+        let stream_obj = direct_parms.as_ref().unwrap_or(stream_obj);
 
         let is_unencrypted_stream_type = is_never_encrypted_stream(stream_obj);
 

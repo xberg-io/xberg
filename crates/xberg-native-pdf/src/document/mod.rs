@@ -665,6 +665,26 @@ thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
     static RESOLVING_STACK: RefCell<HashSet<ObjectRef>> = RefCell::new(HashSet::new());
     static RECURSION_DEPTH: RefCell<u32> = const { RefCell::new(0) };
+    /// Set while this thread sweeps object streams. ~keep
+    static SWEEPING_OBJECT_STREAMS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks this thread's object-stream sweep for as long as it lives. A sweep resolves stream
+/// parameters, and a reference among them to a free object would otherwise start the sweep again
+/// inside itself until the stack is exhausted.
+struct SweepGuard;
+
+impl SweepGuard {
+    /// `None` when this thread is already sweeping.
+    fn enter() -> Option<Self> {
+        (!SWEEPING_OBJECT_STREAMS.replace(true)).then(|| Self)
+    }
+}
+
+impl Drop for SweepGuard {
+    fn drop(&mut self) {
+        SWEEPING_OBJECT_STREAMS.set(false);
+    }
 }
 
 const FONT_IDENTITY_MAX_REFERENCE_DEPTH: usize = 32;
@@ -989,9 +1009,6 @@ pub struct PdfDocument {
     /// cache because the sweep is only triggered on free-entry misses that
     /// also failed the file-body scan — the common path never needs it.
     objstm_recovery_done: Mutex<bool>,
-    /// Threads inside the object-stream sweep. Loading a stream there can look up a free object,
-    /// which asks for the sweep again. ~keep
-    objstm_sweep_threads: Mutex<HashSet<std::thread::ThreadId>>,
     /// The inflate past 100:1 every object stream of this document shares.
     objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget,
     /// Whether this document's xref table came from full-file reconstruction

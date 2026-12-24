@@ -976,7 +976,7 @@ fn forward_scan_ctm(
                     // because the surrounding bytes are unlikely to
                     // be whitespace). ~keep
                     num_count = 0;
-                    i = skip_inline_image_scan(data, i);
+                    i = skip_inline_image_scan(&mut strings, data, i);
                     continue;
                 }
                 b"q" => {
@@ -1187,13 +1187,14 @@ fn forward_scan_ctm(
     Some(results)
 }
 
-/// Skips the binary data of an inline image (`BI ... ID <bytes> EI`) during
-/// the forward CTM scan, using an `EI` heuristic bounded by
-/// whitespace/delimiter bytes so `EI`-shaped bytes inside the image data
-/// don't terminate it early. Pure code motion out of forward_scan_ctm's `BI`
-/// match arm. ~keep
-fn skip_inline_image_scan(data: &[u8], start: usize) -> usize {
+/// Skips an inline image (`BI ... ID <bytes> EI`) during the forward CTM scan, ending where
+/// [`inline_image_extent`] does. When its dictionary does not parse, scans for an `EI` bounded by
+/// whitespace/delimiter bytes. ~keep
+fn skip_inline_image_scan(strings: &mut StringEnds<'_>, data: &[u8], start: usize) -> usize {
     let len = data.len();
+    if let Ok((rest, _)) = inline_image_extent(strings, &data[start..]) {
+        return len - rest.len();
+    }
     let mut j = start;
     while j + 1 < len {
         if data[j] == b'E' && data[j + 1] == b'I' {
@@ -1202,13 +1203,12 @@ fn skip_inline_image_scan(data: &[u8], start: usize) -> usize {
                 || data[j + 2].is_ascii_whitespace()
                 || matches!(data[j + 2], b'(' | b'<' | b'[' | b'/' | b'%');
             if before_ok && after_ok {
-                j += 2;
-                break;
+                return j + 2;
             }
         }
         j += 1;
     }
-    j
+    len
 }
 
 /// Handles the `Tf` operator during the forward CTM scan: pushes the
@@ -1980,13 +1980,10 @@ fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
     pos
 }
 
-/// Offset just past the `EI` closing the inline-image payload that starts at
-/// `payload`, or `end` when the payload is not closed within `data[..end]`.
-fn inline_image_end(data: &[u8], payload: usize, end: usize) -> usize {
-    match find_ei_operator(&data[payload..end]) {
-        Ok((_, ei_pos)) => payload + ei_pos + 3,
-        Err(_) => end,
-    }
+/// Offset just past the inline image whose `BI` ends at `after_bi`, or `end` when the image is not
+/// closed within `data[..end]`.
+fn inline_image_end(strings: &mut StringEnds<'_>, data: &[u8], after_bi: usize, end: usize) -> usize {
+    skip_inline_image_scan(strings, &data[..end], after_bi.min(end))
 }
 
 /// Whether `data[start..end]` contains a `Q` operator with no matching `q`
@@ -2016,11 +2013,11 @@ fn has_unbalanced_restore(data: &[u8], start: usize, end: usize) -> bool {
                     i += 1;
                 }
             }
-            b'I' if data.get(i + 1) == Some(&b'D')
+            b'B' if data.get(i + 1) == Some(&b'I')
                 && (i == 0 || is_whitespace_or_delimiter(data[i - 1]))
-                && data.get(i + 2).is_some_and(|&b| is_whitespace(b)) =>
+                && data.get(i + 2).is_some_and(|&b| is_whitespace_or_delimiter(b)) =>
             {
-                i = inline_image_end(data, i + 2, end);
+                i = inline_image_end(&mut strings, data, i + 2, end);
             }
             b'q' | b'Q' => {
                 let before_ok = i == 0 || is_whitespace_or_delimiter(data[i - 1]);
@@ -3468,32 +3465,32 @@ fn get_name(operands: &[Object], index: usize) -> Option<&str> {
     operands.get(index).and_then(|obj| obj.as_name())
 }
 
-/// Parse an inline image sequence (BI...ID...EI).
+/// Parse an inline image sequence (`BI ... ID <data> EI`, ISO 32000-1:2008 §8.9.7).
+fn parse_inline_image<'a>(strings: &mut StringEnds<'_>, input: &'a [u8]) -> IResult<&'a [u8], Operator> {
+    let (remaining, (dict, data)) = inline_image_extent(strings, input)?;
+    Ok((
+        remaining,
+        Operator::InlineImage {
+            dict: Box::new(dict),
+            data: data.to_vec(),
+        },
+    ))
+}
+
+/// Reads an inline image from just past `BI`: its dictionary, its data, and the input after `EI`.
 ///
-/// PDF Spec: ISO 32000-1:2008, Section 8.9.7 - Inline Images
-///
-/// Inline images have the format:
-/// BI <key value> <key value> ... ID <binary data> EI
-///
-/// The dictionary uses abbreviated keys:
-/// - W: Width
-/// - H: Height
-/// - CS: ColorSpace
-/// - BPC: BitsPerComponent
-/// - F: Filter
-/// - DP: DecodeParms
-/// - I: Interpolate
-///
-/// The challenge is finding the EI operator in the binary data, as the bytes
-/// for "EI" could appear in the image data itself. Per spec, EI must be:
-/// - Preceded by whitespace (space, tab, CR, LF)
-/// - Followed by whitespace or end of stream
+/// The data may spell `EI` itself, so a length the dictionary states or determines is used when an
+/// `EI` follows it. Otherwise the data ends at the first white space followed by `EI`.
 ///
 /// The dictionary is read from at most [`MAX_INLINE_IMAGE_DICTIONARY_BYTES`] bytes after `BI`: a valid inline
 /// image dictionary is a few hundred bytes (a 256-colour CMYK palette in hex is about 2,100), while a broken
 /// dictionary such as `/X <` with no `>` would otherwise make the object parser scan the rest of the stream
 /// once per broken image.
-fn parse_inline_image<'a>(strings: &mut StringEnds<'_>, input: &'a [u8]) -> IResult<&'a [u8], Operator> {
+#[allow(clippy::type_complexity)]
+fn inline_image_extent<'a>(
+    strings: &mut StringEnds<'_>,
+    input: &'a [u8],
+) -> IResult<&'a [u8], (HashMap<String, Object>, &'a [u8])> {
     let dict_end = input.len().min(MAX_INLINE_IMAGE_DICTIONARY_BYTES);
     let mut dict = HashMap::new();
     let mut pos = 0usize;
@@ -3534,23 +3531,99 @@ fn parse_inline_image<'a>(strings: &mut StringEnds<'_>, input: &'a [u8]) -> IRes
 
     let mut remaining = &input[pos..];
 
-    let (inp, _) = multispace0.parse(remaining)?;
-    remaining = inp;
+    // The run of white space (Table 1) after `ID`. §8.9.7 makes only one byte of it the delimiter unless the
+    // data is ASCII-encoded; the rest are sample bytes when a length says so. ~keep
+    let run = remaining.iter().take_while(|&&b| is_whitespace(b)).count();
 
-    let (_inp, data) = find_and_extract_image_data(remaining)?;
-    let data_len = data.len();
-    remaining = &remaining[data_len..];
+    if let Some(length) = inline_image_length(&dict) {
+        let one = if remaining.starts_with(b"\r\n") { 2 } else { 1 };
+        // `token` is the first byte at or after a candidate's end that is not white space. The ends
+        // only grow over `0..=run`, so it is found once per white-space run, not once per candidate. ~keep
+        let mut token = 0;
+        for (order, start) in std::iter::once(one).chain(0..=run).enumerate() {
+            if start > run {
+                continue;
+            }
+            let Some(end) = start.checked_add(length).filter(|&end| end <= remaining.len()) else {
+                continue;
+            };
+            // The first two candidates are not in increasing order. ~keep
+            if order < 2 || token < end {
+                token = end + remaining[end..].iter().take_while(|&&b| is_whitespace(b)).count();
+            }
+            if let Some(after) = strip_ei(&remaining[token..]) {
+                return Ok((after, (dict, &remaining[start..end])));
+            }
+        }
+    }
 
-    let (_inp, ei_pos) = find_ei_operator(remaining)?;
-    remaining = &remaining[ei_pos + 2..];
+    // Without a usable length, a leading NUL or form feed is the delimiter itself; otherwise the
+    // text white space is skipped. ~keep
+    let skip = if matches!(remaining.first(), Some(b'\x00' | b'\x0C')) {
+        1
+    } else {
+        remaining
+            .iter()
+            .take_while(|&&b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+            .count()
+    };
+    remaining = &remaining[skip..];
+    let (_, ei_pos) = find_ei_operator(remaining)?;
+    Ok((&remaining[ei_pos + 3..], (dict, &remaining[..ei_pos])))
+}
 
-    Ok((
-        remaining,
-        Operator::InlineImage {
-            dict: Box::new(dict),
-            data,
-        },
-    ))
+/// What follows the `EI` operator that `input` starts with, or `None` when it starts with none.
+fn strip_ei(input: &[u8]) -> Option<&[u8]> {
+    let after = input.strip_prefix(b"EI")?;
+    after
+        .first()
+        .is_none_or(|&b| is_whitespace_or_delimiter(b))
+        .then_some(after)
+}
+
+/// The byte length of an inline image's data: the size of unfiltered samples when the dictionary
+/// determines it, else `/L` or `/Length` (ISO 32000-2). A `/L` that contradicts the sample size is
+/// wrong and could reach the `EI` of a later image. `None` for filtered data without `/L`.
+fn inline_image_length(dict: &HashMap<String, Object>) -> Option<usize> {
+    unfiltered_sample_size(dict).or_else(|| {
+        let length = dict.get("L").or_else(|| dict.get("Length"))?.as_integer()?;
+        usize::try_from(length).ok()
+    })
+}
+
+/// The size of an unfiltered inline image's samples (§8.9.5.2). `None` for filtered data, and for a
+/// colour space name that may refer to the page resources, which hold its component count.
+fn unfiltered_sample_size(dict: &HashMap<String, Object>) -> Option<usize> {
+    let get = |short: &str, long: &str| dict.get(short).or_else(|| dict.get(long));
+    let integer = |short, long| get(short, long).and_then(Object::as_integer);
+
+    match get("F", "Filter") {
+        None | Some(Object::Null) => {}
+        Some(Object::Array(filters)) if filters.is_empty() => {}
+        Some(_) => return None,
+    }
+
+    let (components, bits) = if matches!(get("IM", "ImageMask"), Some(Object::Boolean(true))) {
+        (1, 1)
+    } else {
+        let components = match get("CS", "ColorSpace")? {
+            Object::Name(name) => match name.as_str() {
+                "G" | "DeviceGray" => 1,
+                "RGB" | "DeviceRGB" => 3,
+                "CMYK" | "DeviceCMYK" => 4,
+                _ => return None,
+            },
+            Object::Array(space) if matches!(space.first().and_then(Object::as_name), Some("I" | "Indexed")) => 1,
+            _ => return None,
+        };
+        (components, integer("BPC", "BitsPerComponent")?)
+    };
+    let width = usize::try_from(integer("W", "Width")?).ok()?;
+    let height = usize::try_from(integer("H", "Height")?).ok()?;
+    let row_bits = width
+        .checked_mul(usize::try_from(bits).ok()?)?
+        .checked_mul(components)?;
+    row_bits.div_ceil(8).checked_mul(height)
 }
 
 /// Parses one key or value of an inline image dictionary within `input[pos..dict_end]`. A single `<` that
@@ -3594,12 +3667,6 @@ fn find_ei_operator(input: &[u8]) -> IResult<&[u8], usize> {
         input,
         nom::error::ErrorKind::Tag,
     )))
-}
-
-/// Extract image data up to (but not including) the whitespace before EI.
-fn find_and_extract_image_data(input: &[u8]) -> IResult<&[u8], Vec<u8>> {
-    let (inp, ei_pos) = find_ei_operator(input)?;
-    Ok((inp, input[..ei_pos].to_vec()))
 }
 
 /// Check if a byte is whitespace (null, tab, LF, FF, CR, space — PDF spec Table 1).
@@ -5599,6 +5666,141 @@ mod tests {
                 regions[i]
             );
         }
+    }
+
+    /// The inline image and the strings shown after it in `stream`.
+    fn image_and_shown_text(stream: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+        let ops = parse_content_stream(stream).unwrap();
+        let mut data = None;
+        let mut shown = Vec::new();
+        for op in ops {
+            match op {
+                Operator::InlineImage { data: bytes, .. } => data = Some(bytes),
+                Operator::Tj { text } => shown.push(text),
+                Operator::Other { name, .. } => panic!("stray operator {name}"),
+                _ => {}
+            }
+        }
+        (data.expect("inline image"), shown)
+    }
+
+    #[test]
+    fn inline_image_keeps_leading_white_space_bytes_and_embedded_ei_samples() {
+        let samples: &[u8] = b" \n EI (x";
+        let mut stream = b"BI /W 8 /H 1 /BPC 8 /CS /G ID ".to_vec();
+        stream.extend_from_slice(samples);
+        stream.extend_from_slice(b"\nEI BT (after) Tj ET");
+        let (data, shown) = image_and_shown_text(&stream);
+        assert_eq!(data, samples);
+        assert_eq!(shown, [b"after".to_vec()]);
+    }
+
+    #[test]
+    fn filtered_inline_image_is_read_by_its_declared_length() {
+        let encoded: &[u8] = b"x\x9c EI \x01\x02";
+        let mut stream = b"BI /W 8 /H 1 /BPC 8 /CS /G /F /Fl /L 8 ID\r\n".to_vec();
+        stream.extend_from_slice(encoded);
+        stream.extend_from_slice(b"\nEI BT (after) Tj ET");
+        let (data, shown) = image_and_shown_text(&stream);
+        assert_eq!(data, encoded);
+        assert_eq!(shown, [b"after".to_vec()]);
+    }
+
+    #[test]
+    fn inline_image_with_a_wrong_length_ends_at_the_first_ei() {
+        let (data, shown) = image_and_shown_text(b"BI /W 9 /H 9 /BPC 8 /CS /G ID abcd EI BT (after) Tj ET");
+        assert_eq!(data, b"abcd");
+        assert_eq!(shown, [b"after".to_vec()]);
+    }
+
+    #[test]
+    fn a_nul_or_form_feed_after_id_is_the_delimiter() {
+        for delimiter in *b"\x00\x0C" {
+            for length in [&b"/L 2 "[..], b""] {
+                let mut stream = b"BI /W 2 /H 1 /BPC 8 /CS /G /F /Fl ".to_vec();
+                stream.extend_from_slice(length);
+                stream.extend_from_slice(b"ID");
+                stream.push(delimiter);
+                stream.extend_from_slice(b"AB EI BT (after) Tj ET");
+                let (data, shown) = image_and_shown_text(&stream);
+                assert_eq!(data, b"AB");
+                assert_eq!(shown, [b"after".to_vec()]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_length_that_contradicts_the_sample_size_is_ignored() {
+        let stream = b"BI /W 1 /H 1 /BPC 8 /CS /G /L 52 ID A EI BT (lost) Tj ET BI /W 1 /H 1 /BPC 8 /CS /G ID B EI Q";
+        let ops = parse_content_stream(stream).unwrap();
+        let images: Vec<&[u8]> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Operator::InlineImage { data, .. } => Some(data.as_slice()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(images, [b"A", b"B"]);
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Operator::Tj { text } if text == b"lost"))
+        );
+    }
+
+    #[test]
+    fn a_cr_lf_after_id_is_one_two_byte_delimiter() {
+        // Read as one byte, the data would start at the LF and still end before white space and `EI`.
+        let (data, _) = image_and_shown_text(b"BI /W 2 /H 1 /BPC 8 /CS /G ID\r\nA \nEI BT (after) Tj ET");
+        assert_eq!(data, b"A ");
+    }
+
+    #[test]
+    fn the_unbalanced_restore_check_skips_an_inline_image_from_its_bi() {
+        // Only the dictionary's length shows that the `EI Q` in the data does not end the image.
+        let stream = b"BI /W 8 /H 1 /BPC 8 /CS /G ID ab EI Q \nEI";
+        assert!(!has_unbalanced_restore(stream, 0, stream.len()));
+    }
+
+    #[test]
+    fn a_resource_colour_space_name_gives_no_inline_image_length() {
+        let dict = |space: &str| {
+            HashMap::from([
+                ("W".to_string(), Object::Integer(8)),
+                ("H".to_string(), Object::Integer(1)),
+                ("BPC".to_string(), Object::Integer(8)),
+                ("CS".to_string(), Object::Name(space.to_string())),
+            ])
+        };
+        for space in ["CalGray", "CalRGB", "Indexed", "I"] {
+            assert_eq!(inline_image_length(&dict(space)), None, "{space}");
+        }
+        assert_eq!(inline_image_length(&dict("G")), Some(8));
+    }
+
+    #[test]
+    fn a_restore_after_an_image_with_a_bad_dictionary_is_seen() {
+        let stream = b"BI /W ID X EI Q";
+        assert!(has_unbalanced_restore(stream, 0, stream.len()));
+    }
+
+    #[test]
+    fn an_oversized_inline_image_dictionary_is_refused_by_the_ctm_scan_and_restore_check() {
+        let pad = "x".repeat(MAX_INLINE_IMAGE_DICTIONARY_BYTES);
+        let stream = format!("BI /W 8 /H 1 /BPC 8 /CS /G /Pad ({pad}) ID ab EI Q \nEI");
+        let stream = stream.as_bytes();
+        // Refusing the dictionary leaves both with the first `EI`, the one inside the data.
+        assert!(has_unbalanced_restore(stream, 0, stream.len()));
+        let after = skip_inline_image_scan(&mut StringEnds::new(stream), stream, 2);
+        assert_eq!(&stream[after..], b" Q \nEI");
+    }
+
+    #[test]
+    fn ctm_scan_skips_an_inline_image_to_its_declared_end() {
+        let stream = b"BI /W 8 /H 1 /BPC 8 /CS /G ID ab EI q \nEI Q";
+        assert_eq!(
+            &stream[skip_inline_image_scan(&mut StringEnds::new(stream), stream, 2)..],
+            b" Q"
+        );
     }
 
     #[test]

@@ -62,6 +62,7 @@ and in the upstream project itself.
 - **(fonts): `bfrange` and `notdefrange` entries are no longer cut at 10,001 codes.** One entry now maps up to 65,536 codes, all ranges of a CMap share a 1,000,000-code expansion budget, and a reversed sequential or `notdefrange` range maps nothing.
 - **pdf:** a `TJ` offset after a glyph with no text moves the following word to the pen it sets, so a word drawn in a clipped form is kept, a small offset between arrays no longer splits a touching word, and a spacing accent drawn before the letter it overlaps stays before it (#4977).
 - **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).
+- **(pdf): Inline images are read by `/L` or their unfiltered sample size, and consume the whole `EI`. LZW decoding tries `/EarlyChange 1`, the PDF default, first and honours `/EarlyChange 0`.**
 - **pdf:** a Widget's `Invisible` flag no longer hides its value; only `Hidden` and `NoView` do (#4998).
 - **pdf:** optional-content filtering matches referenced groups by object identity, so duplicate `/Name` values do not hide a visible layer (#4999).
 - **pdf:** a form-field widget on a default-off optional-content layer is omitted from widget spans and field visibility (#5007).

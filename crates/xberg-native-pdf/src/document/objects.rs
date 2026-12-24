@@ -710,13 +710,9 @@ impl PdfDocument {
                 return;
             }
         }
-        if !self
-            .objstm_sweep_threads
-            .lock_or_recover()
-            .insert(std::thread::current().id())
-        {
+        let Some(_sweeping) = SweepGuard::enter() else {
             return;
-        }
+        };
 
         tracing::debug!(target: LOG_TARGET, "Sweeping object streams to recover xref-flagged-free objects");
 
@@ -752,10 +748,13 @@ impl PdfDocument {
             }
             objstms_found += 1;
 
+            let direct_parms = self.resolve_lzw_decode_parms(&stream_obj);
+            let stream_obj: &Object = direct_parms.as_ref().unwrap_or(&stream_obj);
+
             // Parse the stream body. ISO 32000-2:2020 §7.6.3 says ObjStm
             // shall NOT be individually encrypted, so skip decryption here
             // — mirrors the default branch in `load_compressed_object`. ~keep
-            let outcome = match parse_object_stream_in_budget(&stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
+            let outcome = match parse_object_stream_in_budget(stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     tracing::warn!(
@@ -806,9 +805,6 @@ impl PdfDocument {
         );
 
         *self.objstm_recovery_done.lock_or_recover() = true;
-        self.objstm_sweep_threads
-            .lock_or_recover()
-            .remove(&std::thread::current().id());
     }
 
     /// Run [`recover_from_object_streams`](Self::recover_from_object_streams)
@@ -1831,15 +1827,18 @@ impl PdfDocument {
             )));
         }
         let stream_obj = self.load_uncompressed_object(stream_ref, stream_entry.offset)?;
+        // Before the handler is locked: resolving loads objects, which may lock it. ~keep
+        let direct_parms = self.resolve_lzw_decode_parms(&stream_obj);
+        let stream_obj: &Object = direct_parms.as_ref().unwrap_or(&stream_obj);
         let handler_ref = self.encryption_handler.lock_or_recover();
         let outcome = if let Some(handler) = handler_ref.as_ref() {
-            match parse_object_stream_in_budget(&stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
+            match parse_object_stream_in_budget(stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
                 Ok(outcome) => outcome,
                 Err(_) => {
                     let decrypt_fn =
                         |data: &[u8]| -> Result<Vec<u8>> { handler.decrypt_stream(data, stream_obj_num, 0) };
                     parse_object_stream_in_budget(
-                        &stream_obj,
+                        stream_obj,
                         Some(&decrypt_fn),
                         stream_obj_num,
                         0,
@@ -1848,7 +1847,7 @@ impl PdfDocument {
                 }
             }
         } else {
-            parse_object_stream_in_budget(&stream_obj, None, 0, 0, &self.objstm_inflate_budget)?
+            parse_object_stream_in_budget(stream_obj, None, 0, 0, &self.objstm_inflate_budget)?
         };
         drop(handler_ref);
         self.trace_object_stream_recovery_once(stream_obj_num, &outcome);
