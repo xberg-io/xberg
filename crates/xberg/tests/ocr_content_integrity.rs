@@ -412,6 +412,12 @@ wwe aw ee mw e
         let result = extract_uri_document_blocking(&file_path, None, &config).expect("OCR extraction must succeed");
 
         assert_eq!(result.tables.len(), 1, "the retry must find exactly one table");
+        // The receipt prints 60.000 in every row with an amount. 50.000 is a second reading of one of them. ~keep
+        assert!(
+            !result.content.contains("50.000"),
+            "an amount that the receipt does not print: {}",
+            result.content
+        );
         let expected = match output_format {
             OutputFormat::Plain => EXPECTED_PLAIN,
             OutputFormat::Markdown => EXPECTED_MARKDOWN,

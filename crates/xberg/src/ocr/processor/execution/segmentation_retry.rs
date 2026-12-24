@@ -48,6 +48,9 @@ const DISPLAY_LINE_HEIGHT_RATIO: f64 = 1.5;
 /// A word joins a skeleton line only when the median word of the line is at most this many times as
 /// tall as the word, so a tall fragment line never collects the words of several rows. ~keep
 const MAX_LINE_TO_WORD_HEIGHT: f64 = 2.0;
+/// A line gives the slope of the page only when its first and last word stand at least this many word
+/// heights apart: over a shorter line the ascenders and descenders weigh more than the slope. ~keep
+const MIN_SLOPE_LINE_LENGTH: f64 = 8.0;
 
 /// What a second read needs from the page being read.
 pub(super) struct Source<'a> {
@@ -295,23 +298,26 @@ impl Line {
     }
 
     /// Whether the line holds more than one row of text, as when a read joins a row and the one below it:
-    /// one of its words stands below another. In one row no word does, whatever the slope.
+    /// one of its words stands below another. In one row no word does, whatever the slope. The boxes of two
+    /// close rows overlap, so a word is below when each box ends before the middle of the other.
     fn spans_rows(&self) -> bool {
         let words = self.measured_words();
-        let below =
-            |a: &WordReading, b: &WordReading| a.bbox[0] < b.bbox[2] && b.bbox[0] < a.bbox[2] && a.bbox[3] <= b.bbox[1];
+        let below = |a: &WordReading, b: &WordReading| {
+            a.bbox[0] < b.bbox[2]
+                && b.bbox[0] < a.bbox[2]
+                && f64::from(a.bbox[3]) <= middle(b).1
+                && middle(a).1 <= f64::from(b.bbox[1])
+        };
         words.iter().any(|a| words.iter().any(|b| below(a, b)))
     }
 
-    /// The top and the bottom of the line at `x`: those of its nearest word, so a slope does not count.
-    fn extent_at(&self, x: f64) -> (f64, f64) {
-        let distance = |word: &WordReading| (f64::from(word.bbox[0]) - x).max(x - f64::from(word.bbox[2])).max(0.0);
-        let words = self.measured_words().into_iter();
-        words
-            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
-            .map_or((self.top, self.bottom), |word| {
-                (f64::from(word.bbox[1]), f64::from(word.bbox[3]))
-            })
+    /// How far the line falls for each pixel to the right, or `None` when it is too short to say.
+    fn slope(&self) -> Option<f64> {
+        let words = self.measured_words();
+        let first = words.iter().min_by_key(|word| word.bbox[0])?;
+        let last = words.iter().max_by_key(|word| word.bbox[0])?;
+        let ((x0, y0), (x1, y1)) = (middle(first), middle(last));
+        (x1 - x0 >= MIN_SLOPE_LINE_LENGTH * self.word_height() && !self.spans_rows()).then(|| (y1 - y0) / (x1 - x0))
     }
 
     /// What the line is worth as a reading: its words that are letters, weighted by confidence.
@@ -325,6 +331,39 @@ fn median(values: impl Iterator<Item = f64>) -> Option<f64> {
     let mut values: Vec<f64> = values.collect();
     values.sort_by(f64::total_cmp);
     values.get(values.len() / 2).copied()
+}
+
+/// The slope of the page: the middle slope of its lines, or none when every line is short.
+fn page_slope(first: &[Line], second: &[Line]) -> f64 {
+    median(first.iter().chain(second).filter_map(Line::slope)).unwrap_or(0.0)
+}
+
+/// The middle of the box of the word.
+fn middle(word: &WordReading) -> (f64, f64) {
+    let [left, top, right, bottom] = word.bbox.map(f64::from);
+    ((left + right) / 2.0, (top + bottom) / 2.0)
+}
+
+/// Whether the text has a letter of a script that is written from right to left.
+fn is_right_to_left(text: &str) -> bool {
+    text.chars()
+        .any(|c| c.is_alphabetic() && xberg_native_pdf::text::is_rtl_text(u32::from(c)))
+}
+
+/// Whether text of the second read in the box `second` goes before text of the first read in the box
+/// `first`: it begins above it, or it stands before it on the same row.
+fn goes_before(second: [f64; 4], first: [f64; 4], right_to_left: bool) -> bool {
+    let shared = second[3].min(first[3]) - second[1].max(first[1]);
+    let taller = (second[3] - second[1]).max(first[3] - first[1]);
+    if shared > 0.0 && shared >= MIN_ALIGNED_SHARE * taller {
+        if right_to_left {
+            first[2] < second[2]
+        } else {
+            first[0] > second[0]
+        }
+    } else {
+        first[1] > second[1]
+    }
 }
 
 fn height(word: &WordReading) -> f64 {
@@ -437,6 +476,8 @@ impl ReadPlan {
 #[derive(Default)]
 struct Plan {
     reads: [ReadPlan; 2],
+    /// The slope of the page, from [`page_slope`].
+    slope: f64,
 }
 
 /// Whether `text` holds every word of `other` except the `given_up` ones, as many times as `other`
@@ -529,38 +570,32 @@ fn sharing(a: &WordReading, b: &WordReading) -> Sharing {
 /// line holds the middle of the word wins, else the row beside the word with the nearest middle height,
 /// both judged at the place of the word. A line over more than one row of text takes no word.
 fn hosting_row(word: &WordReading, rows: &[Row<'_>]) -> Option<usize> {
-    let x = f64::from(word.bbox[0] + word.bbox[2]) / 2.0;
-    let y = f64::from(word.bbox[1] + word.bbox[3]) / 2.0;
-    let gap = |line: &Line| {
-        let (top, bottom) = line.extent_at(x);
-        ((top + bottom) / 2.0 - y).abs()
-    };
-    let holds = |line: &Line| {
-        let (top, bottom) = line.extent_at(x);
-        x >= line.left && x <= line.right && y >= top && y <= bottom
-    };
-    let fitting = || {
-        rows.iter()
-            .enumerate()
-            .filter(|(_, row)| !row.spans_rows && row.word_height <= MAX_LINE_TO_WORD_HEIGHT * height(word))
-            .map(|(slot, row)| (slot, row.line))
-    };
-    let holding = fitting()
-        .filter(|(_, line)| holds(line))
-        .min_by(|a, b| gap(a.1).total_cmp(&gap(b.1)))
-        .map(|(slot, _)| slot);
-    holding.or_else(|| {
-        fitting()
-            .filter(|(_, line)| {
-                // A word beside the line, not one far off in another column at the same height. ~keep
-                let beside = (line.left - f64::from(word.bbox[2]))
-                    .max(f64::from(word.bbox[0]) - line.right)
-                    .max(0.0);
-                beside <= line.bottom - line.top
-            })
-            .min_by(|a, b| gap(a.1).total_cmp(&gap(b.1)))
-            .map(|(slot, _)| slot)
-    })
+    let (x, y) = middle(word);
+    // The nearest row that holds the middle of the word, and the nearest one beside it. ~keep
+    let mut holding: Option<(f64, usize)> = None;
+    let mut beside: Option<(f64, usize)> = None;
+    for (slot, row) in rows.iter().enumerate() {
+        let line = row.line;
+        // A word beside the line, not one far off in another column at the same height. ~keep
+        let apart = (line.left - f64::from(word.bbox[2]))
+            .max(f64::from(word.bbox[0]) - line.right)
+            .max(0.0);
+        let is_beside = apart <= line.bottom - line.top;
+        let is_inside = x >= line.left && x <= line.right;
+        if row.spans_rows || row.word_height > MAX_LINE_TO_WORD_HEIGHT * height(word) || !(is_beside || is_inside) {
+            continue;
+        }
+        let (top, bottom) = row.extent_at(x);
+        let gap = ((top + bottom) / 2.0 - y).abs();
+        let nearer = |best: Option<(f64, usize)>| best.is_none_or(|(held, _)| gap < held);
+        if is_inside && y >= top && y <= bottom && nearer(holding) {
+            holding = Some((gap, slot));
+        }
+        if is_beside && nearer(beside) {
+            beside = Some((gap, slot));
+        }
+    }
+    holding.or(beside).map(|(_, slot)| slot)
 }
 
 /// A skeleton line while the words of the other read join it.
@@ -568,7 +603,14 @@ struct Row<'a> {
     line: &'a Line,
     word_height: f64,
     spans_rows: bool,
+    slope: f64,
     right_to_left: bool,
+    /// The line has no letter and one word at most, so its first joined word gives the direction.
+    undirected: bool,
+    /// The boxes of the measured words of the line.
+    measured: Vec<[f64; 4]>,
+    /// A box around every word that the row holds or held.
+    bounds: [u32; 4],
     words: Vec<WordReading>,
     /// The words that joined the row, or took the box of a skeleton word.
     joined: Vec<WordReading>,
@@ -577,25 +619,65 @@ struct Row<'a> {
 }
 
 impl<'a> Row<'a> {
+    #[cfg(test)]
     fn new(line: &'a Line) -> Self {
+        Self::at_slope(line, 0.0)
+    }
+
+    /// The row of `line` on a page with this slope. The order of the words gives the direction of the
+    /// line, and the script gives it where the order does not say.
+    fn at_slope(line: &'a Line, slope: f64) -> Self {
         let steps = |back: bool| {
             let pairs = line.words.windows(2);
             pairs.filter(|pair| (pair[1].bbox[0] < pair[0].bbox[0]) == back).count()
         };
+        let (back, forth) = (steps(true), steps(false));
         Self {
             line,
             word_height: line.word_height(),
             spans_rows: line.spans_rows(),
-            right_to_left: steps(true) > steps(false),
+            slope,
+            right_to_left: back > forth || (back == forth && is_right_to_left(&line.text)),
+            undirected: line.words.len() < 2 && !line.text.chars().any(char::is_alphabetic),
+            measured: line
+                .measured_words()
+                .iter()
+                .map(|word| word.bbox.map(f64::from))
+                .collect(),
+            bounds: line
+                .words
+                .iter()
+                .fold(line.key, |bounds, word| around(bounds, word.bbox)),
             words: line.words.clone(),
             joined: Vec::new(),
             displaced: Vec::new(),
         }
     }
 
+    /// The top and the bottom of the line at `x`: those of its nearest word, moved along the slope of the
+    /// page from the middle of that word to `x`.
+    fn extent_at(&self, x: f64) -> (f64, f64) {
+        let distance = |word: &[f64; 4]| (word[0] - x).max(x - word[2]).max(0.0);
+        self.measured
+            .iter()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+            .map_or((self.line.top, self.line.bottom), |word| {
+                let fall = self.slope * (x - (word[0] + word[2]) / 2.0);
+                (word[1] + fall, word[3] + fall)
+            })
+    }
+
+    /// Whether the box of the word meets the box around the row. Only then can they share a word.
+    fn meets(&self, word: &WordReading) -> bool {
+        let (a, b) = (self.bounds, word.bbox);
+        a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+    }
+
     /// Puts the word before the first word that follows it in the direction of the line. The words of
     /// the line keep their order.
     fn join(&mut self, word: &WordReading) {
+        self.right_to_left |= std::mem::take(&mut self.undirected) && is_right_to_left(&word.text);
+        self.bounds = around(self.bounds, word.bbox);
         let follows = |held: &WordReading| {
             if self.right_to_left {
                 held.bbox[0] < word.bbox[0]
@@ -610,6 +692,7 @@ impl<'a> Row<'a> {
 
     /// Puts the word in the place of the word at `position` and of every other part of it in the row.
     fn replace(&mut self, position: usize, word: &WordReading) {
+        self.bounds = around(self.bounds, word.bbox);
         self.displaced
             .push(std::mem::replace(&mut self.words[position], word.clone()));
         let (parts, words) = std::mem::take(&mut self.words)
@@ -619,6 +702,11 @@ impl<'a> Row<'a> {
         self.displaced.extend::<Vec<_>>(parts);
         self.joined.push(word.clone());
     }
+}
+
+/// The box around two boxes.
+fn around(a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
 /// Whether `word` is one of the readings in `words`.
@@ -642,7 +730,8 @@ fn sorted_texts<'a>(words: impl Iterator<Item = &'a WordReading>) -> Vec<String>
 /// The first word of the rows that shares the page with `word` in the `wanted` way: its row and its
 /// position in the row.
 fn held_word(rows: &[Row<'_>], word: &WordReading, wanted: Sharing) -> Option<(usize, usize)> {
-    rows.iter().enumerate().find_map(|(slot, row)| {
+    let mut near = rows.iter().enumerate().filter(|(_, row)| row.meets(word));
+    near.find_map(|(slot, row)| {
         let position = row.words.iter().position(|held| sharing(held, word) == wanted)?;
         Some((slot, position))
     })
@@ -710,12 +799,13 @@ fn settle_row(row: &mut Row<'_>, host_given_up: &mut Vec<String>, guest_given_up
 fn union_place(place: &Place, skeleton: Reading, first: &[Line], second: &[Line], plan: &mut Plan) -> bool {
     let first_lines = place.first.iter().map(|&id| &first[id]);
     let second_lines = place.second.iter().map(|&id| &second[id]);
+    let slope = plan.slope;
     let [first_plan, second_plan] = &mut plan.reads;
     let (host_lines, guest_lines, host_plan, guest_plan): (Vec<&Line>, Vec<&Line>, _, _) = match skeleton {
         Reading::First => (first_lines.collect(), second_lines.collect(), first_plan, second_plan),
         Reading::Second => (second_lines.collect(), first_lines.collect(), second_plan, first_plan),
     };
-    let mut rows: Vec<Row<'_>> = host_lines.into_iter().map(Row::new).collect();
+    let mut rows: Vec<Row<'_>> = host_lines.into_iter().map(|line| Row::at_slope(line, slope)).collect();
     let mut page_words: Vec<WordReading> = Vec::new();
     for line in guest_lines {
         let mut own = line.words.clone();
@@ -856,7 +946,10 @@ fn merge_reads_claiming(
         .iter()
         .map(Line::from)
         .collect();
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        slope: page_slope(&first, &second),
+        ..Plan::default()
+    };
     let mut from_second = 0usize;
     for place in places(&first, &second) {
         if place.second.is_empty() {
@@ -916,12 +1009,14 @@ fn merge_reads_claiming(
     }
 
     // The paragraphs of the first read keep their order. A paragraph of the second read goes before
-    // the first paragraph of the first read that lies below it. ~keep
-    let first_tops: Vec<f64> = first_document
-        .elements
-        .iter()
-        .map(|element| element.bbox.as_ref().map_or(f64::MAX, |bbox| bbox.y0))
-        .collect();
+    // the first paragraph of the first read that lies below it, or after it on the same row. ~keep
+    let place_of = |element: &InternalElement| {
+        element
+            .bbox
+            .as_ref()
+            .map_or([f64::MAX; 4], |bbox| [bbox.x0, bbox.y0, bbox.x1, bbox.y1])
+    };
+    let first_places: Vec<[f64; 4]> = first_document.elements.iter().map(place_of).collect();
     let mut placed: Vec<(f64, InternalElement)> = Vec::new();
     for mut element in second_document.elements {
         // Both reads number their blocks from the same ids; the prefix keeps the page assembly from
@@ -937,10 +1032,10 @@ fn merge_reads_claiming(
             .attributes
             .get_or_insert_with(Default::default)
             .insert(OCR_HEADING_TEXT_ATTRIBUTE.to_owned(), String::new());
-        let top = element.bbox.as_ref().map_or(f64::MAX, |bbox| bbox.y0);
-        let order = first_tops
+        let (place, right_to_left) = (place_of(&element), is_right_to_left(&element.text));
+        let order = first_places
             .iter()
-            .position(|first_top| *first_top > top)
+            .position(|first| goes_before(place, *first, right_to_left))
             .map_or(f64::MAX, |position| position as f64 - 0.5);
         placed.push((order, element));
     }
@@ -1299,6 +1394,48 @@ mod tests {
             confidence: 90.0,
         };
         assert_eq!(hosting_row(&word, &[Row::new(&days)]), None);
+    }
+
+    #[test]
+    fn a_line_over_two_close_rows_whose_boxes_overlap_takes_no_word() {
+        // The descenders of the upper row reach 4 pixels into the boxes of the lower row.
+        let days = line_of(
+            [10, 10, 400, 70],
+            &[
+                ("monday", [10, 10, 110, 42]),
+                ("friday", [300, 10, 400, 42]),
+                ("21", [10, 38, 40, 70]),
+            ],
+        );
+        let word = WordReading {
+            bbox: [200, 38, 230, 70],
+            text: "23".to_owned(),
+            confidence: 90.0,
+        };
+        assert_eq!(hosting_row(&word, &[Row::new(&days)]), None);
+    }
+
+    #[test]
+    fn a_word_joins_a_right_to_left_line_of_one_word_on_its_left() {
+        let (shalom, olam) = ("\u{5e9}\u{5dc}\u{5d5}\u{5dd}", "\u{5e2}\u{5d5}\u{5dc}\u{5dd}");
+        for held in [shalom, "42"] {
+            let line = line_of([520, 100, 620, 130], &[(held, [520, 100, 620, 130])]);
+            let mut row = Row::new(&line);
+            row.join(&WordReading {
+                bbox: [400, 100, 500, 130],
+                text: olam.to_owned(),
+                confidence: 90.0,
+            });
+            assert_eq!(texts(&row.words), [held, olam]);
+        }
+        let line = line_of([520, 100, 620, 130], &[("right", [520, 100, 620, 130])]);
+        let mut row = Row::new(&line);
+        row.join(&WordReading {
+            bbox: [400, 100, 500, 130],
+            text: "left".to_owned(),
+            confidence: 90.0,
+        });
+        assert_eq!(texts(&row.words), ["left", "right"], "a left-to-right line of one word");
     }
 
     #[test]
@@ -1971,7 +2108,7 @@ mod tests {
                 "kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango",
             ],
         ];
-        for degrees in [-3.0_f64, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0] {
+        for degrees in [-8.0_f64, -5.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 5.0, 8.0] {
             let read = |conf: u32, missing: Option<(usize, usize)>| {
                 let mut lines = Vec::new();
                 for (row, names) in names.iter().enumerate() {

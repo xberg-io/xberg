@@ -4,7 +4,7 @@
 //! a line by the text of its element and skips the words that the elements hold, so the elements
 //! must say what the merged page says.
 
-use super::{Line, ReadPlan, Reading, Sharing, sharing};
+use super::{Line, ReadPlan, Reading, Sharing, goes_before, is_right_to_left, sharing};
 use crate::ocr::conversion::tesseract_elements_with_lines;
 use crate::ocr::hocr_parser::WordReading;
 use crate::types::{OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
@@ -16,14 +16,18 @@ use std::collections::HashMap;
 /// Where a kept line covers the place of a dropped one, only the kept line is here: a later read that
 /// matched the dropped line would add its words to a line that the page does not print.
 ///
-/// A line of the second read goes before the first line of the first read that lies below it.
+/// A line of the second read goes before the first line of the first read that lies below it, or after it
+/// on the same row.
 pub(super) fn merged_lines(lines: [&[Line]; 2], plans: &[ReadPlan; 2], unfiltered: &[Line]) -> Vec<Vec<WordReading>> {
     let kept = |read: Reading| {
         let plan = &plans[read.index()];
         lines[read.index()]
             .iter()
             .filter(|line| plan.keep.contains(&line.key))
-            .map(|line| (line.top, plan.words.get(&line.key).unwrap_or(&line.words).clone()))
+            .map(|line| {
+                let words = plan.words.get(&line.key).unwrap_or(&line.words).clone();
+                (place_of(line, &words), words)
+            })
     };
     let printed: Vec<&Line> = [Reading::First, Reading::Second]
         .iter()
@@ -36,13 +40,29 @@ pub(super) fn merged_lines(lines: [&[Line]; 2], plans: &[ReadPlan; 2], unfiltere
         .iter()
         .filter(|line| !lines[Reading::First.index()].iter().any(|kept| kept.key == line.key))
         .filter(|line| !printed.iter().any(|kept| kept.aligned_with(line)))
-        .map(|line| (line.top, line.words.clone()));
-    let mut page: Vec<(f64, Vec<WordReading>)> = kept(Reading::First).chain(dropped).collect();
-    for (top, words) in kept(Reading::Second) {
-        let below = page.iter().position(|(other, _)| *other > top).unwrap_or(page.len());
-        page.insert(below, (top, words));
+        .map(|line| (place_of(line, &line.words), line.words.clone()));
+    let mut page: Vec<([f64; 4], Vec<WordReading>)> = kept(Reading::First).chain(dropped).collect();
+    for (place, words) in kept(Reading::Second) {
+        let right_to_left = words.iter().any(|word| is_right_to_left(&word.text));
+        let next = page
+            .iter()
+            .position(|(other, _)| goes_before(place, *other, right_to_left))
+            .unwrap_or(page.len());
+        page.insert(next, (place, words));
     }
     page.into_iter().map(|(_, words)| words).collect()
+}
+
+/// The place of a printed line: the width of its `words` and the height of the line in its own read.
+fn place_of(line: &Line, words: &[WordReading]) -> [f64; 4] {
+    let left = words.iter().map(|word| f64::from(word.bbox[0])).reduce(f64::min);
+    let right = words.iter().map(|word| f64::from(word.bbox[2])).reduce(f64::max);
+    [
+        left.unwrap_or(line.left),
+        line.top,
+        right.unwrap_or(line.right),
+        line.bottom,
+    ]
 }
 
 /// The elements of a merged page: one for each of its `lines`, then one for each word. A word that
