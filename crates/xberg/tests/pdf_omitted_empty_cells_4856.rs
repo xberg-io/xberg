@@ -438,8 +438,28 @@ fn a_long_table_under_a_wider_header_keeps_every_row() {
     assert_read_from_tags(&pages, 1);
 }
 
-/// A known limit. A column that is blank on a whole page looks the same as a second, narrower
-/// table, so the page is read from its tags and keeps every word.
+/// A column that every body row leaves out keeps its place under the header of its page.
+#[test]
+fn a_column_blank_in_every_body_row_stays_under_its_header() {
+    let mut first = vec![cells(&HEADER)];
+    first.extend((1..=ROWS_PER_PAGE).map(|i| {
+        let (code, item) = (format!("C{i:03}"), format!("Item {i}"));
+        cells(&[&code, &item, "", &format!("S{i}"), &format!("L{i}")])
+    }));
+    let pages = [Page { sheet: 0, rows: first }];
+    for producer in [Producer::Calc, Producer::Chromium] {
+        let rows = tagged_rows(&tagged_pdf(&pages, producer), 0);
+        let placed: Vec<Vec<String>> = pages[0]
+            .rows
+            .iter()
+            .map(|row| row.iter().map(|(text, _)| text.clone()).collect())
+            .collect();
+        assert_eq!(rows, placed, "{producer:?}");
+    }
+}
+
+/// A known limit. A column that is blank on a whole page, header included, looks the same as a
+/// second, narrower table, so the page is read from its tags and keeps every word.
 #[test]
 fn a_column_blank_on_a_whole_page_is_read_from_its_tags() {
     let mut pages = stock_pages();
