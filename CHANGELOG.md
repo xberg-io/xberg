@@ -339,6 +339,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** a word hyphenated across the lines of a table cell is rejoined (`sample`, not `sam- ple`); a compound keeps its hyphen.
 - **pdf:** a small caption just under a ruled table stays out of its last row: a run centred outside the grid joins a cell only if a quarter of its box reaches inside.
 - **pdf:** ruled table cells no longer lose digits, `-` nil markers or digit-only rows: a lone digit is removed only when the page shows it as form line numbering, and a row of drawn-in-text rules no longer splits the table.
 - **pdf:** the same word on two closely set lines of small text, or drawn in two directions from one origin, is no longer dropped as a duplicate on upright pages. On a page whose text is mostly turned, two opposite copies from one origin can still collapse.

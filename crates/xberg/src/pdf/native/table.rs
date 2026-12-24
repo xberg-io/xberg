@@ -18,6 +18,7 @@
 
 use super::NativeDocument;
 use crate::pdf::error::{PdfError, Result};
+use crate::pdf::structure::pipeline::{HyphenWitnesses, WrapHyphen, classify_wrap, record_hyphen_witnesses};
 use crate::pdf::table_reconstruct::table_to_markdown;
 use crate::types::{BoundingBox, ProcessingWarning, Table};
 use std::collections::{HashMap, HashSet};
@@ -5181,15 +5182,43 @@ fn cell_text_in_reading_order(cell: &xberg_native_pdf::structure::table_extracto
         return cell.text.trim().replace('\n', " ").to_string();
     }
 
-    let sorted = sort_spans_in_reading_order(cell.spans.iter().collect());
+    join_cell_spans(&sort_spans_in_reading_order(cell.spans.iter().collect()))
+}
 
-    let joined: String = sorted
-        .iter()
-        .map(|span| span.text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+/// Join a cell's spans, in reading order, with one space, except where a hyphen ends a line of the
+/// cell: there the shared line-wrap policy ([`classify_wrap`]) welds the word or keeps a
+/// compound's hyphen.
+fn join_cell_spans(spans: &[&xberg_native_pdf::layout::TextSpan]) -> String {
+    let mut witnesses = HyphenWitnesses::default();
+    for span in spans {
+        record_hyphen_witnesses(&span.text, &mut witnesses);
+    }
 
+    let mut joined = String::new();
+    let mut previous: Option<&xberg_native_pdf::layout::TextSpan> = None;
+    for &span in spans {
+        let text = span.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            continue;
+        }
+        if let Some(previous) = previous {
+            let drop = super::span_geometry::upright_origin(previous).1 - super::span_geometry::upright_origin(span).1;
+            let wrap = if drop > previous.font_size.min(span.font_size) * 0.5 {
+                classify_wrap(&joined, &text, &witnesses)
+            } else {
+                WrapHyphen::NotApplicable
+            };
+            match wrap {
+                WrapHyphen::NotApplicable => joined.push(' '),
+                WrapHyphen::Weld => {
+                    joined.pop();
+                }
+                WrapHyphen::KeepHyphen => {}
+            }
+        }
+        joined.push_str(&text);
+        previous = Some(span);
+    }
     joined
 }
 
@@ -5806,6 +5835,44 @@ mod tests {
             text, "left right",
             "same-row spans must be ordered left-to-right (X ascending); got: {text:?}"
         );
+    }
+
+    #[test]
+    fn a_word_hyphenated_across_cell_lines_is_rejoined() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: "sam-\nple size".to_string(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![
+                make_span("sam-", 10.0, 200.0),
+                make_span("ple", 10.0, 180.0),
+                make_span("size", 70.0, 180.0),
+            ],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "sample size");
+    }
+
+    #[test]
+    fn a_hyphen_within_one_cell_line_keeps_its_space() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: "sam- ple".to_string(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![make_span("sam-", 10.0, 200.0), make_span("ple", 80.0, 200.0)],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "sam- ple");
     }
 
     /// Build a synthetic rotated TextSpan for the GH#1358 sideways-table
