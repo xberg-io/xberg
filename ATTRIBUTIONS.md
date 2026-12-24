@@ -477,7 +477,7 @@ Pure-Rust PDF parsing, extraction and rendering — xberg's default PDF engine, 
 ### Vendored and bundled third-party code
 
 `crates/xberg-native-pdf/ATTRIBUTIONS.md` is the authoritative record and ships with the crate.
-It covers `src/vendor/fontdb/` (derived from fontdb 0.24.0, Yevhenii Reizner, MIT) and the fonts
+It covers the fonts
 embedded via `include_bytes!` under `src/fonts/assets/`: DejaVuSans and DejaVuSans-Bold
 (Bitstream Vera / DejaVu licence), DroidSansFallbackFull.ttf (Apache-2.0) and
 NotoEmoji-Regular.ttf (SIL OFL 1.1), the latter two behind the `cjk-form-fonts` feature. The

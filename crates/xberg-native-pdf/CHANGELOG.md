@@ -38,6 +38,9 @@ and in the upstream project itself.
 
 ### Changed
 
+- **(pdf): System-font discovery uses the published `fontdb` 0.24.0 crate, with its `memmap` feature, instead of the vendored copy in `src/vendor/fontdb`.**
+  `fontdb`, `slotmap` and `memmap2` rejoin the dependency graph. Font files are memory-mapped during the system-font scan, so truncating an installed font during the scan can end the process with `SIGBUS`. `fontdb` parses with its own copy of `ttf-parser` and logs through `log` under the `fontdb` target. A face without a PostScript name is no longer loaded, and a face without an `OS/2` table counts as Regular 400.
+
 - **(pdf): JPEG full-frame decoding, image extraction and image-budget headers use `zune-jpeg`; lossless JPEG and reduced-IDCT scaling stay on `jpeg-decoder`, keeping CMYK/YCCK and ICC handling unchanged (#4760).**
 
 - **(pdf): Native font metrics retain their 16-bit glyph-count API with the updated font parser.**
@@ -56,6 +59,7 @@ and in the upstream project itself.
 - **(pdf): Overprint removal respects text size and direction.** The position checks treat two copies as one only within half the text size across the line (at most 2 pt); every overprint check requires the same direction.
 - **(pdf): A show string past 32,767 bytes is read whole.**
 - **(pdf): No decimal point is invented between digit runs.** The split-box merge that joined `123456` and `72` as `123456.72` is removed (upstream #2694).
+- **(pdf): On Linux, a symbol font that fontconfig names as the generic serif or sans-serif family no longer draws non-embedded text as symbols.**
 - **(pdf): Repeated broken inline image dictionaries no longer make the reader scan the rest of the stream for `>` once per image.** Each inline image dictionary is read from at most 4,096 bytes and unclosed dictionaries and hex strings share one scan record; a page of 60,000 `BI /X < EI` sequences extracts the text after them in bounded time (#5017).
 - **(pdf): A named OCMD is evaluated by its groups, and an indirect `/BaseState`, group `/Name`, or OCMD `/Type`, `/P` or `/OCGs` is read.**
 - **(pdf): Tagged table cells look up their text by MCID.**

@@ -22,7 +22,6 @@ use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::fonts::unicode_decode::{DecodePolicy, GlyphDropTally, TextCharIter, char_codes_with_len};
 use crate::object::Object;
-use crate::vendor::fontdb;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -296,7 +295,7 @@ fn system_fontdb() -> std::sync::Arc<fontdb::Database> {
     SYSTEM_FONTDB
         .get_or_init(|| {
             let mut db = fontdb::Database::new();
-            db.load_system_fonts();
+            super::generic_font_families::load_system_fonts(&mut db);
             // Guarantee a CJK-covering face exists no matter which fonts the
             // host has installed. Registered under its real family name
             // ("Droid Sans Fallback"), so the existing fallback resolver only
@@ -307,7 +306,7 @@ fn system_fontdb() -> std::sync::Arc<fontdb::Database> {
             // processor shall support the Adobe predefined character
             // collections even when the PDF embeds no outlines for them. ~keep
             #[cfg(feature = "cjk-render-fallback")]
-            db.load_font_shared(bundled_cjk_bytes());
+            db.load_font_source(fontdb::Source::Binary(bundled_cjk_bytes()));
             std::sync::Arc::new(db)
         })
         .clone()
@@ -347,8 +346,8 @@ const DEFAULT_FONT_FILE_CACHE_BYTES: usize = 128 * 1024 * 1024;
 ///
 /// Every face of a `.ttc` collection resolves to the same path, so the file is
 /// read and held once rather than once per face (20-70 MB for CJK
-/// collections). Embedded sources (`Source::Binary`) bypass the cache: the
-/// database already owns their bytes and the `Arc` is shared as is. When the
+/// collections). In-memory sources (`Source::Binary`) bypass the cache, see
+/// [`in_memory_font_bytes`]. When the
 /// total exceeds the budget the least recently used files are evicted, along
 /// with the parsed faces built over them; the entry just inserted always
 /// stays, so a single font larger than the budget is still served.
@@ -446,11 +445,26 @@ pub(crate) fn set_font_file_cache_budget(bytes: usize) {
     drop_faces_over(&evicted);
 }
 
+/// The bytes of an in-memory source. `fontdb` type-erases them, so the bundled
+/// CJK face hands back its own `Arc` instead of a copy. Every other in-memory
+/// source comes from a caller-supplied database and is copied.
+fn in_memory_font_bytes(data: &[u8]) -> Arc<Vec<u8>> {
+    #[cfg(feature = "cjk-render-fallback")]
+    {
+        let bundled = bundled_cjk_bytes();
+        if std::ptr::eq(data, bundled.as_slice()) {
+            return bundled;
+        }
+    }
+    Arc::new(data.to_vec())
+}
+
 fn cached_font_bytes(id: fontdb::ID, db: &fontdb::Database) -> Option<(Arc<Vec<u8>>, u32)> {
     let info = db.face(id)?;
     match &info.source {
-        fontdb::Source::Binary(data) => Some((Arc::clone(data), info.index)),
-        fontdb::Source::File(path) => {
+        fontdb::Source::Binary(data) => Some((in_memory_font_bytes(data.as_ref().as_ref()), info.index)),
+        // `SharedFile` exists because of fontdb's `memmap` feature; nothing here creates one. ~keep
+        fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
             if let Some(data) = font_file_cache().lock().unwrap_or_else(|e| e.into_inner()).get(path) {
                 return Some((data, info.index));
             }
@@ -2912,6 +2926,10 @@ mod tests {
         assert!(covered, "bundled CJK fallback must cover representative CJK glyphs");
     }
 
+    fn face_ids(db: &fontdb::Database) -> Vec<fontdb::ID> {
+        db.faces().map(|face| face.id).collect()
+    }
+
     /// Faces resolved from one font file (every face of a `.ttc`) must share a
     /// single in-memory copy of the file, not one copy per face.
     #[test]
@@ -2920,9 +2938,9 @@ mod tests {
         let path = dir.path().join("shared.ttf");
         std::fs::write(&path, crate::fonts::bundled::DEJAVU_SANS).expect("write font");
         let mut db = fontdb::Database::new();
-        db.load_font_file(&path);
-        db.load_font_file(&path);
-        let ids = db.face_ids();
+        db.load_font_file(&path).expect("load font file");
+        db.load_font_file(&path).expect("load font file");
+        let ids = face_ids(&db);
         assert_eq!(ids.len(), 2);
         let (first, _) = cached_font_bytes(ids[0], &db).expect("first face bytes");
         let (second, _) = cached_font_bytes(ids[1], &db).expect("second face bytes");
@@ -2969,9 +2987,9 @@ mod tests {
         let evicted_data = Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec());
         let kept_data = Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec());
         let mut db = fontdb::Database::new();
-        db.load_font_shared(Arc::clone(&evicted_data));
-        db.load_font_shared(Arc::clone(&kept_data));
-        let (evicted_id, kept_id) = (db.face_ids()[0], db.face_ids()[1]);
+        db.load_font_data(evicted_data.to_vec());
+        db.load_font_data(kept_data.to_vec());
+        let (evicted_id, kept_id) = (face_ids(&db)[0], face_ids(&db)[1]);
         cached_face(evicted_id, Arc::clone(&evicted_data), 0).expect("face");
         cached_face(kept_id, Arc::clone(&kept_data), 0).expect("face");
         drop_faces_over(&[Arc::clone(&evicted_data)]);
@@ -2985,15 +3003,15 @@ mod tests {
         assert_eq!(cache.total_bytes, 0);
     }
 
-    /// Embedded sources already own their bytes, so the cache hands back the
-    /// database's own allocation instead of copying it.
+    /// The system database holds the bundled CJK face in memory, so a lookup
+    /// hands back that allocation instead of copying it.
+    #[cfg(feature = "cjk-render-fallback")]
     #[test]
-    fn embedded_face_bytes_are_shared_not_copied() {
-        let bytes = Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec());
+    fn bundled_cjk_face_bytes_are_shared_not_copied() {
         let mut db = fontdb::Database::new();
-        db.load_font_shared(Arc::clone(&bytes));
-        let (got, _) = cached_font_bytes(db.face_ids()[0], &db).expect("face bytes");
-        assert!(Arc::ptr_eq(&bytes, &got));
+        db.load_font_source(fontdb::Source::Binary(bundled_cjk_bytes()));
+        let (got, _) = cached_font_bytes(face_ids(&db)[0], &db).expect("face bytes");
+        assert!(Arc::ptr_eq(&bundled_cjk_bytes(), &got));
     }
 
     /// The process-wide system font database must always expose a CJK-capable
