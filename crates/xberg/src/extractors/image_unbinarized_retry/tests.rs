@@ -1945,7 +1945,27 @@ fn a_changed_line_that_the_text_holds_in_another_shape_is_not_added() {
 
 #[test]
 fn a_changed_line_inside_a_table_of_the_read_is_not_added() {
-    let mut primary = read_with_a_filtered_line();
+    // The second copy, outside the table, leaves the words missing: only the place of the line keeps it out. ~keep
+    let row = |top: u32| {
+        (
+            "alpha bravo delta",
+            [10, top, 300, top + 30],
+            [
+                ("alpha", [10, top, 70, top + 30]),
+                ("bravo", [80, top, 140, top + 30]),
+                ("delta", [230, top, 300, top + 30]),
+            ],
+        )
+    };
+    let (in_table, outside) = (row(10), row(200));
+    let mut primary = document(&[
+        (in_table.0, in_table.1, &in_table.2),
+        SHOWN_LINE,
+        (outside.0, outside.1, &outside.2),
+    ]);
+    let shown = document(&[SHOWN_LINE]);
+    primary.content = shown.content;
+    primary.ocr_internal_document = shown.ocr_internal_document;
     primary.tables = vec![Arc::new(crate::types::Table {
         bounding_box: Some(BoundingBox {
             x0: 0.0,
@@ -1957,6 +1977,18 @@ fn a_changed_line_inside_a_table_of_the_read_is_not_added() {
     })];
     assert!(merge(&mut primary, &candidate_document()));
     assert_eq!(primary.content, "echo golf");
+}
+
+#[test]
+fn a_changed_line_matched_to_a_table_cell_without_a_box_goes_into_the_cell_only() {
+    let mut primary = read_with_a_filtered_line();
+    primary.tables = vec![Arc::new(crate::types::Table {
+        cells: vec![vec!["alpha bravo delta".to_owned()]],
+        ..Default::default()
+    })];
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "echo golf");
+    assert_eq!(primary.tables[0].cells[0][0], "alpha bravo charlie delta");
 }
 
 /// The backend joins a word that wraps across two lines, so neither line stands in the text as the elements
