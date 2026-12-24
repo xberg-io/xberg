@@ -449,6 +449,21 @@ fn a_line_beside_the_table_stays_when_the_read_has_it_outside() {
     }
 }
 
+/// One of the two prints of a line can lack a sign, and OCR can read its words in another order. ~keep
+#[test]
+fn a_line_outside_the_table_keeps_its_words_with_or_without_a_sign() {
+    let rows: &[&[&str]] = &[&["Ada", "< 21"], &["Ben", "22"], &["Cleo", "23"]];
+    let inside = &["Ada < 21", "Ben 22", "Cleo 23"];
+    for (line, outside) in [("Ben 22", "22 < Ben"), ("Ada < 21", "21 Ada")] {
+        let page = || vec![block(&[line, "Cleo 23", NOTE])];
+        assert_eq!(text_beside(page(), &[table(rows, inside, &[NOTE])]), NOTE);
+        assert_eq!(
+            text_beside(page(), &[table(rows, inside, &[outside, NOTE])]),
+            format!("{line} {NOTE}")
+        );
+    }
+}
+
 #[test]
 fn two_lines_of_the_read_join_only_at_a_hyphen() {
     let rows: &[&[&str]] = &[&["Ada", "38"], &["Ben", "40"]];

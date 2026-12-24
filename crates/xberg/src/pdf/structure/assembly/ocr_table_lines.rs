@@ -45,7 +45,7 @@ pub(super) fn without_printed_lines(
             line,
             fixed,
             words: words_and_signs(text),
-            word_count: table_coverage_tokens(text).len(),
+            tokens: sorted_tokens(text),
             letters: letters_of(text),
         }));
     }
@@ -80,14 +80,21 @@ struct PageLine {
     fixed: bool,
     /// The words of the line and the signs that change a value.
     words: TokenCounts,
-    /// How many words the line has. A sign is no word.
-    word_count: usize,
+    /// The words alone, in order of the alphabet. A sign is no word.
+    tokens: Vec<String>,
     letters: String,
 }
 
 /// The words of `line` in one string, so that `T O T A L` equals `TOTAL`.
 fn letters_of(line: &str) -> String {
     table_coverage_tokens(line).concat()
+}
+
+/// The words of `line` without their order and without signs.
+fn sorted_tokens(line: &str) -> Vec<String> {
+    let mut tokens = table_coverage_tokens(line);
+    tokens.sort_unstable();
+    tokens
 }
 
 /// How often `text` holds each word and each sign that changes a value. No word is a sign, because a
@@ -119,13 +126,11 @@ fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)>
         return HashSet::new();
     };
     let counts_of = |lines: &[String]| -> Vec<TokenCounts> { lines.iter().map(|line| words_and_signs(line)).collect() };
-    let (inside, outside, strays) = (
-        counts_of(&read.inside),
-        counts_of(&read.outside),
-        counts_of(&read.strays),
-    );
+    let (inside, strays) = (counts_of(&read.inside), counts_of(&read.strays));
     let in_box = sum(inside.iter().chain(&strays));
-    let (inside, outside) = (occurrences(&inside), occurrences(&outside));
+    let inside = occurrences(&inside);
+    // OCR can read a sign that the page line lacks, so a line outside is known by its words alone. ~keep
+    let outside: HashSet<Vec<String>> = read.outside.iter().map(|line| sorted_tokens(line)).collect();
     let rows = table.cells.iter().map(|row| row.join(" "));
     let rows: Vec<TokenCounts> = rows
         .filter(|row| !letters_of(row).is_empty())
@@ -152,7 +157,7 @@ fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)>
     let beside_the_read = |line: &PageLine| {
         let has = |at: Option<usize>| at.is_some_and(|at| in_read.contains(&(line.paragraph, at)));
         let (before, after) = (has(line.line.checked_sub(1)), has(line.line.checked_add(1)));
-        if line.word_count == 1 {
+        if line.tokens.len() == 1 {
             before && after
         } else {
             before || after
@@ -164,8 +169,8 @@ fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)>
             let words = &line.words;
             let key = in_order(words);
             !line.fixed
-                && line.word_count > 0
-                && !outside.contains_key(&key)
+                && !line.tokens.is_empty()
+                && !outside.contains(&line.tokens)
                 && !beside.contains(&line.letters)
                 && !wrapped.iter().any(|letters| letters.contains(&line.letters))
                 && printed.get(&key) <= inside.get(&key)
@@ -179,7 +184,7 @@ fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)>
     asked.sort_by_cached_key(|line| {
         (
             !rows.iter().any(|row| token_counts_within(&line.words, row)),
-            std::cmp::Reverse(line.word_count),
+            std::cmp::Reverse(line.tokens.len()),
         )
     });
     // A row pays with its own words and signs, so the `<` of one row does not pay for another row. ~keep
