@@ -1065,33 +1065,7 @@ impl PageRenderer {
                 }
             }
         }
-
-        // Share TrueType CMaps between matching fonts (essential for CID fonts with missing ToUnicode)
-        // ~keep
-        self.share_truetype_cmaps();
         Ok(())
-    }
-
-    /// Share TrueType cmap tables between fonts with matching base font names.
-    ///
-    /// Donor selection lives in `fonts::unicode_decode::best_truetype_cmaps`,
-    /// shared with the extraction path: best coverage wins, deterministic
-    /// tie-break, strict subset-prefix stripping. Only the write loop is
-    /// local, because this table stores fonts behind a `OnceLock` cmap slot.
-    fn share_truetype_cmaps(&mut self) {
-        let best_cmaps = crate::fonts::unicode_decode::best_truetype_cmaps(self.fonts.values().map(|f| &**f));
-        if best_cmaps.is_empty() {
-            return;
-        }
-
-        for font in self.fonts.values() {
-            if font.subtype == "Type0" && font.truetype_cmap().is_none() {
-                let base_name = crate::fonts::unicode_decode::strip_subset_prefix(&font.base_font);
-                if let Some((shared_cmap, _)) = best_cmaps.get(base_name) {
-                    font.truetype_cmap.set(Some(shared_cmap.clone())).ok();
-                }
-            }
-        }
     }
 
     /// Generic (non-device-family) colour-space resolution shared by the
