@@ -35,6 +35,7 @@ fn tagged(page_content: &str, form_content: &str, extra: &[(u32, String)]) -> Pd
             ),
         ),
     ];
+    objects.retain(|(number, _)| extra.iter().all(|(replaced, _)| replaced != number));
     objects.extend_from_slice(extra);
     PdfDocument::from_bytes(build_pdf_from_objects(&objects)).expect("open PDF")
 }
@@ -93,6 +94,44 @@ fn a_form_drawn_inside_a_marked_content_sequence_stays_in_it() {
     assert_eq!(ordered(&doc), ["Alpha", "Bravo", "Charlie", "Delta"]);
 }
 
+#[test]
+fn a_tj_array_in_a_form_stays_in_the_sequence_that_drew_the_form() {
+    let doc = tagged(
+        "/P <</MCID 0>> BDC BT /F1 12 Tf 60 720 Td (Alpha) Tj ET /Fm1 Do \
+         BT /F1 12 Tf 60 660 Td (Charlie) Tj ET EMC \
+         /P <</MCID 1>> BDC BT /F1 12 Tf 60 630 Td (Delta) Tj ET EMC",
+        "BT /F1 12 Tf 60 690 Td [(Bra) -10 (vo)] TJ ET",
+        &paragraph_tree("0 1"),
+    );
+    assert_eq!(ordered(&doc), ["Alpha", "Bravo", "Charlie", "Delta"]);
+}
+
+/// Spans cached by an untagged draw on another page must not be replayed inside a sequence.
+#[test]
+fn a_form_first_drawn_untagged_keeps_the_sequence_of_a_later_draw() {
+    let doc = tagged(
+        "/P <</MCID 0>> BDC BT /F1 12 Tf 60 720 Td (Alpha) Tj ET /Fm1 Do EMC \
+         /P <</MCID 1>> BDC BT /F1 12 Tf 60 630 Td (Delta) Tj ET EMC",
+        "BT /F1 12 Tf 60 690 Td (Bravo) Tj ET",
+        &[
+            paragraph_tree("0 1"),
+            vec![
+                (2, "<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>".to_string()),
+                (
+                    9,
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 10 0 R \
+                     /Resources << /Font << /F1 5 0 R >> /XObject << /Fm1 6 0 R >> >> >>"
+                        .to_string(),
+                ),
+                (10, stream("", "/Fm1 Do")),
+            ],
+        ]
+        .concat(),
+    );
+    doc.extract_spans(1).expect("untagged page");
+    assert_eq!(ordered(&doc), ["Alpha", "Bravo", "Delta"]);
+}
+
 fn role_of(role_map: &str) -> StructType {
     let doc = tagged(
         "BT /F1 12 Tf 60 700 Td /P <</MCID 0>> BDC (Title) Tj EMC ET",
@@ -123,6 +162,13 @@ fn a_cyclic_role_map_ends() {
         role_of("/Custom /Other /Other /Custom"),
         StructType::Custom("Other".to_string())
     );
+}
+
+#[test]
+fn a_loop_through_a_standard_type_resolves_the_same_way_every_time() {
+    for _ in 0..40 {
+        assert_eq!(role_of("/H1 /A /A /Custom /Custom /H1"), StructType::H1);
+    }
 }
 
 #[test]

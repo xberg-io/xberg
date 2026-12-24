@@ -412,7 +412,7 @@ impl FormExtractor {
         let Some(reference) = field.object_ref else {
             return false;
         };
-        Self::field_object_is_hidden(doc, reference, excluded_layers, &mut HashSet::new())
+        Self::field_object_is_hidden(doc, reference, excluded_layers, &mut HashSet::new(), 0)
     }
 
     fn field_object_is_hidden(
@@ -420,8 +420,9 @@ impl FormExtractor {
         reference: ObjectRef,
         excluded_layers: &crate::optional_content::ExcludedLayers,
         visited: &mut HashSet<ObjectRef>,
+        depth: usize,
     ) -> bool {
-        if !visited.insert(reference) {
+        if depth > MAX_FIELD_DEPTH || !visited.insert(reference) {
             return false;
         }
         let Ok(object) = doc.load_object_shared(reference) else {
@@ -445,7 +446,7 @@ impl FormExtractor {
             match kid.as_reference() {
                 Some(kid_ref) => {
                     widgets += 1;
-                    if Self::field_object_is_hidden(doc, kid_ref, excluded_layers, visited) {
+                    if Self::field_object_is_hidden(doc, kid_ref, excluded_layers, visited, depth + 1) {
                         hidden += 1;
                     }
                 }

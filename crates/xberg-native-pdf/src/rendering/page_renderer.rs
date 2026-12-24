@@ -375,6 +375,8 @@ pub struct PageRenderer {
     /// and decremented on exit; glyphs at or beyond [`MAX_TYPE3_DEPTH`] are
     /// skipped (their advance width is still applied by the caller).
     type3_depth: u32,
+    /// Glyph procedures the current page may still run, from [`MAX_TYPE3_GLYPHS_PER_PAGE`].
+    type3_glyphs_left: u32,
     /// Per glyph procedure entered under a clip: the caller's mask and the one installed on the entry.
     #[cfg(test)]
     type3_clip_shares: Vec<(Arc<tiny_skia::Mask>, Arc<tiny_skia::Mask>)>,
@@ -453,6 +455,10 @@ pub(crate) const MAX_SMASK_DEPTH: u32 = 32;
 /// without bound. The cap sits well above any realistic nesting; glyphs at
 /// or beyond it are skipped while their advance width is still applied.
 pub(crate) const MAX_TYPE3_DEPTH: u32 = 8;
+
+/// Type 3 glyph procedures one page may run. The depth cap does not bound a glyph that shows its own
+/// font several times, which multiplies at every level.
+pub(crate) const MAX_TYPE3_GLYPHS_PER_PAGE: u32 = 50_000;
 
 /// Maximum Form XObject nesting depth. A form's own `/Resources /XObject` may
 /// name the form itself, directly or through a cycle, which would otherwise
@@ -763,6 +769,7 @@ impl PageRenderer {
         admitted_dpi: &mut u32,
     ) -> Result<(RenderedImage, u32)> {
         self.knockout_shape = None;
+        self.type3_glyphs_left = MAX_TYPE3_GLYPHS_PER_PAGE;
         self.reported_source_budget_exceeded = false;
         self.masked_widened_bytes = 0;
         self.masked_fallback_draws = 0;
@@ -2638,6 +2645,7 @@ impl PageRenderer {
             };
             let mut work_fallback = None;
             self.form_entry = Some(group_entry.clone());
+            let type3_glyphs_left = self.type3_glyphs_left;
             let result = if is_knockout {
                 // §11.4.6.2: snapshot the initial backdrop, then composite
                 // each element separately against it. The accumulator
@@ -2691,6 +2699,7 @@ impl PageRenderer {
                         knockout: is_knockout && work_fallback.is_none(),
                         entry: &group_entry,
                         group_rect,
+                        type3_glyphs_left,
                     },
                 );
                 if let Err(error) = recovered {
@@ -4316,6 +4325,7 @@ impl SMaskTransfer {
 /// types fall to Identity, the spec default for an absent or
 /// unrecognised /TR per §11.4.7.
 fn parse_transfer_function(doc: &PdfDocument, obj: &Object) -> Option<SMaskTransfer> {
+    let _nesting = crate::nesting::NestingGuard::enter()?;
     // Identity is a Name `/Identity` per Table 109. Anything else
     // should be a function dictionary. ~keep
     if let Some("Identity") = obj.as_name() {
@@ -4639,6 +4649,7 @@ fn evaluate_bc_tint_function(
     func_dict: &std::collections::HashMap<String, Object>,
     bc: &[f32],
 ) -> Option<Vec<f32>> {
+    let _nesting = crate::nesting::NestingGuard::enter()?;
     let func_type = func_dict.get("FunctionType").and_then(Object::as_integer)?;
     match func_type {
         0 => evaluate_type0_multi(func_resolved, func_dict, bc),

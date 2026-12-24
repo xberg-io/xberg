@@ -852,6 +852,9 @@ fn classify_resolved(
     resources: &Object,
     doc: &PdfDocument,
 ) -> ResolvedSpace {
+    let Some(_nesting) = crate::nesting::NestingGuard::enter() else {
+        return ResolvedSpace::Unknown;
+    };
     // Plain name (e.g. /DeviceCMYK as the array's tail target). ~keep
     if let Some(name) = cs_obj.as_name() {
         return match name {
@@ -2548,7 +2551,7 @@ fn stroke_separation(
     stroke.miter_limit = gs.miter_limit;
 
     if !gs.dash_pattern.0.is_empty() {
-        stroke.dash = tiny_skia::StrokeDash::new(gs.dash_pattern.0.clone(), gs.dash_pattern.1);
+        stroke.dash = crate::rendering::stroke_dash(&gs.dash_pattern);
     }
 
     guarded_stroke_path(pixmap, path, &paint, &stroke, transform, clip);

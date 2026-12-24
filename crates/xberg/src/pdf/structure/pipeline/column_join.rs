@@ -12,6 +12,12 @@ const COLUMN_BREAK_MIN_RISE_FONT_SIZES: f32 = 1.0;
 /// with room for the leading of a loose line. ~keep
 const BLOCK_MAX_LINE_PITCH_FONT_SIZES: f32 = 2.0;
 
+/// How far two lines of one panel may start apart horizontally, in points, to read as one column. ~keep
+const PANEL_LEFT_EDGE_TOLERANCE_PT: f32 = 2.0;
+
+/// Fewest lines that make a stack a column rather than a single stray line. ~keep
+const PANEL_MIN_LINES: usize = 2;
+
 /// One printed line of the left column: the segments that share a baseline.
 struct PrintedLine<'a> {
     first: &'a SegmentData,
@@ -43,9 +49,11 @@ fn printed_lines<'a>(segments: impl Iterator<Item = &'a SegmentData>) -> Vec<Pri
 
 /// Whether `line`, the first line of the column to the right of the corridor, carries on the paragraph
 /// that `prev`, the last line of the column to its left, leaves open. The caller has found that `prev`
-/// does not end a sentence and `line` opens in lowercase. Two things must hold, or the paragraph does
+/// does not end a sentence and `line` opens in lowercase. Three things must hold, or the paragraph does
 /// not run on and the two columns stay apart (#4499):
 ///
+/// - The left column's own text holds an uppercase letter. A prose sentence whose line does not open
+///   in a capital still carries it inside the line; a panel of lowercase words carries none (#4493).
 /// - `line` starts at least one font size of `prev` higher on the page than `prev`. A line level with
 ///   `prev`, or a few points off, is beside it: a side note, a cell of a diagram, an entry of an index.
 /// - No wrapped line of the block that `prev` ends stopped short of the left column's edge. A wrapped
@@ -62,11 +70,57 @@ pub(super) fn carries_on_across_corridor(
     if !prev.text.chars().any(char::is_alphanumeric) {
         return true;
     }
+    let left_column_has_capital = lines.iter().any(|segment| {
+        !segment.text.trim().is_empty()
+            && segment.has_same_rotation(prev)
+            && segment.upright_advance_extent().1 <= corridor_left
+            && segment.text.chars().any(char::is_uppercase)
+    });
+    if !left_column_has_capital {
+        return false;
+    }
     let rise = line.upright_baseline() - prev.upright_baseline();
     if rise < COLUMN_BREAK_MIN_RISE_FONT_SIZES * prev.font_size {
         return false;
     }
     !block_has_short_wrapped_line(lines, prev, corridor_left)
+}
+
+/// The right edge of the left panel when `prev` and `line` are consecutive lines of two aligned
+/// columns across a gutter too wide for the page corridor (#4499), as on a word-list page without
+/// a title whose short lines leave the gutter wider than the page heuristic accepts.
+///
+/// A transition from a stack on the left to a stack at `line`'s left edge on the right is a column
+/// break whatever the gutter width. Its edge is the rightmost ink of the left stack, the same edge
+/// the page corridor gives a denser page. ~keep
+pub(super) fn panel_corridor_left(lines: &[SegmentData], prev: &SegmentData, line: &SegmentData) -> Option<f32> {
+    let (_, prev_right) = prev.upright_advance_extent();
+    let (line_left, _) = line.upright_advance_extent();
+    let min_gutter = super::PARAGRAPH_COLUMN_GUTTER_MIN_PTS;
+    if !prev_right.is_finite() || !line_left.is_finite() || line_left - prev_right < min_gutter {
+        return None;
+    }
+    let starts_at_line = |segment: &&SegmentData| {
+        !segment.text.trim().is_empty()
+            && segment.has_same_rotation(line)
+            && (segment.upright_advance_extent().0 - line_left).abs() <= PANEL_LEFT_EDGE_TOLERANCE_PT
+    };
+    if lines.iter().filter(starts_at_line).count() < PANEL_MIN_LINES {
+        return None;
+    }
+    let mut left_lines = 0usize;
+    let mut edge = f32::NEG_INFINITY;
+    for segment in lines {
+        if segment.text.trim().is_empty() || !segment.has_same_rotation(prev) {
+            continue;
+        }
+        let (_, right) = segment.upright_advance_extent();
+        if right.is_finite() && right <= line_left - min_gutter {
+            left_lines += 1;
+            edge = edge.max(right);
+        }
+    }
+    (left_lines >= PANEL_MIN_LINES && edge.is_finite()).then_some(edge)
 }
 
 /// Whether the column to the right of the corridor runs on under `prev`, past the line read back.

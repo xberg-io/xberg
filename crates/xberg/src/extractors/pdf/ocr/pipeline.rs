@@ -1228,6 +1228,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
@@ -6353,7 +6354,7 @@ pub(super) fn formula_layout_inputs_for_prepared_replaced_pages(
                 page_width: detection.page_width,
                 page_height: detection.page_height,
                 detections: Vec::new(),
-                deformation: detection.deformation.clone(),
+                deformation: detection.deformation,
             });
         }
     }
@@ -6992,7 +6993,7 @@ async fn try_gray_jpeg_render_recovery(
         return Ok(None);
     };
     let Some((result, psm)) =
-        super::tall_source::recover_after_gray_jpeg_render_failure(&document, &backend, config, &ocr).await?
+        super::tall_source::recover_after_jpeg_render_failure(&document, &backend, config, &ocr).await?
     else {
         return Ok(None);
     };

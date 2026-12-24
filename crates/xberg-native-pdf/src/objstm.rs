@@ -207,13 +207,9 @@ pub(crate) fn parse_object_stream_with_decryption_outcome(
     )
 }
 
-pub(crate) fn parse_object_stream_in_budget(
-    stream_obj: &Object,
-    decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
-    obj_num: u32,
-    gen_num: u32,
-    budget: &ObjectStreamInflateBudget,
-) -> Result<ObjectStreamParseOutcome> {
+/// The `/N` and `/First` of an object stream, checked from its dictionary alone, so a caller can refuse a
+/// malformed stream before it resolves or decodes anything on the stream's behalf.
+pub(crate) fn object_stream_layout(stream_obj: &Object) -> Result<(usize, usize)> {
     let dict = match stream_obj {
         Object::Stream { dict, .. } => dict,
         _ => return Err(Error::InvalidPdf("object stream is not a Stream object".to_string())),
@@ -250,8 +246,17 @@ pub(crate) fn parse_object_stream_in_budget(
         )));
     }
 
-    let n = n as usize;
-    let first = first as usize;
+    Ok((n as usize, first as usize))
+}
+
+pub(crate) fn parse_object_stream_in_budget(
+    stream_obj: &Object,
+    decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+    obj_num: u32,
+    gen_num: u32,
+    budget: &ObjectStreamInflateBudget,
+) -> Result<ObjectStreamParseOutcome> {
+    let (n, first) = object_stream_layout(stream_obj)?;
 
     let decoded_data = stream_obj.decode_object_stream_data(decryption_fn, obj_num, gen_num, budget)?;
 

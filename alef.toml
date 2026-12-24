@@ -498,9 +498,6 @@ exclude = [
   "**/vendored/**",
   "**/stopwords/**",
   "**/testdata/**",
-  # Vendored PDFium SDK headers must remain byte-identical to the packaged upstream
-  # release; clang-format rewrites them and obscures provenance without adding coverage. ~keep
-  "crates/xberg-pdfium-render/include/pdfium_*/**",
   # Lint coverage on the ~354 generated e2e files is deliberately zero, not accidentally
   # zero: they are per-language Alef output and cannot be made to satisfy hand-written-code
   # lint rules (docstring/annotation/complexity checks fire on generator structure, not
@@ -983,20 +980,6 @@ traineddata = "traineddata"
 "crates/xberg-native-pdf/src/structure/traversal.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg-native-pdf/src/xref.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
 "crates/xberg-paddle-ocr/src/ocr_lite.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/bindgen/pdfium_7678.rs" = ["file-too-long"]
-"crates/xberg-pdfium-render/src/bindings.rs" = ["file-too-long", "too-many-parameters", "type-too-long"]
-"crates/xberg-pdfium-render/src/bindings/dynamic_bindings.rs" = [
-  "file-too-long",
-  "function-too-long",
-  "too-many-parameters",
-  "type-too-long",
-]
-"crates/xberg-pdfium-render/src/bindings/static_bindings.rs" = ["file-too-long", "too-many-parameters"]
-"crates/xberg-pdfium-render/src/font_provider.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/pdf/document/page.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/pdf/document/page/object/path.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/pdf/document/page/objects/common.rs" = ["too-many-parameters"]
-"crates/xberg-pdfium-render/src/pdf/quad_points.rs" = ["too-many-parameters"]
 "crates/xberg-tesseract/build.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long", "nesting-too-deep"]
 "crates/xberg-tesseract/src/api.rs" = ["file-too-long"]
 "crates/xberg/src/api/handlers.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
@@ -1599,9 +1582,8 @@ features = [
   # good error message was being paid for with an API surface that advertises a value no
   # published wheel, addon or gem can honour. The install guide now names
   # PDFIUM_DYNAMIC_LIB_PATH, which is what made the MissingDependency path actionable enough
-  # to accept. The feature compiles xberg-pdfium-render in and links nothing
-  # (crates/xberg-pdfium-render/build.rs is a no-op without PDFIUM_STATIC_LIB_PATH /
-  # PDFIUM_DYNAMIC_LIB_PATH); reported cost is +182 KB on an abi3 wheel. It does NOT reach
+  # to accept. The feature compiles the pdfium-render crate in and links
+  # nothing; reported cost is +182 KB on an abi3 wheel. It does NOT reach
   # the Windows artifacts, which build from the `windows-target` aggregate, nor wasm/android/ios, which cannot dlopen at all. ~keep
   "pdf-pdfium",
   "ocr",
@@ -3482,19 +3464,11 @@ e2e = "bash scripts/e2e/run-with-mock-server.sh bash -c 'cd e2e/swift_e2e && swi
 
 [crates.test.dart]
 precondition = "command -v dart >/dev/null 2>&1"
+# FRB codegen and its post-processing (including the optional-callback repair) run as alef's
+# Dart post-build steps; re-running flutter_rust_bridge_codegen here would overwrite the
+# repaired frb_generated.rs with FRB's uncompilable placeholder. ~keep
 before = """
-{ command -v flutter_rust_bridge_codegen >/dev/null 2>&1 || cargo install flutter_rust_bridge_codegen --version 2.13.0; } && \
-cd packages/dart && dart pub get && cd rust && \
-{ \
-  INPUT_HASH=$(printf '%s' "$(cat src/lib.rs flutter_rust_bridge.yaml)" | shasum | cut -d' ' -f1); \
-  HASH_FILE=.frb_codegen_hash; \
-  if [ -f "$HASH_FILE" ] && [ "$(cat "$HASH_FILE" 2>/dev/null)" = "$INPUT_HASH" ]; then \
-    echo "FRB codegen skipped (inputs unchanged)"; \
-  else \
-    flutter_rust_bridge_codegen generate --config-file flutter_rust_bridge.yaml && \
-    echo "$INPUT_HASH" > "$HASH_FILE"; \
-  fi; \
-} && cd ../../.. && cargo build --release -p xberg-dart && \
+cd packages/dart && dart pub get && cd ../.. && cargo build --release -p xberg-dart && \
 bash scripts/e2e/build-mock-server.sh
 """
 command = "cd packages/dart && DYLD_FALLBACK_LIBRARY_PATH=$PWD/../../target/release LD_LIBRARY_PATH=$PWD/../../target/release FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR=$PWD/../../target/release dart pub get && DYLD_FALLBACK_LIBRARY_PATH=$PWD/../../target/release LD_LIBRARY_PATH=$PWD/../../target/release FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR=$PWD/../../target/release dart test"

@@ -147,7 +147,7 @@ pdf-native = [
     "image-encode",
 ]
 # PdfConfig::backend and PdfBackend (core/config/pdf.rs) always compile under
-# `pdf`. This feature pulls in the `xberg-pdfium-render` crate (crates/xberg-pdfium-render)
+# `pdf`. This feature pulls in the `pdfium-render` crate
 # and wires a real (if intentionally smaller-scope than pdf-native) extraction engine
 # behind `extractors::pdf::PdfExtractor::extract_core_pdfium` (#702) -- see
 # `crates/xberg/src/extractors/pdf/pdfium_engine.rs` for exactly what it extracts.

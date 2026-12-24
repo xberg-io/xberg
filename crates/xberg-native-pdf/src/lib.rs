@@ -122,13 +122,9 @@ pub mod release_memory;
 
 pub(crate) mod cache;
 
-/// Third-party code vendored directly into this crate rather than pulled in
-/// as a Cargo dependency (see `ATTRIBUTIONS.md`). Implementation detail —
-/// never part of the public API.
-pub(crate) mod vendor;
-
 pub mod document;
 pub(crate) mod lexer;
+mod nesting;
 pub mod object;
 pub mod objstm;
 pub(crate) mod parser;

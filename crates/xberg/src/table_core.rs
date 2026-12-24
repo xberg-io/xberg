@@ -158,10 +158,23 @@ pub(crate) struct ColumnTrack {
     /// 24. Keeping each track's own left edge leaves membership exactly as it was before the
     /// fold. ~keep
     lefts: Vec<u32>,
-    /// The rows in which the column holds a number ([`text_is_value`]), of every track it was
-    /// folded from. Two numbers in one row are two cells, so two tracks that both hold a number
-    /// in the same row never fold.
-    number_rows: Vec<usize>,
+    /// The rows in which the column holds a number ([`text_is_value`]) and that number's right
+    /// edge, of every track it was folded from. Two numbers in one row are two cells, so two
+    /// tracks that both hold a number ending at their own right edge in the same row do not
+    /// fold. A number a track holds in that row at another column's edge is not a cell of the
+    /// shared edge and does not stop the fold (xberg-io/xberg#5036). ~keep
+    number_rows: Vec<NumberRow>,
+}
+
+/// A row in which a track holds a number, with the right edge of that number and of the track
+/// that collected it. The track's own edge is recorded because folding widens the merged column's
+/// right edge to the furthest track, which would otherwise hide a number that ended at a narrower
+/// folded track's edge. ~keep
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NumberRow {
+    row: usize,
+    right: u32,
+    track_right: u32,
 }
 
 impl ColumnTrack {
@@ -292,9 +305,12 @@ fn split_row_sharing_groups<'a>(
 /// table's rows, and a split that did not read them would leave two close text columns in one
 /// cell. ~keep
 fn header_band_row_count(words: &[HocrWord], row_positions: &[u32]) -> usize {
-    number_rows(words, row_positions)
-        .first()
-        .map_or(1, |&first_value_row| first_value_row.max(1))
+    words
+        .iter()
+        .filter(|word| text_is_value(word.text.trim()))
+        .filter_map(|word| find_row_index(row_positions, word))
+        .min()
+        .map_or(1, |first_value_row| first_value_row.max(1))
 }
 
 /// Split `group` into its header-band tokens (the first `header_rows` rows) and its data tokens.
@@ -364,10 +380,11 @@ fn reads_as_values(group: &[&HocrWord], row_positions: &[u32], header_rows: usiz
 /// left of them and forms one (xberg-io/xberg#1909). ~keep
 fn column_track(group: &[&HocrWord], row_positions: &[u32], header_rows: usize) -> ColumnTrack {
     let left = median_of(group.iter().map(|word| word.left).collect());
+    let right = median_of(group.iter().map(|word| right_edge(word)).collect());
     let (header, data) = split_header_band(group, row_positions, header_rows);
     ColumnTrack {
         left,
-        right: median_of(group.iter().map(|word| right_edge(word)).collect()),
+        right,
         right_aligned: reads_as_values(group, row_positions, header_rows),
         has_data: !data.is_empty(),
         label_rows: header
@@ -375,18 +392,29 @@ fn column_track(group: &[&HocrWord], row_positions: &[u32], header_rows: usize) 
             .filter_map(|word| find_row_index(row_positions, word))
             .collect(),
         lefts: vec![left],
-        number_rows: number_rows(group.iter().copied(), row_positions),
+        number_rows: number_rows(group.iter().copied(), row_positions, right),
     }
 }
 
-/// The rows in which `words` hold a number ([`text_is_value`]), sorted and without repeats.
-fn number_rows<'a>(words: impl IntoIterator<Item = &'a HocrWord>, row_positions: &[u32]) -> Vec<usize> {
-    let mut rows: Vec<usize> = words
+/// The rows in which `words` hold a number ([`text_is_value`]) with each number's right edge and
+/// the right edge of the track at `track_right`, sorted and without repeats.
+fn number_rows<'a>(
+    words: impl IntoIterator<Item = &'a HocrWord>,
+    row_positions: &[u32],
+    track_right: u32,
+) -> Vec<NumberRow> {
+    let mut rows: Vec<NumberRow> = words
         .into_iter()
         .filter(|word| text_is_value(word.text.trim()))
-        .filter_map(|word| find_row_index(row_positions, word))
+        .filter_map(|word| {
+            find_row_index(row_positions, word).map(|row| NumberRow {
+                row,
+                right: right_edge(word),
+                track_right,
+            })
+        })
         .collect();
-    rows.sort_unstable();
+    rows.sort_unstable_by_key(|number| (number.row, number.right));
     rows.dedup();
     rows
 }
@@ -411,9 +439,11 @@ fn number_rows<'a>(words: impl IntoIterator<Item = &'a HocrWord>, row_positions:
 /// head two columns, such as an empty note column beside a quantity column, and folding them
 /// would put both labels in one cell (see [`ColumnTrack::label_rows`]). A header word clustered
 /// with data values does not stop them folding either (see [`column_track`]). Two tracks that
-/// each hold a number in one row are two columns, such as a code column next to a quantity
-/// column, and never fold (see [`ColumnTrack::number_rows`]). A rule mark or nil dash beside a
-/// value does not count: it holds no digit. ~keep
+/// each hold a number ending at their shared right edge in one row are two columns, such as a
+/// code column next to a quantity column, and do not fold (see [`ColumnTrack::number_rows`]). A
+/// number one track holds in that row at another column's edge is a stray token of the row, not
+/// a cell of the shared edge, and does not stop the fold (xberg-io/xberg#5036). A rule mark or
+/// nil dash beside a value does not count: it holds no digit. ~keep
 fn fold_right_aligned_tracks(columns: &mut Vec<ColumnTrack>, column_threshold: u32) {
     let mut index = 0;
     while index + 1 < columns.len() {
@@ -422,9 +452,12 @@ fn fold_right_aligned_tracks(columns: &mut Vec<ColumnTrack>, column_threshold: u
         let label_meets_values = ((!current.has_data && next.right_aligned)
             || (current.right_aligned && !next.has_data))
             && !share_a_label_row(current, next);
+        let right_delta = current.right.abs_diff(next.right);
+        let coincident_edge = right_delta <= SAME_RIGHT_EDGE_TOLERANCE;
         let foldable = (values_meet || label_meets_values)
-            && current.right.abs_diff(next.right) <= column_threshold
-            && !share_a_number_row(current, next);
+            && right_delta <= column_threshold
+            && (!share_a_number_row(current, next)
+                || (values_meet && coincident_edge && !share_a_number_row_at_edge(current, next)));
         if foldable {
             let next = columns.remove(index + 1);
             let current = &mut columns[index];
@@ -447,9 +480,27 @@ fn fold_right_aligned_tracks(columns: &mut Vec<ColumnTrack>, column_threshold: u
     }
 }
 
+/// Widest difference between two right edges that still reads as one shared right-aligned edge
+/// (glyph rounding), not two edges near one another.
+const SAME_RIGHT_EDGE_TOLERANCE: u32 = 2;
+
 /// Whether `left` and `right` both hold a number in some row.
 fn share_a_number_row(left: &ColumnTrack, right: &ColumnTrack) -> bool {
-    left.number_rows.iter().any(|row| right.number_rows.contains(row))
+    left.number_rows
+        .iter()
+        .any(|left_row| right.number_rows.iter().any(|right_row| left_row.row == right_row.row))
+}
+
+/// Whether both tracks hold a number ending at their own right edge in some shared row.
+fn share_a_number_row_at_edge(left: &ColumnTrack, right: &ColumnTrack) -> bool {
+    let at_edge = |number: &NumberRow| number.track_right.abs_diff(number.right) <= SAME_RIGHT_EDGE_TOLERANCE;
+    left.number_rows.iter().any(|left_row| {
+        at_edge(left_row)
+            && right
+                .number_rows
+                .iter()
+                .any(|right_row| left_row.row == right_row.row && at_edge(right_row))
+    })
 }
 
 fn share_a_label_row(left: &ColumnTrack, right: &ColumnTrack) -> bool {
@@ -4601,6 +4652,94 @@ mod tests {
                 "third code {third_code}"
             );
         }
+    }
+
+    /// Precision guard for the fold (xberg-io/xberg#5036): two value tracks that both hold a
+    /// number ending at their shared right edge in one row are two cells, so they stay separate
+    /// even when their median right edges differ by at most 2px.
+    ///
+    /// TEST HONESTY: without the number-row check, the two tracks fold into one column.
+    #[test]
+    fn a_shared_number_row_at_a_coincident_right_edge_keeps_columns_apart() {
+        let number_row = |row, right, track_right| NumberRow {
+            row,
+            right,
+            track_right,
+        };
+        let mut columns = vec![
+            ColumnTrack {
+                left: 300,
+                right: 385,
+                right_aligned: true,
+                has_data: true,
+                label_rows: Vec::new(),
+                lefts: vec![300],
+                number_rows: vec![number_row(1, 385, 385), number_row(2, 385, 385)],
+            },
+            ColumnTrack {
+                left: 370,
+                right: 386,
+                right_aligned: true,
+                has_data: true,
+                label_rows: Vec::new(),
+                lefts: vec![370],
+                number_rows: vec![number_row(1, 386, 386), number_row(2, 386, 386)],
+            },
+        ];
+
+        fold_right_aligned_tracks(&mut columns, 50);
+
+        assert_eq!(
+            columns.len(),
+            2,
+            "two numeric columns sharing a right edge must stay apart"
+        );
+        assert_eq!(columns[0].left, 300);
+        assert_eq!(columns[1].left, 370);
+    }
+
+    /// Precision guard for a fold after an earlier fold (xberg-io/xberg#5036): track A ends at
+    /// 370 with a row-1 number at that edge and track B ends at 390 with a row-2 number at its
+    /// edge, so A+B fold and the merged column takes right 390. Track C ends at 390 with a row-1
+    /// number at its edge. Row 1 then holds a number from A and a number from C, so C must stay
+    /// apart even though the merged column's current right edge now coincides with C's.
+    ///
+    /// TEST HONESTY: when `at_edge` reads the merged column's current right edge, A's row-1
+    /// number (ending at 370) reads as off-edge and C folds into A+B, putting both row-1 numbers
+    /// in one column.
+    #[test]
+    fn a_folded_tracks_number_at_its_own_edge_still_keeps_a_later_track_apart() {
+        let number_row = |row, right, track_right| NumberRow {
+            row,
+            right,
+            track_right,
+        };
+        let track = |left, right, numbers| ColumnTrack {
+            left,
+            right,
+            right_aligned: true,
+            has_data: true,
+            label_rows: Vec::new(),
+            lefts: vec![left],
+            number_rows: numbers,
+        };
+        let mut columns = vec![
+            track(200, 370, vec![number_row(1, 370, 370)]),
+            track(250, 390, vec![number_row(2, 390, 390)]),
+            track(300, 390, vec![number_row(1, 390, 390)]),
+        ];
+
+        fold_right_aligned_tracks(&mut columns, 50);
+
+        assert_eq!(
+            columns.len(),
+            2,
+            "A+B folds, but C must stay apart from its merged column"
+        );
+        assert_eq!(columns[0].left, 200);
+        assert_eq!(columns[1].left, 300);
+        assert_eq!(columns[0].number_rows.len(), 2);
+        assert_eq!(columns[1].number_rows.len(), 1);
     }
 
     /// xberg-io/xberg#1909: a one-digit amount of one column starts within the threshold of an
