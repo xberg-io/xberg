@@ -71,6 +71,18 @@ fn columns_pdf() -> Vec<u8> {
     )
 }
 
+fn equal_height_columns_pdf() -> Vec<u8> {
+    // Three 6-letter columns starting at the same height: right to left 12th, 6th, first letter.
+    build_pdf(
+        &[
+            column(500.0, 720.0, 6, 12),
+            column(470.0, 720.0, 6, 6),
+            column(440.0, 720.0, 6, 0),
+        ]
+        .concat(),
+    )
+}
+
 fn side_pdf() -> Vec<u8> {
     let lines: String = (0..20)
         .map(|i| {
@@ -97,9 +109,19 @@ fn extract(pdf: &[u8], output_format: OutputFormat) -> String {
 
 #[test]
 fn vertical_column_reading_order_does_not_depend_on_column_length() {
-    let expected = format!("{GREEK_NINE} {GREEK_SIX} {GREEK_TWELVE}");
+    // Right to left like pdftotext: the 12-letter column at x=500, then 6 at x=470, then 9 at x=440.
+    let expected = format!("{GREEK_TWELVE} {GREEK_SIX} {GREEK_NINE}");
     for output_format in [OutputFormat::Markdown, OutputFormat::Plain] {
         let content = extract(&columns_pdf(), output_format.clone());
+        assert_eq!(content.trim(), expected, "output format {output_format:?}");
+    }
+}
+
+#[test]
+fn equal_height_vertical_columns_read_right_to_left() {
+    let expected = "νξοπρς ηθικλμ αβγδεζ";
+    for output_format in [OutputFormat::Markdown, OutputFormat::Plain] {
+        let content = extract(&equal_height_columns_pdf(), output_format.clone());
         assert_eq!(content.trim(), expected, "output format {output_format:?}");
     }
 }
@@ -121,7 +143,7 @@ fn vertical_side_column_stays_at_its_start_line_in_markdown() {
 fn plain_vertical_columns_are_separated_by_spaces() {
     let content = extract(&columns_pdf(), OutputFormat::Plain);
     let words: Vec<&str> = content.split_whitespace().collect();
-    assert_eq!(words, [GREEK_NINE, GREEK_SIX, GREEK_TWELVE]);
+    assert_eq!(words, [GREEK_TWELVE, GREEK_SIX, GREEK_NINE]);
 }
 
 #[test]
