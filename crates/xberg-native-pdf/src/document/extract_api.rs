@@ -1489,8 +1489,9 @@ impl PdfDocument {
         &self,
         page_index: usize,
         reading_order: ReadingOrder,
-        mut spans: Vec<crate::layout::TextSpan>,
+        spans: Vec<crate::layout::TextSpan>,
     ) -> Result<Vec<crate::layout::TextSpan>> {
+        let mut spans = crate::layout::column_tail::coalesce_vertical_glyph_runs(spans);
         match reading_order {
             ReadingOrder::TopToBottom => {
                 let page_width = self

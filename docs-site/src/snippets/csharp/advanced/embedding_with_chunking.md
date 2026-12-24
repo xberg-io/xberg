@@ -8,7 +8,7 @@ var config = new ExtractionConfig
 {
     Chunking = new ChunkingConfig
     {
-        MaxCharacters = 512,
+        MaxSize = 512,
         Overlap = 50,
         Embedding = new EmbeddingConfig
         {

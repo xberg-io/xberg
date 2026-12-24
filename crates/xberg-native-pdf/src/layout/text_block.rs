@@ -586,6 +586,10 @@ impl TextSpan {
             return Vec::new();
         }
 
+        if self.wmode != 0 {
+            return self.to_chars_vertical(char_count);
+        }
+
         // Preferred path: accurate per-glyph x-origins captured from the
         // spec-aligned char extractor (ISO 32000-1:2008 §9.4.3 / §9.4.4). These
         // carry the real text-space positions, so they do not accumulate the
@@ -640,14 +644,43 @@ impl TextSpan {
         }
     }
 
+    /// Decompose a vertical-writing span down its column: each glyph's box has the span's
+    /// across-line width and its own vertical advance, placed from the top of the span down.
+    /// Negative `char_widths` are the extractor's signed vertical advances. ~keep
+    fn to_chars_vertical(&self, char_count: usize) -> Vec<TextChar> {
+        let uniform = self.bbox.height / char_count as f32;
+        let has_widths = self.char_widths.len() == char_count;
+        let mut top = self.bbox.y + self.bbox.height;
+        self.text
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let advance = if has_widths && self.char_widths[i].is_finite() {
+                    self.char_widths[i].abs()
+                } else {
+                    uniform
+                };
+                let char_y = top - advance;
+                top = char_y;
+                self.text_char_at_rect(c, Rect::new(self.bbox.x, char_y, self.bbox.width, advance), advance)
+            })
+            .collect()
+    }
+
     /// Builds a single [`TextChar`] at `char_x` with `width`, inheriting every other
     /// styling and geometry field from this span. Split out of [`Self::to_chars`]'s
-    /// three branches, which otherwise built an identical [`TextChar`] shape from
+    /// branches, which otherwise built an identical [`TextChar`] shape from
     /// differently-derived `(char_x, width)` pairs.
     fn text_char_at(&self, c: char, char_x: f32, width: f32) -> TextChar {
+        self.text_char_at_rect(c, Rect::new(char_x, self.bbox.y, width, self.bbox.height), width)
+    }
+
+    /// Builds one [`TextChar`] from an explicit glyph box and advance, inheriting every
+    /// styling field from this span.
+    fn text_char_at_rect(&self, c: char, bbox: Rect, advance: f32) -> TextChar {
         TextChar {
             char: c,
-            bbox: Rect::new(char_x, self.bbox.y, width, self.bbox.height),
+            bbox,
             font_name: self.font_name.clone(),
             font_size: self.font_size,
             font_weight: self.font_weight,
@@ -655,11 +688,11 @@ impl TextSpan {
             is_monospace: self.is_monospace,
             color: self.color,
             mcid: self.mcid,
-            origin_x: char_x,
-            origin_y: self.bbox.y,
+            origin_x: bbox.x,
+            origin_y: bbox.y,
             rotation_degrees: self.rotation_degrees,
-            advance_width: width,
-            rendered_advance: width,
+            advance_width: advance,
+            rendered_advance: advance,
             ascent: 0.95 * self.font_size,
             descent: -0.35 * self.font_size,
             matrix: Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),

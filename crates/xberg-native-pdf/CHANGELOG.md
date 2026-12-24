@@ -52,6 +52,7 @@ and in the upstream project itself.
 - **pdf:** a Widget's `Invisible` flag no longer hides its value; only `Hidden` and `NoView` do (#4998).
 - **pdf:** optional-content filtering matches referenced groups by object identity, so duplicate `/Name` values do not hide a visible layer (#4999).
 - **pdf:** a form-field widget on a default-off optional-content layer is omitted from widget spans and field visibility (#5007).
+- **(pdf): Annotation entries given by reference are resolved, in `get_annotations` and text extraction, with at most 16 MiB copied per page, including link addresses and values inherited from a parent.**
 - **pdf:** images whose colour space is a one-element array such as `[/DeviceRGB]` are rendered and extracted.
 - **pdf:** a PNG-predicted stream with a partial last row after at least one whole row keeps the bytes it holds instead of failing to decode.
 - **pdf:** a JPEG 2000 codestream declaring more tiles than it can hold is refused before decoding.
