@@ -21,6 +21,223 @@ pub const LINE_Y_TOLERANCE_PTS: f32 = 0.5;
 /// the larger type would be 2.75pt and keep the line in its column.
 pub const COLUMN_SET_TAIL_EXTRA_STEP_EM: f32 = 0.25;
 
+/// Join adjacent single-glyph vertical-writing spans that sit in one column into one column
+/// span, as a producer that draws a whole vertical column in one text operation emits.
+///
+/// A page of vertical text often draws each glyph with its own `Tj`. Left per glyph, the
+/// glyphs form a false row-and-column grid: layout and table detection read them as cells,
+/// and row ordering interleaves the columns. Folding each contiguous vertical run top to
+/// bottom restores the column span that a single-operation column already produces.
+///
+/// Only upright `wmode == 1` spans holding exactly one visible glyph take part. Neighbouring
+/// glyphs must share style and column (x-center within a quarter em) and touch or nearly
+/// touch along the vertical advance (gap no more than half an em). Runs of one glyph, and
+/// every non-vertical or multi-glyph span, are left untouched.
+pub fn coalesce_vertical_glyph_runs(spans: Vec<TextSpan>) -> Vec<TextSpan> {
+    let candidates = candidate_vertical_glyph_indices(&spans);
+    if candidates.len() < 2 {
+        return spans;
+    }
+    let runs = vertical_glyph_runs(&spans, candidates);
+    let (replaced, mut merged_at) = merge_vertical_glyph_runs(&spans, runs);
+    spans
+        .into_iter()
+        .enumerate()
+        .filter_map(move |(index, span)| {
+            if replaced[index] {
+                merged_at[index].take()
+            } else {
+                Some(span)
+            }
+        })
+        .collect()
+}
+
+fn is_single_vertical_glyph(span: &TextSpan) -> bool {
+    span.wmode == 1
+        && span.rotation_degrees == 0.0
+        && !span.mirrored
+        && span.artifact_type.is_none()
+        && span.text.chars().count() == 1
+        && !span.text.chars().next().is_some_and(char::is_whitespace)
+}
+
+fn vertical_glyph_center(span: &TextSpan) -> f32 {
+    span.bbox.x + span.bbox.width * 0.5
+}
+
+fn vertical_glyph_x_tolerance(first: &TextSpan, second: &TextSpan) -> f32 {
+    first.font_size.max(second.font_size).max(1.0) * 0.25
+}
+
+fn candidate_vertical_glyph_indices(spans: &[TextSpan]) -> Vec<usize> {
+    let mut candidates: Vec<usize> = (0..spans.len())
+        .filter(|&index| is_single_vertical_glyph(&spans[index]))
+        .collect();
+    if candidates.len() < 2 {
+        return candidates;
+    }
+    candidates.sort_by(|&left, &right| {
+        crate::utils::safe_float_cmp(
+            vertical_glyph_center(&spans[left]),
+            vertical_glyph_center(&spans[right]),
+        )
+        .then_with(|| spans[left].sequence.cmp(&spans[right].sequence))
+    });
+    // Single-linkage cluster by x-center with the join tolerance, as
+    // `sort_vertical_tategaki` does. Sub-tolerance x jitter within one column
+    // must not let its lower glyph sort ahead of the glyph above it.
+    let mut columns: Vec<Vec<usize>> = Vec::new();
+    let mut previous: Option<usize> = None;
+    for index in candidates {
+        let joins_previous = previous.is_some_and(|previous| {
+            let gap = vertical_glyph_center(&spans[index]) - vertical_glyph_center(&spans[previous]);
+            gap.is_finite() && gap <= vertical_glyph_x_tolerance(&spans[previous], &spans[index])
+        });
+        if joins_previous {
+            columns
+                .last_mut()
+                .expect("previous candidate created a column")
+                .push(index);
+        } else {
+            columns.push(vec![index]);
+        }
+        previous = Some(index);
+    }
+    for column in &mut columns {
+        column.sort_by(|&left, &right| {
+            crate::utils::safe_float_cmp(spans[right].reading_order_y(), spans[left].reading_order_y())
+                .then_with(|| {
+                    crate::utils::safe_float_cmp(
+                        vertical_glyph_center(&spans[left]),
+                        vertical_glyph_center(&spans[right]),
+                    )
+                })
+                .then_with(|| spans[left].sequence.cmp(&spans[right].sequence))
+        });
+    }
+    columns.into_iter().flatten().collect()
+}
+
+fn same_vertical_glyph_style(first: &TextSpan, second: &TextSpan) -> bool {
+    first.font_name == second.font_name
+        && (first.font_size - second.font_size).abs() <= 0.01
+        && first.font_weight == second.font_weight
+        && first.is_italic == second.is_italic
+        && first.is_monospace == second.is_monospace
+        && first.color == second.color
+        && (first.text_rise - second.text_rise).abs() <= 0.01
+        && first.mcid == second.mcid
+        && first.mcid_scope == second.mcid_scope
+}
+
+fn joins_vertical_glyph_run(previous: &TextSpan, current: &TextSpan) -> bool {
+    if !same_vertical_glyph_style(previous, current) {
+        return false;
+    }
+    let previous_center = vertical_glyph_center(previous);
+    let current_center = vertical_glyph_center(current);
+    let em = previous.font_size.max(current.font_size).max(1.0);
+    if (previous_center - current_center).abs() > em * 0.25 {
+        return false;
+    }
+    let previous_top = previous.reading_order_y();
+    let current_top = current.reading_order_y();
+    current_top < previous_top - 0.5 && (previous.bbox.y - current_top).abs() <= em * 0.5
+}
+
+fn vertical_glyph_runs(spans: &[TextSpan], ordered: Vec<usize>) -> Vec<Vec<usize>> {
+    let mut runs: Vec<Vec<usize>> = Vec::new();
+    for index in ordered {
+        let joins = runs
+            .last()
+            .and_then(|run| run.last())
+            .is_some_and(|&previous| joins_vertical_glyph_run(&spans[previous], &spans[index]));
+        if joins {
+            runs.last_mut().expect("run exists").push(index);
+        } else {
+            runs.push(vec![index]);
+        }
+    }
+    runs
+}
+
+fn merged_vertical_run_span(spans: &[TextSpan], run: &[usize]) -> TextSpan {
+    let first = &spans[run[0]];
+    let left = run
+        .iter()
+        .map(|&index| spans[index].bbox.x)
+        .fold(f32::INFINITY, f32::min);
+    let bottom = run
+        .iter()
+        .map(|&index| spans[index].bbox.y)
+        .fold(f32::INFINITY, f32::min);
+    let right = run
+        .iter()
+        .map(|&index| spans[index].bbox.x + spans[index].bbox.width)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let top = run
+        .iter()
+        .map(|&index| spans[index].bbox.y + spans[index].bbox.height)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let mut merged = first.clone();
+    merged.text = run.iter().map(|&index| spans[index].text.as_str()).collect();
+    merged.bbox = crate::geometry::Rect::new(left, bottom, right - left, top - bottom);
+    merged.sequence = run
+        .iter()
+        .map(|&index| spans[index].sequence)
+        .min()
+        .unwrap_or(first.sequence);
+    // Keep one vertical advance per glyph, measured between successive glyph tops so to_chars
+    // places each glyph at its own box down the column instead of spreading across the width.
+    let mut advances = Vec::with_capacity(run.len());
+    for (position, &index) in run.iter().enumerate() {
+        let glyph_top = spans[index].bbox.y + spans[index].bbox.height;
+        let advance = if let Some(&next) = run.get(position + 1) {
+            let next_top = spans[next].bbox.y + spans[next].bbox.height;
+            (glyph_top - next_top).max(0.0)
+        } else {
+            (glyph_top - bottom).max(0.0)
+        };
+        advances.push(-advance);
+    }
+    merged.char_widths = advances;
+    merged.char_x_offsets.clear();
+    merged.inferred_space_offsets.clear();
+    merged.style = None;
+    merged.ligature_glyph = false;
+    let mut ink = Some((f32::INFINITY, f32::NEG_INFINITY));
+    for &index in run {
+        match spans[index].ink_x_range() {
+            Some((start, end)) => {
+                if let Some((low, high)) = ink.as_mut() {
+                    *low = low.min(start);
+                    *high = high.max(end);
+                }
+            }
+            None => {
+                ink = None;
+                break;
+            }
+        }
+    }
+    merged.set_ink_x_range(ink.filter(|(start, end)| start.is_finite() && end.is_finite()));
+    merged
+}
+
+fn merge_vertical_glyph_runs(spans: &[TextSpan], runs: Vec<Vec<usize>>) -> (Vec<bool>, Vec<Option<TextSpan>>) {
+    let mut replaced = vec![false; spans.len()];
+    let mut merged_at: Vec<Option<TextSpan>> = (0..spans.len()).map(|_| None).collect();
+    for run in runs.into_iter().filter(|run| run.len() >= 2) {
+        let slot = *run.iter().min().expect("run is non-empty");
+        for &index in &run {
+            replaced[index] = true;
+        }
+        merged_at[slot] = Some(merged_vertical_run_span(spans, &run));
+    }
+    (replaced, merged_at)
+}
+
 /// Vertical ordering anchor of a raw rotated run in page space: the baseline its painted box
 /// was rotated about, using the painted box middle rather than the flattened run origin.
 ///
@@ -577,5 +794,95 @@ mod tests {
     fn a_step_that_is_not_a_number_never_closes_the_set() {
         assert!(!closes_column_set(&columns(), &line(f32::NAN, 11.0, true, false)));
         assert!(!closes_column_set(&columns(), &line(556.0, 0.0, true, false)));
+    }
+
+    fn vertical_glyph(text: &str, x: f32, top: f32, sequence: usize) -> TextSpan {
+        let mut span = TextSpan {
+            text: text.to_string(),
+            bbox: crate::geometry::Rect::new(x, top - 14.0, 14.0, 14.0),
+            font_size: 14.0,
+            wmode: 1,
+            sequence,
+            ..TextSpan::default()
+        };
+        span.set_ink_x_range(Some((x, x + 14.0)));
+        span
+    }
+
+    #[test]
+    fn coalesces_vertical_glyphs_into_one_column_with_their_advances_and_ink() {
+        let mut spans = vec![
+            vertical_glyph("A", 100.0, 700.0, 0),
+            vertical_glyph("B", 100.0, 686.0, 1),
+            vertical_glyph("C", 100.0, 672.0, 2),
+        ];
+        spans[0].set_ink_x_range(Some((100.0, 106.0)));
+        spans[1].set_ink_x_range(Some((102.0, 111.0)));
+        spans[2].set_ink_x_range(Some((108.0, 114.0)));
+
+        let merged = coalesce_vertical_glyph_runs(spans);
+
+        assert_eq!(merged.len(), 1);
+        let span = &merged[0];
+        assert_eq!(span.text, "ABC");
+        assert_eq!(span.bbox, crate::geometry::Rect::new(100.0, 658.0, 14.0, 42.0));
+        assert_eq!(span.char_widths, [-14.0, -14.0, -14.0]);
+        assert_eq!(span.ink_x_range(), Some((100.0, 114.0)));
+        let chars: Vec<_> = span.to_chars();
+        assert_eq!(chars.iter().map(|c| c.char).collect::<String>(), "ABC");
+        for (char, expected_y) in chars.iter().zip([686.0, 672.0, 658.0]) {
+            assert_eq!(char.bbox, crate::geometry::Rect::new(100.0, expected_y, 14.0, 14.0));
+        }
+    }
+
+    #[test]
+    fn vertical_glyph_run_keeps_one_column_across_sub_tolerance_x_jitter() {
+        let spans = vec![
+            vertical_glyph("A", 100.0, 700.0, 0),
+            vertical_glyph("B", 97.8, 686.0, 1),
+            vertical_glyph("C", 100.6, 672.0, 2),
+        ];
+        let merged = coalesce_vertical_glyph_runs(spans);
+        assert_eq!(merged.len(), 1, "x jitter inside a quarter em must stay one column");
+        assert_eq!(merged[0].text, "ABC");
+        let ys: Vec<f32> = merged[0].to_chars().iter().map(|c| c.bbox.y).collect();
+        assert_eq!(ys, vec![686.0, 672.0, 658.0]);
+    }
+
+    #[test]
+    fn vertical_glyph_runs_split_at_mcid_and_scope_boundaries() {
+        let mut first = vertical_glyph("A", 100.0, 700.0, 0);
+        let mut second = vertical_glyph("B", 100.0, 686.0, 1);
+        first.mcid = Some(0);
+        second.mcid = Some(1);
+        let spans = vec![first.clone(), second.clone()];
+        assert_eq!(
+            coalesce_vertical_glyph_runs(spans).len(),
+            2,
+            "distinct MCIDs stay apart"
+        );
+
+        second.mcid = Some(0);
+        second.mcid_scope = Some(crate::structure::McidScope::Page(1));
+        first.mcid_scope = Some(crate::structure::McidScope::Page(0));
+        let spans = vec![first, second];
+        assert_eq!(
+            coalesce_vertical_glyph_runs(spans).len(),
+            2,
+            "distinct MCID scopes stay apart"
+        );
+    }
+
+    #[test]
+    fn a_vertical_run_with_unmeasured_ink_clears_the_cloned_extent() {
+        let spans = vec![
+            vertical_glyph("A", 100.0, 700.0, 0),
+            vertical_glyph("B", 100.0, 686.0, 1),
+        ];
+        let mut spans = spans;
+        spans[1].set_ink_x_range(None);
+        let merged = coalesce_vertical_glyph_runs(spans);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].ink_x_range(), None);
     }
 }

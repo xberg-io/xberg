@@ -510,3 +510,61 @@ fn column_layout_spans_keeps_rotation_fields_when_keep_rotation_is_true() {
     assert!(layout[1].mirrored);
     assert_eq!(layout[1].page_rotation_applied, 90);
 }
+
+#[test]
+fn to_chars_places_vertical_glyphs_down_their_column() {
+    let mut span = TextSpan {
+        text: "ABC".to_string(),
+        bbox: Rect::new(100.0, 658.0, 14.0, 42.0),
+        font_size: 14.0,
+        wmode: 1,
+        char_widths: vec![-14.0, -14.0, -14.0],
+        ..TextSpan::default()
+    };
+    let chars = span.to_chars();
+    assert_eq!(chars.len(), 3);
+    for (char, expected_y) in chars.iter().zip([686.0, 672.0, 658.0]) {
+        assert_eq!(char.bbox, Rect::new(100.0, expected_y, 14.0, 14.0));
+        assert_eq!(char.origin_y, expected_y);
+    }
+
+    span.char_widths.clear();
+    let uniform = span.to_chars();
+    for (char, expected_y) in uniform.iter().zip([686.0, 672.0, 658.0]) {
+        assert_eq!(char.bbox, Rect::new(100.0, expected_y, 14.0, 14.0));
+    }
+}
+
+#[test]
+fn to_chars_vertical_preserves_zero_advance_and_keeps_vertical_space_in_its_box() {
+    let combining = TextSpan {
+        text: "A\u{0301}B".to_string(),
+        bbox: Rect::new(100.0, 658.0, 14.0, 28.0),
+        font_size: 14.0,
+        wmode: 1,
+        char_widths: vec![-14.0, 0.0, -14.0],
+        ..TextSpan::default()
+    };
+    let chars = combining.to_chars();
+    assert_eq!(chars.len(), 3);
+    let ys: Vec<f32> = chars.iter().map(|c| c.bbox.y).collect();
+    let heights: Vec<f32> = chars.iter().map(|c| c.bbox.height).collect();
+    assert_eq!(
+        ys,
+        vec![672.0, 672.0, 658.0],
+        "a zero advance must not shift later glyphs"
+    );
+    assert_eq!(heights, vec![14.0, 0.0, 14.0]);
+
+    let space = TextSpan {
+        text: " ".to_string(),
+        bbox: Rect::new(100.0, 700.0, 14.0, 3.5),
+        font_size: 14.0,
+        wmode: 1,
+        char_widths: vec![-3.5],
+        ..TextSpan::default()
+    };
+    let space_chars = space.to_chars();
+    assert_eq!(space_chars.len(), 1);
+    assert_eq!(space_chars[0].bbox, Rect::new(100.0, 700.0, 14.0, 3.5));
+}
