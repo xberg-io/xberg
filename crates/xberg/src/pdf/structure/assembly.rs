@@ -17,6 +17,7 @@ use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotat
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipKind, RelationshipTarget};
 use crate::types::internal_builder::InternalDocumentBuilder;
+use xberg_native_pdf::layout::TextSpan;
 
 #[path = "assembly/recovered_headers.rs"]
 mod recovered_headers;
@@ -58,6 +59,7 @@ pub(crate) fn assemble_internal_document_ref(
         image_positions,
         hyphen_witnesses,
         false,
+        &[],
         &[],
     );
     // The native route finalizes hyphens in `normalize_element_text`; OCR has no such pass.
@@ -104,6 +106,7 @@ pub(crate) fn assemble_internal_document_with_inline_math(
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     inline_math: bool,
     page_frames: &[Option<Option<f32>>],
+    captions: &[Vec<TextSpan>],
 ) -> InternalDocument {
     assemble_pages_with_inline_math(
         &pages,
@@ -114,6 +117,7 @@ pub(crate) fn assemble_internal_document_with_inline_math(
         hyphen_witnesses,
         inline_math,
         page_frames,
+        captions,
     )
 }
 
@@ -127,6 +131,7 @@ fn assemble_pages_with_inline_math(
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     inline_math: bool,
     page_frames: &[Option<Option<f32>>],
+    captions: &[Vec<TextSpan>],
 ) -> InternalDocument {
     tracing::debug!(
         page_count = pages.len(),
@@ -160,7 +165,10 @@ fn assemble_pages_with_inline_math(
         let page_num = Some((page_idx + 1) as u32);
         let page_tables = tables_by_page.remove(&((page_idx + 1) as u32));
 
+        let page_captions = captions.get(page_idx).map(Vec::as_slice).unwrap_or_default();
+
         let page_has_content = !paragraphs.is_empty()
+            || !page_captions.is_empty()
             || page_tables
                 .as_ref()
                 .is_some_and(|t| t.iter().any(|(tb, _)| !crate::table_to_markdown(tb).trim().is_empty()))
@@ -214,17 +222,17 @@ fn assemble_pages_with_inline_math(
             has_emitted_content = true;
         }
 
-        if let Some(image_indices) = images_by_page.get(&((page_idx + 1) as u32)) {
-            interleave_images_into_page(
-                &mut builder,
-                paragraphs,
-                &paragraph_elem_map,
-                page_end_transition_index,
-                image_indices,
-                images,
-                (page_idx + 1) as u32,
-            );
-        }
+        let image_indices = images_by_page.get(&((page_idx + 1) as u32)).map(Vec::as_slice);
+        interleave_into_page(
+            &mut builder,
+            paragraphs,
+            &paragraph_elem_map,
+            page_end_transition_index,
+            image_indices.unwrap_or_default(),
+            images,
+            page_captions,
+            (page_idx + 1) as u32,
+        );
     }
 
     for (&page_idx, page_tables) in &tables_by_page {
@@ -268,7 +276,7 @@ struct ParagraphElementPosition {
 /// Push paragraph elements for a page without tables.
 ///
 /// Returns the element and structural-transition positions for every non-caption
-/// paragraph in page order, used by [`interleave_images_into_page`].
+/// paragraph in page order, used by [`interleave_into_page`].
 fn assemble_page_elements(
     builder: &mut InternalDocumentBuilder,
     paragraphs: &[PdfParagraph],
@@ -379,60 +387,78 @@ fn assemble_page_elements(
     (paragraph_elem_map, page_end_transition_index)
 }
 
-/// Insert each page image at its correct reading-order position among the page's
-/// already-pushed paragraph elements, so VLM captions and OCR text render inline
-/// instead of trailing the whole page.
+/// Insert each page image and push button caption at its reading-order position among
+/// the page's already-pushed paragraph elements, so VLM captions, OCR text and button
+/// captions render inline instead of trailing the whole page.
 ///
-/// For every image with a `bounding_box` on a page that has at least one
-/// positioned paragraph (`block_bbox.is_some()`), the image is inserted before the
-/// first horizontally-overlapping paragraph whose top-y is below the image's top-y.
-/// If no such paragraph exists, vertical order alone is used as a fallback. Images
-/// without a `bounding_box`, or on pages with no positioned paragraphs, retain the
-/// pre-existing append-after-text behavior.
-fn interleave_images_into_page(
+/// An item with a box on a page that has at least one positioned paragraph
+/// (`block_bbox.is_some()`) is inserted before the first horizontally-overlapping
+/// paragraph whose top-y is below the item's top-y. If no such paragraph exists,
+/// vertical order alone is used as a fallback. Images without a `bounding_box`, and
+/// items on pages with no positioned paragraphs, are appended after the text.
+#[allow(clippy::too_many_arguments)]
+fn interleave_into_page(
     builder: &mut InternalDocumentBuilder,
     paragraphs: &[PdfParagraph],
     paragraph_elem_map: &[ParagraphElementPosition],
     page_end_transition_index: u32,
     image_indices: &[u32],
     images: Option<&[crate::types::ExtractedImage]>,
+    captions: &[TextSpan],
     page_number: u32,
 ) {
     let page_has_positioned_paragraph = paragraph_elem_map
         .iter()
         .any(|position| paragraphs[position.paragraph_index].block_bbox.is_some());
+    let target = |bbox: Option<crate::types::BoundingBox>| {
+        bbox.filter(|_| page_has_positioned_paragraph)
+            .and_then(|bbox| image_target_element(paragraphs, paragraph_elem_map, page_end_transition_index, bbox))
+    };
 
-    let mut positioned: Vec<(u32, usize, u32)> = Vec::new();
-    let mut appended: Vec<u32> = Vec::new();
-
-    for (source_order, &image_index) in image_indices.iter().enumerate() {
-        let image_bbox = images
+    let image_items = image_indices.iter().map(|&image_index| {
+        let bbox = images
             .and_then(|imgs| imgs.get(image_index as usize))
             .and_then(|img| img.bounding_box);
+        (target(bbox), image_element(images, image_index, page_number))
+    });
+    let caption_items = captions.iter().map(|caption| {
+        let element = caption_element(caption, page_number);
+        (target(element.bbox), element)
+    });
 
-        let target = image_bbox
-            .filter(|_| page_has_positioned_paragraph)
-            .and_then(|bbox| image_target_element(paragraphs, paragraph_elem_map, page_end_transition_index, bbox));
-
+    let mut positioned = Vec::new();
+    let mut appended = Vec::new();
+    for (source_order, (target, element)) in image_items.chain(caption_items).enumerate() {
         match target {
-            Some(elem_idx) => positioned.push((elem_idx, source_order, image_index)),
-            None => appended.push(image_index),
+            Some(elem_idx) => positioned.push((elem_idx, source_order, element)),
+            None => appended.push(element),
         }
     }
 
     // Insert from the highest target index down so earlier insertions never shift
     // pending target indices. For an equal target, reverse source order preserves
-    // the original image order despite repeated insert-before operations.
+    // the original order despite repeated insert-before operations.
     positioned.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| right.1.cmp(&left.1)));
-    for (elem_idx, _, image_index) in positioned {
-        let elem = image_element(images, image_index, page_number);
-        builder.insert_element_before(elem_idx, elem);
+    for (elem_idx, _, element) in positioned {
+        builder.insert_element_before(elem_idx, element);
     }
 
-    for image_index in appended {
-        let elem = image_element(images, image_index, page_number);
-        builder.push_element(elem);
+    for element in appended {
+        builder.push_element(element);
     }
+}
+
+/// The paragraph a push button caption reads as, at the button's box.
+fn caption_element(caption: &TextSpan, page_number: u32) -> crate::types::internal::InternalElement {
+    let mut element = crate::types::internal::InternalElement::text(ElementKind::Paragraph, caption.text.as_str(), 0);
+    element.page = Some(page_number);
+    element.bbox = Some(BoundingBox {
+        x0: f64::from(caption.bbox.x),
+        y0: f64::from(caption.bbox.y),
+        x1: f64::from(caption.bbox.x + caption.bbox.width),
+        y1: f64::from(caption.bbox.y + caption.bbox.height),
+    });
+    element
 }
 
 /// Whether a positioned image falls between `tail` and `paragraph`, in `paragraph`'s column.
@@ -1343,7 +1369,7 @@ fn turned_insertion_slot(paragraphs: &[(usize, &PdfParagraph)], top: f32, degree
 /// Push paragraph elements in their established reading order, with tables interleaved.
 ///
 /// Returns the element and structural-transition positions for every non-caption
-/// paragraph in page order, used by [`interleave_images_into_page`].
+/// paragraph in page order, used by [`interleave_into_page`].
 #[allow(clippy::too_many_arguments)]
 fn assemble_page_elements_with_tables(
     builder: &mut InternalDocumentBuilder,
@@ -5665,6 +5691,7 @@ mod tests {
             &Default::default(),
             false,
             &[],
+            &[],
         );
         assert_eq!(
             page_element_labels(&document).len(),
@@ -5686,6 +5713,7 @@ mod tests {
                 &Default::default(),
                 false,
                 &[],
+                &[],
             );
             assert_eq!(page_element_labels(&document), ["<table>"], "flags {closed_box:?}");
         }
@@ -5703,6 +5731,7 @@ mod tests {
             &[],
             &Default::default(),
             false,
+            &[],
             &[],
         );
         assert_eq!(page_element_labels(&document), ["<table>"]);
@@ -5732,6 +5761,7 @@ mod tests {
                 &[],
                 &Default::default(),
                 false,
+                &[],
                 &[],
             );
             page_element_labels(&document) == ["<table>"]
@@ -5772,6 +5802,7 @@ mod tests {
                 &[],
                 &Default::default(),
                 false,
+                &[],
                 &[],
             );
             assert_eq!(page_element_labels(&document), ["<table>"], "{name}");
@@ -9272,6 +9303,7 @@ mod hard_end_join_tests {
             &[],
             &Default::default(),
             inline_math,
+            &[],
             &[],
         )
     }

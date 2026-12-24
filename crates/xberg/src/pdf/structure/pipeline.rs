@@ -6869,6 +6869,11 @@ fn build_document_structure_with_native(
     reorder_pages_by_layout_region(&mut all_page_paragraphs);
     // After layout projection, which addresses paragraphs by position; this pass folds some. ~keep
     super::references::mark_author_year_bibliography_entries(&mut all_page_paragraphs);
+    let captions: Vec<_> = native_pages
+        .iter()
+        .flatten()
+        .map(|page| page.captions.clone())
+        .collect();
     #[cfg(feature = "formula-recognition")]
     let mut inline_math_glyphs = if ocr_text {
         Vec::new()
@@ -6981,6 +6986,7 @@ fn build_document_structure_with_native(
         &witnesses.hyphens,
         !ocr_text,
         &page_frames,
+        &captions,
     );
     #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
     mark_native_math_formulas(&mut doc);

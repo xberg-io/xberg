@@ -140,7 +140,14 @@ impl PdfDocument {
     /// [`Self::extract_spans_filtered_with_reading_order`] (see that function's
     /// doc comment). Anything reading `page_rotation_applied` off a span must
     /// know which of the two extraction paths produced it.
-    fn map_span_into_rotated_frame(s: &mut crate::layout::TextSpan, rot: i32, llx: f32, lly: f32, w: f32, h: f32) {
+    pub(super) fn map_span_into_rotated_frame(
+        s: &mut crate::layout::TextSpan,
+        rot: i32,
+        llx: f32,
+        lly: f32,
+        w: f32,
+        h: f32,
+    ) {
         let rel = crate::geometry::Rect::new(s.bbox.x - llx, s.bbox.y - lly, s.bbox.width, s.bbox.height);
         let m = Self::rotate_span_bbox(rel, rot, w, h);
         s.bbox.x = llx + m.x;
