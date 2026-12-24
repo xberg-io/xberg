@@ -8,9 +8,7 @@ PLAIN_TEXT = "Some text."
 
 
 def _plain_input() -> xberg.ExtractInput:
-    return xberg.ExtractInput(
-        kind="bytes", bytes=PLAIN_TEXT.encode(), mime_type="text/plain"
-    )
+    return xberg.ExtractInput(kind="bytes", bytes=PLAIN_TEXT.encode(), mime_type="text/plain")
 
 
 class ResultJsonRoundTripTests(unittest.IsolatedAsyncioTestCase):
@@ -20,9 +18,7 @@ class ResultJsonRoundTripTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         """Both result types serialize and parse back without losing content."""
-        result = await xberg.extract_batch(
-            [_plain_input()], xberg.ExtractionConfig(use_cache=False)
-        )
+        result = await xberg.extract_batch([_plain_input()], xberg.ExtractionConfig(use_cache=False))
         assert isinstance(result, xberg.ExtractionResult)
         document = result.results[0]
         assert isinstance(document, xberg.ExtractedDocument)
