@@ -1625,6 +1625,208 @@ fn a_unique_word_on_a_token_disjoint_new_line_that_only_clips_a_small_default_bo
     assert!(words.contains(&"page"), "{words:?}");
 }
 
+#[test]
+fn a_partial_second_read_line_with_a_new_word_keeps_its_repeated_words() {
+    let mut primary = with_recognition_confidence(
+        document(&[(
+            "alpha beta",
+            [10, 10, 600, 40],
+            &[("alpha", [10, 10, 70, 40]), ("beta", [80, 10, 140, 40])],
+        )]),
+        0.3,
+    );
+    let candidate = with_recognition_confidence(
+        document(&[(
+            "alpha one two",
+            [10, 10, 220, 40],
+            &[
+                ("alpha", [10, 10, 70, 40]),
+                ("one", [80, 10, 140, 40]),
+                ("two", [150, 10, 220, 40]),
+            ],
+        )]),
+        0.9,
+    );
+    assert!(merge(&mut primary, &candidate));
+    assert!(
+        primary.content.lines().any(|line| line.trim() == "alpha one two"),
+        "the repeated word stays with the words the second read adds: {:?}",
+        primary.content
+    );
+    let mut words = words_of(&primary);
+    words.sort_unstable();
+    assert_eq!(words, ["alpha", "alpha", "beta", "one", "two"]);
+}
+
+#[test]
+fn a_full_line_duplicate_with_a_better_word_does_not_repeat_its_matching_words() {
+    let mut primary = with_recognition_confidence(
+        document(&[(
+            "reviewer alpha",
+            [10, 10, 300, 40],
+            &[("reviewer", [10, 10, 110, 40]), ("alpha", [120, 10, 200, 40])],
+        )]),
+        0.3,
+    );
+    let candidate = with_recognition_confidence(
+        document(&[(
+            "reviewer bravo",
+            [10, 10, 300, 40],
+            &[("reviewer", [10, 10, 110, 40]), ("bravo", [120, 10, 210, 40])],
+        )]),
+        0.9,
+    );
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(
+        words_of(&primary).iter().filter(|word| **word == "reviewer").count(),
+        1,
+        "{:?}",
+        primary.content
+    );
+    assert!(words_of(&primary).contains(&"bravo"), "{:?}", primary.content);
+}
+
+#[test]
+fn an_unmatched_full_row_candidate_does_not_repeat_a_default_word_in_its_new_line() {
+    let mut primary = with_recognition_confidence(
+        document(&[(
+            "reviewer alpha",
+            [10, 10, 300, 40],
+            &[("reviewer", [10, 10, 110, 40]), ("alpha", [120, 10, 200, 40])],
+        )]),
+        0.3,
+    );
+    let candidate = with_recognition_confidence(
+        document(&[(
+            "reviewer bravo charlie",
+            [10, 10, 300, 40],
+            &[
+                ("reviewer", [10, 10, 110, 40]),
+                ("bravo", [120, 10, 210, 40]),
+                ("charlie", [220, 10, 300, 40]),
+            ],
+        )]),
+        0.9,
+    );
+    assert!(merge(&mut primary, &candidate));
+    let new_line = primary
+        .content
+        .lines()
+        .find(|line| line.contains("bravo"))
+        .expect("the unmatched candidate words become a new line");
+    assert_eq!(new_line.trim(), "bravo charlie", "{:?}", primary.content);
+    assert!(!new_line.contains("reviewer"), "{new_line:?}");
+    assert_eq!(
+        words_of(&primary).iter().filter(|word| **word == "reviewer").count(),
+        1,
+        "{:?}",
+        primary.content
+    );
+}
+
+#[test]
+fn horizontal_fragments_of_one_second_only_row_keep_a_space_between_them() {
+    let mut primary = document(&[(
+        "unrelated heading",
+        [10, 10, 300, 40],
+        &[("unrelated", [10, 10, 140, 40]), ("heading", [150, 10, 300, 40])],
+    )]);
+    let candidate = document(&[
+        (
+            "left half",
+            [10, 200, 120, 230],
+            &[("left", [10, 200, 60, 230]), ("half", [70, 200, 120, 230])],
+        ),
+        (
+            "right half",
+            [130, 202, 250, 232],
+            &[("right", [130, 202, 190, 232]), ("half", [200, 202, 250, 232])],
+        ),
+    ]);
+    assert!(merge(&mut primary, &candidate));
+    assert!(
+        primary
+            .content
+            .lines()
+            .any(|line| line.trim() == "left half right half"),
+        "{:?}",
+        primary.content
+    );
+    assert!(!primary.content.contains("lefthalf"), "{:?}", primary.content);
+    let merged_line = primary
+        .ocr_elements
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|element| element.level == OcrElementLevel::Line && element.text == "left half right half")
+        .expect("the joined row is a line element");
+    let OcrBoundingGeometry::Rectangle {
+        left,
+        top,
+        width,
+        height,
+    } = merged_line.geometry
+    else {
+        panic!("the joined row has rectangular bounds");
+    };
+    assert_eq!(
+        [left, top, left + width, top + height],
+        [10, 200, 250, 232],
+        "the joined line box covers every word of both fragments"
+    );
+}
+
+#[test]
+fn horizontal_fragments_whose_right_top_sits_above_the_left_still_join() {
+    let mut primary = document(&[(
+        "unrelated heading",
+        [10, 10, 300, 40],
+        &[("unrelated", [10, 10, 140, 40]), ("heading", [150, 10, 300, 40])],
+    )]);
+    let candidate = document(&[
+        (
+            "right half",
+            [130, 200, 250, 230],
+            &[("right", [130, 200, 190, 230]), ("half", [200, 200, 250, 230])],
+        ),
+        (
+            "left half",
+            [10, 201, 120, 231],
+            &[("left", [10, 201, 60, 231]), ("half", [70, 201, 120, 231])],
+        ),
+    ]);
+    assert!(merge(&mut primary, &candidate));
+    assert!(
+        primary
+            .content
+            .lines()
+            .any(|line| line.trim() == "left half right half"),
+        "{:?}",
+        primary.content
+    );
+    let merged_line = primary
+        .ocr_elements
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|element| element.level == OcrElementLevel::Line && element.text == "left half right half")
+        .expect("the joined row is a line element");
+    let OcrBoundingGeometry::Rectangle {
+        left,
+        top,
+        width,
+        height,
+    } = merged_line.geometry
+    else {
+        panic!("the joined row has rectangular bounds");
+    };
+    assert_eq!(
+        [left, top, left + width, top + height],
+        [10, 200, 250, 231],
+        "the joined line box covers every word of both fragments"
+    );
+}
+
 /// The word boxes that the hOCR parser keeps for `lines`, on a raster of 1000 by 500 pixels.
 fn with_word_lines(mut document: ExtractedDocument, lines: &[LineSpec]) -> ExtractedDocument {
     use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
