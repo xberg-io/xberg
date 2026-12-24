@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
 mod entries;
-pub(crate) use entries::{REFERENCED_VALUE_BUDGET, copy_size, may_copy};
+pub(crate) use entries::{CopyBudgetSpent, REFERENCED_VALUE_BUDGET, copy_size, may_copy, text_len};
 mod geometry;
 pub use geometry::{MeasureDictionary, PageViewport, PolygonAnnotation};
 
@@ -388,14 +388,7 @@ impl PdfDocument {
         budget: &AtomicUsize,
     ) {
         // Many widgets can share one parent, so what is copied out of it is charged. ~keep
-        let shared = |value: Option<&'_ Object>| -> bool {
-            let bytes = match value {
-                Some(Object::String(bytes)) => bytes.len(),
-                Some(Object::Name(name)) => name.len(),
-                _ => 0,
-            };
-            may_copy(budget, true, bytes)
-        };
+        let shared = |value: Option<&'_ Object>| may_copy(budget, true, text_len(value));
         if ft.is_some() && field_flags.is_some() && field_value.is_some() && default_value.is_some() {
             return;
         }
