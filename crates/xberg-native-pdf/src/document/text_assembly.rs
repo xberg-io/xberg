@@ -5,6 +5,7 @@
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
 use super::*;
+use crate::extractors::TextExtractor;
 use crate::text::cjk_ranges::is_vertical_text_cjk;
 
 /// The rotated reading frame a page's spans were mapped into.
@@ -832,7 +833,13 @@ impl PdfDocument {
                             keep.push(s);
                         }
                     }
-                    marg.sort_by(|a, b| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x));
+                    crate::layout::column_tail::sort_by_reading_order(
+                        &mut marg,
+                        |span| span.reading_order_y(),
+                        |span| span.bbox.x,
+                        |span| span.wmode != 0,
+                        |span| !span.text.trim().is_empty(),
+                    );
                     spans = keep;
                     marg
                 } else {
@@ -919,13 +926,14 @@ impl PdfDocument {
                 // signal (`multicol_signal_is_tabular`), so genuine two-column
                 // pages — which the column branches catch first, and which carry
                 // no page-dominating table — are unaffected. ~keep
-                spans.sort_by(|a, b| {
-                    let cmp = crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x);
-                    if cmp != std::cmp::Ordering::Equal {
-                        return cmp;
-                    }
-                    a.sequence.cmp(&b.sequence)
-                });
+                crate::layout::column_tail::sort_by_reading_order_tied(
+                    &mut spans,
+                    |span| span.reading_order_y(),
+                    |span| span.bbox.x,
+                    |span| span.wmode != 0,
+                    |span| !span.text.trim().is_empty(),
+                    |a, b| a.sequence.cmp(&b.sequence),
+                );
 
                 // Only where the page has a table: the promotion reasons in table
                 // terms and finds the same shape on prose, promoting display
@@ -1046,8 +1054,9 @@ impl PdfDocument {
                     // Without the text comparison, distinct lines that happen to
                     // overlap spatially (e.g., due to small Tm-scaled offsets)
                     // would be silently dropped. ~keep
-                    let y_same = (prev.bbox.y - span.bbox.y).abs() < 2.0;
-                    if y_same
+                    let line_reach = TextExtractor::same_line_reach(span, span.bbox.height);
+                    if (prev.bbox.y - span.bbox.y).abs() < line_reach
+                        && TextExtractor::same_direction(prev.rotation_degrees, span.rotation_degrees)
                         && span.bbox.x >= prev.bbox.x - 0.5
                         && span_end_x <= prev_end_x + 0.5
                         && span.text == prev.text
@@ -1363,26 +1372,28 @@ impl PdfDocument {
         let mut i = 0;
         while i < chars.len() {
             let mut j = i;
-            while j < chars.len() {
-                let cc = chars[j] as u32;
-                if (0x80..=0xFF).contains(&cc) {
-                    j += 1;
-                } else {
-                    break;
-                }
+            while j < chars.len() && (0x80..=0xFF).contains(&(chars[j] as u32)) {
+                j += 1;
             }
-            if j - i >= 2 {
-                let bytes: Vec<u8> = chars[i..j].iter().map(|&c| c as u8).collect();
-                if let Ok(decoded) = std::str::from_utf8(&bytes)
-                    && decoded.chars().any(|c| c as u32 > 0xFF)
-                {
-                    out.push_str(decoded);
-                    i = j;
-                    continue;
-                }
+            if j == i {
+                out.push(chars[i]);
+                i += 1;
+                continue;
             }
-            out.push(chars[i]);
-            i += 1;
+            // Only the run's valid UTF-8 tail can decode, and it is found in one pass: retrying
+            // every start position is quadratic in a long run. ~keep
+            let bytes: Vec<u8> = chars[i..j].iter().map(|&c| c as u8).collect();
+            let tail = match bytes.utf8_chunks().last() {
+                Some(chunk) if chunk.invalid().is_empty() => chunk.valid(),
+                _ => "",
+            };
+            if tail.chars().any(|c| c as u32 > 0xFF) {
+                out.extend(&chars[i..j - tail.len()]);
+                out.push_str(tail);
+            } else {
+                out.extend(&chars[i..j]);
+            }
+            i = j;
         }
         out
     }

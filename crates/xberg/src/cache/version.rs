@@ -275,8 +275,39 @@
 /// Invalidate cached PDFs whose clipped form lost a word after a glyph with no text, whose small `TJ` offset split a touching word, or whose spacing accent changed order (#4977). ~keep
 /// Invalidate cached PDFs whose trailer literal /ID or in-place /Encrypt strings with non-UTF-8 bytes were lossily decoded before key derivation (#4980). ~keep
 /// Invalidate cached OCR results of declined Plain pages that omitted a table's dropped section label or another line only the page elements held (#4971). ~keep
+/// Invalidate cached tagged PDFs whose reading order or roles ignored marked-content streams and /RoleMap chains. ~keep
+/// Invalidate cached PDFs whose layout reading order changed with the docling head and predecessor sorting. ~keep
+/// Invalidate cached PDFs that extracted text from a hidden optional content group. ~keep
+/// Invalidate cached spreadsheets that cut a sparse sheet of up to a million positions at 1,000 rows or 50 columns (#4995). ~keep
+/// Invalidate cached LaTeX tables that dropped empty cells and shifted later values left (#5011). ~keep
+/// Invalidate cached Org tables whose row padding exceeded `security_limits.max_table_cells` (#5015). ~keep
+/// Invalidate cached PDFs that dropped an Invisible-flagged widget value, dropped visible text when two optional-content groups shared a name, or printed a form-field value on a default-off layer (#4998, #4999, #5007). ~keep
+/// Invalidate cached OCR results whose Markdown table cells misplaced or dropped inline marks beside a line break or script marker (#4992). ~keep
+/// Invalidate cached PDFs whose inline image dictionary longer than 4,096 bytes was parsed (#5017). ~keep
+/// Invalidate cached PDFs whose vertical-writing columns starting on one line were ordered left-to-right instead of right-to-left (#4944). ~keep
+/// Invalidate cached results whose large scanned JPEG page was refused by the default image budget instead of read from source strips (#4991). ~keep
+/// Invalidate cached RST results whose simple tables stopped at a blank line before their closing border and lost rows below it (#4823). ~keep
+/// Invalidate cached PDFs whose word-list panels merged or whose prose split at a column break when a capitalised line decided the join (#4499). ~keep
+/// Invalidate cached OCR results and PDFs whose unbinarized retry dropped repeated words on a split second-read line or joined OCR line words across a line break (#4993). ~keep
+/// Invalidate cached PDFs that read single-glyph vertical-writing columns row by row, printed them twice as a table, or put two columns in one cell (#5046). ~keep
+/// Invalidate cached PDFs whose tracked table cells drawn in one text run fused neighbouring numbers (#5036). ~keep
+/// Invalidate cached PDFs that split a word from an accent at a word start, OCR results that dropped non-English prose lines, and OCR pictures with transparent white margins (#5028, #5030). ~keep
+/// Invalidate cached OCR results and PDFs whose unbinarized retry replaced a right table word with a more confident misread or added fragments from a grainy scan (#5020, #5043). ~keep
+/// Invalidate cached PDFs that ignored annotation entries given by reference. ~keep
+/// Invalidate cached PDFs after ToUnicode and CID CMap parsing fixes. ~keep
+/// Invalidate cached PDFs whose encrypted resource streams (palettes, ICC profiles, functions, shadings, CID CMaps) were read without decryption. ~keep
+/// Invalidate cached PDFs that lost long show strings or repeated words, or gained an invented decimal point. ~keep
+/// Invalidate cached PDFs that skipped inline annotations, lost encrypted files' clear-text metadata or misread `/Differences` names. ~keep
+/// Invalidate cached PDFs whose inline images were truncated or whose LZW streams decoded short. ~keep
+/// Invalidate cached PDFs read before damaged trailers, xref offsets, page trees, dictionaries and string escapes were tolerated. ~keep
+/// Invalidate cached PDFs whose legacy CJK CMap text was split byte by byte, or whose page with a lost Type0 glyph was mixed with OCR text that recovered nothing. ~keep
+/// Invalidate cached results of the `pdfium` PDF backend, whose library wrapper changed to `pdfium-render` 0.9.8 (#702). ~keep
+/// Invalidate cached PDFs whose alphabetic page labels past 27 read `AB` instead of `BB`, or whose page labels were not bounded (#5058). ~keep
+/// Invalidate cached OCR results of PDF pages that Linux fontconfig aliases drew in a symbol font. ~keep
+/// Invalidate cached DOCX results damaged by a byte order mark on a part with another prefix than `w`, and office results that dropped parts stored as UTF-16 (#4929). ~keep
+/// Invalidate cached PDFs whose word-spaced lines were split, whose hidden popups printed, or that review fixes to CMap, encryption, inline image and recovery parsing now read differently. ~keep
 /// Invalidate cached OCR results of scanned pages that lost a printed line when the unbinarized retry added a word to it (#4949). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 173;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 204;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

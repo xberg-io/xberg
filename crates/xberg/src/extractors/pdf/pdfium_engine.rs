@@ -6,9 +6,8 @@
 //! count, per-page plain text (the whole-page text API, filtered by character
 //! boxes when page margins are configured), and Info-dictionary metadata
 //! (Title/Author/Subject/Keywords/Creator/Producer/CreationDate/ModificationDate)
-//! plus version, encryption and first-page size. `xberg-pdfium-render`'s public
-//! API does not currently give this crate anything to build the rest of the
-//! native contract from -- no table detection, no diagram/DOT recovery, no
+//! plus version, encryption and first-page size. This engine builds nothing of the
+//! rest of the native contract -- no table detection, no diagram/DOT recovery, no
 //! layout-detection integration, no annotation-to-`PdfAnnotation` mapping, no
 //! AcroForm/XFA field values, no embedded-file extraction, and no OCR fallback
 //! path. None of that runs here. Instead of one blanket notice, a
@@ -25,41 +24,40 @@
 //!
 //! # The pdfium library binding is process-global and happens once
 //!
-//! `pdfium_render::Pdfium` stores its resolved FFI bindings in a single
-//! process-wide `once_cell::sync::OnceCell` internal to the fork. Binding twice
-//! in one process is a logic error: `Pdfium::new`/`new_with_config` assert the
-//! cell is still empty (a second call panics), and the `bind_*` functions return
-//! `PdfiumError::PdfiumLibraryBindingsAlreadyInitialized` on a second call even
-//! when the first one succeeded. [`bind_once`] is therefore the *only* call site
-//! in this engine that attempts a bind, and it caches the outcome -- success or
-//! failure -- in its own `OnceCell`. A host application that bound pdfium before
-//! this engine ran is not an error: the existing bindings are reused.
+//! `pdfium-render` stores its resolved FFI bindings in a single process-wide
+//! cell, and dropping the last `Pdfium` instance destroys the library. The
+//! `bind_*` functions return
+//! `PdfiumError::PdfiumLibraryBindingsAlreadyInitialized` once the cell is set.
+//! [`bind_once`] is therefore the *only* call site in this engine that attempts a
+//! bind, and it keeps the instance -- or the failure -- in its own `OnceCell` for
+//! the life of the process. A host application that bound pdfium before this
+//! engine ran is not an error in a dynamic build: the existing bindings are reused.
 //!
 //! # Library discovery is a runtime concern, not a build-time one
 //!
-//! `PDFIUM_STATIC_LIB_PATH` / `PDFIUM_DYNAMIC_LIB_PATH` only steer
-//! `crates/xberg-pdfium-render/build.rs`'s linker flags at *build* time. In a
-//! build without `PDFIUM_STATIC_LIB_PATH` every `FPDF_*` symbol is resolved at
-//! *runtime* via `libloading`, which `dlopen`s the platform library name
-//! (`libpdfium.so` / `.dylib` / `pdfium.dll`) from the system library search
-//! path. [`bind_once`] additionally checks `PDFIUM_DYNAMIC_LIB_PATH` at runtime
-//! and, if set, tries loading the platform-named library from that directory
-//! first. A build with `PDFIUM_STATIC_LIB_PATH` links pdfium into the binary and
-//! binds to it directly; there is no library to locate. If nothing binds,
-//! extraction fails loudly with `XbergError::MissingDependency` carrying every
-//! error that was hit -- never a silent empty document.
+//! In the default build every `FPDF_*` symbol is resolved at *runtime* via
+//! `libloading`, which `dlopen`s the platform library name (`libpdfium.so` /
+//! `.dylib` / `pdfium.dll`) from the system library search path. [`bind_once`]
+//! first checks `PDFIUM_DYNAMIC_LIB_PATH` and, if set, tries loading the
+//! platform-named library from that directory. A static build needs
+//! `PDFIUM_STATIC_LIB_PATH` at build time *and* the `static` feature of
+//! `pdfium-render`, enabled by the consumer's own dependency on that crate; it
+//! links pdfium into the binary, so there is no library to locate. If nothing
+//! binds, extraction fails loudly with `XbergError::MissingDependency` carrying
+//! every error that was hit -- never a silent empty document.
 //!
 //! The dlopen and symbol probe run on the blocking pool, not the async executor.
 
 mod page_text;
 mod warnings;
+#[cfg(test)]
+mod whole_page_tests;
 
 use once_cell::sync::OnceCell;
 use pdfium_render::prelude::*;
 use std::any::Any;
 use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::Path;
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
@@ -78,12 +76,12 @@ use crate::types::{ExtractionMethod, Metadata, PageBoundary, PageStructure, Page
 const PDF_BACKEND_NAME: &str = "pdfium";
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-/// Cached outcome of the one-and-only bind attempt for this process. `Ok(())`
-/// once bound; `Err(message)` if binding failed, so later calls report the same
+/// Outcome of the one-and-only bind attempt for this process: the instance that keeps the
+/// library initialised, or `Err(message)` if binding failed, so later calls report the same
 /// actionable error instead of re-touching the process-global bindings cell
 /// (which would misreport a real failure as
 /// `PdfiumLibraryBindingsAlreadyInitialized`).
-static BIND_OUTCOME: OnceCell<std::result::Result<(), String>> = OnceCell::new();
+static PDFIUM: OnceCell<std::result::Result<Pdfium, String>> = OnceCell::new();
 
 /// Pdfium's public C API is process-global and does not support concurrent calls.
 /// Keep the guard for the complete document lifetime, including `PdfDocument::drop()`,
@@ -116,47 +114,69 @@ fn bind_failure_message(statically_linked: bool, directory_attempt: Option<(&str
     message
 }
 
+#[cfg(not(pdfium_use_static))]
 fn is_already_bound(error: &PdfiumError) -> bool {
     matches!(error, PdfiumError::PdfiumLibraryBindingsAlreadyInitialized)
 }
 
-fn bind_process_global() -> std::result::Result<(), String> {
+#[cfg(any(pdfium_use_static, test))]
+fn static_bind_failure_message(error: &PdfiumError) -> String {
+    match error {
+        PdfiumError::PdfiumLibraryBindingsAlreadyInitialized => {
+            "pdfium was already bound in this process before xberg, and this statically linked build \
+             cannot attach to those bindings. Build without PDFIUM_STATIC_LIB_PATH and the \
+             pdfium-render `static` feature to load pdfium dynamically, which reuses them."
+                .to_string()
+        }
+        other => bind_failure_message(true, None, &other.to_string()),
+    }
+}
+
+/// `pdfium-render` has no way to attach to existing bindings in a static build, so a host that
+/// bound pdfium first is an error here.
+#[cfg(pdfium_use_static)]
+fn load_bindings() -> std::result::Result<Option<Box<dyn PdfiumLibraryBindings>>, String> {
+    Pdfium::bind_to_statically_linked_library()
+        .map(Some)
+        .map_err(|error| static_bind_failure_message(&error))
+}
+
+/// `Ok(None)` when bindings already exist in this process.
+#[cfg(not(pdfium_use_static))]
+fn load_bindings() -> std::result::Result<Option<Box<dyn PdfiumLibraryBindings>>, String> {
     let directory = std::env::var("PDFIUM_DYNAMIC_LIB_PATH")
         .ok()
         .filter(|directory| !directory.is_empty());
-    let statically_linked = Pdfium::is_statically_linked();
 
     let mut directory_failure: Option<(String, String)> = None;
-    let mut bindings = None;
-    if let Some(directory) = directory.as_deref().filter(|_| !statically_linked) {
-        match Pdfium::bind_to_library_in_dir(Path::new(directory)) {
-            Ok(bound) => bindings = Some(bound),
-            Err(error) if is_already_bound(&error) => return Ok(()),
-            Err(error) => directory_failure = Some((directory.to_string(), error.to_string())),
+    if let Some(directory) = directory {
+        match Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(std::path::Path::new(
+            &directory,
+        ))) {
+            Ok(bound) => return Ok(Some(bound)),
+            Err(error) if is_already_bound(&error) => return Ok(None),
+            Err(error) => directory_failure = Some((directory, error.to_string())),
         }
     }
 
-    let bindings = match bindings {
-        Some(bound) => bound,
-        None => match Pdfium::bind_to_linked_or_system_library() {
-            Ok(bound) => bound,
-            Err(error) if is_already_bound(&error) => return Ok(()),
-            Err(error) => {
-                let directory_attempt = directory_failure
-                    .as_ref()
-                    .map(|(directory, error)| (directory.as_str(), error.as_str()));
-                return Err(bind_failure_message(
-                    statically_linked,
-                    directory_attempt,
-                    &error.to_string(),
-                ));
-            }
-        },
-    };
+    match Pdfium::bind_to_system_library() {
+        Ok(bound) => Ok(Some(bound)),
+        Err(error) if is_already_bound(&error) => Ok(None),
+        Err(error) => {
+            let directory_attempt = directory_failure
+                .as_ref()
+                .map(|(directory, error)| (directory.as_str(), error.as_str()));
+            Err(bind_failure_message(false, directory_attempt, &error.to_string()))
+        }
+    }
+}
 
-    // `Pdfium::new` asserts that no bindings exist yet; a host binding concurrently trips it.
-    catch_unwind(AssertUnwindSafe(|| {
-        Pdfium::new(bindings);
+fn bind_process_global() -> std::result::Result<Pdfium, String> {
+    let bindings = load_bindings()?;
+    // With existing bindings, `default` attaches to them; only a dynamic build gets `None` here.
+    catch_unwind(AssertUnwindSafe(|| match bindings {
+        Some(bindings) => Pdfium::new(bindings),
+        None => Pdfium::default(),
     }))
     .map_err(|payload| format!("pdfium initialisation panicked: {}", panic_message(payload.as_ref())))
 }
@@ -164,10 +184,10 @@ fn bind_process_global() -> std::result::Result<(), String> {
 /// Binds the pdfium FFI library exactly once per process. See the module doc
 /// comment for why this must not be attempted more than once. Blocking: call it
 /// from the blocking pool.
-fn bind_once() -> Result<()> {
-    BIND_OUTCOME
+fn bind_once() -> Result<&'static Pdfium> {
+    PDFIUM
         .get_or_init(bind_process_global)
-        .clone()
+        .as_ref()
         .map_err(|message| XbergError::MissingDependency(format!("pdfium: {message}")))
 }
 
@@ -375,11 +395,11 @@ fn read_page_text(
 ) -> std::result::Result<(String, bool), PdfiumError> {
     let page_text = page.text()?;
     if page_text::margins_are_zero(margins) {
-        return Ok((page_text.whole_page(), true));
+        return Ok((page_text::whole_page_text(&page_text), true));
     }
     Ok(match page_text::page_text_within_margins(page, &page_text, margins) {
         Some(filtered) => (filtered, true),
-        None => (page_text.whole_page(), false),
+        None => (page_text::whole_page_text(&page_text), false),
     })
 }
 
@@ -446,8 +466,8 @@ fn extract_blocking_serialized(
     mime_type: &str,
     mut options: EngineOptions,
 ) -> Result<InternalDocument> {
-    let pdfium = Pdfium;
-    let document = open_document(&pdfium, content, &options.passwords)?;
+    let pdfium = bind_once()?;
+    let document = open_document(pdfium, content, &options.passwords)?;
 
     let page_count = checked_page_count(document.pages().len() as i32)?;
     enforce_page_count(page_count as usize, options.max_pages)?;
@@ -542,12 +562,7 @@ pub(super) async fn extract(content: &[u8], mime_type: &str, config: &Extraction
     let content = content.to_vec();
     let mime_type = mime_type.to_string();
 
-    match tokio::task::spawn_blocking(move || {
-        bind_once()?;
-        extract_blocking(&content, &mime_type, options)
-    })
-    .await
-    {
+    match tokio::task::spawn_blocking(move || extract_blocking(&content, &mime_type, options)).await {
         Ok(result) => result,
         Err(join_error) => Err(XbergError::parsing(format!(
             "pdfium extraction task panicked: {join_error}"
@@ -607,6 +622,22 @@ mod tests {
         assert!(message.contains("rebuild"));
     }
 
+    #[test]
+    fn should_not_tell_a_static_build_to_rebuild_when_the_host_bound_pdfium_first() {
+        assert_eq!(
+            static_bind_failure_message(&PdfiumError::PdfiumLibraryBindingsAlreadyInitialized),
+            "pdfium was already bound in this process before xberg, and this statically linked build cannot \
+             attach to those bindings. Build without PDFIUM_STATIC_LIB_PATH and the pdfium-render `static` \
+             feature to load pdfium dynamically, which reuses them."
+        );
+        let other = PdfiumError::PageIndexOutOfBounds;
+        assert_eq!(
+            static_bind_failure_message(&other),
+            bind_failure_message(true, None, &other.to_string())
+        );
+    }
+
+    #[cfg(not(pdfium_use_static))]
     #[test]
     fn should_treat_only_already_initialized_as_an_existing_binding() {
         assert!(is_already_bound(&PdfiumError::PdfiumLibraryBindingsAlreadyInitialized));

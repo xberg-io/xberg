@@ -300,7 +300,7 @@ pub struct PageRenderer {
     /// deep-cloning the set per nested Form XObject. Recomputed on the first
     /// access per `render_page` invocation. Stays `None` (no allocation) when
     /// the set is empty — the common case.
-    excluded_layers_snapshot: Option<Arc<HashSet<String>>>,
+    excluded_layers_snapshot: Option<Arc<crate::optional_content::ExcludedLayers>>,
     /// Per-page compiled qcms transform cache. The resolution
     /// pipeline borrows this through `ResolutionContext` so every
     /// CMYK paint operator within a page reuses the same compiled
@@ -375,6 +375,8 @@ pub struct PageRenderer {
     /// and decremented on exit; glyphs at or beyond [`MAX_TYPE3_DEPTH`] are
     /// skipped (their advance width is still applied by the caller).
     type3_depth: u32,
+    /// Glyph procedures the current page may still run, from [`MAX_TYPE3_GLYPHS_PER_PAGE`].
+    type3_glyphs_left: u32,
     /// Per glyph procedure entered under a clip: the caller's mask and the one installed on the entry.
     #[cfg(test)]
     type3_clip_shares: Vec<(Arc<tiny_skia::Mask>, Arc<tiny_skia::Mask>)>,
@@ -453,6 +455,10 @@ pub(crate) const MAX_SMASK_DEPTH: u32 = 32;
 /// without bound. The cap sits well above any realistic nesting; glyphs at
 /// or beyond it are skipped while their advance width is still applied.
 pub(crate) const MAX_TYPE3_DEPTH: u32 = 8;
+
+/// Type 3 glyph procedures one page may run. The depth cap does not bound a glyph that shows its own
+/// font several times, which multiplies at every level.
+pub(crate) const MAX_TYPE3_GLYPHS_PER_PAGE: u32 = 50_000;
 
 /// Maximum Form XObject nesting depth. A form's own `/Resources /XObject` may
 /// name the form itself, directly or through a cycle, which would otherwise
@@ -763,6 +769,7 @@ impl PageRenderer {
         admitted_dpi: &mut u32,
     ) -> Result<(RenderedImage, u32)> {
         self.knockout_shape = None;
+        self.type3_glyphs_left = MAX_TYPE3_GLYPHS_PER_PAGE;
         self.reported_source_budget_exceeded = false;
         self.masked_widened_bytes = 0;
         self.masked_fallback_draws = 0;
@@ -799,11 +806,10 @@ impl PageRenderer {
         // (BaseState, /ON, /OFF) — ISO 32000-1 §8.11.4 — with (b) the caller's
         // explicit excluded_layers. This makes the renderer respect the PDF's
         // default visibility configuration, matching a viewer's initial state. ~keep
-        let default_off = crate::optional_content::compute_default_off_ocgs(doc);
-        let effective: HashSet<String> = default_off
-            .into_iter()
-            .chain(self.options.excluded_layers.iter().cloned())
-            .collect();
+        let mut effective = crate::optional_content::compute_default_off_layers(doc);
+        for name in &self.options.excluded_layers {
+            effective.insert_name(name.clone());
+        }
         self.excluded_layers_snapshot = if effective.is_empty() {
             None
         } else {
@@ -1295,10 +1301,11 @@ impl PageRenderer {
         // local `Arc::clone` (cheap pointer copy) so the operator loop below
         // can hold a `&HashSet` reference while still calling `&mut self`
         // methods through the inner match arms. ~keep
-        let snapshot: Option<Arc<HashSet<String>>> = self.excluded_layers_snapshot.clone();
-        static EMPTY: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
-        let empty_ref: &HashSet<String> = EMPTY.get_or_init(HashSet::new);
-        let excluded_layers: &HashSet<String> = snapshot.as_deref().unwrap_or(empty_ref);
+        let snapshot: Option<Arc<crate::optional_content::ExcludedLayers>> = self.excluded_layers_snapshot.clone();
+        static EMPTY: std::sync::OnceLock<crate::optional_content::ExcludedLayers> = std::sync::OnceLock::new();
+        let empty_ref: &crate::optional_content::ExcludedLayers =
+            EMPTY.get_or_init(crate::optional_content::ExcludedLayers::new);
+        let excluded_layers: &crate::optional_content::ExcludedLayers = snapshot.as_deref().unwrap_or(empty_ref);
         let entry = self.form_entry.take();
         let mut gs_stack = self.seed_operator_graphics_state();
         // §8.10.1: a form starts from the graphics state in force at `Do`. The CTM is already
@@ -2638,6 +2645,7 @@ impl PageRenderer {
             };
             let mut work_fallback = None;
             self.form_entry = Some(group_entry.clone());
+            let type3_glyphs_left = self.type3_glyphs_left;
             let result = if is_knockout {
                 // §11.4.6.2: snapshot the initial backdrop, then composite
                 // each element separately against it. The accumulator
@@ -2691,6 +2699,7 @@ impl PageRenderer {
                         knockout: is_knockout && work_fallback.is_none(),
                         entry: &group_entry,
                         group_rect,
+                        type3_glyphs_left,
                     },
                 );
                 if let Err(error) = recovered {
@@ -3704,14 +3713,15 @@ impl PageRenderer {
     ) -> Result<()> {
         let annotations = doc.get_annotations(page_num)?;
         // Reuse the per-render snapshot so we don't deep-clone the HashSet here. ~keep
-        let excluded_snapshot: Option<Arc<HashSet<String>>> = self.excluded_layers_snapshot.clone();
+        let excluded_snapshot: Option<Arc<crate::optional_content::ExcludedLayers>> =
+            self.excluded_layers_snapshot.clone();
         for annot in annotations {
             // Per ISO 32000-1 §12.5.2, an annotation dict may carry an /OC
             // entry referencing the OCG/OCMD the annotation belongs to. Skip
             // the annotation entirely if its layer is excluded. ~keep
             if let Some(ref excluded_layers) = excluded_snapshot {
                 if let Some(oc_obj) = annot.raw_dict.as_ref().and_then(|d| d.get("OC")) {
-                    if crate::optional_content::annotation_is_excluded(oc_obj, doc, excluded_layers) {
+                    if crate::optional_content::annotation_is_excluded_in(oc_obj, doc, excluded_layers) {
                         continue;
                     }
                 }
@@ -4315,6 +4325,7 @@ impl SMaskTransfer {
 /// types fall to Identity, the spec default for an absent or
 /// unrecognised /TR per §11.4.7.
 fn parse_transfer_function(doc: &PdfDocument, obj: &Object) -> Option<SMaskTransfer> {
+    let _nesting = crate::nesting::NestingGuard::enter()?;
     // Identity is a Name `/Identity` per Table 109. Anything else
     // should be a function dictionary. ~keep
     if let Some("Identity") = obj.as_name() {
@@ -4638,6 +4649,7 @@ fn evaluate_bc_tint_function(
     func_dict: &std::collections::HashMap<String, Object>,
     bc: &[f32],
 ) -> Option<Vec<f32>> {
+    let _nesting = crate::nesting::NestingGuard::enter()?;
     let func_type = func_dict.get("FunctionType").and_then(Object::as_integer)?;
     match func_type {
         0 => evaluate_type0_multi(func_resolved, func_dict, bc),

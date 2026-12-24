@@ -8,7 +8,7 @@ fn main() {
             overlap: 200,
             embedding: Some(EmbeddingConfig {
                 model: EmbeddingModelType::Preset {
-                    name: "text-embedding-all-minilm-l6-v2".to_string(),
+                    name: "fast".to_string(),
                 },
                 ..Default::default()
             }),

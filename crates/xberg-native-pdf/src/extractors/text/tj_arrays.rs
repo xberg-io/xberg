@@ -100,7 +100,7 @@ impl<'doc> TextExtractor<'doc> {
                 buffer.fill_color_rgb.2,
             ),
             mcid: buffer.mcid,
-            mcid_scope: Some(self.current_mcid_scope()),
+            mcid_scope: Some(self.current_mcid_owner_scope()),
             sequence: self.span_sequence_counter,
             split_boundary_before: false,
             offset_semantic: false,
@@ -470,7 +470,7 @@ impl<'doc> TextExtractor<'doc> {
             && buffer.rotation_degrees == 0.0
             && !buffer.mirrored
             && buffer.render_mode == 0
-            && text.len() <= 32_767
+            && text.len() <= MAX_WORD_SPLIT_BYTES
             && text
                 .windows(2)
                 .any(|pair| pair[0].is_ascii_alphanumeric() && pair[1].is_ascii_alphanumeric())

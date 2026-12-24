@@ -234,14 +234,24 @@ impl<'doc> TextExtractor<'doc> {
     fn place_spacing_accents_before_overlapped_runs(&mut self) {
         for index in 1..self.spans.len() {
             let mut at = index;
-            while at > 0 && Self::spacing_accent_belongs_before(&self.spans[at - 1], &self.spans[at]) {
+            while at > 0
+                && Self::spacing_accent_belongs_before(
+                    (at >= 2).then(|| &self.spans[at - 2]),
+                    &self.spans[at - 1],
+                    &self.spans[at],
+                )
+            {
                 self.spans.swap(at - 1, at);
                 at -= 1;
             }
         }
     }
 
-    fn spacing_accent_belongs_before(previous: &TextSpan, accent: &TextSpan) -> bool {
+    fn spacing_accent_belongs_before(
+        previous_before: Option<&TextSpan>,
+        previous: &TextSpan,
+        accent: &TextSpan,
+    ) -> bool {
         let mut glyphs = accent.text.chars();
         let single_accent = glyphs
             .next()
@@ -251,6 +261,13 @@ impl<'doc> TextExtractor<'doc> {
             return false;
         }
         let font_size = accent.font_size.max(previous.font_size).max(1.0);
+        let starts_a_word = previous_before.is_some_and(|before| {
+            (before.bbox.y - previous.bbox.y).abs() < font_size * 0.5
+                && previous.bbox.x - (before.bbox.x + before.bbox.width) > font_size * 0.15
+        });
+        if starts_a_word {
+            return false;
+        }
         let same_line = (accent.bbox.y - previous.bbox.y).abs() < font_size * 0.5;
         let overlaps_previous = accent.bbox.x > previous.bbox.x
             && accent.bbox.x < previous.bbox.x + previous.bbox.width
@@ -268,15 +285,14 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Simple Y-then-X sorting for single-column layouts.
     fn simple_sort_spans(&mut self) {
-        self.spans.sort_by(|a, b| {
-            let a_y_rounded = a.bbox.y.round() as i32;
-            let b_y_rounded = b.bbox.y.round() as i32;
-
-            match b_y_rounded.cmp(&a_y_rounded) {
-                std::cmp::Ordering::Equal => crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x),
-                other => other,
-            }
-        });
+        crate::layout::column_tail::sort_by_row_key_reading_order(
+            &mut self.spans,
+            |span| span.reading_order_y().round() as i32,
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
     }
 
     /// Detect columns by analyzing X-coordinate distribution.
@@ -371,15 +387,14 @@ impl<'doc> TextExtractor<'doc> {
         }
 
         for col_spans in &mut column_spans {
-            col_spans.sort_by(|a, b| {
-                let a_y_rounded = a.bbox.y.round() as i32;
-                let b_y_rounded = b.bbox.y.round() as i32;
-
-                match b_y_rounded.cmp(&a_y_rounded) {
-                    std::cmp::Ordering::Equal => crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x),
-                    other => other,
-                }
-            });
+            crate::layout::column_tail::sort_by_row_key_reading_order(
+                col_spans,
+                |span| span.reading_order_y().round() as i32,
+                |span| span.reading_order_y(),
+                |span| span.bbox.x,
+                |span| span.wmode != 0,
+                |span| !span.text.trim().is_empty(),
+            );
         }
 
         for col_spans in column_spans {
@@ -405,30 +420,40 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// Geometric check — require BOTH position AND text to match. Split out
     /// of `deduplicate_overlapping_spans` unchanged, for file size. ~keep
-    fn is_geometric_duplicate_span(
-        span: &TextSpan,
-        y_rounded: i32,
-        x: f32,
-        prev_y_rounded: Option<i32>,
-        prev_x: Option<f32>,
-        prev_text: Option<&str>,
-    ) -> bool {
-        let (Some(prev_y), Some(prev_x_val), Some(prev_txt)) = (prev_y_rounded, prev_x, prev_text) else {
+    fn is_geometric_duplicate_span(span: &TextSpan, previous: Option<&TextSpan>) -> bool {
+        let Some(previous) = previous else {
             return false;
         };
         let char_count = span.text.chars().count().max(1) as f32;
         let per_glyph_width = (span.bbox.width / char_count).max(0.1);
         let threshold = (per_glyph_width * Self::DEDUP_OVERLAP_RATIO).min(Self::DEDUP_OVERLAP_CAP_PT);
-        y_rounded == prev_y && (x - prev_x_val).abs() < threshold && span.text == prev_txt
+        span.bbox.y.round() == previous.bbox.y.round()
+            && (span.bbox.y - previous.bbox.y).abs() < Self::same_line_reach(span, span.bbox.height)
+            && (span.bbox.x - previous.bbox.x).abs() < threshold
+            && span.text == previous.text
+            && Self::same_direction(span.rotation_degrees, previous.rotation_degrees)
+    }
+
+    /// How far apart two copies of one run may lie across their line: within half
+    /// the run's size, so lines of small text set closer than 2 pt stay apart. ~keep
+    pub(crate) fn same_line_reach(span: &TextSpan, cross_extent: f32) -> f32 {
+        let size = span.font_size.abs().max(cross_extent.abs()).max(0.1);
+        (0.5 * size).min(2.0)
+    }
+
+    /// Runs drawn from one origin in different directions are different text. ~keep
+    pub(crate) fn same_direction(a: f32, b: f32) -> bool {
+        let difference = (a - b).rem_euclid(360.0);
+        !(1.0..=359.0).contains(&difference)
     }
 
     /// Content-based deduplication — require positions to OVERLAP. Split out
     /// of `deduplicate_overlapping_spans`. Short runs are included so a fake-bold
     /// overprint is deduplicated, on the per-glyph advance bar PHASE 1 uses, so
     /// repeated letters a full advance apart are not confused with one. ~keep
-    fn is_content_duplicate_span(span: &TextSpan, seen_content: &AHashMap<String, Vec<(f32, f32)>>) -> bool {
+    fn is_content_duplicate_span(span: &TextSpan, seen_content: &AHashMap<String, Vec<(f32, f32, f32)>>) -> bool {
         // A quarter-turned run advances along the page's Y axis, so the overlap
-        // bar applies to Y and the 2 pt line tolerance to X. ~keep
+        // bar applies to Y and the line tolerance to X. ~keep
         let vertical = (span.rotation_degrees.rem_euclid(180.0) - 90.0).abs() < 45.0;
         let advance_extent = if vertical { span.bbox.height } else { span.bbox.width };
         let per_glyph_width = (advance_extent / span.text.chars().count().max(1) as f32).max(0.1);
@@ -437,14 +462,15 @@ impl<'doc> TextExtractor<'doc> {
         } else {
             (per_glyph_width * Self::DEDUP_OVERLAP_RATIO).min(Self::DEDUP_OVERLAP_CAP_PT)
         };
+        let line_reach = Self::same_line_reach(span, if vertical { span.bbox.width } else { span.bbox.height });
         seen_content.get(&span.text).is_some_and(|seen| {
-            seen.iter().any(|(prev_x_val, prev_y_val)| {
+            seen.iter().any(|(prev_x_val, prev_y_val, prev_rotation)| {
                 let (along, cross) = if vertical {
                     ((span.bbox.y - prev_y_val).abs(), (span.bbox.x - prev_x_val).abs())
                 } else {
                     ((span.bbox.x - prev_x_val).abs(), (span.bbox.y - prev_y_val).abs())
                 };
-                cross < 2.0 && along < x_bar
+                cross < line_reach && along < x_bar && Self::same_direction(span.rotation_degrees, *prev_rotation)
             })
         })
     }
@@ -467,27 +493,15 @@ impl<'doc> TextExtractor<'doc> {
         let old_len = self.spans.len();
         let spans = std::mem::take(&mut self.spans);
         let mut deduplicated: Vec<TextSpan> = Vec::with_capacity(old_len);
-        let mut prev_y_rounded: Option<i32> = None;
-        let mut prev_x: Option<f32> = None;
         // The most recent positions a string was kept at: one slot misses an overprint. ~keep
         const MAX_TRACKED_POSITIONS: usize = 32;
-        let mut seen_content: AHashMap<String, Vec<(f32, f32)>> = AHashMap::new();
+        let mut seen_content: AHashMap<String, Vec<(f32, f32, f32)>> = AHashMap::new();
 
         let mut geometric_skips = 0;
         let mut content_skips = 0;
 
         for span in spans {
-            let y_rounded = span.bbox.y.round() as i32;
-            let x = span.bbox.x;
-
-            let geometric_duplicate = Self::is_geometric_duplicate_span(
-                &span,
-                y_rounded,
-                x,
-                prev_y_rounded,
-                prev_x,
-                deduplicated.last().map(|kept| kept.text.as_str()),
-            );
+            let geometric_duplicate = Self::is_geometric_duplicate_span(&span, deduplicated.last());
             let content_duplicate = Self::is_content_duplicate_span(&span, &seen_content);
 
             if geometric_duplicate {
@@ -495,13 +509,11 @@ impl<'doc> TextExtractor<'doc> {
             } else if content_duplicate {
                 content_skips += 1;
             } else {
-                prev_y_rounded = Some(y_rounded);
-                prev_x = Some(x);
                 let at = seen_content.entry(span.text.clone()).or_default();
                 if at.len() == MAX_TRACKED_POSITIONS {
                     at.remove(0);
                 }
-                at.push((span.bbox.x, span.bbox.y));
+                at.push((span.bbox.x, span.bbox.y, span.rotation_degrees));
                 deduplicated.push(span);
             }
         }
@@ -555,10 +567,11 @@ impl<'doc> TextExtractor<'doc> {
     /// overflow-checked build (observed on 1008.3918v2.pdf). Split out of
     /// `dedup_stroke_fill_overlap` unchanged, for file size. ~keep
     fn grid_has_iou_duplicate(
-        grid: &AHashMap<(i32, i32), Vec<crate::geometry::Rect>>,
+        grid: &AHashMap<(i32, i32), Vec<(crate::geometry::Rect, f32)>>,
         cx: i32,
         cy: i32,
         b: &crate::geometry::Rect,
+        rotation: f32,
         threshold: f32,
     ) -> bool {
         for gx in cx.saturating_sub(1)..=cx.saturating_add(1) {
@@ -566,7 +579,9 @@ impl<'doc> TextExtractor<'doc> {
                 let Some(others) = grid.get(&(gx, gy)) else {
                     continue;
                 };
-                if others.iter().any(|other| Self::bbox_iou(b, other) >= threshold) {
+                if others.iter().any(|(other, drawn)| {
+                    Self::same_direction(rotation, *drawn) && Self::bbox_iou(b, other) >= threshold
+                }) {
                     return true;
                 }
             }
@@ -587,7 +602,7 @@ impl<'doc> TextExtractor<'doc> {
         // finds every match the full scan would. Only runs for text ≥ 2 chars
         // (shorter candidates rely on downstream positional dedup). ~keep
         const CELL: f32 = 16.0;
-        type Grid = AHashMap<(i32, i32), Vec<crate::geometry::Rect>>;
+        type Grid = AHashMap<(i32, i32), Vec<(crate::geometry::Rect, f32)>>;
         let mut seen: AHashMap<String, Grid> = AHashMap::new();
         let mut kept: Vec<TextSpan> = Vec::with_capacity(old_len);
         let mut skipped = 0usize;
@@ -603,11 +618,15 @@ impl<'doc> TextExtractor<'doc> {
             let cy = ((b.y + b.height * 0.5) / CELL).floor() as i32;
             let is_dup = seen
                 .get(&key)
-                .is_some_and(|grid| Self::grid_has_iou_duplicate(grid, cx, cy, &b, 0.7));
+                .is_some_and(|grid| Self::grid_has_iou_duplicate(grid, cx, cy, &b, span.rotation_degrees, 0.7));
             if is_dup {
                 skipped += 1;
             } else {
-                seen.entry(key).or_default().entry((cx, cy)).or_default().push(b);
+                seen.entry(key)
+                    .or_default()
+                    .entry((cx, cy))
+                    .or_default()
+                    .push((b, span.rotation_degrees));
                 kept.push(span);
             }
         }
@@ -944,6 +963,67 @@ impl SnapBaseSearch<'_> {
             }
         }
         best_base
+    }
+}
+
+#[cfg(test)]
+mod accent_ordering_tests {
+    use super::*;
+
+    fn shaped_span(text: &str, x: f32, width: f32, sequence: usize) -> TextSpan {
+        TextSpan {
+            text: text.to_string(),
+            bbox: crate::geometry::Rect::new(x, 700.0, width, 10.0),
+            font_size: 10.0,
+            sequence,
+            ..Default::default()
+        }
+    }
+
+    fn placed(prefix: &str, word: &str, accent_x: f32) -> (TextSpan, TextSpan, TextSpan) {
+        let previous = shaped_span(prefix, 0.0, 10.0, 1);
+        let word_x = 13.0;
+        let letter = shaped_span(word, word_x, 5.0, 3);
+        let accent = shaped_span("\u{2c6}", accent_x, 3.0, 2);
+        (previous, letter, accent)
+    }
+
+    /// A word-start accent must not be swapped ahead of the letter, or it merges into the word
+    /// before it and splits a hyphenated word across the page.
+    #[test]
+    fn keeps_an_accent_on_a_word_starting_letter_after_it() {
+        let (previous, letter, accent) = placed("and", "y", 14.0);
+        assert!(!TextExtractor::spacing_accent_belongs_before(
+            Some(&previous),
+            &letter,
+            &accent,
+        ));
+    }
+
+    /// A run at the start of a line whose preceding run ended on another line is not a word gap:
+    /// only a same-line gap makes the letter a word start, so the accent still moves before it.
+    #[test]
+    fn moves_an_accent_before_a_line_start_letter_whose_preceding_run_is_on_another_line() {
+        let (mut before, letter, accent) = placed("word", "y", 14.0);
+        before.bbox.y = 680.0;
+        assert!(TextExtractor::spacing_accent_belongs_before(
+            Some(&before),
+            &letter,
+            &accent,
+        ));
+    }
+
+    /// An accent over a letter that touches the run before it keeps its place before the letter.
+    #[test]
+    fn moves_an_accent_before_a_letter_that_touches_the_previous_run() {
+        let (mut previous, mut letter, accent) = placed("(", "x", 5.0);
+        previous.bbox.width = 4.0;
+        letter.bbox.x = 4.5;
+        assert!(TextExtractor::spacing_accent_belongs_before(
+            Some(&previous),
+            &letter,
+            &accent,
+        ));
     }
 }
 

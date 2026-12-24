@@ -49,9 +49,20 @@ use crate::types::{ExcelSheet, ExcelWorkbook, ProcessingWarning};
 /// 100 million cells at ~64 bytes each = ~6.4 GB, which is a reasonable upper limit.
 const MAX_BOUNDING_BOX_CELLS: u64 = 100_000_000;
 
-/// Most rows and columns the sparse renderer lists in one table.
+/// Most rows and columns listed by a sparse table that is over [`MAX_UNCUT_SPARSE_POSITIONS`].
 const MAX_SPARSE_OUTPUT_ROWS: usize = 1000;
 const MAX_SPARSE_OUTPUT_COLS: usize = 50;
+/// A sparse table with at most this many positions (used rows x used columns) is kept whole.
+const MAX_UNCUT_SPARSE_POSITIONS: usize = 1_000_000;
+
+/// The rows and columns that a sparse table shows, out of its used rows and columns.
+fn sparse_display_size(rows: usize, cols: usize) -> (usize, usize) {
+    if rows.saturating_mul(cols) <= MAX_UNCUT_SPARSE_POSITIONS {
+        (rows, cols)
+    } else {
+        (rows.min(MAX_SPARSE_OUTPUT_ROWS), cols.min(MAX_SPARSE_OUTPUT_COLS))
+    }
+}
 
 /// A sheet claiming more rows than this with fewer than
 /// [`MIN_ACTUAL_CELLS_FOR_EXTREME_SHEET`] non-empty cells is rendered sparsely rather
@@ -168,8 +179,8 @@ mod open;
 #[cfg(all(test, unix))]
 pub(crate) use open::read_xlsx_family_file;
 pub(crate) use open::{
-    is_xlsx_family_path, read_excel_bytes_with_options, read_excel_file_with_options,
-    read_xlsx_family_file_with_options,
+    is_xlsx_family_path, read_converted_spreadsheet_file, read_excel_bytes_with_options, read_excel_file_with_options,
+    read_xlsx_family_file_with_options, utf16_file_parts_to_utf8, utf16_parts_to_utf8,
 };
 #[cfg(test)]
 pub(crate) use open::{read_excel_bytes, read_excel_file};
@@ -596,8 +607,7 @@ fn process_sparse_sheet_from_cells(
         };
     }
 
-    let display_rows = rows.len().min(MAX_SPARSE_OUTPUT_ROWS);
-    let display_cols = cols.len().min(MAX_SPARSE_OUTPUT_COLS);
+    let (display_rows, display_cols) = sparse_display_size(rows.len(), cols.len());
     let display_col_ids = &cols[..display_cols];
 
     let mut markdown = String::with_capacity(500 + cell_count * 20);

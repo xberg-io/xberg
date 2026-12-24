@@ -13,7 +13,7 @@ func main() {
 	uri := "document.pdf"
 
 	output, err := xberg.Extract(
-		xberg.ExtractInput{Kind: &kind, URI: &uri},
+		xberg.ExtractInput{Kind: kind, URI: &uri},
 		xberg.ExtractionConfig{},
 	)
 	if err != nil {

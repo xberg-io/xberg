@@ -12,6 +12,10 @@ and in the upstream project itself.
 
 ## [Unreleased]
 
+### Security
+
+- **(pdf): Objects that contain themselves are refused instead of overflowing the stack, and page labels are bounded.** Alphabetic labels repeat one letter (`Z`, `AA`, `BB`).
+
 ### Added
 
 - **(pdf): `PdfDocument::extract_spans_shared` and `PdfDocument::get_page_content_shared` return a page's spans and decoded content stream as shared `Arc`s.**
@@ -22,7 +26,8 @@ and in the upstream project itself.
   `PdfDocument::dropped_white_text_spans()` returns `(page index, span count)` for each page that dropped some.
 - **(pdf): `Color::is_white()` tells whether every channel of a colour reaches the white-paint threshold.**
   The text reader and the painted-region check use the same threshold.
-- **(pdf): `FormExtractor::field_is_hidden` reports whether a form field's widget is suppressed by `/F` (`Invisible`, `Hidden`, or `NoView`), resolving indirect `/F` entries and treating a `/Kids` field as hidden only when all its kids are hidden.**
+- **(pdf): `FormExtractor::field_is_hidden` reports whether a form field's widget is suppressed by `/F` (`Hidden` or `NoView`, not `Invisible`) or belongs to a default-off optional-content layer, resolving indirect `/F` entries and treating a `/Kids` field as hidden only when all its kids are hidden.**
+- **(pdf): `optional_content::ExcludedLayers` and `compute_default_off_layers` keep optional-content group identity, and `check_ocg_excluded_in`, `resolve_and_check_ocg_excluded_in` and `annotation_is_excluded_in` accept it.**
 - **(pdf): `PdfDocument::extract_page_spans_filtered_with_options` (doc-hidden) extracts ordered page spans with optional-content layers excluded and optional CMSY witnesses.**
   The structured extraction path uses it to omit default-off optional-content layers in Markdown, Djot, and HTML output.
 
@@ -33,6 +38,9 @@ and in the upstream project itself.
 
 ### Changed
 
+- **(pdf): System-font discovery uses the published `fontdb` 0.24.0 crate, with its `memmap` feature, instead of the vendored copy in `src/vendor/fontdb`.**
+  `fontdb`, `slotmap` and `memmap2` rejoin the dependency graph. Font files are memory-mapped during the system-font scan, so truncating an installed font during the scan can end the process with `SIGBUS`. `fontdb` parses with its own copy of `ttf-parser` and logs through `log` under the `fontdb` target. A face without a PostScript name is no longer loaded, and a face without an `OS/2` table counts as Regular 400.
+
 - **(pdf): JPEG full-frame decoding, image extraction and image-budget headers use `zune-jpeg`; lossless JPEG and reduced-IDCT scaling stay on `jpeg-decoder`, keeping CMYK/YCCK and ICC handling unchanged (#4760).**
 
 - **(pdf): Native font metrics retain their 16-bit glyph-count API with the updated font parser.**
@@ -41,8 +49,46 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): Direct annotation dictionaries in `/Annots` are read.**
+- **(pdf): Metadata streams are not decrypted when `/EncryptMetadata` is false (`/V` 4 and 5).**
+- **(pdf): A missing `/Length` for encryption version 2 means 40 bits, then 128 bits is tried.** A real `/Length` such as `128.0` is read.
+- **(pdf): All-digit glyph names resolve to the one-byte character code they spell.** Only a whole `/Differences` name, in a non-Type3 font, at a code its base encoding leaves without a character.
+- **(pdf): A `/Differences` name that resolves to a character outranks the Symbol and ZapfDingbats tables.** The tables still apply to codes the array does not name and to names with no character, such as `/97` over a code the base encoding covers.
+- **pdf:** in an encrypted PDF, streams are decrypted when their object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards, also when the lookup was still running; the document metadata stream that `/EncryptMetadata false` leaves in the clear is not decrypted.
+- **pdf:** breaking for callers of `xberg-native-pdf` that decrypted by hand: after a successful `authenticate()`, `load_object` and `resolve_object` return stream data already decrypted. Objects loaded before it, a stream that failed to decrypt and `/Crypt /Identity` streams hold the stored bytes, so reload objects kept from before authentication.
+- **(pdf): Overprint removal respects text size and direction.** The position checks treat two copies as one only within half the text size across the line (at most 2 pt); every overprint check requires the same direction.
+- **(pdf): A show string past 32,767 bytes is read whole.**
+- **(pdf): No decimal point is invented between digit runs.** The split-box merge that joined `123456` and `72` as `123456.72` is removed (upstream #2694).
+- **(pdf): On Linux, a symbol font that fontconfig names as the generic serif or sans-serif family no longer draws non-embedded text as symbols.**
+- **(pdf): Repeated broken inline image dictionaries no longer make the reader scan the rest of the stream for `>` once per image.** Each inline image dictionary is read from at most 4,096 bytes and unclosed dictionaries and hex strings share one scan record; a page of 60,000 `BI /X < EI` sequences extracts the text after them in bounded time (#5017).
+- **(pdf): A named OCMD is evaluated by its groups, and an indirect `/BaseState`, group `/Name`, or OCMD `/Type`, `/P` or `/OCGs` is read.**
+- **(pdf): Tagged table cells look up their text by MCID.**
+- **(pdf): `/RoleMap` chains are followed to a standard structure type**, stopping at a cycle.
+- **(pdf): Tagged reading order matches marked content by content stream and MCID.** An MCID a Form XObject inherits belongs to the stream whose `BDC` opened it.
+- **(fonts): Every CMap entry on a line is read.** `bfrange`, `notdefrange`, `cidrange` and `codespacerange` sections kept only the first entry of each physical line.
+- **(fonts): Multi-unit ToUnicode destinations decode as UTF-16BE.** A sequential `bfrange` to a ligature or longer string (`<00660069>`) now maps, counting up its last character, and `bfchar`/`bfrange` destinations longer than eight digits keep their surrogate pairs. Destinations repeated by a range are limited to 512 bytes.
+- **(fonts): `bfrange` and `notdefrange` entries are no longer cut at 10,001 codes.** One entry now maps up to 65,536 codes, all ranges that count up from one destination share a 1,000,000-code expansion budget (literal destination arrays are not counted), and a reversed sequential or `notdefrange` range maps nothing.
 - **pdf:** a `TJ` offset after a glyph with no text moves the following word to the pen it sets, so a word drawn in a clipped form is kept, a small offset between arrays no longer splits a touching word, and a spacing accent drawn before the letter it overlaps stays before it (#4977).
 - **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).
+- **(pdf): Inline images are read by `/L` or their unfiltered sample size, and consume the whole `EI`. LZW decoding tries `/EarlyChange 1`, the PDF default, first and honours `/EarlyChange 0`.** A `/L` that reaches past the Flate, ASCIIHex or ASCII85 end-of-data is ignored when `EI` follows that end.
+- **pdf:** a Widget's `Invisible` flag no longer hides its value; only `Hidden` and `NoView` do (#4998).
+- **pdf:** optional-content filtering matches referenced groups by object identity, so duplicate `/Name` values do not hide a visible layer (#4999).
+- **pdf:** a form-field widget on a default-off optional-content layer is omitted from widget spans and field visibility (#5007).
+- **(pdf): Annotation entries given by reference are resolved, in `get_annotations` and text extraction, with at most 16 MiB copied for each read of a page's annotations, including link addresses and values inherited from a parent; a popup of a hidden annotation adds no text.**
+- **pdf:** images whose colour space is a one-element array such as `[/DeviceRGB]` are rendered and extracted.
+- **pdf:** a PNG-predicted stream with a partial last row after at least one whole row keeps the bytes it holds instead of failing to decode.
+- **pdf:** a JPEG 2000 codestream declaring more tiles than it can hold is refused before decoding.
+- **pdf:** one render attempt of a page runs at most 50,000 Type 3 glyph procedures, so a self-showing glyph cannot stall rendering.
+- **pdf:** a Pattern colour space naming Pattern as its underlying space no longer overflows the stack.
+- **pdf:** a page tree whose `/Kids` is an indirect reference keeps its page order, and an array that several nodes name is walked once.
+- **pdf:** the backslash of an undefined string escape is dropped, and NUL bytes in hex strings are skipped as white space.
+- **pdf:** a dictionary with one unparsable value keeps its other entries, unless the key is `/Contents`, `/DecodeParms`, `/Filter`, `/Kids` or `/Resources`, the value is an unclosed string, a `>>` ends an unclosed array, or a nesting or size limit is reached.
+- **pdf:** `/ca` and `/CA` outside 0..1 are clamped, and an odd-length dash array draws dashes instead of a solid line.
+- **pdf:** a `trailer<<...>>` written on one line, or with a nested dictionary, keeps its `/Prev` and `/XRefStm`, so incrementally updated and hybrid files merge their older sections.
+- **pdf:** xref reconstruction reads trailer entries from xref-stream dictionaries, so a damaged file keeps `/Encrypt`, `/ID` and `/Info`.
+- **pdf:** an in-use xref offset at or past the end of the file falls back to a header scan instead of failing with `UnexpectedEof`.
+- **pdf:** xref streams apply every filter in `/Filter` with its own `/DecodeParms` entry.
+- **pdf:** text under a legacy CJK CMap (GB-EUC, GBpc-EUC, GBT-EUC, GBTpc-EUC, GBK, GBK2K, B5pc, ETen-B5, HKscs-B5, EUC, KSC-EUC, KSCms-UHC, KSCpc-EUC) is split into codes by the CMap's codespace, so ASCII mixed into it is no longer fused with the next byte and a two-byte `/ToUnicode` codespace no longer overrides it.
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` no longer prints a raw character code for an unmapped code or a made-up character for a damaged four-byte code; an unmapped, truncated, or invalid code becomes U+FFFD and the surrounding text keeps its order (#4978).
 - **pdf:** an AES-128 or RC4-128 PDF that opens with the empty password is no longer reported as password-protected when the trailer writes its `/ID` or an in-place `/Encrypt` dictionary's `/O` and `/U` as literal strings containing bytes that are not valid UTF-8; the trailer is parsed from the original bytes so the derived key matches producers such as `pdfseparate` (#4980).
