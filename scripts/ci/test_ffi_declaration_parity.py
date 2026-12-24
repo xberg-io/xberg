@@ -78,6 +78,29 @@ class DeclarationParityTests(unittest.TestCase):
         assert f"  {name} -- {CHECKER._INT32_AS_LONG}" in stdout
         assert stderr == ""
 
+    def test_should_waive_only_the_widened_return_of_a_waived_symbol(self) -> None:
+        name = "xberg_last_error_code"
+        widened = f"[java] {name}: return -- header `int32_t` vs java `JAVA_LONG`"
+        for header, managed, failures, waived in [
+            (
+                ("int32_t", ["int32_t"]),
+                ("JAVA_LONG", ["JAVA_LONG"]),
+                [f"[java] {name}: parameter 0 -- header `int32_t` vs java `JAVA_LONG`"],
+                [f"{widened}  [waived: {CHECKER._INT32_AS_LONG}]"],
+            ),
+            (
+                ("int32_t", ["int32_t"]),
+                ("JAVA_LONG", []),
+                [f"[java] {name}: arity -- header declares 1 parameter(s), java declares 0"],
+                [],
+            ),
+            (("int32_t", []), ("JAVA_SHORT", []), [f"[java] {name}: return -- header `int32_t` vs java `JAVA_SHORT`"], []),
+            (("uint8_t", []), ("JAVA_LONG", []), [f"[java] {name}: return -- header `uint8_t` vs java `JAVA_LONG`"], []),
+        ]:
+            with self.subTest(header=header, managed=managed):
+                result, _, _ = self.check_surface({name}, {name: managed}, {name: header}, "java")
+                assert result == (0, failures, waived)
+
     def test_should_detect_arity_width_and_unreadable_types(self) -> None:
         for header, managed, expected in [
             (("int32_t", ["int32_t"]), ("int", []), "arity"),
