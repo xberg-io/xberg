@@ -1979,6 +1979,48 @@ fn a_changed_line_inside_a_table_of_the_read_is_not_added() {
     assert_eq!(primary.content, "echo golf");
 }
 
+/// The line stands above the table and overlaps it, and the noise filter took it out of the text. The match gave
+/// it to a cell of the table, which does not print it. ~keep
+#[test]
+fn a_changed_line_outside_a_table_is_added_even_when_it_is_matched_to_a_cell() {
+    let mut table = annotated_letters_table();
+    table.cells = vec![vec!["Alpha".to_owned()]];
+    table.columns = Some(vec!["Alpha".to_owned()]);
+    table.cell_annotations.truncate(1);
+    table.bounding_box = Some(BoundingBox {
+        x0: 0.0,
+        y0: 100.0,
+        x1: 300.0,
+        y1: 200.0,
+    });
+    let mut primary = document(&[("Alpha", [10, 70, 70, 110], &[("Alpha", [10, 70, 70, 110])])]);
+    primary.content = crate::table_to_markdown(&table).trim_end().to_owned();
+    primary.ocr_internal_document = None;
+    let location = TableCellLocation {
+        table_bounds: table_bounds(&table),
+        ..table_cell_location(0, 0, 0)
+    };
+    primary.tables = vec![Arc::new(table)];
+    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let change = LineChange {
+        line_index: 0,
+        old_text: "Alpha".into(),
+        new_text: "Delta".into(),
+        bounds: lines[0].bounds,
+        added_words: Vec::new(),
+        replaced_words: Vec::new(),
+        table_cell: Some(location),
+        words: lines[0].words.clone(),
+    };
+    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    assert_eq!(
+        primary.content.lines().filter(|line| *line == "Delta").count(),
+        1,
+        "{}",
+        primary.content
+    );
+}
+
 #[test]
 fn a_changed_line_matched_to_a_table_cell_without_a_box_goes_into_the_cell_only() {
     let mut primary = read_with_a_filtered_line();
