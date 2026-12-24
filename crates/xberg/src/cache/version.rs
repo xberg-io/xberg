@@ -266,7 +266,8 @@
 /// Invalidate cached PDFs whose runs after a leading `TJ` offset started at the moved pen, which turned a page of formulas into a table: that change is taken out again (#4904). ~keep
 /// Invalidate cached OCR results of scanned pages that lost a printed line when the unbinarized retry added a word to it (#4949). ~keep
 /// Invalidate cached PDFs that printed the words of a picture over a text layer a second time (#4897). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 163;
+/// Invalidate cached PDFs whose scan text layer printed with glued words (#4803). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 164;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
