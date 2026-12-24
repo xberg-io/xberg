@@ -134,6 +134,9 @@ fn sum<'a>(counts: impl IntoIterator<Item = &'a TokenCounts>) -> TokenCounts {
 
 /// The `(paragraph, line)` of each line of `open` that `table` prints.
 ///
+/// A line leaves only when the output still holds, for each time that its words stand on the page,
+/// one copy with every sign.
+///
 /// The lines of an OCR paragraph are spread evenly over its box, so no box on the page is evidence:
 /// neither the box of a line, nor the box of a paragraph that is built again from such lines. The
 /// place of a line comes from the read of the page that found the table. ~keep
@@ -181,21 +184,28 @@ fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)>
             before || after
         }
     };
+    // The table can lack a word or a sign that the read has in its box, and the read can lack a line or
+    // a sign of the page. Then a line can be the only print: a table that prints `21.0` for `< 21.0` does
+    // not hold the line. No line with the same words leaves then, because its copy can be gone with a
+    // whole block. ~keep
+    let in_doubt: HashSet<&[String]> = open
+        .iter()
+        .filter(|line| {
+            let key = in_order(&line.words);
+            printed.get(&key) > inside.get(&key) || line.words.keys().any(|word| in_table.get(word) < in_box.get(word))
+        })
+        .map(|line| line.tokens.as_slice())
+        .collect();
     let mut asked: Vec<&PageLine> = open
         .iter()
         .filter(|line| {
-            let words = &line.words;
-            let key = in_order(words);
             !line.fixed
                 && !line.tokens.is_empty()
                 && !outside.contains(&line.tokens)
                 && !beside.contains(&line.letters)
                 && !wrapped.iter().any(|letters| letters.contains(&line.letters))
-                && printed.get(&key) <= inside.get(&key)
+                && !in_doubt.contains(line.tokens.as_slice())
                 && beside_the_read(line)
-                // The table can lack a word or a sign that the read has in its box. Then the line may be the
-                // only print: a table that prints `21.0` for `< 21.0` does not hold the line. ~keep
-                && words.keys().all(|word| in_table.get(word) >= in_box.get(word))
         })
         .collect();
     // A line of one row pays before a line of several rows, and a long line before a short one. ~keep

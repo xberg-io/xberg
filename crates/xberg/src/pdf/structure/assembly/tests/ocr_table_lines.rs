@@ -444,6 +444,109 @@ fn a_line_whose_twin_left_with_its_block_stays() {
 }
 
 #[test]
+fn a_line_stays_when_its_twin_with_a_sign_left_with_its_block() {
+    for twin in ["Ada < 38 early", "Ada (38) early", "Ada 38- early"] {
+        let page = [
+            block(&["Name Hours Shift", "worked", twin, "Ben 40 late"]),
+            block(&["Ada 38 early", "Ben 40 late", NOTE]),
+        ];
+        let printed = [table(DUTY_OF_TWO, DUTY_OF_TWO_LINES, &[NOTE])];
+        let (kept, _) = checked(&page, &printed, HashSet::from([0]));
+        assert!(kept.is_none(), "the block that left has {twin}");
+    }
+}
+
+/// The rule in every case: a line leaves only when the output still holds, for each time that its words
+/// stand on the page, one copy with every sign. A page has the line and at most one twin. Each has the sign
+/// or not, OCR misses it or reads it with or without the sign, and its cell has the sign or not. The block
+/// of the twin has left or not. ~keep
+#[test]
+fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
+    /// Whether the sign is there: on the page, and in the read and in the cell unless OCR missed the line.
+    type Print = (bool, Option<(bool, bool)>);
+    let both = [false, true];
+    let mut copies: Vec<Print> = Vec::new();
+    for on_page in both {
+        copies.push((on_page, None));
+        copies.extend(both.map(|read| both.map(|cell| (on_page, Some((read, cell))))).concat());
+    }
+    let mut twins: Vec<Option<(Print, bool)>> = vec![None];
+    twins.extend(copies.iter().flat_map(|&twin| both.map(|gone| Some((twin, gone)))));
+    for signed in ["< 38", "-38", "−38", "–38", "(38)", "38-", "38−", "38 %", "$38"] {
+        let hours = |sign: bool| if sign { signed } else { "38" };
+        let text = |sign: bool| format!("Ada {} early", hours(sign));
+        for &line in &copies {
+            for &twin in &twins {
+                let on_page: Vec<Print> = twin.iter().map(|(twin, _)| *twin).chain([line]).collect();
+                let mut rows = vec![vec!["Ben", "40", "late"], vec!["Cleo", "41", "noon"]];
+                let mut inside = vec!["Ben 40 late".to_string(), "Cleo 41 noon".to_string()];
+                for (read, cell) in on_page.iter().filter_map(|copy| copy.1) {
+                    rows.push(vec!["Ada", hours(cell), "early"]);
+                    inside.push(text(read));
+                }
+                let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+                let inside: Vec<&str> = inside.iter().map(String::as_str).collect();
+                let printed = [table(&rows, &inside, &[NOTE])];
+                let first = twin.map_or("Dan 42 night".to_string(), |(twin, _)| text(twin.0));
+                let page = [
+                    block(&[&first, "Cleo 41 noon"]),
+                    block(&[&text(line.0), "Ben 40 late", NOTE]),
+                ];
+                let gone_before = HashSet::from_iter(twin.filter(|(_, gone)| *gone).map(|_| 0));
+                let (kept, gone) = checked(&page, &printed, gone_before);
+                let left: Vec<String> = kept
+                    .as_deref()
+                    .unwrap_or(&page)
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| !gone.contains(index))
+                    .flat_map(|(_, paragraph)| &paragraph.lines)
+                    .map(|line| line.segments[0].text.clone())
+                    .collect();
+                let case = format!("{signed}: line {line:?}, twin and whether its block left {twin:?}");
+                let count = |lines: &[String], sign: bool| lines.iter().filter(|line| **line == text(sign)).count();
+                let line_left = kept
+                    .as_ref()
+                    .is_some_and(|kept| kept[1].lines.iter().all(|kept| kept.segments[0].text != text(line.0)));
+                if line_left {
+                    let cells = |sign: bool| {
+                        on_page
+                            .iter()
+                            .filter(|copy| copy.1.is_some_and(|(_, cell)| cell == sign))
+                            .count()
+                    };
+                    let with_sign = count(&left, true) + cells(true);
+                    assert!(
+                        with_sign >= on_page.iter().filter(|copy| copy.0).count(),
+                        "a sign is lost: {case}"
+                    );
+                    assert!(
+                        with_sign + count(&left, false) + cells(false) >= on_page.len(),
+                        "a copy is lost: {case}"
+                    );
+                }
+                let exact = on_page.iter().all(|&(sign, read)| read == Some((sign, sign)));
+                assert!(
+                    line_left || !exact,
+                    "the table holds each copy, but the line prints again: {case}"
+                );
+            }
+        }
+    }
+}
+
+/// A known limit: a dash that stands alone is often an empty cell, and a bracket before a word is often a
+/// note. When the table drops such a mark, the line leaves without it. ~keep
+#[test]
+fn a_lone_dash_and_a_bracket_before_a_word_are_no_signs() {
+    for (line, cell) in [("Ada 21 -", "21"), ("Ada (EUR 21)", "EUR 21")] {
+        let printed = table(&[&["Name", "Pay"], &["Ada", cell]], &["Name Pay", line], &[NOTE]);
+        let page = vec![block(&["Name Pay", line, NOTE])];
+        assert_eq!(text_beside(page, &[printed]), NOTE);
+    }
+}
+
+#[test]
 fn a_line_beside_the_table_stays_when_the_read_has_it_outside() {
     let rows: &[&[&str]] = &[&["TOTAL", "7"], &["maintenance", "9"], &["Valve", "3"]];
     let inside = &["TOTAL 7", "maintenance 9", "Valve 3"];
