@@ -311,7 +311,8 @@
 /// Invalidate cached Org tables that dropped empty cells and shifted later values left (#4996). ~keep
 /// Invalidate cached LaTeX tables that split a cell at an escaped ampersand (#4997). ~keep
 /// Invalidate cached pdfium-backend PDFs with U+FFFE, or a dropped hyphen under page margins, at line-end hyphens (#4902). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 208;
+/// Invalidate cached DOC results that bound no list to negated sprmPIlfo values (#4894). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 209;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
