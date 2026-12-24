@@ -341,6 +341,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** a right-to-left page set in two columns reads its right column first.
 - **pdf:** text turned a quarter turn inside a ruled table stays in the cell it is drawn in and reads along its own baseline, so landscape tables and upright column headers are no longer scattered across columns.
 - **pdf:** a word hyphenated across the lines of a table cell is rejoined (`sample`, not `sam- ple`); a compound keeps its hyphen.
 - **pdf:** a small caption just under a ruled table stays out of its last row: a run centred outside the grid joins a cell only if a quarter of its box reaches inside.

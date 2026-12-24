@@ -62,6 +62,22 @@ pub fn is_rtl_text(code: u32) -> bool {
     detect_rtl_script(code).is_some()
 }
 
+/// Whether a page reads right to left: its right-to-left letters outnumber its other letters.
+///
+/// Column passes use this to read the right column of such a page first. Digits and punctuation
+/// count for neither side.
+pub fn page_reads_right_to_left<'a>(texts: impl IntoIterator<Item = &'a str>) -> bool {
+    let (mut rtl, mut ltr) = (0usize, 0usize);
+    for character in texts.into_iter().flat_map(str::chars).filter(|c| c.is_alphabetic()) {
+        if is_rtl_text(character as u32) {
+            rtl += 1;
+        } else {
+            ltr += 1;
+        }
+    }
+    rtl > ltr
+}
+
 /// Check if a code is an Arabic diacritical mark
 ///
 /// Arabic diacritics include:

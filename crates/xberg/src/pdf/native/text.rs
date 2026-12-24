@@ -3175,7 +3175,14 @@ fn reorder_band_columns(
     } else {
         order_region_by_panels(spans, right)
     };
-    Some(left.into_iter().chain(right).collect())
+    // A right-to-left page reads its right column first. ~keep
+    let (first, second) =
+        if xberg_native_pdf::text::page_reads_right_to_left(spans.iter().map(|span| span.text.as_str())) {
+            (right, left)
+        } else {
+            (left, right)
+        };
+    Some(first.into_iter().chain(second).collect())
 }
 
 /// Group one region's spans into visual rows, top-to-bottom then left-to-right.
@@ -5605,6 +5612,24 @@ mod tests {
             spans.push(span_with_width(right_line, RIGHT_X, y, 190.0, 11.0, 11.0));
         }
         spans
+    }
+
+    #[test]
+    fn dense_two_column_right_to_left_page_reads_the_right_column_first() {
+        let mut spans = dense_two_column_spans();
+        for (index, span) in spans.iter_mut().enumerate() {
+            let side = if span.bbox.x < 200.0 {
+                "השמאלי"
+            } else {
+                "הימני"
+            };
+            span.text = format!("שורה בטור {side} של המסמך הזה {index}");
+        }
+
+        assert!(reorder_dense_two_column_page(&mut spans, 612.0));
+
+        let xs = spans.iter().map(|span| span.bbox.x).collect::<Vec<_>>();
+        assert_eq!(xs, [[320.0_f32; 9], [60.0_f32; 9]].concat());
     }
 
     #[test]

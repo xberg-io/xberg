@@ -49,6 +49,7 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): The XY-cut reads the right column of a right-to-left page first.** New `text::page_reads_right_to_left`.
 - **(pdf): Quarter-turned text in tables is placed where it is drawn.** Table word extraction keeps turned runs whole with their rotation.
 - **(pdf): A caption just under a ruled table no longer joins its last row.**
 - **(pdf): Ruled table cells keep lone digits, `-` nil markers and digit-only rows.** Form line numbering is read from span geometry and a rising sequence, not from the cell text.
