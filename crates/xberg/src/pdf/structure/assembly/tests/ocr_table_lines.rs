@@ -190,6 +190,73 @@ fn a_line_with_a_word_the_table_prints_less_often_than_the_read_stays() {
 }
 
 #[test]
+fn a_line_with_a_sign_that_the_table_dropped_stays() {
+    for (line, bare, whole) in [
+        ("Ada < 21.0", "21.0", "< 21.0"),
+        ("Ada + 21.0", "21.0", "+21.0"),
+        ("Ada 21 %", "21", "21%"),
+        ("Ada $ 21", "21", "$21"),
+        ("Ada - 21.0", "21.0", "-21.0"),
+        ("Ada −$21", "$21", "-$21"),
+    ] {
+        let beside = |cell: &str| {
+            let printed = table(&[&["Name", "Pay"], &["Ada", cell]], &["Name Pay", line], &[NOTE]);
+            text_beside(vec![block(&["Name Pay", line, NOTE])], &[printed])
+        };
+        assert_eq!(beside(bare), format!("{line} {NOTE}"), "the table has {bare}");
+        assert_eq!(beside(whole), NOTE, "the table has {whole}");
+    }
+}
+
+#[test]
+fn a_table_that_dropped_one_sign_of_two_keeps_both_lines() {
+    let lines = &["Name Pay", "Ada < 21", "Ben < 22"];
+    let printed = table(&[&["Name", "Pay"], &["Ada", "< 21"], &["Ben", "22"]], lines, &[NOTE]);
+    let page = vec![block(&["Name Pay", "Ada < 21", "Ben < 22", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("Ada < 21 Ben < 22 {NOTE}"));
+}
+
+#[test]
+fn a_sign_of_an_outer_line_in_the_box_does_not_stand_for_a_dropped_sign() {
+    let printed = Table {
+        ocr_read: TableOcrRead(Some(Arc::new(OcrTableRead {
+            inside: vec!["Name Pay".to_string(), "Ada < 21".to_string()],
+            outside: vec![NOTE.to_string()],
+            strays: vec!["<".to_string()],
+        }))),
+        ..table(&[&["Name", "Pay", "<"], &["Ada", "21", ""]], &[], &[])
+    };
+    let page = vec![block(&["Name Pay", "Ada < 21", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("Ada < 21 {NOTE}"));
+}
+
+#[test]
+fn a_sign_that_only_the_page_has_keeps_its_line() {
+    let printed = table(&[&["Name", "Pay"], &["Ada", "21"]], &["Name Pay", "Ada 21"], &[NOTE]);
+    let page = vec![block(&["Name Pay", "Ada < 21", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("Ada < 21 {NOTE}"));
+}
+
+#[test]
+fn a_dash_that_is_no_minus_does_not_keep_a_line() {
+    let line = "Ada-7 10-20 — early";
+    let printed = table(
+        &[&["Name", "Hours", "Shift"], &["Ada 7", "10 20", "early"]],
+        &["Name Hours Shift", line],
+        &[NOTE],
+    );
+    let page = vec![block(&["Name Hours Shift", line, NOTE])];
+    assert_eq!(text_beside(page, &[printed]), NOTE);
+}
+
+#[test]
+fn a_line_without_a_word_stays() {
+    let printed = table(DUTY, &["Name Hours Shift", "worked", "-----", "Ada 38 early"], &[NOTE]);
+    let page = vec![block(&["Name Hours Shift", "worked", "-----", "Ada 38 early", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("----- {NOTE}"));
+}
+
+#[test]
 fn a_section_label_that_the_table_dropped_stays() {
     let lines = ["Revenues", "Taxes 1200 1350", "Grants 400 420"];
     let table = table(
