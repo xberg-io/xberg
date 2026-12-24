@@ -593,6 +593,20 @@ fn disjointness_compares_normalized_words_of_a_layer_with_enough_words() {
 }
 
 #[test]
+fn a_displaced_layer_is_page_sized_only_when_it_rivals_the_read_length() {
+    use super::layer_judgement::layer_is_page_sized as page_sized;
+
+    let read = (0..30).map(|n| format!("word{n}")).collect::<Vec<_>>().join(" ");
+    let layer = |count: usize| (0..count).map(|n| format!("{n}")).collect::<Vec<_>>().join(" ");
+    assert!(!page_sized(&layer(14), &read), "one word under half the read stays out");
+    assert!(page_sized(&layer(15), &read), "exactly half the read is comparable");
+    assert!(page_sized(&layer(30), &read), "a same-length junk layer is judged");
+    assert!(page_sized(&layer(40), &read), "a longer junk layer is judged");
+    assert!(!page_sized(&layer(40), ""), "an empty read proves nothing");
+    assert!(!page_sized("", &read), "an empty layer is not a page-sized transcript");
+}
+
+#[test]
 fn replacement_needs_the_default_confidence_gate_whatever_the_caller_set() {
     use super::layer_judgement::confidence_clears_replacement_floor as clears;
 

@@ -193,6 +193,44 @@ fn alphanumeric_token_retention(layout_text: &str, whole_image_text: &str) -> f6
 }
 
 #[cfg(any(test, all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm"))))]
+fn alphanumeric_token_retention_excluding(
+    layout_text: &str,
+    whole_image_text: &str,
+    mut excluded: std::collections::HashMap<String, usize>,
+) -> f64 {
+    let whole_image_tokens = alphanumeric_tokens(whole_image_text);
+    if whole_image_tokens.is_empty() {
+        return 1.0;
+    }
+    let mut layout_token_counts = std::collections::HashMap::<String, usize>::new();
+    for token in alphanumeric_tokens(layout_text) {
+        *layout_token_counts.entry(token).or_default() += 1;
+    }
+    let mut required = 0usize;
+    let mut retained = 0usize;
+    for token in whole_image_tokens {
+        if let Some(allowed) = excluded.get_mut(&token)
+            && *allowed > 0
+        {
+            *allowed -= 1;
+            continue;
+        }
+        required += 1;
+        if let Some(count) = layout_token_counts.get_mut(&token)
+            && *count > 0
+        {
+            *count -= 1;
+            retained += 1;
+        }
+    }
+    if required == 0 {
+        1.0
+    } else {
+        retained as f64 / required as f64
+    }
+}
+
+#[cfg(any(test, all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm"))))]
 fn image_ocr_quality_score(text: &str) -> f64 {
     #[cfg(feature = "quality")]
     {
@@ -237,6 +275,20 @@ fn select_image_ocr_result(
     } else {
         layout_doc
     }
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn select_image_ocr_result_with_furniture(
+    layout_doc: InternalDocument,
+    whole_image_result: Result<InternalDocument>,
+    detections: &[crate::layout::LayoutDetection],
+    image_width: u32,
+    image_height: u32,
+    retention: LayoutFurnitureRetention,
+) -> InternalDocument {
+    let whole_image_result =
+        filter_whole_image_result(whole_image_result, detections, image_width, image_height, retention);
+    select_image_ocr_result(layout_doc, whole_image_result)
 }
 
 /// Only the layout read runs the formula stage. When the whole-image read wins the selection, the
@@ -529,11 +581,39 @@ fn split_leading_numbered_list_marker(text: &str) -> Option<(&str, &str)> {
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+#[derive(Clone, Copy, Default)]
+struct LayoutFurnitureRetention {
+    include_headers: bool,
+    include_footers: bool,
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+impl LayoutFurnitureRetention {
+    fn from_extraction(config: &ExtractionConfig) -> Self {
+        let filter = config.content_filter.as_ref();
+        Self {
+            include_headers: filter.is_some_and(|filter| filter.include_headers),
+            include_footers: filter.is_some_and(|filter| filter.include_footers),
+        }
+    }
+
+    fn excludes_furniture(&self, detection: &crate::layout::LayoutDetection) -> bool {
+        use crate::layout::LayoutClass;
+        match detection.class_name {
+            LayoutClass::PageHeader => !self.include_headers,
+            LayoutClass::PageFooter => !self.include_footers,
+            _ => false,
+        }
+    }
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 fn push_mapped_layout_text(
     builder: &mut InternalDocumentBuilder,
     formulas: &mut Vec<crate::types::Formula>,
     detection: &crate::layout::LayoutDetection,
     text: &str,
+    retention: LayoutFurnitureRetention,
 ) -> bool {
     use crate::layout::LayoutClass;
     use crate::types::internal::{ElementKind, InternalElement};
@@ -572,7 +652,29 @@ fn push_mapped_layout_text(
         LayoutClass::CheckboxSelected | LayoutClass::CheckboxUnselected => {
             builder.push_list_item(text, false, vec![], None, None);
         }
-        LayoutClass::PageHeader | LayoutClass::PageFooter | LayoutClass::Picture | LayoutClass::Chart => return false,
+        LayoutClass::PageHeader | LayoutClass::PageFooter => {
+            let (included, layer) = match detection.class_name {
+                LayoutClass::PageHeader => (
+                    retention.include_headers,
+                    crate::types::document_structure::ContentLayer::Header,
+                ),
+                _ => (
+                    retention.include_footers,
+                    crate::types::document_structure::ContentLayer::Footer,
+                ),
+            };
+            if !included {
+                return false;
+            }
+            let index = builder.push_paragraph(text, vec![], None, None);
+            builder.set_layer(index, layer);
+            builder.merge_attribute(
+                index,
+                crate::types::internal::RETAINED_FURNITURE_RENDER_ATTRIBUTE,
+                "true",
+            );
+        }
+        LayoutClass::Picture | LayoutClass::Chart => return false,
         _ => {
             builder.push_paragraph(text, vec![], None, None);
         }
@@ -581,21 +683,24 @@ fn push_mapped_layout_text(
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
-fn bbox_contains_element(bbox: crate::layout::BBox, element: &crate::types::OcrElement) -> bool {
-    let (left, top, width, height) = ocr_geometry_bounds(&element.geometry);
-    let element_left = left as f32;
-    let element_top = top as f32;
-    let element_right = element_left + width as f32;
-    let element_bottom = element_top + height as f32;
-    let element_area = width as f32 * height as f32;
-    if element_area <= 0.0 {
-        let center_x = element_left + width as f32 / 2.0;
-        let center_y = element_top + height as f32 / 2.0;
+fn bbox_contains_rect(bbox: crate::layout::BBox, left: f32, top: f32, width: f32, height: f32) -> bool {
+    let area = width * height;
+    if area <= 0.0 {
+        let center_x = left + width / 2.0;
+        let center_y = top + height / 2.0;
         return center_x >= bbox.x1 && center_x <= bbox.x2 && center_y >= bbox.y1 && center_y <= bbox.y2;
     }
-    let intersection_width = (element_right.min(bbox.x2) - element_left.max(bbox.x1)).max(0.0);
-    let intersection_height = (element_bottom.min(bbox.y2) - element_top.max(bbox.y1)).max(0.0);
-    intersection_width * intersection_height / element_area >= MIN_LAYOUT_OCR_ELEMENT_INTERSECTION_OVER_WORD_AREA
+    let right = left + width;
+    let bottom = top + height;
+    let intersection_width = (right.min(bbox.x2) - left.max(bbox.x1)).max(0.0);
+    let intersection_height = (bottom.min(bbox.y2) - top.max(bbox.y1)).max(0.0);
+    intersection_width * intersection_height / area >= MIN_LAYOUT_OCR_ELEMENT_INTERSECTION_OVER_WORD_AREA
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn bbox_contains_element(bbox: crate::layout::BBox, element: &crate::types::OcrElement) -> bool {
+    let (left, top, width, height) = ocr_geometry_bounds(&element.geometry);
+    bbox_contains_rect(bbox, left as f32, top as f32, width as f32, height as f32)
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -625,15 +730,23 @@ fn text_from_positioned_elements(elements: &[&crate::types::OcrElement]) -> Stri
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+struct CachedLayoutRegion<'a> {
+    detection: &'a crate::layout::LayoutDetection,
+    recognized_tables: &'a [crate::RecognizedTable],
+    elements: &'a [crate::types::OcrElement],
+    retention: LayoutFurnitureRetention,
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 fn push_cached_layout_region(
     builder: &mut InternalDocumentBuilder,
     formulas: &mut Vec<crate::types::Formula>,
-    detection: &crate::layout::LayoutDetection,
-    recognized_tables: &[crate::RecognizedTable],
-    elements: &[crate::types::OcrElement],
+    region: CachedLayoutRegion<'_>,
     assigned: &mut [bool],
 ) {
-    if let Some(recognized) = recognized_tables
+    let detection = region.detection;
+    if let Some(recognized) = region
+        .recognized_tables
         .iter()
         .find(|table| table.detection_bbox == detection.bbox)
     {
@@ -658,7 +771,8 @@ fn push_cached_layout_region(
         return;
     }
 
-    let region_elements = elements
+    let region_elements = region
+        .elements
         .iter()
         .enumerate()
         .filter_map(|(index, element)| {
@@ -670,7 +784,7 @@ fn push_cached_layout_region(
     if text.trim().is_empty() {
         return;
     }
-    if push_mapped_layout_text(builder, formulas, detection, &text) {
+    if push_mapped_layout_text(builder, formulas, detection, &text, region.retention) {
         for (index, _) in region_elements {
             assigned[index] = true;
         }
@@ -683,8 +797,8 @@ fn finish_cached_layout_document(
     whole_image_doc: &InternalDocument,
     detections: &[crate::layout::LayoutDetection],
     formulas: Vec<crate::types::Formula>,
-    image_width: u32,
-    image_height: u32,
+    (image_width, image_height): (u32, u32),
+    retention: LayoutFurnitureRetention,
 ) -> InternalDocument {
     let mut assembled = builder.build();
     // Deterministic id: `"table-N"` where N is this table's 1-based position among
@@ -698,7 +812,22 @@ fn finish_cached_layout_document(
     }
     assembled.metadata = whole_image_doc.metadata.clone();
     assembled.processing_warnings = whole_image_doc.processing_warnings.clone();
-    assembled.prebuilt_ocr_elements = whole_image_doc.prebuilt_ocr_elements.clone();
+    let excluded = detections
+        .iter()
+        .filter(|detection| retention.excludes_furniture(detection))
+        .collect::<Vec<_>>();
+    let mut prebuilt_ocr_elements = whole_image_doc.prebuilt_ocr_elements.clone();
+    if !excluded.is_empty()
+        && let Some(transform) = whole_image_ocr_coordinate_transform(whole_image_doc, image_width, image_height)
+        && let Some(elements) = prebuilt_ocr_elements.as_mut()
+    {
+        elements.retain(|element| {
+            !excluded
+                .iter()
+                .any(|detection| transformed_ocr_element_in_bbox(detection.bbox, element, transform))
+        });
+    }
+    assembled.prebuilt_ocr_elements = prebuilt_ocr_elements;
     assembled.formulas = if formulas.is_empty() {
         whole_image_doc.formulas.clone()
     } else {
@@ -752,10 +881,7 @@ fn cached_layout_adds_structure(
 fn layout_detection_accepts_text(detection: &crate::layout::LayoutDetection) -> bool {
     !matches!(
         detection.class_name,
-        crate::layout::LayoutClass::PageHeader
-            | crate::layout::LayoutClass::PageFooter
-            | crate::layout::LayoutClass::Picture
-            | crate::layout::LayoutClass::Chart
+        crate::layout::LayoutClass::Picture | crate::layout::LayoutClass::Chart
     )
 }
 
@@ -831,8 +957,8 @@ fn assemble_cached_layout_elements(
     detections: &[crate::layout::LayoutDetection],
     recognized_tables: &[crate::RecognizedTable],
     elements: &[crate::types::OcrElement],
-    image_width: u32,
-    image_height: u32,
+    (image_width, image_height): (u32, u32),
+    retention: LayoutFurnitureRetention,
 ) -> InternalDocument {
     let mut assigned = elements
         .iter()
@@ -840,6 +966,9 @@ fn assemble_cached_layout_elements(
             recognized_tables
                 .iter()
                 .any(|table| bbox_contains_element(table.detection_bbox, element))
+                || detections.iter().any(|detection| {
+                    retention.excludes_furniture(detection) && bbox_contains_element(detection.bbox, element)
+                })
         })
         .collect::<Vec<_>>();
     let mut builder = InternalDocumentBuilder::new("image");
@@ -856,9 +985,12 @@ fn assemble_cached_layout_elements(
         push_cached_layout_region(
             &mut builder,
             &mut formulas,
-            detection,
-            recognized_tables,
-            elements,
+            CachedLayoutRegion {
+                detection,
+                recognized_tables,
+                elements,
+                retention,
+            },
             &mut assigned,
         );
     }
@@ -869,8 +1001,8 @@ fn assemble_cached_layout_elements(
         whole_image_doc,
         detections,
         formulas,
-        image_width,
-        image_height,
+        (image_width, image_height),
+        retention,
     )
 }
 
@@ -897,27 +1029,216 @@ fn try_assemble_cached_layout_document(
     recognized_tables: &[crate::RecognizedTable],
     image_width: u32,
     image_height: u32,
+    retention: LayoutFurnitureRetention,
 ) -> Option<InternalDocument> {
     if !cached_layout_adds_structure(detections, recognized_tables) {
         return None;
     }
     let elements = cached_layout_elements(whole_image_doc, image_width, image_height)?;
+    let excluded = excluded_furniture_tokens(detections, &elements, retention);
     let assembled = assemble_cached_layout_elements(
         whole_image_doc,
         detections,
         recognized_tables,
         &elements,
-        image_width,
-        image_height,
+        (image_width, image_height),
+        retention,
     );
     if !cached_document_has_structure(&assembled) {
         return None;
     }
-    let retained_tokens = alphanumeric_token_retention(
+    let retained_tokens = alphanumeric_token_retention_excluding(
         &crate::rendering::render_plain(&assembled),
         &internal_document_text(whole_image_doc),
+        excluded,
     );
     (retained_tokens >= REQUIRED_CACHED_LAYOUT_TOKEN_RETENTION).then_some(assembled)
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn excluded_furniture_tokens(
+    detections: &[crate::layout::LayoutDetection],
+    elements: &[crate::types::OcrElement],
+    retention: LayoutFurnitureRetention,
+) -> std::collections::HashMap<String, usize> {
+    let mut counts = std::collections::HashMap::<String, usize>::new();
+    let excluded: Vec<&crate::layout::LayoutDetection> = detections
+        .iter()
+        .filter(|detection| retention.excludes_furniture(detection))
+        .collect();
+    if excluded.is_empty() {
+        return counts;
+    }
+    for element in elements {
+        if excluded
+            .iter()
+            .any(|detection| bbox_contains_element(detection.bbox, element))
+        {
+            for token in alphanumeric_tokens(&element.text) {
+                *counts.entry(token).or_default() += 1;
+            }
+        }
+    }
+    counts
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+#[derive(Default)]
+struct ExcludedLineOccurrences {
+    ordinals: std::collections::HashMap<String, std::collections::HashSet<usize>>,
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+impl ExcludedLineOccurrences {
+    fn from_elements(elements: &[crate::types::OcrElement], excluded: &[&crate::layout::LayoutDetection]) -> Self {
+        let mut seen = std::collections::HashMap::<String, usize>::new();
+        let mut ordinals = std::collections::HashMap::<String, std::collections::HashSet<usize>>::new();
+        for element in elements {
+            let text = element.text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let ordinal = seen.entry(text.to_string()).or_default();
+            let current = *ordinal;
+            *ordinal += 1;
+            if excluded
+                .iter()
+                .any(|detection| bbox_contains_element(detection.bbox, element))
+            {
+                ordinals.entry(text.to_string()).or_default().insert(current);
+            }
+        }
+        Self { ordinals }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.ordinals.is_empty()
+    }
+
+    fn remove_from_text(&self, text: &str, seen: &mut std::collections::HashMap<String, usize>) -> String {
+        let mut changed = false;
+        let kept = text
+            .split('\n')
+            .filter(|line| {
+                let trimmed = line.trim();
+                let Some(excluded) = self.ordinals.get(trimmed) else {
+                    return true;
+                };
+                let ordinal = seen.entry(trimmed.to_string()).or_default();
+                let remove = excluded.contains(ordinal);
+                *ordinal += 1;
+                changed |= remove;
+                !remove
+            })
+            .collect::<Vec<_>>();
+        if changed { kept.join("\n") } else { text.to_string() }
+    }
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn remove_excluded_lines_from_elements(doc: &mut InternalDocument, excluded: &ExcludedLineOccurrences) {
+    let mut next = 0u32;
+    let mut old_to_new = Vec::with_capacity(doc.elements.len());
+    let mut kept = Vec::with_capacity(doc.elements.len());
+    let mut seen = std::collections::HashMap::new();
+    for mut element in std::mem::take(&mut doc.elements) {
+        let had_text = !element.text.trim().is_empty();
+        if had_text {
+            element.text = excluded.remove_from_text(&element.text, &mut seen);
+        }
+        if had_text && element.text.trim().is_empty() {
+            old_to_new.push(None);
+            continue;
+        }
+        old_to_new.push(Some(next));
+        next += 1;
+        kept.push(element);
+    }
+    doc.elements = kept;
+    if doc.relationships.is_empty() {
+        return;
+    }
+    doc.relationships.retain_mut(|relationship| {
+        let Some(source) = old_to_new.get(relationship.source as usize).copied().flatten() else {
+            return false;
+        };
+        relationship.source = source;
+        if let crate::types::internal::RelationshipTarget::Index(target) = &mut relationship.target {
+            let Some(remapped) = old_to_new.get(*target as usize).copied().flatten() else {
+                return false;
+            };
+            *target = remapped;
+        }
+        true
+    });
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn transformed_ocr_element_in_bbox(
+    bbox: crate::layout::BBox,
+    element: &crate::types::OcrElement,
+    transform: OcrCoordinateTransform,
+) -> bool {
+    let Some((left, top, right, bottom)) = transformed_ocr_bounds(&element.geometry, transform) else {
+        return false;
+    };
+    bbox_contains_rect(bbox, left, top, (right - left).max(0.0), (bottom - top).max(0.0))
+}
+
+/// Strip the tokens of headers and footers the content filter excludes from a whole-image OCR
+/// document, so a selection or fallback that returns this read cannot reintroduce them.
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn without_excluded_layout_furniture(
+    doc: &InternalDocument,
+    detections: &[crate::layout::LayoutDetection],
+    image_width: u32,
+    image_height: u32,
+    retention: LayoutFurnitureRetention,
+) -> InternalDocument {
+    let excluded = detections
+        .iter()
+        .filter(|detection| retention.excludes_furniture(detection))
+        .collect::<Vec<_>>();
+    if excluded.is_empty() {
+        return doc.clone();
+    }
+    let Some(elements) = cached_layout_elements(doc, image_width, image_height) else {
+        return doc.clone();
+    };
+    let excluded_lines = ExcludedLineOccurrences::from_elements(&elements, &excluded);
+    if excluded_lines.is_empty() {
+        return doc.clone();
+    }
+    let mut filtered = doc.clone();
+    remove_excluded_lines_from_elements(&mut filtered, &excluded_lines);
+    if let Some(pages) = filtered.prebuilt_pages.as_mut() {
+        for page in pages {
+            let mut seen = std::collections::HashMap::new();
+            page.content = excluded_lines.remove_from_text(&page.content, &mut seen);
+        }
+    }
+    if let Some(transform) = whole_image_ocr_coordinate_transform(doc, image_width, image_height)
+        && let Some(ocr_elements) = filtered.prebuilt_ocr_elements.as_mut()
+    {
+        ocr_elements.retain(|element| {
+            !excluded
+                .iter()
+                .any(|detection| transformed_ocr_element_in_bbox(detection.bbox, element, transform))
+        });
+    }
+    filtered
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn filter_whole_image_result(
+    whole_image_result: Result<InternalDocument>,
+    detections: &[crate::layout::LayoutDetection],
+    image_width: u32,
+    image_height: u32,
+    retention: LayoutFurnitureRetention,
+) -> Result<InternalDocument> {
+    whole_image_result
+        .map(|doc| without_excluded_layout_furniture(&doc, detections, image_width, image_height, retention))
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -998,12 +1319,14 @@ fn try_retain_canonical_whole_image_ocr(
     image_width: u32,
     image_height: u32,
     source_is_single_frame: bool,
+    retention: LayoutFurnitureRetention,
 ) -> Option<InternalDocument> {
     if !source_is_single_frame {
         return None;
     }
-    let retention = whole_image_layout_mapping_retention(whole_image_doc, detections, image_width, image_height);
-    let mut retained = whole_image_doc.clone();
+    let coverage = whole_image_layout_mapping_retention(whole_image_doc, detections, image_width, image_height);
+    let mut retained =
+        without_excluded_layout_furniture(whole_image_doc, detections, image_width, image_height, retention);
     let pages = retained.prebuilt_pages.as_mut()?;
     if pages.len() != 1 || pages[0].page_number != 1 {
         return None;
@@ -1013,7 +1336,7 @@ fn try_retain_canonical_whole_image_ocr(
     // repeating OCR per region is expensive and can discard canonical tokens. ~keep
     pages[0].layout_regions = Some(layout_regions_from_detections(detections, image_width, image_height));
     tracing::debug!(
-        ?retention,
+        ?coverage,
         "Retained canonical whole-image OCR after cached layout assembly was unavailable"
     );
     Some(retained)
@@ -1233,6 +1556,7 @@ fn build_region_ocr_document(
 struct RegionLayoutContext<'a> {
     config: Option<&'a crate::core::config::LayoutDetectionConfig>,
     deformation: Option<&'a crate::layout::PageDeformation>,
+    retention: LayoutFurnitureRetention,
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -1244,6 +1568,7 @@ async fn extract_layout_regions(
     layout: Option<RegionLayoutContext<'_>>,
     cancel_token: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<InternalDocument> {
+    let retention = layout.as_ref().map(|layout| layout.retention).unwrap_or_default();
     let mut builder = InternalDocumentBuilder::new("image");
     let mut formulas = Vec::new();
     let mut processing_warnings = Vec::new();
@@ -1285,7 +1610,7 @@ async fn extract_layout_regions(
             match recognize_formula_crop_blocking(crop, layout.acceleration.clone(), cancel_token.cloned()).await {
                 Ok((Some(latex), recovery)) => {
                     processing_warnings.extend(recovery);
-                    push_mapped_layout_text(&mut builder, &mut formulas, detection, &latex);
+                    push_mapped_layout_text(&mut builder, &mut formulas, detection, &latex, retention);
                     continue;
                 }
                 Ok((None, recovery)) => processing_warnings.extend(recovery),
@@ -1316,7 +1641,7 @@ async fn extract_layout_regions(
             text_len = text.len(),
             "OCR result for layout region"
         );
-        push_mapped_layout_text(&mut builder, &mut formulas, detection, text);
+        push_mapped_layout_text(&mut builder, &mut formulas, detection, text, retention);
     }
     Ok(build_region_ocr_document(builder, formulas, processing_warnings))
 }
@@ -4663,6 +4988,7 @@ impl ImageExtractor {
             } => (whole_image_result, rgb, detections, deformation),
         };
 
+        let retention = LayoutFurnitureRetention::from_extraction(config);
         if let Ok(whole_image_doc) = &whole_image_result
             && source_image_is_proven_single_frame(content, mime_type)
             && let Some(structured) =
@@ -4671,6 +4997,10 @@ impl ImageExtractor {
             return Ok(retain_whole_image_when_cached_layout_reads_less(
                 structured,
                 whole_image_doc,
+                &detections,
+                rgb.width(),
+                rgb.height(),
+                retention,
             ));
         }
         if let Ok(whole_image_doc) = &whole_image_result
@@ -4680,6 +5010,7 @@ impl ImageExtractor {
                 rgb.width(),
                 rgb.height(),
                 source_image_is_proven_single_frame(content, mime_type),
+                retention,
             )
         {
             tracing::debug!(
@@ -4707,6 +5038,7 @@ async fn finish_cached_layout_ocr(
         recognized_tables,
         rgb.width(),
         rgb.height(),
+        LayoutFurnitureRetention::from_extraction(config),
     )?;
     #[cfg(feature = "formula-recognition")]
     let mut structured = structured;
@@ -4734,8 +5066,19 @@ async fn finish_cached_layout_ocr(
 fn retain_whole_image_when_cached_layout_reads_less(
     structured: InternalDocument,
     whole_image_doc: &InternalDocument,
+    detections: &[crate::layout::LayoutDetection],
+    image_width: u32,
+    image_height: u32,
+    retention: LayoutFurnitureRetention,
 ) -> InternalDocument {
-    select_image_ocr_result(structured, Ok(whole_image_doc.clone()))
+    select_image_ocr_result_with_furniture(
+        structured,
+        Ok(whole_image_doc.clone()),
+        detections,
+        image_width,
+        image_height,
+        retention,
+    )
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -4746,6 +5089,9 @@ async fn complete_region_layout_ocr(
     deformation: Option<&crate::layout::PageDeformation>,
     config: &ExtractionConfig,
 ) -> Result<InternalDocument> {
+    let retention = LayoutFurnitureRetention::from_extraction(config);
+    let whole_image_result =
+        filter_whole_image_result(whole_image_result, detections, rgb.width(), rgb.height(), retention);
     let configured = config
         .ocr
         .as_ref()
@@ -4762,6 +5108,7 @@ async fn complete_region_layout_ocr(
     let layout_context = Some(RegionLayoutContext {
         config: resolved_layout.as_deref(),
         deformation,
+        retention,
     });
     let region_doc = match extract_layout_regions(
         backend,
@@ -5678,6 +6025,7 @@ mod tests {
             &mut formulas,
             &detection,
             "1. Template for day 1",
+            LayoutFurnitureRetention::default(),
         ));
 
         let document = builder.build();
@@ -5946,10 +6294,7 @@ mod tests {
 
             let normalized =
                 normalize_image_bytes_for_ocr(&png, &images_config, &limits, &skip).expect("skip read succeeds");
-            assert!(
-                normalized.raster.is_none(),
-                "skip_upscale must not resample the image"
-            );
+            assert!(normalized.raster.is_none(), "skip_upscale must not resample the image");
             let metadata = normalized.metadata.expect("metadata records the skip");
             assert!(metadata.skipped_resize);
             assert_eq!(metadata.final_dpi, 96);
@@ -8499,8 +8844,15 @@ mod tests {
         });
         let original = whole.clone();
 
-        let retained = try_retain_canonical_whole_image_ocr(&whole, &detections, 200, 100, true)
-            .expect("50% layout coverage must retain canonical whole-image OCR");
+        let retained = try_retain_canonical_whole_image_ocr(
+            &whole,
+            &detections,
+            200,
+            100,
+            true,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("50% layout coverage must retain canonical whole-image OCR");
 
         assert_eq!(retained.elements, original.elements);
         assert_eq!(retained.relationships, original.relationships);
@@ -8529,8 +8881,15 @@ mod tests {
         let elements = vec![positioned_word("inside", 10, 20)];
         let whole = whole_image_doc_with_elements("inside", elements, 200, 100);
 
-        let retained = try_retain_canonical_whole_image_ocr(&whole, &detections, 200, 100, true)
-            .expect("successful single-frame OCR must avoid repeated region OCR");
+        let retained = try_retain_canonical_whole_image_ocr(
+            &whole,
+            &detections,
+            200,
+            100,
+            true,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("successful single-frame OCR must avoid repeated region OCR");
 
         assert_eq!(retained.elements, whole.elements);
         assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].content, "inside");
@@ -8605,8 +8964,15 @@ mod tests {
         ];
         let whole = whole_image_doc_with_elements("Annual Report Summary", elements, 200, 100);
 
-        let assembled = try_assemble_cached_layout_document(&whole, &detections, &[], 200, 100)
-            .expect("semantic detections must structure cached whole-image OCR");
+        let assembled = try_assemble_cached_layout_document(
+            &whole,
+            &detections,
+            &[],
+            200,
+            100,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("semantic detections must structure cached whole-image OCR");
         let markdown = crate::rendering::render_markdown(&assembled);
 
         assert_eq!(
@@ -8627,6 +8993,283 @@ mod tests {
             Some(2)
         );
         assert_eq!(alphanumeric_token_retention(&markdown, "Annual Report Summary"), 1.0);
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[test]
+    fn footer_and_header_regions_follow_the_content_filter() {
+        use crate::types::document_structure::ContentLayer;
+        use crate::types::internal::RETAINED_FURNITURE_RENDER_ATTRIBUTE;
+
+        for (class, layer, included_headers, included_footers) in [
+            (
+                crate::layout::LayoutClass::PageFooter,
+                ContentLayer::Footer,
+                false,
+                true,
+            ),
+            (
+                crate::layout::LayoutClass::PageHeader,
+                ContentLayer::Header,
+                true,
+                false,
+            ),
+        ] {
+            let detection =
+                crate::layout::LayoutDetection::new(class, 0.95, crate::layout::BBox::new(0.0, 80.0, 100.0, 100.0));
+            let retained = LayoutFurnitureRetention {
+                include_headers: included_headers,
+                include_footers: included_footers,
+            };
+            let mut builder = InternalDocumentBuilder::new("image");
+            let mut formulas = Vec::new();
+            assert!(push_mapped_layout_text(
+                &mut builder,
+                &mut formulas,
+                &detection,
+                "Example Press Page 2 of 5",
+                retained,
+            ));
+            let doc = builder.build();
+            assert_eq!(doc.elements.len(), 1);
+            assert_eq!(doc.elements[0].layer, layer);
+            assert_eq!(
+                doc.elements[0]
+                    .attributes
+                    .as_ref()
+                    .and_then(|attributes| attributes.get(RETAINED_FURNITURE_RENDER_ATTRIBUTE))
+                    .map(String::as_str),
+                Some("true")
+            );
+            assert!(crate::rendering::render_markdown(&doc).contains("Example Press Page 2 of 5"));
+
+            let mut excluded_builder = InternalDocumentBuilder::new("image");
+            assert!(!push_mapped_layout_text(
+                &mut excluded_builder,
+                &mut formulas,
+                &detection,
+                "Example Press Page 2 of 5",
+                LayoutFurnitureRetention::default(),
+            ));
+            assert!(excluded_builder.build().elements.is_empty());
+        }
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[test]
+    fn cached_layout_assembly_keeps_included_footer_and_drops_excluded_footer() {
+        let detections = vec![
+            crate::layout::LayoutDetection::new(
+                crate::layout::LayoutClass::Title,
+                0.98,
+                crate::layout::BBox::new(0.0, 0.0, 200.0, 30.0),
+            ),
+            crate::layout::LayoutDetection::new(
+                crate::layout::LayoutClass::PageFooter,
+                0.95,
+                crate::layout::BBox::new(0.0, 70.0, 200.0, 100.0),
+            ),
+        ];
+        let elements = vec![
+            positioned_line_box("Annual Report", 10, 5, 100, 20),
+            positioned_line_box("Example Press Page 2 of 5", 10, 75, 150, 20),
+        ];
+        let whole = whole_image_doc_with_elements("Annual Report\nExample Press Page 2 of 5", elements, 200, 100);
+
+        let included = try_assemble_cached_layout_document(
+            &whole,
+            &detections,
+            &[],
+            200,
+            100,
+            LayoutFurnitureRetention {
+                include_headers: false,
+                include_footers: true,
+            },
+        )
+        .expect("included footer must not fail the token-retention gate");
+        let markdown = crate::rendering::render_markdown(&included);
+        assert!(markdown.contains("Annual Report"), "{markdown}");
+        assert!(markdown.contains("Example Press Page 2 of 5"), "{markdown}");
+
+        assert_eq!(included.prebuilt_ocr_elements.as_ref().unwrap().len(), 2);
+
+        let excluded = try_assemble_cached_layout_document(
+            &whole,
+            &detections,
+            &[],
+            200,
+            100,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("an excluded footer must not fail the token-retention gate");
+        let markdown = crate::rendering::render_markdown(&excluded);
+        assert!(markdown.contains("Annual Report"), "{markdown}");
+        assert!(!markdown.contains("Example Press"), "{markdown}");
+        assert!(!markdown.contains("Page 2 of 5"), "{markdown}");
+        assert_eq!(
+            excluded
+                .prebuilt_ocr_elements
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|element| element.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Annual Report"]
+        );
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[test]
+    fn selector_ignores_and_filters_an_excluded_footer() {
+        let detections = vec![
+            crate::layout::LayoutDetection::new(
+                crate::layout::LayoutClass::Title,
+                0.98,
+                crate::layout::BBox::new(0.0, 0.0, 200.0, 30.0),
+            ),
+            crate::layout::LayoutDetection::new(
+                crate::layout::LayoutClass::PageFooter,
+                0.95,
+                crate::layout::BBox::new(0.0, 70.0, 200.0, 100.0),
+            ),
+        ];
+        let elements = vec![
+            positioned_line_box("Annual Report", 10, 5, 100, 20),
+            positioned_line_box("Example Press Page 2 of 5", 10, 75, 150, 20),
+        ];
+        let whole = whole_image_doc_with_elements("Annual Report\nExample Press Page 2 of 5", elements, 200, 100);
+        let layout = image_ocr_document("Annual Report");
+        assert!(
+            alphanumeric_token_retention("Annual Report", &internal_document_text(&whole))
+                < MIN_LAYOUT_OCR_ALPHANUMERIC_TOKEN_RETENTION,
+            "the unfiltered whole read must fail the retention bar on the excluded footer"
+        );
+
+        let selected = select_image_ocr_result_with_furniture(
+            layout.clone(),
+            Ok(whole.clone()),
+            &detections,
+            200,
+            100,
+            LayoutFurnitureRetention::default(),
+        );
+        assert_eq!(internal_document_text(&selected), "Annual Report");
+
+        let retained = retain_whole_image_when_cached_layout_reads_less(
+            layout,
+            &whole,
+            &detections,
+            200,
+            100,
+            LayoutFurnitureRetention {
+                include_headers: false,
+                include_footers: true,
+            },
+        );
+        assert!(
+            internal_document_text(&retained).contains("Example Press Page 2 of 5"),
+            "an included footer must stay in the whole-image winner"
+        );
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[test]
+    fn canonical_whole_image_fallback_omits_excluded_footer() {
+        let detections = vec![crate::layout::LayoutDetection::new(
+            crate::layout::LayoutClass::PageFooter,
+            0.95,
+            crate::layout::BBox::new(0.0, 70.0, 200.0, 100.0),
+        )];
+        let elements = vec![
+            positioned_line_box("Annual Report", 10, 5, 100, 20),
+            positioned_line_box("Example Press Page 2 of 5", 10, 75, 150, 20),
+        ];
+        let whole = whole_image_doc_with_elements("Annual Report\nExample Press Page 2 of 5", elements, 200, 100);
+
+        let retained = try_retain_canonical_whole_image_ocr(
+            &whole,
+            &detections,
+            200,
+            100,
+            true,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("the single-frame whole-image read is retained");
+        assert_eq!(internal_document_text(&retained), "Annual Report");
+        assert_eq!(retained.prebuilt_pages.as_ref().unwrap()[0].content, "Annual Report");
+        assert_eq!(
+            retained
+                .prebuilt_ocr_elements
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|element| element.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Annual Report"]
+        );
+
+        let included = try_retain_canonical_whole_image_ocr(
+            &whole,
+            &detections,
+            200,
+            100,
+            true,
+            LayoutFurnitureRetention {
+                include_headers: false,
+                include_footers: true,
+            },
+        )
+        .expect("the single-frame whole-image read is retained");
+        assert!(internal_document_text(&included).contains("Example Press Page 2 of 5"));
+        assert!(
+            included.prebuilt_pages.as_ref().unwrap()[0]
+                .content
+                .contains("Example Press Page 2 of 5")
+        );
+        assert_eq!(included.prebuilt_ocr_elements.as_ref().unwrap().len(), 2);
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[test]
+    fn canonical_whole_image_fallback_keeps_body_line_duplicating_excluded_footer() {
+        let duplicate = "Example Press Page 2 of 5";
+        let text = format!("{duplicate}\n\nAnnual Report\n\n{duplicate}");
+        let elements = vec![
+            positioned_line_box(duplicate, 10, 5, 150, 20),
+            positioned_line_box("Annual Report", 10, 35, 100, 20),
+            positioned_line_box(duplicate, 10, 75, 150, 20),
+        ];
+        let whole = whole_image_doc_with_elements(&text, elements, 200, 100);
+        let detections = vec![crate::layout::LayoutDetection::new(
+            crate::layout::LayoutClass::PageFooter,
+            0.95,
+            crate::layout::BBox::new(0.0, 70.0, 200.0, 100.0),
+        )];
+
+        let retained = try_retain_canonical_whole_image_ocr(
+            &whole,
+            &detections,
+            200,
+            100,
+            true,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("the single-frame whole-image read is retained");
+        assert_eq!(internal_document_text(&retained), format!("{duplicate}\nAnnual Report"));
+        let page_content = &retained.prebuilt_pages.as_ref().unwrap()[0].content;
+        assert_eq!(page_content.matches(duplicate).count(), 1, "{page_content}");
+        assert!(page_content.contains("Annual Report"), "{page_content}");
+        let ocr_elements = retained.prebuilt_ocr_elements.as_ref().unwrap();
+        assert_eq!(
+            ocr_elements
+                .iter()
+                .map(|element| element.text.as_str())
+                .collect::<Vec<_>>(),
+            vec![duplicate, "Annual Report"]
+        );
+        let (_, top, _, _) = ocr_geometry_bounds(&ocr_elements[0].geometry);
+        assert_eq!(top, 5, "the body line must survive while the footer is dropped");
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -8654,8 +9297,15 @@ mod tests {
         let canonical = "INVOICE Bill To John Doe Invoice 123 Date 2025";
         let whole = whole_image_doc_with_elements(canonical, elements, 240, 100);
 
-        let assembled = try_assemble_cached_layout_document(&whole, &detections, &[], 240, 100)
-            .expect("partial invoice layout must preserve cached OCR");
+        let assembled = try_assemble_cached_layout_document(
+            &whole,
+            &detections,
+            &[],
+            240,
+            100,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("partial invoice layout must preserve cached OCR");
         let markdown = crate::rendering::render_markdown(&assembled);
 
         assert_eq!(
@@ -8706,8 +9356,15 @@ mod tests {
         let canonical = "Before Title Between Section After";
         let whole = whole_image_doc_with_elements(canonical, elements, 240, 130);
 
-        let assembled = try_assemble_cached_layout_document(&whole, &detections, &[], 240, 130)
-            .expect("populated structure must retain spatially interleaved OCR");
+        let assembled = try_assemble_cached_layout_document(
+            &whole,
+            &detections,
+            &[],
+            240,
+            130,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("populated structure must retain spatially interleaved OCR");
         let texts = assembled
             .elements
             .iter()
@@ -8736,7 +9393,17 @@ mod tests {
             100,
         );
 
-        assert!(try_assemble_cached_layout_document(&whole, &detections, &[], 200, 100).is_none());
+        assert!(
+            try_assemble_cached_layout_document(
+                &whole,
+                &detections,
+                &[],
+                200,
+                100,
+                LayoutFurnitureRetention::default()
+            )
+            .is_none()
+        );
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -8755,7 +9422,17 @@ mod tests {
         ];
         let whole = whole_image_doc_with_elements("one two three four five", elements, 200, 100);
 
-        assert!(try_assemble_cached_layout_document(&whole, &detections, &[], 200, 100).is_none());
+        assert!(
+            try_assemble_cached_layout_document(
+                &whole,
+                &detections,
+                &[],
+                200,
+                100,
+                LayoutFurnitureRetention::default()
+            )
+            .is_none()
+        );
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -8785,14 +9462,31 @@ mod tests {
         }];
 
         let cached_elements = cached_layout_elements(&whole, 100, 120).unwrap();
-        let assembled = assemble_cached_layout_elements(&whole, &detections, &recognized, &cached_elements, 100, 120);
+        let assembled = assemble_cached_layout_elements(
+            &whole,
+            &detections,
+            &recognized,
+            &cached_elements,
+            (100, 120),
+            LayoutFurnitureRetention::default(),
+        );
         let retention = alphanumeric_token_retention(
             &crate::rendering::render_plain(&assembled),
             &internal_document_text(&whole),
         );
         assert_eq!(retention, MIN_LAYOUT_OCR_ALPHANUMERIC_TOKEN_RETENTION);
 
-        assert!(try_assemble_cached_layout_document(&whole, &detections, &recognized, 100, 120).is_none());
+        assert!(
+            try_assemble_cached_layout_document(
+                &whole,
+                &detections,
+                &recognized,
+                100,
+                120,
+                LayoutFurnitureRetention::default()
+            )
+            .is_none()
+        );
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -8815,8 +9509,15 @@ mod tests {
             markdown: "| Header |\n| --- |".to_string(),
         }];
 
-        let assembled = try_assemble_cached_layout_document(&whole, &detections, &recognized, 200, 100)
-            .expect("line geometry must preserve canonical text outside the recognized table");
+        let assembled = try_assemble_cached_layout_document(
+            &whole,
+            &detections,
+            &recognized,
+            200,
+            100,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("line geometry must preserve canonical text outside the recognized table");
 
         assert_eq!(
             alphanumeric_token_retention(&crate::rendering::render_plain(&assembled), "Header Outside"),
@@ -8859,8 +9560,15 @@ mod tests {
             markdown: "| Header | Value |\n| --- | --- |\n| A | 1 |".to_string(),
         }];
 
-        let assembled = try_assemble_cached_layout_document(&whole, &detections, &recognized, 200, 100)
-            .expect("successful recognition must assemble a structured image table");
+        let assembled = try_assemble_cached_layout_document(
+            &whole,
+            &detections,
+            &recognized,
+            200,
+            100,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("successful recognition must assemble a structured image table");
         let markdown = crate::rendering::render_markdown(&assembled);
 
         assert_eq!(assembled.tables.len(), 1);
@@ -8908,8 +9616,15 @@ mod tests {
             markdown: "| Header | Value |\n| --- | --- |\n| A | 1 |".to_string(),
         }];
 
-        let assembled = try_assemble_cached_layout_document(&whole, &detections, &recognized, 200, 100)
-            .expect("successful recognition must assemble a structured image table");
+        let assembled = try_assemble_cached_layout_document(
+            &whole,
+            &detections,
+            &recognized,
+            200,
+            100,
+            LayoutFurnitureRetention::default(),
+        )
+        .expect("successful recognition must assemble a structured image table");
 
         assert_eq!(assembled.tables.len(), 1);
         assert_eq!(assembled.tables[0].table_id.as_deref(), Some("table-1"));
@@ -8949,7 +9664,17 @@ mod tests {
             markdown: "| one |\n| --- |".to_string(),
         }];
 
-        assert!(try_assemble_cached_layout_document(&whole, &detections, &recognized, 100, 100).is_none());
+        assert!(
+            try_assemble_cached_layout_document(
+                &whole,
+                &detections,
+                &recognized,
+                100,
+                100,
+                LayoutFurnitureRetention::default()
+            )
+            .is_none()
+        );
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -8967,7 +9692,17 @@ mod tests {
             100,
         );
 
-        assert!(try_assemble_cached_layout_document(&whole, &detections, &[], 100, 100).is_none());
+        assert!(
+            try_assemble_cached_layout_document(
+                &whole,
+                &detections,
+                &[],
+                100,
+                100,
+                LayoutFurnitureRetention::default()
+            )
+            .is_none()
+        );
     }
 
     #[cfg(all(feature = "layout-detection", feature = "pdf", feature = "ocr"))]
@@ -8997,7 +9732,17 @@ mod tests {
         second_page.page_number = 2;
         whole.prebuilt_pages.as_mut().unwrap().push(second_page);
 
-        assert!(try_retain_canonical_whole_image_ocr(&whole, &detections, 200, 100, true).is_none());
+        assert!(
+            try_retain_canonical_whole_image_ocr(
+                &whole,
+                &detections,
+                200,
+                100,
+                true,
+                LayoutFurnitureRetention::default()
+            )
+            .is_none()
+        );
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
@@ -9027,7 +9772,17 @@ mod tests {
         let source_is_single_frame = source_image_is_proven_single_frame(&source, "image/tiff");
 
         assert!(!source_is_single_frame);
-        assert!(try_retain_canonical_whole_image_ocr(&whole, &detections, 200, 100, source_is_single_frame).is_none());
+        assert!(
+            try_retain_canonical_whole_image_ocr(
+                &whole,
+                &detections,
+                200,
+                100,
+                source_is_single_frame,
+                LayoutFurnitureRetention::default()
+            )
+            .is_none()
+        );
     }
 
     /// Build an in-memory, single-pixel-per-frame TIFF with `frame_count` frames.
@@ -9153,7 +9908,9 @@ mod tests {
         use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
         use crate::types::ExtractedDocument;
 
-        struct EmptyOcrBackend3669;
+        struct EmptyOcrBackend3669 {
+            pages: std::sync::Arc<std::sync::Mutex<Vec<Option<u64>>>>,
+        }
 
         #[async_trait::async_trait]
         impl OcrBackend for EmptyOcrBackend3669 {
@@ -9163,7 +9920,13 @@ mod tests {
             fn supports_language(&self, _: &str) -> bool {
                 true
             }
-            async fn process_image(&self, _: &[u8], _config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+                let page = config
+                    .backend_options
+                    .as_ref()
+                    .and_then(|options| options.get("page_number"))
+                    .and_then(serde_json::Value::as_u64);
+                self.pages.lock().unwrap().push(page);
                 Ok(ExtractedDocument::default())
             }
         }
@@ -9183,7 +9946,11 @@ mod tests {
             }
         }
 
-        register_ocr_backend(std::sync::Arc::new(EmptyOcrBackend3669)).unwrap();
+        let captured_pages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        register_ocr_backend(std::sync::Arc::new(EmptyOcrBackend3669 {
+            pages: std::sync::Arc::clone(&captured_pages),
+        }))
+        .unwrap();
         struct BackendGuard(&'static str);
         impl Drop for BackendGuard {
             fn drop(&mut self) {
@@ -9206,6 +9973,11 @@ mod tests {
 
         assert_eq!(doc.images.len(), 3, "one image per frame");
         assert_eq!(doc.page_numbers, vec![1, 2, 3]);
+        assert_eq!(
+            captured_pages.lock().unwrap().as_slice(),
+            &[None, Some(2), Some(3)],
+            "later frames must hand the backend their true page number"
+        );
 
         let result = crate::core::pipeline::run_pipeline(doc, &config).await.unwrap();
         let images = result.images.expect("images");
@@ -9524,7 +10296,14 @@ mod tests {
     fn should_keep_formula_warnings_when_the_whole_image_read_wins_on_the_cached_route() {
         let whole = image_ocr_document("Teenage Mutant Ninja Turtles Only in Theaters The Movie 2014");
 
-        let selected = retain_whole_image_when_cached_layout_reads_less(layout_read_with_formula_warnings(), &whole);
+        let selected = retain_whole_image_when_cached_layout_reads_less(
+            layout_read_with_formula_warnings(),
+            &whole,
+            &[],
+            200,
+            100,
+            LayoutFurnitureRetention::default(),
+        );
 
         assert_formula_warnings_survive(&selected);
     }
@@ -9548,7 +10327,14 @@ mod tests {
         let whole = image_ocr_document("Teenage Mutant Ninja Turtles Only in Theaters The Movie 2014");
         let structured = image_ocr_document("te lis # KO DE DARK");
 
-        let selected = retain_whole_image_when_cached_layout_reads_less(structured, &whole);
+        let selected = retain_whole_image_when_cached_layout_reads_less(
+            structured,
+            &whole,
+            &[],
+            200,
+            100,
+            LayoutFurnitureRetention::default(),
+        );
 
         assert_eq!(
             internal_document_text(&selected),
@@ -10458,6 +11244,7 @@ mod tests {
                 Some(RegionLayoutContext {
                     config: Some(&layout_config),
                     deformation: None,
+                    retention: LayoutFurnitureRetention::default(),
                 }),
                 None,
             )
@@ -10470,7 +11257,13 @@ mod tests {
             let detection = formula_detection();
             let mut builder = InternalDocumentBuilder::new("image");
             let mut formulas = Vec::new();
-            push_mapped_layout_text(&mut builder, &mut formulas, &detection, "ocr text");
+            push_mapped_layout_text(
+                &mut builder,
+                &mut formulas,
+                &detection,
+                "ocr text",
+                LayoutFurnitureRetention::default(),
+            );
             let mut doc = build_region_ocr_document(builder, formulas, Vec::new());
             recognize_assembled_formula_regions(&mut doc, &page(kind), &[detection], &layout(provider), None).await;
             doc
