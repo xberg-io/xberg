@@ -989,6 +989,9 @@ pub struct PdfDocument {
     /// cache because the sweep is only triggered on free-entry misses that
     /// also failed the file-body scan — the common path never needs it.
     objstm_recovery_done: Mutex<bool>,
+    /// Threads inside the object-stream sweep. Loading a stream there can look up a free object,
+    /// which asks for the sweep again. ~keep
+    objstm_sweep_threads: Mutex<HashSet<std::thread::ThreadId>>,
     /// The inflate past 100:1 every object stream of this document shares.
     objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget,
     /// Whether this document's xref table came from full-file reconstruction

@@ -710,6 +710,13 @@ impl PdfDocument {
                 return;
             }
         }
+        if !self
+            .objstm_sweep_threads
+            .lock_or_recover()
+            .insert(std::thread::current().id())
+        {
+            return;
+        }
 
         tracing::debug!(target: LOG_TARGET, "Sweeping object streams to recover xref-flagged-free objects");
 
@@ -799,6 +806,9 @@ impl PdfDocument {
         );
 
         *self.objstm_recovery_done.lock_or_recover() = true;
+        self.objstm_sweep_threads
+            .lock_or_recover()
+            .remove(&std::thread::current().id());
     }
 
     /// Run [`recover_from_object_streams`](Self::recover_from_object_streams)

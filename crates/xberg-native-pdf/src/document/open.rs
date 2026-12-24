@@ -356,6 +356,7 @@ impl PdfDocument {
             page_tree_reports: Mutex::new(HashSet::new()),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
             objstm_recovery_done: Mutex::new(false),
+            objstm_sweep_threads: Mutex::default(),
             objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget::default(),
             xref_reconstructed,
             image_xobject_cache: Mutex::new(HashSet::new()),
@@ -538,10 +539,15 @@ impl PdfDocument {
         }
         let is_metadata_stream = matches!(object, Object::Stream { dict, .. }
             if dict.get("Type").and_then(|t| t.as_name()) == Some("Metadata"));
-        let authenticated = match self.encryption_handler.lock_or_recover().as_ref() {
-            Some(handler) if !(is_metadata_stream && handler.metadata_is_clear()) => handler.is_authenticated(),
-            _ => return,
+        let (authenticated, metadata_is_clear) = match self.encryption_handler.lock_or_recover().as_ref() {
+            Some(handler) => (handler.is_authenticated(), handler.metadata_is_clear()),
+            None => return,
         };
+        // Only the catalog's metadata is left plain; page and image metadata is encrypted. ~keep
+        if is_metadata_stream && metadata_is_clear && self.is_catalog_metadata(obj_ref) {
+            self.undecrypted_streams.lock_or_recover().remove(&obj_ref);
+            return;
+        }
         if !authenticated {
             // Recorded, and kept across `authenticate()`: a load racing it can cache these bytes
             // after the cache is cleared. ~keep
@@ -579,6 +585,21 @@ impl PdfDocument {
                 self.undecrypted_streams.lock_or_recover().insert(obj_ref);
             }
         }
+    }
+
+    fn is_catalog_metadata(&self, obj_ref: ObjectRef) -> bool {
+        let Some(root) = self
+            .trailer
+            .as_dict()
+            .and_then(|trailer| trailer.get("Root"))
+            .and_then(Object::as_reference)
+        else {
+            return false;
+        };
+        self.load_object(root)
+            .ok()
+            .and_then(|catalog| catalog.as_dict()?.get("Metadata")?.as_reference())
+            == Some(obj_ref)
     }
 
     pub(crate) fn decode_image_stream_with_encryption(

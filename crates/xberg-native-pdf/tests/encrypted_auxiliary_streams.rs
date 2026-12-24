@@ -489,3 +489,53 @@ fn clear_metadata_stream_is_loaded_as_stored() {
     let metadata = open(pdf).load_object(ObjectRef::new(3, 0)).expect("metadata loads");
     assert_eq!(metadata.decode_stream_data().expect("decodes"), XMP);
 }
+
+#[test]
+fn free_object_named_as_a_filter_does_not_restart_the_object_stream_sweep() {
+    // `0 0 R` is the free head of the table, so looking it up sweeps the object streams, and the
+    // sweep loads the stream that names it because an object stream follows within its window.
+    let objects = [
+        Body::Dictionary("<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        Body::Dictionary("<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        Body::Dictionary(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+             /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
+                .to_string(),
+        ),
+        Body::Stream(
+            "/Filter 0 0 R".to_string(),
+            b"BT /F 20 Tf 10 50 Td (Hello) Tj ET".to_vec(),
+        ),
+        Body::Dictionary("<</Type/ObjStm/N 0/First 0/Length 0>>stream\n\nendstream".to_string()),
+    ];
+    let doc = open(encrypted_pdf(b"", &objects));
+    assert_eq!(doc.extract_text(0).expect("text extracts").trim(), "Hello");
+}
+
+#[test]
+fn only_the_catalog_metadata_is_read_as_clear_text() {
+    const XMP: &[u8] = b"<x:xmpmeta>packet</x:xmpmeta>";
+    let metadata = |encrypted| rc4_encrypted_pdf::Stream {
+        dictionary: "/Type /Metadata /Subtype /XML",
+        data: XMP,
+        encrypted,
+    };
+    let pdf = rc4_encrypted_pdf::build(
+        "/V 4 /Length 128 /CF << /StdCF << /CFM /V2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF \
+         /EncryptMetadata false",
+        4,
+        16,
+        false,
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Metadata 5 0 R >>",
+        ],
+        &[metadata(false), metadata(true)],
+    );
+    let doc = open(pdf);
+    for id in [4, 5] {
+        let stream = doc.load_object(ObjectRef::new(id, 0)).expect("metadata loads");
+        assert_eq!(stream.decode_stream_data().expect("decodes"), XMP, "object {id}");
+    }
+}

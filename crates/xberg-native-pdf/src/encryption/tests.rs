@@ -1093,6 +1093,11 @@ mod crypt_filters {
             doc.decode_stream_with_encryption(&stale, metadata_ref).unwrap(),
             ENCRYPTED_XMP
         );
+        let fresh = doc.load_object(metadata_ref).unwrap();
+        assert_eq!(
+            doc.decode_stream_with_encryption(&fresh, metadata_ref).unwrap(),
+            ENCRYPTED_XMP
+        );
     }
 
     fn decode_plain_metadata(pdf: Vec<u8>) -> Result<Vec<u8>> {
