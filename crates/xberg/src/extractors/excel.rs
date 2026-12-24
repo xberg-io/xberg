@@ -6,7 +6,7 @@ use crate::core::config::ExtractionConfig;
 use crate::extraction::excel::{
     DeclaredTableHeaders, SpreadsheetOptions, is_xlsx_family_path, read_converted_spreadsheet_file,
     read_excel_bytes_with_options, read_excel_file_with_options, read_xlsx_family_file_with_options,
-    read_xlsx_table_headers, utf16_parts_to_utf8,
+    read_xlsx_table_headers, utf16_file_parts_to_utf8, utf16_parts_to_utf8,
 };
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
@@ -490,7 +490,7 @@ impl ExcelExtractor {
         let cancel = config.cancel_token.as_ref();
         check_cancelled(cancel)?;
         let read = move |content: &[u8]| {
-            let converted = utf16_parts_to_utf8(std::io::Cursor::new(content), &security_limits)?;
+            let converted = utf16_parts_to_utf8(content, &security_limits)?;
             let content = converted.as_deref().unwrap_or(content);
             let result = read_excel_bytes_with_options(content, extension, &security_limits, options)?;
             let table_headers = if ooxml {
@@ -596,7 +596,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
             } else {
                 None
             };
-            let converted = utf16_parts_to_utf8(BufReader::new(File::open(&path_str)?), &security_limits)?;
+            let converted = utf16_file_parts_to_utf8(BufReader::new(File::open(&path_str)?), &security_limits)?;
             if let Some(data) = converted {
                 let result = read_converted_spreadsheet_file(&path_str, &data, &security_limits, options)?;
                 let table_headers = if ooxml {

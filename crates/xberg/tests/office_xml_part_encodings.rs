@@ -10,6 +10,7 @@ use helpers::{extract_bytes_document_blocking, extract_uri_document_blocking};
 use std::io::{Cursor, Write};
 use std::panic::AssertUnwindSafe;
 use xberg::core::config::{ContentFilterConfig, ExtractionConfig, PageConfig, SpreadsheetConfig};
+use xberg::extractors::security::SecurityLimits;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
 const WML: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -27,6 +28,10 @@ const XLSX_MIME: &str = "application/vnd.openxmlformats-officedocument.spreadshe
 const ODT_MIME: &str = "application/vnd.oasis.opendocument.text";
 const ODP_MIME: &str = "application/vnd.oasis.opendocument.presentation";
 const ODS_MIME: &str = "application/vnd.oasis.opendocument.spreadsheet";
+const XLSM_MIME: &str = "application/vnd.ms-excel.sheet.macroEnabled.12";
+const XLTM_MIME: &str = "application/vnd.ms-excel.template.macroEnabled.12";
+const XLAM_MIME: &str = "application/vnd.ms-excel.addin.macroEnabled.12";
+const XLSB_MIME: &str = "application/vnd.ms-excel.sheet.binary.macroEnabled.12";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Encoding {
@@ -453,25 +458,103 @@ fn ods_parts() -> Parts {
 
 /// Spreadsheets read from a path take another route than spreadsheets read from bytes.
 #[test]
-fn spreadsheet_files_read_alike_in_utf16() {
+fn spreadsheet_files_read_alike_in_every_encoding() {
     for (parts, extension, mime_type, marker) in [
         (xlsx_parts(), ".xlsx", XLSX_MIME, "Wert é"),
+        (xlsx_parts(), ".xlsm", XLSM_MIME, "Wert é"),
+        (xlsx_parts(), ".xltm", XLTM_MIME, "Wert é"),
+        (xlsx_parts(), ".xlam", XLAM_MIME, "Wert é"),
         (ods_parts(), ".ods", ODS_MIME, "Zelle é"),
     ] {
-        let read = |encoding: Option<Encoding>| {
-            let mut file = tempfile::Builder::new()
-                .suffix(extension)
-                .tempfile()
-                .expect("temp file");
-            file.write_all(&package(&parts, |_| encoding)).expect("temp file write");
-            extract_uri_document_blocking(file.path(), Some(mime_type), &config())
-                .unwrap_or_else(|error| panic!("{extension} {encoding:?}: {error}"))
-                .content
-        };
-        let expected = read(None);
+        let expected = read_file(&package(&parts, |_| None), extension, mime_type);
         assert!(expected.contains(marker), "{extension}: {expected}");
-        assert_eq!(read(Some(Encoding::Utf16Le)), expected, "{extension}");
+        for encoding in ENCODINGS {
+            let bytes = package(&parts, |_| Some(encoding));
+            assert_eq!(
+                read_file(&bytes, extension, mime_type),
+                expected,
+                "{extension} {encoding:?}"
+            );
+        }
     }
+}
+
+fn read_file(bytes: &[u8], extension: &str, mime_type: &str) -> String {
+    let mut file = tempfile::Builder::new()
+        .suffix(extension)
+        .tempfile()
+        .expect("temp file");
+    file.write_all(bytes).expect("temp file write");
+    extract_uri_document_blocking(file.path(), Some(mime_type), &config())
+        .unwrap_or_else(|error| panic!("{extension}: {error}"))
+        .content
+}
+
+/// An XLSB package keeps its relationships and content types as XML beside the binary parts.
+#[test]
+fn xlsb_xml_parts_read_alike_in_every_encoding() {
+    let source = std::fs::read(helpers::get_test_file_path("xlsx/test_xlsb.xlsb")).expect("the XLSB test document");
+    let reencoded = |encoding: Encoding| {
+        let mut archive = zip::ZipArchive::new(Cursor::new(&source)).expect("zip archive");
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let mut converted = 0;
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).expect("zip entry");
+            let name = entry.name().expect("entry name").into_owned();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut bytes).expect("zip read");
+            if name.ends_with(".xml") || name.ends_with(".rels") {
+                let xml = String::from_utf8(bytes).expect("UTF-8 part");
+                let xml = xml.trim_start_matches('\u{FEFF}');
+                // `encode` strips the fixture declaration, which these parts do not share.
+                bytes = match encoding {
+                    Encoding::Utf8Bom | Encoding::Utf8BomNoDeclaration => format!("\u{FEFF}{xml}").into_bytes(),
+                    Encoding::Utf16Le | Encoding::Utf16Be => encode(xml, encoding),
+                };
+                converted += 1;
+            }
+            zip.start_file(name, SimpleFileOptions::default()).expect("zip entry");
+            zip.write_all(&bytes).expect("zip write");
+        }
+        assert!(converted > 0, "no XML part was converted");
+        zip.finish().expect("zip finish").into_inner()
+    };
+    let expected = read_file(&source, ".xlsb", XLSB_MIME);
+    assert!(!expected.is_empty());
+    let expected_from_bytes = extract(&source, XLSB_MIME, &config()).expect("the XLSB package extracts");
+    for encoding in ENCODINGS {
+        let bytes = reencoded(encoding);
+        assert_eq!(read_file(&bytes, ".xlsb", XLSB_MIME), expected, "{encoding:?}");
+        assert_eq!(
+            extract(&bytes, XLSB_MIME, &config()).expect("the re-encoded package extracts"),
+            expected_from_bytes,
+            "{encoding:?}"
+        );
+    }
+}
+
+/// UTF-16 text grows when it becomes UTF-8, so the converted package is checked against the limit
+/// again: this one is under it as UTF-16 (about 200 kB) and over it as UTF-8 (about 300 kB).
+#[test]
+fn utf16_workbook_that_outgrows_the_archive_limit_is_rejected() {
+    let mut parts = xlsx_parts();
+    let (_, shared_strings) = parts
+        .iter_mut()
+        .find(|(name, _)| *name == "xl/sharedStrings.xml")
+        .expect("shared strings part");
+    shared_strings.push_str(&format!("<!--{}-->", "\u{4E16}".repeat(100_000)));
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_archive_size: 250_000,
+            ..Default::default()
+        }),
+        ..config()
+    };
+
+    let error = extract(&package(&parts, |_| Some(Encoding::Utf16Le)), XLSX_MIME, &config)
+        .expect_err("the converted package is over the limit");
+
+    assert!(error.contains("(max: 250000 bytes)"), "{error}");
 }
 
 fn odf_meta() -> String {

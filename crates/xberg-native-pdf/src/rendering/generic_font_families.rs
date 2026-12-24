@@ -20,6 +20,9 @@ pub(super) fn load_system_fonts(db: &mut fontdb::Database) {
 /// A generic family that resolves to a symbol font becomes the first installed
 /// text candidate, or an empty name that matches no face. A family that is not
 /// installed is left alone: queries already skip it.
+///
+/// Only serif and sans-serif are checked, the generic families the renderer
+/// queries, and each family is judged by its regular face.
 fn replace_symbol_families(db: &mut fontdb::Database) {
     if is_text_face(db, fontdb::Family::Serif) == Some(false) {
         let family = first_text_family(db, &SERIF_CANDIDATES);

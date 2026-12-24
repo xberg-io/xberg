@@ -395,30 +395,59 @@ fn normalize_ods_row_whitespace(data: &[u8], limits: &SecurityLimits) -> Result<
 /// The workbook with its UTF-16 XML parts rewritten as UTF-8, `None` when it has none.
 ///
 /// Calamine and the streaming checks that run before it read a part as UTF-8 only, so the package
-/// is converted once instead of in each reader. A legacy OLE workbook is not a package, even when
-/// it embeds one.
+/// is converted once instead of in each reader. The converted package passes the same size limits
+/// as any other input when it is read.
 #[cfg(any(feature = "excel", feature = "excel-wasm"))]
-pub(crate) fn utf16_parts_to_utf8<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) -> Result<Option<Vec<u8>>> {
+pub(crate) fn utf16_parts_to_utf8(data: &[u8], limits: &SecurityLimits) -> Result<Option<Vec<u8>>> {
+    if !needs_utf8_conversion(Cursor::new(data), limits)? {
+        return Ok(None);
+    }
+    if data.len() > limits.max_archive_size {
+        return Err(XbergError::validation(
+            "Spreadsheet file exceeds the configured archive size".to_string(),
+        ));
+    }
+    rewrite_utf16_parts(data, limits)
+}
+
+/// [`utf16_parts_to_utf8`] for a workbook that is read into memory only if it has to be converted.
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+pub(crate) fn utf16_file_parts_to_utf8<R: Read + Seek>(
+    mut reader: R,
+    limits: &SecurityLimits,
+) -> Result<Option<Vec<u8>>> {
+    if !needs_utf8_conversion(&mut reader, limits)? {
+        return Ok(None);
+    }
+    reader.rewind()?;
+    rewrite_utf16_parts(&read_bounded_spreadsheet_bytes(reader, limits)?, limits)
+}
+
+/// Whether the input is a package with a UTF-16 XML part, validated before any part is inflated in
+/// full. A legacy OLE workbook is not a package, even when it embeds one.
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+fn needs_utf8_conversion<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) -> Result<bool> {
     const ZIP_SIGNATURE: [u8; 4] = *b"PK\x03\x04";
 
     let mut signature = [0u8; ZIP_SIGNATURE.len()];
     if reader.read_exact(&mut signature).is_err() || signature != ZIP_SIGNATURE {
-        return Ok(None);
+        return Ok(false);
     }
     reader.rewind()?;
     // An archive that cannot be opened or has too many entries is reported by the validation that follows.
-    let Ok(mut archive) = zip::ZipArchive::new(&mut reader) else {
-        return Ok(None);
+    let Ok(mut archive) = zip::ZipArchive::new(reader) else {
+        return Ok(false);
     };
     if archive.len() > limits.max_files_in_archive || !has_utf16_part(&mut archive) {
-        return Ok(None);
+        return Ok(false);
     }
     validate_spreadsheet_archive(&mut archive, "", limits, &mut false)?;
-    drop(archive);
+    Ok(true)
+}
 
-    reader.rewind()?;
-    let data = read_bounded_spreadsheet_bytes(reader, limits)?;
-    rewrite_spreadsheet_zip(&data, limits, |name, contents| {
+#[cfg(any(feature = "excel", feature = "excel-wasm"))]
+fn rewrite_utf16_parts(data: &[u8], limits: &SecurityLimits) -> Result<Option<Vec<u8>>> {
+    rewrite_spreadsheet_zip(data, limits, |name, contents| {
         Ok((is_xml_part(name) && starts_with_utf16_bom(contents)).then(|| package_xml_to_utf8(contents.to_vec())))
     })
 }
@@ -441,7 +470,7 @@ fn starts_with_utf16_bom(contents: &[u8]) -> bool {
     contents.starts_with(&[0xFF, 0xFE]) || contents.starts_with(&[0xFE, 0xFF])
 }
 
-/// Read a workbook that [`utf16_parts_to_utf8`] converted, by the extension of the file it came from.
+/// Read a workbook that [`utf16_file_parts_to_utf8`] converted, by the extension of the file it came from.
 pub(crate) fn read_converted_spreadsheet_file(
     file_path: &str,
     data: &[u8],
