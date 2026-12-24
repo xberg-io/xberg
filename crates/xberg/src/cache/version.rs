@@ -286,7 +286,8 @@
 /// Invalidate cached PDFs whose inline image dictionary longer than 4,096 bytes was parsed (#5017). ~keep
 /// Invalidate cached PDFs whose vertical-writing columns starting on one line were ordered left-to-right instead of right-to-left (#4944). ~keep
 /// Invalidate cached results whose large scanned JPEG page was refused by the default image budget instead of read from source strips (#4991). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 183;
+/// Invalidate cached RST results whose simple tables stopped at a blank line before their closing border and lost rows below it (#4823). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 184;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
