@@ -705,7 +705,10 @@ fn key_of(token: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
+    use crate::ocr_metadata_keys::{
+        OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY, OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
+        OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+    };
     use crate::types::{OcrBoundingGeometry, OcrConfidence};
 
     const LINE_HEIGHT: f64 = 0.1;
@@ -1131,6 +1134,48 @@ mod tests {
         assert!(!lies_in_raster(&[-0.06, 0.4, 0.04, 0.5]));
         assert!(lies_in_raster(&[0.4, 0.94, 0.5, 1.04]));
         assert!(!lies_in_raster(&[0.4, 0.96, 0.5, 1.06]));
+    }
+
+    /// The engine read an enlarged copy of the picture, so its boxes are in the pixels of that copy.
+    #[test]
+    fn the_boxes_of_an_enlarged_read_are_in_its_own_pixels() {
+        let (layer, printed) = layer(&["Gate open early", "Late shift starts"]);
+        let text = "Gate open early\nLate shift starts now";
+        let mut elements = boxes(text);
+        for element in &mut elements {
+            if let OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width,
+                height,
+            } = &mut element.geometry
+            {
+                for side in [left, top, width, height] {
+                    *side *= 4;
+                }
+            }
+        }
+        let mut read = ExtractedDocument::default();
+        let facts = &mut read.metadata.additional;
+        facts.insert(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.into(), 4000.into());
+        facts.insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), 4000.into());
+        assert_eq!(new_text_of(&read, text, &elements, &layer, &printed), "now");
+    }
+
+    /// Some engines report one box for a line and none for its words.
+    #[test]
+    fn a_read_with_boxes_of_lines_loses_the_words_that_the_layer_holds() {
+        let (layer, printed) = layer(&["Gate open"]);
+        let text = "Gate open late";
+        let geometry = OcrBoundingGeometry::Rectangle {
+            left: 20,
+            top: 20,
+            width: 260,
+            height: 60,
+        };
+        let line =
+            OcrElement::new(text, geometry, OcrConfidence::from_tesseract(95.0)).with_level(OcrElementLevel::Line);
+        assert_eq!(new_text(text, &[line], &layer, &printed), "late");
     }
 
     /// The engine turned the raster by half a turn, so its boxes start at the opposite corner.

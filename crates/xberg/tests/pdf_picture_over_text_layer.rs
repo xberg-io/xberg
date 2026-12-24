@@ -119,6 +119,8 @@ fn text_of(lines: &[Line]) -> String {
 struct Page {
     /// The `/Rotate` of the page. The content is turned against it, so the page reads the same.
     rotate: i64,
+    /// The lower left corner of the media box.
+    origin: (i64, i64),
     lines: Vec<Line>,
     pictures: Vec<Picture>,
 }
@@ -145,7 +147,8 @@ fn pdf(pages: &[Page]) -> Vec<u8> {
         } else {
             (PAGE_HEIGHT, PAGE_WIDTH)
         };
-        let mut content = format!("{upright}\n");
+        let (left, bottom) = page.origin;
+        let mut content = format!("1 0 0 1 {left} {bottom} cm\n{upright}\n");
         let mut names = lopdf::Dictionary::new();
         for (index, picture) in page.pictures.iter().enumerate() {
             let (width, height) = picture.pixels;
@@ -166,7 +169,7 @@ fn pdf(pages: &[Page]) -> Vec<u8> {
         let content = document.add_object(Stream::new(dictionary! {}, content.into_bytes()));
         let page = document.add_object(dictionary! {
             "Type" => "Page", "Parent" => tree, "Contents" => content,
-            "MediaBox" => vec![0.into(), 0.into(), width.into(), height.into()],
+            "MediaBox" => vec![left.into(), bottom.into(), (left + width).into(), (bottom + height).into()],
             "Rotate" => page.rotate,
             "Resources" => dictionary! { "Font" => dictionary! { "F1" => font }, "XObject" => names },
         });
@@ -444,26 +447,40 @@ fn a_line_that_the_page_shows_twice_prints_twice() {
 }
 
 /// A scanner that stores its pages turned sets `/Rotate`. The same page then prints the same text:
-/// the picture over the lines adds nothing, and the one over the empty part adds its own line.
+/// the picture over the lines adds nothing, and the one over the empty part adds its own line. The
+/// lower left corner of the media box changes nothing.
 #[test]
 fn a_rotated_page_compares_each_picture_with_the_words_under_it() {
-    for (backend, rotate) in [
-        ("over-layer-rotate-0", 0),
-        ("over-layer-rotate-90", 90),
-        ("over-layer-rotate-180", 180),
-        ("over-layer-rotate-270", 270),
+    for (backend, rotate, origin) in [
+        ("over-layer-rotate-0", 0, (0, 0)),
+        ("over-layer-rotate-90", 90, (0, 0)),
+        ("over-layer-rotate-180", 180, (0, 0)),
+        ("over-layer-rotate-270", 270, (0, 0)),
+        ("over-layer-origin-0", 0, (300, 200)),
+        ("over-layer-origin-90", 90, (300, 200)),
+        ("over-layer-origin-180", 180, (300, 200)),
+        ("over-layer-origin-270", 270, (300, 200)),
     ] {
         let document = extract(
             backend,
             &[Page {
                 rotate,
+                origin,
                 lines: UPPER.to_vec(),
                 pictures: vec![upper_part(600, UPPER.to_vec()), lower_part(300, UPPER[..1].to_vec())],
             }],
         );
         let content = &document.content;
-        assert_eq!(content.matches(UPPER[0].1).count(), 2, "/Rotate {rotate}: {content:?}");
-        assert_eq!(content.matches(UPPER[1].1).count(), 1, "/Rotate {rotate}: {content:?}");
+        assert_eq!(
+            content.matches(UPPER[0].1).count(),
+            2,
+            "/Rotate {rotate} at {origin:?}: {content:?}"
+        );
+        assert_eq!(
+            content.matches(UPPER[1].1).count(),
+            1,
+            "/Rotate {rotate} at {origin:?}: {content:?}"
+        );
     }
 }
 

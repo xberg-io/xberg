@@ -309,7 +309,7 @@ fn push_table(out: &mut String, doc: &InternalDocument, elem: &InternalElement, 
         push_with_bq(out, &format!("[TABLE:{table_id}]\n\n"), bq_depth);
     }
     let table_str = if !table.cells.is_empty() {
-        render_cells_djot(&table.cells, elem.attributes.as_ref())
+        render_cells_djot(&table.cells, elem.attributes.as_ref(), &table.cell_annotations)
     } else {
         crate::table_to_markdown(table)
     };
@@ -725,14 +725,46 @@ fn block_text_end(out: &str, bq_depth: usize) -> usize {
 /// Plain text segments and annotated spans are normalized (whitespace collapsed,
 /// newlines replaced, control characters stripped) to match the markdown renderer.
 /// Code spans are left un-normalized to preserve literal content.
-/// A table's cells as Djot, with the scripts the element's private cell annotations record.
-fn render_cells_djot(cells: &[Vec<String>], attributes: Option<&ahash::AHashMap<String, String>>) -> String {
-    let scripts = super::table_scripts::read_annotations(attributes, cells);
-    if scripts.is_empty() {
-        render_table_djot(cells)
+/// A table's cells as Djot, with the annotations its private or published cell marks record.
+fn render_cells_djot(
+    cells: &[Vec<String>],
+    attributes: Option<&ahash::AHashMap<String, String>>,
+    records: &[crate::types::TableCellAnnotation],
+) -> String {
+    let annotations = if records.is_empty() {
+        super::table_scripts::read_annotations(attributes, cells)
     } else {
-        render_table_djot(&cells_with_djot_scripts(cells, &scripts))
+        super::table_math::annotations_from_records(cells, records)
+    };
+    if annotations.is_empty() {
+        render_table_djot(cells)
+    } else if annotations.values().flatten().all(|annotation| {
+        matches!(
+            annotation.kind,
+            AnnotationKind::Superscript
+                | AnnotationKind::Subscript
+                | AnnotationKind::Underline
+                | AnnotationKind::Strikethrough
+        )
+    }) {
+        render_table_djot(&cells_with_djot_scripts(cells, &annotations))
+    } else {
+        render_table_djot(&cells_with_djot_inline(cells, &annotations))
     }
+}
+
+/// Cells rendered with the same inline Djot markup as paragraphs.
+fn cells_with_djot_inline(
+    cells: &[Vec<String>],
+    annotations: &ahash::AHashMap<(usize, usize), Vec<crate::types::document_structure::TextAnnotation>>,
+) -> Vec<Vec<String>> {
+    let mut marked = cells.to_vec();
+    for (&(row, col), in_cell) in annotations {
+        if let Some(cell) = marked.get_mut(row).and_then(|row| row.get_mut(col)) {
+            *cell = render_djot_inline(cell, in_cell);
+        }
+    }
+    marked
 }
 
 /// The cells with each script annotation written as Djot's `^x^` or `~x~` around its text, an

@@ -9,6 +9,11 @@ use crate::error::{Result, XbergError};
 use crate::types::ProcessingWarning;
 use std::io::Cursor;
 
+type DataStream<'a> = cfb::Stream<Cursor<&'a [u8]>>;
+
+/// [MS-DOC] PrcData.cbGrpprl is a signed byte count.
+const MAX_GROUP_BYTES: i16 = 0x3fa2;
+
 mod chpx;
 mod cp1252;
 mod images;
@@ -207,6 +212,7 @@ pub(crate) fn extract_doc_with_limits(
     let main = extract_text_word97(
         &word_doc,
         &table_stream,
+        comp.open_stream("/Data").ok(),
         &mut processing_warnings,
         image_limits,
         include_hidden_text,

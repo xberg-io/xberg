@@ -287,6 +287,23 @@ fn tall_gray_jpeg_recovers_every_source_word_after_render_budget_refusal() {
 }
 
 #[test]
+fn tall_gray_jpeg_recovers_every_source_word_with_default_settings() {
+    let expected_words = words(ORACLE);
+    assert_eq!(expected_words.len(), 440);
+    for value in [
+        serde_json::json!({ "use_cache": false }),
+        serde_json::json!({ "use_cache": false, "output_format": "plain" }),
+    ] {
+        let config: ExtractionConfig = serde_json::from_value(value).expect("default extraction configuration");
+        let document = extract(TALL_JPEG, &config);
+        assert_eq!(document.extraction_method, Some(ExtractionMethod::Ocr));
+        assert!(document.metadata.ocr_used);
+        assert!(strip_warning(&document), "{:?}", document.processing_warnings);
+        assert_eq!(words(&document.content), expected_words);
+    }
+}
+
+#[test]
 fn tall_gray_jpeg_keeps_the_existing_refusal_for_forced_or_very_low_budget_ocr() {
     let forced = ExtractionConfig {
         ocr_mode: xberg::OcrMode::Force,

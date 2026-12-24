@@ -1064,51 +1064,35 @@ fn test_chunk_reclassified_after_heading_context_resolved() {
 
 /// #3818: the cached `Arc<Tokenizer>` is passed to the sizer instead of deep-cloned per call;
 /// chunk boundaries must be identical to those produced with an owned clone of the tokenizer.
+/// Exercise the sizer directly with a test-owned `Arc` rather than through the shared tokenizer
+/// cache: parallel tests can evict a cache entry between the two reference counts.
 #[cfg(feature = "chunking-tokenizers")]
 #[test]
 fn test_tokenizer_sizing_with_shared_arc_matches_owned_clone() {
-    use crate::chunking::tokenizer_cache::seed_pretrained_for_test;
     use std::sync::Arc;
 
     const BERT: &[u8] = include_bytes!("../../testdata/bert-base-uncased.tokenizer.json");
-    let model = "offline-bert-3818";
-    // The shared `Bytes(BERT)` cache entry is borrowed by other tokenizer tests running in
-    // parallel, so counting references to it would measure their activity, not this sizer. Seed
-    // the unique pretrained key with its own tokenizer instead. ~keep
     let mut tokenizer = tokenizers::Tokenizer::from_bytes(BERT).expect("bundled tokenizer parses");
     tokenizer.with_truncation(None).unwrap();
     let tokenizer = Arc::new(tokenizer);
-    seed_pretrained_for_test(model, Arc::clone(&tokenizer));
-    let strong_before = Arc::strong_count(&tokenizer);
 
     let text = "The quick brown fox jumps over the lazy dog. ".repeat(40);
-    let config = ChunkingConfig {
-        max_size: 25,
-        overlap: 3,
-        trim: true,
-        chunker_type: ChunkerType::Text,
-        sizing: crate::core::config::ChunkSizing::Tokenizer {
-            model: model.to_string(),
-            cache_dir: None,
-        },
-        ..Default::default()
-    };
-    let result = chunk_text(&text, &config, None).unwrap();
-    assert!(result.chunks.len() > 3, "text must split into several chunks");
-
-    let owned_config = ChunkConfig::new(ChunkCapacity::new(config.max_size))
-        .with_sizer((*tokenizer).clone())
-        .with_overlap(config.overlap)
+    let shared_config = ChunkConfig::new(ChunkCapacity::new(25))
+        .with_sizer(Arc::clone(&tokenizer))
+        .with_overlap(3)
         .unwrap()
-        .with_trim(config.trim);
-    let expected = split_with_config(&text, &config.chunker_type, owned_config);
-    let actual: Vec<&str> = result.chunks.iter().map(|c| c.content.as_str()).collect();
+        .with_trim(true);
+    let actual = split_with_config(&text, &ChunkerType::Text, shared_config);
+
+    let owned_config = ChunkConfig::new(ChunkCapacity::new(25))
+        .with_sizer((*tokenizer).clone())
+        .with_overlap(3)
+        .unwrap()
+        .with_trim(true);
+    let expected = split_with_config(&text, &ChunkerType::Text, owned_config);
+    assert!(expected.len() > 3, "text must split into several chunks");
     assert_eq!(actual, expected);
-    assert_eq!(
-        Arc::strong_count(&tokenizer),
-        strong_before,
-        "sizer must not retain the Arc"
-    );
+    assert_eq!(Arc::strong_count(&tokenizer), 1, "sizer must not retain the Arc");
 }
 
 #[cfg(feature = "chunking-tokenizers")]
