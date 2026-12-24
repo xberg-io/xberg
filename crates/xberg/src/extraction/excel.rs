@@ -179,8 +179,8 @@ mod open;
 #[cfg(all(test, unix))]
 pub(crate) use open::read_xlsx_family_file;
 pub(crate) use open::{
-    is_xlsx_family_path, read_excel_bytes_with_options, read_excel_file_with_options,
-    read_xlsx_family_file_with_options,
+    is_xlsx_family_path, read_converted_spreadsheet_file, read_excel_bytes_with_options, read_excel_file_with_options,
+    read_xlsx_family_file_with_options, utf16_parts_to_utf8,
 };
 #[cfg(test)]
 pub(crate) use open::{read_excel_bytes, read_excel_file};

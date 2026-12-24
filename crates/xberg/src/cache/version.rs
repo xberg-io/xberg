@@ -304,7 +304,8 @@
 /// Invalidate cached results of the `pdfium` PDF backend, whose library wrapper changed to `pdfium-render` 0.9.8 (#702). ~keep
 /// Invalidate cached PDFs whose alphabetic page labels past 27 read `AB` instead of `BB`, or whose page labels were not bounded (#5058). ~keep
 /// Invalidate cached OCR results of PDF pages that Linux fontconfig aliases drew in a symbol font. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 201;
+/// Invalidate cached DOCX results damaged by a byte order mark on a part with another prefix than `w`, and office results that dropped parts stored as UTF-16 (#4929). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 202;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

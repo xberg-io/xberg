@@ -38,6 +38,7 @@ use crate::types::ExtractedImage;
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
+use crate::utils::xml_utils::read_package_xml;
 use ahash::AHashMap;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -133,13 +134,11 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     let image_data = pre_extract_images(archive, load_image_data)?;
     let formula_data = pre_extract_formulas(archive, budget)?;
 
-    let mut xml_content = String::new();
-    match archive.by_name("content.xml") {
+    let xml_content = match archive.by_name("content.xml") {
         Ok(file) => {
             use std::io::Read;
-            file.take(MAX_ODT_MEMBER_SIZE)
-                .read_to_string(&mut xml_content)
-                .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read content.xml: {}", e)))?;
+            read_package_xml(file.take(MAX_ODT_MEMBER_SIZE))
+                .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read content.xml: {}", e)))?
         }
         Err(_) => {
             // Same defect as ODT's (#112), in the sibling extractor: a ZIP without
@@ -150,7 +149,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                 "ODP archive is missing content.xml; this is not a valid OpenDocument Presentation file",
             ));
         }
-    }
+    };
 
     let doc = Document::parse(&xml_content)
         .map_err(|e| crate::error::XbergError::parsing(format!("Failed to parse content.xml: {}", e)))?;
@@ -339,13 +338,12 @@ fn extract_odp_master_page_text<R: std::io::Read + std::io::Seek>(
 ) {
     use std::io::Read;
 
-    let mut styles_xml = String::new();
     let Ok(file) = archive.by_name("styles.xml") else {
         return;
     };
-    if file.take(MAX_ODT_MEMBER_SIZE).read_to_string(&mut styles_xml).is_err() {
+    let Ok(styles_xml) = read_package_xml(file.take(MAX_ODT_MEMBER_SIZE)) else {
         return;
-    }
+    };
     let Ok(doc) = Document::parse(&styles_xml) else {
         return;
     };
