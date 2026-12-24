@@ -7,7 +7,7 @@ use xberg_native_pdf::optional_content::compute_default_off_ocgs;
 
 fn document(default_config: &str, properties: &str) -> PdfDocument {
     let content = "BT /F1 12 Tf 10 100 Td /OC /MC0 BDC (Secret) Tj EMC 0 -20 Td (Plain) Tj ET";
-    let objects = [
+    let mut objects = vec![
         (
             1,
             format!("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [6 0 R] /D {default_config} >> >>"),
@@ -33,7 +33,14 @@ fn document(default_config: &str, properties: &str) -> PdfDocument {
         (12, "/OCMD".to_string()),
         (13, "/AllOn".to_string()),
         (14, "<< /Type /OCG /Name (Shown) >>".to_string()),
+        (15, format!("[/And{}]", " 15 0 R".repeat(10))),
     ];
+    // Sixteen different arrays, each naming the next one ten times: no cycle, the same growth.
+    for number in 16..32 {
+        let next = format!(" {} 0 R", number + 1);
+        objects.push((number, format!("[/And{}]", next.repeat(10))));
+    }
+    objects.push((32, "[/Or 14 0 R]".to_string()));
     PdfDocument::from_bytes(build_pdf_from_objects(&objects)).expect("open PDF")
 }
 
@@ -85,4 +92,13 @@ fn a_membership_type_and_policy_given_by_reference_are_read() {
     );
     let text = text_without(&doc, compute_default_off_ocgs(&doc));
     assert!(!text.contains("Secret"), "{text:?}");
+}
+
+#[test]
+fn an_exponential_visibility_expression_ends() {
+    for expression in ["15 0 R", "[/Not 15 0 R]", "16 0 R", "[/Not 16 0 R]"] {
+        let doc = document("<< /OFF [6 0 R] >>", &format!("<< /Type /OCMD /VE {expression} >>"));
+        let text = text_without(&doc, compute_default_off_ocgs(&doc));
+        assert!(text.contains("Secret"), "{expression}: {text:?}");
+    }
 }
