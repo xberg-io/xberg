@@ -217,7 +217,9 @@ pub(crate) fn page_boundaries_required(config: &ExtractionConfig) -> bool {
 }
 
 #[derive(Clone, Copy, Default)]
-struct NativePageTextOptions {
+struct NativePageTextOptions<'a> {
+    /// The caller's configuration, which decides the pages that take captions.
+    config: Option<&'a ExtractionConfig>,
     margins: PageMarginFractions,
     preserve_panel_rows: bool,
 }
@@ -244,6 +246,7 @@ fn extract_text_from_native_document(
     let needs_boundaries = extraction_config.is_some_and(page_boundaries_required);
     let cancel_token = extraction_config.and_then(|config| config.cancel_token.as_ref());
     let options = NativePageTextOptions {
+        config: extraction_config,
         margins,
         preserve_panel_rows: extraction_config.is_some_and(|config| {
             config.output_format == crate::core::config::OutputFormat::Plain
@@ -1079,7 +1082,7 @@ fn append_visual_word_gap(text: &mut String, gap: f32, font_size: f32) {
     }
 }
 
-fn assemble_page_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
+pub(crate) fn assemble_page_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
     let notes = numeric_notes(spans);
     let ordered = order_spans_with_inline_fragments(spans, &notes);
     line_wrap_hyphens::rejoin_line_wrap_hyphens(assemble_ordered_page_text(spans, ordered, &notes, |_, _| {}))
@@ -3921,7 +3924,7 @@ fn extract_page_text_column_aware(
     let captions = super::captions::page_captions(doc, page_index, bounds, options.margins, excluded_layers, printed);
     // Each branch hands over the spans its text was built from, to place the captions among. ~keep
     let captioned = |mut text: String, read: &[TextSpan]| {
-        super::captions::insert_into_text(&mut text, &captions, read);
+        super::captions::insert_into_text(&mut text, &captions, read, options.config);
         text
     };
 

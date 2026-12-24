@@ -511,3 +511,174 @@ fn the_native_reader_leaves_out_a_layer_that_is_off_by_default() {
             .is_empty()
     );
 }
+
+/// A page of `content` with a full-page picture and one push button per caption, or a
+/// FreeText annotation holding `note` when there is one.
+fn sparse_pdf(content: &str, note: Option<&str>, captions: &[&str]) -> Vec<u8> {
+    let resources = "<< /Font << /F1 5 0 R >> /XObject << /Scan 6 0 R >> >>";
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        String::new(),
+        stream("", &format!("q 612 0 0 792 0 0 cm /Scan Do Q\n{content}")),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /Filter /ASCIIHexDecode",
+            "00ffff00>",
+        ),
+    ];
+    let mut annots = String::new();
+    for (index, caption) in captions.iter().enumerate() {
+        let widget = objects.len() + 1;
+        let form = widget + 1;
+        // One below the other, or a grid when there are many.
+        let (x, y, width) = if captions.len() > 8 {
+            (60 + 40 * (index % 12), 640 - 30 * (index / 12), 30)
+        } else {
+            (60, 700 - 40 * index, 400)
+        };
+        annots.push_str(&format!("{widget} 0 R "));
+        objects.push(format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff {PUSH_BUTTON} /T (b{widget}) /F 4 \
+             /Rect [{x} {y} {} {}] /AP << /N {form} 0 R >> >>",
+            x + width,
+            y + 24
+        ));
+        objects.push(stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 400 24] /Resources << /Font << /F1 5 0 R >> >>",
+            &format!("BT /F1 10 Tf 8 8 Td ({caption}) Tj ET"),
+        ));
+    }
+    if let Some(note) = note {
+        annots.push_str(&format!("{} 0 R", objects.len() + 1));
+        objects.push(format!(
+            "<< /Type /Annot /Subtype /FreeText /Rect [60 100 460 124] /F 4 /DA (/F1 10 Tf) /Contents ({note}) >>"
+        ));
+    }
+    objects[2] = format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources {resources} \
+         /Annots [{annots}] >>"
+    );
+    write_pdf(&objects)
+}
+
+/// Captions long and many enough to pass the OCR quality gate if they counted as page text.
+const SPARE_CAPTIONS: [&str; 4] = [
+    "Return to the timetable index",
+    "Print every crossing of the week",
+    "Send the booking form to the harbour",
+    "Clear all answers and start again",
+];
+
+#[test]
+fn a_caption_is_not_the_only_text_of_an_empty_page() {
+    let pdf = sparse_pdf("", Some("The harbour office is closed on Sunday."), &SPARE_CAPTIONS);
+    let text = text_of(&pdf, OutputFormat::Plain);
+    assert!(text.contains("harbour office is closed"), "{text}");
+}
+
+#[test]
+fn a_sparse_form_page_keeps_its_captions_when_no_page_is_routed_to_ocr() {
+    let title = "BT /F1 16 Tf 60 740 Td (Booking form) Tj ET\n";
+    let pdf = sparse_pdf(title, None, &SPARE_CAPTIONS);
+    let disabled = ExtractionConfig {
+        ocr: Some(Default::default()),
+        ocr_mode: xberg::OcrMode::Disabled,
+        output_format: OutputFormat::Plain,
+        use_cache: false,
+        ..Default::default()
+    };
+    let without_ocr = extract_bytes_document_blocking(&pdf, "application/pdf", &disabled)
+        .expect("the PDF extracts")
+        .content;
+    for text in [text_of(&pdf, OutputFormat::Plain), without_ocr] {
+        assert!(text.contains("Booking form"), "{text}");
+        for caption in SPARE_CAPTIONS {
+            assert_eq!(count(&text, caption), 1, "{text}");
+        }
+    }
+}
+
+#[cfg(feature = "ocr")]
+mod scanned_page {
+    use super::*;
+    use async_trait::async_trait;
+    use xberg::core::config::OcrConfig;
+    use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend};
+    use xberg::types::ExtractedDocument;
+
+    const READ: &str = "The scanned timetable lists the winter crossings of the ferry.";
+    const BACKEND: &str = "gh4792-fixed-text-ocr";
+
+    struct FixedText;
+
+    #[async_trait]
+    impl OcrBackend for FixedText {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> xberg::Result<ExtractedDocument> {
+            let mut document = ExtractedDocument::default();
+            document.content = READ.to_string();
+            Ok(document)
+        }
+    }
+
+    impl Plugin for FixedText {
+        fn name(&self) -> &str {
+            BACKEND
+        }
+        fn version(&self) -> String {
+            "0.0.0".to_string()
+        }
+        fn initialize(&self) -> xberg::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> xberg::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn scanned_text(content: &str) -> String {
+        routed_text(content, &SPARE_CAPTIONS)
+    }
+
+    /// The text of [`sparse_pdf`] under a configuration that routes single pages to OCR.
+    fn routed_text(content: &str, captions: &[&str]) -> String {
+        static REGISTER: std::sync::Once = std::sync::Once::new();
+        REGISTER.call_once(|| register_ocr_backend(std::sync::Arc::new(FixedText)).expect("registers"));
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: BACKEND.to_string(),
+                ..Default::default()
+            }),
+            use_cache: false,
+            ..Default::default()
+        };
+        extract_bytes_document_blocking(&sparse_pdf(content, None, captions), "application/pdf", &config)
+            .expect("the PDF extracts")
+            .content
+    }
+
+    #[test]
+    fn a_caption_does_not_stop_ocr_of_a_scanned_page() {
+        let stamp = "BT /F1 10 Tf 480 20 Td (FRY-000123) Tj ET\n";
+        for content in ["", stamp] {
+            let text = scanned_text(content);
+            assert!(text.contains(READ), "{content:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn captions_that_would_send_a_readable_page_to_ocr_stay_out() {
+        let rows = "BT /F1 10 Tf 60 740 Td (The ferry leaves the north quay at noon every weekday.) Tj ET\n\
+                    BT /F1 10 Tf 60 727 Td (Tickets are sold at the harbour office until the evening.) Tj ET\n";
+        let text = routed_text(rows, &["a"; 120]);
+        assert!(text.contains("harbour office"), "{text}");
+        assert!(!text.lines().any(|line| line.trim() == "a"), "{text}");
+    }
+}

@@ -1,13 +1,15 @@
 //! Push button captions: page text that lives in widget appearances, not in page content.
 //!
 //! Captions join a page after its layout is read. Headings, columns and tables are
-//! therefore the ones the page content alone gives. ~keep
+//! therefore the ones the page content alone gives. Nor do they change what OCR routing
+//! or annotation recovery concludes about a page: see [`page_takes_captions`]. ~keep
 
 use std::collections::HashSet;
 
 use xberg_native_pdf::layout::TextSpan;
 
 use super::text::{PageMarginFractions, baseline_is_inside_page_margins};
+use crate::core::config::ExtractionConfig;
 
 /// The captions of a page that lie inside its margins, from the top of the page down.
 ///
@@ -43,14 +45,64 @@ pub(crate) fn page_captions_of(
     }))
 }
 
+/// Whether a page that reads `content` may read `captioned`, the same text with its captions.
+///
+/// A page with no text of its own stays empty, so that OCR and annotation recovery still see
+/// an empty page. Captions never change what the language check concludes, and where `config`
+/// routes single pages to OCR they never change the verdict of the quality gate. ~keep
+pub(crate) fn page_takes_captions(content: &str, captioned: &str, config: Option<&ExtractionConfig>) -> bool {
+    let has_text = content
+        .chars()
+        .any(|c| !c.is_whitespace() && !xberg_native_pdf::is_lost_glyph_marker(c));
+    has_text && keeps_ocr_verdicts(content, captioned, config)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn keeps_ocr_verdicts(content: &str, captioned: &str, config: Option<&ExtractionConfig>) -> bool {
+    use crate::core::config::{OcrMode, TextLayerImagePolicy};
+    use crate::extractors::pdf::ocr::{evaluate_native_text_for_ocr, scan_text_plausibility};
+
+    let thresholds = config
+        .and_then(|config| config.ocr.as_ref())
+        .and_then(|ocr| ocr.quality_thresholds.clone())
+        .unwrap_or_default();
+    let language = |text: &str| {
+        let scan = scan_text_plausibility(text, None, Some(1), &thresholds);
+        (scan.implausible.is_empty(), scan.judged > 0)
+    };
+    let routes_pages = config.is_some_and(|config| {
+        config.ocr_mode != OcrMode::Disabled
+            && (super::text::page_boundaries_required(config)
+                || config
+                    .images
+                    .as_ref()
+                    .is_some_and(|images| images.text_layer_image_policy != TextLayerImagePolicy::Extract))
+    });
+    let fails = |text: &str| evaluate_native_text_for_ocr(text, Some(1), &thresholds).fallback;
+    language(content) == language(captioned) && (!routes_pages || fails(content) == fails(captioned))
+}
+
+#[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
+fn keeps_ocr_verdicts(_content: &str, _captioned: &str, _config: Option<&ExtractionConfig>) -> bool {
+    true
+}
+
 /// Write each caption on a line of its own, after the line that reads the text above its box.
+///
+/// Nothing is written when [`page_takes_captions`] refuses the result.
 ///
 /// `spans` are the spans `text` was assembled from, in the order it reads them. No line
 /// of `text` is split or changed. ~keep
-pub(crate) fn insert_into_text(text: &mut String, captions: &[TextSpan], spans: &[TextSpan]) {
+pub(crate) fn insert_into_text(
+    text: &mut String,
+    captions: &[TextSpan],
+    spans: &[TextSpan],
+    config: Option<&ExtractionConfig>,
+) {
     if captions.is_empty() {
         return;
     }
+    let content = text.clone();
     // Once for all captions: a span that `text` does not hold as written is searched to its end. ~keep
     let ends = read_ends(text, spans);
     let mut places: Vec<(usize, &str)> = captions
@@ -70,6 +122,9 @@ pub(crate) fn insert_into_text(text: &mut String, captions: &[TextSpan], spans: 
         } else {
             text.insert_str(at, &format!("\n{line}"));
         }
+    }
+    if !page_takes_captions(&content, text, config) {
+        *text = content;
     }
 }
 

@@ -970,6 +970,7 @@ pub(crate) fn extract_all_from_native_document(
             config.pages.as_ref(),
             margins,
             layout.region_text,
+            Some(config),
         ) {
             Ok((reordered, reordered_boundaries, reordered_per_page)) => {
                 native_text = reordered;
@@ -1405,22 +1406,36 @@ pub(crate) fn extract_all_from_native_document(
                         source: None,
                     })?;
             let bounds = (lower_y.min(upper_y), lower_y.max(upper_y));
+            // The read the page's segments came from, served by the page-pass cache. It holds no
+            // widget text. ~keep
+            let read = || {
+                doc.doc
+                    .extract_spans_with_reading_order(
+                        page_index,
+                        xberg_native_pdf::document::ReadingOrder::TopToBottom,
+                    )
+                    .unwrap_or_default()
+            };
             page.captions = crate::pdf::native::captions::page_captions(
                 &doc.doc,
                 page_index,
                 bounds,
                 margins,
                 &Default::default(),
-                // The read the page's segments came from, served by the page-pass cache. ~keep
-                || {
-                    doc.doc
-                        .extract_spans_with_reading_order(
-                            page_index,
-                            xberg_native_pdf::document::ReadingOrder::TopToBottom,
-                        )
-                        .unwrap_or_default()
-                },
+                read,
             );
+            if !page.captions.is_empty() {
+                // The same rule as the flat text. ~keep
+                let content = crate::pdf::native::text::assemble_page_text(&read());
+                let mut captioned = content.clone();
+                for caption in &page.captions {
+                    captioned.push('\n');
+                    captioned.push_str(&caption.text);
+                }
+                if !crate::pdf::native::captions::page_takes_captions(&content, &captioned, Some(config)) {
+                    page.captions.clear();
+                }
+            }
             page.retain_segments(|segment| {
                 crate::pdf::native::text::baseline_is_inside_page_margins(
                     segment.baseline_y,
@@ -1666,6 +1681,7 @@ fn apply_reading_order_reordering(
     page_config: Option<&crate::core::config::PageConfig>,
     margins: crate::pdf::native::text::PageMarginFractions,
     region_text_layout: Option<&crate::engine::layout_region_text::RegionTextLayout>,
+    config: Option<&ExtractionConfig>,
 ) -> Result<(String, Vec<crate::types::PageBoundary>, Vec<String>)> {
     use crate::extractors::pdf::{reading_order, rotation::page_has_rotated_spans};
     use crate::pdf::native::text::{assemble_upright_layout_text, extract_spans_from_page, rotation_span};
@@ -1723,7 +1739,7 @@ fn apply_reading_order_reordering(
         };
         let read: Vec<_> = span_order.iter().map(|&index| native_spans[index].clone()).collect();
         let captions = crate::pdf::native::captions::page_captions_of(&doc.doc, page_idx, margins, &read)?;
-        crate::pdf::native::captions::insert_into_text(&mut text, &captions, &read);
+        crate::pdf::native::captions::insert_into_text(&mut text, &captions, &read, config);
         reordered_pages.push(text);
     }
 
@@ -2695,7 +2711,8 @@ mod tests {
             right: 560.0,
             top: 740.0,
         }]];
-        let (content, _, _) = super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None).unwrap();
+        let (content, _, _) =
+            super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None, None).unwrap();
 
         let at = |needle: &str| content.find(needle).unwrap_or_else(|| panic!("{needle}: {content}"));
         assert_eq!(content.matches("Show details").count(), 1, "{content}");
@@ -2726,7 +2743,7 @@ mod tests {
         let mut doc = NativeDocument::open_bytes(&layout_spacing_pdf()).expect("layout spacing PDF must open");
         let margins = PageMarginFractions { top: 0.0, bottom: 0.0 };
         let hints = [page_hints.clone(), page_hints];
-        let legacy = super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None).unwrap();
+        let legacy = super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None, None).unwrap();
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(vec![2]);
         let collector = crate::engine::layout_region_text::RegionTextCollector::default();
         selection.region_text = Some(collector.clone());
@@ -2738,7 +2755,7 @@ mod tests {
             ],
         };
         let (content, boundaries, pages) =
-            super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, Some(&layout))
+            super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, Some(&layout), None)
                 .expect("layout order must assemble both pages");
         assert_eq!(legacy.0, content);
         assert_eq!(legacy.2, pages);
