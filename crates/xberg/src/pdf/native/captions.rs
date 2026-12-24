@@ -60,6 +60,7 @@ pub(crate) fn page_takes_captions(content: &str, captioned: &str, config: Option
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn keeps_ocr_verdicts(content: &str, captioned: &str, config: Option<&ExtractionConfig>) -> bool {
     use crate::core::config::{OcrMode, TextLayerImagePolicy};
+    use crate::extractors::pdf::layer_holds_no_text;
     use crate::extractors::pdf::ocr::{evaluate_native_text_for_ocr, scan_text_plausibility};
 
     let thresholds = config
@@ -78,8 +79,12 @@ fn keeps_ocr_verdicts(content: &str, captioned: &str, config: Option<&Extraction
                     .as_ref()
                     .is_some_and(|images| images.text_layer_image_policy != TextLayerImagePolicy::Extract))
     });
-    let fails = |text: &str| evaluate_native_text_for_ocr(text, Some(1), &thresholds).fallback;
-    language(content) == language(captioned) && (!routes_pages || fails(content) == fails(captioned))
+    // What selects a page for OCR: the quality gate, and the rule for a layer of one symbol. ~keep
+    let selects = |text: &str| {
+        let gate = evaluate_native_text_for_ocr(text, Some(1), &thresholds).fallback;
+        (gate, layer_holds_no_text(text))
+    };
+    language(content) == language(captioned) && (!routes_pages || selects(content) == selects(captioned))
 }
 
 #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]

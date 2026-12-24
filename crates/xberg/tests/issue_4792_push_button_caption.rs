@@ -674,6 +674,18 @@ mod scanned_page {
     }
 
     #[test]
+    fn a_caption_does_not_stop_ocr_of_a_scanned_page_whose_layer_is_one_symbol() {
+        let words = "(? ?? ??? ???? ????? ?????? ??????? ????????) Tj";
+        let layer: String = (0..4)
+            .map(|line| format!("BT /F1 11 Tf 3 Tr 36 {} Td {words} ET\n", 400 - 16 * line))
+            .collect();
+        for captions in [&[][..], &SPARE_CAPTIONS[..2]] {
+            let text = routed_text(&layer, captions);
+            assert!(text.contains(READ), "{captions:?}: {text}");
+        }
+    }
+
+    #[test]
     fn captions_that_would_send_a_readable_page_to_ocr_stay_out() {
         let rows = "BT /F1 10 Tf 60 740 Td (The ferry leaves the north quay at noon every weekday.) Tj ET\n\
                     BT /F1 10 Tf 60 727 Td (Tickets are sold at the harbour office until the evening.) Tj ET\n";
