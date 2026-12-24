@@ -339,6 +339,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** text in a hidden optional content group is no longer extracted when its membership dictionary has a `/Name`, or when the default configuration gives `/BaseState`, a group `/Name`, or a membership dictionary's `/Type`, `/P` or `/OCGs` by reference.
 - **pdf:** extracting a large tagged table no longer scans every text block of the page for every cell.
 - **pdf:** tagged headings and other elements mapped through more than one `/RoleMap` step are recognised.
 - **pdf:** tagged reading order no longer gives a Form XObject's marked content the position of the page content that happens to carry the same MCID.

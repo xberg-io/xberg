@@ -277,7 +277,8 @@
 /// Invalidate cached OCR results of declined Plain pages that omitted a table's dropped section label or another line only the page elements held (#4971). ~keep
 /// Invalidate cached tagged PDFs whose reading order or roles ignored marked-content streams and /RoleMap chains. ~keep
 /// Invalidate cached PDFs whose layout reading order changed with the docling head and predecessor sorting. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 174;
+/// Invalidate cached PDFs that extracted text from a hidden optional content group. ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 175;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
