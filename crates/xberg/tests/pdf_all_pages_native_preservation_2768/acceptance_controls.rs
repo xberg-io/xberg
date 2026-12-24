@@ -234,8 +234,8 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
     let models = tempfile::tempdir().unwrap();
     let config = super::pinned_config(models.path());
     let native = read(&bytes, &native_config(&config)).await;
-    // 459 since 34f4e26d19 orders table cell spans by line, splitting runs of the junk layer. ~keep
-    assert_eq!(native.content.split_whitespace().count(), 459);
+    // The rebuild of a scan's text layer writes a space between its strings (#4803). ~keep
+    assert_eq!(native.content.split_whitespace().count(), 1122);
     assert!(native.content.contains("COMMI2\"rEE"));
     let forced = read(&bytes, &forced_config(&config)).await;
     assert!(forced.content.split_whitespace().count() > 2000);
