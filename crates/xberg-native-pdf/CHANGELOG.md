@@ -47,6 +47,9 @@ and in the upstream project itself.
 - **(pdf): Tagged table cells look up their text by MCID.**
 - **(pdf): `/RoleMap` chains are followed to a standard structure type**, stopping at a cycle.
 - **(pdf): Tagged reading order matches marked content by content stream and MCID.** An MCID a Form XObject inherits belongs to the stream whose `BDC` opened it.
+- **(fonts): Every CMap entry on a line is read.** `bfrange`, `notdefrange`, `cidrange` and `codespacerange` sections kept only the first entry of each physical line.
+- **(fonts): Multi-unit ToUnicode destinations decode as UTF-16BE.** A sequential `bfrange` to a ligature or longer string (`<00660069>`) now maps, counting up its last character, and `bfchar`/`bfrange` destinations longer than eight digits keep their surrogate pairs. Destinations repeated by a range are limited to 512 bytes.
+- **(fonts): `bfrange` and `notdefrange` entries are no longer cut at 10,001 codes.** One entry now maps up to 65,536 codes, all ranges of a CMap share a 1,000,000-code expansion budget, and a reversed sequential or `notdefrange` range maps nothing.
 - **pdf:** a `TJ` offset after a glyph with no text moves the following word to the pen it sets, so a word drawn in a clipped form is kept, a small offset between arrays no longer splits a touching word, and a spacing accent drawn before the letter it overlaps stays before it (#4977).
 - **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).
 - **pdf:** a Widget's `Invisible` flag no longer hides its value; only `Hidden` and `NoView` do (#4998).

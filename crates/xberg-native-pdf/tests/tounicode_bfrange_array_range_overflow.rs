@@ -16,9 +16,8 @@
 //! The fix mirrors the already-guarded sequential branch
 //! (`end.saturating_sub(start).min(10000)`), but as an entry *count* rather
 //! than a 0-based loop offset: `end.saturating_sub(start).saturating_add(1)`.
-//! A reversed range therefore clamps to a single entry at `start`, matching
-//! the sequential branch's single-entry treatment of the same malformed
-//! input.
+//! A reversed array range therefore clamps to a single entry at `start`. A
+//! reversed sequential range, which has no literal entries, maps nothing.
 
 use xberg_native_pdf::fonts::cmap::parse_tounicode_cmap;
 
