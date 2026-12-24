@@ -4615,8 +4615,25 @@ fn finish_pdf_line(mut segments: Vec<SegmentData>, baseline_y: f32) -> super::ty
             .chars()
             .any(|character| xberg_native_pdf::text::is_rtl_text(character as u32))
     });
-    if !contains_rtl {
-        segments.sort_by(|a, b| a.upright_advance_extent().0.total_cmp(&b.upright_advance_extent().0));
+    let has_vertical = segments.iter().any(|segment| segment.vertical_writing);
+    let vertical_only = has_vertical
+        && !segments
+            .iter()
+            .any(|segment| !segment.vertical_writing && !segment.text.trim().is_empty());
+    if !contains_rtl || vertical_only {
+        xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+            &mut segments,
+            |segment| segment.upright_baseline(),
+            |segment| {
+                if segment.vertical_writing {
+                    segment.x
+                } else {
+                    segment.upright_advance_extent().0
+                }
+            },
+            |segment| segment.vertical_writing,
+            |segment| !segment.text.trim().is_empty(),
+        );
     }
 
     let dominant_font_size = segments.iter().map(|s| s.font_size).fold(0.0, |a, b| {

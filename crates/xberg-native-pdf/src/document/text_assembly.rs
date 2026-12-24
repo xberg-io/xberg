@@ -842,7 +842,13 @@ impl PdfDocument {
                             keep.push(s);
                         }
                     }
-                    marg.sort_by(|a, b| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x));
+                    crate::layout::column_tail::sort_by_reading_order(
+                        &mut marg,
+                        |span| span.reading_order_y(),
+                        |span| span.bbox.x,
+                        |span| span.wmode != 0,
+                        |span| !span.text.trim().is_empty(),
+                    );
                     spans = keep;
                     marg
                 } else {
@@ -929,13 +935,14 @@ impl PdfDocument {
                 // signal (`multicol_signal_is_tabular`), so genuine two-column
                 // pages — which the column branches catch first, and which carry
                 // no page-dominating table — are unaffected. ~keep
-                spans.sort_by(|a, b| {
-                    let cmp = crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x);
-                    if cmp != std::cmp::Ordering::Equal {
-                        return cmp;
-                    }
-                    a.sequence.cmp(&b.sequence)
-                });
+                crate::layout::column_tail::sort_by_reading_order_tied(
+                    &mut spans,
+                    |span| span.reading_order_y(),
+                    |span| span.bbox.x,
+                    |span| span.wmode != 0,
+                    |span| !span.text.trim().is_empty(),
+                    |a, b| a.sequence.cmp(&b.sequence),
+                );
 
                 // Only where the page has a table: the promotion reasons in table
                 // terms and finds the same shape on prose, promoting display

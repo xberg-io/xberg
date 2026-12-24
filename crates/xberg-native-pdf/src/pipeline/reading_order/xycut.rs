@@ -973,13 +973,13 @@ impl XYCutStrategy {
         // line ~885 — so larger Y = higher on page in PDF coords;
         // we want DESCENDING Y here). ~keep
         let mut order: Vec<usize> = (0..spans.len()).collect();
-        order.sort_by(|&a, &b| {
-            let y_cmp = crate::utils::safe_float_cmp(spans[b].reading_order_y(), spans[a].reading_order_y());
-            if y_cmp != std::cmp::Ordering::Equal {
-                return y_cmp;
-            }
-            crate::utils::safe_float_cmp(spans[a].bbox.left(), spans[b].bbox.left())
-        });
+        crate::layout::column_tail::sort_by_exact_y_reading_order(
+            &mut order,
+            |&index| spans[index].reading_order_y(),
+            |&index| spans[index].bbox.x,
+            |&index| spans[index].wmode != 0,
+            |&index| !spans[index].text.trim().is_empty(),
+        );
 
         // Cluster reading-order-adjacent heading-like spans into runs.
         // The same line may carry multiple bold spans (one per Tj
@@ -3714,13 +3714,13 @@ impl XYCutStrategy {
     fn sort_spans<'a>(&self, spans: &'a [TextSpan]) -> Vec<&'a TextSpan> {
         let mut sorted: Vec<_> = spans.iter().collect();
 
-        sorted.sort_by(|a, b| {
-            let y_cmp = crate::utils::safe_float_cmp(b.reading_order_y(), a.reading_order_y());
-            if y_cmp != std::cmp::Ordering::Equal {
-                return y_cmp;
-            }
-            crate::utils::safe_float_cmp(a.bbox.left(), b.bbox.left())
-        });
+        crate::layout::column_tail::sort_by_exact_y_reading_order(
+            &mut sorted,
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
 
         sorted
     }
@@ -3744,14 +3744,13 @@ impl XYCutStrategy {
             return lines.into_iter().flatten().collect();
         }
         let mut sorted: Vec<usize> = indices.to_vec();
-        sorted.sort_by(|&a, &b| {
-            crate::utils::row_aware_span_cmp(
-                all_spans[a].reading_order_y(),
-                all_spans[a].bbox.x,
-                all_spans[b].reading_order_y(),
-                all_spans[b].bbox.x,
-            )
-        });
+        crate::layout::column_tail::sort_by_reading_order(
+            &mut sorted,
+            |&index| all_spans[index].reading_order_y(),
+            |&index| all_spans[index].bbox.x,
+            |&index| all_spans[index].wmode != 0,
+            |&index| !all_spans[index].text.trim().is_empty(),
+        );
         sorted
     }
 }
@@ -4628,8 +4627,8 @@ mod tests {
     }
 
     /// #4944: XY-cut's final sort starts a vertical span at its top/start, not at the lower end
-    /// of its column, so a shorter column to the right is not read before a longer one to its
-    /// left when both start on the same line. ~keep
+    /// of its column, and reads a row of vertical columns right-to-left: the shorter column to
+    /// the right comes before the longer one to its left when both start on the same line. ~keep
     #[test]
     fn sort_indices_orders_vertical_spans_by_start_not_lower_end() {
         let mut long_left = make_span_text(440.0, 500.0, 20.0, 200.0, "long", 20.0);
@@ -4638,7 +4637,29 @@ mod tests {
         short_right.wmode = 1;
         let spans = vec![long_left, short_right];
         let strategy = XYCutStrategy::new();
-        assert_eq!(strategy.sort_indices(&spans, &[0, 1]), vec![0, 1]);
+        assert_eq!(strategy.sort_indices(&spans, &[0, 1]), vec![1, 0]);
+    }
+
+    /// #4944: vertical columns of equal height that start on the same line read right-to-left,
+    /// while horizontal spans on one line keep left-to-right order. ~keep
+    #[test]
+    fn sort_indices_vertical_tie_reads_right_to_left_and_horizontal_stays_left_to_right() {
+        let mut vertical_left = make_span_text(440.0, 580.0, 20.0, 120.0, "left", 20.0);
+        vertical_left.wmode = 1;
+        let mut vertical_right = make_span_text(500.0, 580.0, 20.0, 120.0, "right", 20.0);
+        vertical_right.wmode = 1;
+        let strategy = XYCutStrategy::new();
+        assert_eq!(
+            strategy.sort_indices(&[vertical_left.clone(), vertical_right.clone()], &[0, 1]),
+            vec![1, 0]
+        );
+
+        let horizontal_left = make_span_text(440.0, 580.0, 20.0, 20.0, "left", 20.0);
+        let horizontal_right = make_span_text(500.0, 580.0, 20.0, 20.0, "right", 20.0);
+        assert_eq!(
+            strategy.sort_indices(&[horizontal_right, horizontal_left], &[0, 1]),
+            vec![1, 0]
+        );
     }
 
     fn stepped_prose_spans(slope: f32) -> Vec<TextSpan> {

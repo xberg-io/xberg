@@ -620,6 +620,7 @@ fn built_table_count(tables: &[crate::types::Table], page: Vec<Vec<SegmentData>>
 /// Helper: segment with font metadata for title-promotion tests.
 fn role_seg(text: &str, font_size: f32, is_bold: bool, assigned_role: Option<u8>) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x: 72.0,
         y: 700.0,
@@ -643,6 +644,7 @@ fn role_seg(text: &str, font_size: f32, is_bold: bool, assigned_role: Option<u8>
 /// Helper: a body-tier segment occupying its own visual line at `baseline_y`.
 fn body_line_seg(text: &str, baseline_y: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x: 72.0,
         y: baseline_y - 11.0,
@@ -719,6 +721,7 @@ fn form_line_coverage() -> Vec<TableCoverage> {
 
 fn column_seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: baseline_y - 11.0,
@@ -745,6 +748,7 @@ fn column_seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
 /// are set from the same hOCR line-box value).
 fn ocr_raster_seg(text: &str, x: f32, y: f32, width: f32, height: f32, font_size: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y,
@@ -768,6 +772,7 @@ fn ocr_raster_seg(text: &str, x: f32, y: f32, width: f32, height: f32, font_size
 /// Helper: create a segment with positional data.
 fn seg(text: &str, x: f32, width: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: 0.0,
@@ -1268,6 +1273,7 @@ fn positioned_numeric_footnote_run<const N: usize>(
 /// Helper: build a minimal SegmentData for heading-map tests.
 fn seg_with_font(text: &str, font_size: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x: 10.0,
         y: 700.0,
@@ -1290,6 +1296,7 @@ fn seg_with_font(text: &str, font_size: f32) -> SegmentData {
 
 pub(super) fn seg_at(text: &str, x: f32, y: f32, height: f32, monospace: bool) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y,
@@ -1486,6 +1493,7 @@ fn body_below(left: f32, top_baseline: f32) -> PdfParagraph {
 /// Segment with explicit font_size and baseline_y for heuristic-path tests.
 fn seg_heuristic(text: &str, font_size: f32, baseline_y: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x: 10.0,
         y: baseline_y,
@@ -1600,6 +1608,7 @@ fn assert_gh1758_heading_whole(segments: Vec<SegmentData>, expected_heading: &st
 
 fn stack_seg(text: &str, x: f32, width: f32, font_size: f32, baseline: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: baseline,
@@ -1964,6 +1973,51 @@ fn assert_issue_3650_margins(
         if include_footers { 6 } else { 0 },
         "{label}: include_footers={include_footers}: {markdown}"
     );
+}
+
+fn vertical_segment(text: &str, x: f32) -> SegmentData {
+    let mut segment = seg(text, x, 20.0);
+    segment.vertical_writing = true;
+    segment
+}
+
+fn finish_line_texts(segments: Vec<SegmentData>) -> Vec<String> {
+    finish_pdf_line(segments, 700.0)
+        .segments
+        .into_iter()
+        .map(|segment| segment.text)
+        .collect()
+}
+
+#[test]
+fn vertical_only_line_reads_right_to_left() {
+    let texts = finish_line_texts(vec![vertical_segment("left", 100.0), vertical_segment("right", 300.0)]);
+    assert_eq!(texts, ["right", "left"]);
+}
+
+#[test]
+fn mixed_horizontal_vertical_line_orders_left_to_right() {
+    let texts = finish_line_texts(vec![
+        vertical_segment("V2", 200.0),
+        vertical_segment("V1", 100.0),
+        seg("H", 150.0, 20.0),
+    ]);
+    assert_eq!(texts, ["V1", "H", "V2"]);
+}
+
+#[test]
+fn rtl_line_with_a_vertical_segment_preserves_member_order() {
+    let mut first = seg("שלום", 300.0, 40.0);
+    first.y = 700.0;
+    first.baseline_y = 700.0;
+    let mut middle = vertical_segment("V", 200.0);
+    middle.y = 700.0;
+    middle.baseline_y = 700.0;
+    let mut last = seg("עולם", 100.0, 40.0);
+    last.y = 700.0;
+    last.baseline_y = 700.0;
+    let texts = finish_line_texts(vec![first, middle, last]);
+    assert_eq!(texts, ["שלום", "V", "עולם"]);
 }
 
 mod column_edge;
