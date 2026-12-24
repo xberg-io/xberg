@@ -55,6 +55,7 @@ and in the upstream project itself.
 - **pdf:** a Widget's `Invisible` flag no longer hides its value; only `Hidden` and `NoView` do (#4998).
 - **pdf:** optional-content filtering matches referenced groups by object identity, so duplicate `/Name` values do not hide a visible layer (#4999).
 - **pdf:** a form-field widget on a default-off optional-content layer is omitted from widget spans and field visibility (#5007).
+- **(pdf): Annotation entries given by reference are resolved, in `get_annotations` and text extraction, with at most 16 MiB copied per page, including link addresses and values inherited from a parent.**
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` no longer prints a raw character code for an unmapped code or a made-up character for a damaged four-byte code; an unmapped, truncated, or invalid code becomes U+FFFD and the surrounding text keeps its order (#4978).
 - **pdf:** an AES-128 or RC4-128 PDF that opens with the empty password is no longer reported as password-protected when the trailer writes its `/ID` or an in-place `/Encrypt` dictionary's `/O` and `/U` as literal strings containing bytes that are not valid UTF-8; the trailer is parsed from the original bytes so the derived key matches producers such as `pdfseparate` (#4980).
