@@ -292,6 +292,16 @@ impl PdfDocument {
         flags.is_invisible() || flags.is_hidden() || flags.contains(AnnotationFlags::NO_VIEW)
     }
 
+    /// Whether a widget annotation's flags suppress its display.
+    ///
+    /// Per ISO 32000-1 Table 165 the `Invisible` flag applies only to annotation
+    /// types a viewer does not know; a Widget is standard, so only `Hidden` and
+    /// `NoView` suppress it.
+    pub(crate) fn widget_is_suppressed(&self, dict: &std::collections::HashMap<String, Object>) -> bool {
+        let flags = self.annotation_flags(dict);
+        flags.is_hidden() || flags.contains(AnnotationFlags::NO_VIEW)
+    }
+
     pub(super) fn parse_flat_annotation_fields(
         &self,
         dict: &std::collections::HashMap<String, Object>,

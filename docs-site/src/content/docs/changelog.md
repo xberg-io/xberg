@@ -340,7 +340,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **orgmode:** an Org table's padded cells (rows times the widest row) count against `security_limits.max_table_cells`; above the limit the table stops at the last row that fits with a warning instead of rendering megabytes of padding (#5015).
-- **ocr:** bold marks and other inline formatting in a VLM OCR Markdown table cell stay on their words when the cell also has a line break or a superscript or subscript, and a script in one cell no longer drops the bold marks of the whole table. The cache version moves to 179 (#4992).
+- **ocr:** bold marks and other inline formatting in a VLM OCR Markdown table cell stay on their words when the cell also has a line break or a superscript or subscript, and a script in one cell no longer drops the bold marks of the whole table. The cache version moves to 180 (#4992).
 - **pdf:** text in a hidden optional content group is no longer extracted when its membership dictionary has a `/Name`, or when the default configuration gives `/BaseState`, a group `/Name`, or a membership dictionary's `/Type`, `/P` or `/OCGs` by reference.
 - **pdf:** extracting a large tagged table no longer scans every text block of the page for every cell.
 - **pdf:** tagged headings and other elements mapped through more than one `/RoleMap` step are recognised.
@@ -354,8 +354,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **xlsx:** a long or wide sheet with few filled cells keeps all its values. The cut to 1,000 rows and 50 columns applies only when used rows times used columns is over 1,000,000 (#4995).
 - **latex:** an empty table cell keeps its place instead of being dropped, so the cells after it no longer move one column to the left (#5011).
 - **pdf:** a scanned page whose invisible junk text layer is displaced from the printed lines, or whose junk words have other widths, replaces the layer with the confident OCR read instead of keeping only the junk, while a short label laid over the picture still stays (#4961).
-- **pdf:** a hidden form-field widget's value (`/F` carrying Invisible, Hidden, or NoView, direct or indirect) is no longer printed in extracted content (#4924).
+- **pdf:** a hidden form-field widget's value (`/F` carrying Hidden or NoView, direct or indirect) is no longer printed in extracted content (#4924).
+- **pdf:** a filled form field with the `Invisible` annotation flag (`/F 1`) keeps its value in Markdown and plain output; the flag applies only to unknown annotation types, not Widget fields (#4998).
 - **pdf:** text in an optional-content layer that is off by default (`/OCProperties/D`) is omitted from Markdown, Djot, and HTML output as it already was from plain text (#4940).
+- **pdf:** optional-content filtering matches layers by object identity, so a hidden layer no longer hides visible text from another layer with the same `/Name` (#4999).
+- **pdf:** a form field whose widget belongs to a default-off optional-content layer no longer prints its value in extracted content (#5007).
 - **pdf:** a layout-detected page footer kept on the footer layer when `content_filter.include_footers` is `true` now renders in PDF OCR output instead of being omitted, while `include_footers = false` still drops it; standalone image layout OCR follows the same header and footer flags. The cache version moves to 166 (#4947).
 - **ocr:** the embedded-picture faint-line recovery step runs for Markdown, HTML and Djot output as well as plain text, so a missing line in a picture inside a PDF is restored in every structured output without disturbing the surrounding elements (#4948).
 - **pdf:** pages with a sideways stamp or figure labels keep their reading order: rotated spans are ordered from their run baseline and held out of column splits and band boundaries, so the title, author, address and abstract stay together, a form's lines stay in source order, and a figure's labels keep their order (#4927).

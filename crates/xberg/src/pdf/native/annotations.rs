@@ -34,7 +34,7 @@ pub(crate) fn extract_visible_free_text_annotations(
     doc: &mut NativeDocument,
     eligible_pages: &[bool],
 ) -> (Vec<PdfAnnotation>, Vec<ProcessingWarning>) {
-    let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_ocgs(&doc.doc);
+    let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_layers(&doc.doc);
     let (annotations, warnings, _) = extract_annotations_matching(
         doc,
         Some(excluded_layers),
@@ -46,13 +46,13 @@ pub(crate) fn extract_visible_free_text_annotations(
 
 fn extract_annotations_matching(
     doc: &mut NativeDocument,
-    excluded_layers: Option<std::collections::HashSet<String>>,
+    excluded_layers: Option<xberg_native_pdf::optional_content::ExcludedLayers>,
     eligible_pages: Option<&[bool]>,
     include: impl Fn(
         &xberg_native_pdf::PdfDocument,
         &xberg_native_pdf::Annotation,
         Option<(f32, f32, f32, f32)>,
-        &std::collections::HashSet<String>,
+        &xberg_native_pdf::optional_content::ExcludedLayers,
     ) -> bool,
 ) -> (Vec<PdfAnnotation>, Vec<ProcessingWarning>, usize) {
     let page_count = match doc.doc.page_count() {
@@ -182,7 +182,7 @@ fn visible_free_text_annotation(
     doc: &xberg_native_pdf::PdfDocument,
     annotation: &xberg_native_pdf::Annotation,
     visible_page_box: Option<(f32, f32, f32, f32)>,
-    excluded_layers: &std::collections::HashSet<String>,
+    excluded_layers: &xberg_native_pdf::optional_content::ExcludedLayers,
 ) -> bool {
     if annotation.subtype_enum != xberg_native_pdf::AnnotationSubtype::FreeText
         || annotation.flags.is_invisible()
@@ -207,7 +207,7 @@ fn visible_free_text_annotation(
         .as_ref()
         .and_then(|dictionary| dictionary.get("OC"))
         .is_some_and(|optional_content| {
-            xberg_native_pdf::optional_content::annotation_is_excluded(optional_content, doc, excluded_layers)
+            xberg_native_pdf::optional_content::annotation_is_excluded_in(optional_content, doc, excluded_layers)
         })
     {
         return false;
@@ -222,7 +222,7 @@ fn visible_free_text_annotation(
     let Some(contents) = annotation.contents.as_deref().map(normalize_annotation_text) else {
         return false;
     };
-    doc.extract_annotation_appearance_text(annotation, excluded_layers)
+    doc.extract_annotation_appearance_text_with_layers(annotation, excluded_layers)
         .as_deref()
         .map(normalize_annotation_text)
         .is_some_and(|appearance| appearance == contents)
