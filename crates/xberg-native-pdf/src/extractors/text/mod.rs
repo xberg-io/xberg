@@ -22,7 +22,7 @@ use crate::fonts::unicode_decode::{
     DecodePolicy, TextCharIter, decode_text_to_unicode, marks_symbol_font_losses, strip_subset_prefix,
     with_fallback_extraction_char_to_unicode, without_symbol_marker,
 };
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::layout::font_name::intern_font_name;
 use crate::layout::{Color, FontName, FontWeight, TextChar, TextSpan};
 use crate::object::{Object, ObjectRef};
@@ -1856,6 +1856,8 @@ struct TjBuffer {
     /// Pre-computed horizontal scale factor (T_m × CTM).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
+    /// `Tm × CTM` at the start of the run, for where its glyphs lie against a form's /BBox.
+    rendering: Matrix,
     /// Page-space image of the text-space y unit vector under `Tm × CTM`.
     /// A vertical-writing run advances along this axis with `accumulated_width`
     /// (ISO 32000-1 §9.4.4), so its bbox must be built from this image instead
@@ -1898,6 +1900,9 @@ struct TjBuffer {
     /// How far, in text-space units, the pen sits left of the right edge of the last glyph
     /// because a `TJ` offset pulled it back. A glyph that starts here has no room of its own.
     pullback: f32,
+    /// The part of `accumulated_width` that the `TJ` offsets after the last glyph add. The clip of a form
+    /// judges the run without it (`glyph_run`); the box of the span keeps it. ~keep
+    trailing_offset: f32,
     /// Whether the last glyph stood for more than one letter (a ligature). Only such a glyph has a
     /// box that a space can start inside of.
     ligature_tail: bool,
@@ -2128,6 +2133,7 @@ impl TjBuffer {
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
+            rendering: state.text_matrix.multiply(&state.ctm),
             user_v_axis,
             user_across,
             sheared: Matrix::shears_upright_run(&state.text_matrix, &state.ctm),
@@ -2142,6 +2148,7 @@ impl TjBuffer {
             render_mode: state.render_mode,
             invisible: paints_invisible_text(state),
             pullback: 0.0,
+            trailing_offset: 0.0,
             ligature_tail: false,
             pen_continuation: false,
             ligature_len: 0,
@@ -2368,7 +2375,15 @@ impl TjBuffer {
         self.accumulated_width += width;
         if width != 0.0 {
             self.tm_extension = None;
+            self.trailing_offset = 0.0;
         }
+    }
+
+    /// Adds the width of a `TJ` offset, which is trailing until a glyph follows it. ~keep
+    fn add_offset_width(&mut self, width: f32) {
+        let trailing_offset = self.trailing_offset + width;
+        self.add_width(width);
+        self.trailing_offset = trailing_offset;
     }
 
     /// Keeps the width that a continuing `Tm` set, for a `TJ` whose leading offset marks the word gap
@@ -2382,6 +2397,7 @@ impl TjBuffer {
     /// same ratio as the glyph widths, so the run still ends at its last glyph in the new unit.
     fn restate_width_under_stretched_tm(&mut self, ratio: f32, pen: f32) {
         self.accumulated_width = pen;
+        self.trailing_offset *= ratio;
         if let PenInk::Spans(start, end) = &mut self.ink {
             *start *= ratio;
             *end *= ratio;
@@ -2612,6 +2628,10 @@ pub struct TextExtractor<'doc> {
     /// Painted regions of `invisible_text_page`, read at the first white glyph of a char run
     /// (`None` until then).
     char_painted_regions: Option<Option<Arc<Vec<Rect>>>>,
+    /// Sequence and glyph box centre on the page of each span drawn in a form, for the form clip.
+    span_centres: Vec<(usize, Point)>,
+    /// The clips of the figure forms whose content is running, outermost first.
+    form_clips: Vec<xobjects::FormClip>,
     /// Extracted characters (for backward compatibility)
     chars: Vec<TextChar>,
     /// Whether the last glyph that was not a space stood for more than one letter (a ligature).

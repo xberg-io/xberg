@@ -120,6 +120,7 @@ impl<'doc> TextExtractor<'doc> {
         self.pen_continuations.clear();
         self.ocr_layer_spans.clear();
         self.invisible_spans.clear();
+        self.span_centres.clear();
         self.open_placed_page_verdict(content_stream);
 
         extract_log_debug!("Parsing content stream for text extraction");

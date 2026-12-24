@@ -306,7 +306,8 @@
 /// Invalidate cached OCR results of PDF pages that Linux fontconfig aliases drew in a symbol font. ~keep
 /// Invalidate cached DOCX results damaged by a byte order mark on a part with another prefix than `w`, and office results that dropped parts stored as UTF-16 (#4929). ~keep
 /// Invalidate cached PDFs whose word-spaced lines were split, whose hidden popups printed, or that review fixes to CMap, encryption, inline image and recovery parsing now read differently. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 203;
+/// Invalidate cached PDFs that lost a turned, flipped or mirrored line its form's box holds, or kept one outside it (#4793). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 204;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
