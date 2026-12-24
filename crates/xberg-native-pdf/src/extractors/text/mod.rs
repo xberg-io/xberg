@@ -3070,6 +3070,7 @@ mod redraw;
 mod run;
 mod script_stack;
 mod setup;
+mod span_gaps;
 mod span_merging;
 mod span_ordering;
 pub use ordering_snap::script_stacks;
