@@ -1,7 +1,7 @@
 //! The work repeated page lookups do on one document, and the refusal of an index past the end
 //! of a counted tree (#3970).
 
-use super::super::pages::{BULK_PAGE_WALKS, PAGE_OBJECT_SCANS};
+use super::super::pages::{BULK_PAGE_WALKS, LEAF_REF_WALKS, PAGE_OBJECT_SCANS};
 use super::super::*;
 use super::page_tree_recovery::{every_page_once, grouped_tree, tree_with_orphans};
 
@@ -156,4 +156,19 @@ fn a_remembered_page_walk_does_not_outlive_object_recovery() {
 
     assert_eq!(doc.extract_text(0).unwrap().trim(), "papa page P");
     assert_eq!(doc.extract_text(1).unwrap().trim(), "bravo page B");
+}
+
+/// Every link destination resolves its page reference; the tree is walked once for all of them.
+#[test]
+fn many_reference_lookups_walk_the_page_tree_once() {
+    let (pdf, leaf_ids) = grouped_tree(&[(40, true), (40, true)]);
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    LEAF_REF_WALKS.set(0);
+
+    let ids = leaf_ids.iter().flatten();
+    for (index, id) in ids.enumerate() {
+        assert_eq!(doc.page_index_of_ref(ObjectRef::new(*id, 0)).unwrap(), index);
+    }
+    assert!(doc.page_index_of_ref(ObjectRef::new(1, 0)).is_err());
+    assert_eq!(LEAF_REF_WALKS.get(), 1);
 }

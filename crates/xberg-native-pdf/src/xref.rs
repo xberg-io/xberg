@@ -571,10 +571,8 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
         Error::InvalidXref
     })?;
     let raw_lines = split_lines_bytes(&data);
-    let lines: Vec<String> = raw_lines
-        .iter()
-        .map(|line| String::from_utf8_lossy(line).into_owned())
-        .collect();
+    // Borrowed unless a line is not UTF-8, so a large table allocates no string per entry. ~keep
+    let lines: Vec<std::borrow::Cow<'_, str>> = raw_lines.iter().map(|line| String::from_utf8_lossy(line)).collect();
 
     tracing::debug!(count = lines.len(), "parse_traditional_xref: read lines");
 
@@ -660,9 +658,11 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
 
             // Parse entry: "nnnnnnnnnn ggggg f/n"
             // Be flexible with whitespace and format ~keep
-            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            let mut parts = trimmed.split_whitespace();
 
-            if parts.len() < 3 {
+            let (Some(offset_field), Some(generation_field), Some(type_flag)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
                 malformed_entry_count += 1;
 
                 // Still increment counter to maintain object numbering
@@ -671,14 +671,15 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
                 xref.add_entry(obj_num, entry);
                 i += 1;
                 continue;
-            }
+            };
 
             // Allow extra parts (some PDFs have trailing data) ~keep
-            if parts.len() > 3 {
-                tracing::debug!(parts = parts.len(), "xref entry has more parts than expected (3)");
+            let extra_parts = parts.count();
+            if extra_parts > 0 {
+                tracing::debug!(parts = extra_parts + 3, "xref entry has more parts than expected (3)");
             }
 
-            let offset: u64 = match parts[0].parse() {
+            let offset: u64 = match offset_field.parse() {
                 Ok(v) => v,
                 Err(_) => {
                     malformed_entry_count += 1;
@@ -689,7 +690,7 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
                 }
             };
 
-            let generation: u16 = match parts[1].parse() {
+            let generation: u16 = match generation_field.parse() {
                 Ok(v) => v,
                 Err(_) => {
                     malformed_entry_count += 1;
@@ -699,16 +700,11 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
                     continue;
                 }
             };
-
-            let type_flag = parts[2];
 
             // Validate type flag - be flexible with case and truncation ~keep
-            let type_flag_normalized = type_flag.to_lowercase();
-            let type_char = type_flag_normalized.chars().next().unwrap_or('?');
-
-            let in_use = match type_char {
-                'n' => true,
-                'f' => false,
+            let in_use = match type_flag.chars().next() {
+                Some('n' | 'N') => true,
+                Some('f' | 'F') => false,
                 _ => {
                     malformed_entry_count += 1;
                     false
@@ -1822,6 +1818,18 @@ mod tests {
         let entry1 = table.get(1).unwrap();
         assert_eq!(entry1.offset, 18);
         assert!(entry1.in_use);
+    }
+
+    #[test]
+    fn traditional_entries_accept_either_flag_case_and_extra_fields() {
+        let data = b"xref\n0 4\n0000000000 65535 F\n0000000017 00000 N \xff\n0000000042 00000 n\nshort\ntrailer\n<< /Size 4 >>\n";
+        let mut cursor = std::io::Cursor::new(&data[..]);
+        let table = parse_traditional_xref(&mut cursor, 0).unwrap();
+        let entry = |number| table.get(number).map(|entry| (entry.offset, entry.in_use));
+        assert_eq!(entry(0), Some((0, false)));
+        assert_eq!(entry(1), Some((17, true)));
+        assert_eq!(entry(2), Some((42, true)));
+        assert_eq!(entry(3), Some((0, false)));
     }
 
     #[test]

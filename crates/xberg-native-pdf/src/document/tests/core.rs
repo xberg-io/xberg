@@ -920,3 +920,24 @@ fn pinning_an_already_cached_entry_dequeues_it() {
     cache.clear();
     assert!(cache.get(&key).is_some());
 }
+
+#[test]
+fn form_images_weigh_their_pixels_and_an_oversized_form_is_not_cached() {
+    use super::super::open::{FORM_IMAGES_CACHE_MAX_BYTES, form_images_bytes};
+    use crate::extractors::{ColorSpace, ImageData, PdfImage, PixelFormat};
+
+    let image = |bytes: usize| {
+        let data = ImageData::Raw {
+            pixels: vec![0; bytes],
+            format: PixelFormat::Grayscale,
+        };
+        PdfImage::new(1, 1, ColorSpace::DeviceGray, 8, data)
+    };
+    assert_eq!(form_images_bytes(&vec![image(1000)]), size_of::<PdfImage>() + 1000);
+
+    let mut cache = BoundedEntryCache::with_byte_budget(8, FORM_IMAGES_CACHE_MAX_BYTES, form_images_bytes);
+    cache.insert(1u32, vec![image(10)]);
+    cache.insert(2u32, vec![image(FORM_IMAGES_CACHE_MAX_BYTES)]);
+    assert!(cache.get(&1).is_some());
+    assert!(cache.get(&2).is_none());
+}

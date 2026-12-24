@@ -998,6 +998,8 @@ impl PdfDocument {
     }
 
     fn tree_page_refs_up_to(&self, leaf_limit: usize) -> (Vec<ObjectRef>, bool) {
+        #[cfg(test)]
+        LEAF_REF_WALKS.set(LEAF_REF_WALKS.get() + 1);
         let generation = self.page_cache_generation();
         let mut pages = Vec::new();
         let mut damaged = true;
@@ -1835,6 +1837,34 @@ impl PdfDocument {
         indices
     }
 
+    /// The leaf positions of one walk of the tree, shared by every reference lookup until
+    /// `authenticate` replaces the page cache or object recovery publishes a missing object.
+    fn leaf_index(&self) -> Arc<LeafIndex> {
+        let epoch = self.object_recovery_epoch();
+        if let Some(index) = &self.page_cache.lock_or_recover().leaf_index
+            && index.epoch == epoch
+        {
+            return Arc::clone(index);
+        }
+        // The walk takes the page cache lock itself, so it runs unlocked. ~keep
+        let generation = self.page_cache_generation();
+        let (tree, damaged) = self.tree_page_refs();
+        let mut positions = HashMap::with_capacity(tree.len());
+        for (position, leaf) in tree.into_iter().enumerate() {
+            positions.entry(leaf).or_insert(position);
+        }
+        let index = Arc::new(LeafIndex {
+            positions,
+            damaged,
+            epoch,
+        });
+        let mut cache = self.page_cache.lock_or_recover();
+        if self.page_cache_generation() == generation {
+            cache.leaf_index = Some(Arc::clone(&index));
+        }
+        index
+    }
+
     /// 0-based page-tree position of a page object: the inverse of [`Self::get_page_ref`].
     ///
     /// Numbers the leaves the tree reaches as the per-page walks do, and on a damaged tree
@@ -1844,10 +1874,10 @@ impl PdfDocument {
     /// destination. A recovered page at or past [`Self::page_count`], such as an orphan beyond an
     /// overstated `/Count`, has no index either; a leaf the tree holds keeps its leaf number.
     pub(crate) fn page_index_of_ref(&self, page_ref: ObjectRef) -> Result<usize> {
-        let (tree, damaged) = self.tree_page_refs();
-        let index = match tree.iter().position(|candidate| *candidate == page_ref) {
-            Some(index) => Some(index),
-            None if damaged => self
+        let leaves = self.leaf_index();
+        let index = match leaves.positions.get(&page_ref) {
+            Some(index) => Some(*index),
+            None if leaves.damaged => self
                 .recovered_page_refs()
                 .iter()
                 .position(|candidate| *candidate == page_ref)
@@ -1879,6 +1909,16 @@ pub(super) struct PageCache {
     /// The leaves a page walk that reached the end of the tree passed, what it found wrong, and
     /// the object-recovery epoch it walked under.
     walked_leaves: Option<(usize, WalkDamage, usize)>,
+    /// The reverse of the leaf walk, kept so reference lookups do not each walk the tree.
+    leaf_index: Option<Arc<LeafIndex>>,
+}
+
+/// Each leaf the tree reaches mapped to its position, whether a branch was skipped, and the
+/// object-recovery epoch the walk started under.
+struct LeafIndex {
+    positions: HashMap<ObjectRef, usize>,
+    damaged: bool,
+    epoch: usize,
 }
 
 /// Each kid of a `Pages` node, the pages it holds, and whether it is itself a page.
@@ -1939,6 +1979,7 @@ const INHERITABLE_PAGE_ATTRIBUTES: [&str; 4] = ["Resources", "MediaBox", "CropBo
 thread_local! {
     pub(super) static PAGE_OBJECT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static BULK_PAGE_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static LEAF_REF_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The state the bulk walk that fills the page cache carries down the tree.
