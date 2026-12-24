@@ -292,3 +292,122 @@ fn image_codec_class_prefers_ccitt_and_skips_images_under_the_size_floor() {
     assert_eq!(PdfDocument::image_codec_class(&handles[..1]), ImageCodecClass::Other);
     assert_eq!(PdfDocument::image_codec_class(&[]), ImageCodecClass::None);
 }
+
+/// A page whose content is `content`, with the Form XObjects `/Fm0` and `/Fm1` of the two given contents.
+/// Each form can draw both.
+fn page_with_forms(content: &str, first: &str, second: &str) -> PdfDocument {
+    let font = "/Font <</F1 <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>>";
+    let resources = format!("<<{font} /XObject <</Fm0 5 0 R /Fm1 6 0 R>>>>");
+    let form = format!("/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources {resources}");
+    PdfDocument::from_bytes(pdf_from_objects(&[
+        b"<</Type /Catalog /Pages 2 0 R>>".to_vec(),
+        b"<</Type /Pages /Kids [3 0 R] /Count 1>>".to_vec(),
+        format!("<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources {resources}>>")
+            .into_bytes(),
+        stream_object("", content.as_bytes()),
+        stream_object(&form, first.as_bytes()),
+        stream_object(&form, second.as_bytes()),
+    ]))
+    .expect("fixture must open")
+}
+
+#[track_caller]
+fn assert_ratio(doc: &PdfDocument, invisible: u16, shown: u16) {
+    let expected = f32::from(invisible) / f32::from(shown);
+    assert_eq!(doc.text_layer_invisible_ratio(0).to_bits(), expected.to_bits());
+}
+
+#[test]
+fn text_layer_ratio_counts_the_quote_operators() {
+    let text = "BT /F1 12 Tf 20 100 Td (dd) Tj 3 Tr (a) Tj (bb) ' 0 0 (ccc) \" ET";
+    assert_ratio(&page_with_forms(text, "", ""), 6, 8);
+}
+
+#[test]
+fn text_layer_ratio_counts_a_form_each_time_the_page_draws_it() {
+    let page = "BT /F1 12 Tf 20 100 Td (vvvvvvvvvv) Tj ET /Fm0 Do /Fm0 Do";
+    let doc = page_with_forms(page, "BT 3 Tr /F1 12 Tf 20 100 Td (hhhhhh) Tj ET", "");
+    assert_ratio(&doc, 12, 22);
+}
+
+#[test]
+fn text_layer_ratio_gives_a_form_the_render_mode_of_each_draw() {
+    let form = "BT /F1 12 Tf 20 100 Td (ffff) Tj ET";
+    let doc = page_with_forms("/Fm0 Do q 3 Tr /Fm0 Do Q /Fm0 Do", form, "");
+    assert_ratio(&doc, 4, 12);
+    // The mode that a form sets does not reach the page after it.
+    let doc = page_with_forms("/Fm0 Do BT /F1 12 Tf (vvvv) Tj ET", "3 Tr", "");
+    assert_ratio(&doc, 0, 4);
+}
+
+#[test]
+fn text_layer_ratio_reads_nested_forms_and_stops_at_a_cycle() {
+    // The inner form sets its own mode; without that it takes the mode of its draw.
+    let doc = page_with_forms(
+        "/Fm0 Do",
+        "BT 3 Tr /F1 12 Tf (aa) Tj ET /Fm1 Do",
+        "BT 0 Tr /F1 12 Tf (b) Tj ET /Fm0 Do /Fm1 Do",
+    );
+    assert_ratio(&doc, 2, 3);
+}
+
+/// Each page hides "hh" and shows a visible string that the count cannot read. A share of the strings it
+/// can read would call the page an OCR layer.
+#[test]
+fn text_layer_ratio_is_zero_when_a_part_of_the_page_cannot_be_read() {
+    let hidden = "BT 3 Tr /F1 12 Tf 20 100 Td (hh) Tj ET";
+    let shown = "BT /F1 12 Tf 20 100 Td (vvvvvvvv) Tj ET";
+    let unreadable = [
+        ("a form that does not decode", "/Fm0 Do", "/Filter /DCTDecode"),
+        ("a form that does not parse", "/Fm0 Do", ""),
+        ("a name that the resources lack", "/Gone Do", ""),
+        ("a form that is not there", "/Missing Do", ""),
+        ("forms nested too deep", "/D0 Do", ""),
+    ];
+    for (case, draw, filter) in unreadable {
+        let first = if case == "a form that does not parse" {
+            "BT (vvvvvvvv"
+        } else {
+            shown
+        };
+        let doc = page_with_unreadable_form(&format!("{hidden} {draw}"), first, filter);
+        assert_eq!(doc.text_layer_invisible_ratio(0).to_bits(), 0.0f32.to_bits(), "{case}");
+    }
+    // A form that stops in the middle leaves the whole page unknown, however often it is drawn.
+    let doc = page_with_unreadable_form(&format!("{hidden} /Fm0 Do /Fm0 Do"), "/Fm1 Do /Gone Do", "");
+    assert_eq!(
+        doc.text_layer_invisible_ratio(0).to_bits(),
+        0.0f32.to_bits(),
+        "partial form"
+    );
+}
+
+/// Like `page_with_forms`, with `filter` on `/Fm0`, a `/Missing` name that points to no object, and a
+/// chain `/D0`, `/D1`, ... of forms that draw each other and end below the depth limit.
+fn page_with_unreadable_form(content: &str, first: &str, filter: &str) -> PdfDocument {
+    const CHAIN: usize = 18;
+    let font = "/Font <</F1 <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>>";
+    let chain: String = (0..CHAIN)
+        .map(|level| format!(" /D{level} {} 0 R", level + 7))
+        .collect();
+    let resources = format!("<<{font} /XObject <</Fm0 5 0 R /Fm1 6 0 R /Missing 99 0 R{chain}>>>>");
+    let form = format!("/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources {resources}");
+    let mut bodies = vec![
+        b"<</Type /Catalog /Pages 2 0 R>>".to_vec(),
+        b"<</Type /Pages /Kids [3 0 R] /Count 1>>".to_vec(),
+        format!("<</Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources {resources}>>")
+            .into_bytes(),
+        stream_object("", content.as_bytes()),
+        stream_object(&format!("{form} {filter}"), first.as_bytes()),
+        stream_object(&form, b"q Q"),
+    ];
+    for level in 0..CHAIN {
+        let draw = if level + 1 < CHAIN {
+            format!("/D{} Do", level + 1)
+        } else {
+            "BT /F1 12 Tf (vvvvvvvv) Tj ET".to_string()
+        };
+        bodies.push(stream_object(&form, draw.as_bytes()));
+    }
+    PdfDocument::from_bytes(pdf_from_objects(&bodies)).expect("fixture must open")
+}

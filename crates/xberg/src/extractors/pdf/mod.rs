@@ -4727,8 +4727,17 @@ impl PdfExtractor {
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        if extraction_method == ExtractionMethod::Native {
-            crate::extraction::image_ocr::pdf_gap::publish(native_output.image_gap);
+        {
+            // A page of a mixed document that OCR did not read still prints its layer beside its
+            // pictures, so the layer words go out for that document too. ~keep
+            let published = match extraction_method {
+                ExtractionMethod::Native => native_output.image_gap,
+                _ => crate::extraction::image_ocr::pdf_gap::Published {
+                    layer_words: native_output.image_gap.layer_words,
+                    ..Default::default()
+                },
+            };
+            crate::extraction::image_ocr::pdf_gap::publish(published);
         }
         Ok(doc)
     }

@@ -339,6 +339,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** text tagged as a layout artifact (`/Artifact << /Type /Layout >>`) is no longer dropped. Between the
+  page margins it is ordinary text. In the top margin it needs `include_headers`; in the bottom margin,
+  `include_headers` or `include_footers`. Table headings in the top margin are kept with the table. A run that
+  holds only dots, dashes or symbols stays dropped, as does text under the tag that is invisible by its render
+  mode or white on an unpainted page. A layout tag nested in another artifact does not print that artifact's
+  text, and a layout run does not join the text of another artifact on its line. Text cut off by a clip path is
+  still printed, tagged or not. In the Rust API, invisible layout text has the new artifact type
+  `UnpaintedLayout`: an exhaustive `match` on the public enum `ArtifactType` outside this
+  repository stops compiling until it has an arm for the new type (#4796).
+- **pdf:** the words of a scan's invisible text layer are no longer glued together. A page that holds a few short strings out of order is rebuilt from string positions. When its strings are words and at least half of its text is invisible, the rebuild now writes a space between any two of them, except beside Chinese, Japanese and Korean characters, in scripts without spaces, before a combining mark, inside a number and at punctuation that attaches to its word. Every other page reads as before. A text layer inside a Form XObject counts too (#4803).
+- **pdf:** a page that prints its text layer no longer prints the words of its pictures a second time, as on a scan stored in several pieces. OCR of an embedded picture now leaves out the words that the page prints from the text layer under that picture. A line stays whole when the page prints only some of the copies of one of its words. A picture that the page paints several times at one place prints its text once. `images[].ocr_result` still holds the whole read (#4897).
 - **pdf:** a vertical-writing text column whose lower end runs past the page bottom or into the configured bottom margin is kept instead of dropped as footer furniture. The page margin filter measures an upright vertical span at the middle of its column rather than treating its lower edge as a horizontal baseline (#4908).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 - **android:** the Android libraries link the C++ standard library statically. The published `xberg-android` AAR needed `libc++_shared.so` without shipping it, so it failed to load in apps that did not bring their own. The AAR release gate now rejects a `NEEDED` library that is neither an Android system library nor packaged in the AAR.
