@@ -344,7 +344,14 @@ impl OrgModeExtractor {
     ///
     /// Handles headings, paragraphs, lists, code blocks, tables, inline links,
     /// and footnote references.
+    #[cfg(test)]
     pub(crate) fn build_internal_document(org_text: &str) -> InternalDocument {
+        let mut budget = SecurityBudget::with_defaults();
+        Self::build_internal_document_with_budget(org_text, &mut budget)
+    }
+
+    /// [`Self::build_internal_document`] with a caller-supplied security budget.
+    fn build_internal_document_with_budget(org_text: &str, budget: &mut SecurityBudget) -> InternalDocument {
         let mut b = InternalDocumentBuilder::new("orgmode");
         let lines: Vec<&str> = org_text.lines().collect();
         let mut i = 0;
@@ -396,6 +403,7 @@ impl OrgModeExtractor {
 
         let mut pending_caption: Option<String> = None;
         let mut pending_name: Option<String> = None;
+        let mut warned_table_cells = false;
         let mut no_comment_closers_remain = false;
 
         while i < lines.len() {
@@ -644,31 +652,21 @@ impl OrgModeExtractor {
             }
 
             if trimmed.starts_with('|') && trimmed.ends_with('|') {
-                let mut table_cells: Vec<Vec<String>> = Vec::new();
-                let mut has_header_separator = false;
-                while i < lines.len() {
-                    let t = lines[i].trim();
-                    if !t.starts_with('|') || !t.ends_with('|') {
-                        break;
-                    }
-                    if Self::is_org_table_horizontal_line(t) {
-                        has_header_separator |= !table_cells.is_empty();
-                        i += 1;
-                        continue;
-                    }
-                    let cells: Vec<String> = t
-                        .split('|')
-                        .map(|cell| cell.trim().to_string())
-                        .filter(|cell| !cell.is_empty())
-                        .collect();
-                    if !cells.is_empty() {
-                        table_cells.push(cells);
-                    }
-                    i += 1;
-                }
-                if !table_cells.is_empty() {
-                    let element_idx = Self::push_org_table(&mut b, table_cells, has_header_separator);
+                let (table_idx, truncated) = Self::parse_org_table(&mut b, &lines, &mut i, budget);
+                if let Some(element_idx) = table_idx {
                     Self::attach_pending_caption_and_name(&mut b, element_idx, &mut pending_caption, &mut pending_name);
+                }
+                if truncated && !warned_table_cells {
+                    warned_table_cells = true;
+                    let max = budget.max_table_cells();
+                    b.add_warning(crate::core::diagnostics::warning(
+                        ORGMODE_WARNING_SOURCE,
+                        format!(
+                            "Org table cells, including padding to the widest row, exceeded the {max}-cell limit \
+                             (`security_limits.max_table_cells`); the table stopped at the limit and remaining rows \
+                             were dropped"
+                        ),
+                    ));
                 }
                 continue;
             }
@@ -835,6 +833,70 @@ impl OrgModeExtractor {
         }
 
         b.build()
+    }
+
+    /// Parse the contiguous Org table at `lines[*i]`, charging each row's padded cell count
+    /// (rows × widest accepted row) to `budget` (`security_limits.max_table_cells`).
+    ///
+    /// Stops the table at the first row that would exceed the remaining budget and consumes the
+    /// rest of the table block without retaining it. Returns the created table element, if any,
+    /// and whether the table was truncated.
+    fn parse_org_table(
+        b: &mut InternalDocumentBuilder,
+        lines: &[&str],
+        i: &mut usize,
+        budget: &mut SecurityBudget,
+    ) -> (Option<u32>, bool) {
+        let mut table_cells: Vec<Vec<String>> = Vec::new();
+        let mut has_header_separator = false;
+        let mut widest_row = 0usize;
+        let mut charged_cells = 0usize;
+        let mut stopped = false;
+
+        while *i < lines.len() {
+            let t = lines[*i].trim();
+            if !t.starts_with('|') || !t.ends_with('|') {
+                break;
+            }
+            if Self::is_org_table_horizontal_line(t) {
+                has_header_separator |= !table_cells.is_empty();
+                *i += 1;
+                continue;
+            }
+            if stopped {
+                *i += 1;
+                continue;
+            }
+            let cells: Vec<String> = t
+                .split('|')
+                .map(|cell| cell.trim().to_string())
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            if !cells.is_empty() {
+                let row_count = table_cells.len() + 1;
+                let width = widest_row.max(cells.len());
+                let Some(needed) = row_count.checked_mul(width) else {
+                    stopped = true;
+                    *i += 1;
+                    continue;
+                };
+                let growth = needed - charged_cells;
+                if growth > budget.remaining_table_cells() {
+                    stopped = true;
+                } else {
+                    budget
+                        .add_cells(growth)
+                        .expect("table-cell growth fits the remaining budget");
+                    charged_cells = needed;
+                    widest_row = width;
+                    table_cells.push(cells);
+                }
+            }
+            *i += 1;
+        }
+
+        let table_idx = (!table_cells.is_empty()).then(|| Self::push_org_table(b, table_cells, has_header_separator));
+        (table_idx, stopped)
     }
 
     /// Push an Org table while preserving whether the source declared a header separator.
@@ -1275,7 +1337,7 @@ impl InternalDocumentExtractor for OrgModeExtractor {
         // which produces correctly-positioned table elements. A second `extract_tables` tree walk
         // used to raw-push the same tables again, doubling `counts.tables` in structured output
         // without contributing anything to rendered output.
-        let mut doc = Self::build_internal_document(&org_text);
+        let mut doc = Self::build_internal_document_with_budget(&org_text, &mut budget);
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
         if decoded_lossily {
@@ -1528,6 +1590,75 @@ mod tests {
         assert_eq!(
             crate::rendering::render_markdown(&document),
             "|  |  |\n| --- | --- |\n| Alice | 30 |\n| Bob | 40 |\n"
+        );
+    }
+
+    /// #5015: many short rows followed by one wide row pad every row to the wide row's width.
+    /// The budget accepts all short rows, then rejects the wide row because its padded total
+    /// (1001 rows × 1000 columns) exceeds the cell budget; only the short rows remain.
+    #[tokio::test]
+    async fn should_stop_an_org_table_when_padded_rows_exceed_max_table_cells() {
+        let n = 1000;
+        let org_text = format!("{}{}|", "| a |\n".repeat(n), "|a".repeat(n));
+        let config = ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_table_cells: 100_000,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let doc = OrgModeExtractor::new()
+            .extract_content(org_text.as_bytes(), "text/x-org", &config)
+            .await
+            .expect("extraction should truncate the table instead of failing");
+
+        assert_eq!(doc.tables.len(), 1);
+        assert_eq!(
+            doc.tables[0].cells.len(),
+            n,
+            "the short rows fit the budget and the wide row is rejected"
+        );
+        assert!(
+            doc.tables[0].cells.iter().all(|row| row.len() == 1 && row[0] == "a"),
+            "only the short rows remain and the wide row is absent"
+        );
+        let markdown = crate::rendering::render_markdown(&doc);
+        assert!(
+            markdown.len() < 10_000,
+            "output must stay bounded, got {} bytes",
+            markdown.len()
+        );
+        let warnings = orgmode_warnings(&doc);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("security_limits.max_table_cells"),
+            "warning must name the limit, got {warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_preserve_a_normal_org_table_within_max_table_cells() {
+        let org_text = b"| Name | Age |\n|------+-----|\n| Alice | 30 |\n";
+        let config = ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_table_cells: 4,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let doc = OrgModeExtractor::new()
+            .extract_content(org_text, "text/x-org", &config)
+            .await
+            .expect("extraction should succeed");
+
+        assert_eq!(doc.tables.len(), 1);
+        assert_eq!(doc.tables[0].cells.len(), 2);
+        assert!(orgmode_warnings(&doc).is_empty(), "{:?}", orgmode_warnings(&doc));
+        assert_eq!(
+            crate::rendering::render_markdown(&doc),
+            "| Name | Age |\n| --- | --- |\n| Alice | 30 |\n"
         );
     }
 
