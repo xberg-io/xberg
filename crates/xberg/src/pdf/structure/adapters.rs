@@ -2012,6 +2012,7 @@ fn make_ocr_pdf_line(
         dominant_font_size: font_size,
         is_bold,
         is_monospace: false,
+        end: Default::default(),
     }
 }
 

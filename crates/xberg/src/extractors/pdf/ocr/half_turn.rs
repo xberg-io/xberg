@@ -226,6 +226,7 @@ mod tests {
                 dominant_font_size: 10.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             })
             .collect();
         PdfParagraph {
