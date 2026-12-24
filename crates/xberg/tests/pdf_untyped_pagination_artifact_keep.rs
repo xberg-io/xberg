@@ -357,6 +357,15 @@ fn layout_line_numbers_that_run_into_a_margin_band_are_kept_in_every_mode() {
     }
 }
 
+/// A margin line is kept or dropped whole: layout words beside a kept line number stay with it.
+#[test]
+fn layout_words_beside_a_kept_line_number_stay_with_it() {
+    let mut page = transcript_page([0, 0, 612, 792], 0, 60);
+    page.lines
+        .push(cell_at(page.media_box, 0, Some(LAYOUT), 60, 440, "Volume Nine"));
+    assert_count(&[page], "Volume Nine", "words beside line number 1", |_| 1);
+}
+
 /// The running lines of a transcript page follow the settings: a tagged running head, and a page number under the
 /// layout tag that stands in the middle or in the column of line numbers at another distance.
 #[test]
