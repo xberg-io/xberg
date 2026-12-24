@@ -32,11 +32,13 @@ struct Pin {
 
 fn pin_of(doc: &xberg::ExtractedDocument) -> Pin {
     let json = |value: &dyn erased_json::Json| fnv1a(value.to_json().as_bytes());
+    // `Arc<T>` is `Serialize` only with serde's `rc` feature, which not every build enables. ~keep
+    let tables: Vec<_> = doc.tables.iter().map(std::sync::Arc::as_ref).collect();
     Pin {
         content_len: doc.content.len(),
         content: fnv1a(doc.content.as_bytes()),
         tables: doc.tables.len(),
-        tables_digest: json(&doc.tables),
+        tables_digest: json(&tables),
         pages: doc.pages.as_ref().map_or(0, Vec::len),
         pages_digest: json(&doc.pages),
         metadata: json(&doc.metadata),

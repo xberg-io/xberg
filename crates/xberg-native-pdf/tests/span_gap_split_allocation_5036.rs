@@ -2,7 +2,8 @@
 //! to its square: every glyph of such a string becomes its own span (#5036). Own binary, so the
 //! counting allocator sees only this test.
 
-#[allow(dead_code)]
+#![allow(clippy::print_stdout)]
+
 mod common;
 
 use std::alloc::{GlobalAlloc, Layout, System};
