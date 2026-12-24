@@ -40,6 +40,9 @@ pub(super) fn join(
 /// Insert each line before the element that starts with the read line it precedes.
 fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &str)]) {
     let read_lines: Vec<&str> = read.trim_end().lines().collect();
+    // The lines that precede the whole read lead the document: its first element need not start
+    // with the first read line. ~keep
+    let mut leading = 0;
     for &(before, line) in placed {
         let element = InternalElement::text(
             ElementKind::OcrText {
@@ -48,18 +51,47 @@ fn insert_lines(document: &mut InternalDocument, read: &str, placed: &[(usize, &
             line,
             0,
         );
-        let target = read_lines.get(before).and_then(|next| {
-            let next = next.trim();
-            document
-                .elements
-                .iter()
-                .position(|element| element.text.lines().next().is_some_and(|first| first.trim() == next))
-        });
+        let target = match before {
+            0 => Some(leading),
+            _ => read_lines.get(before).and_then(|next| {
+                let next = next.trim();
+                document
+                    .elements
+                    .iter()
+                    .position(|element| element.text.lines().next().is_some_and(|first| first.trim() == next))
+            }),
+        };
+        leading += usize::from(before == 0);
         match target.filter(|_| document.relationships.is_empty()) {
             Some(at) => document.elements.insert(at, element),
             None => {
                 document.push_element(element);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn element(text: &str) -> InternalElement {
+        let level = crate::types::ocr_elements::OcrElementLevel::Block;
+        InternalElement::text(ElementKind::OcrText { level }, text, 0)
+    }
+
+    #[test]
+    fn lines_above_the_read_lead_the_document_in_their_order() {
+        // The first element renders more than one read line, so no element starts with the first one. ~keep
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element("table"));
+        document.push_element(element("total"));
+        insert_lines(
+            &mut document,
+            "apples\n12\ntotal",
+            &[(0, "Title"), (0, "Subtitle"), (3, "End")],
+        );
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["Title", "Subtitle", "table", "total", "End"]);
     }
 }

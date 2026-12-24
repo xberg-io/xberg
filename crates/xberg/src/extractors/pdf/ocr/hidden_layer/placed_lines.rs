@@ -46,23 +46,27 @@ pub(in crate::extractors::pdf::ocr) fn place_lines<'a>(
     boxes: Option<&PageLineBoxes>,
 ) -> (String, Vec<(usize, &'a str)>) {
     let read_lines: Vec<&str> = read.trim_end().lines().collect();
-    let centre = |lines: &[LineAt], key: &str| {
-        lines
-            .iter()
-            .find(|line| line.key == key)
-            .map(|line| (line.bbox.top + line.bbox.bottom) / 2.0)
-    };
+    let middle = |line: &LineAt| (line.bbox.top + line.bbox.bottom) / 2.0;
+    let centre = |lines: &[LineAt], key: &str| lines.iter().find(|line| line.key == key).map(middle);
     let read_centres: Vec<Option<f32>> = read_lines
         .iter()
         .map(|line| boxes.and_then(|boxes| centre(&boxes.ocr, &line_key(line))))
         .collect();
+    // The vertical axis points up: a line below `height` has a lower centre. A line above every box of
+    // the read precedes all of it, also the read lines that have no box of their own. ~keep
+    let index_in_read = |height: f32| {
+        let ocr = &boxes?.ocr;
+        if !ocr.is_empty() && ocr.iter().all(|read| middle(read) < height) {
+            return Some(0);
+        }
+        read_centres.iter().position(|y| y.is_some_and(|y| y < height))
+    };
     let mut placed: Vec<(usize, &str)> = missing
         .iter()
         .map(|&line| {
-            // The vertical axis points up: a line below `height` has a lower centre. ~keep
             let before = boxes
                 .and_then(|boxes| centre(&boxes.layer, &line_key(line)))
-                .and_then(|height| read_centres.iter().position(|y| y.is_some_and(|y| y < height)));
+                .and_then(index_in_read);
             (before.unwrap_or(read_lines.len()), line.trim())
         })
         .collect();
@@ -142,6 +146,22 @@ mod tests {
         let (text, placed) = place_lines("above\nbelow", &["Figure 2"], Some(&boxes));
         assert_eq!(text, "above\nFigure 2\nbelow");
         assert_eq!(placed, vec![(1, "Figure 2")]);
+    }
+
+    #[test]
+    fn a_line_above_a_read_of_one_cell_a_line_precedes_all_of_it() {
+        // The read prints a table one cell a line, so only its last line has a box of its own. ~keep
+        let boxes = PageLineBoxes {
+            layer: vec![at("Report introduction", 750.0), at("End of report", 30.0)],
+            ocr: vec![at("apples 12 13", 500.0), at("total", 300.0)],
+        };
+        let (text, placed) = place_lines(
+            "apples\n12\n13\ntotal",
+            &["Report introduction", "End of report"],
+            Some(&boxes),
+        );
+        assert_eq!(text, "Report introduction\napples\n12\n13\ntotal\nEnd of report");
+        assert_eq!(placed, vec![(0, "Report introduction"), (4, "End of report")]);
     }
 
     #[test]

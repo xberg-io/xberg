@@ -838,8 +838,8 @@ async fn an_extraction_past_half_of_its_time_limit_names_the_pages_it_did_not_ch
     assert_eq!(
         warnings,
         [
-            "The check for text in pictures stopped at half of extraction_timeout_secs, so 1 pages keep their \
-          text layer."
+            "The check for text in pictures reached its share of extraction_timeout_secs, so 1 pages were \
+          not checked for text in pictures."
         ]
     );
 }

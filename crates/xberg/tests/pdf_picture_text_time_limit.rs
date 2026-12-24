@@ -52,7 +52,7 @@ impl OcrBackend for Slow {
         true
     }
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> xberg::Result<xberg::ExtractedDocument> {
-        tokio::time::sleep(Duration::from_secs(20)).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
         Ok(xberg::ExtractedDocument::default())
     }
 }
@@ -112,6 +112,11 @@ fn pdf(short: usize, mode: u8) -> Vec<u8> {
              /Resources << /Font << /F1 4 0 R >> /XObject << /Im0 5 0 R >> >> /Contents {stream} 0 R >>"
         )
     }));
+    document(&objects)
+}
+
+/// A file of `objects`, numbered from 1, the first one its catalog.
+fn document(objects: &[String]) -> Vec<u8> {
     let mut bytes = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -128,7 +133,8 @@ fn pdf(short: usize, mode: u8) -> Vec<u8> {
     bytes
 }
 
-/// Extracts `pdf` with the slow backend and a time limit of five seconds.
+/// Extracts `pdf` with the slow backend and a time limit of thirty seconds. The check may use a tenth of it,
+/// enough for both pages in a debug build on a loaded host. ~keep
 async fn extract_within_limit(pdf: Vec<u8>) -> xberg::Result<xberg::ExtractionResult> {
     register_ocr_backend(Arc::new(Slow)).unwrap();
     let _registered = Registered;
@@ -138,7 +144,7 @@ async fn extract_within_limit(pdf: Vec<u8>) -> xberg::Result<xberg::ExtractionRe
             ..Default::default()
         }),
         use_cache: false,
-        extraction_timeout_secs: Some(5),
+        extraction_timeout_secs: Some(30),
         ..Default::default()
     };
     xberg::extract(ExtractInput::from_bytes(pdf, "application/pdf", None), &config).await
@@ -184,6 +190,122 @@ async fn a_page_the_structure_checks_send_keeps_the_time_limit() {
         warnings.iter().any(|warning| warning.contains(FINISHED_PAGES))
             && !warnings.iter().any(|warning| warning.contains(KEPT_PAGES)),
         "the time limit acts as it does without the new read: {warnings:?}"
+    );
+}
+
+/// Heavy pages enough that their check renders would take far longer than the limit below.
+const HEAVY_PAGES: usize = 60;
+/// Pairs of fills of the whole page. Each pair costs the check render and costs the text read nothing.
+const FILL_PAIRS: usize = 100;
+const LIMIT_SECS: u64 = 40;
+/// More than half of the limit, so the read fits only when the check leaves most of the limit to it.
+const READ_TIME: Duration = Duration::from_secs(24);
+const READ_TEXT: &str = "Read from the picture";
+
+/// Returns `READ_TEXT` after `READ_TIME`.
+struct Steady;
+
+impl Plugin for Steady {
+    fn name(&self) -> &str {
+        BACKEND
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_owned()
+    }
+    fn initialize(&self) -> xberg::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> xberg::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl OcrBackend for Steady {
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> xberg::Result<xberg::ExtractedDocument> {
+        tokio::time::sleep(READ_TIME).await;
+        let mut document = xberg::ExtractedDocument::default();
+        document.content = READ_TEXT.to_owned();
+        document.mime_type = "text/plain".into();
+        Ok(document)
+    }
+}
+
+/// `HEAVY_PAGES` pages of ordinary text over many fills, which only the check for text in pictures
+/// renders, and then one page that the structure checks send to OCR.
+fn long_document() -> Vec<u8> {
+    let fills = format!("0 g 0 0 {WIDTH} {HEIGHT} re f 1 g 0 0 {WIDTH} {HEIGHT} re f\n").repeat(FILL_PAIRS);
+    let body: String = BODY.iter().map(|line| format!("0 -8 Td ({line}) Tj\n")).collect();
+    let heavy = format!("{fills}BT 0 g /F1 6 Tf 20 380 Td ({NATIVE}) Tj\n{body}ET\n");
+    let picture = scan();
+    let kids: String = (0..=HEAVY_PAGES).map(|page| format!("{} 0 R ", 7 + page)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", HEAVY_PAGES + 1),
+        format!("<< /Length {} >>\nstream\n{heavy}\nendstream", heavy.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        format!(
+            "<< /Type /XObject /Subtype /Image /Width {WIDTH} /Height {HEIGHT} /ColorSpace /DeviceGray /BitsPerComponent 8 \
+             /Filter /ASCIIHexDecode /Length {} >>\nstream\n{picture}\nendstream",
+            picture.len()
+        ),
+        content(&[], 0),
+    ];
+    objects.extend((0..=HEAVY_PAGES).map(|page| {
+        let stream = if page < HEAVY_PAGES { 3 } else { 6 };
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {WIDTH} {HEIGHT}] \
+             /Resources << /Font << /F1 4 0 R >> /XObject << /Im0 5 0 R >> >> /Contents {stream} 0 R >>"
+        )
+    }));
+    document(&objects)
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn the_check_of_many_heavy_pages_leaves_the_limit_to_the_page_sent_to_ocr() {
+    register_ocr_backend(Arc::new(Steady)).unwrap();
+    let _registered = Registered;
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND.to_owned(),
+            ..Default::default()
+        }),
+        use_cache: false,
+        extraction_timeout_secs: Some(LIMIT_SECS),
+        ..Default::default()
+    };
+    let input = ExtractInput::from_bytes(long_document(), "application/pdf", None);
+
+    let output = xberg::extract(input, &config)
+        .await
+        .expect("the time limit is not an error");
+
+    let result = &output.results[0];
+    assert!(
+        result.content.contains(READ_TEXT),
+        "the page sent to OCR is read: {:?}",
+        result.processing_warnings
+    );
+    assert_eq!(
+        result.content.matches(NATIVE).count(),
+        HEAVY_PAGES,
+        "every heavy page keeps its text: {:?}",
+        result.processing_warnings
+    );
+    assert!(
+        result
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("not checked for text in pictures")),
+        "{:?}",
+        result.processing_warnings
     );
 }
 

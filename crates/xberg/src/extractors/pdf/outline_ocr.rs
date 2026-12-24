@@ -2,6 +2,7 @@ use super::extraction::OutlinedPages;
 use crate::core::config::ExtractionConfig;
 use crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION;
 use crate::types::PageBoundary;
+use web_time::{Duration, Instant};
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::elements::{PathContent, PathOperation};
 use xberg_native_pdf::geometry::Rect;
@@ -19,6 +20,9 @@ const MIN_MARKS_PER_NATIVE_CHARACTER: usize = 2;
 /// The check render walks a page of spot colour once for each path paint. This many pixels of walk is
 /// about 500 paints on a letter page; a page that needs more stays native.
 const MAX_CHECK_PLANE_PIXELS: u64 = 1 << 29;
+/// The check renders of one document take at most this part of the time limit: the reads the result
+/// needs come after them.
+const CHECK_SHARE_OF_TIME_LIMIT: u32 = 10;
 
 // An outlined 12 pt serif row costs about 1600 operators and 55 KiB; the budget holds a dense page of rows.
 // At about 35 bytes an operator, the million operators of the limit below are about 35 MB: the byte
@@ -61,6 +65,8 @@ pub(super) fn candidates(
     let max_bytes = super::ocr::preview_byte_limit(config);
     let mut pages = OutlinedPages::default();
     let mut unchecked = 0;
+    let budget = check_budget(config);
+    let mut spent = Duration::ZERO;
     for (page, margin_only, hidden, added) in boundaries
         .iter()
         .take_while(|_| config.cancel_token.as_ref().is_none_or(|token| !token.is_cancelled()))
@@ -94,11 +100,14 @@ pub(super) fn candidates(
             }
             // The pages below are those the checks above leave: the measure of uncovered marks only adds, so it
             // is the part that gives way to the time limit. ~keep
-            if limit_is_close(config) {
+            if budget.is_some_and(|budget| spent >= budget) || limit_is_close(config) {
                 unchecked += 1;
                 return None;
             }
-            added_page(doc, index, max_bytes, allowance).then(|| {
+            let start = Instant::now();
+            let added = added_page(doc, index, max_bytes, allowance);
+            spent += start.elapsed();
+            added.then(|| {
                 let hidden = super::ocr::VisibleRasterProof::paints_no_text(doc, index);
                 (page, margin_only || hidden, hidden, true)
             })
@@ -131,6 +140,20 @@ pub(super) fn candidates(
 /// stand for.
 fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize) -> bool {
     uncovered::measure(doc, index, max_bytes, MAX_CHECK_PLANE_PIXELS).is_some_and(|ink| sends(ink, allowance))
+}
+
+/// The time that the check renders of one document may take. `None` without a time limit.
+fn check_budget(config: &ExtractionConfig) -> Option<Duration> {
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    {
+        let limit = config.cancel_token.as_ref()?.time_limit()?;
+        Some(limit / CHECK_SHARE_OF_TIME_LIMIT)
+    }
+    #[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    {
+        let _ = config;
+        None
+    }
 }
 
 /// Whether an optional check must stop, so that it does not take the time that the result needs.

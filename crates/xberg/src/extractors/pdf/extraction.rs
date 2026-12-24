@@ -1564,8 +1564,8 @@ pub(crate) fn extract_all_from_native_document(
         extraction_warnings.push(crate::types::ProcessingWarning {
             source: std::borrow::Cow::Borrowed("pdf_time_limit"),
             message: std::borrow::Cow::Owned(format!(
-                "The check for text in pictures stopped at half of extraction_timeout_secs, so {} pages keep \
-                 their text layer.",
+                "The check for text in pictures reached its share of extraction_timeout_secs, so {} pages were \
+                 not checked for text in pictures.",
                 outlined_ocr_pages.unchecked
             )),
         });

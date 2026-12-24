@@ -369,6 +369,18 @@ impl CancellationToken {
         limit.is_some_and(|(armed, deadline)| armed.elapsed() >= deadline.saturating_duration_since(Instant::now()))
     }
 
+    /// The whole time limit, from the moment it was armed to its deadline.
+    #[cfg(all(
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn time_limit(&self) -> Option<std::time::Duration> {
+        let limit = self.stop.armed.get().zip(self.stop.deadline.get());
+        limit.map(|(armed, deadline)| deadline.saturating_duration_since(*armed))
+    }
+
     /// A time limit that started `used` ago and ends `left` from now.
     #[cfg(all(
         test,
