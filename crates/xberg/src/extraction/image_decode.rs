@@ -884,7 +884,7 @@ pub(crate) fn picture_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> (
         return (data.clone(), None);
     };
     let other_backgrounds = &content_backgrounds(&rgba)[1..];
-    let mixed_ink = (!other_backgrounds.is_empty()).then(|| MixedInkPicture {
+    let mixed_ink = (!other_backgrounds.is_empty()).then_some(MixedInkPicture {
         rgba,
         has_color,
         other_backgrounds,
