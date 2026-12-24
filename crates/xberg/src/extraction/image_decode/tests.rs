@@ -865,6 +865,66 @@ fn flatten_alpha_for_ocr_composites_mixed_ink_onto_a_midtone() {
     );
 }
 
+/// Issue #5030: a plot saved with a transparent white margin around an opaque white page has its
+/// white page counted as light ink. The hidden light canvas means the page is the background, not
+/// light ink, so the margin composites onto white rather than a midtone that washes out labels.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_keeps_a_transparent_white_margin_plot_on_white() {
+    let mut plot = image::RgbaImage::from_pixel(3, 1, image::Rgba([255, 255, 255, 0]));
+    plot.put_pixel(1, 0, image::Rgba([255, 255, 255, 255]));
+    plot.put_pixel(2, 0, image::Rgba([10, 20, 30, 255]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(plot));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(
+        flattened.get_pixel(0, 0).0,
+        [255, 255, 255],
+        "the transparent white margin composites onto the white page"
+    );
+    assert_eq!(flattened.get_pixel(1, 0).0, [255, 255, 255], "the white page is kept");
+    assert_eq!(flattened.get_pixel(2, 0).0, [10, 20, 30], "the dark label is kept");
+}
+
+/// Issue #4716 with a transparent white canvas: light-only multicolour ink is still the picture's
+/// ink, not a white page background. Only a mixed dark-and-light picture may use the hidden light
+/// canvas to pick white; light-only ink composites onto black so it stays visible to OCR.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+#[test]
+fn flatten_alpha_for_ocr_composites_light_only_ink_on_a_transparent_white_canvas_onto_black() {
+    let mut content = image::RgbaImage::from_pixel(3, 1, image::Rgba([255, 255, 255, 0]));
+    content.put_pixel(0, 0, image::Rgba([250, 250, 250, 255]));
+    content.put_pixel(1, 0, image::Rgba([200, 220, 240, 255]));
+    let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(content));
+
+    let out = super::flatten_alpha_for_ocr(&data, &SecurityLimits::default());
+    let flattened = image::load_from_memory(&out).expect("decode flattened PNG").into_rgb8();
+
+    assert_eq!(
+        flattened.get_pixel(0, 0).0,
+        [250, 250, 250],
+        "the first light label is kept"
+    );
+    assert_eq!(
+        flattened.get_pixel(1, 0).0,
+        [200, 220, 240],
+        "the second light label is kept"
+    );
+    assert_eq!(
+        flattened.get_pixel(2, 0).0,
+        [0, 0, 0],
+        "light-only ink puts the transparent white canvas on black"
+    );
+}
+
 /// A flat colour layer shaped only by its alpha still reaches OCR composited onto a background.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),

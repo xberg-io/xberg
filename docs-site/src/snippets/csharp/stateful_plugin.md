@@ -25,7 +25,7 @@ public class StatefulPostProcessor : IPostProcessor
     public bool ShouldProcess(ExtractedDocument result, ExtractionConfig config) => true;
     public ulong EstimatedDurationMs(ExtractedDocument result) => 5;
 
-    public void Process(ExtractedDocument result, ExtractionConfig config)
+    public ExtractedDocument Process(ExtractedDocument result, ExtractionConfig config)
     {
         lock (_lock)
         {
@@ -33,6 +33,7 @@ public class StatefulPostProcessor : IPostProcessor
             _cache["last_mime"] = result.MimeType;
         }
         result.Metadata.Additional["call_count"] = JsonSerializer.SerializeToElement(_callCount);
+        return result;
     }
 }
 ```
