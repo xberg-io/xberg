@@ -276,7 +276,8 @@
 /// Invalidate cached PDFs whose trailer literal /ID or in-place /Encrypt strings with non-UTF-8 bytes were lossily decoded before key derivation (#4980). ~keep
 /// Invalidate cached OCR results of declined Plain pages that omitted a table's dropped section label or another line only the page elements held (#4971). ~keep
 /// Invalidate cached tagged PDFs whose reading order or roles ignored marked-content streams and /RoleMap chains. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 173;
+/// Invalidate cached PDFs whose layout reading order changed with the docling head and predecessor sorting. ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 174;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
