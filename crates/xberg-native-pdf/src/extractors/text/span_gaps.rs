@@ -73,6 +73,7 @@ type MeasuredGlyphs = (Vec<(usize, char)>, Vec<f32>, bool);
 fn measure_glyphs(span: &TextSpan) -> Option<MeasuredGlyphs> {
     let chars: Vec<(usize, char)> = span.text.char_indices().collect();
     if chars.len() < 2
+        || span.text.len() > MAX_WORD_SPLIT_BYTES
         || span.wmode != 0
         || span.rotation_degrees != 0.0
         || span.mirrored

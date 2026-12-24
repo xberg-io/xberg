@@ -3043,6 +3043,10 @@ mod run;
 mod script_stack;
 mod setup;
 mod span_gaps;
+
+/// Longest run of tracked text that is split into words. Every word costs later assembly time that
+/// grows with the run, quadratic in all for one long string, so a longer run stays one word. ~keep
+const MAX_WORD_SPLIT_BYTES: usize = 32_767;
 mod span_merging;
 mod span_ordering;
 pub use ordering_snap::script_stacks;

@@ -16,6 +16,8 @@ fn a_tj_array_string_past_32767_bytes_is_read_whole() {
     let content = format!("BT /Helvetica 1 Tf 10 100 Td [({}) -10 (z)] TJ ET", "a".repeat(LONG));
     let text = build_and_extract_page0(&content);
     assert_eq!(text.matches('a').count(), LONG);
+    assert_eq!(text.matches('z').count(), 1);
+    assert!(text.trim_end().ends_with('z'), "the element after the long string follows it");
 }
 
 /// Splitting a longer tracked string into words takes quadratic time.

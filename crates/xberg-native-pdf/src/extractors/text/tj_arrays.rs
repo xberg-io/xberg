@@ -462,9 +462,6 @@ impl<'doc> TextExtractor<'doc> {
         let state = self.state_stack.current();
         let tracking = state.char_space * (state.horizontal_scaling / 100.0);
         const COLUMN_TRACKING_EM: f32 = 2.0;
-        // Every inferred word costs later assembly time that grows with the run, quadratic in all for one
-        // long string; past this length the string stays one word. ~keep
-        const MAX_SPLIT_BYTES: usize = 32_767;
         let can_split = state.font_size > 0.0
             && state.char_space >= state.font_size * COLUMN_TRACKING_EM
             && tracking.is_finite()
@@ -473,7 +470,7 @@ impl<'doc> TextExtractor<'doc> {
             && buffer.rotation_degrees == 0.0
             && !buffer.mirrored
             && buffer.render_mode == 0
-            && text.len() <= MAX_SPLIT_BYTES
+            && text.len() <= MAX_WORD_SPLIT_BYTES
             && text
                 .windows(2)
                 .any(|pair| pair[0].is_ascii_alphanumeric() && pair[1].is_ascii_alphanumeric())
