@@ -917,6 +917,8 @@ fn soft_hyphen_shows(previous: Option<char>, next: Option<char>) -> bool {
     match (previous, next) {
         (_, None) => true,
         (_, Some(next)) if next.is_whitespace() => true,
+        // The last soft hyphen of a run decides. ~keep
+        (_, Some('\u{00AD}')) => false,
         (Some(previous), Some(next)) => {
             !previous.is_whitespace() && !(previous.is_alphabetic() && next.is_alphabetic())
         }
@@ -981,7 +983,8 @@ pub(super) fn normalize_text_encoding_with_inferred_spaces<'a>(
         let (old_byte, ch) = chars[index];
         match ch {
             '\u{00AD}' => {
-                let previous = index.checked_sub(1).map(|before| chars[before].1);
+                // The character written before this one, as `normalize_text_encoding` sees it. ~keep
+                let previous = normalized.get(..new_byte).and_then(|head| head.chars().next_back());
                 if soft_hyphen_shows(previous, chars.get(index + 1).map(|&(_, next)| next)) {
                     new_byte += 1;
                 }
@@ -1199,6 +1202,19 @@ mod tests {
             "SS-2541-03-M"
         );
         assert_eq!(normalize_text_encoding("2023\u{00AD}06\u{00AD}15"), "2023-06-15");
+    }
+
+    #[test]
+    fn test_normalize_consecutive_soft_hyphens_in_a_word_are_removed() {
+        assert_eq!(normalize_text_encoding("soft\u{00AD}\u{00AD}ware"), "software");
+        assert_eq!(normalize_text_encoding("soft\u{00AD}\u{00AD}"), "soft-");
+    }
+
+    #[test]
+    fn test_normalize_inferred_spaces_after_a_soft_hyphen_behind_a_control_character() {
+        let (text, spaces) = normalize_text_encoding_with_inferred_spaces("a\u{1}\u{00AD}b c", &[5]);
+        assert_eq!(text, "ab c");
+        assert_eq!(spaces, vec![2]);
     }
 
     #[test]
