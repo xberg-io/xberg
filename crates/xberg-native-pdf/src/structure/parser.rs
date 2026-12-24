@@ -926,11 +926,13 @@ fn resolve_role_map(role_map: &HashMap<String, String>) -> HashMap<String, Strin
             };
             on_path.insert(current, path.len());
             path.push(current);
-            if let Some(&entry) = on_path.get(next) {
-                break (current, Some(entry));
-            }
+            // Before the loop check: a loop through a standard type would otherwise end wherever
+            // the hash order happened to start it. ~keep
             if !is_custom_role(next) {
                 break (next, None);
+            }
+            if let Some(&entry) = on_path.get(next) {
+                break (current, Some(entry));
             }
             current = next;
         };

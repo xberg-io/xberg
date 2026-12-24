@@ -289,9 +289,12 @@
 /// Invalidate cached RST results whose simple tables stopped at a blank line before their closing border and lost rows below it (#4823). ~keep
 /// Invalidate cached PDFs whose word-list panels merged or whose prose split at a column break when a capitalised line decided the join (#4499). ~keep
 /// Invalidate cached OCR results and PDFs whose unbinarized retry dropped repeated words on a split second-read line or joined OCR line words across a line break (#4993). ~keep
+/// Invalidate cached PDFs that read single-glyph vertical-writing columns row by row, printed them twice as a table, or put two columns in one cell (#5046). ~keep
 /// Invalidate cached PDFs whose tracked table cells drawn in one text run fused neighbouring numbers (#5036). ~keep
+/// Invalidate cached PDFs that split a word from an accent at a word start, OCR results that dropped non-English prose lines, and OCR pictures with transparent white margins (#5028, #5030). ~keep
+/// Invalidate cached OCR results and PDFs whose unbinarized retry replaced a right table word with a more confident misread or added fragments from a grainy scan (#5020, #5043). ~keep
 /// Invalidate cached PDFs that ignored annotation entries given by reference. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 188;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 191;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

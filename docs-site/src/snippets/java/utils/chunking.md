@@ -6,7 +6,7 @@ import io.xberg.ExtractionConfig;
 
 ExtractionConfig config = ExtractionConfig.builder()
     .withChunking(ChunkingConfig.builder()
-        .withMaxCharacters(1500L)
+        .withMaxSize(1500L)
         .withOverlap(200L)
         .withEmbedding(EmbeddingConfig.builder()
             .withModel(new EmbeddingModelType.Preset("text-embedding-all-minilm-l6-v2"))
