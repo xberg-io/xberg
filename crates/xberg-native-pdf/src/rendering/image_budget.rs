@@ -13,7 +13,8 @@ impl Failure {
     fn error(&self) -> Error {
         Error::Image(match self {
             Self::Exceeded { required, limit } => format!(
-                "JPEG source image rasters and retained canvas require {required} bytes, exceeding image working budget {limit}"
+                "JPEG source image rasters and retained canvas require {required} bytes, exceeding image working budget \
+                 {limit} (security_limits.max_content_size); raise security_limits.max_content_size to admit the image"
             ),
             Self::Unqualified(reason) => {
                 format!("JPEG source image workspace cannot be admitted within the image budget: {reason}")
