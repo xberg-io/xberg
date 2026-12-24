@@ -15,8 +15,8 @@ fn recognized_document(header_rows: usize, span: Option<[f32; 4]>) -> InternalDo
         &detections,
         &fixture.outcome.tables,
         &fixture.elements,
-        140,
-        100,
+        (140, 100),
+        LayoutFurnitureRetention::default(),
     );
     crate::types::internal::table_grid::attach_recognized_table_grids(&mut document, &fixture.outcome.grid_sidecars(1))
         .unwrap();

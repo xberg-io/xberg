@@ -120,7 +120,7 @@ fn should_show_unavailable_formulas_in_a_sparse_sheet_gh3442() {
     ));
     let mut workbook = calamine::Xlsx::new(Cursor::new(bytes.as_slice())).unwrap();
     assert_eq!(
-        classify_xlsx_sheet_shape(&mut workbook, "Sheet1").unwrap(),
+        classify_xlsx_sheet_shape(&mut workbook, "Sheet1", true).unwrap(),
         XlsxSheetShape::Sparse
     );
 

@@ -358,9 +358,10 @@ fn reduced_peak(frame: &Frame, scale: ReducedScale, encoded: u64) -> Option<u64>
 }
 
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-pub(crate) fn decode_sequential_gray_jpeg(
+pub(crate) fn decode_sequential_luma_jpeg(
     bytes: &[u8],
     dimensions: (u32, u32),
+    components: usize,
     max_working_bytes: usize,
 ) -> Option<Vec<u8>> {
     use zune_jpeg::JpegDecoder;
@@ -375,7 +376,9 @@ pub(crate) fn decode_sequential_gray_jpeg(
     if (frame.width, frame.height) != dimensions
         || frame.process != Process::Sequential
         || frame.precision != 8
-        || frame.sampling != [(1, 1)]
+        || frame.sampling.len() != components
+        || !matches!(components, 1 | 3)
+        || (components == 1 && frame.sampling != [(1, 1)])
     {
         return None;
     }

@@ -917,10 +917,10 @@ jobs:
   # links Tesseract. Every other leg (`pdf-heuristic`, `core-cli`, `candle-ocr`,
   # `liter-llm`) is native-dependency-free, so their setup steps are skipped by matrix flag
   # instead of paying the ORT/Tesseract download on every leg -- that is the cost this job
-  # trades for correctness: 7 separate runners (with 2 of them provisioning ORT and/or
+  # trades for correctness: 8 separate runners (with 2 of them provisioning ORT and/or
   # Tesseract) instead of 1 shared, but silently-never-executed, step.
   #
-  # `feature_profile_tests` (pdf-heuristic, pdf-ocr, core-cli) is pure `clap` command
+  # `feature_profile_tests` (pdf-heuristic, pdf-ocr, core-cli, formats-core-cli-html) is pure `clap` command
   # introspection with no include_bytes! fixtures, so no test_documents fetch is needed.
   xberg-cli-feature-legs:
     name: xberg-cli feature leg (${{ matrix.name }})
@@ -949,6 +949,14 @@ jobs:
             run_tests: true
           - name: core-cli
             features: core-cli
+            needs_ort: false
+            needs_tesseract: false
+            run_tests: true
+          # No-OCR CLI leg for the forced-OCR rejection regression (#4880): builds the binary
+          # without any xberg OCR feature and runs the integration test that asserts it rejects
+          # forced OCR.
+          - name: formats-core-cli-html
+            features: formats,core-cli,html
             needs_ort: false
             needs_tesseract: false
             run_tests: true
@@ -992,11 +1000,11 @@ jobs:
         with:
           label: xberg-cli-${{ matrix.name }}
 
-      - name: cargo clippy -p xberg-cli --features ${{ matrix.name }}
+      - name: cargo clippy -p xberg-cli --features ${{ matrix.features }}
         run: cargo clippy --locked -p xberg-cli --no-default-features --features "${{ matrix.features }}" -- -D warnings
         shell: bash
 
-      - name: cargo test -p xberg-cli feature_profile_tests --features ${{ matrix.name }}
+      - name: cargo test -p xberg-cli feature_profile_tests --features ${{ matrix.features }}
         if: matrix.run_tests
         run: |
           set -euo pipefail
@@ -1004,6 +1012,18 @@ jobs:
             feature_profile_tests 2>&1 | tee /tmp/feature-profile-tests-${{ matrix.name }}.log
           if ! grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/feature-profile-tests-${{ matrix.name }}.log; then
             echo "::error::feature_profile_tests matched 0 tests for the ${{ matrix.name }} feature leg -- clap command-introspection coverage for this leg silently dropped to zero" >&2
+            exit 1
+          fi
+        shell: bash
+
+      - name: cargo test -p xberg-cli issue_4880_force_ocr_without_ocr --features ${{ matrix.features }}
+        if: matrix.name == 'formats-core-cli-html'
+        run: |
+          set -euo pipefail
+          cargo test --locked -p xberg-cli --no-default-features --features "${{ matrix.features }}" \
+            --test issue_4880_force_ocr_without_ocr 2>&1 | tee /tmp/issue-4880-${{ matrix.name }}.log
+          if ! grep -qE '^test result: ok\. [1-9][0-9]* passed' /tmp/issue-4880-${{ matrix.name }}.log; then
+            echo "::error::issue_4880_force_ocr_without_ocr matched 0 tests for the ${{ matrix.name }} feature leg" >&2
             exit 1
           fi
         shell: bash

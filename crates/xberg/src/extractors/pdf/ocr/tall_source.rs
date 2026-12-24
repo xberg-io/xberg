@@ -47,7 +47,7 @@ pub(crate) use standalone::try_replace_standalone;
 mod strip_certificate_tests;
 #[cfg(test)]
 mod strip_fixture;
-pub(super) use gray_jpeg::recover_after_gray_jpeg_render_failure;
+pub(super) use gray_jpeg::recover_after_jpeg_render_failure;
 use samples::{
     GrayPacking, decode_source_gray, flate_packing, retained_gray_bytes, source_density_allowed, source_frame,
 };
@@ -520,7 +520,9 @@ async fn recover(
         return Err(crate::XbergError::Cancelled);
     }
     let (_, page_height) = super::rendering::page_dimensions_pt(attempt.document, attempt.page);
-    if page_height <= MAX_TILE_SIDE as f32 * 72.0 / MIN_STANDARD_SOURCE_DPI as f32 {
+    // A page whose render was refused has no normal raster; any page whose source is too large for
+    // it still qualifies for strips. A rendered page keeps the tall-page gate. ~keep
+    if attempt.raster.is_some() && page_height <= MAX_TILE_SIDE as f32 * 72.0 / MIN_STANDARD_SOURCE_DPI as f32 {
         return Ok(None);
     }
     // Admit one source allocation process-wide. Waiting owns only the normal raster. ~keep
@@ -539,6 +541,7 @@ async fn recover(
         };
     };
     let mut config = ocr_config_with_page_rotation_hint(config, 0, Some(source.dpi), true, false, false).into_owned();
+    crate::core::config::ocr::stamp_page_number_hint(&mut config, u32::try_from(attempt.page + 1).unwrap_or(u32::MAX));
     config.element_config = (!ink_rows.is_empty()).then_some(crate::types::OcrElementConfig {
         include_elements: true,
         min_level: crate::types::OcrElementLevel::Line,
@@ -788,29 +791,41 @@ fn certify(
         return None;
     }
     let (width, height, dpi) = source_frame(&dict, frame, rendered_width)?;
-    // Keep this gray/JPEG image certificate's scalar-only grammar unchanged;
-    // shared content probes and Indexed image certification admit singleton Flate arrays. ~keep
-    let packing = match (rendered_width, dict.get("Filter")?.as_name()?) {
-        (None, "DCTDecode")
-            if dict.get("ColorSpace")?.as_name()? == "DeviceGray"
-                && dict.get("BitsPerComponent")?.as_integer()? == 8
-                && !dict.contains_key("DecodeParms") =>
-        {
-            None
+    // Keep this image certificate's scalar-only filter grammar unchanged; shared content probes
+    // and Indexed image certification admit singleton Flate arrays. ~keep
+    let (packing, jpeg_components) = match (rendered_width, dict.get("Filter")?.as_name()?) {
+        (None, "DCTDecode") => {
+            let components = match dict.get("ColorSpace")?.as_name()? {
+                "DeviceGray" => 1,
+                "DeviceRGB" => 3,
+                _ => return None,
+            };
+            if dict.get("BitsPerComponent")?.as_integer()? != 8 || dict.contains_key("DecodeParms") {
+                return None;
+            }
+            (None, Some(components))
         }
-        (Some(_), "FlateDecode") => Some(flate_packing_or_refusal(
-            &dict,
-            (width, height, dpi),
-            (data.len(), byte_limit),
-            source_refusal,
-        )?),
+        (Some(_), "FlateDecode") => (
+            Some(flate_packing_or_refusal(
+                &dict,
+                (width, height, dpi),
+                (data.len(), byte_limit),
+                source_refusal,
+            )?),
+            None,
+        ),
         _ => return None,
     };
     source_density_or_refusal(packing, (width, height, dpi), (data.len(), byte_limit), source_refusal)?;
     let (samples, retained_bytes) = if let Some(packing) = packing {
         decode_source_gray(&data, width as usize, height as usize, packing, byte_limit)?
     } else {
-        let samples = crate::extraction::image::decode_sequential_gray_jpeg(&data, (width, height), byte_limit)?;
+        let samples = crate::extraction::image::decode_sequential_luma_jpeg(
+            &data,
+            (width, height),
+            jpeg_components?,
+            byte_limit,
+        )?;
         let retained_bytes = samples.capacity().checked_add(data.len())?;
         (samples, retained_bytes)
     };

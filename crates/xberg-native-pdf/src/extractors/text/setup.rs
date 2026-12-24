@@ -75,7 +75,7 @@ impl<'doc> TextExtractor<'doc> {
             marked_content_stack: Vec::new(),
             saw_reversed_chars: false,
             inside_artifact: false,
-            excluded_layers: HashSet::new(),
+            excluded_layers: crate::optional_content::ExcludedLayers::new(),
             inside_excluded_layer: false,
             inside_placed_pdf: false,
             placed_pdf_keep: false,
@@ -193,6 +193,16 @@ impl<'doc> TextExtractor<'doc> {
             .unwrap_or(crate::structure::McidScope::Page(0))
     }
 
+    /// The scope of the MCID in effect: the stream whose `BDC` opened it, or the current
+    /// stream when no sequence carries one.
+    pub(super) fn current_mcid_owner_scope(&self) -> crate::structure::McidScope {
+        self.marked_content_stack
+            .iter()
+            .rev()
+            .find_map(|ctx| ctx.own_mcid.as_ref().map(|(_, scope)| scope.clone()))
+            .unwrap_or_else(|| self.current_mcid_scope())
+    }
+
     /// Create a new text extractor with custom merging configuration.
     ///
     /// This allows fine-tuning how adjacent spans are merged and when spaces
@@ -245,6 +255,12 @@ impl<'doc> TextExtractor<'doc> {
     /// Content within BDC/EMC scopes tagged "OC" whose OCG /Name matches one of
     /// the provided names will be suppressed during text extraction.
     pub fn set_excluded_layers(&mut self, layers: HashSet<String>) {
+        self.excluded_layers = crate::optional_content::ExcludedLayers::from_names(layers);
+    }
+
+    /// Set optional-content layers to exclude, preserving object identity for
+    /// default-off groups.
+    pub(crate) fn set_excluded_layer_set(&mut self, layers: crate::optional_content::ExcludedLayers) {
         self.excluded_layers = layers;
     }
 

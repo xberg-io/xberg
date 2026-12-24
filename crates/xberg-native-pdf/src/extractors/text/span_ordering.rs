@@ -224,6 +224,38 @@ impl<'doc> TextExtractor<'doc> {
             tracing::debug!(target: LOG_TARGET, "Using column-aware sorting ({} columns)", columns.len());
             self.sort_spans_by_columns(&columns);
         }
+        self.place_spacing_accents_before_overlapped_runs();
+    }
+
+    /// A spacing accent drawn over the letter after it can start a hair right of the letter's
+    /// origin (see #4977). The X order would then put the letter first, splitting the accent from
+    /// the run it belongs to. When the accent was drawn before the letter it overlaps, move it
+    /// back before that letter. ~keep
+    fn place_spacing_accents_before_overlapped_runs(&mut self) {
+        for index in 1..self.spans.len() {
+            let mut at = index;
+            while at > 0 && Self::spacing_accent_belongs_before(&self.spans[at - 1], &self.spans[at]) {
+                self.spans.swap(at - 1, at);
+                at -= 1;
+            }
+        }
+    }
+
+    fn spacing_accent_belongs_before(previous: &TextSpan, accent: &TextSpan) -> bool {
+        let mut glyphs = accent.text.chars();
+        let single_accent = glyphs
+            .next()
+            .is_some_and(|glyph| crate::text::spacing_accents::spacing_accent_combining_mark(glyph).is_some())
+            && glyphs.next().is_none();
+        if !single_accent || accent.sequence >= previous.sequence {
+            return false;
+        }
+        let font_size = accent.font_size.max(previous.font_size).max(1.0);
+        let same_line = (accent.bbox.y - previous.bbox.y).abs() < font_size * 0.5;
+        let overlaps_previous = accent.bbox.x > previous.bbox.x
+            && accent.bbox.x < previous.bbox.x + previous.bbox.width
+            && previous.text.chars().next().is_some_and(char::is_alphabetic);
+        same_line && overlaps_previous
     }
 
     /// Sort spans in vertical writing (tategaki) order: right-to-left
@@ -236,15 +268,14 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Simple Y-then-X sorting for single-column layouts.
     fn simple_sort_spans(&mut self) {
-        self.spans.sort_by(|a, b| {
-            let a_y_rounded = a.bbox.y.round() as i32;
-            let b_y_rounded = b.bbox.y.round() as i32;
-
-            match b_y_rounded.cmp(&a_y_rounded) {
-                std::cmp::Ordering::Equal => crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x),
-                other => other,
-            }
-        });
+        crate::layout::column_tail::sort_by_row_key_reading_order(
+            &mut self.spans,
+            |span| span.reading_order_y().round() as i32,
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
     }
 
     /// Detect columns by analyzing X-coordinate distribution.
@@ -339,15 +370,14 @@ impl<'doc> TextExtractor<'doc> {
         }
 
         for col_spans in &mut column_spans {
-            col_spans.sort_by(|a, b| {
-                let a_y_rounded = a.bbox.y.round() as i32;
-                let b_y_rounded = b.bbox.y.round() as i32;
-
-                match b_y_rounded.cmp(&a_y_rounded) {
-                    std::cmp::Ordering::Equal => crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x),
-                    other => other,
-                }
-            });
+            crate::layout::column_tail::sort_by_row_key_reading_order(
+                col_spans,
+                |span| span.reading_order_y().round() as i32,
+                |span| span.reading_order_y(),
+                |span| span.bbox.x,
+                |span| span.wmode != 0,
+                |span| !span.text.trim().is_empty(),
+            );
         }
 
         for col_spans in column_spans {

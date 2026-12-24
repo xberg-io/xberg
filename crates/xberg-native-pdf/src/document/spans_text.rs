@@ -444,7 +444,7 @@ impl PdfDocument {
         if run.len() < 4 {
             return false; // need ≥2 lines × ≥2 spans ~keep
         }
-        let mut rows: Vec<(f32, f32)> = run.iter().map(|s| (s.bbox.y, s.font_size)).collect();
+        let mut rows: Vec<(f32, f32)> = run.iter().map(|s| (s.reading_order_y(), s.font_size)).collect();
         rows.sort_by(|a, b| crate::utils::safe_float_cmp(b.0, a.0));
 
         let mut multi_rows = 0usize;
@@ -493,8 +493,8 @@ impl PdfDocument {
                 let prev = &spans[j - 1];
                 let cur = &spans[j];
 
-                let to_prev = (cur.bbox.y - prev.bbox.y).abs();
-                let to_anchor = (cur.bbox.y - anchor.bbox.y).abs();
+                let to_prev = (cur.reading_order_y() - prev.reading_order_y()).abs();
+                let to_anchor = (cur.reading_order_y() - anchor.reading_order_y()).abs();
 
                 let tol_prev = Self::same_line_threshold(prev, cur);
                 let tol_anchor = Self::same_line_threshold(anchor, cur);
@@ -524,22 +524,26 @@ impl PdfDocument {
                     // contiguous and in reading order. The stacked-lines gate keeps
                     // a lone overlapping glyph (drop cap, `©`, super-script) on the
                     // normal X-sort path below. ~keep
-                    spans[i..j].sort_by(|a, b| {
-                        crate::utils::safe_float_cmp(b.bbox.y, a.bbox.y)
-                            .then(crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x))
-                            .then(a.sequence.cmp(&b.sequence))
-                    });
+                    crate::layout::column_tail::sort_by_exact_y_reading_order_tied(
+                        &mut spans[i..j],
+                        |span| span.reading_order_y(),
+                        |span| span.bbox.x,
+                        |span| span.wmode != 0,
+                        |span| !span.text.trim().is_empty(),
+                        |a, b| a.sequence.cmp(&b.sequence),
+                    );
                     i = j;
                     continue;
                 }
 
-                spans[i..j].sort_by(|a, b| {
-                    let cmp = crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x);
-                    if cmp != std::cmp::Ordering::Equal {
-                        return cmp;
-                    }
-                    a.sequence.cmp(&b.sequence)
-                });
+                crate::layout::column_tail::sort_row_by_reading_order(
+                    &mut spans[i..j],
+                    |span| span.reading_order_y(),
+                    |span| span.bbox.x,
+                    |span| span.wmode != 0,
+                    |span| !span.text.trim().is_empty(),
+                    |a, b| a.sequence.cmp(&b.sequence),
+                );
             }
 
             i = j;
