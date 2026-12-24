@@ -193,4 +193,18 @@ mod tests {
             "| item | jan | feb |\n| --- | --- | --- |\n| rent |  | 100 |\n| food | 20 |  |\n"
         );
     }
+
+    #[test]
+    fn should_keep_escaped_ampersands_in_their_cell() {
+        let content = "Johnson \\& Johnson & Research\\& \\\\\n\\& first & last \\\\\n";
+        let mut tables = Vec::new();
+
+        process_table(content, &mut String::new(), &mut tables);
+
+        assert_eq!(tables.len(), 1);
+        assert_eq!(
+            tables[0].cells,
+            vec![vec!["Johnson & Johnson", "Research&"], vec!["& first", "last"]]
+        );
+    }
 }
