@@ -44,5 +44,5 @@ fn should_reject_a_patch_without_hunks() {
 fn should_parse_every_hunk_of_the_shipped_patch() {
     let root = tempfile::tempdir().expect("temporary source tree");
     let error = apply_patch(root.path(), SHIPPED_PATCH).expect_err("an empty tree has no source file");
-    assert!(error.contains("ccnontextdetect.cpp"), "{error}");
+    assert!(error.contains("baseapi.cpp"), "{error}");
 }

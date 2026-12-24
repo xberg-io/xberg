@@ -11,7 +11,7 @@ native build scripts, the Dockerfiles, the OCR build scripts, the vendored sourc
 the pinned asset checksum manifests — so this file describes the release it ships with rather
 than a hand-maintained snapshot.
 
-It covers 15 non-Rust components and 865 Rust crates
+It covers 15 non-Rust components and 867 Rust crates
 resolved from 12 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
@@ -158,7 +158,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   installed in those images for its language data.
 - **Modified source:** every source build reverts upstream Tesseract commits `846d5542` and
   `e0734441`, and adds the unmerged upstream fix `fd30cbb9` (tesseract-ocr/tesseract#4829), with
-  [`crates/xberg-tesseract/patches/layout-regressions.diff`](crates/xberg-tesseract/patches/layout-regressions.diff).
+  [`crates/xberg-tesseract/patches/layout-regressions.diff`](https://github.com/xberg-io/xberg/blob/main/crates/xberg-tesseract/patches/layout-regressions.diff).
 - **Licenses:** Tesseract is Apache-2.0; the exact upstream text is preserved in
   [`crates/xberg-tesseract/licenses/tesseract-LICENSE`](crates/xberg-tesseract/licenses/tesseract-LICENSE)
   and reproduced below. Leptonica is BSD-2-Clause; the exact upstream notice is preserved in
@@ -192,7 +192,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-865 crates from 12 shipped dependency graphs, 512 distinct license texts. Each crate
+867 crates from 12 shipped dependency graphs, 514 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.

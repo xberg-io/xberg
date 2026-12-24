@@ -113,29 +113,39 @@ int xberg_TessBaseAPIInit5(TessBaseAPI *handle, const char *data, int data_size,
     }
 }
 
-void xberg_TessBaseAPIInitForAnalysePage(TessBaseAPI *handle) {
+// The C entry points of the next three return nothing, so these report a caught exception as -1.
+// ~keep
+
+int xberg_tess_init_for_analyse_page(void *handle) {
     try {
-        TessBaseAPIInitForAnalysePage(handle);
+        TessBaseAPIInitForAnalysePage(static_cast<TessBaseAPI *>(handle));
+        return 0;
     } catch (...) {
+        return -1;
     }
 }
 
-void xberg_TessBaseAPISetImage(TessBaseAPI *handle, const unsigned char *imagedata, int width,
-                               int height, int bytes_per_pixel, int bytes_per_line) {
+int xberg_tess_set_image(void *handle, const unsigned char *imagedata, int width, int height,
+                         int bytes_per_pixel, int bytes_per_line) {
     try {
-        TessBaseAPISetImage(handle, imagedata, width, height, bytes_per_pixel, bytes_per_line);
+        TessBaseAPISetImage(static_cast<TessBaseAPI *>(handle), imagedata, width, height,
+                            bytes_per_pixel, bytes_per_line);
+        return 0;
     } catch (...) {
         // Drop the previous image so a later read cannot return its text. ~keep
         xberg_tess_clear(handle);
+        return -1;
     }
 }
 
-void xberg_TessBaseAPISetImage2(TessBaseAPI *handle, struct Pix *pix) {
+int xberg_tess_set_image_2(void *handle, void *pix) {
     try {
-        TessBaseAPISetImage2(handle, pix);
+        TessBaseAPISetImage2(static_cast<TessBaseAPI *>(handle), static_cast<struct Pix *>(pix));
+        return 0;
     } catch (...) {
         // Drop the previous image so a later read cannot return its text. ~keep
         xberg_tess_clear(handle);
+        return -1;
     }
 }
 

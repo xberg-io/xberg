@@ -10,6 +10,39 @@ Added, not merged upstream when this was written:
 fd30cbb9abd0a6d4c1908333c0fafded3ee44f10, tesseract-ocr/tesseract#4829 (issue #4827): 5.5.6
 drops lines of normal text on a page where most of the text is large.
 
+Added, ours:
+src/api/baseapi.cpp clears `page_res_` when it deletes it. The C ABI shim catches exceptions, so
+an allocation that fails right after the delete would otherwise leave a freed pointer that the
+engine's own cleanup deletes again.
+
+diff --git a/src/api/baseapi.cpp b/src/api/baseapi.cpp
+index 4c27352..804b672 100644
+--- a/src/api/baseapi.cpp
++++ b/src/api/baseapi.cpp
+@@ -755,6 +755,7 @@ PageIterator *TessBaseAPI::AnalyseLayout(bool merge_similar_words) {
+       return nullptr; // The page was empty.
+     }
+     delete page_res_;
++    page_res_ = nullptr;
+     page_res_ = new PAGE_RES(merge_similar_words, block_list_, nullptr);
+     DetectParagraphs(false);
+     return new PageIterator(page_res_, tesseract_, thresholder_->GetScaleFactor(),
+@@ -818,6 +819,7 @@ int TessBaseAPI::Recognize(ETEXT_DESC *monitor) {
+     return -1;
+   }
+   delete page_res_;
++  page_res_ = nullptr;
+   recognition_done_ = true;
+   if (block_list_->empty()) {
+     page_res_ = new PAGE_RES(false, block_list_, &tesseract_->prev_word_best_choice_);
+@@ -1868,6 +1870,7 @@ bool TessBaseAPI::AdaptToWordStr(PageSegMode mode, const char *wordstr) {
+       if (text[t] != '\0' || wordstr[w] != '\0') {
+         // No match.
+         delete page_res_;
++        page_res_ = nullptr;
+         std::vector<TBOX> boxes;
+         page_res_ = tesseract_->SetupApplyBoxes(boxes, block_list_);
+         tesseract_->ReSegmentByClassification(page_res_);
 diff --git a/src/textord/ccnontextdetect.cpp b/src/textord/ccnontextdetect.cpp
 index a12dcdbe..81eba207 100644
 --- a/src/textord/ccnontextdetect.cpp

@@ -1248,8 +1248,19 @@ impl TesseractAPI {
         self.invalidate_results();
         // SAFETY: The engine is initialized; the call only resets its layout state.
         // The held handle lock keeps the engine live and unchanged for the call.
-        unsafe { TessBaseAPIInitForAnalysePage(*handle) };
-        Ok(())
+        #[cfg(all(feature = "build-tesseract", not(target_arch = "wasm32")))]
+        let result = unsafe { shim::xberg_tess_init_for_analyse_page(*handle) };
+        // SAFETY: Same contract as the shim call above.
+        #[cfg(not(all(feature = "build-tesseract", not(target_arch = "wasm32"))))]
+        let result = {
+            unsafe { TessBaseAPIInitForAnalysePage(*handle) };
+            0
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(TesseractError::OcrError)
+        }
     }
     /// Reads the configuration file.
     ///
@@ -1751,17 +1762,37 @@ impl TesseractAPI {
         // validate_image_buffer checked that `image_data` holds `height` rows of
         // `bytes_per_line` bytes, each at least `width * bytes_per_pixel` wide. The
         // thresholder copies the buffer into its own PIX and keeps no pointer to it.
-        unsafe {
-            TessBaseAPISetImage(
+        #[cfg(all(feature = "build-tesseract", not(target_arch = "wasm32")))]
+        let result = unsafe {
+            shim::xberg_tess_set_image(
                 *handle,
                 image_data.as_ptr(),
                 width,
                 height,
                 bytes_per_pixel,
                 bytes_per_line,
-            );
+            )
+        };
+        // SAFETY: Same contract as the shim call above.
+        #[cfg(not(all(feature = "build-tesseract", not(target_arch = "wasm32"))))]
+        let result = {
+            unsafe {
+                TessBaseAPISetImage(
+                    *handle,
+                    image_data.as_ptr(),
+                    width,
+                    height,
+                    bytes_per_pixel,
+                    bytes_per_line,
+                );
+            }
+            0
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(TesseractError::OcrError)
         }
-        Ok(())
     }
 
     /// Sets the image for OCR processing.
@@ -1789,8 +1820,19 @@ impl TesseractAPI {
         // SAFETY: The safe signature cannot check `pix`: soundness rests on the caller passing a live PIX
         // that no other thread uses during the call (the contract in #3228), and Tesseract may
         // rewrite it in place before copying it.
-        unsafe { TessBaseAPISetImage2(*handle, pix) };
-        Ok(())
+        #[cfg(all(feature = "build-tesseract", not(target_arch = "wasm32")))]
+        let result = unsafe { shim::xberg_tess_set_image_2(*handle, pix) };
+        // SAFETY: Same contract as the shim call above.
+        #[cfg(not(all(feature = "build-tesseract", not(target_arch = "wasm32"))))]
+        let result = {
+            unsafe { TessBaseAPISetImage2(*handle, pix) };
+            0
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(TesseractError::OcrError)
+        }
     }
 
     /// Sets the source resolution for the image.
@@ -2745,7 +2787,7 @@ ffi_extern! {
     fn TessBaseAPISetOutputName(handle: *mut c_void, name: *const c_char);
     fn TessBaseAPISetDebugVariable(handle: *mut c_void, name: *const c_char, value: *const c_char) -> c_int;
     fn TessBaseAPIPrintVariablesToFile(handle: *mut c_void, filename: *const c_char) -> c_int;
-    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInitForAnalysePage")]
+    #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIInitForAnalysePage(handle: *mut c_void);
     fn TessBaseAPIReadConfigFile(handle: *mut c_void, filename: *const c_char);
     fn TessBaseAPIReadDebugConfigFile(handle: *mut c_void, filename: *const c_char);
@@ -2801,7 +2843,7 @@ ffi_extern! {
         vars_vec_size: usize,
         set_only_non_debug_params: c_int,
     ) -> c_int;
-    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPISetImage")]
+    #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPISetImage(
         handle: *mut c_void,
         imagedata: *const u8,
@@ -2810,7 +2852,7 @@ ffi_extern! {
         bytes_per_pixel: c_int,
         bytes_per_line: c_int,
     );
-    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPISetImage2")]
+    #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPISetImage2(handle: *mut c_void, pix: *mut c_void);
     fn TessBaseAPISetSourceResolution(handle: *mut c_void, ppi: c_int);
     fn TessBaseAPISetRectangle(handle: *mut c_void, left: c_int, top: c_int, width: c_int, height: c_int);
@@ -2881,6 +2923,16 @@ mod shim {
         pub(super) fn xberg_tess_get_hocr_text(handle: *mut c_void, page: c_int) -> *mut c_char;
         pub(super) fn xberg_tess_get_utf8_text(handle: *mut c_void) -> *mut c_char;
         pub(super) fn xberg_tess_clear(handle: *mut c_void) -> c_int;
+        pub(super) fn xberg_tess_init_for_analyse_page(handle: *mut c_void) -> c_int;
+        pub(super) fn xberg_tess_set_image(
+            handle: *mut c_void,
+            imagedata: *const u8,
+            width: c_int,
+            height: c_int,
+            bytes_per_pixel: c_int,
+            bytes_per_line: c_int,
+        ) -> c_int;
+        pub(super) fn xberg_tess_set_image_2(handle: *mut c_void, pix: *mut c_void) -> c_int;
         pub(super) fn xberg_tess_is_valid_character(handle: *mut c_void, utf8_character: *const c_char) -> c_int;
         pub(super) fn xberg_tess_detect_orientation_script(
             handle: *mut c_void,
