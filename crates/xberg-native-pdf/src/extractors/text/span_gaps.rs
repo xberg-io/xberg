@@ -5,6 +5,9 @@
 //! a cell. The cells have no space glyph between them, so the span's text fuses
 //! neighbouring values (`3` and `0` become `30`) and its single advance covers every
 //! cell. Splitting on the measured glyph advances keeps each cell's own box and text.
+//!
+//! A drawn space widened by word spacing (`Tw`) is not such a gap: it is the producer's own
+//! word separator, so the neighbours cannot fuse and the line stays one span.
 
 use super::*;
 use crate::layout::TextStyles;
@@ -35,7 +38,7 @@ fn split_span_at_glyph_gaps(mut span: TextSpan) -> Vec<TextSpan> {
         return vec![span];
     };
     let threshold = span.font_size * CELL_GAP_FONT_SIZE_RATIO;
-    let segments = visible_segments(&chars, &positions, threshold);
+    let segments = visible_segments(&span, &chars, &positions, threshold);
     if segments.len() < 2 {
         return vec![span];
     }
@@ -89,11 +92,18 @@ fn measure_glyphs(span: &TextSpan) -> Option<MeasuredGlyphs> {
 }
 
 /// The first and last visible character of each run of glyphs between two cell gaps.
-fn visible_segments(chars: &[(usize, char)], positions: &[f32], threshold: f32) -> Vec<(usize, usize)> {
+fn visible_segments(
+    span: &TextSpan,
+    chars: &[(usize, char)],
+    positions: &[f32],
+    threshold: f32,
+) -> Vec<(usize, usize)> {
     let mut segments = Vec::new();
     let mut start = 0;
     for index in 1..=chars.len() {
-        if index == chars.len() || positions[index] - positions[index - 1] > threshold {
+        if index == chars.len()
+            || (positions[index] - positions[index - 1] > threshold && !is_word_spaced(span, chars[index - 1]))
+        {
             let visible = |index: &usize| !chars[*index].1.is_whitespace();
             if let Some(first) = (start..index).find(visible)
                 && let Some(last) = (start..index).rev().find(visible)
@@ -104,6 +114,12 @@ fn visible_segments(chars: &[(usize, char)], positions: &[f32], threshold: f32) 
         }
     }
     segments
+}
+
+/// Whether the character is a space the file itself draws while word spacing widens it. An
+/// inferred space stands for a positioning gap, which may well separate two cells.
+fn is_word_spaced(span: &TextSpan, (offset, ch): (usize, char)) -> bool {
+    ch == ' ' && span.word_spacing > 0.0 && span.inferred_space_offsets.binary_search(&offset).is_err()
 }
 
 /// Glyph origins for `span` and whether they are its original `char_x_offsets` rather than
@@ -268,6 +284,29 @@ mod tests {
         assert_eq!(texts, vec!["3", "0"]);
         assert_eq!(pieces[1].bbox.x, 100.0);
         assert_eq!(pieces[1].char_x_offsets, vec![100.0]);
+    }
+
+    #[test]
+    fn a_drawn_space_widened_by_word_spacing_keeps_one_span() {
+        let mut span = span_with_glyphs("A B", vec![5.0, 55.0, 5.0], Vec::new());
+        span.word_spacing = 50.0;
+
+        let pieces = split_spans_at_glyph_gaps(vec![span]);
+
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].text, "A B");
+    }
+
+    #[test]
+    fn an_inferred_space_over_a_cell_gap_splits_despite_word_spacing() {
+        let mut span = span_with_glyphs("3 0", vec![5.0, 55.0, 5.0], Vec::new());
+        span.word_spacing = 50.0;
+        span.inferred_space_offsets = vec![1];
+
+        let pieces = split_spans_at_glyph_gaps(vec![span]);
+        let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+
+        assert_eq!(texts, vec!["3", "0"]);
     }
 
     #[test]
