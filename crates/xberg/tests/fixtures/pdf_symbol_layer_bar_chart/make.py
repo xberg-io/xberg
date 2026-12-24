@@ -7,6 +7,7 @@ usage: python3 make.py OUTPUT_DIRECTORY
 """
 
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,10 +22,14 @@ def stream(head, data):
 
 
 def write_pdf(path, content, resources, extra):
-    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources %s /Contents 4 0 R >>"
-               % resources, stream(b"", content),
-               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>", *extra]
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources %s /Contents 4 0 R >>" % resources,
+        stream(b"", content),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        *extra,
+    ]
     body, offsets = bytearray(b"%PDF-1.5\n"), []
     for number, data in enumerate(objects, 1):
         offsets.append(len(body))
@@ -37,24 +42,28 @@ def write_pdf(path, content, resources, extra):
 
 
 def text(render_mode):
-    rows = "".join("1 0 0 1 72 %d Tm (Q%d %s) Tj\n" % (720 - 22 * row, row, "*" * width)
-                   for row, width in enumerate(WIDTHS))
-    return "BT /F1 12 Tf %d Tr\n%sET\n" % (render_mode, rows)
+    rows = "".join(f"1 0 0 1 72 {720 - 22 * row} Tm (Q{row} {'*' * width}) Tj\n" for row, width in enumerate(WIDTHS))
+    return f"BT /F1 12 Tf {render_mode} Tr\n{rows}ET\n"
 
 
 def main(out):
-    with tempfile.TemporaryDirectory() as scratch:
-        scratch = pathlib.Path(scratch)
+    pdftoppm = shutil.which("pdftoppm")
+    if pdftoppm is None:
+        raise SystemExit("pdftoppm is not on PATH")
+    with tempfile.TemporaryDirectory() as directory:
+        scratch = pathlib.Path(directory)
         printed = scratch / "printed.pdf"
         write_pdf(printed, text(0).encode(), b"<< /Font << /F1 5 0 R >> >>", [])
-        subprocess.run(["pdftoppm", "-gray", "-r", "150", "-singlefile", printed, scratch / "page"], check=True)
+        subprocess.run([pdftoppm, "-gray", "-r", "150", "-singlefile", printed, scratch / "page"], check=True)
         _, size, _, pixels = (scratch / "page.pgm").read_bytes().split(b"\n", 3)
         width, height = map(int, size.split())
-    image = stream(b"/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8"
-                   % (width, height), pixels)
+    image = stream(
+        b"/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8"
+        % (width, height),
+        pixels,
+    )
     scan = "q 612 0 0 792 0 0 cm /Scan Do Q\n" + text(3)
-    write_pdf(out / "bar-chart.pdf", scan.encode(), b"<< /Font << /F1 5 0 R >> /XObject << /Scan 6 0 R >> >>",
-              [image])
+    write_pdf(out / "bar-chart.pdf", scan.encode(), b"<< /Font << /F1 5 0 R >> /XObject << /Scan 6 0 R >> >>", [image])
 
 
 if __name__ == "__main__":
