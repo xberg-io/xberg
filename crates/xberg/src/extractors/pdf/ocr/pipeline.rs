@@ -6949,7 +6949,7 @@ async fn try_gray_jpeg_render_recovery(
         return Ok(None);
     };
     let Some((result, psm)) =
-        super::tall_source::recover_after_gray_jpeg_render_failure(&document, &backend, config, &ocr).await?
+        super::tall_source::recover_after_jpeg_render_failure(&document, &backend, config, &ocr).await?
     else {
         return Ok(None);
     };
