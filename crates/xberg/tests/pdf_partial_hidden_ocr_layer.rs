@@ -1051,11 +1051,14 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch
 #[tokio::test(flavor = "multi_thread")]
 async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error() {
     const SCANS: usize = 40;
+    // No heading row. The same heading on every page is removed as a running header once enough pages
+    // are read, so the words of a page would depend on how far the read got.
+    const BODY: &[usize] = &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     let mut native_operators = String::new();
-    add_text(&mut native_operators, COMPLETE, 1.0, 0.0, 0, None);
-    let raster = make_raster();
+    add_text(&mut native_operators, BODY, 1.0, 0.0, 0, None);
+    let raster = raster_of(native_operators.clone());
     let mut pages = vec![(native_operators, None)];
-    pages.extend((0..SCANS).map(|_| (symbol_layer(COMPLETE), Some(raster.clone()))));
+    pages.extend((0..SCANS).map(|_| (symbol_layer(BODY), Some(raster.clone()))));
     let pdf = pages_pdf(pages);
 
     // A loaded host can read no page within a limit, or meet a page slower than every page before
@@ -1101,7 +1104,7 @@ async fn a_time_limit_during_a_symbol_layer_read_returns_a_result_not_an_error()
         let pages = document.pages.as_deref().expect("page contents");
         for page in &pages[..first_unread - 1] {
             let read: Vec<&str> = page.content.split_whitespace().collect();
-            assert_eq!(read, expected(COMPLETE), "page {}", page.page_number);
+            assert_eq!(read, expected(BODY), "page {}", page.page_number);
         }
         let unread = &pages[first_unread - 1].content;
         assert!(!unread.trim().is_empty(), "the unread page lost its native text");
