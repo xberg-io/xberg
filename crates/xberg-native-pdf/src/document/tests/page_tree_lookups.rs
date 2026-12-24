@@ -90,8 +90,70 @@ fn a_kids_array_shared_by_two_nodes_is_not_descended_by_counts() {
         pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
     }
     pdf.extend_from_slice(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    // Index 70 first: nothing has visited the first node when the lookup meets the second. ~keep
+    let doc = PdfDocument::from_bytes(pdf.clone()).unwrap();
+    assert!(
+        doc.get_page_ref(70).is_err(),
+        "the count descent skipped into the shared array"
+    );
+    assert!(
+        doc.get_page(70).is_err(),
+        "the count descent skipped into the shared array"
+    );
 
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
     assert_eq!(doc.get_page_ref(69).unwrap(), ObjectRef::new(75, 0));
     assert!(doc.get_page_ref(70).is_err(), "the shared array was walked twice");
+}
+
+/// A `/Pages` node and its page that only an unlisted object stream holds. The first walk for
+/// index 1 reaches one leaf and then recovers them, so what it remembered no longer holds.
+#[test]
+fn a_remembered_page_walk_does_not_outlive_object_recovery() {
+    let page = |contents: u32| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents {contents} 0 R \
+             /Resources << /Font << /F1 9 0 R >> >> >>"
+        )
+    };
+    let stream = |text: &str| {
+        let data = format!("BT /F1 12 Tf 20 50 Td ({text}) Tj ET");
+        format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len())
+    };
+    let node = "<< /Type /Pages /Parent 2 0 R /Kids [5 0 R] /Count 1 >>";
+    let head = format!("3 0 5 {} ", node.len() + 1);
+    let members = format!("{head}{node} {}", page(8));
+    // The xref does not list objects 3 and 5. ~keep
+    let objects = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_string()),
+        (4, page(6)),
+        (6, stream("bravo page B")),
+        (
+            7,
+            format!(
+                "<< /Type /ObjStm /N 2 /First {} /Length {} >>\nstream\n{members}\nendstream",
+                head.len(),
+                members.len()
+            ),
+        ),
+        (8, stream("papa page P")),
+        (9, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string()),
+    ];
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut entries = "0 1\n0000000000 65535 f \n".to_string();
+    for (number, body) in objects {
+        entries.push_str(&format!("{number} 1\n{:010} 00000 n \n", pdf.len()));
+        pdf.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(
+        format!("xref\n{entries}trailer\n<< /Size 10 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+
+    let _ = doc.get_page_viewports(1);
+
+    assert_eq!(doc.extract_text(0).unwrap().trim(), "papa page P");
+    assert_eq!(doc.extract_text(1).unwrap().trim(), "bravo page B");
 }

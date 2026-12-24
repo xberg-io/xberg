@@ -121,7 +121,7 @@ fn predictor_data_with_a_partial_last_row_keeps_what_it_holds() {
 fn predictor_data_shorter_than_one_row_is_refused() {
     let params = DecodeParams {
         predictor: 12,
-        columns: 999_999_999_999,
+        columns: 8,
         colors: 1,
         bits_per_component: 8,
     };

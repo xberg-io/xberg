@@ -612,7 +612,7 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
 
         if trimmed.starts_with("trailer") {
             trailer_rest = raw_lines[line_idx - 1]
-                .trim_ascii()
+                .trim_ascii_start()
                 .strip_prefix(b"trailer")
                 .unwrap_or_default();
             break;
@@ -2122,5 +2122,17 @@ mod tests {
             "read {} bytes past the trailer dictionary",
             data.len()
         );
+    }
+
+    #[test]
+    fn a_trailer_string_keeps_the_space_before_a_line_break_on_the_keyword_line() {
+        let pdf = b"xref\n0 1\n0000000000 65535 f \ntrailer << /Size 1 /ID [(ab \ncd) (ef)] >>\nstartxref\n0\n%%EOF\n";
+
+        let table = parse_xref(&mut Cursor::new(pdf.to_vec()), 0).unwrap();
+
+        let id = table
+            .trailer()
+            .and_then(|trailer| trailer.get("ID")?.as_array()?.first());
+        assert_eq!(id.and_then(Object::as_string), Some(&b"ab \ncd"[..]));
     }
 }

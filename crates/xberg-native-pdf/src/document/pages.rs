@@ -1312,15 +1312,7 @@ impl PdfDocument {
         }
         let untrusted = || CountsRefused::Untrusted;
         // As in `unwalked_page_kids`: a second node naming one indirect array is left to the walks. ~keep
-        if let Some(Object::Reference(array)) = node.get("Kids")
-            && *self
-                .page_cache
-                .lock_or_recover()
-                .checked_kid_arrays
-                .entry(*array)
-                .or_insert(node_ref)
-                != node_ref
-        {
+        if !self.claim_kids_array(node_ref, node) {
             return Err(untrusted());
         }
         let mut kids = Vec::new();
@@ -1336,7 +1328,8 @@ impl PdfDocument {
             let kid_dict = kid_object.as_dict().ok_or_else(untrusted)?;
             let (count, is_page) = match page_tree_node_type(kid_dict) {
                 Some("Page") => (1, true),
-                Some("Pages") => (declared_count(kid_dict)?, false),
+                // Claimed before a count skips this kid, so a later sibling cannot take its array. ~keep
+                Some("Pages") if self.claim_kids_array(kid_ref, kid_dict) => (declared_count(kid_dict)?, false),
                 _ => return Err(untrusted()),
             };
             sum = sum.checked_add(count).ok_or_else(untrusted)?;
@@ -1351,6 +1344,16 @@ impl PdfDocument {
             cache.checked_kids.insert(node_ref, Arc::clone(&kids));
         }
         Ok(kids)
+    }
+
+    /// Records `node_ref` as the node naming its indirect `/Kids` array: `false` when another
+    /// node already does.
+    fn claim_kids_array(&self, node_ref: ObjectRef, node: &HashMap<String, Object>) -> bool {
+        let Some(Object::Reference(array)) = node.get("Kids") else {
+            return true;
+        };
+        let mut cache = self.page_cache.lock_or_recover();
+        *cache.checked_kid_arrays.entry(*array).or_insert(node_ref) == node_ref
     }
 
     /// Distrusts the `/Count`s when a walk that finished a `Pages` node's subtree found a number of
@@ -1474,6 +1477,7 @@ impl PdfDocument {
             visited: HashSet::new(),
             damage: WalkDamage::default(),
             generation,
+            recovery_epoch: self.object_recovery_epoch(),
         };
         let page = self.get_page_from_tree_inner(node_ref, target_index, inherited, &mut walk, 0);
         walk.distrust_counts_if_damaged(self, page.is_err());
@@ -1489,15 +1493,20 @@ impl PdfDocument {
     /// damaged tree can make far more numerous than its pages. ~keep
     fn remember_walked_leaves(&self, walk: &TreeWalk) {
         let mut cache = self.page_cache.lock_or_recover();
-        if self.page_cache_generation() == walk.generation {
-            cache.walked_leaves = Some((walk.current_index, walk.damage));
+        if self.page_cache_generation() == walk.generation && self.object_recovery_epoch() == walk.recovery_epoch {
+            cache.walked_leaves = Some((walk.current_index, walk.damage, walk.recovery_epoch));
         }
     }
 
     /// The damage the remembered walk found, when `page_index` is past its last leaf.
     fn walked_past_the_end(&self, page_index: usize) -> Option<WalkDamage> {
-        let (leaves, damage) = self.page_cache.lock_or_recover().walked_leaves?;
-        (page_index >= leaves).then_some(damage)
+        let (leaves, damage, recovery_epoch) = self.page_cache.lock_or_recover().walked_leaves?;
+        (recovery_epoch == self.object_recovery_epoch() && page_index >= leaves).then_some(damage)
+    }
+
+    /// Moves on when object-stream recovery replaces missing objects, which can change the tree.
+    fn object_recovery_epoch(&self) -> usize {
+        self.object_recovery_epoch.load(Ordering::Acquire)
     }
 
     /// `Ok(None)` means "the target page is not under this node" — an ordinary
@@ -1708,6 +1717,7 @@ impl PdfDocument {
                     visited: HashSet::new(),
                     damage: WalkDamage::default(),
                     generation,
+                    recovery_epoch: self.object_recovery_epoch(),
                 };
                 let found = self.get_page_ref_recursive(pages_ref, page_index, &mut walk, 0);
                 walk.distrust_counts_if_damaged(self, found.is_err());
@@ -1866,8 +1876,9 @@ pub(super) struct PageCache {
     checked_kids: HashMap<ObjectRef, CheckedKids>,
     /// The node that each indirect `/Kids` array was checked under.
     checked_kid_arrays: HashMap<ObjectRef, ObjectRef>,
-    /// The leaves a page walk that reached the end of the tree passed, and what it found wrong.
-    walked_leaves: Option<(usize, WalkDamage)>,
+    /// The leaves a page walk that reached the end of the tree passed, what it found wrong, and
+    /// the object-recovery epoch it walked under.
+    walked_leaves: Option<(usize, WalkDamage, usize)>,
 }
 
 /// Each kid of a `Pages` node, the pages it holds, and whether it is itself a page.
@@ -1957,6 +1968,8 @@ struct TreeWalk {
     damage: WalkDamage,
     /// The page-cache generation the walk started under.
     generation: u64,
+    /// The object-recovery epoch the walk started under.
+    recovery_epoch: usize,
 }
 
 /// What a page walk found wrong with the tree on its way, so a page may be missing from it.

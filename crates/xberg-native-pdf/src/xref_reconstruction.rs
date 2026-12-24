@@ -997,7 +997,10 @@ fn is_catalog(obj: &Object) -> bool {
 /// Whether a trailer's `/Root` may stand: a Catalog, including one whose `/Type` is damaged but
 /// that still names its page tree. ~keep
 fn is_usable_root(obj: &Object) -> bool {
-    is_catalog(obj) || obj.as_dict().is_some_and(|dict| dict.contains_key("Pages"))
+    is_catalog(obj)
+        || obj
+            .as_dict()
+            .is_some_and(|dict| dict.get("Pages").and_then(Object::as_reference).is_some())
 }
 
 /// Search for an object near a given offset.
@@ -1233,5 +1236,13 @@ mod tests {
         for (obj_ref, _) in &synthetic {
             assert!(seen.insert(obj_ref.id), "object {} injected twice", obj_ref.id);
         }
+    }
+
+    #[test]
+    fn a_root_without_a_type_is_usable_only_with_a_page_tree_reference() {
+        let dict = |pages: Object| Object::Dictionary(HashMap::from([("Pages".to_string(), pages)]));
+
+        assert!(is_usable_root(&dict(Object::Reference(ObjectRef::new(2, 0)))));
+        assert!(!is_usable_root(&dict(Object::Null)));
     }
 }

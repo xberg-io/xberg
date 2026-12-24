@@ -675,3 +675,13 @@ fn lenient_out_of_range_reference_is_null_not_an_aliased_object() {
         Object::Reference(ObjectRef::new(1, 0))
     );
 }
+
+/// The text after an unclosed string is string content, so it must not be read as keys.
+#[test]
+fn a_dictionary_with_an_unclosed_string_value_is_rejected_whole() {
+    assert!(parse_object(b"<< /A (never closed /B 2 >>").is_err(), "at a value");
+    assert!(
+        parse_object(b"<< /A } (never closed /B 2 >>").is_err(),
+        "after a dropped value"
+    );
+}
