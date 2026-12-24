@@ -1459,7 +1459,8 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
-    apply::apply_changes(primary, &primary_lines, &changes, &new_lines, &candidate.content);
+    let read_again = apply::lines_read_again(&candidate.content, &primary_lines, &candidate_lines, &changes, fit);
+    apply::apply_changes(primary, &primary_lines, &changes, &new_lines, &read_again);
     true
 }
 

@@ -2,12 +2,13 @@ use super::{
     AddedWord, BoxBounds, LineChange, NewLine, ReplacedWord, TableCellLocation, TextLine, line_center_inside,
     table_bounds,
 };
+use super::{WordFit, line_sits_on};
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel, Table};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub(super) fn apply_changes(
@@ -15,9 +16,10 @@ pub(super) fn apply_changes(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    read_again: &HashSet<usize>,
 ) {
     apply_element_changes(primary, primary_lines, changes, new_lines);
-    apply_internal_changes(primary, primary_lines, changes, new_lines);
+    apply_internal_changes(primary, primary_lines, changes, new_lines, read_again);
     apply_table_changes(primary, changes);
     let raster = super::raster_size(primary);
     let raster = raster.map(|frame| (frame.width, frame.height));
@@ -353,7 +355,7 @@ fn apply_internal_changes(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
-    retry_text: &str,
+    read_again: &HashSet<usize>,
 ) {
     let original_content = primary.content.clone();
     let tables = primary.tables.clone();
@@ -362,14 +364,14 @@ fn apply_internal_changes(
         .as_ref()
         .is_some_and(|doc| crate::rendering::render_plain(doc) == original_content);
     if let Some(mut doc) = primary.ocr_internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables, retry_text);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables, read_again);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.ocr_internal_document = Some(doc);
     }
     if let Some(mut doc) = primary.internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables, retry_text);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables, read_again);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
@@ -382,7 +384,7 @@ fn apply_internal_changes(
             changes,
             new_lines,
             &tables,
-            retry_text,
+            read_again,
         );
     }
 }
@@ -393,7 +395,7 @@ fn update_internal_document(
     changes: &[LineChange],
     new_lines: &[NewLine],
     tables: &[Arc<Table>],
-    retry_text: &str,
+    read_again: &HashSet<usize>,
 ) {
     let mut remaining: Vec<usize> = (0..changes.len()).collect();
     for element in &mut doc.elements {
@@ -468,7 +470,7 @@ fn update_internal_document(
     let text = doc.elements.iter().map(|element| element.text.as_str());
     let text = text.collect::<Vec<_>>().join("\n");
     let holds = |line| resolve_line_anchor(doc, primary_lines, changes, line).is_some();
-    let new_lines = with_missing_lines(new_lines, &text, retry_text, &unplaced, primary_lines, tables, holds);
+    let new_lines = with_missing_lines(new_lines, &text, read_again, &unplaced, primary_lines, tables, holds);
     insert_internal_new_lines(doc, primary_lines, changes, &new_lines);
 }
 
@@ -496,6 +498,26 @@ fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
         .any(|table| line_center_inside(table, bounds))
 }
 
+/// The changed lines of the first read at whose place a line of the second read stands in the text of that read.
+pub(super) fn lines_read_again(
+    text: &str,
+    primary_lines: &[TextLine],
+    candidate_lines: &[TextLine],
+    changes: &[LineChange],
+    fit: WordFit,
+) -> HashSet<usize> {
+    let words = words_in(text);
+    let shown: Vec<&TextLine> = candidate_lines
+        .iter()
+        .filter(|line| holds_run(&words, &line.original_text))
+        .collect();
+    changes
+        .iter()
+        .map(|change| change.line_index)
+        .filter(|index| shown.iter().any(|line| line_sits_on(&primary_lines[*index], line, fit)))
+        .collect()
+}
+
 /// Whether the letters and digits of `line` stand in `text` in one run that starts where a word starts and
 /// ends where a word ends. A line that ends in a hyphen can end inside a word.
 fn holds_run(text: &[String], line: &str) -> bool {
@@ -521,12 +543,12 @@ fn holds_run(text: &[String], line: &str) -> bool {
 /// as missing when most of its words are and `text` does not hold its letters and digits in one run. In doubt
 /// it stays out: a line that `text` holds in another shape does not print two times. Rows of a table print in
 /// the table, so their words do not count. A line inside a table stays with its table, and so does a line
-/// matched to a cell of a table with no box. The text of the second read must hold most words of the changed
-/// line: a line that the noise filter takes out of both reads stays out.
+/// matched to a cell of a table with no box. A line of the second read at its place must stand in the text of
+/// that read: a line that the noise filter takes out of both reads stays out.
 fn with_missing_lines<'a>(
     new_lines: &'a [NewLine],
     text: &str,
-    retry_text: &str,
+    read_again: &HashSet<usize>,
     unplaced: &[&LineChange],
     primary_lines: &[TextLine],
     tables: &[Arc<Table>],
@@ -539,7 +561,6 @@ fn with_missing_lines<'a>(
         *count = count.saturating_sub(shown.get(word).copied().unwrap_or(0));
     }
     let shown_words = words_in(text);
-    let read_again = word_counts(std::iter::once(retry_text));
     let mut lines = Cow::Borrowed(new_lines);
     for change in unplaced {
         if change
@@ -551,9 +572,7 @@ fn with_missing_lines<'a>(
         {
             continue;
         }
-        let new_words = words_in(&change.new_text);
-        let seen = new_words.iter().filter(|word| read_again.contains_key(*word)).count();
-        if seen * 2 <= new_words.len() {
+        if !read_again.contains(&change.line_index) {
             continue;
         }
         let words = words_in(&change.old_text);
@@ -970,7 +989,7 @@ fn update_content_text(
     changes: &[LineChange],
     new_lines: &[NewLine],
     tables: &[Arc<Table>],
-    retry_text: &str,
+    read_again: &HashSet<usize>,
 ) {
     let mut lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
     let positions = content_line_positions(&lines, primary_lines);
@@ -994,7 +1013,7 @@ fn update_content_text(
     let new_lines = with_missing_lines(
         new_lines,
         &lines.join("\n"),
-        retry_text,
+        read_again,
         &unplaced,
         primary_lines,
         tables,

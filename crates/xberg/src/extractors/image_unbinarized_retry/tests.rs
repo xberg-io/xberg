@@ -983,8 +983,8 @@ fn a_table_change_updates_only_its_cell_and_markdown_occurrence() {
         table_cell: Some(table_cell_location(1, 0, 0)),
         words: lines[0].words.clone(),
     };
-    let retry_text = change.new_text.clone();
-    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
+    let read_again = std::collections::HashSet::from([change.line_index]);
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &read_again);
     assert_eq!(
         primary.tables[0].cells,
         [
@@ -1046,8 +1046,8 @@ fn a_line_change_without_table_provenance_leaves_table_cells_alone() {
         table_cell: None,
         words: lines[0].words.clone(),
     };
-    let retry_text = change.new_text.clone();
-    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
+    let read_again = std::collections::HashSet::from([change.line_index]);
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &read_again);
     assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
     assert_eq!(primary.content, crate::table_to_markdown(&primary.tables[0]).trim_end());
 }
@@ -1078,8 +1078,8 @@ fn a_table_change_ignores_a_location_with_another_table_identity() {
         table_cell: Some(table_cell_location(0, 0, 0)),
         words: lines[0].words.clone(),
     };
-    let retry_text = change.new_text.clone();
-    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
+    let read_again = std::collections::HashSet::from([change.line_index]);
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &read_again);
     assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
 }
 
@@ -2355,8 +2355,8 @@ fn of_two_rows_alike_only_the_changed_one_takes_new_word_boxes() {
         table_cell: None,
         words,
     };
-    let retry_text = change.new_text.clone();
-    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
+    let read_again = std::collections::HashSet::from([change.line_index]);
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &read_again);
     let sizes: Vec<usize> = word_lines_of(&primary).iter().map(Vec::len).collect();
     assert_eq!(sizes, [2, 3], "{:?}", word_lines_of(&primary));
 }
@@ -2605,38 +2605,107 @@ fn a_short_line_whose_letters_stand_inside_other_words_is_added() {
     assert_eq!(primary.content, "ho now go\necho golf");
 }
 
+/// The second read holds each word of the lost line, but not the line. ~keep
+#[test]
+fn a_changed_line_whose_words_stand_apart_in_the_second_read_is_not_added() {
+    let mut primary = read_with_a_filtered_line();
+    let mut candidate = candidate_document();
+    candidate.content = "alpha\nbravo\ndelta\necho golf".to_owned();
+    let shown = primary.content.clone();
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, shown);
+}
+
+/// Two shown lines hold `bravo`, so the second read may put it in the place of the unsure `brav`. ~keep
 #[test]
 fn a_line_that_the_second_read_only_corrects_prints_once_with_the_correction() {
-    let mut primary = read_with_a_filtered_line();
-    let elements = primary.ocr_elements.as_mut().expect("elements of the first read");
-    for element in elements.iter_mut().filter(|element| element.text == "bravo") {
-        element.text = "brav".to_owned();
-    }
-    for element in elements
-        .iter_mut()
-        .filter(|element| element.text == "alpha bravo delta")
-    {
-        element.text = "alpha brav delta".to_owned();
-    }
-    let candidate = document(&[(
-        "alpha bravo delta",
-        [10, 10, 300, 40],
-        &[
+    let echo = (
+        "echo bravo",
+        [10, 70, 300, 100],
+        &[("echo", [10, 70, 70, 100]), ("bravo", [80, 70, 140, 100])][..],
+    );
+    let golf = (
+        "golf bravo",
+        [10, 130, 300, 160],
+        &[("golf", [10, 130, 70, 160]), ("bravo", [80, 130, 140, 160])][..],
+    );
+    let lost = |second: &'static str| {
+        [
             ("alpha", [10, 10, 70, 40]),
-            ("bravo", [80, 10, 140, 40]),
+            (second, [80, 10, 140, 40]),
             ("delta", [230, 10, 300, 40]),
-        ],
-    )]);
-    assert!(merge(&mut primary, &candidate));
-    assert_eq!(primary.content, "alpha bravo delta\n\necho golf");
-    let internal = primary.ocr_internal_document.as_ref().expect("internal document");
-    let [added, kept] = internal.elements.as_slice() else {
-        panic!("two elements, got {}", internal.elements.len());
+        ]
     };
-    assert_eq!((added.text.as_str(), added.page), ("alpha bravo delta", kept.page));
+    let (misread, read_well) = (lost("brav"), lost("bravo"));
+    let mut primary = document(&[("alpha brav delta", [10, 10, 300, 40], &misread), echo, golf]);
+    for element in primary.ocr_elements.as_mut().expect("elements of the first read") {
+        if element.text == "brav" {
+            element.confidence.recognition = 0.6;
+        }
+    }
+    let mut shown = document(&[echo, golf]);
+    let mut internal = shown.ocr_internal_document.take().expect("internal document");
+    for element in &mut internal.elements {
+        element.page = Some(3);
+    }
+    primary.content = shown.content;
+    primary.ocr_internal_document = Some(internal);
+    let candidate = document(&[("alpha bravo delta", [10, 10, 300, 40], &read_well), echo, golf]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "alpha bravo delta\n\necho bravo\n\ngolf bravo");
+    let internal = primary.ocr_internal_document.as_ref().expect("internal document");
+    assert_eq!(internal.elements[0].text, "alpha bravo delta");
+    assert_eq!(internal.elements[0].page, Some(3));
     let elements = primary.ocr_elements.as_deref().expect("elements");
-    assert!(elements.iter().any(|element| element.text == "bravo"));
     assert!(elements.iter().all(|element| element.text != "brav"));
+}
+
+/// The first read holds one wide line, and the second read holds it as two rows that reach further. The word
+/// that both rows hold prints two times, as it does when the filter keeps the line. ~keep
+#[test]
+fn a_word_prints_twice_when_the_second_read_splits_a_lost_row() {
+    let mut primary = document(&[
+        (
+            "alpha bravo delta",
+            [10, 10, 600, 40],
+            &[
+                ("alpha", [10, 10, 70, 40]),
+                ("bravo", [80, 10, 140, 40]),
+                ("delta", [230, 10, 290, 40]),
+            ],
+        ),
+        SHOWN_LINE,
+    ]);
+    let shown = document(&[SHOWN_LINE]);
+    primary.content = shown.content;
+    primary.ocr_internal_document = None;
+    let candidate = document(&[
+        (
+            "alpha bravo charlie",
+            [10, 10, 220, 40],
+            &[
+                ("alpha", [10, 10, 70, 40]),
+                ("bravo", [80, 10, 140, 40]),
+                ("charlie", [150, 10, 220, 40]),
+            ],
+        ),
+        (
+            "delta fox",
+            [230, 10, 400, 40],
+            &[("delta", [230, 10, 290, 40]), ("fox", [330, 10, 400, 40])],
+        ),
+        SHOWN_LINE,
+    ]);
+    assert!(merge(&mut primary, &candidate));
+    let count = |word: &str| {
+        primary
+            .content
+            .split_whitespace()
+            .filter(|shown| *shown == word)
+            .count()
+    };
+    let counts = ["alpha", "bravo", "charlie", "delta", "fox"].map(count);
+    assert_eq!(counts, [1, 1, 1, 2, 1], "{}", primary.content);
 }
 
 #[test]
@@ -2725,8 +2794,8 @@ fn a_changed_line_outside_a_table_is_added_even_when_it_is_matched_to_a_cell() {
         table_cell: Some(location),
         words: lines[0].words.clone(),
     };
-    let retry_text = change.new_text.clone();
-    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
+    let read_again = std::collections::HashSet::from([change.line_index]);
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &read_again);
     assert_eq!(
         primary.content.lines().filter(|line| *line == "Delta").count(),
         1,
