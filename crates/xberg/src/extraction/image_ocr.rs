@@ -571,25 +571,35 @@ fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: Pend
             Err(error) => return (indices, Err(error), false),
         };
         let limits = ocr_config.security_limits.clone().unwrap_or_default();
-        let others = crate::extraction::image_decode::other_backgrounds_for_ocr(&image_data, &limits);
-        if !others.is_empty() {
+        let reads = backgrounds::PictureReads::new(&image_data, &limits);
+        if reads.has_others() {
             backgrounds::ask_for_words(&mut ocr_config);
         }
-        let image_data = crate::extraction::image_decode::flatten_alpha_for_ocr(&image_data, &limits);
-        let (mut ocr_result, assembled) =
-            read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, &ocr_config).await;
-        backgrounds::note_an_unread_picture(&ocr_result, page);
+        let mut assembled = false;
+        let mut ocr_result = reads
+            .first(page, |bytes| {
+                let (resolved, backend, ocr_config) = (&resolved, backend.as_ref(), &ocr_config);
+                let assembled = &mut assembled;
+                async move {
+                    let result;
+                    (result, *assembled) = read_picture(resolved, backend, repair_rows, &bytes, ocr_config).await;
+                    result
+                }
+            })
+            .await;
         if let (Some(second_config), Ok(first)) = (second_read.as_ref(), ocr_result.as_mut()) {
-            match read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, second_config).await {
+            let first_bytes = reads.first_bytes();
+            match read_picture(&resolved, backend.as_ref(), repair_rows, first_bytes, second_config).await {
                 (Ok(second), _) => read_union::join_second_read(first, &second),
                 (Err(_), _) => crate::core::extractor::cacheability::invalidate_current(),
             }
         }
-        backgrounds::add_other_backgrounds(&mut ocr_result, others, |bytes| {
-            let (resolved, backend, ocr_config) = (&resolved, backend.as_ref(), &ocr_config);
-            async move { read_picture(resolved, backend, repair_rows, &bytes, ocr_config).await.0 }
-        })
-        .await;
+        reads
+            .add_others(&mut ocr_result, |bytes| {
+                let (resolved, backend, ocr_config) = (&resolved, backend.as_ref(), &ocr_config);
+                async move { read_picture(resolved, backend, repair_rows, &bytes, ocr_config).await.0 }
+            })
+            .await;
         (indices, ocr_result, assembled)
     };
     #[cfg(not(target_arch = "wasm32"))]

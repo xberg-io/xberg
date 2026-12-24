@@ -3452,31 +3452,27 @@ async fn read_inline_image(
     limits: &crate::extractors::security::SecurityLimits,
     ocr_config: &crate::core::config::OcrConfig,
 ) -> Result<crate::types::ExtractedDocument> {
-    let on_background = crate::extraction::image_decode::flatten_alpha_for_ocr(data, limits);
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     {
         use crate::extraction::image_ocr::backgrounds;
 
-        let others = crate::extraction::image_decode::other_backgrounds_for_ocr(data, limits);
-        if !others.is_empty() {
-            let mut ocr_config = ocr_config.clone();
-            backgrounds::ask_for_words(&mut ocr_config);
-            let ocr_config = &ocr_config;
-            let mut result = backend.process_image(&on_background, ocr_config).await;
-            backgrounds::note_an_unread_picture(&result, page);
-            backgrounds::add_other_backgrounds(&mut result, others, |bytes| async move {
-                backend.process_image(&bytes, ocr_config).await
-            })
-            .await;
-            return result;
+        let reads = backgrounds::PictureReads::new(data, limits);
+        let mut ocr_config = std::borrow::Cow::Borrowed(ocr_config);
+        if reads.has_others() {
+            backgrounds::ask_for_words(ocr_config.to_mut());
         }
+        let ocr_config = ocr_config.as_ref();
+        let read = |bytes: bytes::Bytes| async move { backend.process_image(&bytes, ocr_config).await };
+        let mut result = reads.first(page, read).await;
+        reads.add_others(&mut result, read).await;
+        result
     }
-    let result = backend.process_image(&on_background, ocr_config).await;
-    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-    crate::extraction::image_ocr::backgrounds::note_an_unread_picture(&result, page);
     #[cfg(not(all(feature = "ocr", feature = "tokio-runtime")))]
-    let _ = page;
-    result
+    {
+        let _ = page;
+        let on_background = crate::extraction::image_decode::flatten_alpha_for_ocr(data, limits);
+        backend.process_image(&on_background, ocr_config).await
+    }
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

@@ -309,6 +309,56 @@ async fn another_word_at_a_place_of_grey_joins_only_when_it_is_surer() {
     }
 }
 
+/// Where grey reads nothing and white and black disagree, white joins first, and black joins too only
+/// when the engine is surer of it.
+#[tokio::test]
+async fn white_and_black_that_disagree_at_an_empty_place_of_grey_join_by_confidence() {
+    for (name, on_black, expected) in [
+        (
+            "surer-black-test-backend",
+            Answer::Words(&[("labelling", 0.9)]),
+            vec!["labelling", "lapelling"],
+        ),
+        (
+            "less-sure-black-test-backend",
+            Answer::Words(&[("labelling", 0.6)]),
+            vec!["lapelling"],
+        ),
+    ] {
+        let backend = ByBackground::new(name, NOTHING, Answer::Words(&[("lapelling", 0.7)]), on_black);
+        let (texts, reads, _) = read(backend, vec![mixed_ink_png()]).await;
+        assert_eq!(reads, ["grey", "white", "black"], "{name}");
+        assert_eq!(words_of(&texts[0]), expected, "{name}");
+    }
+}
+
+/// A cancelled extraction starts no added read, and does not record that a limit overtook one.
+#[tokio::test]
+async fn a_cancelled_extraction_starts_no_added_read() {
+    let token = CancellationToken::new();
+    let reads = backgrounds::PictureReads::new(&Bytes::from(mixed_ink_png()), &Default::default());
+    assert!(reads.has_others());
+    token.cancel();
+    let started = std::sync::atomic::AtomicBool::new(false);
+    let (cacheable, content) = cacheability::scope(async {
+        cacheability::with_ocr_request(Some(&token), true, async {
+            let mut result = Ok(ExtractedDocument::default());
+            reads
+                .add_others(&mut result, |_| async {
+                    started.store(true, std::sync::atomic::Ordering::Relaxed);
+                    Ok(ExtractedDocument::default())
+                })
+                .await;
+            (cacheability::is_cacheable(), result.expect("the first read").content)
+        })
+        .await
+    })
+    .await;
+    assert!(!started.into_inner(), "a read started after the cancellation");
+    assert!(cacheable, "a cancellation is not a time limit");
+    assert_eq!(content, "");
+}
+
 /// Every word of the read on grey stays, a doubtful one too, whatever the other reads say.
 #[tokio::test]
 async fn no_word_of_the_read_on_grey_is_removed() {

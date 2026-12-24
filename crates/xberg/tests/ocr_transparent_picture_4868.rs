@@ -214,16 +214,16 @@ fn labels_that_a_background_hides_are_still_read() {
 
 const SLOW_BACKEND: &str = "slow-added-read-test-backend";
 const THREE_PICTURES_BACKEND: &str = "slow-added-read-of-three-test-backend";
-const QUICK_BACKEND: &str = "quick-added-read-test-backend";
 
 /// A time limit in seconds that leaves this host ample time for all but the added reads: ten times what
-/// the same extraction takes when no read is slow.
-fn ample_time_limit(path: &std::path::Path) -> u64 {
-    let backend = SlowOffGrey(QUICK_BACKEND, Default::default(), std::time::Duration::ZERO);
+/// the same extraction takes when no read is slow. The tests share one registry and run at the same time, so
+/// each gives a `quick_backend` name of its own.
+fn ample_time_limit(path: &std::path::Path, quick_backend: &'static str) -> u64 {
+    let backend = SlowOffGrey(quick_backend, Default::default(), std::time::Duration::ZERO);
     xberg::plugins::register_ocr_backend(std::sync::Arc::new(backend)).expect("register the quick backend");
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
-            backend: QUICK_BACKEND.to_string(),
+            backend: quick_backend.to_string(),
             ..Default::default()
         }),
         use_cache: false,
@@ -231,7 +231,7 @@ fn ample_time_limit(path: &std::path::Path) -> u64 {
     };
     let started = std::time::Instant::now();
     let result = extract_uri_document_blocking(path, Some("application/pdf"), &config);
-    let _ = xberg::plugins::unregister_ocr_backend(QUICK_BACKEND);
+    let _ = xberg::plugins::unregister_ocr_backend(quick_backend);
     result.expect("an extraction without a time limit");
     5 + 10 * started.elapsed().as_secs()
 }
@@ -320,7 +320,7 @@ fn a_time_limit_in_an_added_read_keeps_the_read_on_grey() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let path = directory.path().join("transparent.pdf");
     std::fs::write(&path, pdf_with_dark_and_light_ink(1)).expect("write the PDF");
-    let limit = ample_time_limit(&path);
+    let limit = ample_time_limit(&path, "quick-added-read-test-backend");
     let backend = SlowOffGrey(SLOW_BACKEND, Default::default(), NEVER_IN_TIME);
     xberg::plugins::register_ocr_backend(std::sync::Arc::new(backend)).expect("register the slow backend");
     let config = ExtractionConfig {
@@ -354,7 +354,7 @@ fn a_time_limit_drops_added_reads_only() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let path = directory.path().join("transparent.pdf");
     std::fs::write(&path, pdf_with_dark_and_light_ink(3)).expect("write the PDF");
-    let limit = ample_time_limit(&path);
+    let limit = ample_time_limit(&path, "quick-added-read-of-three-test-backend");
     let extract = |max_threads| {
         // A new engine for each extraction: it has not seen the limit.
         let _ = xberg::plugins::unregister_ocr_backend(THREE_PICTURES_BACKEND);
