@@ -56,7 +56,7 @@ pub(super) struct RawSpanKey {
 struct PageInterpretation {
     page_index: usize,
     config: crate::extractors::TextExtractionConfig,
-    excluded_layers: HashSet<String>,
+    excluded_layers: crate::optional_content::ExcludedLayers,
     excluded_inks: HashSet<String>,
     script_geometry: ScriptGeometry,
     visibility: TextVisibility,
@@ -630,7 +630,7 @@ impl PdfDocument {
                     self.interpret_page_spans(PageInterpretation {
                         page_index,
                         config: crate::extractors::TextExtractionConfig::default(),
-                        excluded_layers: HashSet::new(),
+                        excluded_layers: crate::optional_content::ExcludedLayers::new(),
                         excluded_inks: HashSet::new(),
                         script_geometry,
                         visibility: TextVisibility::All,
@@ -816,7 +816,7 @@ impl PdfDocument {
         self.extract_spans_impl(
             page_index,
             config,
-            HashSet::new(),
+            crate::optional_content::ExcludedLayers::new(),
             HashSet::new(),
             ScriptGeometry::Flatten,
             TextVisibility::All,
@@ -832,7 +832,7 @@ impl PdfDocument {
         self.extract_spans_impl(
             page_index,
             crate::extractors::TextExtractionConfig::default(),
-            excluded_layers,
+            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
             excluded_inks,
             ScriptGeometry::Flatten,
             TextVisibility::All,
@@ -843,7 +843,7 @@ impl PdfDocument {
         &self,
         page_index: usize,
         config: crate::extractors::TextExtractionConfig,
-        excluded_layers: HashSet<String>,
+        excluded_layers: crate::optional_content::ExcludedLayers,
         excluded_inks: HashSet<String>,
         script_geometry: ScriptGeometry,
         visibility: TextVisibility,
@@ -1010,7 +1010,7 @@ impl PdfDocument {
         extractor.set_page_index(page_index as u32);
         extractor.set_offpage_bounds(self.offpage_span_bounds(page_index));
         if !excluded_layers.is_empty() {
-            extractor.set_excluded_layers(excluded_layers);
+            extractor.set_excluded_layer_set(excluded_layers);
         }
         if !excluded_inks.is_empty() {
             extractor.set_excluded_inks(excluded_inks);
@@ -1092,7 +1092,7 @@ impl PdfDocument {
         let spans = self.extract_spans_impl(
             page_index,
             crate::extractors::TextExtractionConfig::default(),
-            HashSet::new(),
+            crate::optional_content::ExcludedLayers::new(),
             HashSet::new(),
             ScriptGeometry::Flatten,
             visibility,
@@ -1299,7 +1299,24 @@ impl PdfDocument {
         excluded_layers: HashSet<String>,
         excluded_inks: HashSet<String>,
     ) -> Result<Vec<crate::layout::TextSpan>> {
-        let raw = self.raw_page_spans(page_index, excluded_layers, excluded_inks)?;
+        self.extract_spans_filtered_with_reading_order_with_layers(
+            page_index,
+            reading_order,
+            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
+            excluded_inks,
+        )
+    }
+
+    /// Like [`Self::extract_spans_filtered_with_reading_order`], with identity-aware layers.
+    #[doc(hidden)]
+    pub fn extract_spans_filtered_with_reading_order_with_layers(
+        &self,
+        page_index: usize,
+        reading_order: ReadingOrder,
+        excluded_layers: crate::optional_content::ExcludedLayers,
+        excluded_inks: HashSet<String>,
+    ) -> Result<Vec<crate::layout::TextSpan>> {
+        let raw = self.raw_page_spans_with_layers(page_index, excluded_layers, excluded_inks)?;
         self.order_raw_page_spans(&raw, reading_order)
     }
 
@@ -1316,6 +1333,21 @@ impl PdfDocument {
         &self,
         page_index: usize,
         excluded_layers: HashSet<String>,
+        excluded_inks: HashSet<String>,
+    ) -> Result<RawPageSpans> {
+        self.raw_page_spans_with_layers(
+            page_index,
+            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
+            excluded_inks,
+        )
+    }
+
+    /// Like [`Self::raw_page_spans`], with identity-aware optional-content exclusions.
+    #[doc(hidden)]
+    pub fn raw_page_spans_with_layers(
+        &self,
+        page_index: usize,
+        excluded_layers: crate::optional_content::ExcludedLayers,
         excluded_inks: HashSet<String>,
     ) -> Result<RawPageSpans> {
         let filtered = !excluded_layers.is_empty() || !excluded_inks.is_empty();
@@ -1741,6 +1773,25 @@ impl PdfDocument {
         page_index: usize,
         reading_order: ReadingOrder,
         excluded_layers: HashSet<String>,
+        preserve_script_geometry: bool,
+        witnesses: Option<&mut Vec<crate::layout::TextSpan>>,
+    ) -> Result<crate::layout::PageText> {
+        self.extract_page_spans_filtered_with_layers(
+            page_index,
+            reading_order,
+            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
+            preserve_script_geometry,
+            witnesses,
+        )
+    }
+
+    /// Like [`Self::extract_page_spans_filtered_with_options`], with identity-aware layers.
+    #[doc(hidden)]
+    pub fn extract_page_spans_filtered_with_layers(
+        &self,
+        page_index: usize,
+        reading_order: ReadingOrder,
+        excluded_layers: crate::optional_content::ExcludedLayers,
         preserve_script_geometry: bool,
         witnesses: Option<&mut Vec<crate::layout::TextSpan>>,
     ) -> Result<crate::layout::PageText> {
@@ -2279,7 +2330,11 @@ impl PdfDocument {
         if let Some(cached) = self.page_chars_cache.lock_or_recover().get(&page_index) {
             return Ok(std::sync::Arc::clone(cached));
         }
-        let mut chars = self.extract_chars_impl(page_index, HashSet::new(), HashSet::new())?;
+        let mut chars = self.extract_chars_impl(
+            page_index,
+            crate::optional_content::ExcludedLayers::new(),
+            HashSet::new(),
+        )?;
         // The cached page outlives the extractor's growth slack. ~keep
         chars.shrink_to_fit();
         let chars = std::sync::Arc::new(chars);
@@ -2302,13 +2357,17 @@ impl PdfDocument {
         excluded_layers: HashSet<String>,
         excluded_inks: HashSet<String>,
     ) -> Result<Vec<crate::layout::TextChar>> {
-        self.extract_chars_impl(page_index, excluded_layers, excluded_inks)
+        self.extract_chars_impl(
+            page_index,
+            crate::optional_content::ExcludedLayers::from_names(excluded_layers),
+            excluded_inks,
+        )
     }
 
     fn extract_chars_impl(
         &self,
         page_index: usize,
-        excluded_layers: HashSet<String>,
+        excluded_layers: crate::optional_content::ExcludedLayers,
         excluded_inks: HashSet<String>,
     ) -> Result<Vec<crate::layout::TextChar>> {
         use crate::extractors::TextExtractor;
@@ -2346,7 +2405,7 @@ impl PdfDocument {
             extractor.invisible_text_page = Some(page_index);
         }
         if !excluded_layers.is_empty() {
-            extractor.set_excluded_layers(excluded_layers);
+            extractor.set_excluded_layer_set(excluded_layers);
         }
         if !excluded_inks.is_empty() {
             extractor.set_excluded_inks(excluded_inks);
