@@ -401,7 +401,8 @@ fn a_column_blank_on_a_whole_page_is_read_from_its_tags() {
     let mut pages = stock_pages();
     for row in &mut pages[1].rows {
         row[2] = (row[0].0.replace('C', "R"), 0.0);
-        row.remove(3);
+        // Emptied, not removed: the cells after it stay in their columns. ~keep
+        row[3].0.clear();
     }
     assert_read_from_tags(&pages, 1);
 }
