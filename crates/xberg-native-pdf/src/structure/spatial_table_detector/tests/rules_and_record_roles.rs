@@ -1434,3 +1434,29 @@ fn a_caption_just_under_the_last_rule_is_outside_the_grid() {
     assert_eq!(grid_interval_for_extent(610.0, 606.0, 614.0, &rows), Some(0));
     assert_eq!(grid_interval_for_extent(641.0, 636.0, 646.0, &rows), Some(1));
 }
+
+fn turned_span(text: &str, x: f32, y: f32, width: f32) -> TextSpan {
+    let mut span = create_test_span(text, x, y, width, 10.0);
+    span.rotation_degrees = 90.0;
+    span
+}
+
+#[test]
+fn turned_runs_in_a_cell_read_in_their_own_frame() {
+    // Turned a quarter turn, the first line is the leftmost and a line reads bottom to top.
+    let spans = vec![
+        turned_span("second", 40.0, 100.0, 30.0),
+        turned_span("words", 20.0, 120.0, 25.0),
+        turned_span("Two", 20.0, 100.0, 16.0),
+    ];
+    assert_eq!(extract_cell_text(&[0, 1, 2], &spans), "Two words\nsecond");
+}
+
+#[test]
+fn a_turned_run_is_placed_in_the_column_it_is_drawn_in() {
+    let span = turned_span("Temperature", 30.0, 100.0, 60.0);
+    let drawn = span.page_bbox();
+    assert!((drawn.x - 20.0).abs() < 0.01, "{drawn:?}");
+    assert!((drawn.width - 10.0).abs() < 0.01, "{drawn:?}");
+    assert!((drawn.height - 60.0).abs() < 0.01, "{drawn:?}");
+}

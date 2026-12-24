@@ -3207,7 +3207,14 @@ fn split_rows_by_text_positions_with_indices(
     let mut result_indices: Vec<Vec<Vec<usize>>> = Vec::new();
 
     for (row_idx, row) in table_rows.into_iter().enumerate() {
-        if row.is_header {
+        // The baselines of turned runs do not stack down the page, so their y says nothing about
+        // rows. ~keep
+        let holds_turned_run = row_cell_span_indices[row_idx].iter().flatten().any(|&idx| {
+            spans
+                .get(idx)
+                .is_some_and(|span| is_quarter_turned(span.rotation_degrees))
+        });
+        if row.is_header || holds_turned_run {
             result_indices.push(row_cell_span_indices[row_idx].clone());
             result.push(row);
             continue;
@@ -4380,9 +4387,11 @@ fn assign_spans_to_intersection_grid(
     // would always bias them into the earlier row or column. ~keep
     let mut grid_spans: Vec<Vec<Vec<usize>>> = vec![vec![Vec::new(); num_cols]; num_rows];
     for (idx, span) in spans.iter().enumerate() {
-        let center = span.bbox.center();
-        let col_idx = grid_interval_for_extent(center.x, span.bbox.x, span.bbox.x + span.bbox.width, xs);
-        let row_idx = grid_interval_for_extent(center.y, span.bbox.y, span.bbox.y + span.bbox.height, ys);
+        // The box the glyphs fill: a turned run's own box is laid out along its baseline. ~keep
+        let drawn = span.page_bbox();
+        let center = drawn.center();
+        let col_idx = grid_interval_for_extent(center.x, drawn.x, drawn.x + drawn.width, xs);
+        let row_idx = grid_interval_for_extent(center.y, drawn.y, drawn.y + drawn.height, ys);
         if let (Some(ci), Some(ri)) = (col_idx, row_idx)
             && grid_has_cell[ri][ci]
         {
@@ -6266,9 +6275,38 @@ fn line_is_rtl_dominant(line: &[(&TextSpan, String)]) -> bool {
     rtl > ltr
 }
 
+/// Whether text drawn at this angle runs up or down the page.
+pub(crate) fn is_quarter_turned(rotation_degrees: f32) -> bool {
+    let angle = rotation_degrees.rem_euclid(360.0);
+    (angle - 90.0).abs() < 0.5 || (angle - 270.0).abs() < 0.5
+}
+
+/// A turned run placed in its own reading frame: `x` along its baseline, `y` up its lines.
+fn in_reading_frame(span: &TextSpan) -> TextSpan {
+    let (sin, cos) = span.rotation_degrees.to_radians().sin_cos();
+    let mut upright = span.clone();
+    upright.bbox.x = span.bbox.x * cos + span.bbox.y * sin;
+    upright.bbox.y = span.bbox.y * cos - span.bbox.x * sin;
+    upright.rotation_degrees = 0.0;
+    // Glyph positions are page x values, which the frame no longer uses. ~keep
+    upright.char_x_offsets.clear();
+    upright
+}
+
 fn extract_cell_text(cell_span_indices: &[usize], spans: &[TextSpan]) -> String {
     if cell_span_indices.is_empty() {
         return String::new();
+    }
+    let cell: Vec<&TextSpan> = cell_span_indices.iter().filter_map(|&idx| spans.get(idx)).collect();
+    if let Some(first) = cell.first()
+        && is_quarter_turned(first.rotation_degrees)
+        && cell
+            .iter()
+            .all(|span| span.page_rotation_applied == 0 && span.rotation_degrees == first.rotation_degrees)
+    {
+        let upright: Vec<TextSpan> = cell.iter().map(|span| in_reading_frame(span)).collect();
+        let indices: Vec<usize> = (0..upright.len()).collect();
+        return extract_cell_text(&indices, &upright);
     }
     // Keep the span reference (not just text) so we can decide spacing based
     // on the geometric gap and CJK/fullwidth-operator boundary state, exactly

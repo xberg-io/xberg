@@ -49,6 +49,7 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): Quarter-turned text in tables is placed where it is drawn.** Table word extraction keeps turned runs whole with their rotation.
 - **(pdf): A caption just under a ruled table no longer joins its last row.**
 - **(pdf): Ruled table cells keep lone digits, `-` nil markers and digit-only rows.** Form line numbering is read from span geometry and a rising sequence, not from the cell text.
 - **(pdf): Direct annotation dictionaries in `/Annots` are read.**
