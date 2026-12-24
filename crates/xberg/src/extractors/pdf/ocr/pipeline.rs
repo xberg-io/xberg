@@ -2298,14 +2298,15 @@ fn resolve_mixed_ocr_routing(
 ) -> crate::Result<MixedOcrRouting> {
     let mut ocr_config_resolved = super::resolve_ocr_config(config).into_owned();
     if probing_hidden_layer {
-        // Without layout the probe publishes literal text and no tables. With layout detection
-        // the page route needs a recognized structured document to apply the layout hints to,
-        // so Tesseract keeps its hOCR-backed output format there. ~keep
+        // The probe keeps the hidden layer's structure for structured output, so its read
+        // carries headings and tables the renderer can keep. Plain output only needs the
+        // flat transcript. ~keep
+        let structured = config.output_format != crate::core::config::OutputFormat::Plain;
         let mut tesseract = crate::types::TesseractConfig {
-            enable_table_detection: false,
+            enable_table_detection: structured,
             ..Default::default()
         };
-        if !mixed_route_layout_active {
+        if !mixed_route_layout_active && !structured {
             tesseract.output_format = "text".to_owned();
         }
         ocr_config_resolved.tesseract_config = Some(tesseract);
