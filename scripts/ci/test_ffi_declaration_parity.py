@@ -94,8 +94,18 @@ class DeclarationParityTests(unittest.TestCase):
                 [f"[java] {name}: arity -- header declares 1 parameter(s), java declares 0"],
                 [],
             ),
-            (("int32_t", []), ("JAVA_SHORT", []), [f"[java] {name}: return -- header `int32_t` vs java `JAVA_SHORT`"], []),
-            (("uint8_t", []), ("JAVA_LONG", []), [f"[java] {name}: return -- header `uint8_t` vs java `JAVA_LONG`"], []),
+            (
+                ("int32_t", []),
+                ("JAVA_SHORT", []),
+                [f"[java] {name}: return -- header `int32_t` vs java `JAVA_SHORT`"],
+                [],
+            ),
+            (
+                ("uint8_t", []),
+                ("JAVA_LONG", []),
+                [f"[java] {name}: return -- header `uint8_t` vs java `JAVA_LONG`"],
+                [],
+            ),
         ]:
             with self.subTest(header=header, managed=managed):
                 result, _, _ = self.check_surface({name}, {name: managed}, {name: header}, "java")
