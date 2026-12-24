@@ -124,6 +124,20 @@ fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLi
     let in_box = token_counts(read.inside.iter().chain(&read.strays).map(String::as_str));
     let signs_in_box = signs_of(read.inside.iter().chain(&read.strays));
     let signs_in_table = signs_of(table.cells.iter().map(|row| row.join(" ")));
+    // OCR can miss a line beside the table that repeats words of it, and the page can print that line
+    // from the text layer. The read then has these words in the box only, so a line leaves only beside
+    // another line of the read in its block, and a line of one word only between two of them. ~keep
+    let in_read: HashSet<(usize, usize)> = open
+        .iter()
+        .filter(|line| inside.contains_key(&in_order(&line.words)))
+        .map(|line| (line.paragraph, line.line))
+        .collect();
+    let beside_the_read = |line: &PageLine| {
+        let has = |at: Option<usize>| at.is_some_and(|at| in_read.contains(&(line.paragraph, at)));
+        let (before, after) = (has(line.line.checked_sub(1)), has(line.line.checked_add(1)));
+        let one_word = line.words.values().sum::<usize>() == 1;
+        if one_word { before && after } else { before || after }
+    };
     let mut asked: Vec<&PageLine> = open
         .iter()
         .filter(|line| {
@@ -135,6 +149,7 @@ fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLi
                 && !beside.contains(&line.letters)
                 && !wrapped.iter().any(|letters| letters.contains(&line.letters))
                 && printed.get(&key) <= inside.get(&key)
+                && beside_the_read(line)
                 // The table can lack a word that the read has in its box. Then the line may be the only print. ~keep
                 && words
                     .keys()

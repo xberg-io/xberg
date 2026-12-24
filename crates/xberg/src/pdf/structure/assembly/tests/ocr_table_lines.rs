@@ -76,6 +76,13 @@ fn text_beside(page: Vec<PdfParagraph>, tables: &[Table]) -> String {
 const DUTY: &[&[&str]] = &[&["Name", "Hours\nworked", "Shift"], &["Ada", "38", "early"]];
 const DUTY_LINES: &[&str] = &["Name Hours Shift", "worked", "Ada 38 early"];
 
+const DUTY_OF_TWO: &[&[&str]] = &[
+    &["Name", "Hours\nworked", "Shift"],
+    &["Ada", "38", "early"],
+    &["Ben", "40", "late"],
+];
+const DUTY_OF_TWO_LINES: &[&str] = &["Name Hours Shift", "worked", "Ada 38 early", "Ben 40 late"];
+
 fn duty_block() -> PdfParagraph {
     block(&["Name Hours Shift", "worked", "Ada 38 early", NOTE])
 }
@@ -140,8 +147,10 @@ fn a_line_printed_twice_leaves_once_for_one_row() {
 
 #[test]
 fn a_line_that_reads_across_two_whole_rows_leaves() {
-    let printed = table(&[&["Ada", "38"], &["Ben", "40"]], &["Ada 38 Ben 40"], &[NOTE]);
-    assert_eq!(text_beside(vec![block(&["Ada 38 Ben 40", NOTE])], &[printed]), NOTE);
+    let rows: &[&[&str]] = &[&["Ada", "38"], &["Ben", "40"], &["Cleo", "42"]];
+    let printed = table(rows, &["Ada 38 Ben 40", "Cleo 42"], &[NOTE]);
+    let page = vec![block(&["Ada 38 Ben 40", "Cleo 42", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), NOTE);
 }
 
 #[test]
@@ -171,21 +180,17 @@ fn a_line_of_one_row_pays_before_a_line_across_that_row_and_the_next() {
 
 #[test]
 fn a_long_line_pays_before_a_short_one() {
-    let printed = table(
-        &[&["Ada", "38", "early"], &["Ada", "40"]],
-        &["Ada", "Ada 38 early"],
-        &[NOTE],
-    );
-    assert_eq!(
-        text_beside(vec![block(&["Ada", "Ada 38 early", NOTE])], &[printed]),
-        NOTE
-    );
+    let rows: &[&[&str]] = &[&["Ben", "42"], &["Ada", "38", "early"], &["Ada", "40"]];
+    let printed = table(rows, &["Ben 42", "Ada", "Ada 38 early"], &[NOTE]);
+    let page = vec![block(&["Ben 42", "Ada", "Ada 38 early", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), NOTE);
 }
 
 #[test]
 fn a_line_with_a_word_the_table_prints_less_often_than_the_read_stays() {
-    let printed = table(&[&["Total", "7"]], &["Total 7", "Total due"], &[NOTE]);
-    let page = vec![block(&["Total 7", NOTE])];
+    let rows: &[&[&str]] = &[&["Total", "7"], &["Valve", "3"]];
+    let printed = table(rows, &["Total 7", "Valve 3", "Total due"], &[NOTE]);
+    let page = vec![block(&["Total 7", "Valve 3", NOTE])];
     assert_eq!(text_beside(page, &[printed]), format!("Total 7 {NOTE}"));
 }
 
@@ -276,8 +281,9 @@ fn a_section_label_that_the_table_dropped_stays() {
 
 #[test]
 fn a_word_of_an_outer_line_in_the_box_counts_as_read_there() {
-    let mut printed = table(&[&["Total", "7"]], &["Total 7"], &[NOTE]);
-    let page = || vec![block(&["Total 7", NOTE])];
+    let rows: &[&[&str]] = &[&["Total", "7"], &["Valve", "3"]];
+    let mut printed = table(rows, &["Total 7", "Valve 3"], &[NOTE]);
+    let page = || vec![block(&["Total 7", "Valve 3", NOTE])];
     assert_eq!(text_beside(page(), std::slice::from_ref(&printed)), NOTE);
     let read = Arc::make_mut(printed.ocr_read.0.as_mut().unwrap());
     read.strays.push("Total".to_string());
@@ -305,11 +311,15 @@ fn a_line_the_page_has_more_often_than_the_read_has_in_the_box_stays() {
 
 #[test]
 fn a_line_that_the_read_does_not_have_in_the_box_stays() {
-    let printed = table(DUTY, &["Name Hours Shift", "worked"], &[NOTE]);
-    assert_eq!(
-        text_beside(vec![duty_block()], &[printed]),
-        format!("Ada 38 early {NOTE}")
-    );
+    let printed = table(DUTY_OF_TWO, &["Name Hours Shift", "worked", "Ben 40 late"], &[NOTE]);
+    let page = vec![block(&[
+        "Name Hours Shift",
+        "worked",
+        "Ben 40 late",
+        "Ada 38 early",
+        NOTE,
+    ])];
+    assert_eq!(text_beside(page, &[printed]), format!("Ada 38 early {NOTE}"));
 }
 
 /// The box of a block that is built again from evenly spread lines can end below the table, or be
@@ -357,11 +367,11 @@ fn nothing_leaves_a_turned_page() {
 
 #[test]
 fn a_caption_and_the_block_it_belongs_to_keep_their_lines() {
-    let mut caption = block(&["Ada 38 early"]);
+    let mut caption = block(&["Ada 38 early", "Ben 40 late"]);
     caption.caption_for = Some(0);
     let page = vec![block(&["Name Hours Shift", "worked"]), caption];
-    let text = text_beside(page, &[table(DUTY, DUTY_LINES, &[])]);
-    assert_eq!(text, "Name Hours Shift worked Ada 38 early");
+    let text = text_beside(page, &[table(DUTY_OF_TWO, DUTY_OF_TWO_LINES, &[])]);
+    assert_eq!(text, "Name Hours Shift worked Ada 38 early Ben 40 late");
 }
 
 /// The blocks of `page` after the line check, and the blocks that are gone with it.
@@ -380,8 +390,8 @@ fn checked(
 
 #[test]
 fn neither_a_caption_nor_its_block_loses_a_line() {
-    let printed = [table(DUTY, DUTY_LINES, &[])];
-    let mut caption = block(&["Ada 38 early"]);
+    let printed = [table(DUTY_OF_TWO, DUTY_OF_TWO_LINES, &[])];
+    let mut caption = block(&["Ada 38 early", "Ben 40 late"]);
     caption.caption_for = Some(0);
     let page = [block(&["Name Hours Shift", "worked"]), caption];
     let (kept, gone) = checked(&page, &printed, HashSet::new());
@@ -394,24 +404,26 @@ fn a_line_that_one_table_takes_is_not_open_for_the_next() {
     let rows: &[&[&str]] = &[&["Ada", "38", "early"], &["Ada", "late"], &["38", "early"]];
     let first = table(rows, &["Ada 38 early", "Ada 38 early", "late"], &[NOTE]);
     // The second read has the line once: it can take a line only after the first table took one. ~keep
-    let second = table(DUTY, &["Ada 38 early"], &[NOTE]);
-    let page = vec![block(&["Ada 38 early", "Ada 38 early", NOTE])];
+    let second = table(DUTY_OF_TWO, &["Ada 38 early", "Ben 40 late"], &[NOTE]);
+    let page = vec![block(&["Ada 38 early", "Ada 38 early", "Ben 40 late", NOTE])];
     assert_eq!(text_beside(page, &[first, second]), NOTE);
 }
 
 #[test]
 fn a_line_whose_twin_left_with_its_block_stays() {
-    let page = [block(DUTY_LINES), block(&["Ada 38 early", NOTE])];
-    let printed = [table(DUTY, DUTY_LINES, &[NOTE])];
+    let page = [block(DUTY_LINES), block(&["Ada 38 early", "Ben 40 late", NOTE])];
+    let printed = [table(DUTY_OF_TWO, DUTY_OF_TWO_LINES, &[NOTE])];
     let (kept, gone) = checked(&page, &printed, HashSet::from([0]));
-    assert!(kept.is_none());
+    let left = &kept.expect("the second row leaves")[1];
+    let texts: Vec<&str> = left.lines.iter().map(|line| line.segments[0].text.as_str()).collect();
+    assert_eq!(texts, ["Ada 38 early", NOTE]);
     assert_eq!(gone, HashSet::from([0]));
 }
 
 #[test]
 fn a_line_beside_the_table_stays_when_the_read_has_it_outside() {
-    let rows: &[&[&str]] = &[&["TOTAL", "7"], &["maintenance", "9"]];
-    let inside = &["TOTAL 7", "maintenance 9"];
+    let rows: &[&[&str]] = &[&["TOTAL", "7"], &["maintenance", "9"], &["Valve", "3"]];
+    let inside = &["TOTAL 7", "maintenance 9", "Valve 3"];
     // The same words, also in another order, the same letters in other words, and a word that wraps. ~keep
     for (line, outside) in [
         ("TOTAL 7", vec!["TOTAL 7", NOTE]),
@@ -419,7 +431,7 @@ fn a_line_beside_the_table_stays_when_the_read_has_it_outside() {
         ("TOTAL 7", vec!["T O T A L 7", NOTE]),
         ("maintenance 9", vec!["See main-", "tenance 9", NOTE]),
     ] {
-        let page = || vec![block(&[line, NOTE])];
+        let page = || vec![block(&[line, "Valve 3", NOTE])];
         assert_eq!(text_beside(page(), &[table(rows, inside, &[NOTE])]), NOTE);
         assert_eq!(
             text_beside(page(), &[table(rows, inside, &outside)]),
@@ -430,8 +442,10 @@ fn a_line_beside_the_table_stays_when_the_read_has_it_outside() {
 
 #[test]
 fn two_lines_of_the_read_join_only_at_a_hyphen() {
-    let printed = table(&[&["Ada", "38"]], &["Ada 38"], &["Canada", "38 days", NOTE]);
-    assert_eq!(text_beside(vec![block(&["Ada 38", NOTE])], &[printed]), NOTE);
+    let rows: &[&[&str]] = &[&["Ada", "38"], &["Ben", "40"]];
+    let printed = table(rows, &["Ada 38", "Ben 40"], &["Canada", "38 days", NOTE]);
+    let page = vec![block(&["Ada 38", "Ben 40", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), NOTE);
 }
 
 #[test]
@@ -465,4 +479,52 @@ fn a_line_leaves_for_one_of_two_tables_only() {
         text_beside(page, &[printed(), printed()]),
         format!("Ada 38 early Ada 38 early {NOTE}")
     );
+}
+
+/// OCR misses the number below the table, and the page prints it from the text layer. The read has the
+/// number in the box only. ~keep
+#[test]
+fn a_line_with_no_line_of_the_read_beside_it_in_its_block_stays() {
+    let rows: &[&[&str]] = &[&["Ada", "early", "33.2"], &["Ben", "late", "34.3"]];
+    let printed = || table(rows, &["Ada early", "33.2", "Ben late 34.3"], &[NOTE]);
+    for page in [
+        vec![block(&["33.2"]), block(&[NOTE])],
+        vec![block(&["33.2", NOTE])],
+        vec![block(&["Ada early", "Ben late 34.3"]), block(&["33.2", NOTE])],
+        vec![block(&["33.2"]), block(&["Ada early", "Ben late 34.3", NOTE])],
+    ] {
+        assert_eq!(text_beside(page, &[printed()]), format!("33.2 {NOTE}"));
+    }
+}
+
+#[test]
+fn a_line_of_one_word_leaves_only_between_two_lines_of_the_read() {
+    let rows: &[&[&str]] = &[&["Ada", "early", "33.2"], &["Ben", "late", "34.3"]];
+    let (first, last) = ("Ada early", "Ben late 34.3");
+    for (lines, left) in [
+        ([first, last, "33.2", NOTE], format!("33.2 {NOTE}")),
+        ([NOTE, "33.2", first, last], format!("{NOTE} 33.2")),
+        // A known limit: this can be a line beside the table that OCR missed. ~keep
+        ([first, "33.2", last, NOTE], NOTE.to_string()),
+    ] {
+        let printed = table(rows, &[first, "33.2", last], &[NOTE]);
+        assert_eq!(text_beside(vec![block(&lines)], &[printed]), left);
+    }
+}
+
+/// A known limit: OCR can miss the two words below the table, and then they leave with its lines. ~keep
+#[test]
+fn a_line_of_two_words_leaves_beside_one_line_of_the_read() {
+    let rows: &[&[&str]] = &[&["El Fontaine", "33.2"], &["Ben Haddad", "34.3"]];
+    let printed = table(rows, &["El Fontaine", "33.2", "Ben Haddad 34.3"], &[NOTE]);
+    let page = vec![block(&["Ben Haddad 34.3", "El Fontaine", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), NOTE);
+}
+
+#[test]
+fn a_line_of_the_read_in_another_block_is_not_beside_a_line() {
+    let rows: &[&[&str]] = &[&["El Fontaine", "33.2"], &["Ben Haddad", "34.3"]];
+    let printed = table(rows, &["El Fontaine", "33.2", "Ben Haddad 34.3"], &[NOTE]);
+    let page = vec![block(&["33.2", "Ben Haddad 34.3"]), block(&["El Fontaine", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("33.2 El Fontaine {NOTE}"));
 }

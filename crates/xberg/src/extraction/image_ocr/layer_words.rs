@@ -1055,6 +1055,13 @@ mod tests {
         assert_eq!(new_by_line("•\nGate open", &["<", "Gate open"]), "•");
     }
 
+    /// Only the sign of the row is known, so the sign of the layer can belong to another value.
+    #[test]
+    fn a_table_row_of_a_sign_alone_takes_no_line_of_a_layer_without_boxes() {
+        let table = "| Item | Crates |\n| < |\n| Pears | 40 |";
+        assert_eq!(new_by_line(table, &["Item Crates", "<", "Pears 40"]), "| < |");
+    }
+
     const PANEL_READ: &str = "Records are ready\nMonday service desk";
     const RECOVERED_LINE: &str = "Relay service starts Monday";
     const PANEL_WITH_RECOVERED_LINE: &str = "Records are ready\nRelay service starts Monday\nMonday service desk";

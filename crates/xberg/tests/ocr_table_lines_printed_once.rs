@@ -18,6 +18,9 @@ use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
 const CREW: &[u8] = include_bytes!("fixtures/ocr/two_line_titles_duty_list.pdf");
 /// A log of water tests with titles of two lines. ~keep
 const POOL: &[u8] = include_bytes!("fixtures/ocr/two_line_titles_water_log.pdf");
+/// The duty list with the number of one row again below the table, in 4 points. The text layer holds
+/// this number and most rows. ~keep
+const NUMBER_BELOW: &[u8] = include_bytes!("fixtures/ocr/number_below_a_table_that_ocr_misses.pdf");
 
 fn word_counts(document: &xberg::ExtractedDocument) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
@@ -76,4 +79,16 @@ fn a_water_log_with_titles_of_two_lines_is_printed_once() {
         "Moreau",
     ];
     assert_printed_once(POOL, &words);
+}
+
+/// The number below the table is too small for OCR, so it comes from the text layer. A row of the
+/// table has the same number. ~keep
+#[test]
+fn a_number_below_the_table_that_only_the_text_layer_has_stays() {
+    for format in FORMATS {
+        let document = read(NUMBER_BELOW, &config(format.clone()));
+        let counts = word_counts(&document);
+        assert_eq!(counts.get("33.2"), Some(&2), "{format:?}: {}", document.content);
+        assert_eq!(counts.get("Fontaine"), Some(&1), "{format:?}: {}", document.content);
+    }
 }
