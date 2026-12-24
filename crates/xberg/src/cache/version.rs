@@ -244,7 +244,8 @@
 /// Invalidate cached RST results that read a heading underlined with colons as text (#4839). ~keep
 /// Invalidate cached OCR results of turned scans whose long first read was kept as noise (#4849). ~keep
 /// Invalidate cached PDFs that printed the words of a picture over a text layer a second time (#4897). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 141;
+/// Invalidate cached PDFs that lost a sign of a picture, such as `<` or `$`, which the text layer lacks (#4897). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 142;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
