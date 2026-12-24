@@ -10,6 +10,13 @@
 use super::NativeDocument;
 use crate::types::{BoundingBox, FormFieldType, PdfFormField, ProcessingWarning};
 
+/// Extracted form fields, the indices of fields whose widget is hidden, and processing warnings.
+pub(crate) type ExtractedFormFields = (
+    Vec<PdfFormField>,
+    std::collections::HashSet<usize>,
+    Vec<ProcessingWarning>,
+);
+
 /// Extract form fields from a PDF document using xberg_native_pdf.
 ///
 /// Extracts from both AcroForm and XFA layers:
@@ -27,16 +34,9 @@ use crate::types::{BoundingBox, FormFieldType, PdfFormField, ProcessingWarning};
 ///
 /// # Returns
 ///
-/// A `Vec<PdfFormField>` containing all successfully extracted form fields from both layers,
-/// or an empty vector if neither AcroForm nor XFA is present or extraction fails completely.
-/// The accompanying `Vec<ProcessingWarning>` surfaces AcroForm/XFA extraction or parsing
-/// failures (issue #73) that would otherwise make a form-bearing PDF indistinguishable from
-/// one with no form at all. A document with no AcroForm and no XFA (the common case) produces
-/// no warnings — only actual failures are reported.
-pub(crate) fn extract_form_fields(
-    doc: &mut NativeDocument,
-    truncated: bool,
-) -> (Vec<PdfFormField>, Vec<ProcessingWarning>) {
+/// `(fields, hidden_field_indices, warnings)`. A document with no AcroForm and no XFA produces
+/// no warnings.
+pub(crate) fn extract_form_fields(doc: &mut NativeDocument, truncated: bool) -> ExtractedFormFields {
     use xberg_native_pdf::extractors::forms::FormExtractor;
 
     let mut fields = Vec::new();
@@ -47,9 +47,15 @@ pub(crate) fn extract_form_fields(
     } else {
         FormExtractor::extract_fields(&doc.doc)
     };
+    let mut hidden_indices = std::collections::HashSet::new();
     match acroform_fields {
         Ok(native_fields) => {
             let pages = FormExtractor::field_page_indices(&doc.doc, &native_fields);
+            for (index, field) in native_fields.iter().enumerate() {
+                if FormExtractor::field_is_hidden(&doc.doc, field) {
+                    hidden_indices.insert(index);
+                }
+            }
             fields.extend(
                 native_fields
                     .into_iter()
@@ -72,7 +78,7 @@ pub(crate) fn extract_form_fields(
 
     // The XFA model has no physical-page attribution, so its fields cannot be scoped to a prefix.
     if truncated {
-        return (fields, warnings);
+        return (fields, hidden_indices, warnings);
     }
 
     match extract_xfa_fields(doc) {
@@ -88,7 +94,7 @@ pub(crate) fn extract_form_fields(
         Err(warning) => warnings.push(warning),
     }
 
-    (fields, warnings)
+    (fields, hidden_indices, warnings)
 }
 
 /// xberg_native_pdf reports "no AcroForm"/"no XFA entry" as an `Err(Error::InvalidPdf(..))` with

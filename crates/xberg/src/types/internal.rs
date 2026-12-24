@@ -421,6 +421,29 @@ impl InternalDocument {
             .ok()
     }
 
+    /// Opt retained header and footer layers into body rendering, which otherwise skips
+    /// furniture layers. Extractor routes that assemble documents from classified paragraphs
+    /// keep those layers after their own content-filter pass and need this marker too.
+    #[cfg(feature = "pdf")]
+    pub(crate) fn mark_retained_furniture_for_render(&mut self, include_headers: bool, include_footers: bool) {
+        if !include_headers && !include_footers {
+            return;
+        }
+        for element in &mut self.elements {
+            let retained = match element.layer {
+                ContentLayer::Header => include_headers,
+                ContentLayer::Footer => include_footers,
+                _ => false,
+            };
+            if retained {
+                element
+                    .attributes
+                    .get_or_insert_with(AHashMap::new)
+                    .insert(RETAINED_FURNITURE_RENDER_ATTRIBUTE.to_owned(), "true".to_owned());
+            }
+        }
+    }
+
     /// Apply the content filter to header and footer elements: drop the layers it excludes and opt the
     /// retained ones into body rendering, which otherwise skips furniture layers.
     #[cfg(any(feature = "office", feature = "hwpx", feature = "wordperfect"))]
