@@ -383,29 +383,30 @@ fn layout_words_beside_a_kept_line_number_follow_the_header_setting() {
     }
 }
 
-/// Numbers on every fifth line put `5` flush right over `10`, so only the right edge carries the column to it.
+/// Numbers on every fifth line put `5` over `10`, so only the side that the numbers are set flush to carries the column
+/// to it.
 #[test]
-fn a_layout_number_flush_right_over_wider_numbers_is_kept_in_every_mode() {
+fn a_layout_number_flush_with_wider_numbers_at_one_side_is_kept_in_every_mode() {
     let media_box = [0, 0, 612, 792];
-    let mut lines = Vec::new();
-    for n in 1..=10 {
-        let number = (5 * n).to_string();
-        let col = 90 - number.len() as i32 * DIGIT_WIDTH / 100;
-        lines.push(cell_at(media_box, 0, Some(LAYOUT), 60 * n, col, &number));
-        lines.push(cell_at(
-            media_box,
-            0,
-            None,
-            60 * n,
-            120,
-            "the claim names a turning press",
-        ));
-    }
-    let bytes = pdf(&[Page::new(lines)]);
     let all: Vec<u32> = (1..=10).map(|n| 5 * n).collect();
-    for mode in MODES {
-        let content = extract(&bytes, mode);
-        assert_eq!(numbers(&content), all, "mode {mode:?}: {content}");
+    for flush_right in [true, false] {
+        let mut lines = Vec::new();
+        for (row, number) in (60..).step_by(60).zip(&all) {
+            let number = number.to_string();
+            let width = number.len() as i32 * DIGIT_WIDTH / 100;
+            let col = if flush_right { 90 - width } else { 78 };
+            lines.push(cell_at(media_box, 0, Some(LAYOUT), row, col, &number));
+            lines.push(cell_at(media_box, 0, None, row, 120, "the claim names a turning press"));
+        }
+        let bytes = pdf(&[Page::new(lines)]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert_eq!(
+                numbers(&content),
+                all,
+                "flush right {flush_right}, mode {mode:?}: {content}"
+            );
+        }
     }
 }
 
