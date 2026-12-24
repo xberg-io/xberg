@@ -245,6 +245,7 @@ pub(crate) async fn process(
         super::build_pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config, &backend).pop_front();
     let Some(super::PendingOcrTask {
         indices: index,
+        page,
         data: bytes,
         config: mut primary_config,
         second_read: _,
@@ -255,16 +256,20 @@ pub(crate) async fn process(
         return Ok((image, None));
     };
     let backend = backend.backend()?;
-    primary_config.element_config = Some(super::word_elements());
+    super::backgrounds::ask_for_words(&mut primary_config);
     let limits = primary_config.security_limits.clone().unwrap_or_default();
-    let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&bytes, &limits);
-    let primary = backend.process_image(&bytes, &primary_config).await;
+    let reads = super::backgrounds::PictureReads::new(&bytes, &limits);
+    let read = |bytes: bytes::Bytes| {
+        let (backend, primary_config) = (backend.as_ref(), &primary_config);
+        async move { backend.process_image(&bytes, primary_config).await }
+    };
+    let mut primary = reads.first(page, read).await;
     check_cancelled(config.cancel_token.as_ref())?;
     let addition = if let Ok(primary) = &primary {
         Box::pin(retry(
             &placement,
             backend.as_ref(),
-            primary_config,
+            primary_config.clone(),
             primary,
             native,
             config,
@@ -274,6 +279,7 @@ pub(crate) async fn process(
         crate::core::extractor::cacheability::invalidate_current();
         None
     };
+    reads.add_others(&mut primary, read).await;
     super::apply_ocr_result(&mut images, &index, primary, ocr, word_boxes, warnings);
     let [image] = images;
     Ok((image, addition))

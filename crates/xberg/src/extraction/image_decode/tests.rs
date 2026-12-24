@@ -891,6 +891,27 @@ fn flatten_alpha_for_ocr_keeps_a_transparent_white_margin_plot_on_white() {
     assert_eq!(flattened.get_pixel(2, 0).0, [10, 20, 30], "the dark label is kept");
 }
 
+/// A light hidden canvas shows all the ink on white, so the picture is read once. The same picture with
+/// hidden black is read on white and black too.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+#[test]
+fn a_picture_on_a_light_hidden_canvas_has_no_other_read() {
+    for (hidden, others) in [(255, None), (0, Some([u8::MAX, 0].as_slice()))] {
+        let mut plot = image::RgbaImage::from_pixel(3, 1, image::Rgba([hidden, hidden, hidden, 0]));
+        plot.put_pixel(1, 0, image::Rgba([255, 255, 255, 255]));
+        plot.put_pixel(2, 0, image::Rgba([10, 20, 30, 255]));
+        let data = flatten_alpha_for_ocr_png(&image::DynamicImage::ImageRgba8(plot));
+
+        let (_, picture) = super::picture_for_ocr(&data, &SecurityLimits::default());
+
+        assert_eq!(
+            picture.map(|picture| picture.other_backgrounds),
+            others,
+            "hidden {hidden}"
+        );
+    }
+}
+
 /// Issue #4716 with a transparent white canvas: light-only multicolour ink is still the picture's
 /// ink, not a white page background. Only a mixed dark-and-light picture may use the hidden light
 /// canvas to pick white; light-only ink composites onto black so it stays visible to OCR.
