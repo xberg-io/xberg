@@ -8,7 +8,7 @@ use super::{
     PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_line_texts,
     positioned_line_rect, table_coverage_tokens, token_counts, token_counts_within,
 };
-use crate::extraction::value_signs::value_signs;
+use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::pdf::structure::pipeline::{HyphenWitnesses, is_wrap_hyphen};
 use crate::types::Table;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -104,17 +104,21 @@ fn words_and_signs(text: &str) -> TokenCounts {
     for (_, sign) in value_signs(text) {
         *counts.entry(sign.to_string()).or_insert(0) += 1;
     }
-    // `(5)` can stand for minus five, so a bracket before a value counts as a sign here. ~keep
-    let brackets = text
-        .split('(')
-        .skip(1)
-        .filter(|rest| {
-            rest.trim_start()
-                .starts_with(|next: char| next.is_ascii_digit() || ".$€£¥".contains(next))
-        })
-        .count();
-    if brackets > 0 {
-        counts.insert("(".to_string(), brackets);
+    // `(5)` and `5-` can stand for minus five, so both marks count as signs here. ~keep
+    for (index, character) in text.char_indices() {
+        let after = &text[index + character.len_utf8()..];
+        let starts_value = |next: char| next.is_ascii_digit() || ".$€£¥".contains(next);
+        let mark = if character == '(' && after.trim_start().starts_with(starts_value) {
+            "("
+        } else if sign_of(character) == Some('-')
+            && text[..index].ends_with(|last: char| last.is_ascii_digit())
+            && !after.starts_with(char::is_alphanumeric)
+        {
+            "5-"
+        } else {
+            continue;
+        };
+        *counts.entry(mark.to_string()).or_insert(0) += 1;
     }
     counts
 }

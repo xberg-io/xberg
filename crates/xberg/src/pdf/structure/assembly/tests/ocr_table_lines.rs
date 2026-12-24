@@ -211,6 +211,8 @@ fn a_line_with_a_sign_that_the_table_dropped_stays() {
         ("Ada ≥ 21.0", "21.0", "≥ 21.0"),
         ("Ada (21.0)", "21.0", "(21.0)"),
         ("Ada ($21)", "$21", "($21)"),
+        ("Ada 21.0-", "21.0", "21.0-"),
+        ("Ada 21−", "21", "21–"),
     ] {
         let beside = |cell: &str| {
             let printed = table(&[&["Name", "Pay"], &["Ada", cell]], &["Name Pay", line], &[NOTE]);
@@ -245,7 +247,15 @@ fn a_sign_of_an_outer_line_in_the_box_does_not_stand_for_a_dropped_sign() {
 
 #[test]
 fn a_sign_that_only_the_page_has_keeps_its_line() {
-    for line in ["Ada < 21", "Ada -21", "Ada (21)"] {
+    for line in [
+        "Ada < 21",
+        "Ada -21",
+        "Ada −21",
+        "Ada –21",
+        "Ada (21)",
+        "Ada 21-",
+        "Ada 21−",
+    ] {
         let printed = table(&[&["Name", "Pay"], &["Ada", "21"]], &["Name Pay", "Ada 21"], &[NOTE]);
         let page = vec![block(&["Name Pay", line, NOTE])];
         assert_eq!(text_beside(page, &[printed]), format!("{line} {NOTE}"));
