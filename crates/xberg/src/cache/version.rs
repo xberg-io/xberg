@@ -278,7 +278,8 @@
 /// Invalidate cached PDFs whose trailer literal /ID or in-place /Encrypt strings with non-UTF-8 bytes were lossily decoded before key derivation (#4980). ~keep
 /// Invalidate cached OCR results of declined Plain pages that omitted a table's dropped section label or another line only the page elements held (#4971). ~keep
 /// Invalidate cached PDFs whose scanned table page under a short hidden text layer printed only that layer in Markdown, or printed a table two times with layout detection (#4994). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 175;
+/// Invalidate cached PDFs that printed the words of a picture over a text layer a second time (#4897). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 176;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
