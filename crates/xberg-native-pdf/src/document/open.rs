@@ -28,6 +28,14 @@ pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 /// Upper bound on the filters one stream may name; real PDFs chain two or three.
 const MAX_STREAM_FILTERS: usize = 32;
 
+/// Per ISO 32000-2:2020 Section 7.6.3, object streams (/Type /ObjStm) and cross-reference streams
+/// (/Type /XRef) shall NOT be encrypted; decrypting one fails on the AES block size. The object
+/// stream reader still tries decryption when the plain bytes do not parse. ~keep
+fn is_never_encrypted_stream(stream: &Object) -> bool {
+    matches!(stream, Object::Stream { dict, .. }
+        if dict.get("Type").and_then(|t| t.as_name()).is_some_and(|name| name == "ObjStm" || name == "XRef"))
+}
+
 impl PdfDocument {
     /// Open a PDF document from in-memory bytes.
     ///
@@ -166,13 +174,15 @@ impl PdfDocument {
             }
         }
 
-        document.recover_object_streams_if_reconstructed(); // GH#1774 ~keep
-
         if let Err(error) = document.ensure_encryption_initialized() {
             trace_recoverable_pdf_error("initialize_encryption", &error);
             // We continue anyway, as it might just be an unsupported security handler
             // and maybe we can still read parts of the file (or fail later) ~keep
         }
+
+        // After encryption init: the sweep caches every object it parses, and a cached object is
+        // never decrypted again. ~keep
+        document.recover_object_streams_if_reconstructed(); // GH#1774 ~keep
 
         Ok(document)
     }
@@ -374,6 +384,7 @@ impl PdfDocument {
             running_artifact_signatures: Mutex::new(None),
             article_threads_cache: Mutex::new(None),
             output_intent_cmyk_profile_cache: Mutex::new(None),
+            undecrypted_streams: Mutex::default(),
             separation_tint_cache: Mutex::default(),
             devicen_colour_cache: Mutex::default(),
             accumulated_warnings: Mutex::new(Vec::new()),
@@ -515,6 +526,79 @@ impl PdfDocument {
     /// ISO 32000-1:2008, Section 7.6.2 - Streams must be decrypted BEFORE applying filters.
     pub(crate) fn decode_stream_with_encryption(&self, stream_obj: &Object, obj_ref: ObjectRef) -> Result<Vec<u8>> {
         self.decode_stream_with_encryption_and_expected_size(stream_obj, obj_ref, None, false, None)
+    }
+
+    /// Decrypts a freshly parsed stream under its own object number (ISO 32000-1 §7.6.2), as its
+    /// strings are, so every reader of a loaded object sees plain bytes. A stream that cannot be
+    /// decrypted keeps its bytes and is recorded, so [`Self::decode_stream_with_encryption`] still
+    /// reports the error.
+    pub(super) fn decrypt_loaded_stream(&self, obj_ref: ObjectRef, object: &mut Object) {
+        if !matches!(object, Object::Stream { .. }) || is_never_encrypted_stream(object) {
+            return;
+        }
+        let is_metadata_stream = matches!(object, Object::Stream { dict, .. }
+            if dict.get("Type").and_then(|t| t.as_name()) == Some("Metadata"));
+        let (authenticated, metadata_is_clear) = match self.encryption_handler.lock_or_recover().as_ref() {
+            Some(handler) => (handler.is_authenticated(), handler.metadata_is_clear()),
+            None => return,
+        };
+        // Only the catalog's metadata is left plain; page and image metadata is encrypted. ~keep
+        if is_metadata_stream && metadata_is_clear && self.is_catalog_metadata(obj_ref) {
+            self.undecrypted_streams.lock_or_recover().remove(&obj_ref);
+            return;
+        }
+        if !authenticated {
+            // Recorded, and kept across `authenticate()`: a load racing it can cache these bytes
+            // after the cache is cleared. ~keep
+            self.undecrypted_streams.lock_or_recover().insert(obj_ref);
+            return;
+        }
+        // Resolved before the handler is locked again because loading an object may lock it. ~keep
+        let crypt_names_identity = self
+            .resolve_indirect_filters(object)
+            .and_then(|direct| self.first_crypt_filter_is_identity(direct.as_ref().unwrap_or(object)));
+        match crypt_names_identity {
+            Ok(None) => {}
+            // `/Identity` data is already plain; any other crypt filter is refused at decode. ~keep
+            Ok(Some(_)) => return,
+            Err(error) => {
+                crate::error::trace_recovery("decrypt_loaded_stream", &error);
+                self.undecrypted_streams.lock_or_recover().insert(obj_ref);
+                return;
+            }
+        }
+        let Object::Stream { data, .. } = object else {
+            return;
+        };
+        let handler_ref = self.encryption_handler.lock_or_recover();
+        let Some(handler) = handler_ref.as_ref() else {
+            return;
+        };
+        match handler.decrypt_stream(data, obj_ref.id, u32::from(obj_ref.generation)) {
+            Ok(plain) => {
+                *data = plain.into();
+                self.undecrypted_streams.lock_or_recover().remove(&obj_ref);
+            }
+            Err(error) => {
+                crate::error::trace_recovery("decrypt_loaded_stream", &error);
+                self.undecrypted_streams.lock_or_recover().insert(obj_ref);
+            }
+        }
+    }
+
+    fn is_catalog_metadata(&self, obj_ref: ObjectRef) -> bool {
+        let Some(root) = self
+            .trailer
+            .as_dict()
+            .and_then(|trailer| trailer.get("Root"))
+            .and_then(Object::as_reference)
+        else {
+            return false;
+        };
+        self.load_object(root)
+            .ok()
+            .and_then(|catalog| catalog.as_dict()?.get("Metadata")?.as_reference())
+            == Some(obj_ref)
     }
 
     pub(crate) fn decode_image_stream_with_encryption(
@@ -754,18 +838,7 @@ impl PdfDocument {
         };
         let stream_obj = direct_parms.as_ref().unwrap_or(stream_obj);
 
-        // Per ISO 32000-2:2020 Section 7.6.3, object streams (/Type /ObjStm)
-        // and cross-reference streams (/Type /XRef) shall NOT be encrypted.
-        // Skip decryption for these stream types to avoid AES block-size errors
-        // on data that was never encrypted in the first place. ~keep
-        let is_unencrypted_stream_type = if let Object::Stream { dict, .. } = stream_obj {
-            dict.get("Type")
-                .and_then(|t| t.as_name())
-                .map(|name| name == "ObjStm" || name == "XRef")
-                .unwrap_or(false)
-        } else {
-            false
-        };
+        let is_unencrypted_stream_type = is_never_encrypted_stream(stream_obj);
 
         let crypt_names_identity = self.first_crypt_filter_is_identity(stream_obj)?;
         let is_identity_crypt_stream = crypt_names_identity == Some(true);
@@ -776,9 +849,11 @@ impl PdfDocument {
                 "Crypt filter naming a non-Identity crypt filter".to_string(),
             ));
         }
+        // A loaded stream is already plain: decrypt here only what loading could not. ~keep
         if let Some(handler) = handler_ref.as_ref()
             && !is_unencrypted_stream_type
             && !is_identity_crypt_stream
+            && (!handler.is_authenticated() || self.undecrypted_streams.lock_or_recover().contains(&obj_ref))
         {
             let decrypt_fn = |data: &[u8]| -> Result<Vec<u8>> {
                 handler.decrypt_stream(data, obj_ref.id, obj_ref.generation as u32)
@@ -859,6 +934,8 @@ impl PdfDocument {
             }
             self.page_content_cache.lock_or_recover().clear();
             self.icc_cache.clear();
+            // A profile looked up before authentication was cached as absent. ~keep
+            *self.output_intent_cmyk_profile_cache.lock_or_recover() = None;
             // The page tree may decrypt to something else: drop every page read from it. The count
             // is cleared after the generation moves on, so a count read before either stored first
             // and is cleared here or fails the generation check in `cache_page_count`. ~keep

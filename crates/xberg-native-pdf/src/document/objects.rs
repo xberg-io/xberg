@@ -710,7 +710,6 @@ impl PdfDocument {
                 return;
             }
         }
-
         let Some(_sweeping) = SweepGuard::enter() else {
             return;
         };
@@ -1299,9 +1298,8 @@ impl PdfDocument {
     }
 
     /// Recursively decrypt every `Object::String` inside `obj` using the
-    /// per-object key derived from `obj_num`/`gen_num`. Streams are left
-    /// untouched — they are decrypted lazily at read time through
-    /// `decode_stream_with_encryption`. The `/Encrypt` dictionary itself
+    /// per-object key derived from `obj_num`/`gen_num`. Stream data is left
+    /// to [`Self::decrypt_loaded_stream`]. The `/Encrypt` dictionary itself
     /// must never be passed to this function; its strings are key material,
     /// not ciphertext.
     ///
@@ -1740,6 +1738,8 @@ impl PdfDocument {
             {
                 Self::decrypt_strings_in_object(handler, &mut obj, obj_ref.id, obj_ref.generation as u32);
             }
+            drop(handler_guard);
+            self.decrypt_loaded_stream(obj_ref, &mut obj);
         }
 
         if cache {

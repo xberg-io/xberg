@@ -26,19 +26,20 @@ impl StreamDecoder for LzwDecoder {
         // streams only when the early-change one rejects them; some decode to wrong bytes instead. ~keep
         // The expansion depends on the code-width mode, so data read in the wrong mode can cross the
         // cap while the other mode stays inside it. A cap error stands only when both fail. ~keep
-        let mut cap_error = None;
-        for early_change in [true, false] {
-            match decode_lzw_weezl(input, max_output_bytes, early_change, false) {
-                WeezlAttempt::Recovered(data) => return Ok(data),
-                WeezlAttempt::CapExceeded(err) => {
-                    cap_error.get_or_insert(err);
-                }
-                WeezlAttempt::Failed => {}
-            }
-        }
-        match cap_error {
-            Some(err) => Err(err),
-            None => decode_lzw_custom(input, max_output_bytes),
+        let cap_error = match decode_lzw_weezl(input, max_output_bytes, true, false) {
+            WeezlAttempt::Recovered(data) => return Ok(data),
+            WeezlAttempt::CapExceeded(err) => Some(err),
+            WeezlAttempt::Failed => None,
+        };
+        // After a cap error the late-change result must use the whole input: early-change data read
+        // this way tends to hit a spurious end-of-data code and would pass as a short stream. ~keep
+        match decode_lzw_weezl(input, max_output_bytes, false, cap_error.is_some()) {
+            WeezlAttempt::Recovered(data) => Ok(data),
+            WeezlAttempt::CapExceeded(err) => Err(cap_error.unwrap_or(err)),
+            WeezlAttempt::Failed => match cap_error {
+                Some(err) => Err(err),
+                None => decode_lzw_custom(input, max_output_bytes),
+            },
         }
     }
 
@@ -486,6 +487,20 @@ mod tests {
             .encode(&data)
             .unwrap();
         assert_eq!(LzwDecoder.decode(&encoded, 0).unwrap(), data);
+    }
+
+    #[test]
+    fn early_change_data_over_the_cap_is_an_error_not_a_short_late_change_result() {
+        let data = early_change_sample();
+        let encoded = LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
+            .encode(&data)
+            .unwrap();
+        let cap = data.len() - 1;
+
+        let result = LzwDecoder.decode(&encoded, cap);
+
+        let message = result.expect_err("data over the cap must be refused").to_string();
+        assert!(message.contains("LZWDecode"), "{message}");
     }
 
     #[test]

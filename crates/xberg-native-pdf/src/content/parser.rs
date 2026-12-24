@@ -5784,9 +5784,23 @@ mod tests {
     }
 
     #[test]
+    fn an_oversized_inline_image_dictionary_is_refused_by_the_ctm_scan_and_restore_check() {
+        let pad = "x".repeat(MAX_INLINE_IMAGE_DICTIONARY_BYTES);
+        let stream = format!("BI /W 8 /H 1 /BPC 8 /CS /G /Pad ({pad}) ID ab EI Q \nEI");
+        let stream = stream.as_bytes();
+        // Refusing the dictionary leaves both with the first `EI`, the one inside the data.
+        assert!(has_unbalanced_restore(stream, 0, stream.len()));
+        let after = skip_inline_image_scan(&mut StringEnds::new(stream), stream, 2);
+        assert_eq!(&stream[after..], b" Q \nEI");
+    }
+
+    #[test]
     fn ctm_scan_skips_an_inline_image_to_its_declared_end() {
         let stream = b"BI /W 8 /H 1 /BPC 8 /CS /G ID ab EI q \nEI Q";
-        assert_eq!(&stream[skip_inline_image_scan(&mut StringEnds::new(stream), stream, 2)..], b" Q");
+        assert_eq!(
+            &stream[skip_inline_image_scan(&mut StringEnds::new(stream), stream, 2)..],
+            b" Q"
+        );
     }
 
     #[test]
