@@ -271,7 +271,8 @@
 /// Invalidate cached PDFs whose list lines joined after an end mark, or whose custom markup format name gave text without headings, lists and tables (#4609). ~keep
 /// Invalidate cached PDFs whose hidden text layer of one symbol was returned in place of the text of the page (#4720). ~keep
 /// Invalidate cached PDF results that lacked the captions of push buttons (#4792). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 168;
+/// Invalidate cached OCR results and PDFs whose transparent pictures with dark and light ink lack the words that only white or black shows (#4937). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 169;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

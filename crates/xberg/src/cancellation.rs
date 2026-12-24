@@ -191,6 +191,22 @@ struct StopState {
     )]
     active_page_loops: AtomicUsize,
     first_unread_page: AtomicU32,
+    // Written by the picture reads and read by the native timeout wrapper. ~keep
+    #[cfg_attr(
+        not(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32")))),
+        allow(dead_code)
+    )]
+    background_read_overtaken: AtomicBool,
+    #[cfg_attr(
+        not(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32")))),
+        allow(dead_code)
+    )]
+    unread_pictures: AtomicUsize,
+    #[cfg_attr(
+        not(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32")))),
+        allow(dead_code)
+    )]
+    first_page_with_an_unread_picture: AtomicU32,
     deadline: OnceLock<Instant>,
     stage_cut: AtomicBool,
     #[cfg(all(
@@ -216,6 +232,9 @@ impl Default for StopState {
             requested: AtomicBool::new(false),
             active_page_loops: AtomicUsize::new(0),
             first_unread_page: AtomicU32::new(NO_UNREAD_PAGE),
+            background_read_overtaken: AtomicBool::new(false),
+            unread_pictures: AtomicUsize::new(0),
+            first_page_with_an_unread_picture: AtomicU32::new(NO_UNREAD_PAGE),
             deadline: OnceLock::new(),
             stage_cut: AtomicBool::new(false),
             #[cfg(all(
@@ -239,11 +258,11 @@ impl Default for StopState {
 const NO_UNREAD_PAGE: u32 = u32::MAX;
 
 /// Marks a page loop that honours the soft stop as running; dropping it marks the loop as done.
-#[cfg(any(test, feature = "pdf"))]
+#[cfg(any(test, feature = "pdf", feature = "ocr"))]
 #[derive(Debug)]
 pub(crate) struct PageLoopGuard(Arc<StopState>);
 
-#[cfg(any(test, feature = "pdf"))]
+#[cfg(any(test, feature = "pdf", feature = "ocr"))]
 impl Drop for PageLoopGuard {
     fn drop(&mut self) {
         self.0.active_page_loops.fetch_sub(1, Ordering::Relaxed);
@@ -442,10 +461,10 @@ impl CancellationToken {
         self.stop.stage_cut.store(true, Ordering::Relaxed);
     }
 
-    /// Whether the returned document is partial: a page loop left pages unread or a post-processing
-    /// stage dropped its output. Such a document must not be cached.
+    /// Whether the returned document is partial: a page loop left pages unread, a picture has no read
+    /// or a post-processing stage dropped its output. Such a document must not be cached.
     pub(crate) fn result_is_partial(&self) -> bool {
-        self.cut_short_by_time_limit() || self.stop.stage_cut.load(Ordering::Relaxed)
+        self.cut_short_by_time_limit() || self.stop.stage_cut.load(Ordering::Relaxed) || self.unread_pictures() > 0
     }
 
     /// Returns `true` once [`request_stop`](Self::request_stop) was called on this extraction's token.
@@ -456,7 +475,7 @@ impl CancellationToken {
     /// Mark a page loop that honours [`stop_requested`](Self::stop_requested) as running, so the
     /// timeout wrapper knows that waiting for it can return a partial result. The mark ends when
     /// the guard is dropped, so a timeout in a later stage does not wait for a loop that is over.
-    #[cfg(any(test, feature = "pdf"))]
+    #[cfg(any(test, feature = "pdf", feature = "ocr"))]
     pub(crate) fn enter_page_loop(&self) -> PageLoopGuard {
         self.stop.active_page_loops.fetch_add(1, Ordering::Relaxed);
         PageLoopGuard(Arc::clone(&self.stop))
@@ -471,16 +490,70 @@ impl CancellationToken {
     /// or its page reads are paced, so a read may have given up and the rest of the work remains.
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) fn keeps_partial_result(&self) -> bool {
+        self.own_reads_are_paced() || self.page_loop_running()
+    }
+
+    /// Whether the page reads of this extraction are paced. The grace period is then theirs, and what
+    /// they gave up is a partial result.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    fn own_reads_are_paced(&self) -> bool {
         #[cfg(all(
             any(feature = "ocr", feature = "ocr-pipeline"),
             feature = "pdf",
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        if self.stop.end_work.get().is_some() {
-            return true;
+        {
+            self.stop.end_work.get().is_some()
         }
-        self.page_loop_running()
+        #[cfg(not(all(
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            feature = "pdf",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        )))]
+        {
+            false
+        }
+    }
+
+    /// Record that the time limit fell in a read of a picture on another background, which can be dropped.
+    #[cfg(any(test, all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn note_background_read_overtaken(&self) {
+        self.stop.background_read_overtaken.store(true, Ordering::Relaxed);
+    }
+
+    /// Record that the time limit left a picture without any read, and its page (1-based) when known.
+    #[cfg(any(test, all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn note_unread_picture(&self, page: Option<u32>) {
+        self.stop
+            .first_page_with_an_unread_picture
+            .fetch_min(page.unwrap_or(NO_UNREAD_PAGE), Ordering::Relaxed);
+        self.stop.unread_pictures.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The lowest page (1-based) that is known to hold a picture without any read.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn first_page_with_an_unread_picture(&self) -> Option<u32> {
+        match self.stop.first_page_with_an_unread_picture.load(Ordering::Relaxed) {
+            NO_UNREAD_PAGE => None,
+            page => Some(page),
+        }
+    }
+
+    /// How many pictures the time limit left without any read. A document that is returned names them.
+    pub(crate) fn unread_pictures(&self) -> usize {
+        self.stop.unread_pictures.load(Ordering::Relaxed)
+    }
+
+    /// Whether the grace period that a droppable read opened cost more than droppable reads. Such an
+    /// extraction ends with the timeout error: its document lacks text and names no unread page.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    pub(crate) fn lost_text_to_time_limit(&self) -> bool {
+        self.stop.background_read_overtaken.load(Ordering::Relaxed)
+            && !self.own_reads_are_paced()
+            && self.first_unread_page().is_none()
+            && (self.unread_pictures() > 0 || self.stop.stage_cut.load(Ordering::Relaxed))
     }
 
     /// Record that a page loop stopped before reading `page` (1-based). The lowest page wins.
@@ -850,6 +923,47 @@ mod tests {
         assert!(!job.timer_scope().has_paced_reads(), "a later document must not get it");
         job.cancel();
         assert!(first.is_cancelled());
+    }
+
+    #[test]
+    fn only_a_lost_read_or_stage_after_a_dropped_read_loses_text() {
+        let token = CancellationToken::new();
+        token.note_unread_picture(None);
+        assert!(
+            !token.lost_text_to_time_limit(),
+            "no droppable read opened the grace period"
+        );
+        token.note_background_read_overtaken();
+        assert!(token.lost_text_to_time_limit());
+        token.note_unread_page(2);
+        assert!(!token.lost_text_to_time_limit(), "the warning names the unread page");
+
+        let dropped_only = CancellationToken::new();
+        dropped_only.note_background_read_overtaken();
+        assert!(!dropped_only.lost_text_to_time_limit());
+        dropped_only.note_stage_cut();
+        assert!(dropped_only.lost_text_to_time_limit());
+    }
+
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[test]
+    fn a_paced_extraction_keeps_its_partial_result_after_a_dropped_background_read() {
+        let token = CancellationToken::new();
+        token.set_deadline(Instant::now() + std::time::Duration::from_secs(60));
+        token.pace_page_reads();
+        token.note_background_read_overtaken();
+        token.note_unread_picture(None);
+        assert!(token.keeps_partial_result());
+        assert!(!token.lost_text_to_time_limit(), "the paced reads own the grace period");
+        assert!(
+            token.result_is_partial(),
+            "a document without the read of a picture is not cached"
+        );
     }
 
     #[test]

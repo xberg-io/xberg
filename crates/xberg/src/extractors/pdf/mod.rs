@@ -3444,6 +3444,41 @@ fn inline_image_ocr_enabled(config: &ExtractionConfig) -> bool {
             .is_some_and(|options| options.ocr_inline_images)
 }
 
+/// One inline image of `page` read by the backend, on more backgrounds when its transparency asks for it.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+async fn read_inline_image(
+    backend: &dyn crate::plugins::OcrBackend,
+    (data, page): (&bytes::Bytes, Option<u32>),
+    limits: &crate::extractors::security::SecurityLimits,
+    ocr_config: &crate::core::config::OcrConfig,
+) -> Result<crate::types::ExtractedDocument> {
+    let on_background = crate::extraction::image_decode::flatten_alpha_for_ocr(data, limits);
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    {
+        use crate::extraction::image_ocr::backgrounds;
+
+        let others = crate::extraction::image_decode::other_backgrounds_for_ocr(data, limits);
+        if !others.is_empty() {
+            let mut ocr_config = ocr_config.clone();
+            backgrounds::ask_for_words(&mut ocr_config);
+            let ocr_config = &ocr_config;
+            let mut result = backend.process_image(&on_background, ocr_config).await;
+            backgrounds::note_an_unread_picture(&result, page);
+            backgrounds::add_other_backgrounds(&mut result, others, |bytes| async move {
+                backend.process_image(&bytes, ocr_config).await
+            })
+            .await;
+            return result;
+        }
+    }
+    let result = backend.process_image(&on_background, ocr_config).await;
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    crate::extraction::image_ocr::backgrounds::note_an_unread_picture(&result, page);
+    #[cfg(not(all(feature = "ocr", feature = "tokio-runtime")))]
+    let _ = page;
+    result
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], config: &ExtractionConfig) -> Result<()> {
     let resolved_ocr_config = ocr::resolve_ocr_config(config);
@@ -3466,8 +3501,8 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
         if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
             break;
         }
-        let data = crate::extraction::image_decode::flatten_alpha_for_ocr(&img.data, &limits);
-        match backend.process_image(&data, &ocr_config_with_format).await {
+        let picture = (&img.data, img.page_number);
+        match read_inline_image(backend.as_ref(), picture, &limits, &ocr_config_with_format).await {
             Ok(mut ocr_result) => {
                 crate::extraction::derive::backfill_public_tables(&mut ocr_result);
                 ocr_config.apply_public_element_policy(&mut ocr_result);
@@ -4758,6 +4793,15 @@ impl PdfExtractor {
     }
 }
 
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    feature = "ocr-pipeline",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+mod inline_background_tests;
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
 mod source_mapping_tests;
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]

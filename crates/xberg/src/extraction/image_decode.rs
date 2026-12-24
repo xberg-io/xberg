@@ -753,6 +753,49 @@ fn flatten_rgba(rgba: &image::RgbaImage, has_color: bool) -> Option<image::Dynam
     Some(composite_rgba(rgba, has_color, background))
 }
 
+/// The samples of a picture with a pixel that is not opaque, and whether it has colour. `None` for
+/// every other picture, and when the picture cannot be decoded within `limits`.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+fn transparent_samples(data: &[u8], limits: &SecurityLimits) -> Option<(image::RgbaImage, bool)> {
+    let budget = ImageDecodeBudget::from_security_limits(limits);
+    if !probe_standard_image(data, budget, None).is_ok_and(|probe| probe.color_type.has_alpha()) {
+        return None;
+    }
+    let decoded = || -> Result<Option<(image::RgbaImage, bool)>> {
+        let image = decode_standard_image_with_security_limits(data, limits)?;
+        let encoded = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        validate_dynamic_image_additional_live_bytes(&image, limits, FLATTEN_ALPHA_BYTES_PER_PIXEL, encoded)?;
+        if !image.color().has_alpha() {
+            return Ok(None);
+        }
+        let rgba = image.to_rgba8();
+        let opaque = rgba.pixels().all(|pixel| pixel[3] == u8::MAX);
+        Ok((!opaque).then(|| (rgba, image.color().has_color())))
+    };
+    decoded().unwrap_or_else(|error| {
+        tracing::debug!(%error, "transparent image could not be decoded for OCR");
+        None
+    })
+}
+
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+fn png_for_ocr(flattened: &image::DynamicImage) -> Option<bytes::Bytes> {
+    let mut png = Vec::new();
+    match flattened.write_to(&mut Cursor::new(&mut png), ImageFormat::Png) {
+        Ok(()) => Some(png.into()),
+        Err(error) => {
+            tracing::debug!(%error, "transparent image could not be flattened for OCR");
+            None
+        }
+    }
+}
+
 /// The bytes an OCR backend should read for an embedded image: a PNG of the flattened image when
 /// it has transparency, and `data` itself otherwise or when it cannot be flattened. A flat colour
 /// layer keeps the background its ink contrasts with; a content-bearing picture composites onto
@@ -763,44 +806,34 @@ fn flatten_rgba(rgba: &image::RgbaImage, has_color: bool) -> Option<image::Dynam
     all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
 ))]
 pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> bytes::Bytes {
-    let budget = ImageDecodeBudget::from_security_limits(limits);
-    if !probe_standard_image(data, budget, None).is_ok_and(|probe| probe.color_type.has_alpha()) {
-        return data.clone();
-    }
-    let flattened = || -> Result<Option<bytes::Bytes>> {
-        let image = decode_standard_image_with_security_limits(data, limits)?;
-        let encoded = u64::try_from(data.len()).unwrap_or(u64::MAX);
-        validate_dynamic_image_additional_live_bytes(&image, limits, FLATTEN_ALPHA_BYTES_PER_PIXEL, encoded)?;
-        if !image.color().has_alpha() {
-            return Ok(None);
-        }
-        let rgba = image.to_rgba8();
-        if rgba.pixels().all(|pixel| pixel[3] == u8::MAX) {
-            return Ok(None);
-        }
-        let has_color = image.color().has_color();
-        let flattened = if visible_pixels_are_one_color(&rgba) {
-            let Some(flattened) = flatten_rgba(&rgba, has_color) else {
-                return Ok(None);
-            };
-            flattened
+    let flattened = transparent_samples(data, limits).and_then(|(rgba, has_color)| {
+        if visible_pixels_are_one_color(&rgba) {
+            flatten_rgba(&rgba, has_color)
         } else {
-            composite_rgba(&rgba, has_color, content_background(&rgba))
-        };
-        let mut png = Vec::new();
-        flattened
-            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
-            .map_err(|error| XbergError::parsing(format!("Failed to encode flattened image: {error}")))?;
-        Ok(Some(png.into()))
-    };
-    match flattened() {
-        Ok(Some(png)) => png,
-        Ok(None) => data.clone(),
-        Err(error) => {
-            tracing::debug!(%error, "transparent image could not be flattened for OCR");
-            data.clone()
+            Some(composite_rgba(&rgba, has_color, content_background(&rgba)))
         }
+    });
+    flattened
+        .and_then(|flattened| png_for_ocr(&flattened))
+        .unwrap_or_else(|| data.clone())
+}
+
+/// White and black renderings of a transparent picture whose visible ink mixes dark and light
+/// colours, for more reads beside the grey of [`flatten_alpha_for_ocr`]. Grey lowers the contrast
+/// of both inks. Empty for every other picture, and when the picture cannot be flattened. A fully
+/// transparent pixel takes the background colour, so no rendering shows the colour it hides.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) fn other_backgrounds_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> Vec<bytes::Bytes> {
+    let Some((rgba, has_color)) = transparent_samples(data, limits) else {
+        return Vec::new();
+    };
+    if content_background(&rgba) != u16::from(MIXED_INK_BACKGROUND) {
+        return Vec::new();
     }
+    [u16::from(u8::MAX), 0]
+        .into_iter()
+        .filter_map(|background| png_for_ocr(&composite_rgba(&rgba, has_color, background)))
+        .collect()
 }
 
 #[cfg(test)]

@@ -28,6 +28,9 @@
 use crate::types::{ExtractedDocument, ExtractedImage};
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) mod backgrounds;
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 pub(crate) mod embedded_rows;
 
 #[cfg(all(
@@ -63,6 +66,8 @@ const SECOND_READ_MIN_DPI_GAP: f64 = 0.5;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 struct PendingOcrTask {
     indices: Vec<usize>,
+    /// The page of the first of these pictures.
+    page: Option<u32>,
     data: bytes::Bytes,
     config: crate::core::config::OcrConfig,
     /// The config of a second read at the resolution of the smallest text of the picture, when
@@ -396,13 +401,13 @@ fn build_pending_ocr_tasks(
         if let Some(second_config) = second_read.as_mut() {
             // The union needs the place of each word of both reads, and the confidence of each word
             // of the second. The caller's own element settings apply to the joined result. ~keep
-            for read in [&mut first_config, second_config] {
-                read.element_config = Some(word_elements());
-            }
+            backgrounds::ask_for_words(&mut first_config);
+            backgrounds::ask_for_words(second_config);
         }
         groups.entry(key).or_default().push(pending.len());
         pending.push_back(PendingOcrTask {
             indices: vec![idx],
+            page: image.page_number,
             data: image.data.clone(),
             config: first_config,
             second_read,
@@ -545,6 +550,8 @@ async fn read_picture(
 
 /// Spawn one OCR task onto `join_set`, reading with the backend the task was prepared with.
 ///
+/// A transparent picture with dark and light ink is read on more backgrounds, see [`backgrounds`].
+///
 /// A task with a second read reads the picture again at the second resolution and adds the words
 /// the first read lacks to its text and its elements. The first read stands whole when the second
 /// one fails, and the failure keeps the extraction out of the cache: its text is not the complete one.
@@ -552,8 +559,9 @@ async fn read_picture(
 fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: PendingOcrTask, repair_rows: bool) {
     let PendingOcrTask {
         indices,
+        page,
         data: image_data,
-        config: ocr_config,
+        config: mut ocr_config,
         second_read,
         backend: resolved,
     } = task;
@@ -563,15 +571,25 @@ fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: Pend
             Err(error) => return (indices, Err(error), false),
         };
         let limits = ocr_config.security_limits.clone().unwrap_or_default();
+        let others = crate::extraction::image_decode::other_backgrounds_for_ocr(&image_data, &limits);
+        if !others.is_empty() {
+            backgrounds::ask_for_words(&mut ocr_config);
+        }
         let image_data = crate::extraction::image_decode::flatten_alpha_for_ocr(&image_data, &limits);
         let (mut ocr_result, assembled) =
             read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, &ocr_config).await;
+        backgrounds::note_an_unread_picture(&ocr_result, page);
         if let (Some(second_config), Ok(first)) = (second_read.as_ref(), ocr_result.as_mut()) {
             match read_picture(&resolved, backend.as_ref(), repair_rows, &image_data, second_config).await {
                 (Ok(second), _) => read_union::join_second_read(first, &second),
                 (Err(_), _) => crate::core::extractor::cacheability::invalidate_current(),
             }
         }
+        backgrounds::add_other_backgrounds(&mut ocr_result, others, |bytes| {
+            let (resolved, backend, ocr_config) = (&resolved, backend.as_ref(), &ocr_config);
+            async move { read_picture(resolved, backend, repair_rows, &bytes, ocr_config).await.0 }
+        })
+        .await;
         (indices, ocr_result, assembled)
     };
     #[cfg(not(target_arch = "wasm32"))]
@@ -694,6 +712,10 @@ pub(crate) mod test_support {
         png
     }
 }
+
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
+#[path = "image_ocr/background_tests.rs"]
+pub(crate) mod background_tests;
 
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
 mod tests {
