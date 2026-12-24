@@ -896,12 +896,20 @@ const LANGUAGE_EVIDENCE_ONE_IN: usize = 10;
 /// Longest consonant run of a word that counts as language evidence.
 const MAX_PRONOUNCEABLE_CONSONANT_RUN: usize = 4;
 
+/// Lower-case vowels of the Latin, Cyrillic and Greek scripts. A read in a configured language of any of
+/// them can hold a neighbouring language the dictionary cannot judge, such as Ukrainian read with `rus`.
+const VOWELS: &str = concat!(
+    "aeiouyàáâãäåæèéêëìíîïòóôõöøùúûüýÿāăąēĕėęěīĭįıōŏőœūŭůűųŷ",
+    "аеёиоуыэюяіїєъ",
+    "αεηιουωάέήίόύώϊϋΐΰ",
+);
+
 /// Whether `word` has a vowel and no long consonant run, which random letter strings mostly fail.
 fn is_pronounceable(word: &str) -> bool {
     let mut has_vowel = false;
     let mut consonant_run = 0usize;
     for character in word.chars() {
-        if "aeiouyàáâãäåæèéêëìíîïòóôõöøùúûüýÿąę".contains(character) {
+        if VOWELS.contains(character) {
             has_vowel = true;
             consonant_run = 0;
         } else {
@@ -3210,6 +3218,50 @@ mod tests {
 
             assert_eq!(text, "przyjmuje kazdy wtorek rano. nowej\nProsze wniosek przed koncem");
             assert_eq!(removed, 1, "the line below 70 is still noise");
+        }
+
+        /// The dictionary of a Cyrillic or Greek model judges a neighbouring language no better than the
+        /// English one judges Polish.
+        #[test]
+        fn keeps_a_line_below_the_floor_on_a_cyrillic_page_in_another_language() {
+            let hocr = page_of_lines(&[
+                &[
+                    ("приймає", 92),
+                    ("кожен", 92),
+                    ("вівторок", 92),
+                    ("вранці.", 92),
+                    ("нової", 92),
+                ],
+                &[("Прошу", 74), ("подати", 74), ("заяву", 74), ("сьогодні", 74)],
+                &[("балрены", 42), ("патенгл", 42)],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(
+                text,
+                "приймає кожен вівторок вранці. нової\nПрошу подати заяву сьогодні"
+            );
+            assert_eq!(removed, 1, "the line below 70 is still noise");
+        }
+
+        #[test]
+        fn keeps_a_line_below_the_floor_on_a_greek_page_in_another_language() {
+            let hocr = page_of_lines(&[
+                &[
+                    ("δέχεται", 92),
+                    ("κάθε", 92),
+                    ("τρίτη", 92),
+                    ("πρωί.", 92),
+                    ("νέας", 92),
+                ],
+                &[("Παρακαλώ", 74), ("υποβάλετε", 74), ("αίτηση", 74), ("σήμερα", 74)],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(text, "δέχεται κάθε τρίτη πρωί. νέας\nΠαρακαλώ υποβάλετε αίτηση σήμερα");
+            assert_eq!(removed, 0);
         }
 
         #[test]
