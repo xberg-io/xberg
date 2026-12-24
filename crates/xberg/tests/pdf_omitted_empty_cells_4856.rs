@@ -358,7 +358,8 @@ fn right_numbers_under_a_short_header_do_not_move_to_the_note_column() {
 /// A known limit. A note cell that reaches over the numbers of the column before it takes them.
 #[test]
 fn a_note_cell_that_reaches_over_the_column_before_it_takes_its_numbers() {
-    let pages = note_header_pages(&["Code", "Item", "Qty", "Note"], NUMBER_OFFSET);
+    // The note cell starts left of its column, over the numbers of the one before. ~keep
+    let pages = note_header_pages(&["Code", "Item", "Qty", "Note"], -20.0);
     for producer in [Producer::Calc, Producer::Chromium] {
         let rows = tagged_rows(&tagged_pdf(&pages, producer), 1);
         assert_eq!(rows[0], ["C41", "Item 41", "", "41.50"], "{producer:?}");
