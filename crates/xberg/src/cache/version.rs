@@ -314,7 +314,8 @@
 /// Invalidate cached DOC results that bound no list to negated sprmPIlfo values (#4894). ~keep
 /// Invalidate cached RST tables that dropped empty cells, shifted later values left or ended at a bare list-table dash. ~keep
 /// Invalidate cached PDFs whose table cells lost digits or nil markers, took in a caption or scattered turned text, whose hyphenated or right-to-left words joined wrongly, whose visible soft hyphens were deleted, or whose right-to-left columns read left first. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 211;
+/// Invalidate cached OCR results whose German, Polish or other-language lines the dictionary-noise filter removed below the English confidence floor (#5028). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 212;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
