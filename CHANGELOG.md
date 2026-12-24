@@ -346,6 +346,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **doc:** a paragraph whose `sprmPIlfo` holds a negated list index (0xF802-0xFFFF) is read as a member of that list, numbered in its sequence, as MS-DOC 2.6.2 defines it. It was read as not in a list; LibreOffice still reads it that way, so a `.doc` with such a value now differs from its LibreOffice conversion (#4894).
 - **pdf:** the `pdfium` backend no longer returns U+FFFE where a line ends in a hyphen. Line-end hyphens follow the same policy as the native backend: a word split over two lines is joined (`exam-` / `ple` reads `example`), a known compound or one the document writes mid-line keeps its hyphen, and in other cases the hyphen and line break stay. This also covers pages read under a top or bottom margin, where the hyphen was dropped. A compound that is not recognised and breaks at its hyphen between two lowercase parts is joined, as in the native backend (#4902).
+- **pdf:** a soft hyphen the page shows as a hyphen, such as in a part number or a date, is no longer deleted.
+- **pdf:** words in a right-to-left table cell are no longer joined in reverse order.
+- **pdf:** a right-to-left page set in two columns reads its right column first.
+- **pdf:** text turned a quarter turn inside a ruled table stays in the cell it is drawn in and reads along its own baseline, so landscape tables and upright column headers are no longer scattered across columns.
+- **pdf:** a word hyphenated across the lines of a table cell is rejoined (`sample`, not `sam- ple`); a compound keeps its hyphen.
+- **pdf:** a small caption just under a ruled table stays out of its last row: a run centred outside the grid joins a cell only if a quarter of its box reaches inside.
+- **pdf:** ruled table cells no longer lose digits, `-` nil markers or digit-only rows: a lone digit is removed only when the page shows it as form line numbering, and a row of drawn-in-text rules no longer splits the table.
 - **pdf:** the same word on two closely set lines of small text, or drawn in two directions from one origin, is no longer dropped as a duplicate on upright pages. On a page whose text is mostly turned, two opposite copies from one origin can still collapse.
 - **pdf:** text in a single show string longer than 32,767 bytes is no longer cut off. Widely tracked text is still split into words only in strings up to that length, so a longer one reads as one word.
 - **pdf:** two digit runs a gap apart on one line, such as neighbouring table cells, are no longer joined with a decimal point the page never draws (`7` and `5` became `7.5`). Split integer and cents boxes now read as two numbers.

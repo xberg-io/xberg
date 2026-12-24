@@ -5,6 +5,7 @@
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
 use super::*;
+use crate::structure::spatial_table_detector::is_quarter_turned;
 
 mod body_paint;
 mod source_ownership;
@@ -14,6 +15,15 @@ mod source_ownership;
 /// two halves of one word apart by more than a normal inter-word space, while a
 /// genuine column jump is many ems wide. See `extract_table_word_spans`. ~keep
 const TABLE_WORD_FUSE_EM: f32 = 1.0;
+
+/// A horizontal-writing run turned a quarter turn by its text matrix, on a page whose `/Rotate`
+/// was not applied to it. ~keep
+fn is_turned_run(span: &crate::layout::TextSpan) -> bool {
+    is_quarter_turned(span.rotation_degrees)
+        && span.wmode == 0
+        && span.page_rotation_applied == 0
+        && !span.text.trim().is_empty()
+}
 
 fn preserve_source_space(text: &mut String, preceded_by_space: bool) {
     if preceded_by_space {
@@ -585,6 +595,22 @@ impl PdfDocument {
                 _ => fused.push(word),
             }
         }
+        // A word's box lays a turned run out along x from the word's own origin, which puts the
+        // glyphs of a quarter-turned run in the neighbouring columns. Such a run is taken whole
+        // instead, where the page draws it. ~keep
+        let turned: Vec<crate::layout::TextSpan> = if fused.iter().any(|word| is_quarter_turned(word.rotation_degrees))
+        {
+            crate::pipeline::page_reading_order(self, page_index)?
+                .into_iter()
+                .map(|ordered| ordered.span)
+                .filter(is_turned_run)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !turned.is_empty() {
+            fused.retain(|word| !is_quarter_turned(word.rotation_degrees));
+        }
         let mut spans: Vec<_> = fused
             .into_iter()
             .map(|w| crate::layout::TextSpan {
@@ -627,6 +653,7 @@ impl PdfDocument {
                 inferred_space_offsets: Vec::new(),
             })
             .collect();
+        spans.extend(turned);
         self.stamp_table_decimal_glyph_positions(page_index, &mut spans);
         Ok(spans)
     }

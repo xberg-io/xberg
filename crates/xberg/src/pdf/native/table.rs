@@ -18,6 +18,7 @@
 
 use super::NativeDocument;
 use crate::pdf::error::{PdfError, Result};
+use crate::pdf::structure::pipeline::{HyphenWitnesses, WrapHyphen, classify_wrap, record_hyphen_witnesses};
 use crate::pdf::table_reconstruct::table_to_markdown;
 use crate::types::{BoundingBox, ProcessingWarning, Table};
 use std::collections::{HashMap, HashSet};
@@ -5181,15 +5182,68 @@ fn cell_text_in_reading_order(cell: &xberg_native_pdf::structure::table_extracto
         return cell.text.trim().replace('\n', " ").to_string();
     }
 
-    let sorted = sort_spans_in_reading_order(cell.spans.iter().collect());
+    let mut sorted = sort_spans_in_reading_order(cell.spans.iter().collect());
+    order_right_to_left_lines(&mut sorted);
+    join_cell_spans(&sorted)
+}
 
-    let joined: String = sorted
-        .iter()
-        .map(|span| span.text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+/// In a right-to-left cell, turn each left-to-right sorted line round, keeping every run of words
+/// without right-to-left letters (numbers, Latin phrases) in its own left-to-right order.
+fn order_right_to_left_lines(spans: &mut [&xberg_native_pdf::layout::TextSpan]) {
+    if !xberg_native_pdf::text::page_reads_right_to_left(spans.iter().map(|span| span.text.as_str())) {
+        return;
+    }
+    let holds_rtl = |span: &xberg_native_pdf::layout::TextSpan| {
+        span.text
+            .chars()
+            .any(|character| xberg_native_pdf::text::is_rtl_text(character as u32))
+    };
+    let same_line = |first: &&xberg_native_pdf::layout::TextSpan, second: &&xberg_native_pdf::layout::TextSpan| {
+        let drop = super::span_geometry::upright_origin(first).1 - super::span_geometry::upright_origin(second).1;
+        drop.abs() <= first.font_size.min(second.font_size) * 0.5
+    };
+    for line in spans.chunk_by_mut(same_line) {
+        line.reverse();
+        for run in line.chunk_by_mut(|first, second| !holds_rtl(first) && !holds_rtl(second)) {
+            run.reverse();
+        }
+    }
+}
 
+/// Join a cell's spans, in reading order, with one space, except where a hyphen ends a line of the
+/// cell: there the shared line-wrap policy ([`classify_wrap`]) welds the word or keeps a
+/// compound's hyphen.
+fn join_cell_spans(spans: &[&xberg_native_pdf::layout::TextSpan]) -> String {
+    let mut witnesses = HyphenWitnesses::default();
+    for span in spans {
+        record_hyphen_witnesses(&span.text, &mut witnesses);
+    }
+
+    let mut joined = String::new();
+    let mut previous: Option<&xberg_native_pdf::layout::TextSpan> = None;
+    for &span in spans {
+        let text = span.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            continue;
+        }
+        if let Some(previous) = previous {
+            let drop = super::span_geometry::upright_origin(previous).1 - super::span_geometry::upright_origin(span).1;
+            let wrap = if drop > previous.font_size.min(span.font_size) * 0.5 {
+                classify_wrap(&joined, &text, &witnesses)
+            } else {
+                WrapHyphen::NotApplicable
+            };
+            match wrap {
+                WrapHyphen::NotApplicable => joined.push(' '),
+                WrapHyphen::Weld => {
+                    joined.pop();
+                }
+                WrapHyphen::KeepHyphen => {}
+            }
+        }
+        joined.push_str(&text);
+        previous = Some(span);
+    }
     joined
 }
 
@@ -5806,6 +5860,65 @@ mod tests {
             text, "left right",
             "same-row spans must be ordered left-to-right (X ascending); got: {text:?}"
         );
+    }
+
+    #[test]
+    fn a_word_hyphenated_across_cell_lines_is_rejoined() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: "sam-\nple size".to_string(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![
+                make_span("sam-", 10.0, 200.0),
+                make_span("ple", 10.0, 180.0),
+                make_span("size", 70.0, 180.0),
+            ],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "sample size");
+    }
+
+    #[test]
+    fn a_hyphen_within_one_cell_line_keeps_its_space() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: "sam- ple".to_string(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![make_span("sam-", 10.0, 200.0), make_span("ple", 80.0, 200.0)],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "sam- ple");
+    }
+
+    #[test]
+    fn a_right_to_left_cell_line_reads_from_the_right() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: String::new(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![
+                make_span("עולם", 10.0, 200.0),
+                make_span("2024", 70.0, 200.0),
+                make_span("שלום", 130.0, 200.0),
+            ],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "שלום 2024 עולם");
     }
 
     /// Build a synthetic rotated TextSpan for the GH#1358 sideways-table

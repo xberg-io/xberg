@@ -33,6 +33,7 @@ use crate::geometry::Rect;
 use crate::layout::TextSpan;
 use crate::layout::column_tail::{ColumnLine, closes_column_set, column_line_of};
 use crate::pipeline::{OrderedTextSpan, ReadingOrderInfo};
+use crate::text::page_reads_right_to_left;
 
 /// Maximum density-array length for XY-cut projection profiles.
 ///
@@ -1542,7 +1543,11 @@ impl XYCutStrategy {
                     parts_in_header: in_header && cut.header_is_leading_row,
                     read_as_is,
                     header,
-                    parts: vec![cut.left, cut.right],
+                    parts: if page_reads_right_to_left(all_spans.iter().map(|span| span.text.as_str())) {
+                        vec![cut.right, cut.left]
+                    } else {
+                        vec![cut.left, cut.right]
+                    },
                 })
             } else {
                 self.find_vertical_split_indexed(all_spans, indices)
@@ -1597,6 +1602,9 @@ impl XYCutStrategy {
             left.retain(|&i| !in_title[i]);
             right.retain(|&i| !in_title[i]);
             result.push(title);
+        }
+        if page_reads_right_to_left(all_spans.iter().map(|span| span.text.as_str())) {
+            std::mem::swap(&mut left, &mut right);
         }
         result.extend(self.partition_indexed_in(all_spans, &left, depth + 1, in_header));
         result.extend(self.partition_indexed_in(all_spans, &right, depth + 1, in_header));
@@ -3782,6 +3790,27 @@ mod tests {
 
     fn make_span(x: f32, y: f32, width: f32, height: f32) -> TextSpan {
         make_span_text(x, y, width, height, "test", 12.0)
+    }
+
+    #[test]
+    fn a_right_to_left_page_reads_its_right_column_first() {
+        let mut spans = Vec::new();
+        for row in 0..10 {
+            let y = 700.0 - row as f32 * 14.0;
+            let left = format!("שורה בטור השמאלי של המסמך הזה {row}");
+            let right = format!("שורה בטור הימני של המסמך הזה {row}");
+            spans.push(make_span_text(60.0, y, 200.0, 11.0, &left, 11.0));
+            spans.push(make_span_text(320.0, y, 200.0, 11.0, &right, 11.0));
+        }
+
+        let xs: Vec<f32> = XYCutStrategy::new()
+            .partition_region(&spans, Some(290.0))
+            .into_iter()
+            .flatten()
+            .map(|span| span.bbox.x)
+            .collect();
+
+        assert_eq!(xs, [[320.0_f32; 10], [60.0_f32; 10]].concat());
     }
 
     /// Like make_span but with realistic body-text density (~72 non-whitespace chars

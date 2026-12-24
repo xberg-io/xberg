@@ -911,12 +911,26 @@ fn is_dup_punct_byte(b: u8) -> bool {
     matches!(b, b',' | b'.' | b';' | b':')
 }
 
+/// Whether a U+00AD between `previous` and `next` stands for a hyphen: at the end of a word, or
+/// between characters that are not both letters.
+fn soft_hyphen_shows(previous: Option<char>, next: Option<char>) -> bool {
+    match (previous, next) {
+        (_, None) => true,
+        (_, Some(next)) if next.is_whitespace() => true,
+        (Some(previous), Some(next)) => {
+            !previous.is_whitespace() && !(previous.is_alphabetic() && next.is_alphabetic())
+        }
+        (None, Some(_)) => false,
+    }
+}
+
 /// Normalize text encoding: handle soft hyphens, PDF word-break markers,
 /// and strip control characters.
 ///
 /// - `\u{00AD}` (soft hyphen) at end of text → replaced with `-` so downstream
 ///   hyphen-rejoining logic can merge word fragments.
-/// - `\u{00AD}` mid-text → removed (invisible break hint).
+/// - `\u{00AD}` mid-text between two letters → removed (invisible break hint). Next to anything
+///   else, such as a digit in a part number, it is a hyphen the page shows → replaced with `-`.
 /// - `\x02` (STX) followed by space/newline → both removed, rejoining the word
 ///   fragments. Pdfium emits `\x02` at soft-hyphen positions where the hyphen
 ///   character was discarded by the PDF producer.
@@ -932,8 +946,7 @@ pub(super) fn normalize_text_encoding(text: &str) -> Cow<'_, str> {
     while let Some(ch) = chars.next() {
         match ch {
             '\u{00AD}' => {
-                let at_end = chars.peek().is_none_or(|c| c.is_whitespace());
-                if at_end {
+                if soft_hyphen_shows(result.chars().next_back(), chars.peek().copied()) {
                     result.push('-');
                 }
             }
@@ -968,7 +981,8 @@ pub(super) fn normalize_text_encoding_with_inferred_spaces<'a>(
         let (old_byte, ch) = chars[index];
         match ch {
             '\u{00AD}' => {
-                if chars.get(index + 1).is_none_or(|(_, next)| next.is_whitespace()) {
+                let previous = index.checked_sub(1).map(|before| chars[before].1);
+                if soft_hyphen_shows(previous, chars.get(index + 1).map(|&(_, next)| next)) {
                     new_byte += 1;
                 }
                 index += 1;
@@ -1176,6 +1190,15 @@ mod tests {
     #[test]
     fn test_normalize_mid_word_soft_hyphen_removed() {
         assert_eq!(normalize_text_encoding("soft\u{00AD}ware"), "software");
+    }
+
+    #[test]
+    fn test_normalize_soft_hyphen_between_digits_is_a_hyphen() {
+        assert_eq!(
+            normalize_text_encoding("SS\u{00AD}2541\u{00AD}03\u{00AD}M"),
+            "SS-2541-03-M"
+        );
+        assert_eq!(normalize_text_encoding("2023\u{00AD}06\u{00AD}15"), "2023-06-15");
     }
 
     #[test]
