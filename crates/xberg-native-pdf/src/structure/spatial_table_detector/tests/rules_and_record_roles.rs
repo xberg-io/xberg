@@ -558,6 +558,17 @@ fn test_strip_form_numbering_artifacts() {
         1,
         "the number's span leaves with its text"
     );
+    let span_texts = |row: &TableRow| -> Vec<String> {
+        row.cells
+            .iter()
+            .map(|cell| {
+                let texts: Vec<&str> = cell.spans.iter().map(|span| span.text.as_str()).collect();
+                texts.join("+")
+            })
+            .collect()
+    };
+    assert_eq!(span_texts(&rows[0]), ["Wages", "$14.60", "5", "9", ""]);
+    assert_eq!(span_texts(&rows[1]), ["Tips", "$3.00", "7", "8", ""]);
 }
 
 #[test]

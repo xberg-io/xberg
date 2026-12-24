@@ -3477,11 +3477,12 @@ fn strip_form_numbering_artifacts(table_rows: &mut Vec<TableRow>) {
             }
             stripped[index] = true;
         }
-        // A cell holding only the row's own number is numbering too. What a strip left behind is a
-        // value, and so is any other digit. ~keep
+        // A cell holding only the row's own number is numbering too, and its span goes with its
+        // text. What a strip left behind is a value, and so is any other digit. ~keep
         for (cell, stripped) in row.cells.iter_mut().zip(stripped) {
             if !stripped && cell.spans.len() <= 1 && cell.text.trim().chars().eq(std::iter::once(digit)) {
                 cell.text.clear();
+                cell.spans.clear();
             }
         }
     }
