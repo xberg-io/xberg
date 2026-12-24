@@ -489,11 +489,8 @@ fn test_hybrid_line_cols_text_rows() {
     assert_eq!(r2, vec!["E", "F"], "Bottom row should be E, F");
 }
 
-#[test]
-fn test_strip_form_numbering_artifacts() {
-    use crate::structure::table_extractor::{TableCell, TableRow};
-
-    let make_cell = |text: &str| TableCell {
+fn plain_cell(text: &str) -> TableCell {
+    TableCell {
         text: text.to_string(),
         spans: Vec::new(),
         colspan: 1,
@@ -501,66 +498,92 @@ fn test_strip_form_numbering_artifacts() {
         mcids: Vec::new(),
         bbox: None,
         is_header: false,
-    };
+    }
+}
 
+/// A cell of runs `(text, x)` on the line at `y`, six points per character.
+fn cell_of_runs(runs: &[(&str, f32)], y: f32) -> TableCell {
+    TableCell {
+        spans: runs
+            .iter()
+            .map(|&(text, x)| create_test_span(text, x, y, 6.0 * text.len() as f32, 12.0))
+            .collect(),
+        ..plain_cell(&runs.iter().map(|run| run.0).collect::<Vec<_>>().join(" "))
+    }
+}
+
+fn plain_row(cells: Vec<TableCell>) -> TableRow {
+    TableRow {
+        cells,
+        is_header: false,
+    }
+}
+
+fn row_texts(rows: &[TableRow]) -> Vec<Vec<&str>> {
+    rows.iter()
+        .map(|row| row.cells.iter().map(|cell| cell.text.as_str()).collect())
+        .collect()
+}
+
+#[test]
+fn test_strip_form_numbering_artifacts() {
     let mut rows = vec![
-        // Row 0: all single-digit -> should be removed entirely ~keep
-        TableRow {
-            cells: vec![make_cell("5"), make_cell(""), make_cell(""), make_cell("")],
-            is_header: false,
-        },
-        // Row 1: digit prefix artifacts -> should be stripped ~keep
-        TableRow {
-            cells: vec![
-                make_cell("1 Apr 11, 2025"),
-                make_cell("1 12111 - Rinse-Fluoride Treatment"),
-                make_cell("1 $14.60"),
-                make_cell("1"),
-            ],
-            is_header: false,
-        },
-        // Row 2: no artifacts -> unchanged ~keep
-        TableRow {
-            cells: vec![
-                make_cell("Apr 11, 2025"),
-                make_cell("11101 - One unit of time"),
-                make_cell("$47.60"),
-                make_cell(""),
-            ],
-            is_header: false,
-        },
-        // Row 3: digit prefix but remainder starts with digit -> NOT stripped ~keep
-        TableRow {
-            cells: vec![make_cell("3 items"), make_cell(""), make_cell(""), make_cell("")],
-            is_header: false,
-        },
+        plain_row(vec![
+            cell_of_runs(&[("1", 10.0), ("Wages", 36.0)], 100.0),
+            cell_of_runs(&[("1", 200.0), ("$14.60", 236.0)], 100.0),
+            cell_of_runs(&[("5", 320.0)], 100.0),
+            cell_of_runs(&[("1", 400.0), ("9", 440.0)], 100.0),
+            cell_of_runs(&[("1", 500.0)], 100.0),
+        ]),
+        plain_row(vec![
+            cell_of_runs(&[("2", 10.0), ("Tips", 36.0)], 84.0),
+            cell_of_runs(&[("2", 200.0), ("$3.00", 236.0)], 84.0),
+            cell_of_runs(&[("7", 320.0)], 84.0),
+            cell_of_runs(&[("2", 400.0), ("8", 440.0)], 84.0),
+            cell_of_runs(&[("2", 500.0)], 84.0),
+        ]),
     ];
 
     strip_form_numbering_artifacts(&mut rows);
 
-    assert_eq!(rows.len(), 3, "Single-digit-only row should be removed");
-
-    let r0: Vec<&str> = rows[0].cells.iter().map(|c| c.text.as_str()).collect();
-    assert_eq!(r0[0], "Apr 11, 2025", "Leading '1 ' should be stripped");
     assert_eq!(
-        r0[1], "12111 - Rinse-Fluoride Treatment",
-        "Leading '1 ' stripped, rest starts with digit but contains '-'"
+        row_texts(&rows),
+        [
+            vec!["Wages", "$14.60", "5", "9", ""],
+            vec!["Tips", "$3.00", "7", "8", ""]
+        ]
     );
-    assert_eq!(r0[2], "$14.60", "Leading '1 ' stripped, rest starts with '$'");
-    // "1" alone is cleared in Phase 3 because other cells in this row were stripped. ~keep
-    assert_eq!(r0[3], "", "Lone '1' cleared when other cells in row were stripped");
-
-    let r1: Vec<&str> = rows[1].cells.iter().map(|c| c.text.as_str()).collect();
-    assert_eq!(r1[0], "Apr 11, 2025");
-    assert_eq!(r1[1], "11101 - One unit of time");
-    assert_eq!(r1[2], "$47.60");
-
-    // Former row 3 is now row 2: "3 items" should NOT be stripped because
-    // the remainder ("items") is a plain word with no date/code indicators. ~keep
-    let r2: Vec<&str> = rows[2].cells.iter().map(|c| c.text.as_str()).collect();
     assert_eq!(
-        r2[0], "3 items",
-        "'3 items' should NOT be stripped (plain word, no date/code/currency)"
+        rows[0].cells[0].spans.len(),
+        1,
+        "the number's span leaves with its text"
+    );
+}
+
+#[test]
+fn test_digits_and_nil_markers_are_kept() {
+    let mut rows = vec![
+        plain_row(vec![plain_cell("5"), plain_cell("")]),
+        plain_row(vec![plain_cell("4 2024"), plain_cell("2 50 000")]),
+        plain_row(vec![plain_cell("1 $14.60"), plain_cell("1")]),
+        plain_row(vec![plain_cell("Interest"), plain_cell("-")]),
+        plain_row(vec![
+            cell_of_runs(&[("Input", 10.0)], 100.0),
+            cell_of_runs(&[("2", 100.0), ("5.5", 140.0)], 100.0),
+        ]),
+    ];
+
+    strip_form_numbering_artifacts(&mut rows);
+
+    assert_eq!(
+        row_texts(&rows),
+        [
+            vec!["5", ""],
+            vec!["4 2024", "2 50 000"],
+            vec!["1 $14.60", "1"],
+            vec!["Interest", "-"],
+            vec!["Input", "2 5.5"],
+        ]
     );
 }
 
@@ -621,15 +644,12 @@ fn test_strip_dash_separator_cells() {
         "Mixed dash/underscore cell should be cleared"
     );
 
-    // Row with all-dash cells becomes all-empty (kept for downstream
-    // empty-row splitting, which uses empty rows as table separators). ~keep
-    assert_eq!(rows.len(), 5, "All-dash row kept as empty separator");
-    assert!(
-        rows[3].cells.iter().all(|c| c.text.trim().is_empty()),
-        "All-dash row should now be all-empty"
+    assert_eq!(
+        rows.len(),
+        4,
+        "a row of nothing but rules is removed, not left as a separator"
     );
-
-    assert_eq!(rows[4].cells[0].text, "2025-01-01");
+    assert_eq!(rows[3].cells[0].text, "2025-01-01");
 }
 
 #[test]

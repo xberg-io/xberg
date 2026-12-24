@@ -49,6 +49,7 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): Ruled table cells keep lone digits, `-` nil markers and digit-only rows.** Form line numbering is read from span geometry and a rising sequence, not from the cell text.
 - **(pdf): Direct annotation dictionaries in `/Annots` are read.**
 - **(pdf): Metadata streams are not decrypted when `/EncryptMetadata` is false (`/V` 4 and 5).**
 - **(pdf): A missing `/Length` for encryption version 2 means 40 bits, then 128 bits is tried.** A real `/Length` such as `128.0` is read.

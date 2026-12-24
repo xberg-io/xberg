@@ -3418,93 +3418,154 @@ fn split_rows_by_text_positions_with_indices(
     (result, result_indices)
 }
 
-/// Strip form-template numbering artifacts and decorative separators from table rows.
+/// Strip form-template numbering and decorative rules from table rows.
 ///
-/// PDF form templates sometimes embed single-digit numbering (e.g. "1", "5") as
-/// separate text spans that get concatenated into cell text as a prefix. They also
-/// use rows or cells filled with dashes/underscores as decorative separators.
-/// This function:
-/// 1. Removes entire rows where every cell is either empty or a lone single digit.
-/// 2. Strips a leading single-digit prefix from cell text when the remainder looks
-///    like real content (starts with a letter, `$`, or contains `/` or `-`).
-/// 3. Clears cells that contain only dashes/underscores (decorative separators).
-/// 4. Removes rows where all cells are empty after separator stripping.
+/// A form template may print a line number in a cell beside its value: `1` and then `$14.60`.
+/// Numbering is read from the page, not from the shape of the cell's text: a separate span holding
+/// one digit at the cell's left edge, set apart from the content by a visible gap, opening two
+/// cells or more and half the filled cells of its row, and rising by one from the numbered row
+/// above it at the same x. A cell that only looks like `digit space more` (a note reference fused
+/// with a year, `2 50 000`) is data, and so are a row of lone digits and the `-` a statement prints
+/// for nil.
+///
+/// A run of three or more dashes or underscores filling a cell is a rule drawn in text, and is
+/// cleared. A row that held only such rules is removed rather than left empty, because an empty row
+/// splits the table there. Rows empty on the page are kept as section separators. ~keep
 fn strip_form_numbering_artifacts(table_rows: &mut Vec<TableRow>) {
-    // Phase 1: Remove rows where ALL cells are either empty or a lone single
-    // digit (1-9), AND at least one cell actually contains a digit.  Rows that
-    // are completely empty are left intact so the downstream empty-row splitting
-    // logic can use them as table separators. ~keep
-    table_rows.retain(|row| {
-        let all_empty_or_digit = row.cells.iter().all(|c| {
-            let t = c.text.trim();
-            t.is_empty() || (t.len() == 1 && t.as_bytes().first().is_some_and(|b| b.is_ascii_digit() && *b != b'0'))
-        });
-        let has_digit = row.cells.iter().any(|c| {
-            let t = c.text.trim();
-            t.len() == 1 && t.as_bytes().first().is_some_and(|b| b.is_ascii_digit() && *b != b'0')
-        });
-        !(all_empty_or_digit && has_digit)
-    });
-
-    // Phase 2: Strip leading single-digit prefix from individual cells.
-    // Track whether any stripping occurred for Phase 3.
-    // Only strip when the remainder clearly looks like form data (currency, dates,
-    // codes with dashes/slashes), NOT when it could be a natural phrase like
-    // "3 items". ~keep
-    for row in table_rows.iter_mut() {
-        let mut stripped_any = false;
-        for cell in &mut row.cells {
-            let text = cell.text.trim();
-            if text.len() < 3 {
-                continue; // Need at least digit + space + char ~keep
-            }
-            let bytes = text.as_bytes();
-            if bytes[0].is_ascii_digit() && bytes[0] != b'0' && bytes[1] == b' ' {
-                let rest = text[2..].trim_start();
-                if !rest.is_empty() {
-                    let first = rest.as_bytes()[0];
-                    // Strip when remainder starts with '$' (currency) or starts
-                    // with a digit (date like "Apr 11" won't, but codes like
-                    // "12111 - ..." will), or contains '-' or '/' (dates, codes). ~keep
-                    let looks_like_data = first == b'$'
-                        || first.is_ascii_digit()
-                        || (first.is_ascii_alphabetic()
-                            && (rest.contains('-') || rest.contains('/') || rest.contains(',')));
-                    if looks_like_data {
-                        cell.text = rest.to_string();
-                        stripped_any = true;
-                    }
-                }
-            }
-        }
-
-        // Phase 3: In rows where prefixes were stripped, clear remaining
-        // lone single-digit cells (they're the same numbering artifact
-        // but had no content after the digit). ~keep
-        if stripped_any {
-            for cell in &mut row.cells {
-                let t = cell.text.trim();
-                if t.len() == 1 && t.as_bytes()[0].is_ascii_digit() {
-                    cell.text.clear();
-                }
-            }
+    let candidates: Vec<Option<NumberedRow>> = table_rows.iter().map(numbered_row).collect();
+    let listed: Vec<(usize, &NumberedRow)> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(index, candidate)| candidate.as_ref().map(|row| (index, row)))
+        .collect();
+    let mut numbered = vec![false; table_rows.len()];
+    for pair in listed.windows(2) {
+        let [(first, above), (second, below)] = pair else {
+            continue;
+        };
+        if u32::from(below.digit) == u32::from(above.digit) + 1 && above.shares_a_number_column_with(below) {
+            numbered[*first] = true;
+            numbered[*second] = true;
         }
     }
-
-    // Phase 4: Clear cells that contain only dashes and/or underscores
-    // (decorative line separators in form templates, e.g. "------", "____"). ~keep
-    for row in table_rows.iter_mut() {
-        for cell in &mut row.cells {
-            let t = cell.text.trim();
-            if !t.is_empty() && t.chars().all(|c| c == '-' || c == '_') {
+    for (row, (candidate, numbered)) in table_rows.iter_mut().zip(candidates.into_iter().zip(numbered)) {
+        let Some(candidate) = candidate.filter(|_| numbered) else {
+            continue;
+        };
+        let digit = candidate.digit;
+        let mut stripped = vec![false; row.cells.len()];
+        for (index, rest, _) in candidate.cells {
+            let cell = &mut row.cells[index];
+            cell.text = rest;
+            // The number's span goes with its text, so the cell's spans and text agree. ~keep
+            if let Some(at) = cell
+                .spans
+                .iter()
+                .enumerate()
+                .filter(|(_, span)| span.text.trim().chars().eq(std::iter::once(digit)))
+                .min_by(|a, b| crate::utils::safe_float_cmp(a.1.bbox.x, b.1.bbox.x))
+                .map(|(position, _)| position)
+            {
+                cell.spans.remove(at);
+            }
+            stripped[index] = true;
+        }
+        // A cell holding only the row's own number is numbering too. What a strip left behind is a
+        // value, and so is any other digit. ~keep
+        for (cell, stripped) in row.cells.iter_mut().zip(stripped) {
+            if !stripped && cell.spans.len() <= 1 && cell.text.trim().chars().eq(std::iter::once(digit)) {
                 cell.text.clear();
             }
         }
     }
 
-    // Note: rows that become fully empty after Phase 4 (e.g. all-dash rows)
-    // are intentionally left in place.  The downstream empty-row splitting
-    // logic in detect_tables_from_intersections uses them as table separators. ~keep
+    let is_rule = |text: &str| text.chars().count() >= 3 && text.chars().all(|c| c == '-' || c == '_');
+    table_rows.retain_mut(|row| {
+        let empty_on_page = row.cells.iter().all(|cell| cell.text.trim().is_empty());
+        let mut cleared = false;
+        for cell in &mut row.cells {
+            if is_rule(cell.text.trim()) {
+                cell.text.clear();
+                cleared = true;
+            }
+        }
+        empty_on_page || !cleared || row.cells.iter().any(|cell| !cell.text.trim().is_empty())
+    });
+}
+
+/// A row whose cells open with one form line number: the digit, and per numbered cell its index,
+/// its text without the number, and the number's x. ~keep
+struct NumberedRow {
+    digit: char,
+    cells: Vec<(usize, String, f32)>,
+    em: f32,
+}
+
+impl NumberedRow {
+    /// Whether some number of each row stands at one x, within half an em.
+    fn shares_a_number_column_with(&self, other: &NumberedRow) -> bool {
+        let tolerance = 0.5 * self.em.max(other.em);
+        self.cells
+            .iter()
+            .any(|a| other.cells.iter().any(|b| (a.2 - b.2).abs() <= tolerance))
+    }
+}
+
+/// The row's form line number, when the same digit opens two of its cells or more and half its
+/// filled cells.
+fn numbered_row(row: &TableRow) -> Option<NumberedRow> {
+    let mut digit = None;
+    let mut em: f32 = 1.0;
+    let mut cells = Vec::new();
+    for (index, cell) in row.cells.iter().enumerate() {
+        let Some((found, number, rest)) = without_numbering(cell) else {
+            continue;
+        };
+        if digit.is_some_and(|first| first != found) {
+            return None;
+        }
+        digit = Some(found);
+        em = em.max(number.font_size.abs());
+        cells.push((index, rest, number.bbox.x));
+    }
+    let filled = row.cells.iter().filter(|cell| !cell.text.trim().is_empty()).count();
+    if cells.len() < 2 || 2 * cells.len() < filled {
+        return None;
+    }
+    Some(NumberedRow {
+        digit: digit?,
+        cells,
+        em,
+    })
+}
+
+/// The cell's form line number (digit, its span, and the cell's text without it), when the cell has
+/// one: a separate span of one digit 1-9 at its left edge, followed on the same baseline by content
+/// at least half an em to its right. ~keep
+fn without_numbering(cell: &TableCell) -> Option<(char, &TextSpan, String)> {
+    if cell.spans.len() < 2 {
+        return None;
+    }
+    let mut spans: Vec<&TextSpan> = cell.spans.iter().collect();
+    spans.sort_by(|a, b| crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x));
+    let number = *spans.first()?;
+    let mut characters = number.text.trim().chars();
+    let digit = characters.next().filter(|c| ('1'..='9').contains(c))?;
+    if characters.next().is_some() {
+        return None;
+    }
+    let em = number.font_size.abs().max(1.0);
+    let next = spans
+        .iter()
+        .skip(1)
+        .copied()
+        .filter(|span| (span.bbox.y - number.bbox.y).abs() <= 0.5 * em)
+        .min_by(|a, b| crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x))?;
+    if next.bbox.x - (number.bbox.x + number.bbox.width) < 0.5 * em {
+        return None;
+    }
+    let rest = cell.text.trim().strip_prefix(digit)?;
+    Some((digit, number, rest.trim_start().to_string()))
 }
 
 /// Detect tables from intersections of horizontal and vertical edges, then assign text.

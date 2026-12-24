@@ -434,19 +434,12 @@ fn split_rows_by_text_positions_keeps_heading_line_separate_amid_multi_column_ro
     assert_eq!(result[2].cells[1].text, "Cause B");
 }
 
-/// FINDING 2 (adversarial review): does the #1565 row-split fix create a new
-/// single-cell-wide row shaped exactly like `strip_form_numbering_artifacts`'s Phase 1
-/// numbering-artifact signature (every cell empty or a lone digit 1-9, with at least one
-/// lone digit) out of what used to be a non-foldable single-column lead-in? Runs the
-/// *whole* `finalize_intersection_tables` pipeline (split, then artifact-strip, then
-/// empty-row table segmentation) rather than just `split_rows_by_text_positions`, since
-/// that is the real caller order and Phase 1 runs immediately after the split.
+/// The #1565 row split can isolate a lone digit on its own row. The whole
+/// `finalize_intersection_tables` pipeline must keep it.
 ///
-/// `min_table_cells` is deliberately set to 1 so the outer table-emission gate cannot
-/// mask what happens to this one row -- the question under test is row-level survival,
-/// not table-level acceptance.
+/// `min_table_cells` is 1 so the table-emission gate cannot mask what happens to that row.
 #[test]
-fn finalize_intersection_tables_deletes_lone_digit_lead_in_row() {
+fn finalize_intersection_tables_keeps_lone_digit_lead_in_row() {
     let spans = vec![
         create_test_span("5", 10.0, 220.0, 5.0, 0.0),
         create_test_span("Symptom A", 10.0, 200.0, 40.0, 0.0),
@@ -488,18 +481,14 @@ fn finalize_intersection_tables_deletes_lone_digit_lead_in_row() {
         .map(|r| r.cells.iter().map(|c| c.text.as_str()).collect())
         .collect();
 
-    // Documents observed behavior: Phase 1 of `strip_form_numbering_artifacts` deletes
-    // this row whole. This is the same rule the module already pins for a row that was
-    // ALWAYS a standalone lone-digit row (`test_strip_form_numbering_artifacts` row 0):
-    // that rule is not new, and reachable-from-a-real-band content shaped exactly like a
-    // classic form row-number (a bare digit, sharing no column with any neighboring data)
-    // is indistinguishable, by any signal Phase 1 has, from the artifact it exists to
-    // remove. Judgment call: NOT a regression fix here -- see the finding-2 report for
-    // why a content-preserving change is not being made.
     assert_eq!(
         surviving_rows,
-        vec![vec!["Symptom A", "Cause A"], vec!["Symptom B", "Cause B"]],
-        "lone-digit lead-in row is removed by Phase 1, same as a pre-existing standalone artifact row"
+        vec![
+            vec!["5", ""],
+            vec!["Symptom A", "Cause A"],
+            vec!["Symptom B", "Cause B"]
+        ],
+        "a lone digit is page text and must survive"
     );
 }
 
