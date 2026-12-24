@@ -175,7 +175,9 @@ pub(super) fn page_text_within_margins(
         let unicode = if ch.is_hyphen().unwrap_or(false) {
             LINE_END_HYPHEN_MARKER
         } else {
-            ch.unicode_char()?
+            // Any other U+FFFE is a glyph without a Unicode value, not a hyphen; the whole-page
+            // path leaves it out too. ~keep
+            ch.unicode_char().filter(|&c| c != LINE_END_HYPHEN_MARKER)?
         };
         let fraction = ch.loose_bounds().ok().map(|rect| {
             let center_x = (rect.left().value + rect.right().value) / 2.0;

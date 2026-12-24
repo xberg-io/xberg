@@ -92,6 +92,28 @@ async fn should_leave_skipped_control_codes_out_of_whole_page_text() {
     assert_eq!(text, "ABC");
 }
 
+/// A glyph mapped to U+FFFE must not read as the line-end hyphen marker under margins.
+#[tokio::test]
+async fn should_leave_a_glyph_mapped_to_u_fffe_out_of_margin_filtered_text() {
+    let bytes = pdf(
+        LETTER,
+        "BT /F1 24 Tf 50 400 Td (AXB) Tj ET",
+        &[("41", "0041"), ("42", "0042"), ("58", "FFFE")],
+    );
+    let config = ExtractionConfig {
+        pdf_options: Some(PdfConfig {
+            top_margin_fraction: Some(0.05),
+            bottom_margin_fraction: Some(0.05),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let Some(text) = extract_text(&bytes, &config).await else {
+        return;
+    };
+    assert_eq!(text, "AB");
+}
+
 /// Two lines of one paragraph, the first ending in a hyphen pdfium marks as a line-end hyphen.
 fn wrapped(first: &str, second: &str) -> Vec<u8> {
     pdf(
