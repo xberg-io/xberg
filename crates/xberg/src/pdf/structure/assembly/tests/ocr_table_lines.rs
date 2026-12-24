@@ -290,6 +290,15 @@ fn a_word_of_an_outer_line_in_the_box_counts_as_read_there() {
     assert_eq!(text_beside(page(), &[printed]), format!("Total 7 {NOTE}"));
 }
 
+/// OCR misses the `<` of the first row, and the page prints it from the text layer. ~keep
+#[test]
+fn a_sign_of_one_row_does_not_pay_for_a_line_of_another_row() {
+    let rows: &[&[&str]] = &[&["Ada", "21.0"], &["Ben", "< 5.0"]];
+    let printed = table(rows, &["Ada 21.0", "Ben < 5.0"], &[NOTE]);
+    let page = vec![block(&["Ada < 21.0", "Ben < 5.0", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("Ada < 21.0 {NOTE}"));
+}
+
 #[test]
 fn a_line_that_also_stands_outside_the_box_stays() {
     let printed = table(DUTY, DUTY_LINES, &["Ada 38 early", NOTE]);

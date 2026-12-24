@@ -99,6 +99,16 @@ fn signs_of(lines: impl IntoIterator<Item = impl AsRef<str>>) -> HashMap<char, u
     counts
 }
 
+/// `words` and `signs` in one count. No word is a sign, because a word is its letters and digits.
+fn with_signs(words: &TokenCounts, signs: &HashMap<char, usize>) -> TokenCounts {
+    let signs = signs.iter().map(|(sign, count)| (sign.to_string(), *count));
+    words
+        .iter()
+        .map(|(word, count)| (word.clone(), *count))
+        .chain(signs)
+        .collect()
+}
+
 /// The `(paragraph, line)` of each line of `open` that `table` prints.
 ///
 /// The lines of an OCR paragraph are spread evenly over its box, so no box on the page is evidence:
@@ -167,10 +177,22 @@ fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLi
             std::cmp::Reverse(line.words.values().sum::<usize>()),
         )
     });
-    let mut left = coverage.rows.clone();
+    // A row pays with its own signs, so the `<` of one row does not pay for a line of another row. ~keep
+    let signs_of_rows = table
+        .cells
+        .iter()
+        .filter(|row| !token_counts(row.iter().map(String::as_str)).is_empty())
+        .map(|row| signs_of([row.join(" ")]));
+    let rows: Vec<TokenCounts> = coverage
+        .rows
+        .iter()
+        .zip(signs_of_rows.chain(std::iter::repeat_with(HashMap::new)))
+        .map(|(words, signs)| with_signs(words, &signs))
+        .collect();
+    let mut left = rows.clone();
     asked
         .into_iter()
-        .filter(|line| rows_pay_for(&line.words, &coverage.rows, &mut left))
+        .filter(|line| rows_pay_for(&with_signs(&line.words, &line.signs), &rows, &mut left))
         .map(|line| (line.paragraph, line.line))
         .collect()
 }
