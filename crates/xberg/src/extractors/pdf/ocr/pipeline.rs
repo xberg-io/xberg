@@ -4248,7 +4248,7 @@ impl MixedOcrContext<'_> {
             .await;
             #[cfg(target_arch = "wasm32")]
             let result = backend
-                .process_image(upright_data.png()?.as_slice(), config_for_page.as_ref())
+                .process_image(upright_data.png()?.as_slice(), &config_for_page)
                 .await;
             crate::engine::seams::emit_ocr_page(*page_idx + 1, self.page_rotations.len(), backend.name());
             let extraction_result = match result {
