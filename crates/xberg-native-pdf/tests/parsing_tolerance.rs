@@ -125,6 +125,26 @@ fn recovery_never_moves_an_entry_into_a_nested_dictionary() {
 }
 
 #[test]
+fn recovery_stops_at_a_bracket_that_closes_an_enclosing_array() {
+    let file = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [] /Count 0 >>",
+        "[<< /Bad ] /Outside 2 >>]",
+    ]);
+    let loaded = PdfDocument::from_bytes(file).unwrap().load_object(ObjectRef::new(3, 0));
+
+    let moved = loaded.ok().is_some_and(|object| {
+        object.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .filter_map(Object::as_dict)
+                .any(|dict| dict.contains_key("Outside"))
+        })
+    });
+    assert!(!moved);
+}
+
+#[test]
 fn recovery_skips_a_commented_delimiter_with_its_comment() {
     let object = load("<< /A 1 /B % >>\n} /C 2 >>");
     let dict = object.as_dict().unwrap();
