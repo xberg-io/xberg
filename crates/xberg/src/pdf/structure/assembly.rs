@@ -9304,6 +9304,7 @@ mod hard_end_join_tests {
             &Default::default(),
             inline_math,
             &[],
+            &[],
         )
     }
 
