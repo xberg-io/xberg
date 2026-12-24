@@ -1807,7 +1807,7 @@ fn line_has_width_furniture(
     furniture_width: f32,
 ) -> bool {
     line.iter()
-        .any(|&index| spans[index].page_bbox().width >= furniture_width)
+        .any(|&index| is_unrotated(&spans[index]) && spans[index].page_bbox().width >= furniture_width)
 }
 
 // GH#1742: a table row's own multiple internal cell gaps are not gutter evidence, but
@@ -1948,7 +1948,7 @@ fn line_has_internal_gap_at(
 ) -> bool {
     let mut edges: Vec<(f32, f32)> = line
         .iter()
-        .filter(|&&index| span_has_ink(&spans[index]))
+        .filter(|&&index| span_has_ink(&spans[index]) && is_unrotated(&spans[index]))
         .map(|&index| {
             let painted = spans[index].page_bbox();
             (painted.left(), painted.right())
@@ -2132,7 +2132,7 @@ fn detect_split_x(spans: &[xberg_native_pdf::layout::TextSpan], lines: &[SpanLin
     let line_extent = |line: &SpanLine| -> f32 {
         let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
         for &index in line {
-            if span_has_ink(&spans[index]) {
+            if span_has_ink(&spans[index]) && is_unrotated(&spans[index]) {
                 let painted = spans[index].page_bbox();
                 left = left.min(painted.left());
                 right = right.max(painted.right());
@@ -3413,7 +3413,11 @@ fn strong_column_edges(spans: &[xberg_native_pdf::layout::TextSpan], rows: &[Spa
     let mut edges: Vec<(f32, usize)> = rows
         .iter()
         .enumerate()
-        .flat_map(|(row_index, row)| row.iter().map(move |&index| (index, row_index)))
+        .flat_map(|(row_index, row)| {
+            row.iter()
+                .filter(|&&index| is_unrotated(&spans[index]))
+                .map(move |&index| (index, row_index))
+        })
         .map(|(index, row_index)| (spans[index].page_bbox().left(), row_index))
         .collect();
     edges.sort_by(|a, b| a.0.total_cmp(&b.0));

@@ -63,7 +63,7 @@ const LINE_BREAK_BASELINE_TOLERANCE: f32 = 0.5;
 /// suspended hyphen inside one line (`onderhouds- en`) must never be welded, while a hyphen
 /// that really trails a wrapped line must still be.
 pub(crate) fn crosses_visual_line_break(trailing: &SegmentData, leading: &SegmentData) -> bool {
-    if !trailing.has_same_rotation(leading) {
+    if !trailing.has_same_frame(leading) {
         return false;
     }
     let trailing_baseline = trailing.upright_baseline();
@@ -149,7 +149,7 @@ pub(crate) fn trailing_marker_touches(
         || next_word.chars().any(|character| character.is_ascii_digit())
         || prev_seg.text.chars().last().is_some_and(char::is_whitespace)
         || next_seg.text.chars().next().is_some_and(char::is_whitespace)
-        || !prev_seg.has_same_rotation(next_seg)
+        || !prev_seg.has_same_frame(next_seg)
     {
         return false;
     }
@@ -204,7 +204,7 @@ fn same_line_gap_in_em(prev_seg: &SegmentData, next_seg: &SegmentData) -> Option
         return None;
     }
 
-    if !prev_seg.has_same_rotation(next_seg) {
+    if !prev_seg.has_same_frame(next_seg) {
         return None;
     }
 
@@ -369,7 +369,7 @@ fn is_spacing_accent_segment(seg: &SegmentData) -> bool {
 }
 
 fn is_script_pair_geometry(first: &SegmentData, second: &SegmentData) -> bool {
-    if first.vertical_writing != second.vertical_writing {
+    if !first.has_same_frame(second) {
         return false;
     }
     let (smaller, larger) = if first.font_size <= second.font_size {
@@ -377,12 +377,23 @@ fn is_script_pair_geometry(first: &SegmentData, second: &SegmentData) -> bool {
     } else {
         (second, first)
     };
-    let font_size = larger.font_size.max(larger.height).max(1.0);
-    if !smaller.font_size.is_finite() || smaller.font_size <= 0.0 || smaller.font_size >= font_size * 0.85 {
+    let font_size = larger.font_size;
+    if !smaller.font_size.is_finite() || smaller.font_size <= 0.0 || !font_size.is_finite() || font_size <= 0.0 {
         return false;
     }
+    let run_width = if smaller.text.chars().filter(|ch| !ch.is_whitespace()).count() > 1 {
+        smaller.width
+    } else {
+        0.0
+    };
     let baseline_delta = (first.upright_baseline() - second.upright_baseline()).abs();
-    baseline_delta.is_finite() && baseline_delta > 0.0 && baseline_delta <= font_size * 0.35
+    crate::script_run::is_script_run_baseline_offset_for_width(
+        baseline_delta,
+        font_size,
+        smaller.font_size,
+        run_width,
+        smaller.font_size,
+    )
 }
 
 /// The spacing between two pieces known to sit on the same visual line (two segments of one
@@ -421,7 +432,7 @@ fn segments_need_space_with(
         return true;
     }
 
-    if !prev_seg.has_same_rotation(next_seg) {
+    if !prev_seg.has_same_frame(next_seg) {
         return true;
     }
 
@@ -472,6 +483,21 @@ fn segments_need_space_with(
     advance_gap > next_seg.font_size * gap_ratio
 }
 
+/// Whether a full word starts inside the previous run: a separate label drawn over it, not a
+/// kerning fragment. Shared by the line-spacing and annotated-assembly paths so the two cannot drift.
+pub(super) fn is_overlapping_full_word(
+    prev_seg: &SegmentData,
+    next_seg: &SegmentData,
+    next_word: &str,
+    advance_gap: f32,
+) -> bool {
+    let next_letters = next_word.chars().filter(|character| character.is_alphabetic()).count();
+    !prev_seg.vertical_writing
+        && !next_seg.vertical_writing
+        && advance_gap < -next_seg.font_size * SEGMENT_GAP_SPACE_RATIO
+        && next_letters >= 4
+}
+
 /// Whether an advance-axis overlap or a vertical-writing boundary forces a word space on one
 /// visual line, before the ordinary kerning threshold is consulted.
 fn same_line_advance_forces_space(
@@ -480,14 +506,7 @@ fn same_line_advance_forces_space(
     next_word: &str,
     advance_gap: f32,
 ) -> bool {
-    // A full word that starts inside the previous run is a separate label drawn over it, not a
-    // kerning fragment; a short mark inside its base is a script and stays attached.
-    let next_letters = next_word.chars().filter(|character| character.is_alphabetic()).count();
-    if !prev_seg.vertical_writing
-        && !next_seg.vertical_writing
-        && advance_gap < -next_seg.font_size * SEGMENT_GAP_SPACE_RATIO
-        && next_letters >= 4
-    {
+    if is_overlapping_full_word(prev_seg, next_seg, next_word, advance_gap) {
         return true;
     }
 
@@ -594,6 +613,18 @@ mod tests {
     }
 
     #[test]
+    fn script_pair_geometry_measures_the_font_not_the_stretched_box() {
+        let mut tall = segment("x", 100.0, 10.0, 10.0, 700.0);
+        tall.height = 100.0;
+        let script = segment("i", 104.0, 3.0, 5.0, 704.0);
+        assert!(
+            !is_script_pair_geometry(&tall, &script),
+            "a 0.4 em baseline offset is not a script even beside a tall box"
+        );
+    }
+
+    #[test]
+
     fn test_full_word_over_a_larger_label_gets_a_space() {
         let label = segment("6502", 101.88, 19.17, 9.59, 545.87);
         let word = segment("SALLY", 113.38, 8.14, 2.53, 543.32);
@@ -621,6 +652,15 @@ mod tests {
     }
 
     #[test]
+    fn test_touching_mixed_writing_frames_keep_a_word_boundary() {
+        let horizontal = segment("OS", 100.0, 12.0, 10.0, 700.0);
+        let mut vertical = segment("layer", 112.0, 20.0, 10.0, 700.0);
+        vertical.vertical_writing = true;
+        assert!(same_line_segments_need_space(&horizontal, "OS", &vertical, "layer"));
+    }
+
+    #[test]
+
     fn test_segments_need_space_kerning_split_stays_joined() {
         let prev = segment("eli", 100.0, 15.0, 10.0, 700.0);
         let next = segment("t", 115.0, 5.0, 10.0, 700.0);

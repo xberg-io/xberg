@@ -2785,13 +2785,12 @@ fn annotated_segments_need_space(
     let script_boundary = previous_starts_line && raised_numeric_prefix_has_word_gap(previous, next);
     let (_, previous_end) = previous.upright_advance_extent();
     let (next_start, _) = next.upright_advance_extent();
-    let next_is_overlapping_word = next.font_size < previous.font_size
-        && next_word.chars().filter(|character| character.is_alphabetic()).count() >= 4
-        && next_start - previous_end < -next.font_size * 0.15;
+    let next_is_overlapping_word =
+        super::lines::is_overlapping_full_word(previous, next, next_word, next_start - previous_end);
     if !explicit_space
         && !script_boundary
         && !next_is_overlapping_word
-        && previous.vertical_writing == next.vertical_writing
+        && previous.has_same_frame(next)
         && (super::pipeline::is_script_run_of(previous, next) || super::pipeline::is_edge_placed(previous, next))
     {
         return false;
@@ -2928,7 +2927,8 @@ fn based_segment_script(
         .find_map(|(back, base)| {
             // A stack member can sit further from its base than a single run's lookback: the
             // later members of `H^{Z_2}_{<xy>,f}` are five runs behind `H`.
-            if script.font_size >= base.font_size
+            if !base.has_same_frame(script)
+                || script.font_size >= base.font_size
                 || !((back < super::pipeline::SCRIPT_RUN_BASE_LOOKBACK
                     && !super::pipeline::is_oversized_bracket_base(segments, index - 1 - back, index)
                     && (super::pipeline::is_script_run_of(base, script)

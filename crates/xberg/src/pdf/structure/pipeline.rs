@@ -3052,7 +3052,7 @@ impl<'a> ParagraphVisualRow<'a> {
             || base.is_monospace
             || script.is_monospace
             || base.assigned_role != script.assigned_role
-            || !base.has_same_rotation(script)
+            || !base.has_same_frame(script)
             || base.font_size <= script.font_size
             || script.font_size <= 0.0
             || base.width < 0.0
@@ -3275,13 +3275,14 @@ fn blocks_to_paragraphs_with_column_breaks(
                     line,
                     INLINE_STYLE_MAX_FORWARD_GAP_FONT_FACTOR,
                 );
-            let rotation_change = !line.has_same_rotation(prev) || line.vertical_writing != prev.vertical_writing;
+            let rotation_change = !line.has_same_frame(prev);
+
             let starts_new_line = rotation_change
                 || (!in_extended_stack
                     && (line.upright_baseline() - prev.upright_baseline()).abs() > INLINE_STYLE_BASELINE_TOLERANCE
                     && !is_script_run_of(prev, line));
             let has_same_line_follower = lines.get(line_idx + 1).is_some_and(|next| {
-                next.has_same_rotation(line)
+                next.has_same_frame(line)
                     && (next.upright_baseline() - line.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             });
             let whole_visual_line = visual_line_texts.of_segment(line_idx);
@@ -3563,7 +3564,7 @@ fn is_inline_style_transition(
     if previous.is_monospace || next.is_monospace || previous.assigned_role != next.assigned_role {
         return false;
     }
-    if !previous.has_same_rotation(next) {
+    if !previous.has_same_frame(next) {
         return false;
     }
     if !previous.font_size.is_finite()
@@ -3620,7 +3621,7 @@ fn continues_word_on_baseline(previous: &SegmentData, next: &SegmentData) -> boo
     if previous.is_monospace
         || next.is_monospace
         || previous.assigned_role != next.assigned_role
-        || !previous.has_same_rotation(next)
+        || !previous.has_same_frame(next)
         || previous.text.is_empty()
         || previous.text.ends_with(char::is_whitespace)
     {
@@ -3711,7 +3712,7 @@ pub(crate) fn is_script_run_of(previous: &SegmentData, next: &SegmentData) -> bo
     if previous.is_monospace || next.is_monospace || previous.assigned_role != next.assigned_role {
         return false;
     }
-    if previous.vertical_writing != next.vertical_writing || !previous.has_same_rotation(next) {
+    if !previous.has_same_frame(next) {
         return false;
     }
     if !previous.font_size.is_finite()
@@ -3906,7 +3907,7 @@ fn is_sized_and_shifted_script_of(base: &SegmentData, script: &SegmentData) -> b
     let size = base.font_size;
     !script.is_monospace
         && base.assigned_role == script.assigned_role
-        && base.has_same_rotation(script)
+        && base.has_same_frame(script)
         && size.is_finite()
         && script.font_size.is_finite()
         && size > 0.0
@@ -3952,7 +3953,7 @@ pub(crate) fn opens_script_stack(base: &SegmentData, script: &SegmentData, next:
     let (_, end) = script.upright_advance_extent();
     let (start, _) = next.upright_advance_extent();
     same_side
-        && next.has_same_rotation(script)
+        && next.has_same_frame(script)
         && script_shift_fits(base, next)
         && next.font_size < base.font_size
         && (next.font_size - script.font_size).abs() > script.font_size * SCRIPT_PIECE_TOLERANCE
@@ -3965,7 +3966,7 @@ pub(crate) fn abuts_script_run(script: &SegmentData, next: &SegmentData) -> bool
     if script.is_monospace
         || next.is_monospace
         || script.assigned_role != next.assigned_role
-        || !script.has_same_rotation(next)
+        || !script.has_same_frame(next)
     {
         return false;
     }
@@ -4001,7 +4002,12 @@ fn stack_window<T: std::borrow::Borrow<SegmentData>>(
     segments: &[T],
     base: usize,
 ) -> (Vec<xberg_native_pdf::document::StackSpan<'_>>, Vec<usize>) {
-    let mut order: Vec<usize> = ((base + 1)..segments.len().min(base + 1 + SCRIPT_STACK_WINDOW)).collect();
+    let Some(base_segment) = segments.get(base).map(std::borrow::Borrow::borrow) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut order: Vec<usize> = ((base + 1)..segments.len().min(base + 1 + SCRIPT_STACK_WINDOW))
+        .filter(|&index| segments[index].borrow().has_same_frame(base_segment))
+        .collect();
     order.sort_by(|&a, &b| {
         segments[a]
             .borrow()
@@ -4027,8 +4033,8 @@ pub(super) fn adjacent_outer_sign_parent<'a>(segments: &[&'a SegmentData], sign:
     let sign_segment = segments[sign];
     if !matches!(sign_segment.text.trim(), "+" | "−")
         || !stack_member_exceeds_row_reach(root, sign_segment)
-        || !root.has_same_rotation(preceding)
-        || !preceding.has_same_rotation(sign_segment)
+        || !root.has_same_frame(preceding)
+        || !preceding.has_same_frame(sign_segment)
         || root.assigned_role != preceding.assigned_role
         || preceding.assigned_role != sign_segment.assigned_role
     {
@@ -4055,6 +4061,7 @@ pub(super) fn script_stack_members<T: std::borrow::Borrow<SegmentData>>(segments
     let mut members: Vec<usize> = script_stack(&stack_span(base_segment), &candidates)
         .into_iter()
         .map(|i| order[i])
+        .filter(|&member| segments[member].borrow().has_same_frame(base_segment))
         .collect();
     // Outer signs are structural evidence only after page ordering placed the full stack
     // next to its base. A lookahead alone can see signs from a different visual row.
@@ -4081,10 +4088,17 @@ fn place_script_stacks_after_bases(segments: Vec<SegmentData>) -> Vec<SegmentDat
     let spans: Vec<StackSpan<'_>> = segments.iter().map(stack_span).collect();
     let mut after_base: std::collections::HashMap<usize, Vec<usize>> = script_stacks(&spans)
         .into_iter()
-        .map(|(base, members)| {
+        .filter_map(|(base, members)| {
+            let members: Vec<usize> = members
+                .into_iter()
+                .filter(|&member| segments[member].has_same_frame(&segments[base]))
+                .collect();
+            if members.is_empty() {
+                return None;
+            }
             let member_spans: Vec<StackSpan<'_>> = members.iter().map(|&member| spans[member]).collect();
             let order = stack_reading_order(&spans[base], &member_spans);
-            (base, order.into_iter().map(|i| members[i]).collect())
+            Some((base, order.into_iter().map(|i| members[i]).collect()))
         })
         .collect();
     drop(spans);
