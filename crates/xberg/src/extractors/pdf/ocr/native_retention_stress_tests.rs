@@ -784,6 +784,7 @@ fn spanning_row_boxes(native: &[String], read: &[(String, usize)]) -> super::sup
     use crate::pdf::hierarchy::SegmentData;
     use crate::pdf::structure::types::{PdfLine, PdfParagraph};
     let tall_segment = |text: &str, row: usize, x: f32, width: f32, rows: usize| SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: row as f32 * 12.0,

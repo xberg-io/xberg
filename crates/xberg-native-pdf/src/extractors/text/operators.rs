@@ -921,16 +921,16 @@ impl<'doc> TextExtractor<'doc> {
                 let mut actual_text = None;
                 let mut artifact_type = None;
                 let mut expansion = None;
-                let mut own_mcid: Option<u32> = None;
+                let mut own_mcid: Option<(u32, crate::structure::McidScope)> = None;
 
                 let mut is_excluded_layer = false;
 
-                if let Some(props_dict) = self.resolve_bdc_properties(&properties) {
+                if let Some((props_dict, props_ref)) = self.resolve_bdc_properties_with_ref(&properties) {
                     if let Some(mcid_obj) = props_dict.get("MCID") {
                         // Same id-space contract as the structure-tree side:
                         // wrapping would alias a malformed id onto a real MCID. ~keep
                         if let Some(mcid) = mcid_obj.as_integer().and_then(crate::structure::checked_mcid) {
-                            own_mcid = Some(mcid);
+                            own_mcid = Some((mcid, self.current_mcid_scope()));
                             self.current_mcid = Some(mcid);
                             tracing::trace!(target: LOG_TARGET, "Entered marked content with MCID: {}", mcid);
                         }
@@ -967,7 +967,7 @@ impl<'doc> TextExtractor<'doc> {
                     //  - Direct OCG: << /Type /OCG /Name /LayerName >>
                     //  - OCMD:       << /Type /OCMD /OCGs [refs...] /P /policy >> ~keep
                     if tag == "OC" && !self.excluded_layers.is_empty() {
-                        is_excluded_layer = self.check_ocg_excluded(&props_dict);
+                        is_excluded_layer = self.check_ocg_excluded(&props_dict, props_ref);
                     }
                 }
 
@@ -1017,7 +1017,11 @@ impl<'doc> TextExtractor<'doc> {
                     self.update_artifact_state();
                     self.update_layer_state();
                 }
-                let restored = self.marked_content_stack.iter().rev().find_map(|ctx| ctx.own_mcid);
+                let restored = self
+                    .marked_content_stack
+                    .iter()
+                    .rev()
+                    .find_map(|ctx| ctx.own_mcid.as_ref().map(|(mcid, _)| *mcid));
                 if let Some(prev) = self.current_mcid {
                     tracing::trace!(target: LOG_TARGET,
                         "Exited marked content with MCID: {} -> restoring to {:?}",

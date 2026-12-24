@@ -171,6 +171,7 @@ impl<'doc> TextExtractor<'doc> {
         self.stamp_span_styles();
 
         self.merge_adjacent_spans();
+        self.spans = span_gaps::split_spans_at_glyph_gaps(std::mem::take(&mut self.spans));
 
         // Resolve each span's font resource alias (e.g. "F1") to the resolved
         // /BaseFont name (e.g. "Helvetica", "CIDFont+F1") so extract_spans /

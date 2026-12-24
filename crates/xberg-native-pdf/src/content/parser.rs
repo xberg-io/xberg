@@ -46,6 +46,10 @@ const MAX_OPERATORS: usize = 1_000_000;
 /// Operand stack depth kept per operator; the oldest operands are dropped past it, as a real operand stack would. ~keep
 const MAX_OPERANDS: usize = 64;
 
+/// Bytes after `BI` that an inline image dictionary may occupy. A 256-colour CMYK palette in hex is about
+/// 2,100 bytes; 4,096 covers valid dictionaries while bounding each malformed one to a fixed read.
+const MAX_INLINE_IMAGE_DICTIONARY_BYTES: usize = 4_096;
+
 // The deepest operand stack this thread has held, so a test can prove the cap without timing it. ~keep
 #[cfg(test)]
 thread_local! {
@@ -130,7 +134,7 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<Operator>> {
             break;
         }
 
-        match parse_operator_with_operands(input) {
+        match parse_operator_with_operands(&mut strings, input) {
             Ok((rest, op)) => {
                 operators.push(op);
                 input = rest;
@@ -190,6 +194,7 @@ fn visit_content_stream(
     mut visit: impl FnMut(Operator) -> bool,
 ) -> Result<bool> {
     let mut input = data;
+    let mut strings = StringEnds::new(data);
     let mut remaining = operator_limit.min(effective_max_operators());
     loop {
         let offset = data.len() - input.len();
@@ -204,7 +209,7 @@ fn visit_content_stream(
         if remaining == 0 {
             return Err(invalid());
         }
-        let (next, op) = parse_operator(rest, strict).map_err(|_| invalid())?;
+        let (next, op) = parse_operator(&mut strings, rest, strict).map_err(|_| invalid())?;
         if next.len() >= rest.len() {
             return Err(invalid());
         }
@@ -479,7 +484,7 @@ fn visit_path_operators(
                     continue;
                 }
 
-                match parse_operator_with_operands(&data[operand_start..]) {
+                match parse_operator_with_operands(&mut strings, &data[operand_start..]) {
                     Ok((rest, op)) => {
                         emitted += 1;
                         stopped = stopped || emit(op).is_break();
@@ -500,7 +505,7 @@ fn visit_path_operators(
                     // Dictionary — skip (shouldn't appear in content streams) ~keep
                     i += 2;
                 } else {
-                    match skip_hex_string_raw(data, i) {
+                    match strings.raw_hex_string_end(i) {
                         Some(end) => {
                             i = end;
                             consecutive_errors = 0;
@@ -611,7 +616,7 @@ pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
         }
 
         if inside_text {
-            match parse_operator_with_operands(input) {
+            match parse_operator_with_operands(&mut strings, input) {
                 Ok((rest, op)) => {
                     if matches!(op, Operator::EndText) {
                         inside_text = false;
@@ -678,7 +683,7 @@ fn handle_graphics_region_step_buffered(
             true
         }
         ScanResult::InlineImage { rest } => {
-            match parse_inline_image(rest) {
+            match parse_inline_image(strings, rest) {
                 Ok((rest2, _)) => *input = rest2,
                 Err(_) => *input = rest,
             }
@@ -688,7 +693,7 @@ fn handle_graphics_region_step_buffered(
             operand_start,
             after_op,
         } => {
-            match parse_operator_with_operands(operand_start) {
+            match parse_operator_with_operands(strings, operand_start) {
                 Ok((rest2, op)) => {
                     operators.push(op);
                     *input = rest2;
@@ -740,7 +745,7 @@ fn replay_deferred_operators(
 ) {
     let mut remaining = deferred_start;
     while remaining.len() > trigger_start.len() {
-        match parse_operator_with_operands(remaining) {
+        match parse_operator_with_operands(strings, remaining) {
             Ok((rest2, op)) => {
                 operators.push(op);
                 remaining = rest2;
@@ -971,7 +976,7 @@ fn forward_scan_ctm(
                     // because the surrounding bytes are unlikely to
                     // be whitespace). ~keep
                     num_count = 0;
-                    i = skip_inline_image_scan(data, i);
+                    i = skip_inline_image_scan(&mut strings, data, i);
                     continue;
                 }
                 b"q" => {
@@ -1185,9 +1190,9 @@ fn forward_scan_ctm(
 /// Skips an inline image (`BI ... ID <bytes> EI`) during the forward CTM scan, ending where
 /// [`inline_image_extent`] does. When its dictionary does not parse, scans for an `EI` bounded by
 /// whitespace/delimiter bytes. ~keep
-fn skip_inline_image_scan(data: &[u8], start: usize) -> usize {
+fn skip_inline_image_scan(strings: &mut StringEnds<'_>, data: &[u8], start: usize) -> usize {
     let len = data.len();
-    if let Ok((rest, _)) = inline_image_extent(&data[start..]) {
+    if let Ok((rest, _)) = inline_image_extent(strings, &data[start..]) {
         return len - rest.len();
     }
     let mut j = start;
@@ -1977,8 +1982,8 @@ fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
 
 /// Offset just past the inline image whose `BI` ends at `after_bi`, or `end` when the image is not
 /// closed within `data[..end]`.
-fn inline_image_end(data: &[u8], after_bi: usize, end: usize) -> usize {
-    skip_inline_image_scan(&data[..end], after_bi.min(end))
+fn inline_image_end(strings: &mut StringEnds<'_>, data: &[u8], after_bi: usize, end: usize) -> usize {
+    skip_inline_image_scan(strings, &data[..end], after_bi.min(end))
 }
 
 /// Whether `data[start..end]` contains a `Q` operator with no matching `q`
@@ -2012,7 +2017,7 @@ fn has_unbalanced_restore(data: &[u8], start: usize, end: usize) -> bool {
                 && (i == 0 || is_whitespace_or_delimiter(data[i - 1]))
                 && data.get(i + 2).is_some_and(|&b| is_whitespace_or_delimiter(b)) =>
             {
-                i = inline_image_end(data, i + 2, end);
+                i = inline_image_end(&mut strings, data, i + 2, end);
             }
             b'q' | b'Q' => {
                 let before_ok = i == 0 || is_whitespace_or_delimiter(data[i - 1]);
@@ -2232,7 +2237,7 @@ where
 
         if inside_text {
             // Try fast path first (3-5x faster for common text operators) ~keep
-            match parse_inside_text_operator(input) {
+            match parse_inside_text_operator(&mut strings, input) {
                 Ok((rest, op)) => {
                     if matches!(op, Operator::EndText) {
                         inside_text = false;
@@ -2283,11 +2288,14 @@ where
 /// `inside_text` branch shared by `parse_and_execute_text_only` and
 /// `parse_region_text_only` (both parsers already required the two paths to
 /// produce identical results for text operators). ~keep
-fn parse_inside_text_operator(input: &[u8]) -> std::result::Result<(&[u8], Operator), ()> {
+fn parse_inside_text_operator<'a>(
+    strings: &mut StringEnds<'_>,
+    input: &'a [u8],
+) -> std::result::Result<(&'a [u8], Operator), ()> {
     if let Some((rest, op)) = parse_text_operator_fast(input) {
         return Ok((rest, op));
     }
-    parse_operator_with_operands(input).map_err(|_| ())
+    parse_operator_with_operands(strings, input).map_err(|_| ())
 }
 
 /// Replays operators from `deferred_start` up to (but not including)
@@ -2306,7 +2314,7 @@ fn replay_deferred_operators_with(
 ) -> Result<()> {
     let mut remaining = deferred_start;
     while remaining.len() > trigger_start.len() {
-        match parse_operator_with_operands(remaining) {
+        match parse_operator_with_operands(strings, remaining) {
             Ok((rest2, op)) => {
                 emit(op)?;
                 *op_count += 1;
@@ -2350,7 +2358,7 @@ where
             Ok(true)
         }
         ScanResult::InlineImage { rest } => {
-            match parse_inline_image(rest) {
+            match parse_inline_image(strings, rest) {
                 Ok((rest2, _)) => *input = rest2,
                 Err(_) => *input = rest,
             }
@@ -2360,7 +2368,7 @@ where
             operand_start,
             after_op,
         } => {
-            match parse_operator_with_operands(operand_start) {
+            match parse_operator_with_operands(strings, operand_start) {
                 Ok((rest2, op)) => {
                     handler(op)?;
                     *op_count += 1;
@@ -2459,7 +2467,7 @@ where
         }
 
         if progress.inside_text {
-            match parse_inside_text_operator(input) {
+            match parse_inside_text_operator(&mut strings, input) {
                 Ok((rest, op)) => {
                     if matches!(op, Operator::EndText) {
                         progress.inside_text = false;
@@ -2524,7 +2532,7 @@ where
 {
     let mut remaining = deferred_start;
     while remaining.len() > trigger_start.len() {
-        match parse_operator_with_operands(remaining) {
+        match parse_operator_with_operands(strings, remaining) {
             Ok((rest2, op)) => {
                 call(op, handler)?;
                 *op_count += 1;
@@ -2577,7 +2585,7 @@ where
             Ok(true)
         }
         ScanResult::InlineImage { rest } => {
-            match parse_inline_image(rest) {
+            match parse_inline_image(strings, rest) {
                 Ok((rest2, _)) => *input = rest2,
                 Err(_) => *input = rest,
             }
@@ -2587,7 +2595,7 @@ where
             operand_start,
             after_op,
         } => {
-            match parse_operator_with_operands(operand_start) {
+            match parse_operator_with_operands(strings, operand_start) {
                 Ok((rest2, op)) => {
                     call(op, handler)?;
                     progress.op_count += 1;
@@ -2663,7 +2671,7 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
                     input = rest;
                     inside_text = true;
                 }
-                ScanResult::InlineImage { rest } => match parse_inline_image(rest) {
+                ScanResult::InlineImage { rest } => match parse_inline_image(&mut strings, rest) {
                     Ok((rest2, op)) => {
                         operators.push(op);
                         input = rest2;
@@ -2673,7 +2681,7 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
                 ScanResult::NeedFullParse {
                     operand_start,
                     after_op,
-                } => match parse_operator_with_operands(operand_start) {
+                } => match parse_operator_with_operands(&mut strings, operand_start) {
                     Ok((rest2, op)) => {
                         operators.push(op);
                         input = rest2;
@@ -2768,11 +2776,11 @@ fn skip_angle_object_for_et_scan(strings: &mut StringEnds, start: usize) -> usiz
 /// Uses `SmallVec<[Object; 6]>` for the operand buffer to avoid heap
 /// allocation for the common case (most PDF operators have 0-6 operands).
 /// Only spills to the heap for rare operators with more than 6 operands.
-fn parse_operator_with_operands(input: &[u8]) -> IResult<&[u8], Operator> {
-    parse_operator(input, false)
+fn parse_operator_with_operands<'a>(strings: &mut StringEnds<'_>, input: &'a [u8]) -> IResult<&'a [u8], Operator> {
+    parse_operator(strings, input, false)
 }
 
-fn parse_operator(input: &[u8], strict: bool) -> IResult<&[u8], Operator> {
+fn parse_operator<'a>(strings: &mut StringEnds<'_>, input: &'a [u8], strict: bool) -> IResult<&'a [u8], Operator> {
     let mut operands: SmallVec<[Object; 6]> = SmallVec::new();
     let mut remaining = input;
 
@@ -2799,7 +2807,7 @@ fn parse_operator(input: &[u8], strict: bool) -> IResult<&[u8], Operator> {
 
             if op_name == "BI" {
                 // Parse inline image: BI <dict entries> ID <binary data> EI ~keep
-                return parse_inline_image(rest);
+                return parse_inline_image(strings, rest);
             }
 
             let op = build_operator(op_name, operands);
@@ -2808,6 +2816,19 @@ fn parse_operator(input: &[u8], strict: bool) -> IResult<&[u8], Operator> {
 
         let (inp, obj) = if strict {
             crate::parser::parse_strict_object(remaining)?
+        } else if remaining.first() == Some(&b'<') && remaining.get(1) != Some(&b'<') {
+            // A hex string with no `>` anywhere later fails to parse, as it always did; the shared record
+            // answers every later such operand without reading the rest of the stream again. A record of no
+            // `>` refuses the operand as parse_object would, without scanning the rest of the stream. ~keep
+            match strings.hex_string_end_in(remaining, 0) {
+                StringEnd::Closed(_) => parse_object(remaining)?,
+                StringEnd::Recovered(_) | StringEnd::Unclosed => {
+                    return Err(nom::Err::Error(nom::error::Error::new(
+                        remaining,
+                        nom::error::ErrorKind::Tag,
+                    )));
+                }
+            }
         } else {
             parse_object(remaining)?
         };
@@ -3445,8 +3466,8 @@ fn get_name(operands: &[Object], index: usize) -> Option<&str> {
 }
 
 /// Parse an inline image sequence (`BI ... ID <data> EI`, ISO 32000-1:2008 §8.9.7).
-fn parse_inline_image(input: &[u8]) -> IResult<&[u8], Operator> {
-    let (remaining, (dict, data)) = inline_image_extent(input)?;
+fn parse_inline_image<'a>(strings: &mut StringEnds<'_>, input: &'a [u8]) -> IResult<&'a [u8], Operator> {
+    let (remaining, (dict, data)) = inline_image_extent(strings, input)?;
     Ok((
         remaining,
         Operator::InlineImage {
@@ -3460,43 +3481,55 @@ fn parse_inline_image(input: &[u8]) -> IResult<&[u8], Operator> {
 ///
 /// The data may spell `EI` itself, so a length the dictionary states or determines is used when an
 /// `EI` follows it. Otherwise the data ends at the first white space followed by `EI`.
+///
+/// The dictionary is read from at most [`MAX_INLINE_IMAGE_DICTIONARY_BYTES`] bytes after `BI`: a valid inline
+/// image dictionary is a few hundred bytes (a 256-colour CMYK palette in hex is about 2,100), while a broken
+/// dictionary such as `/X <` with no `>` would otherwise make the object parser scan the rest of the stream
+/// once per broken image.
 #[allow(clippy::type_complexity)]
-fn inline_image_extent(input: &[u8]) -> IResult<&[u8], (HashMap<String, Object>, &[u8])> {
+fn inline_image_extent<'a>(
+    strings: &mut StringEnds<'_>,
+    input: &'a [u8],
+) -> IResult<&'a [u8], (HashMap<String, Object>, &'a [u8])> {
+    let dict_end = input.len().min(MAX_INLINE_IMAGE_DICTIONARY_BYTES);
     let mut dict = HashMap::new();
-    let mut remaining = input;
+    let mut pos = 0usize;
 
     loop {
-        let (inp, _) = multispace0.parse(remaining)?;
-        remaining = inp;
+        let (inp, _) = multispace0.parse(&input[pos..dict_end])?;
+        pos = dict_end - inp.len();
 
-        if remaining.is_empty() {
+        if pos == dict_end {
             return Err(nom::Err::Error(nom::error::Error::new(
-                remaining,
+                &input[pos..],
                 nom::error::ErrorKind::Eof,
             )));
         }
 
+        let remaining = &input[pos..dict_end];
         if remaining.len() >= 2
             && &remaining[0..2] == b"ID"
             && (remaining.len() == 2 || remaining.len() > 2 && is_whitespace(remaining[2]))
         {
-            remaining = &remaining[2..];
+            pos += 2;
             break;
         }
 
-        let (inp, key_obj) = parse_object(remaining)?;
-        remaining = inp;
+        let (inp, key_obj) = parse_inline_image_object(strings, input, pos, dict_end)?;
+        pos = dict_end - inp.len();
 
-        let (inp, _) = multispace0.parse(remaining)?;
-        remaining = inp;
+        let (inp, _) = multispace0.parse(&input[pos..dict_end])?;
+        pos = dict_end - inp.len();
 
-        let (inp, value_obj) = parse_object(remaining)?;
-        remaining = inp;
+        let (inp, value_obj) = parse_inline_image_object(strings, input, pos, dict_end)?;
+        pos = dict_end - inp.len();
 
         if let Some(key_str) = key_obj.as_name() {
             dict.insert(key_str.to_string(), value_obj);
         }
     }
+
+    let mut remaining = &input[pos..];
 
     // The run of white space (Table 1) after `ID`. §8.9.7 makes only one byte of it the delimiter unless the
     // data is ASCII-encoded; the rest are sample bytes when a length says so. ~keep
@@ -3591,6 +3624,30 @@ fn unfiltered_sample_size(dict: &HashMap<String, Object>) -> Option<usize> {
         .checked_mul(usize::try_from(bits).ok()?)?
         .checked_mul(components)?;
     row_bits.div_ceil(8).checked_mul(height)
+}
+
+/// Parses one key or value of an inline image dictionary within `input[pos..dict_end]`. A single `<` that
+/// never closes is refused from the shared string record, so a run of broken dictionaries does not read the
+/// rest of the stream once each.
+fn parse_inline_image_object<'a>(
+    strings: &mut StringEnds<'_>,
+    input: &'a [u8],
+    pos: usize,
+    dict_end: usize,
+) -> IResult<&'a [u8], Object> {
+    let remaining = &input[pos..dict_end];
+    if remaining.first() == Some(&b'<') && remaining.get(1) != Some(&b'<') {
+        match strings.hex_string_end_in(&input[pos..], 0) {
+            StringEnd::Closed(end) if end <= remaining.len() => {}
+            StringEnd::Closed(_) | StringEnd::Recovered(_) | StringEnd::Unclosed => {
+                return Err(nom::Err::Error(nom::error::Error::new(
+                    remaining,
+                    nom::error::ErrorKind::Tag,
+                )));
+            }
+        }
+    }
+    parse_object(remaining)
 }
 
 /// Find the EI operator in the input, which must be preceded by whitespace.
@@ -4002,17 +4059,6 @@ fn skip_literal_string_raw(data: &[u8], i: usize) -> Option<usize> {
         StringEnd::Closed(end) | StringEnd::Recovered(end) => Some(end),
         StringEnd::Unclosed => None,
     }
-}
-
-fn skip_hex_string_raw(data: &[u8], mut i: usize) -> Option<usize> {
-    i += 1;
-    while i < data.len() {
-        if data[i] == b'>' {
-            return Some(i + 1);
-        }
-        i += 1;
-    }
-    None
 }
 
 #[inline]
@@ -5740,7 +5786,7 @@ mod tests {
     #[test]
     fn ctm_scan_skips_an_inline_image_to_its_declared_end() {
         let stream = b"BI /W 8 /H 1 /BPC 8 /CS /G ID ab EI q \nEI Q";
-        assert_eq!(&stream[skip_inline_image_scan(stream, 2)..], b" Q");
+        assert_eq!(&stream[skip_inline_image_scan(&mut StringEnds::new(stream), stream, 2)..], b" Q");
     }
 
     #[test]
@@ -5756,6 +5802,20 @@ mod tests {
                 assert!(!data.is_empty());
             }
         }
+    }
+
+    #[test]
+    fn test_parse_inline_image_large_palette_dictionary_is_kept() {
+        let palette = "00".repeat(256 * 4);
+        let stream = format!("BI /W 1 /H 1 /BPC 8 /CS [/I /DeviceCMYK 255 <{palette}>] ID ABCD EI");
+        let ops = parse_content_stream(stream.as_bytes()).expect("the stream parses");
+        let Some(Operator::InlineImage { dict, data }) =
+            ops.iter().find(|op| matches!(op, Operator::InlineImage { .. }))
+        else {
+            panic!("the palette inline image must parse");
+        };
+        assert!(dict.contains_key("CS"));
+        assert_eq!(data, b"ABCD");
     }
 
     #[test]
@@ -8216,20 +8276,6 @@ mod tests {
     fn test_skip_literal_string_raw_unterminated() {
         let data = b"(Hello";
         let result = skip_literal_string_raw(data, 0);
-        assert!(result.is_none());
-    }
-
-    #[test]
-    fn test_skip_hex_string_raw_basic() {
-        let data = b"<4142> rest";
-        let result = skip_hex_string_raw(data, 0);
-        assert_eq!(result, Some(6));
-    }
-
-    #[test]
-    fn test_skip_hex_string_raw_unterminated() {
-        let data = b"<4142";
-        let result = skip_hex_string_raw(data, 0);
         assert!(result.is_none());
     }
 
