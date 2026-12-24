@@ -339,6 +339,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **orgmode:** an Org table's padded cells (rows times the widest row) count against `security_limits.max_table_cells`; above the limit the table stops at the last row that fits with a warning instead of rendering megabytes of padding (#5015).
 - **pdf:** text in a hidden optional content group is no longer extracted when its membership dictionary has a `/Name`, or when the default configuration gives `/BaseState`, a group `/Name`, or a membership dictionary's `/Type`, `/P` or `/OCGs` by reference.
 - **pdf:** extracting a large tagged table no longer scans every text block of the page for every cell.
 - **pdf:** tagged headings and other elements mapped through more than one `/RoleMap` step are recognised.
@@ -349,6 +350,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **xlsx:** `spreadsheet_options.final_view` chooses the sparse layout by visible content, not only a bounding box over 100 million positions, so a two-cell sheet just under that span stays a small table instead of allocating gigabytes (#4930).
 - **xlsx:** `spreadsheet_options.final_view` caps sparse rows and columns by visible content only: zeros hidden by the sheet, hidden number formats and merged cells no longer fill the 1000-row/50-column cap and drop a later visible value (#4931).
 - **xlsx:** the default view renders a tall sheet sparsely instead of skipping it when far-apart cells span far more rows than its populated cells justify, keeping its cells (#4932).
+- **xlsx:** a long or wide sheet with few filled cells keeps all its values. The cut to 1,000 rows and 50 columns applies only when used rows times used columns is over 1,000,000 (#4995).
+- **latex:** an empty table cell keeps its place instead of being dropped, so the cells after it no longer move one column to the left (#5011).
 - **pdf:** a scanned page whose invisible junk text layer is displaced from the printed lines, or whose junk words have other widths, replaces the layer with the confident OCR read instead of keeping only the junk, while a short label laid over the picture still stays (#4961).
 - **pdf:** a hidden form-field widget's value (`/F` carrying Hidden or NoView, direct or indirect) is no longer printed in extracted content (#4924).
 - **pdf:** a filled form field with the `Invisible` annotation flag (`/F 1`) keeps its value in Markdown and plain output; the flag applies only to unknown annotation types, not Widget fields (#4998).

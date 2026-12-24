@@ -278,8 +278,11 @@
 /// Invalidate cached tagged PDFs whose reading order or roles ignored marked-content streams and /RoleMap chains. ~keep
 /// Invalidate cached PDFs whose layout reading order changed with the docling head and predecessor sorting. ~keep
 /// Invalidate cached PDFs that extracted text from a hidden optional content group. ~keep
+/// Invalidate cached spreadsheets that cut a sparse sheet of up to a million positions at 1,000 rows or 50 columns (#4995). ~keep
+/// Invalidate cached LaTeX tables that dropped empty cells and shifted later values left (#5011). ~keep
+/// Invalidate cached Org tables whose row padding exceeded `security_limits.max_table_cells` (#5015). ~keep
 /// Invalidate cached PDFs that dropped an Invisible-flagged widget value, dropped visible text when two optional-content groups shared a name, or printed a form-field value on a default-off layer (#4998, #4999, #5007). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 176;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 179;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
