@@ -104,6 +104,18 @@ fn words_and_signs(text: &str) -> TokenCounts {
     for (_, sign) in value_signs(text) {
         *counts.entry(sign.to_string()).or_insert(0) += 1;
     }
+    // `(5)` can stand for minus five, so a bracket before a value counts as a sign here. ~keep
+    let brackets = text
+        .split('(')
+        .skip(1)
+        .filter(|rest| {
+            rest.trim_start()
+                .starts_with(|next: char| next.is_ascii_digit() || ".$€£¥".contains(next))
+        })
+        .count();
+    if brackets > 0 {
+        counts.insert("(".to_string(), brackets);
+    }
     counts
 }
 
