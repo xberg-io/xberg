@@ -588,6 +588,18 @@ fn merge_reads_claiming(
     if from_second == 0 {
         return None;
     }
+    let parse = |hocr: &str, keep: &HashSet<[u32; 4]>, replacements: Option<&HashMap<[u32; 4], Vec<WordReading>>>| {
+        parse_hocr_merge_lines(hocr, filter, page_offset, keep, replacements, protected)
+    };
+    // The lines of the page before the table takes any: a claimed row leaves the text, not the read.
+    // With a line that the dictionary filter judged, the list is not whole, and the page gets none. ~keep
+    let unclaimed = [
+        parse(first_hocr, &keep_first, Some(&replacements)),
+        parse(second_hocr, &keep_second, None),
+    ];
+    let whole = unclaimed.iter().all(|read| read.dictionary_filtered_line_count == 0);
+    let word_lines = unclaimed.into_iter().filter(|_| whole);
+    let word_lines = word_lines.flat_map(|read| read.document.ocr_word_lines).collect();
     let claimed = table.is_some_and(|table| {
         claim_lines_held_by_cells(
             table,
@@ -596,19 +608,10 @@ fn merge_reads_claiming(
             &replacements,
         )
     });
-    let mut first_document = parse_hocr_merge_lines(
-        first_hocr,
-        filter,
-        page_offset,
-        &keep_first,
-        Some(&replacements),
-        protected,
-    )
-    .document;
-    let second_document =
-        parse_hocr_merge_lines(second_hocr, filter, page_offset, &keep_second, None, protected).document;
+    let mut first_document = parse(first_hocr, &keep_first, Some(&replacements)).document;
+    let second_document = parse(second_hocr, &keep_second, None).document;
     if !replacements.is_empty() {
-        let unworded = parse_hocr_merge_lines(first_hocr, filter, page_offset, &keep_first, None, protected).document;
+        let unworded = parse(first_hocr, &keep_first, None).document;
         record_first_read_text(&mut first_document.elements, &unworded.elements);
     }
 
@@ -652,6 +655,7 @@ fn merge_reads_claiming(
 
     let mut document = InternalDocument::new("ocr");
     document.mime_type = "application/x-hocr".to_string();
+    document.ocr_word_lines = word_lines;
     for (index, (_, element)) in placed.into_iter().enumerate() {
         if matches!(element.kind, ElementKind::PageBreak) {
             continue;
@@ -1230,6 +1234,64 @@ mod tests {
         inputs.first_filtered = true;
         let page = rebuilt_page_filtered(&inputs, cells(), (0, 0, 500, 900), &filter, &[]);
         assert_eq!(page.table_reads, []);
+    }
+
+    fn word_line_texts(document: &InternalDocument) -> Vec<String> {
+        let text = |line: &Vec<crate::types::internal::OcrWordBox>| {
+            let words: Vec<&str> = line.iter().map(|word| &*word.text).collect();
+            words.join(" ")
+        };
+        document.ocr_word_lines.iter().map(text).collect()
+    }
+
+    /// The first read misses the line "bravo 34" and reads "zulu yankee" short. The merged page has one
+    /// line for each line that it prints, from either read, before and after the table takes its rows.
+    #[test]
+    fn a_merged_page_keeps_the_lines_of_both_reads_when_its_table_takes_some() {
+        let first_lines = [
+            ([10, 10, 210, 40], 60, "Hours"),
+            ([10, 100, 210, 130], 60, "alpha 12"),
+            ([600, 950, 700, 980], 20, "zulu"),
+        ];
+        let first = hocr(&first_lines);
+        let second = hocr(&[
+            ([12, 12, 212, 42], 60, "Hours"),
+            ([12, 102, 212, 132], 60, "alpha 12"),
+            ([10, 200, 210, 230], 95, "bravo 34"),
+            ([600, 950, 700, 980], 95, "zulu yankee"),
+        ]);
+        let lines = ["Hours", "alpha 12", "zulu yankee", "bravo 34"];
+        let merged = merge_reads(&first, &second, None, 0, &text_of(&first_lines)).expect("the second read has more");
+        assert_eq!(word_line_texts(&merged.document), lines);
+        let cells = vec![
+            vec!["alpha".to_owned(), "12".to_owned()],
+            vec!["bravo".to_owned(), "34".to_owned()],
+        ];
+        let page = rebuilt_page(&first, &second, &text_of(&first_lines), cells, (0, 0, 500, 900));
+        assert_eq!(
+            element_texts(&page),
+            ["Hours", "zulu yankee"],
+            "the control: the table took one line of each read"
+        );
+        assert_eq!(word_line_texts(page.hocr_document.as_ref().expect("merged")), lines);
+    }
+
+    /// The dictionary filter takes the line "zzqx zzqy" out of the read, so the list would not be whole.
+    #[test]
+    fn a_merged_page_with_a_filtered_line_has_no_lines_of_its_reads() {
+        let first_lines = [([10, 10, 210, 40], 40, "zzqx zzqy"), ([600, 950, 700, 980], 20, "zulu")];
+        let first = hocr(&first_lines);
+        let second = hocr(&[([600, 950, 700, 980], 95, "zulu yankee")]);
+        let merged = |is_valid_word: &dyn Fn(&str) -> Option<bool>| {
+            let filter = DictionaryLineFilter {
+                is_valid_word,
+                max_invalid_ratio: 0.5,
+            };
+            let merged = merge_reads_claiming(&first, &second, Some(&filter), 0, "zulu", None, None);
+            word_line_texts(&merged.expect("the second read has more").document)
+        };
+        assert_eq!(merged(&|_| Some(true)), ["zzqx zzqy", "zulu yankee"], "the control");
+        assert_eq!(merged(&|word| Some(!word.starts_with("zz"))), Vec::<String>::new());
     }
 
     #[test]
