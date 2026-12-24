@@ -631,14 +631,16 @@ fn a_vertical_firm_name_beside_layout_line_numbers_does_not_drop_the_first() {
 }
 
 /// Upright layout words beside three of the seven nearest numbers leave the column whole; beside four, it is a list.
+/// The words stand in place of the testimony: a third column would make a table of the rows, and a table keeps the line
+/// above it.
 #[test]
 fn layout_words_beside_most_of_the_nearest_numbers_make_them_a_list() {
     for (beside, kept) in [(1, true), (3, true), (4, false)] {
         let column = stepped(60, TRANSCRIPT_STEP, 1..=24);
         let mut page = numbered_page(&column);
-        for (row, _) in &column[1..=beside] {
-            page.lines
-                .push(cell_at([0, 0, 612, 792], 0, Some(LAYOUT), *row, 500, "Exhibit"));
+        // Each number is followed by its testimony.
+        for words in page.lines.iter_mut().skip(3).step_by(2).take(beside) {
+            words.tag = Some(LAYOUT);
         }
         let bytes = pdf(&[page]);
         for mode in MODES {
