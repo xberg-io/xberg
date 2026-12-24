@@ -1019,6 +1019,32 @@ pub(super) fn union_missing_native_lines(native: &str, candidate: &str) -> Optio
     Some(merged)
 }
 
+/// Whether a read with typed tables holds each native word at least as often as the layer does, and adds one.
+/// The cells of a table are not in reading order, and a caption over a table can end up in its header cells,
+/// so the order of the words is no evidence for such a read. ~keep
+pub(super) fn table_read_holds_native_words(native: &str, text: &str, tables: &[crate::types::Table]) -> bool {
+    let (false, Some(native_words), Some(read_words)) = (tables.is_empty(), bounded_words(native), bounded_words(text))
+    else {
+        return false;
+    };
+    let mut unused: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for word in &read_words {
+        *unused.entry(word).or_default() += 1;
+    }
+    let native_set: std::collections::HashSet<_> = native_words.iter().copied().collect();
+    !native_words.is_empty()
+        && read_words
+            .iter()
+            .any(|word| !native_set.contains(word) && word.chars().any(char::is_alphanumeric))
+        && native_words.iter().all(|word| match unused.get_mut(word) {
+            Some(count) if *count > 0 => {
+                *count -= 1;
+                true
+            }
+            _ => false,
+        })
+}
+
 pub(super) fn keeps_native_lines_in_order(native: &str, candidate: &str) -> bool {
     let Some(words) = bounded_words(candidate) else {
         return false;

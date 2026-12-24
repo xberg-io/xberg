@@ -1047,3 +1047,30 @@ fn typed_table_read_requires_complete_ordered_native_heading_and_exact_transcrip
         );
     }
 }
+
+#[test]
+fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
+    use super::table_read_holds_native_words;
+    use crate::types::Table;
+
+    let tables = [Table {
+        cells: vec![vec!["North".into(), "214".into()]],
+        ..Default::default()
+    }];
+    let layer = "Table B-2. Delivery Count Method\nYearly Depot Basis";
+    let read = "| Table Yearly B-2. | Delivery Depot Basis Count | Method |\n| North | 214 | 381 |";
+    for (native, text, typed, expected) in [
+        (layer, read, &tables[..], true),
+        (layer, read, &tables[..0], false),
+        ("Table B-2. Missing", read, &tables[..], false),
+        ("North North", read, &tables[..], false),
+        ("Table B-2.", "| Table B-2. |", &tables[..], false),
+        ("", read, &tables[..], false),
+    ] {
+        assert_eq!(
+            table_read_holds_native_words(native, text, typed),
+            expected,
+            "{native:?} {text:?}"
+        );
+    }
+}
