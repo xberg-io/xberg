@@ -169,3 +169,26 @@ fn contents_inherited_from_one_popup_parent_are_copied_a_bounded_number_of_times
     let copies = text.len() / ((1 << 20) - 1024);
     assert_eq!(copies, 16);
 }
+
+#[test]
+fn a_referenced_rectangle_with_an_unreadable_corner_is_dropped() {
+    let annotations = ["<< /Type /Annot /Subtype /FreeText /Rect [5 0 R 600 300 640] /Contents (Note) >>".to_string()];
+    let parsed = page_of(&annotations, &["(x)".to_string()])
+        .get_annotations(0)
+        .expect("annotations");
+    assert_eq!(parsed[0].rect, None);
+}
+
+#[test]
+fn referenced_flags_hide_field_values_and_link_descriptions() {
+    let annotations = [
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /Rect [10 700 200 720] /F 7 0 R /V (HiddenField) >>",
+        "<< /Type /Annot /Subtype /Link /Rect [10 600 200 620] /F 7 0 R /Contents (HiddenLink) >>",
+        "<< /Type /Annot /Subtype /Link /Rect [10 500 200 520] /Contents (ShownLink) >>",
+    ]
+    .map(str::to_string);
+    let text = page_of(&annotations, &["2".to_string()]).extract_text(0).expect("text");
+    assert!(text.contains("ShownLink"), "{text:?}");
+    assert!(!text.contains("HiddenField"), "{text:?}");
+    assert!(!text.contains("HiddenLink"), "{text:?}");
+}
