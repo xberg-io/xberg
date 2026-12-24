@@ -339,6 +339,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** words in a right-to-left table cell are no longer joined in reverse order.
 - **pdf:** a right-to-left page set in two columns reads its right column first.
 - **pdf:** text turned a quarter turn inside a ruled table stays in the cell it is drawn in and reads along its own baseline, so landscape tables and upright column headers are no longer scattered across columns.
 - **pdf:** a word hyphenated across the lines of a table cell is rejoined (`sample`, not `sam- ple`); a compound keeps its hyphen.
