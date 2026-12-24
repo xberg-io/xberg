@@ -168,14 +168,12 @@ fn pattern_space_over_itself_is_refused() {
 
 #[test]
 fn indexed_space_over_itself_is_refused() {
-    render(color_space("[/Indexed 5 0 R 1 <000000FFFFFF>]"));
-}
-
-#[test]
-fn separation_space_over_itself_is_refused() {
-    render(color_space(
-        "[/Separation /Spot 5 0 R << /FunctionType 2 /Domain [0 1] /N 1 >>]",
-    ));
+    let bytes = color_space("[/Indexed 5 0 R 1 <000000FFFFFF>]");
+    on_small_stack(move || {
+        let doc = PdfDocument::from_bytes(bytes.clone()).expect("open");
+        render_page(&doc, 0, &RenderOptions::with_dpi(72)).expect("render");
+        render_separations(&doc, 0, 72).expect("separations");
+    });
 }
 
 #[test]

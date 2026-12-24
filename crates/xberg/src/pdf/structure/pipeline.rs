@@ -3275,7 +3275,7 @@ fn blocks_to_paragraphs_with_column_breaks(
                     line,
                     INLINE_STYLE_MAX_FORWARD_GAP_FONT_FACTOR,
                 );
-            let rotation_change = !line.has_same_rotation(prev);
+            let rotation_change = !line.has_same_rotation(prev) || line.vertical_writing != prev.vertical_writing;
             let starts_new_line = rotation_change
                 || (!in_extended_stack
                     && (line.upright_baseline() - prev.upright_baseline()).abs() > INLINE_STYLE_BASELINE_TOLERANCE
@@ -3711,7 +3711,7 @@ pub(crate) fn is_script_run_of(previous: &SegmentData, next: &SegmentData) -> bo
     if previous.is_monospace || next.is_monospace || previous.assigned_role != next.assigned_role {
         return false;
     }
-    if !previous.has_same_rotation(next) {
+    if previous.vertical_writing != next.vertical_writing || !previous.has_same_rotation(next) {
         return false;
     }
     if !previous.font_size.is_finite()
@@ -4561,11 +4561,13 @@ fn pdf_line_spans(segments: &[&SegmentData]) -> Vec<PdfLineSpan> {
     let mut spans: Vec<PdfLineSpan> = Vec::new();
     let mut current_baseline = segments[0].upright_baseline();
     let mut current_rotation = segments[0].rotation_degrees;
+    let mut current_vertical = segments[0].vertical_writing;
     let mut current_scale = segments[0].font_size.max(segments[0].height).abs();
     let mut current_count = 0usize;
 
     for seg in segments {
-        let same_rotation = (seg.rotation_degrees - current_rotation).abs() <= f32::EPSILON;
+        let same_rotation =
+            (seg.rotation_degrees - current_rotation).abs() <= f32::EPSILON && seg.vertical_writing == current_vertical;
         let segment_baseline = seg.upright_baseline();
         let segment_scale = seg.font_size.max(seg.height).abs();
         let baseline_tolerance =
@@ -4580,6 +4582,7 @@ fn pdf_line_spans(segments: &[&SegmentData]) -> Vec<PdfLineSpan> {
             }
             current_baseline = segment_baseline;
             current_rotation = seg.rotation_degrees;
+            current_vertical = seg.vertical_writing;
             current_scale = segment_scale;
         } else {
             current_scale = current_scale.max(segment_scale);

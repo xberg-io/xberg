@@ -130,6 +130,24 @@ fn a_slice_past_the_characters_or_of_none_has_no_runs() {
 }
 
 #[test]
+fn a_slice_takes_the_runs_that_overlap_it_from_the_covering_run() {
+    let mut styles = TextStyles::new(style(RED), 4);
+    styles.restyle(1, style(BLACK));
+    styles.restyle(2, style(BLUE));
+    assert_eq!(shape(&styles), [(0..1, RED), (1..2, BLACK), (2..4, BLUE)]);
+    assert_eq!(
+        shape(&styles.slice(0, 4).expect("all three")),
+        [(0..1, RED), (1..2, BLACK), (2..4, BLUE)]
+    );
+    assert_eq!(
+        shape(&styles.slice(1, 4).expect("from the middle run")),
+        [(0..1, BLACK), (1..3, BLUE)]
+    );
+    assert_eq!(shape(&styles.slice(2, 4).expect("at the last run")), [(0..2, BLUE)]);
+    assert_eq!(shape(&styles.slice(3, 4).expect("inside the last run")), [(0..1, BLUE)]);
+}
+
+#[test]
 fn characters_put_at_the_start_of_a_run_take_the_style_before_it() {
     let mut styles = red_then_blue();
     assert!(styles.grow(2, 1));

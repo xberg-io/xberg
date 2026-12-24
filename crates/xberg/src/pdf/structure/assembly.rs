@@ -2783,8 +2783,15 @@ fn annotated_segments_need_space(
     }
     let explicit_space = previous.text.ends_with(char::is_whitespace) || next.text.starts_with(char::is_whitespace);
     let script_boundary = previous_starts_line && raised_numeric_prefix_has_word_gap(previous, next);
+    let (_, previous_end) = previous.upright_advance_extent();
+    let (next_start, _) = next.upright_advance_extent();
+    let next_is_overlapping_word = next.font_size < previous.font_size
+        && next_word.chars().filter(|character| character.is_alphabetic()).count() >= 4
+        && next_start - previous_end < -next.font_size * 0.15;
     if !explicit_space
         && !script_boundary
+        && !next_is_overlapping_word
+        && previous.vertical_writing == next.vertical_writing
         && (super::pipeline::is_script_run_of(previous, next) || super::pipeline::is_edge_placed(previous, next))
     {
         return false;
@@ -4536,6 +4543,71 @@ mod tests {
             inferred_space_offsets: Vec::new(),
             text_style: None,
         }
+    }
+
+    #[test]
+    fn annotated_full_word_over_a_larger_label_gets_a_space() {
+        let label = SegmentData {
+            text: "6502".to_string(),
+            x: 101.88,
+            y: 545.87,
+            width: 19.17,
+            height: 9.59,
+            font_size: 9.59,
+            baseline_y: 545.87,
+            ..plain_segment("")
+        };
+        let word = SegmentData {
+            text: "SALLY".to_string(),
+            x: 113.38,
+            y: 543.32,
+            width: 8.14,
+            height: 2.53,
+            font_size: 2.53,
+            baseline_y: 543.32,
+            ..plain_segment("")
+        };
+        assert!(
+            annotated_segments_need_space(&label, "6502", &word, "SALLY", &[], false, SegmentRelation::SameLine),
+            "a full word over a larger label is not a script run and keeps its space"
+        );
+    }
+
+    #[test]
+    fn annotated_vertical_label_is_not_a_script_of_horizontal_text() {
+        let horizontal = SegmentData {
+            text: "OS-5 Session layer".to_string(),
+            x: 403.43,
+            y: 574.45,
+            width: 63.84,
+            height: 9.0,
+            font_size: 9.0,
+            baseline_y: 574.45,
+            ..plain_segment("")
+        };
+        let vertical = SegmentData {
+            text: "本中".to_string(),
+            x: 452.29,
+            y: 571.04,
+            width: 6.95,
+            height: 6.95,
+            font_size: 6.95,
+            baseline_y: 571.04,
+            vertical_writing: true,
+            ..plain_segment("")
+        };
+        assert!(
+            annotated_segments_need_space(
+                &horizontal,
+                "layer",
+                &vertical,
+                "本中",
+                &[],
+                false,
+                SegmentRelation::LineBreak,
+            ),
+            "a vertical-writing label is not a script of the horizontal line beside it"
+        );
     }
 
     #[test]

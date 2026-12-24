@@ -2,15 +2,14 @@
 
 use super::NativeDocument;
 use super::span_geometry::{
-    has_same_rotation, is_horizontal_ltr, is_ltr_writing_mode, is_unrotated, upright_advance_extent,
-    upright_cross_extent,
+    has_same_rotation, is_beside_cjk, is_horizontal_ltr, is_ltr_writing_mode, is_script_of, is_unrotated,
+    script_pair_horizontally_near, upright_advance_extent, upright_cross_extent,
 };
 use crate::core::config::{ExtractionConfig, PageConfig};
 use crate::pdf::error::{PdfError, Result};
 use crate::pdf::metadata::PdfExtractionMetadata;
 use crate::pdf::scan_detect::INVISIBLE_TEXT_MIN;
 use crate::pdf::structure::constants::{COALESCE_THRESHOLD, MAX_GLYPH_JITTER_PT, MIN_DISORDER_COUNT};
-use crate::pdf::structure::lines::is_cjk_char;
 #[cfg(feature = "html")]
 use crate::pdf::text::contains_html_markup;
 use crate::pdf::text::fix_pdf_control_chars;
@@ -631,7 +630,11 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
         if prev.text.chars().count() > MAX_PIECE_CHARS || cur.text.chars().count() > MAX_PIECE_CHARS {
             continue;
         }
-        if !is_unrotated(prev) || !is_unrotated(cur) || is_script_of(prev, cur) || is_script_of(cur, prev) {
+        if !is_unrotated(prev)
+            || !is_unrotated(cur)
+            || (is_script_of(prev, cur) && script_pair_horizontally_near(prev, cur))
+            || (is_script_of(cur, prev) && script_pair_horizontally_near(cur, prev))
+        {
             continue;
         }
 
@@ -806,13 +809,6 @@ fn push_rebuild_seam(result: &mut String, prev: &TextSpan, span: &TextSpan, seam
     }
 }
 
-/// Whether a seam has a CJK character on either side. Han and kana mark no word with a gap; Korean
-/// separates words with spaces, but Hangul keeps the line's test too, half its largest font size. ~keep
-fn is_beside_cjk(prev: &TextSpan, span: &TextSpan) -> bool {
-    prev.text.chars().next_back().is_some_and(is_cjk_seam_char)
-        || span.text.chars().next().is_some_and(is_cjk_seam_char)
-}
-
 /// Whether a seam has a closing mark on its right, an opening mark on its left, or a straight quote,
 /// hyphen or slash on either side. An OCR layer can hold such a mark as a string of its own, which
 /// stays on its word unless the gap is wide. ~keep
@@ -851,20 +847,6 @@ fn continues_a_number(prev: &TextSpan, span: &TextSpan) -> bool {
     let one_digit = is_one_digit(before.rsplit(SEPARATORS).next()) || is_one_digit(after.split(SEPARATORS).next());
     let at_separator = before.len() < left.len() || after.len() < right.len();
     one_digit || (at_separator && !before.contains(SEPARATORS) && !after.contains(SEPARATORS))
-}
-
-/// A CJK character (Han, kana or Hangul), CJK punctuation (U+3000 to U+303F) or a fullwidth or
-/// halfwidth form (U+FF00 to U+FFEF): the blocks the native span assembler's CJK test knows. ~keep
-fn is_cjk_seam_char(c: char) -> bool {
-    is_cjk_char(c) || matches!(c as u32, 0x3000..=0x303F | 0xFF00..=0xFFEF)
-}
-
-/// A smaller span off its symbol's baseline, lowered or raised by its matrix or by `Ts`, is a script
-/// of that symbol, such as `c` with subscript `B`. The size and rise bounds are those of
-/// `needs_numeric_script_boundary`. ~keep
-fn is_script_of(base: &TextSpan, script: &TextSpan) -> bool {
-    script.font_size < base.font_size * 0.8
-        && (script.text_rise.abs() >= 0.10 || (script.bbox.y - base.bbox.y).abs() >= base.font_size * 0.1)
 }
 
 // A small digit beside another digit can be a footnote or a power. Require a
@@ -1859,7 +1841,7 @@ const MIN_GRID_ROW_GAP_COUNT: usize = 4;
 fn line_has_grid_row_gaps(spans: &[xberg_native_pdf::layout::TextSpan], line: &SpanLine, min_gutter: f32) -> bool {
     let mut edges: Vec<(f32, f32)> = line
         .iter()
-        .filter(|&&index| span_has_ink(&spans[index]))
+        .filter(|&&index| span_has_ink(&spans[index]) && is_unrotated(&spans[index]))
         .map(|&index| {
             let painted = spans[index].page_bbox();
             (painted.left(), painted.right())
@@ -2074,7 +2056,7 @@ fn narrow_justified_gutter(
     min_gutter: f32,
     page_width: f32,
 ) -> Option<(f32, f32)> {
-    let mut edges = line.iter().map(|&index| {
+    let mut edges = line.iter().filter(|&&index| is_unrotated(&spans[index])).map(|&index| {
         let painted = spans[index].page_bbox();
         (painted.left(), painted.right())
     });
@@ -2186,7 +2168,9 @@ fn detect_split_x(spans: &[xberg_native_pdf::layout::TextSpan], lines: &[SpanLin
             .into_iter()
             .filter(|&line| !line_has_grid_row_gaps(spans, line, min_gutter))
             .filter_map(|line| {
-                let edges = line.iter().map(|&index| {
+                // A sideways span is not a run on the horizontal line it shares a y with; its
+                // painted box would open a gap that is not on that line's reading axis.
+                let edges = line.iter().filter(|&&index| is_unrotated(&spans[index])).map(|&index| {
                     let painted = spans[index].page_bbox();
                     (painted.left(), painted.right())
                 });
