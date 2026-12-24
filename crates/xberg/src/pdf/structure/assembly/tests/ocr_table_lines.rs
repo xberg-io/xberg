@@ -535,6 +535,17 @@ fn a_line_of_one_word_leaves_only_between_two_lines_of_the_read() {
     }
 }
 
+#[test]
+fn a_sign_does_not_make_a_line_of_one_word_longer() {
+    let rows: &[&[&str]] = &[&["Ada", "early", "33 %"], &["Ben", "late", "34 %"]];
+    let (first, last) = ("Ada early", "Ben late 34 %");
+    let printed = || table(rows, &[first, "33 %", last], &[NOTE]);
+    let below = vec![block(&[first, last, "33 %", NOTE])];
+    assert_eq!(text_beside(below, &[printed()]), format!("33 % {NOTE}"));
+    let between = vec![block(&[first, "33 %", last, NOTE])];
+    assert_eq!(text_beside(between, &[printed()]), NOTE);
+}
+
 /// A known limit: OCR can miss the two words below the table, and then they leave with its lines. ~keep
 #[test]
 fn a_line_of_two_words_leaves_beside_one_line_of_the_read() {

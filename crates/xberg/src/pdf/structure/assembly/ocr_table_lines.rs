@@ -44,14 +44,14 @@ pub(super) fn without_printed_lines(
             paragraph: index,
             line,
             fixed,
-            words: token_counts([text.as_str()]),
+            words: words_and_signs(text),
+            word_count: table_coverage_tokens(text).len(),
             letters: letters_of(text),
-            signs: signs_of([text.as_str()]),
         }));
     }
     let mut printed = HashSet::new();
-    for (table, coverage) in tables {
-        let taken = lines_printed_by(table, coverage, &open);
+    for (table, _) in tables {
+        let taken = lines_printed_by(table, &open);
         open.retain(|line| !taken.contains(&(line.paragraph, line.line)));
         printed.extend(taken);
     }
@@ -78,9 +78,11 @@ struct PageLine {
     line: usize,
     /// Whether the line must stay.
     fixed: bool,
+    /// The words of the line and the signs that change a value.
     words: TokenCounts,
+    /// How many words the line has. A sign is no word.
+    word_count: usize,
     letters: String,
-    signs: HashMap<char, usize>,
 }
 
 /// The words of `line` in one string, so that `T O T A L` equals `TOTAL`.
@@ -88,25 +90,23 @@ fn letters_of(line: &str) -> String {
     table_coverage_tokens(line).concat()
 }
 
-/// How often `lines` hold each sign that changes a value. The words of a line leave out every sign.
-fn signs_of(lines: impl IntoIterator<Item = impl AsRef<str>>) -> HashMap<char, usize> {
-    let mut counts = HashMap::new();
-    for line in lines {
-        for (_, sign) in value_signs(line.as_ref()) {
-            *counts.entry(sign).or_insert(0) += 1;
-        }
+/// How often `text` holds each word and each sign that changes a value. No word is a sign, because a
+/// word is its letters and digits.
+fn words_and_signs(text: &str) -> TokenCounts {
+    let mut counts = token_counts([text]);
+    for (_, sign) in value_signs(text) {
+        *counts.entry(sign.to_string()).or_insert(0) += 1;
     }
     counts
 }
 
-/// `words` and `signs` in one count. No word is a sign, because a word is its letters and digits.
-fn with_signs(words: &TokenCounts, signs: &HashMap<char, usize>) -> TokenCounts {
-    let signs = signs.iter().map(|(sign, count)| (sign.to_string(), *count));
-    words
-        .iter()
-        .map(|(word, count)| (word.clone(), *count))
-        .chain(signs)
-        .collect()
+/// All of `counts` in one count.
+fn sum<'a>(counts: impl IntoIterator<Item = &'a TokenCounts>) -> TokenCounts {
+    let mut total = TokenCounts::new();
+    for (word, count) in counts.into_iter().flatten() {
+        *total.entry(word.clone()).or_insert(0) += count;
+    }
+    total
 }
 
 /// The `(paragraph, line)` of each line of `open` that `table` prints.
@@ -114,14 +114,24 @@ fn with_signs(words: &TokenCounts, signs: &HashMap<char, usize>) -> TokenCounts 
 /// The lines of an OCR paragraph are spread evenly over its box, so no box on the page is evidence:
 /// neither the box of a line, nor the box of a paragraph that is built again from such lines. The
 /// place of a line comes from the read of the page that found the table. ~keep
-fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLine]) -> HashSet<(usize, usize)> {
+fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)> {
     let Some(read) = table.ocr_read.0.as_deref().filter(|_| table.bounding_box.is_some()) else {
         return HashSet::new();
     };
-    let counts_of =
-        |lines: &[String]| -> Vec<TokenCounts> { lines.iter().map(|line| token_counts([line.as_str()])).collect() };
-    let (inside, outside) = (counts_of(&read.inside), counts_of(&read.outside));
+    let counts_of = |lines: &[String]| -> Vec<TokenCounts> { lines.iter().map(|line| words_and_signs(line)).collect() };
+    let (inside, outside, strays) = (
+        counts_of(&read.inside),
+        counts_of(&read.outside),
+        counts_of(&read.strays),
+    );
+    let in_box = sum(inside.iter().chain(&strays));
     let (inside, outside) = (occurrences(&inside), occurrences(&outside));
+    let rows = table.cells.iter().map(|row| row.join(" "));
+    let rows: Vec<TokenCounts> = rows
+        .filter(|row| !letters_of(row).is_empty())
+        .map(|row| words_and_signs(&row))
+        .collect();
+    let in_table = sum(&rows);
     let beside: HashSet<String> = read.outside.iter().map(|line| letters_of(line)).collect();
     // The page can join a word that wraps, so its line can hold letters of two lines of the read. ~keep
     let wrapped: Vec<String> = read
@@ -131,9 +141,6 @@ fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLi
         .map(|pair| letters_of(&pair[0]) + &letters_of(&pair[1]))
         .collect();
     let printed = occurrences(open.iter().map(|line| &line.words));
-    let in_box = token_counts(read.inside.iter().chain(&read.strays).map(String::as_str));
-    let signs_in_box = signs_of(read.inside.iter().chain(&read.strays));
-    let signs_in_table = signs_of(table.cells.iter().map(|row| row.join(" ")));
     // OCR can miss a line beside the table that repeats words of it, and the page can print that line
     // from the text layer. The read then has these words in the box only, so a line leaves only beside
     // another line of the read in its block, and a line of one word only between two of them. ~keep
@@ -145,8 +152,11 @@ fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLi
     let beside_the_read = |line: &PageLine| {
         let has = |at: Option<usize>| at.is_some_and(|at| in_read.contains(&(line.paragraph, at)));
         let (before, after) = (has(line.line.checked_sub(1)), has(line.line.checked_add(1)));
-        let one_word = line.words.values().sum::<usize>() == 1;
-        if one_word { before && after } else { before || after }
+        if line.word_count == 1 {
+            before && after
+        } else {
+            before || after
+        }
     };
     let mut asked: Vec<&PageLine> = open
         .iter()
@@ -154,45 +164,29 @@ fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLi
             let words = &line.words;
             let key = in_order(words);
             !line.fixed
-                && !words.is_empty()
+                && line.word_count > 0
                 && !outside.contains_key(&key)
                 && !beside.contains(&line.letters)
                 && !wrapped.iter().any(|letters| letters.contains(&line.letters))
                 && printed.get(&key) <= inside.get(&key)
                 && beside_the_read(line)
-                // The table can lack a word that the read has in its box. Then the line may be the only print. ~keep
-                && words
-                    .keys()
-                    .all(|word| coverage.table.get(word).copied().unwrap_or(0) >= in_box.get(word).copied().unwrap_or(0))
-                // The same for a sign: a table that prints `21.0` for `< 21.0` does not hold the line. ~keep
-                && line.signs.iter().all(|(sign, count)| {
-                    signs_in_table.get(sign) >= signs_in_box.get(sign).max(Some(count))
-                })
+                // The table can lack a word or a sign that the read has in its box. Then the line may be the
+                // only print: a table that prints `21.0` for `< 21.0` does not hold the line. ~keep
+                && words.keys().all(|word| in_table.get(word) >= in_box.get(word))
         })
         .collect();
     // A line of one row pays before a line of several rows, and a long line before a short one. ~keep
     asked.sort_by_cached_key(|line| {
         (
-            !coverage.rows.iter().any(|row| token_counts_within(&line.words, row)),
-            std::cmp::Reverse(line.words.values().sum::<usize>()),
+            !rows.iter().any(|row| token_counts_within(&line.words, row)),
+            std::cmp::Reverse(line.word_count),
         )
     });
-    // A row pays with its own signs, so the `<` of one row does not pay for a line of another row. ~keep
-    let signs_of_rows = table
-        .cells
-        .iter()
-        .filter(|row| !token_counts(row.iter().map(String::as_str)).is_empty())
-        .map(|row| signs_of([row.join(" ")]));
-    let rows: Vec<TokenCounts> = coverage
-        .rows
-        .iter()
-        .zip(signs_of_rows.chain(std::iter::repeat_with(HashMap::new)))
-        .map(|(words, signs)| with_signs(words, &signs))
-        .collect();
+    // A row pays with its own words and signs, so the `<` of one row does not pay for another row. ~keep
     let mut left = rows.clone();
     asked
         .into_iter()
-        .filter(|line| rows_pay_for(&with_signs(&line.words, &line.signs), &rows, &mut left))
+        .filter(|line| rows_pay_for(&line.words, &rows, &mut left))
         .map(|line| (line.paragraph, line.line))
         .collect()
 }
