@@ -5783,8 +5783,17 @@ mod tests {
             stream.extend_from_slice(encoded);
             stream.extend_from_slice(tail);
             stream.extend_from_slice(b"EI BT (after) Tj ET");
-            let (data, shown) = image_and_shown_text(&stream);
-            assert_eq!(data, encoded, "{filter}");
+            // The `EI` that `/L` reached is left over as an operator of its own. ~keep
+            let mut data = None;
+            let mut shown = Vec::new();
+            for op in parse_content_stream(&stream).unwrap() {
+                match op {
+                    Operator::InlineImage { data: bytes, .. } => data = Some(bytes),
+                    Operator::Tj { text } => shown.push(text),
+                    _ => {}
+                }
+            }
+            assert_eq!(data.expect("inline image"), encoded, "{filter}");
             assert_eq!(shown, [b"kept".to_vec(), b"after".to_vec()], "{filter}");
         }
     }

@@ -41,7 +41,7 @@ static GLOBAL: Counting = Counting;
 /// glyph.
 fn bytes_per_glyph(glyphs: usize) -> usize {
     let content = format!("BT /F1 1 Tf 3 Tc 10 100 Td [({})] TJ ET", "A".repeat(glyphs));
-    let pdf = common::build_minimal_pdf_raw(content.as_bytes(), b"/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]");
+    let pdf = common::build_minimal_pdf_raw(content.as_bytes(), b"/Type /Page /Parent 2 0 R /MediaBox [0 0 70000 792]");
     let document = PdfDocument::from_bytes(pdf).expect("open fixture");
     let before = BYTES.load(Ordering::Relaxed);
     let spans = document.extract_spans(0).expect("extract_spans");

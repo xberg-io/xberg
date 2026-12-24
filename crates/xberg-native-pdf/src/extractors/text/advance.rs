@@ -1084,6 +1084,9 @@ impl<'doc> TextExtractor<'doc> {
                 .read_styles
                 .then(|| buffer.text_styles(&text, TjBuffer::styles_fit(redrawn, &text)))
                 .flatten();
+            if buffer.word_space > 0.0 {
+                self.word_spaced_spans.insert(self.span_sequence_counter);
+            }
             let mut span = TextSpan {
                 provenance: None,
                 text,

@@ -2751,6 +2751,9 @@ pub struct TextExtractor<'doc> {
     /// Used as a tie-breaker when sorting spans by Y-coordinate. Ensures
     /// that spans with identical Y-coordinates maintain extraction order.
     span_sequence_counter: usize,
+    /// Sequence numbers of the `Tj` spans drawn under a positive word spacing. Their `word_spacing`
+    /// field stays zero, which reading order relies on. ~keep
+    word_spaced_spans: std::collections::HashSet<usize>,
     /// The seam the last operator left, if it was a `TJ` array or a `Td` right after one.
     pen_seam: Option<PenSeam>,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap
