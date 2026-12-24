@@ -341,6 +341,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** the `pdfium` backend no longer returns U+FFFE where a line ends in a hyphen. Line-end hyphens follow the same policy as the native backend: a word split over two lines is joined (`exam-` / `ple` reads `example`), a known compound or one the document writes mid-line keeps its hyphen, and in other cases the hyphen and line break stay. This also covers pages read under a top or bottom margin, where the hyphen was dropped. A compound that is not recognised and breaks at its hyphen between two lowercase parts is joined, as in the native backend (#4902).
 - **pdf:** the same word on two closely set lines of small text, or drawn in two directions from one origin, is no longer dropped as a duplicate on upright pages. On a page whose text is mostly turned, two opposite copies from one origin can still collapse.
 - **pdf:** text in a single show string longer than 32,767 bytes is no longer cut off. Widely tracked text is still split into words only in strings up to that length, so a longer one reads as one word.
 - **pdf:** two digit runs a gap apart on one line, such as neighbouring table cells, are no longer joined with a decimal point the page never draws (`7` and `5` became `7.5`). Split integer and cents boxes now read as two numbers.
