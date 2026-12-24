@@ -51,11 +51,11 @@ and in the upstream project itself.
 
 - **(pdf): Direct annotation dictionaries in `/Annots` are read.**
 - **(pdf): Metadata streams are not decrypted when `/EncryptMetadata` is false (`/V` 4 and 5).**
-- **(pdf): `/Length` defaults to 40 bits for encryption version 2.**
+- **(pdf): A missing `/Length` for encryption version 2 means 40 bits, then 128 bits is tried.** A real `/Length` such as `128.0` is read.
 - **(pdf): All-digit glyph names resolve to the one-byte character code they spell.** Only a whole `/Differences` name, in a non-Type3 font, at a code its base encoding leaves without a character.
-- **(pdf): A `/Differences` name outranks the Symbol and ZapfDingbats tables.** The tables still apply to codes the array does not name.
-- **pdf:** in an encrypted PDF, streams are decrypted when their object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards; the document metadata stream that `/EncryptMetadata false` leaves in the clear is not decrypted.
-- **pdf:** breaking for callers of `xberg-native-pdf` that decrypted by hand: `load_object` and `resolve_object` now return stream data already decrypted.
+- **(pdf): A `/Differences` name that resolves to a character outranks the Symbol and ZapfDingbats tables.** The tables still apply to codes the array does not name and to names with no character, such as `/97` over a code the base encoding covers.
+- **pdf:** in an encrypted PDF, streams are decrypted when their object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards, also when the lookup was still running; the document metadata stream that `/EncryptMetadata false` leaves in the clear is not decrypted.
+- **pdf:** breaking for callers of `xberg-native-pdf` that decrypted by hand: after a successful `authenticate()`, `load_object` and `resolve_object` return stream data already decrypted. Objects loaded before it, a stream that failed to decrypt and `/Crypt /Identity` streams hold the stored bytes, so reload objects kept from before authentication.
 - **(pdf): Overprint removal respects text size and direction.** The position checks treat two copies as one only within half the text size across the line (at most 2 pt); every overprint check requires the same direction.
 - **(pdf): A show string past 32,767 bytes is read whole.**
 - **(pdf): No decimal point is invented between digit runs.** The split-box merge that joined `123456` and `72` as `123456.72` is removed (upstream #2694).
@@ -67,10 +67,10 @@ and in the upstream project itself.
 - **(pdf): Tagged reading order matches marked content by content stream and MCID.** An MCID a Form XObject inherits belongs to the stream whose `BDC` opened it.
 - **(fonts): Every CMap entry on a line is read.** `bfrange`, `notdefrange`, `cidrange` and `codespacerange` sections kept only the first entry of each physical line.
 - **(fonts): Multi-unit ToUnicode destinations decode as UTF-16BE.** A sequential `bfrange` to a ligature or longer string (`<00660069>`) now maps, counting up its last character, and `bfchar`/`bfrange` destinations longer than eight digits keep their surrogate pairs. Destinations repeated by a range are limited to 512 bytes.
-- **(fonts): `bfrange` and `notdefrange` entries are no longer cut at 10,001 codes.** One entry now maps up to 65,536 codes, all ranges of a CMap share a 1,000,000-code expansion budget, and a reversed sequential or `notdefrange` range maps nothing.
+- **(fonts): `bfrange` and `notdefrange` entries are no longer cut at 10,001 codes.** One entry now maps up to 65,536 codes, all ranges that count up from one destination share a 1,000,000-code expansion budget (literal destination arrays are not counted), and a reversed sequential or `notdefrange` range maps nothing.
 - **pdf:** a `TJ` offset after a glyph with no text moves the following word to the pen it sets, so a word drawn in a clipped form is kept, a small offset between arrays no longer splits a touching word, and a spacing accent drawn before the letter it overlaps stays before it (#4977).
 - **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).
-- **(pdf): Inline images are read by `/L` or their unfiltered sample size, and consume the whole `EI`. LZW decoding tries `/EarlyChange 1`, the PDF default, first and honours `/EarlyChange 0`.**
+- **(pdf): Inline images are read by `/L` or their unfiltered sample size, and consume the whole `EI`. LZW decoding tries `/EarlyChange 1`, the PDF default, first and honours `/EarlyChange 0`.** A `/L` that reaches past the Flate, ASCIIHex or ASCII85 end-of-data is ignored when `EI` follows that end.
 - **pdf:** a Widget's `Invisible` flag no longer hides its value; only `Hidden` and `NoView` do (#4998).
 - **pdf:** optional-content filtering matches referenced groups by object identity, so duplicate `/Name` values do not hide a visible layer (#4999).
 - **pdf:** a form-field widget on a default-off optional-content layer is omitted from widget spans and field visibility (#5007).
