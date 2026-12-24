@@ -17,7 +17,10 @@ fn a_tj_array_string_past_32767_bytes_is_read_whole() {
     let text = build_and_extract_page0(&content);
     assert_eq!(text.matches('a').count(), LONG);
     assert_eq!(text.matches('z').count(), 1);
-    assert!(text.trim_end().ends_with('z'), "the element after the long string follows it");
+    assert!(
+        text.trim_end().ends_with('z'),
+        "the element after the long string follows it"
+    );
 }
 
 /// Splitting a longer tracked string into words takes quadratic time.

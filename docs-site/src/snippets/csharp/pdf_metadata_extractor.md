@@ -19,9 +19,10 @@ public class PdfMetadataExtractor : IPostProcessor
 
     public ulong EstimatedDurationMs(ExtractedDocument result) => 1;
 
-    public void Process(ExtractedDocument result, ExtractionConfig config)
+    public ExtractedDocument Process(ExtractedDocument result, ExtractionConfig config)
     {
         _processedCount++;
+        return result;
     }
 
     public void Initialize()
