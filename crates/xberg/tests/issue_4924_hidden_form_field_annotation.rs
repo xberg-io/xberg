@@ -1,5 +1,6 @@
-//! Issue #4924: a hidden form field widget (`/F` carrying Invisible, Hidden, or NoView, direct
-//! or indirect) must not have its value printed in extracted content.
+//! Issue #4924: a hidden form field widget (`/F` carrying Hidden or NoView, direct or indirect)
+//! must not have its value printed in extracted content. `Invisible` does not hide a Widget,
+//! which is a standard annotation type (issue #4998).
 
 #![cfg(feature = "pdf")]
 
@@ -98,7 +99,7 @@ fn extract(pdf: &[u8], output_format: OutputFormat) -> String {
 
 #[test]
 fn hidden_widget_value_is_not_printed_direct_or_indirect() {
-    for flags in ["1", "2", "32"] {
+    for flags in ["2", "32"] {
         for indirect in [false, true] {
             for with_body in [true, false] {
                 for output_format in FORMATS {
@@ -122,6 +123,40 @@ fn hidden_widget_value_is_not_printed_direct_or_indirect() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn invisible_flag_does_not_hide_a_widget() {
+    for flags in ["1", "5"] {
+        for indirect in [false, true] {
+            for output_format in FORMATS {
+                let content = extract(&field_pdf(flags, indirect, true), output_format.clone());
+                assert!(
+                    content.contains("SECRETVALUE"),
+                    "Invisible-flagged widget /F {flags} direct={} value missing for {output_format:?}: {content:?}",
+                    !indirect
+                );
+                assert!(
+                    content.contains("BODYTEXT"),
+                    "body text lost for /F {flags} direct={}, {output_format:?}: {content:?}",
+                    !indirect
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn invisible_with_hidden_or_noview_stays_hidden() {
+    for flags in ["3", "33"] {
+        for output_format in FORMATS {
+            let content = extract(&field_pdf(flags, false, true), output_format.clone());
+            assert!(
+                !content.contains("SECRETVALUE"),
+                "combined flag /F {flags} leaked value for {output_format:?}: {content:?}"
+            );
         }
     }
 }
