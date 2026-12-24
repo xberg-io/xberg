@@ -52,7 +52,6 @@ const TABLE_COLUMN_SLACK_PTS: f32 = 1.0;
 const LINE_NUMBER_COLUMN_LINES: usize = 3;
 /// Difference allowed between two side edges, and between two line steps, of a column of line numbers.
 const LINE_NUMBER_COLUMN_SLACK_PTS: f32 = 1.0;
-const LINE_NUMBER_MAX_DIGITS: usize = 3;
 // GH#2227: two pages printed side by side are kept apart by both pages' margins, an empty
 // corridor no text crosses. One inch is two half-inch margins. ~keep
 const MIN_TWO_UP_CORRIDOR_PTS: f32 = 72.0;
@@ -1401,27 +1400,28 @@ fn resolve_position_typed_artifacts(
     let line_height = median_line_height(&page_text_data.spans, display_rows);
     let mut pending: Vec<BandRun> = Vec::new();
     let mut tagged_body: Vec<BandRun> = Vec::new();
-    let mut body_numbers: Vec<BandRun> = Vec::new();
-    let mut band_numbers: Vec<BandRun> = Vec::new();
+    let mut body_numbers: Vec<LineNumber> = Vec::new();
+    let mut band_numbers: Vec<LineNumber> = Vec::new();
+    let mut layout_word_rows: Vec<f32> = Vec::new();
     for (index, span) in page_text_data.spans.iter_mut().enumerate() {
         if !is_typed_by_place(span) || span.is_layout_decoration() {
             continue;
         }
         let bbox = span.page_bbox();
         let rows = display_rows(&bbox);
-        let is_line_number = span.artifact_type == Some(ArtifactType::Layout) && is_line_number(&span.text);
+        let is_layout = span.artifact_type == Some(ArtifactType::Layout);
         span.artifact_type = untyped_tag_at_rows(rows.0, rows.1, frame);
         let run = BandRun {
             index,
             cols: display_cols(&bbox),
             rows,
         };
-        if is_line_number {
-            match span.artifact_type {
-                None => body_numbers.push(run),
-                Some(ArtifactType::Pagination(PaginationSubtype::Header | PaginationSubtype::PageNumber)) => {
-                    band_numbers.push(run);
-                }
+        if is_layout {
+            let number = span.text.trim().parse::<u16>().ok();
+            match (number, &span.artifact_type) {
+                (Some(value), None) => body_numbers.push(LineNumber { run, value }),
+                (Some(value), Some(ArtifactType::Pagination(_))) => band_numbers.push(LineNumber { run, value }),
+                (None, None) => layout_word_rows.push(rows.0),
                 _ => {}
             }
         }
@@ -1436,36 +1436,38 @@ fn resolve_position_typed_artifacts(
     let column_slack = TABLE_COLUMN_SLACK_PTS.max(line_height);
     grow_tables_over_tagged_header_rows(&mut tables, tagged_body, column_slack);
     release_table_lines(&mut page_text_data.spans, pending, tables, column_slack);
+    // A number with layout words beside it belongs to them, such as the mark of a note: it is not a line number.
+    body_numbers.retain(|number| {
+        let beside = |row: &f32| (row - number.run.rows.0).abs() <= PROSE_LINE_Y_TOLERANCE_PTS;
+        !layout_word_rows.iter().any(beside)
+    });
     release_continued_line_numbers(&mut page_text_data.spans, band_numbers, &body_numbers);
-}
-
-fn is_line_number(text: &str) -> bool {
-    let text = text.trim();
-    (1..=LINE_NUMBER_MAX_DIGITS).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// ~keep A producer that tags the line numbers of a transcript as layout numbers the whole page, so the first and
 /// the last number can stand in a margin band. A number in a band becomes body text when it continues a column of
-/// numbers from the body: [`LINE_NUMBER_COLUMN_LINES`] of them at the same left or right edge, and the same step
-/// from number to number up to the number itself. Numbers are judged from the body outward, so a released number
-/// carries the column to the next one. Only the number is released: a running head on its line keeps its tag.
+/// numbers from the body: [`LINE_NUMBER_COLUMN_LINES`] of them at the same left or right edge, with the same step
+/// from line to line and the same difference from number to number. Numbers are judged from the body outward, so a
+/// released number carries the column to the next one. Only the number is released: a running head on its line keeps
+/// its tag.
 fn release_continued_line_numbers(
     spans: &mut [xberg_native_pdf::layout::TextSpan],
-    band: Vec<BandRun>,
-    body: &[BandRun],
+    band: Vec<LineNumber>,
+    body: &[LineNumber],
 ) {
-    let Some(middle) = body.first().map(|run| run.rows.0) else {
+    let Some(middle) = body.first().map(|number| number.run.rows.0) else {
         return;
     };
-    let (mut above, mut below): (Vec<BandRun>, Vec<BandRun>) = band.into_iter().partition(|run| run.rows.0 > middle);
-    above.sort_by(|a, b| a.rows.0.total_cmp(&b.rows.0));
-    below.sort_by(|a, b| b.rows.0.total_cmp(&a.rows.0));
+    let (mut above, mut below): (Vec<LineNumber>, Vec<LineNumber>) =
+        band.into_iter().partition(|number| number.run.rows.0 > middle);
+    above.sort_by(|a, b| a.run.rows.0.total_cmp(&b.run.rows.0));
+    below.sort_by(|a, b| b.run.rows.0.total_cmp(&a.run.rows.0));
     for side in [above, below] {
         let mut column = body.to_vec();
-        for run in side {
-            if run.continues_column(&column) {
-                spans[run.index].artifact_type = None;
-                column.push(run);
+        for number in side {
+            if number.continues_column(&column) {
+                spans[number.run.index].artifact_type = None;
+                column.push(number);
             }
         }
     }
@@ -1504,23 +1506,36 @@ struct BandRun {
     rows: (f32, f32),
 }
 
-impl BandRun {
-    /// True when the [`LINE_NUMBER_COLUMN_LINES`] numbers of `column` nearest to this run share its left or its right
-    /// edge and stand at one step from each other and from the run.
-    fn continues_column(&self, column: &[BandRun]) -> bool {
+/// A layout run whose whole text is a number.
+#[derive(Clone, Copy)]
+struct LineNumber {
+    run: BandRun,
+    value: u16,
+}
+
+impl LineNumber {
+    /// True when the [`LINE_NUMBER_COLUMN_LINES`] numbers of `column` nearest to this one share its left or its right
+    /// edge, stand at one step from each other and from this one, and count on to it by one difference.
+    fn continues_column(&self, column: &[LineNumber]) -> bool {
         let same = |a: f32, b: f32| (a - b).abs() <= LINE_NUMBER_COLUMN_SLACK_PTS;
         [|run: &BandRun| run.cols.0, |run: &BandRun| run.cols.1]
             .into_iter()
             .any(|edge| {
-                let mut distances: Vec<f32> = column
+                // The distance in rows and in value from this number.
+                let mut offsets: Vec<(f32, i32)> = column
                     .iter()
-                    .filter(|other| same(edge(other), edge(self)))
-                    .map(|other| (other.rows.0 - self.rows.0).abs())
+                    .filter(|other| same(edge(&other.run), edge(&self.run)))
+                    .map(|other| {
+                        let rows = (other.run.rows.0 - self.run.rows.0).abs();
+                        (rows, i32::from(other.value) - i32::from(self.value))
+                    })
                     .collect();
-                distances.sort_by(f32::total_cmp);
-                distances
-                    .get(..LINE_NUMBER_COLUMN_LINES)
-                    .is_some_and(|near| near.windows(2).all(|pair| same(pair[1] - pair[0], near[0])))
+                offsets.sort_by(|a, b| a.0.total_cmp(&b.0));
+                offsets.get(..LINE_NUMBER_COLUMN_LINES).is_some_and(|near| {
+                    let (step, count) = near[0];
+                    near.windows(2)
+                        .all(|pair| same(pair[1].0 - pair[0].0, step) && pair[1].1 - pair[0].1 == count)
+                })
             })
     }
 }

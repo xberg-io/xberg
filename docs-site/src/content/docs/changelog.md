@@ -340,7 +340,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **pdf:** a scanned page whose hidden text layer holds only symbols is read by OCR under the default configuration, instead of returning the symbols. A page counts as one when letters and digits are under a tenth of its characters and one symbol stands for the letters of its words, so a page that masks words with one symbol is read too; `ocr_near_empty_fallback: false` stops the read (#4815).
-- **pdf:** a line number of a court transcript that stands in the top or bottom margin of the page is no longer dropped while the other numbers stay. A number of up to three digits that is tagged as a layout artifact is body text in a margin when it continues a column of such numbers from the body: three numbers at the same left or right edge, one step apart. Other layout text in a margin still follows `include_headers` and `include_footers` (#5021).
+- **pdf:** a line number of a court transcript that stands in the top or bottom margin of the page is no longer dropped while the other numbers stay. A number that is tagged as a layout artifact is body text in a margin when it counts on from a column of such numbers in the body: three numbers at the same left or right edge, one step apart. Other layout text in a margin still follows `include_headers` and `include_footers` (#5021).
 - **pdf:** text tagged as a layout artifact (`/Artifact << /Type /Layout >>`) is no longer dropped. Between the
   page margins it is ordinary text. In the top margin it needs `include_headers`; in the bottom margin,
   `include_headers` or `include_footers`. Table headings in the top margin are kept with the table. A run that

@@ -409,6 +409,48 @@ fn a_layout_number_flush_right_over_wider_numbers_is_kept_in_every_mode() {
     }
 }
 
+/// A page number beside a running head goes with it: on a page with no line numbers, and one step above line number 1
+/// at its edge.
+#[test]
+fn a_layout_page_number_beside_a_running_head_does_not_stay_without_it() {
+    let media_box = [0, 0, 612, 792];
+    let col = 90 - 2 * DIGIT_WIDTH / 100;
+    let mut plain = with_body(Page::new(Vec::new()), 200);
+    let mut numbered = transcript_page(media_box, 0, 90);
+    for page in [&mut plain, &mut numbered] {
+        let row = 90 - TRANSCRIPT_STEP;
+        page.lines.push(cell_at(media_box, 0, Some(LAYOUT), row, col, "88"));
+        page.lines
+            .push(cell_at(media_box, 0, Some(LAYOUT), row, 250, RUNNING_HEAD));
+    }
+    for (what, page) in [("no line numbers", plain), ("line numbers below", numbered)] {
+        let pages = [page];
+        for text in ["88", RUNNING_HEAD] {
+            assert_count(&pages, text, what, |(headers, _)| usize::from(headers));
+        }
+    }
+}
+
+/// The mark of a layout note in the bottom margin goes with its words, also when it counts on from the marks above.
+#[test]
+fn a_layout_note_mark_in_the_bottom_margin_does_not_stay_without_its_words() {
+    let media_box = [0, 0, 612, 792];
+    let mut page = with_body(Page::new(Vec::new()), 200);
+    for (mark, words) in [("41", "amber"), ("42", "barley"), ("43", "cobalt"), ("44", "dahlia")] {
+        let row = 620 + 35 * (mark.parse::<i32>().unwrap() - 41);
+        page.lines.push(cell_at(media_box, 0, Some(LAYOUT), row, 72, mark));
+        let note = format!("see the {words} ledger of the harbour office");
+        page.lines.push(cell_at(media_box, 0, Some(LAYOUT), row, 100, &note));
+    }
+    let pages = [page];
+    for text in ["43", "cobalt"] {
+        assert_count(&pages, text, "a note between the margins", |_| 1);
+    }
+    for text in ["44", "dahlia"] {
+        assert_count(&pages, text, "a note in the bottom margin", kept_with_either_setting);
+    }
+}
+
 /// A producer draws a line number twice, at one place or less than a point apart, to make it look bold.
 #[test]
 fn a_layout_line_number_drawn_twice_is_kept_in_every_mode() {
@@ -451,15 +493,15 @@ fn running_lines_beside_a_layout_number_column_still_follow_the_settings() {
     for (row, col) in [
         (740, 300),
         (70 + 25 * TRANSCRIPT_STEP, 300),
-        (70 + 26 * TRANSCRIPT_STEP, 90 - 3 * DIGIT_WIDTH / 100),
-        (760, 90 - 3 * DIGIT_WIDTH / 100),
+        (70 + 26 * TRANSCRIPT_STEP, 90 - 2 * DIGIT_WIDTH / 100),
+        (760, 90 - 2 * DIGIT_WIDTH / 100),
     ] {
         let mut page = transcript_page([0, 0, 612, 792], 0, 70);
         page.lines
-            .push(cell_at(page.media_box, 0, Some(LAYOUT), row, col, "731"));
+            .push(cell_at(page.media_box, 0, Some(LAYOUT), row, col, "26"));
         assert_count(
             &[page],
-            "731",
+            "26",
             &format!("page number at row {row}, column {col}"),
             kept_with_either_setting,
         );
@@ -495,7 +537,7 @@ fn a_layout_number_in_a_band_with_no_column_of_layout_numbers_follows_the_settin
     );
 }
 
-/// Words, or a number too long for a line number, that stand where the next line number would stand.
+/// Words, or a number that does not count on, that stand where the next line number would stand.
 #[test]
 fn a_layout_line_that_is_not_a_line_number_follows_the_settings_over_a_number_column() {
     for text in [RUNNING_HEAD, "2024", "4a"] {
