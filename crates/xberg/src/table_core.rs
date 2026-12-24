@@ -5601,7 +5601,7 @@ mod tests {
                 confidence: 0.0,
             });
         }
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let _ = reconstruct_table_with_columns(&words, 50, 0.5);
         assert!(
             started.elapsed() < std::time::Duration::from_secs(20),
