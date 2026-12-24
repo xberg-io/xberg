@@ -851,6 +851,7 @@ impl TesseractBackend {
             source: Some(Box::new(e)),
         })?;
         normalize_vertical_cjk_result(&mut ocr_result, &tess_config.language, &tess_config.output_format);
+        let mut table_reads = super::table_reads::of(&ocr_result);
 
         let resolved_language = ocr_result
             .metadata
@@ -920,7 +921,7 @@ impl TesseractBackend {
                 .tables
                 .into_iter()
                 .enumerate()
-                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t, &mut ocr_result.table_reads)))
+                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t, &mut table_reads)))
                 .collect(),
             ocr_elements,
             ocr_internal_document: ocr_result.internal_document,
@@ -1006,6 +1007,7 @@ impl OcrBackend for TesseractBackend {
             source: Some(Box::new(e)),
         })?;
         normalize_vertical_cjk_result(&mut ocr_result, &tess_config.language, &tess_config.output_format);
+        let mut table_reads = super::table_reads::of(&ocr_result);
 
         let resolved_language = ocr_result
             .metadata
@@ -1054,7 +1056,7 @@ impl OcrBackend for TesseractBackend {
                 .tables
                 .into_iter()
                 .enumerate()
-                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t, &mut ocr_result.table_reads)))
+                .map(|(index, t)| std::sync::Arc::new(convert_ocr_table(index, t, &mut table_reads)))
                 .collect(),
             ocr_elements,
             ocr_internal_document: ocr_result.internal_document,
@@ -1264,7 +1266,7 @@ const WORD_ITERATOR_SKIPPED_COUNT_METADATA_KEY: &str = "word_iterator_skipped_co
 const AUTO_ROTATE_UNAVAILABLE_METADATA_KEY: &str = "auto_rotate_unavailable";
 
 /// Metadata key carrying the exact number of hOCR lines the dictionary filter judged noise. ~keep
-const DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY: &str = "dictionary_filtered_line_count";
+pub(super) const DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY: &str = "dictionary_filtered_line_count";
 
 /// Metadata key carrying how many of those judged lines stayed because they hold a numeral. ~keep
 const DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY: &str = "dictionary_kept_numeral_line_count";

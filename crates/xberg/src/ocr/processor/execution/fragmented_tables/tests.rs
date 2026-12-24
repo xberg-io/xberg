@@ -120,9 +120,10 @@ fn fragmented_empty_bounds_keep_boxes_and_exact_bounds_update_every_table() {
 #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
 #[test]
 fn the_record_of_a_table_describes_the_box_that_the_table_keeps() {
-    let (hocr, tsv, mut document, mut tables) = two_fragmented_hocr_tables();
+    let (hocr, tsv, _, mut tables) = two_fragmented_hocr_tables();
+    let (hocr, mut document) = with_page_box(&hocr);
     let first_boxes: Vec<_> = tables.iter().map(|table| table.bounding_box.unwrap().top).collect();
-    let reads = super::super::publish_hocr_table_rows(
+    super::super::publish_hocr_table_rows(
         &mut document,
         &mut tables,
         Some(&hocr),
@@ -133,6 +134,17 @@ fn the_record_of_a_table_describes_the_box_that_the_table_keeps() {
     );
     let boxes: Vec<_> = tables.iter().map(|table| table.bounding_box.unwrap().top).collect();
     assert_ne!(boxes, first_boxes, "the match gives the tables new boxes");
+    let side = |key: &str| (key.to_string(), 1000.into());
+    let reads = crate::ocr::table_reads::of(&crate::types::OcrExtractionResult {
+        tables,
+        internal_document: Some(document),
+        metadata: [
+            side(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
+            side(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY),
+        ]
+        .into(),
+        ..Default::default()
+    });
     let read = reads[1].as_ref().expect("the second table has a record");
     let between = "Between".to_string();
     assert!(!read.inside.contains(&between), "{:?}", read.inside);

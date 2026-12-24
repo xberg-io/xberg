@@ -147,7 +147,7 @@ impl PartialEq for TableOcrRead {
 /// assembly drops a line of text only when this record shows that the table prints it. ~keep
 #[doc(hidden)]
 #[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OcrTableRead {
     /// The lines with their centre in the box of the table.
     pub inside: Vec<String>,

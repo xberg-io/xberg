@@ -75,7 +75,7 @@ use crate::ocr::types::TesseractConfig;
 use crate::types::extraction::BoundingBox;
 use crate::types::formats::RetainedHocrRead;
 use crate::types::internal::{ElementKind, InternalDocument};
-use crate::types::{OcrExtractionResult, OcrTable, OcrTableBoundingBox, OcrTableRead};
+use crate::types::{OcrExtractionResult, OcrTable, OcrTableBoundingBox};
 use std::collections::HashMap;
 use std::env;
 use std::sync::Arc;
@@ -1321,9 +1321,6 @@ pub(crate) fn serialize_hocr_occurrences(
 #[path = "execution/hocr_occurrence_tests.rs"]
 mod hocr_occurrence_tests;
 
-#[path = "execution/table_reads.rs"]
-mod table_reads;
-
 /// Tesseract's call into [`drop_document_elements_claimed_by_tables`] (#1571). `hocr_document` is parsed from the raw
 /// hOCR before table detection runs, and `build_content_with_inline_tables` repairs only the `content`
 /// string (and is skipped for Plain/Djot output), so the element tree needs this regardless of
@@ -1346,7 +1343,7 @@ fn publish_hocr_table_rows(
     config: &TesseractConfig,
     policy: ImageOcrPolicy,
     limits: &SecurityLimits,
-) -> Vec<Option<OcrTableRead>> {
+) {
     let leader_aware = matches!(
         policy,
         ImageOcrPolicy::StandaloneAutoTableRows | ImageOcrPolicy::StandaloneDotLeaderRows
@@ -1361,7 +1358,7 @@ fn publish_hocr_table_rows(
             *document = *reconciled;
             claim_rows_left_by_proof(document, tables);
         }
-        return Vec::new();
+        return;
     }
 
     let allow_dot_leader = policy == ImageOcrPolicy::StandaloneDotLeaderRows;
@@ -1391,8 +1388,6 @@ fn publish_hocr_table_rows(
     } else {
         filter_elements_covered_by_tables(document, tables, leader_aware);
     }
-    // The match of the rows can give a table a new box, and the record describes the box that the table keeps. ~keep
-    table_reads::of(hocr, tables)
 }
 
 /// Claim the rows a leader-aware proof could not match out of the document it returned. The proof
@@ -3092,7 +3087,6 @@ pub(super) fn perform_ocr_source(
         ocr_elements,
         hocr_document,
         retained_hocr_read,
-        table_reads: Vec::new(),
     };
 
     let detected = if config.enable_table_detection && !vertical_read {
@@ -3153,10 +3147,6 @@ pub(super) fn perform_ocr_source(
             dictionary_filtered_line_count,
             tsv_data_for_tables,
         );
-        #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
-        if let Some(inputs) = merge_inputs.as_ref().filter(|_| !page.table_reads.is_empty()) {
-            page.table_reads = merged_table_reads(inputs, &page.tables);
-        }
     }
     request.adopt_inline_tables(&mut page, tsv_data_for_tables);
     #[cfg(feature = "pdf")]
@@ -3180,7 +3170,6 @@ pub(super) fn perform_ocr_source(
         internal_document: page.hocr_document,
         raw_ocr_source_frame: image.raw_ocr_source_frame,
         retained_hocr_read: page.retained_hocr_read,
-        table_reads: page.table_reads,
     })
 }
 
@@ -4034,7 +4023,7 @@ impl OcrRequest<'_> {
             document.ocr_text_claimed_by_tables = true;
         } else if let Some(document) = page.hocr_document.as_mut() {
             // Reparse raw hOCR only if the initial dictionary pass kept every line. ~keep
-            page.table_reads = publish_hocr_table_rows(
+            publish_hocr_table_rows(
                 document,
                 &mut page.tables,
                 hocr_for_tables.filter(|_| dictionary_filtered_line_count == 0),
@@ -4195,18 +4184,7 @@ fn rebuild_merged_page(
         filter_elements_covered_by_tables(&mut document, &page.tables, false);
     }
     page.hocr_document = Some(document);
-    page.table_reads = merged_table_reads(inputs, &page.tables);
     true
-}
-
-/// The record behind each table of a merged page: a line of the page can come from either read.
-/// There is none when the dictionary line filter dropped a line, as on a page of one read. ~keep
-#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
-fn merged_table_reads(inputs: &segmentation_retry::MergeInputs, tables: &[OcrTable]) -> Vec<Option<OcrTableRead>> {
-    if inputs.first_filtered {
-        return Vec::new();
-    }
-    table_reads::of_both([&inputs.first_hocr, &inputs.second_hocr], tables)
 }
 
 /// The first read's output, with the second read of a poor whole-page scan merged into it.
@@ -4273,8 +4251,6 @@ struct PageAssembly {
     ocr_elements: Option<Vec<OcrElement>>,
     hocr_document: Option<InternalDocument>,
     retained_hocr_read: Option<RetainedHocrRead>,
-    /// The read behind each entry of `tables`, by index.
-    table_reads: Vec<Option<OcrTableRead>>,
 }
 
 /// The page and receipts the table phase reads while reconstructing its regions.
@@ -7183,7 +7159,6 @@ mod tests {
                 internal_document: None,
                 raw_ocr_source_frame: None,
                 retained_hocr_read: None,
-                table_reads: Vec::new(),
             };
             cache
                 .set_cached_result(
@@ -7704,7 +7679,6 @@ mod tests {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
-            table_reads: Vec::new(),
         };
         cache
             .set_cached_result(&image_hash, "tesseract", &config_str, None, &marker)
