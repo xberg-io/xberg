@@ -9,7 +9,7 @@ class Program
         {
             Chunking = new ChunkingConfig
             {
-                MaxCharacters = 1000,
+                MaxSize = 1000,
                 Overlap = 200,
                 Embedding = new EmbeddingConfig
                 {
@@ -58,7 +58,7 @@ class Program
         {
             Chunking = new ChunkingConfig
             {
-                MaxCharacters = 500,
+                MaxSize = 500,
                 Overlap = 50,
                 Sizing = new ChunkSizing.Tokenizer("Xenova/gpt-4o", null)
             }

@@ -212,7 +212,7 @@ fn mixed_row_pdf() -> Vec<u8> {
     let content = format!(
         "{}{}{}",
         column_content_from(100.0, 20.0, 0, 4),
-        format!("BT /F2 20 Tf 150 {START_Y} Td (MID) Tj ET\n"),
+        format_args!("BT /F2 20 Tf 150 {START_Y} Td (MID) Tj ET\n"),
         column_content_from(200.0, 20.0, 8, 4)
     );
     build_pdf(&content)
@@ -248,7 +248,7 @@ fn top_to_bottom_and_column_aware_keep_a_mixed_row_left_to_right() {
     ] {
         let doc = PdfDocument::from_bytes(mixed_row_pdf()).expect("parse mixed row PDF");
         let spans = doc
-            .extract_spans_with_reading_order(0, reading_order.clone())
+            .extract_spans_with_reading_order(0, reading_order)
             .expect("ordered spans");
         let order: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
         assert_eq!(order, ["αβγδ", "MID", "ικλμ"], "reading order {reading_order:?}");
