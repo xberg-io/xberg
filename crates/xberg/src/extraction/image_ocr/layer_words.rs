@@ -14,7 +14,7 @@ use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::{TextSpan, Word};
 
 use super::WordBoxes;
-use super::read_union::{Extent, applied_turn, extent, raster_size, takes_place, word_key};
+use super::read_union::{Extent, applied_turn, extent, raster_size, word_key};
 use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::rendering::common::is_body_element;
 use crate::types::internal::InternalDocument;
@@ -531,9 +531,9 @@ impl Held {
         for element in elements.iter().filter(|element| element.level == level) {
             let place = turned_back(extent(element, scale), turn);
             for key in element.text.split_whitespace().filter_map(key_of) {
-                let is_printed = if takes_place(on_paper.get_mut(key.as_str()), &place) {
+                let is_printed = if takes_layer_word(on_paper.get_mut(key.as_str()), &place, turn) {
                     Printed::Yes
-                } else if takes_place(unknown.get_mut(key.as_str()), &place) {
+                } else if takes_layer_word(unknown.get_mut(key.as_str()), &place, turn) {
                     Printed::Unknown
                 } else {
                     Printed::No
@@ -592,6 +592,26 @@ impl Held {
             }
         }
     }
+}
+
+/// Whether one of `places`, the copies of a word in the layer, is the word read at `read`. That copy
+/// is then used up.
+///
+/// The engine can give a sign a box that reaches over the next row, so boxes that only touch are no
+/// evidence. The copy must hold the middle of the read across its row. A box that spans two rows has
+/// its middle in neither of them, so its word stays. Along the row, the middle of either box may lie
+/// in the other, because an engine can report one box for a whole line. ~keep
+fn takes_layer_word(places: Option<&mut Vec<Extent>>, read: &Extent, turn: Option<i64>) -> bool {
+    let Some(places) = places else { return false };
+    let along = usize::from(matches!(turn, Some(90 | 270)));
+    let across = 1 - along;
+    let holds = |one: &Extent, other: &Extent, axis: usize| {
+        (one[axis]..=one[axis + 2]).contains(&((other[axis] + other[axis + 2]) / 2.0))
+    };
+    let is_same =
+        |layer: &Extent| holds(layer, read, across) && (holds(layer, read, along) || holds(read, layer, along));
+    let found = places.iter().position(is_same);
+    found.map(|index| places.swap_remove(index)).is_some()
 }
 
 /// A box of a read that the engine made on a raster turned by `turn` degrees, in the raster as it
@@ -788,6 +808,20 @@ mod tests {
         new_text(text, &boxes(text), &layer, &printed)
     }
 
+    /// The same as [`new_by_place`], with another box for the third word of `text`, as left, top, width
+    /// and height.
+    fn new_with_third_box(text: &str, lines: &[&str], [left, top, width, height]: [u32; 4]) -> String {
+        let (layer, printed) = layer(lines);
+        let mut elements = boxes(text);
+        elements[2].geometry = OcrBoundingGeometry::Rectangle {
+            left,
+            top,
+            width,
+            height,
+        };
+        new_text(text, &elements, &layer, &printed)
+    }
+
     /// What `text`, read without boxes, adds to a layer that holds `lines`.
     fn new_by_line(text: &str, lines: &[&str]) -> String {
         let (layer, printed) = layer(lines);
@@ -967,6 +1001,96 @@ mod tests {
         }
     }
 
+    /// The box of the third word of the read reaches the same word in the next row or column of the
+    /// layer: it touches that word, or it spans both rows.
+    #[test]
+    fn a_word_does_not_take_the_place_of_the_same_word_beside_it() {
+        let touching = [220, 20, 60, 95];
+        let both_rows = [220, 20, 60, 150];
+        for (read, layer, third, new) in [
+            (
+                "Novak 26.5 %\nPereira 27.6 %",
+                ["Novak 26.5", "Pereira 27.6 %"],
+                touching,
+                "Novak 26.5 %",
+            ),
+            (
+                "Novak 26.5 %\nPereira 27.6%",
+                ["Novak 26.5", "Pereira 27.6 %"],
+                touching,
+                "Novak 26.5 %\n27.6%",
+            ),
+            (
+                "Novak 26.5 %\nPereira 27.6%",
+                ["Novak 26.5", "Pereira 27.6 %"],
+                both_rows,
+                "Novak 26.5 %\n27.6%",
+            ),
+            (
+                "Novak 26.5 %\nPereira 27.6 %",
+                ["Novak 26.5 %", "Pereira 27.6 %"],
+                touching,
+                "",
+            ),
+            (
+                "Pears ripe 40\nPlums ripe",
+                ["Pears ripe", "Plums ripe 40"],
+                touching,
+                "40",
+            ),
+            (
+                "Pears ripe 40\nPlums",
+                ["Pears ripe x 40", "Plums"],
+                [220, 20, 95, 60],
+                "40",
+            ),
+        ] {
+            assert_eq!(new_with_third_box(read, &layer, third), new, "{read:?} {third:?}");
+        }
+    }
+
+    /// A box over two whole rows does not show which row holds its sign, so the line prints twice. A
+    /// repeat is better than a value without its sign.
+    #[test]
+    fn a_line_with_a_sign_whose_box_spans_two_rows_is_repeated() {
+        let rows = ["Novak 26.5 %", "Pereira 27.6 %"];
+        assert_eq!(new_with_third_box(&rows.join("\n"), &rows, [220, 20, 60, 150]), rows[0]);
+    }
+
+    /// The layer gives a sign the height of its line, and the engine gives it the height of its ink.
+    /// The widths can differ in both directions.
+    #[test]
+    fn a_word_whose_box_differs_from_the_box_of_the_layer_is_at_its_place() {
+        let row = "Granite at - 21.0";
+        for third in [[220, 25, 60, 6], [215, 20, 10, 60], [240, 20, 110, 60]] {
+            assert_eq!(new_with_third_box(row, &[row], third), "", "{third:?}");
+        }
+    }
+
+    /// The rows of the raster run down, and the engine reports one box for the line.
+    #[test]
+    fn a_line_read_on_a_raster_with_a_quarter_turn_loses_the_words_that_the_layer_holds() {
+        let (mut layer, printed) = layer(&["Gate open"]);
+        for word in &mut layer.under_picture {
+            word.place = turned_back(word.place, Some(90));
+        }
+        let mut read = ExtractedDocument::default();
+        let facts = &mut read.metadata.additional;
+        facts.insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+        facts.insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 90.into());
+        for (text, new) in [("Gate open late", "late"), ("Gate open Gate", "Gate")] {
+            let geometry = OcrBoundingGeometry::Rectangle {
+                left: 20,
+                top: 20,
+                width: 260,
+                height: 60,
+            };
+            let line =
+                OcrElement::new(text, geometry, OcrConfidence::from_tesseract(95.0)).with_level(OcrElementLevel::Line);
+            assert_eq!(new_text_of(&read, text, &[line], &layer, &printed), new);
+        }
+    }
+
     #[test]
     fn a_sign_at_a_word_without_a_digit_is_part_of_the_word() {
         for word in ["<LOD", ">LOQ", "≤LOD", "≥MDL"] {
@@ -1049,10 +1173,12 @@ mod tests {
         assert_eq!(new_by_place(table, &layer), "|  | < |");
     }
 
-    /// The layer of the first line is a sign alone, which is not the line of a read without words.
+    /// Without boxes, the place of a sign alone is not known, so the sign of the layer can be another.
     #[test]
     fn a_line_without_words_takes_no_line_of_the_layer() {
-        assert_eq!(new_by_line("•\nGate open", &["<", "Gate open"]), "•");
+        for mark in ["<", "•"] {
+            assert_eq!(new_by_line(&format!("{mark}\nGate open"), &["<", "Gate open"]), mark);
+        }
     }
 
     const PANEL_READ: &str = "Records are ready\nMonday service desk";

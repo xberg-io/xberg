@@ -174,7 +174,7 @@ fn overlaps(one: &Extent, other: &Extent) -> bool {
 }
 
 /// Whether one of `places` overlaps `extent`. That place is then used up.
-pub(super) fn takes_place(places: Option<&mut Vec<Extent>>, extent: &Extent) -> bool {
+fn takes_place(places: Option<&mut Vec<Extent>>, extent: &Extent) -> bool {
     let Some(places) = places else { return false };
     let found = places.iter().position(|place| overlaps(place, extent));
     found.map(|index| places.swap_remove(index)).is_some()
