@@ -1532,6 +1532,7 @@ mod tests {
 
     fn planned_segment(text: &str, x: f32, y: f32, width: f32, height: f32) -> crate::pdf::hierarchy::SegmentData {
         crate::pdf::hierarchy::SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,
@@ -2834,6 +2835,7 @@ mod tests {
     fn test_reorder_segments_two_column_independent_of_hint_order() {
         fn seg(text: &str, x: f32, y: f32) -> crate::pdf::hierarchy::SegmentData {
             crate::pdf::hierarchy::SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,
@@ -2893,6 +2895,7 @@ mod tests {
     fn test_reorder_segments_full_width_heading_breaks_columns() {
         fn seg(text: &str, x: f32, y: f32) -> crate::pdf::hierarchy::SegmentData {
             crate::pdf::hierarchy::SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,
@@ -3151,6 +3154,7 @@ mod tests {
     fn test_intra_region_segment_ordering_heading_before_subsections() {
         fn seg(text: &str, x: f32, y: f32) -> crate::pdf::hierarchy::SegmentData {
             crate::pdf::hierarchy::SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,
@@ -3211,6 +3215,7 @@ mod tests {
     fn test_intra_region_subsection_ordering() {
         fn seg(text: &str, x: f32, y: f32) -> crate::pdf::hierarchy::SegmentData {
             crate::pdf::hierarchy::SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,

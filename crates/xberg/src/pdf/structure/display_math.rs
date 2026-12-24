@@ -103,6 +103,7 @@ mod tests {
 
     fn segment(text: &str, x: f32) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_owned(),
             x,
             y: 700.0,
