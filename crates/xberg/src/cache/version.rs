@@ -268,8 +268,9 @@
 /// Invalidate cached PDFs that printed the words of a picture over a text layer a second time (#4897). ~keep
 /// Invalidate cached PDFs whose scan text layer printed with glued words (#4803). ~keep
 /// Invalidate cached PDFs that lacked the text under a layout artifact tag (#4796). ~keep
+/// Invalidate cached PDFs whose list lines joined after an end mark, or whose custom markup format name gave text without headings, lists and tables (#4609). ~keep
 /// Invalidate cached PDFs whose tagged tables lost a column because the tags left out the empty cells (#4856). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 166;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 167;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -504,6 +505,7 @@ mod tests {
         (132, "d70bcc46a1580a51536b127cce32359326f0e8074cd6a6fc0be1f0a12699cde4"),
         (133, "ef8cbb5e0ea2bb00e6504d5700eacb56b16b322477d3b7db19e2b8dd388d23eb"),
         (137, "0366676bd5b8dcd0f1aae7a49d07da0d6f203611d7851d3d3ff114db9b154386"),
+        (166, "f2fdd36791b2e5a399358a971420762591daf1155902f88546c8e31b8477bd41"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

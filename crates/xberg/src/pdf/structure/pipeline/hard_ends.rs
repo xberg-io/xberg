@@ -1,0 +1,214 @@
+//! Marks the line that ends its paragraph: it ends in an end mark, and the room left on it held the next
+//! line's first word with half a font size to spare.
+//! The paragraph keeps its lines. The paragraph line join prints the break where it prints a space.
+
+use crate::pdf::hierarchy::SegmentData;
+use crate::pdf::structure::assembly::line_last_word;
+use crate::pdf::structure::paragraphs::text_ends_sentence;
+
+use super::loose_entries::{ALIGNED_LEFT_EDGE_FONT_FACTOR, SAME_SIZE_TOLERANCE_PT};
+use super::{
+    HEADING_WRAP_INTERWORD_SPACE_FONT_FACTOR, LineEnd, PdfLine, PdfParagraph, estimated_leading_word_width,
+    page_column_corridor,
+};
+
+/// Marks that close a quotation or a bracket, and may trail a sentence end.
+const CLOSERS: &[char] = &[')', ']', '}', '"', '\'', '\u{201d}', '\u{2019}', '\u{bb}', '\u{203a}'];
+
+/// Marks that belong to the word before them and never start a paragraph.
+const TRAILING_MARKS: &[char] = &['.', ',', ';', ':', '!', '?', '%', '\u{2026}', '\u{3001}', '\u{3002}'];
+
+/// The lines above and below a line that are read for the right edge of its region. More than a printed
+/// column holds, so only a generated page reaches it; without it the pass is quadratic in the lines of a page.
+const REGION_REACH_LINES: usize = 500;
+
+/// Room, in font sizes, that must stay free after the next line's first word. Ragged prose breaks a line
+/// that would have held one more word by less than this; past it, such lines are rare.
+const SPARE_ROOM_FONT_FACTOR: f32 = 0.5;
+
+/// Where a line lies, in its upright frame.
+#[derive(Clone, Copy)]
+struct Row<'a> {
+    left: f32,
+    right: f32,
+    size: f32,
+    first: &'a SegmentData,
+}
+
+/// The side of the page's column corridor a line lies on.
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Left,
+    Right,
+    Across,
+}
+
+/// One line of the page with the facts the room test reads.
+struct Flat<'a> {
+    row: Option<Row<'a>>,
+    side: Side,
+    plain: bool,
+}
+
+fn row(line: &PdfLine) -> Option<Row<'_>> {
+    let holds_text = |segment: &&SegmentData| !segment.text.trim().is_empty();
+    let first = line.segments.iter().find(holds_text)?;
+    let last = line.segments.iter().rfind(holds_text)?;
+    if !first.is_unrotated() || !last.is_unrotated() {
+        return None;
+    }
+    let left = first.upright_advance_extent().0;
+    let right = last.upright_advance_extent().1;
+    (left.is_finite() && right.is_finite() && last.font_size.is_finite() && last.font_size > 0.0).then_some(Row {
+        left,
+        right,
+        size: last.font_size,
+        first,
+    })
+}
+
+/// Whether two lines share a left edge and a font size, the way the lines of one column of entries do.
+fn aligned(a: &Row<'_>, b: &Row<'_>) -> bool {
+    (a.size - b.size).abs() <= SAME_SIZE_TOLERANCE_PT
+        && (a.left - b.left).abs() <= a.size * ALIGNED_LEFT_EDGE_FONT_FACTOR
+}
+
+fn side_of(corridor: Option<(f32, f32)>, line: &Row<'_>) -> Side {
+    match corridor {
+        None => Side::Left,
+        Some((corridor_left, _)) if line.right <= corridor_left => Side::Left,
+        Some((_, corridor_right)) if line.left >= corridor_right => Side::Right,
+        Some(_) => Side::Across,
+    }
+}
+
+/// The column corridor of the page, read from the extents of all its lines.
+fn corridor_of(paragraphs: &[PdfParagraph]) -> Option<(f32, f32)> {
+    let extents: Vec<SegmentData> = paragraphs
+        .iter()
+        .flat_map(|paragraph| paragraph.lines.iter())
+        .filter_map(|line| {
+            let line = row(line)?;
+            let mut stand_in = line.first.clone();
+            stand_in.x = line.left;
+            stand_in.width = line.right - line.left;
+            Some(stand_in)
+        })
+        .collect();
+    page_column_corridor(&extents)
+}
+
+/// Whether a paragraph is running text: not a heading, list item, code, formula, furniture or OCR text.
+fn is_plain(paragraph: &PdfParagraph) -> bool {
+    paragraph.heading_level.is_none()
+        && !paragraph.is_list_item
+        && !paragraph.is_code_block
+        && !paragraph.is_formula
+        && !paragraph.is_page_furniture
+        && paragraph.ocr_source_spans.is_empty()
+}
+
+/// The widest right edge among the lines that `walk` reaches on the same side, aligned with `prev`.
+/// The walk stops at a line with no position, at a plain line that is not in the column, and after
+/// `REGION_REACH_LINES` lines.
+fn reach<'a, 'b: 'a>(walk: impl Iterator<Item = &'a Flat<'b>>, prev: &Row<'_>, side: Side) -> f32 {
+    let mut edge = prev.right;
+    for other in walk.take(REGION_REACH_LINES) {
+        let Some(other_row) = &other.row else { break };
+        if other.side == side && aligned(prev, other_row) {
+            edge = edge.max(other_row.right);
+        } else if other.plain {
+            break;
+        }
+    }
+    edge
+}
+
+/// The right edge of the paragraph region that line `at` sits in: the contiguous lines that share its
+/// left edge and size, on its side of the corridor.
+fn region_edge(flat: &[Flat<'_>], at: usize, prev: &Row<'_>, side: Side) -> f32 {
+    let before = reach(flat[..at].iter().rev(), prev, side);
+    let after = reach(flat[at + 1..].iter(), prev, side);
+    before.max(after)
+}
+
+/// Whether the room left on `prev` held the first word of `next`, one space and the spare room.
+/// The word and the space come from the glyph advances when the segment holds them, else from the
+/// segment's mean character width.
+fn room_left(prev: &Row<'_>, next: &Row<'_>, edge: f32) -> bool {
+    let room = edge - prev.right - SPARE_ROOM_FONT_FACTOR * prev.size;
+    match next.first.leading_word_advance() {
+        Some((word, space)) => room >= word + space,
+        None => estimated_leading_word_width(next.first)
+            .is_some_and(|word| room >= word + HEADING_WRAP_INTERWORD_SPACE_FONT_FACTOR * prev.size.max(1.0)),
+    }
+}
+
+/// Whether `line` opens with a mark that belongs to the word before it, or holds no letter or digit.
+fn starts_with_closing_mark(line: &PdfLine) -> bool {
+    let first = line
+        .segments
+        .iter()
+        .flat_map(|segment| segment.text.chars())
+        .find(|ch| !ch.is_whitespace());
+    let only_marks = !line
+        .segments
+        .iter()
+        .any(|segment| segment.text.chars().any(char::is_alphanumeric));
+    only_marks || first.is_some_and(|ch| TRAILING_MARKS.contains(&ch) || CLOSERS.contains(&ch))
+}
+
+/// Whether the last word of `line` carries an end mark, read before any marks that close a quotation or a
+/// bracket. Room alone does not end a line: prose that is not set line by line leaves room inside a sentence.
+fn ends_with_end_mark(line: &PdfLine) -> bool {
+    line_last_word(line).is_some_and(|(word, _)| text_ends_sentence(word.trim_end().trim_end_matches(CLOSERS)))
+}
+
+/// Whether the line `at` of the page ends hard before the line after it. A line that was printed up to a
+/// hyphen inside a word never does: its last word, and any end mark on it, come from the next line.
+fn ends_hard(flat: &[Flat<'_>], at: usize, line: &PdfLine, following: &PdfLine) -> bool {
+    let (Some(prev), Some(next)) = (&flat[at].row, &flat[at + 1].row) else {
+        return false;
+    };
+    let side = flat[at].side;
+    if side == Side::Across || side != flat[at + 1].side || !aligned(prev, next) {
+        return false;
+    }
+    line.end != LineEnd::InsideWord
+        && ends_with_end_mark(line)
+        && !starts_with_closing_mark(following)
+        && room_left(prev, next, region_edge(flat, at, prev, side))
+}
+
+/// Marks each line of a plain paragraph that ends hard before the next line of the same paragraph.
+pub(super) fn mark_hard_ends(paragraphs: &mut [PdfParagraph]) {
+    let corridor = corridor_of(paragraphs);
+    let flat: Vec<Flat<'_>> = paragraphs
+        .iter()
+        .flat_map(|paragraph| {
+            let plain = is_plain(paragraph);
+            paragraph.lines.iter().map(move |line| (plain, line))
+        })
+        .map(|(plain, line)| {
+            let row = row(line);
+            let side = row.as_ref().map_or(Side::Across, |row| side_of(corridor, row));
+            Flat { row, side, plain }
+        })
+        .collect();
+    let mut marks: Vec<(usize, usize)> = Vec::new();
+    let mut offset = 0;
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        if is_plain(paragraph) {
+            for at in 0..paragraph.lines.len().saturating_sub(1) {
+                if ends_hard(&flat, offset + at, &paragraph.lines[at], &paragraph.lines[at + 1]) {
+                    marks.push((index, at));
+                }
+            }
+        }
+        offset += paragraph.lines.len();
+    }
+    drop(flat);
+    for (index, at) in marks {
+        paragraphs[index].lines[at].end = LineEnd::Hard;
+    }
+}

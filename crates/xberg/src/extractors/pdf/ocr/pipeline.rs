@@ -11300,6 +11300,7 @@ mod mixed_fallback_furniture_tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             }],
             dominant_font_size: 12.0,
             heading_level: None,
