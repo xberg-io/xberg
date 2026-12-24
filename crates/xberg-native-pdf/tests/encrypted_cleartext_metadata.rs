@@ -38,6 +38,34 @@ fn clear_metadata_stream_is_not_decrypted() {
     assert_eq!(title(&entries, 4, false, false).as_deref(), Some("Stored In Clear"));
 }
 
+/// The key is derived with `/EncryptMetadata true` while the dictionary says `false`, so the empty password
+/// does not match `/U` and the document stays locked.
+#[test]
+fn clear_metadata_stream_is_read_before_authentication() {
+    let entries = format!("{V4} /EncryptMetadata false");
+    let pdf = rc4_encrypted_pdf::build(
+        &entries,
+        4,
+        16,
+        true,
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Metadata 3 0 R >>",
+            "<< /Type /Pages /Kids [] /Count 0 >>",
+        ],
+        &[Stream {
+            dictionary: "/Type /Metadata /Subtype /XML",
+            data: XMP,
+            encrypted: false,
+        }],
+    );
+    let doc = PdfDocument::from_bytes(pdf).expect("open");
+    assert!(!doc.is_authenticated());
+
+    let xmp = XmpExtractor::extract(&doc).expect("xmp").expect("metadata");
+
+    assert_eq!(xmp.dc_title.as_deref(), Some("Stored In Clear"));
+}
+
 #[test]
 fn encrypted_metadata_stream_is_still_decrypted() {
     assert_eq!(title(V4, 4, true, true).as_deref(), Some("Stored In Clear"));

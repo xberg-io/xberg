@@ -728,6 +728,7 @@ impl PdfDocument {
         // Only flip `objstm_recovery_done` after we finish the scan+parse
         // pass, so a later retry can still attempt recovery. ~keep
         let candidates = find_objstm_candidates(&self.source_bytes);
+        let generation = self.authentication_generation();
 
         let mut objstms_found = 0usize;
         let mut recovered = 0usize;
@@ -748,7 +749,10 @@ impl PdfDocument {
             }
             objstms_found += 1;
 
-            let direct_parms = self.resolve_lzw_decode_parms(&stream_obj);
+            // A malformed stream must not load its parameter objects: that can inflate further streams. ~keep
+            let direct_parms = crate::objstm::object_stream_layout(&stream_obj)
+                .ok()
+                .and_then(|_| self.resolve_lzw_decode_parms(&stream_obj));
             let stream_obj: &Object = direct_parms.as_ref().unwrap_or(&stream_obj);
 
             // Parse the stream body. ISO 32000-2:2020 §7.6.3 says ObjStm
@@ -775,6 +779,10 @@ impl PdfDocument {
                 .insert(ObjectRef::new(*stream_obj_num, 0), Arc::clone(&objects_map));
 
             let mut cache = self.object_cache.lock_or_recover();
+            if self.authentication_generation() != generation {
+                // `authenticate` ran: leave the sweep unfinished so a later read repeats it. ~keep
+                return;
+            }
             let mut published = false;
             for (obj_num, object) in objects_map.iter() {
                 let cache_ref = ObjectRef::new(*obj_num, 0);
@@ -957,6 +965,7 @@ impl PdfDocument {
             return Ok(LoadedObject::Cached(cached));
         }
 
+        let generation = self.authentication_generation();
         let entry = match self.xref.get(obj_ref.id) {
             Some(entry) => entry,
             None => {
@@ -1037,7 +1046,7 @@ impl PdfDocument {
                                 spec_section: Some("7.3.10"),
                             });
                         }
-                        self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
+                        self.publish_object(generation, obj_ref, Arc::new(Object::Null));
                         return Ok(LoadedObject::Owned(Object::Null));
                     }
                 }
@@ -1103,7 +1112,7 @@ impl PdfDocument {
                 obj_ref.id,
                 obj_ref.generation
             );
-            self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
+            self.publish_object(generation, obj_ref, Arc::new(Object::Null));
             return Ok(LoadedObject::Owned(Object::Null));
         }
 
@@ -1134,7 +1143,7 @@ impl PdfDocument {
                     "Object {} has type Free despite in_use=true, treating as Null",
                     obj_ref.id
                 );
-                self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
+                self.publish_object(generation, obj_ref, Arc::new(Object::Null));
                 Ok(LoadedObject::Owned(Object::Null))
             }
         }
@@ -1746,6 +1755,8 @@ impl PdfDocument {
             }
         };
 
+        // Read before the decision to decrypt, so bytes left encrypted are never published after it. ~keep
+        let generation = self.authentication_generation();
         let is_encrypt_dict = *self.encrypt_dict_ref.lock_or_recover() == Some(obj_ref);
         if !is_encrypt_dict {
             let handler_guard = self.encryption_handler.lock_or_recover();
@@ -1760,9 +1771,7 @@ impl PdfDocument {
 
         if cache {
             let shared = Arc::new(obj);
-            self.object_cache
-                .lock_or_recover()
-                .insert_shared(obj_ref, Arc::clone(&shared));
+            self.publish_object(generation, obj_ref, Arc::clone(&shared));
             return Ok(LoadedObject::Fresh(shared));
         }
 
@@ -1791,9 +1800,10 @@ impl PdfDocument {
         if let Err(error) = self.ensure_encryption_initialized() {
             trace_recoverable_pdf_error("initialize_object_stream_encryption", &error);
         }
+        let generation = self.authentication_generation();
 
         let Some((objects_map, newly_parsed)) = self.load_object_stream_objects(stream_obj_num)? else {
-            self.object_cache.lock_or_recover().insert(obj_ref, Object::Null);
+            self.publish_object(generation, obj_ref, Arc::new(Object::Null));
             return Ok(LoadedObject::Owned(Object::Null));
         };
 
@@ -1813,7 +1823,7 @@ impl PdfDocument {
         };
 
         if newly_parsed {
-            self.cache_object_stream_entries(stream_obj_num, &objects_map);
+            self.cache_object_stream_entries(stream_obj_num, &objects_map, generation);
         }
         Ok(obj)
     }
@@ -1843,8 +1853,11 @@ impl PdfDocument {
             )));
         }
         let stream_obj = self.load_uncompressed_object(stream_ref, stream_entry.offset)?;
-        // Before the handler is locked: resolving loads objects, which may lock it. ~keep
-        let direct_parms = self.resolve_lzw_decode_parms(&stream_obj);
+        // A malformed stream must not load its parameter objects: that can inflate further streams. Resolved
+        // before the handler is locked: loading objects may lock it. ~keep
+        let direct_parms = crate::objstm::object_stream_layout(&stream_obj)
+            .ok()
+            .and_then(|_| self.resolve_lzw_decode_parms(&stream_obj));
         let stream_obj: &Object = direct_parms.as_ref().unwrap_or(&stream_obj);
         let handler_ref = self.encryption_handler.lock_or_recover();
         let outcome = if let Some(handler) = handler_ref.as_ref() {
@@ -1891,9 +1904,26 @@ impl PdfDocument {
         }
     }
 
-    fn cache_object_stream_entries(&self, stream_obj_num: u32, objects_map: &ObjectStreamMembers) {
+    /// The generation an object read that starts now may publish under; `authenticate` moves it on.
+    pub(super) fn authentication_generation(&self) -> u64 {
+        self.authentication_generation.load(Ordering::Acquire)
+    }
+
+    /// Caches `object` unless `authenticate` ran since `generation`: what was read before it may still be
+    /// encrypted, or be `Null` for what could not be decrypted.
+    pub(super) fn publish_object(&self, generation: u64, obj_ref: ObjectRef, object: Arc<Object>) {
+        let mut cache = self.object_cache.lock_or_recover();
+        if self.authentication_generation() == generation {
+            cache.insert_shared(obj_ref, object);
+        }
+    }
+
+    fn cache_object_stream_entries(&self, stream_obj_num: u32, objects_map: &ObjectStreamMembers, generation: u64) {
         let mut published = false;
         let mut cache = self.object_cache.lock_or_recover();
+        if self.authentication_generation() != generation {
+            return;
+        }
         for (obj_num, object) in objects_map.iter() {
             let cache_ref = ObjectRef::new(*obj_num, 0);
             let should_cache = if let Some(entry) = self.xref.get(*obj_num) {

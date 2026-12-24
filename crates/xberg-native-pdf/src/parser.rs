@@ -614,8 +614,9 @@ impl Resync {
     }
 
     /// Whether `token` is skipped. A container opened on the way is skipped whole, so its names are
-    /// not read as keys. `None` once the search has read more than [`MAX_RESYNC_TOKENS`], or at a
-    /// `>>` inside an unclosed array, where which dictionary it ends cannot be told. ~keep
+    /// not read as keys. `None` once the search has read more than [`MAX_RESYNC_TOKENS`], at a `>>` inside an
+    /// unclosed array, where which dictionary it ends cannot be told, and at a `]` the search did not see open,
+    /// which closes an array around the dictionary. ~keep
     fn skips(&mut self, token: &Token) -> Option<bool> {
         // `endobj` or `stream` means the dictionary was never closed. ~keep
         let unclosed = matches!(token, Token::ObjEnd | Token::StreamStart);
@@ -626,7 +627,7 @@ impl Resync {
         match token {
             Token::ArrayStart => self.open.push(Token::ArrayEnd),
             Token::DictStart => self.open.push(Token::DictEnd),
-            Token::ArrayEnd if self.open.last() == Some(&Token::ArrayEnd) => drop(self.open.pop()),
+            Token::ArrayEnd if self.open.pop() != Some(Token::ArrayEnd) => return None,
             Token::DictEnd if self.open.pop() != Some(Token::DictEnd) => return None,
             _ => {}
         }

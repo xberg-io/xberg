@@ -446,6 +446,10 @@ fn decode_bounded_form_filters(
 
 pub(crate) fn mark_late_change_lzw(filters: &mut [String], decode_parms: Option<&Object>) {
     for (index, filter) in filters.iter_mut().enumerate() {
+        // The marker is this crate's own name: a file that spells it gets an unsupported filter. ~keep
+        if filter == crate::decoders::LZW_LATE_CHANGE_FILTER {
+            filter.insert(0, '/');
+        }
         let parms = match decode_parms {
             Some(Object::Array(stages)) => stages.get(index).and_then(Object::as_dict),
             Some(Object::Dictionary(parms)) if index == 0 => Some(parms),

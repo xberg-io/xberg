@@ -137,40 +137,42 @@ impl EncryptionHandler {
     /// `Ok(true)` if authentication succeeded, `Ok(false)` if it failed,
     /// or an error if the encryption is unsupported.
     pub fn authenticate(&mut self, password: &[u8]) -> Result<bool> {
-        if let Some(key) = algorithms::authenticate_user_password(
-            password,
-            &self.dict.user_password,
-            &self.dict.owner_password,
-            self.dict.permissions,
-            &self.file_id,
-            self.dict.revision,
-            self.dict.key_length_bytes(),
-            self.dict.encrypt_metadata,
-            self.dict.user_encryption.as_deref(),
-        ) {
-            self.encryption_key = Some(key);
-            tracing::info!("authenticated with user password");
-            self.warn_on_perms_mismatch();
-            return Ok(true);
-        }
+        for key_length in self.dict.candidate_key_lengths() {
+            if let Some(key) = algorithms::authenticate_user_password(
+                password,
+                &self.dict.user_password,
+                &self.dict.owner_password,
+                self.dict.permissions,
+                &self.file_id,
+                self.dict.revision,
+                key_length,
+                self.dict.encrypt_metadata,
+                self.dict.user_encryption.as_deref(),
+            ) {
+                self.encryption_key = Some(key);
+                tracing::info!("authenticated with user password");
+                self.warn_on_perms_mismatch();
+                return Ok(true);
+            }
 
-        // Try authenticating as owner password (Algorithm 7 for R≤4, Algorithm 12 for R≥5)
-        // ~keep
-        if let Some(key) = algorithms::authenticate_owner_password(
-            password,
-            &self.dict.user_password,
-            &self.dict.owner_password,
-            self.dict.permissions,
-            &self.file_id,
-            self.dict.revision,
-            self.dict.key_length_bytes(),
-            self.dict.encrypt_metadata,
-            self.dict.owner_encryption.as_deref(),
-        )? {
-            self.encryption_key = Some(key);
-            tracing::info!("authenticated with owner password");
-            self.warn_on_perms_mismatch();
-            return Ok(true);
+            // Try authenticating as owner password (Algorithm 7 for R≤4, Algorithm 12 for R≥5)
+            // ~keep
+            if let Some(key) = algorithms::authenticate_owner_password(
+                password,
+                &self.dict.user_password,
+                &self.dict.owner_password,
+                self.dict.permissions,
+                &self.file_id,
+                self.dict.revision,
+                key_length,
+                self.dict.encrypt_metadata,
+                self.dict.owner_encryption.as_deref(),
+            )? {
+                self.encryption_key = Some(key);
+                tracing::info!("authenticated with owner password");
+                self.warn_on_perms_mismatch();
+                return Ok(true);
+            }
         }
 
         tracing::warn!("password authentication failed");

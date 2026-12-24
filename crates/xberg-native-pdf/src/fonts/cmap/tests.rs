@@ -782,12 +782,31 @@ fn should_share_one_budget_across_bfrange_and_notdefrange_sections() {
 }
 
 #[test]
+fn should_stop_at_the_mapping_cap_between_entries_of_one_line() {
+    // `bfchar` spends no range budget, so it can leave one free slot for a multi-entry `bfrange` line. ~keep
+    let chars: String = (0..MAX_CMAP_CHAR_MAPPINGS - 1)
+        .map(|code| format!("<{code:06X}> <0041>\n"))
+        .collect();
+    let data = format!(
+        "beginbfchar\n{chars}endbfchar\n\
+         beginbfrange\n<FFFFFF> <FFFFFF> <0042> <000000> <000000> <005A>\nendbfrange"
+    );
+
+    let cmap = parse_tounicode_cmap(data.as_bytes()).unwrap();
+
+    assert_eq!(cmap.get(&0xFF_FFFF).as_deref(), Some("B"));
+    assert_eq!(cmap.get(&0).as_deref(), Some("A"));
+}
+
+#[test]
 fn should_map_nothing_for_a_malformed_long_bfrange_destination() {
     // A stray half code unit, and non-hex digits after two whole units. ~keep
     for data in [
         &b"beginbfrange\n<01> <01> <006600690>\nendbfrange"[..],
         b"beginbfrange\n<01> <01> <0000000041>\nendbfrange",
         b"beginbfrange\n<01> <01> <00660069GGGG>\nendbfrange",
+        b"beginbfrange\n<00> <02> <D83D0041>\nendbfrange",
+        b"beginbfrange\n<00> <02> <0041DE00>\nendbfrange",
     ] {
         let cmap = parse_tounicode_cmap(data).unwrap();
         assert!(cmap.is_empty(), "{}", String::from_utf8_lossy(data));
