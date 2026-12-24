@@ -302,6 +302,107 @@ fn layout_table_header_in_the_top_band_is_kept_and_the_running_head_above_it_is_
     }
 }
 
+/// The displayed distance between two numbered lines of a transcript page.
+const TRANSCRIPT_STEP: i32 = 26;
+/// The width of a Helvetica digit at 10 points, in hundredths of a point.
+const DIGIT_WIDTH: i32 = 556;
+
+/// A transcript page: 25 line numbers under the layout tag, set flush right as `9` over `10`, each beside an untagged
+/// line of testimony. The first number stands `first_row` points below the displayed top.
+fn transcript_page(media_box: [i32; 4], rotate: i32, first_row: i32) -> Page {
+    let mut lines = Vec::new();
+    for n in 1..=25 {
+        let row = first_row + TRANSCRIPT_STEP * (n - 1);
+        let number = n.to_string();
+        let col = 90 - number.len() as i32 * DIGIT_WIDTH / 100;
+        lines.push(cell_at(media_box, rotate, Some(LAYOUT), row, col, &number));
+        let words = "the witness tells how the cider press turns";
+        lines.push(cell_at(media_box, rotate, None, row, 120, words));
+    }
+    let mut page = Page::new(lines);
+    page.media_box = media_box;
+    page.rotate = rotate;
+    page
+}
+
+/// The numbers that stand alone as a word, in the order of the output.
+fn numbers(content: &str) -> Vec<u32> {
+    content
+        .split_whitespace()
+        .filter_map(|word| word.parse().ok())
+        .collect()
+}
+
+/// `first_row` 40 puts the numbers 1 and 2 in the top band; 100 puts 25 in the bottom band.
+#[test]
+fn layout_line_numbers_that_run_into_a_margin_band_are_kept_in_every_mode() {
+    let all: Vec<u32> = (1..=25).collect();
+    for (media_box, rotate) in [
+        ([0, 0, 612, 792], 0),
+        ([0, 0, 612, 792], 180),
+        ([0, 0, 792, 612], 90),
+        ([0, 0, 792, 612], 270),
+    ] {
+        for first_row in [40, 100] {
+            let bytes = pdf(&[transcript_page(media_box, rotate, first_row)]);
+            for mode in MODES {
+                let content = extract(&bytes, mode);
+                assert_eq!(
+                    numbers(&content),
+                    all,
+                    "page turned {rotate}, first number at {first_row}, mode {mode:?}: {content}"
+                );
+            }
+        }
+    }
+}
+
+/// The running lines of a transcript page follow the settings: a tagged running head, and a page number under the
+/// layout tag that stands in the middle or in the column of line numbers at another distance.
+#[test]
+fn running_lines_beside_a_layout_number_column_still_follow_the_settings() {
+    for tag in [TYPED_HEADER, UNTYPED, LAYOUT] {
+        let mut page = transcript_page([0, 0, 612, 792], 0, 50);
+        page.lines
+            .push(cell_at(page.media_box, 0, Some(tag), 20, 250, RUNNING_HEAD));
+        assert_count(&[page], RUNNING_HEAD, tag, |(headers, _)| usize::from(headers));
+    }
+    for (row, col) in [(740, 300), (760, 90 - 3 * DIGIT_WIDTH / 100)] {
+        let mut page = transcript_page([0, 0, 612, 792], 0, 70);
+        page.lines
+            .push(cell_at(page.media_box, 0, Some(LAYOUT), row, col, "731"));
+        assert_count(
+            &[page],
+            "731",
+            &format!("page number at row {row}, column {col}"),
+            kept_with_either_setting,
+        );
+    }
+}
+
+/// Two layout lines between the margins are not a column, nor is a column of untyped pagination or of plain text.
+#[test]
+fn a_layout_line_in_a_band_with_no_layout_column_follows_the_settings() {
+    let page = |body_tag: Option<&'static str>, body_lines: i32| {
+        let mut lines = vec![cell_at([0, 0, 612, 792], 0, Some(LAYOUT), 60, 72, RUNNING_HEAD)];
+        for n in 1..=body_lines {
+            let text = format!("Entry {n} of the ledger");
+            lines.push(cell_at([0, 0, 612, 792], 0, body_tag, 60 + 20 * n, 72, &text));
+        }
+        [with_body(Page::new(lines), 400)]
+    };
+    let with_headers = |(headers, _): (bool, bool)| usize::from(headers);
+    assert_count(&page(Some(LAYOUT), 2), RUNNING_HEAD, "two layout lines", with_headers);
+    assert_count(
+        &page(Some(UNTYPED), 5),
+        RUNNING_HEAD,
+        "untyped pagination column",
+        with_headers,
+    );
+    assert_count(&page(None, 5), RUNNING_HEAD, "untagged column", with_headers);
+    assert_count(&page(Some(LAYOUT), 3), RUNNING_HEAD, "three layout lines", |_| 1);
+}
+
 /// A contents line with its dot leaders under the tag, a ruled line of dashes and single symbols, in the body
 /// and in the top band.
 #[test]
