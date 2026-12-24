@@ -60,6 +60,7 @@ class Program
             {
                 MaxSize = 500,
                 Overlap = 50,
+                ChunkerType = ChunkerType.Markdown,
                 Sizing = new ChunkSizing.Tokenizer("Xenova/gpt-4o", null)
             }
         };
