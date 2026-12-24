@@ -93,6 +93,7 @@ for variant in ("core", "full", "manylinux-node", "manylinux-rustler"):
         assert "!" + source in ignore, source
         assert any(source in line for line in copies), (variant, helper)
         count += 1
+    assert any("crates/xberg-tesseract/patches/layout-regressions.diff" in line for line in copies), variant
 assert count == 12, count
 print("OCR source helper copies: expected=12 actual=12")
 PYTHON

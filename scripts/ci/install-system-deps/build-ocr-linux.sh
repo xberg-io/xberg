@@ -30,6 +30,17 @@ ocr_assert_versions() {
   pkg-config --modversion tesseract lept
 }
 
+# The patch build.rs applies to the same source. Docker copies it next to this script. ~keep
+ocr_layout_patch() {
+  local script_dir
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [ -f "$script_dir/layout-regressions.diff" ]; then
+    printf '%s\n' "$script_dir/layout-regressions.diff"
+  else
+    printf '%s\n' "$script_dir/../../../crates/xberg-tesseract/patches/layout-regressions.diff"
+  fi
+}
+
 ocr_build_source() {
   local name="$1" version="$2" url="$3" digest="$4"
   shift 4
@@ -37,6 +48,9 @@ ocr_build_source() {
   curl --retry 3 --max-time 300 -fsSL -o "$archive" "$url"
   printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
   tar -xzf "$archive" -C "$work_dir"
+  if [ "$name" = tesseract ]; then
+    patch -d "$work_dir/$name-$version" -p1 --batch --forward --fuzz=0 <"$(ocr_layout_patch)"
+  fi
   cmake -S "$work_dir/$name-$version" -B "$work_dir/$name-build" \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$OCR_PREFIX" \
     -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=ON "$@"
@@ -64,6 +78,7 @@ ocr_install_licenses() {
   ocr_privileged install -d "$destination/tesseract-5.5.6" "$destination/leptonica-1.87.0"
   ocr_privileged install -m 644 "$work_dir/tesseract-5.5.6/LICENSE" "$work_dir/tesseract-5.5.6/AUTHORS" "$destination/tesseract-5.5.6/"
   ocr_privileged install -m 644 "$work_dir/leptonica-1.87.0/leptonica-license.txt" "$destination/leptonica-1.87.0/"
+  ocr_privileged install -m 644 "$(ocr_layout_patch)" "$destination/tesseract-5.5.6/layout-regressions.diff"
 }
 
 ocr_main() {
@@ -74,7 +89,9 @@ ocr_main() {
   work_dir="$(mktemp -d)"
   [ -n "$work_dir" ] && [ -d "$work_dir" ] || return 1
   trap 'rm -rf "$work_dir"' EXIT
+  # An installed 5.5.6 built without the current patch is rebuilt. ~keep
   if ! ocr_versions_match ||
+    ! cmp -s "$(ocr_layout_patch)" "$OCR_PREFIX/share/licenses/xberg-system-ocr/tesseract-5.5.6/layout-regressions.diff" ||
     [ ! -s "$OCR_PREFIX/share/licenses/xberg-system-ocr/tesseract-5.5.6/LICENSE" ] ||
     [ ! -s "$OCR_PREFIX/share/licenses/xberg-system-ocr/tesseract-5.5.6/AUTHORS" ] ||
     [ ! -s "$OCR_PREFIX/share/licenses/xberg-system-ocr/leptonica-1.87.0/leptonica-license.txt" ]; then

@@ -36,6 +36,17 @@ SH
 	[ ! -e "$XBERG_WORK/compiled" ]
 }
 
+@test "linux OCR stack should_stop_before_cmake_when_the_layout_patch_does_not_apply" {
+	xberg_stub curl 'while [ "$1" != -o ]; do shift; done; printf archive >"$2"'
+	xberg_stub sha256sum 'cat >/dev/null'
+	xberg_stub tar 'mkdir -p "$XBERG_WORK/tesseract-5.5.6/src/textord"; echo changed >"$XBERG_WORK/tesseract-5.5.6/src/textord/ccnontextdetect.cpp"'
+	xberg_stub cmake 'touch "$XBERG_WORK/compiled"'
+	run bash -euo pipefail -c 'source "$1"; work_dir="$2"; ocr_build_source tesseract 5.5.6 https://example.invalid/source 00' _ "$SCRIPT" "$XBERG_WORK"
+	[ "$status" -ne 0 ]
+	xberg_assert_output_contains 'ccnontextdetect.cpp'
+	[ ! -e "$XBERG_WORK/compiled" ]
+}
+
 @test "linux OCR stack should_reject_zero_work_install_that_leaves_old_runtime" {
 	export MOCK_TESS_VERSION=5.3.4
 	run bash -euo pipefail -c 'source "$1"; ocr_assert_versions' _ "$SCRIPT"

@@ -11,6 +11,7 @@ Describe 'Tesseract provisioning' {
         Mock Get-FileHash { @{ Hash = '33843421621614E5B594EF9154E6DD0F64A92A91DDFD16483CDAB204DB6979DC' } }
         Mock Build-TesseractSource {}
         Mock Assert-TesseractRuntime {}
+        Mock Test-TesseractPatched { $true }
         $script:Archive = Join-Path $TestDrive 'source.zip'
     }
 
@@ -33,6 +34,12 @@ Describe 'Tesseract provisioning' {
         }
         Should -Invoke Build-TesseractSource -Exactly -Times 1
         $script:VersionCalls | Should -BeExactly 2
+    }
+
+    It 'should rebuild a current binary that lacks the layout patch' {
+        Mock Test-TesseractPatched { $false }
+        Ensure-Tesseract -Executable (Join-Path $TestDrive 'fixture.exe') -SourceArchive $script:Archive -VcpkgRoot $TestDrive
+        Should -Invoke Build-TesseractSource -Exactly -Times 1
     }
 
     It 'should reject a corrupt source before building' {
@@ -84,6 +91,17 @@ Describe 'Tesseract source command status' {
     }
 }
 
+Describe 'Tesseract layout patch' {
+    It 'should fail when the source no longer matches the patch' {
+        $source = Join-Path $TestDrive 'changed-source/src/textord'
+        New-Item -ItemType Directory -Path $source -Force | Out-Null
+        foreach ($name in @('ccnontextdetect.cpp', 'ccnontextdetect.h', 'colpartition.cpp')) {
+            Set-Content -LiteralPath (Join-Path $source $name) -Value 'changed upstream'
+        }
+        { Invoke-TesseractLayoutPatch -Source (Join-Path $TestDrive 'changed-source') } | Should -Throw '*failed with exit*'
+    }
+}
+
 Describe 'Published Tesseract source build orchestration' {
     BeforeEach {
         $script:Commands = [System.Collections.Generic.List[object]]::new()
@@ -113,14 +131,16 @@ Describe 'Published Tesseract source build orchestration' {
 
     It 'should provision Leptonica and build only the selected source with one native job' {
         Build-TesseractSource -SourceArchive 'verified-source.zip' -VcpkgRoot $TestDrive -InstallRoot $script:InstallRoot
-        $script:Commands.Count | Should -BeExactly 3
-        $script:Commands[0].Arguments | Should -Contain 'leptonica:x64-windows-static-md'
-        $script:Commands[0].Concurrency | Should -BeExactly '1'
+        $script:Commands.Count | Should -BeExactly 4
+        $script:Commands[0].Executable | Should -BeExactly 'git'
+        $script:Commands[0].Arguments | Should -Contain 'apply'
+        $script:Commands[1].Arguments | Should -Contain 'leptonica:x64-windows-static-md'
+        $script:Commands[1].Concurrency | Should -BeExactly '1'
         $env:VCPKG_MAX_CONCURRENCY | Should -BeExactly '13'
-        $script:Commands[1].Arguments | Should -Contain '-DVCPKG_TARGET_TRIPLET=x64-windows-static-md'
-        $script:Commands[1].Arguments | Should -Contain '-DBUILD_TRAINING_TOOLS=OFF'
-        $script:Commands[2].Arguments[-2] | Should -BeExactly '--parallel'
-        $script:Commands[2].Arguments[-1] | Should -BeExactly '1'
+        $script:Commands[2].Arguments | Should -Contain '-DVCPKG_TARGET_TRIPLET=x64-windows-static-md'
+        $script:Commands[2].Arguments | Should -Contain '-DBUILD_TRAINING_TOOLS=OFF'
+        $script:Commands[3].Arguments[-2] | Should -BeExactly '--parallel'
+        $script:Commands[3].Arguments[-1] | Should -BeExactly '1'
         Test-Path -LiteralPath (Join-Path $script:InstallRoot 'tesseract.exe') | Should -BeTrue
         Get-Content -LiteralPath (Join-Path $script:InstallRoot 'share/licenses/xberg-system-ocr/tesseract-5.5.6/AUTHORS') |
             Should -BeExactly 'controlled AUTHORS'

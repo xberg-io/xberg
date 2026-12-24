@@ -25,7 +25,7 @@ RUN dnf -y install epel-release || \
 # so installing it beside the tesseract it requires fails the dnf transaction. ~keep
 RUN dnf -y module enable nodejs:24 && \
     dnf -y install \
-        cmake make pkgconfig git file curl unzip \
+        cmake make patch pkgconfig git file curl unzip \
         openssl-devel \
         libpng-devel libjpeg-turbo-devel libtiff-devel zlib-devel \
         giflib-devel libwebp-devel openjpeg2-devel libarchive-devel libcurl-devel \
@@ -34,7 +34,7 @@ RUN dnf -y module enable nodejs:24 && \
         nodejs npm && \
     dnf clean all
 
-COPY scripts/ci/install-system-deps/build-ocr-linux.sh scripts/ci/install-system-deps/verify-ocr-linux.py scripts/ci/install-system-deps/verify-ocr-fixture.sh /opt/xberg-ocr/
+COPY scripts/ci/install-system-deps/build-ocr-linux.sh scripts/ci/install-system-deps/verify-ocr-linux.py scripts/ci/install-system-deps/verify-ocr-fixture.sh crates/xberg-tesseract/patches/layout-regressions.diff /opt/xberg-ocr/
 RUN OCR_BUILD_JOBS="${CMAKE_BUILD_PARALLEL_LEVEL:-1}" OCR_TESSDATA_DIR=/usr/share/tesseract/tessdata \
     bash /opt/xberg-ocr/build-ocr-linux.sh
 

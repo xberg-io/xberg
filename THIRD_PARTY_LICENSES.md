@@ -156,6 +156,9 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   `build-tesseract-wasm` is enabled; the `core`/`full` images build the same versions through
   `scripts/ci/install-system-deps/build-ocr-linux.sh`. The Debian trixie-20261027-slim package is also
   installed in those images for its language data.
+- **Modified source:** every source build reverts upstream Tesseract commits `846d5542` and
+  `e0734441` with
+  [`crates/xberg-tesseract/patches/layout-regressions.diff`](crates/xberg-tesseract/patches/layout-regressions.diff).
 - **Licenses:** Tesseract is Apache-2.0; the exact upstream text is preserved in
   [`crates/xberg-tesseract/licenses/tesseract-LICENSE`](crates/xberg-tesseract/licenses/tesseract-LICENSE)
   and reproduced below. Leptonica is BSD-2-Clause; the exact upstream notice is preserved in

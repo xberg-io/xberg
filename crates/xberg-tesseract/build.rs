@@ -31,6 +31,12 @@ mod source_archive;
 ))]
 #[path = "build_support/source_cache.rs"]
 mod source_cache;
+#[cfg(any(
+    feature = "build-tesseract-wasm",
+    all(feature = "build-tesseract", not(feature = "dynamic-linking"))
+))]
+#[path = "build_support/source_patch.rs"]
+mod source_patch;
 
 // `dynamic-linking` compiles out the vendored download and build path, the only user of these
 // build dependencies, while `build-tesseract` still enables them. ~keep
@@ -182,6 +188,14 @@ mod build_tesseract {
         }
 
         prepared
+    }
+
+    /// The build-ocr-linux.sh and ensure-tesseract-windows.ps1 builds apply the same file. ~keep
+    const LAYOUT_PATCH: &str = include_str!("patches/layout-regressions.diff");
+
+    fn revert_layout_regressions(tesseract_dir: &Path) {
+        crate::source_patch::apply_patch(tesseract_dir, LAYOUT_PATCH)
+            .unwrap_or_else(|error| panic!("Failed to apply patches/layout-regressions.diff: {error}"));
     }
 
     fn prepare_eng_traineddata(artifact_cache_dir: &Path, destination: &Path) {
@@ -582,6 +596,7 @@ mod build_tesseract {
             &tesseract_url(),
         )
         .path;
+        revert_layout_regressions(&tesseract_dir);
 
         let (cmake_cxx_flags, cmake_c_flags, additional_defines) = get_os_specific_config();
 
@@ -1688,6 +1703,7 @@ Installation instructions:
             &TESSERACT_SOURCE,
             &tesseract_url(),
         );
+        revert_layout_regressions(&tesseract_source.path);
         apply_tesseract_wasm_patch(&tesseract_source.path);
         remove_wasm_exceptions(&tesseract_source.path);
         apply_wasm_noop_mutex_patch(&tesseract_source.path);

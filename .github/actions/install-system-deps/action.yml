@@ -86,9 +86,9 @@ runs:
         path: |
           C:\Program Files\Tesseract-OCR
           C:\ProgramData\chocolatey\lib\tesseract
-        key: tesseract-windows-${{ runner.arch }}-${{ steps.msvc-toolset.outputs.id }}-v5.5.6-source-fd17c67-data-v2
+        key: tesseract-windows-${{ runner.arch }}-${{ steps.msvc-toolset.outputs.id }}-v5.5.6-source-fd17c67-patch-${{ hashFiles('crates/xberg-tesseract/patches/layout-regressions.diff') }}-data-v2
         restore-keys: |
-          tesseract-windows-${{ runner.arch }}-${{ steps.msvc-toolset.outputs.id }}-v5.5.6-source-fd17c67-data-
+          tesseract-windows-${{ runner.arch }}-${{ steps.msvc-toolset.outputs.id }}-v5.5.6-source-fd17c67-patch-${{ hashFiles('crates/xberg-tesseract/patches/layout-regressions.diff') }}-data-
 
     - name: Cache LLVM (Windows)
       if: runner.os == 'Windows'
