@@ -339,6 +339,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** a page that repeats broken inline image dictionaries (`BI /X < EI`) no longer scans the rest of the stream for `>` once per image: every inline image dictionary is read within 4,096 bytes and unclosed dictionaries and hex strings share one scan record, so 60,000 broken images extract their following text in bounded time; an inline image dictionary longer than 4,096 bytes is no longer parsed, and the cache version moves to 181 (#5017).
 - **orgmode:** an Org table's padded cells (rows times the widest row) count against `security_limits.max_table_cells`; above the limit the table stops at the last row that fits with a warning instead of rendering megabytes of padding (#5015).
 - **ocr:** bold marks and other inline formatting in a VLM OCR Markdown table cell stay on their words when the cell also has a line break or a superscript or subscript, and a script in one cell no longer drops the bold marks of the whole table. The cache version moves to 180 (#4992).
 - **pdf:** text in a hidden optional content group is no longer extracted when its membership dictionary has a `/Name`, or when the default configuration gives `/BaseState`, a group `/Name`, or a membership dictionary's `/Type`, `/P` or `/OCGs` by reference.
