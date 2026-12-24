@@ -79,8 +79,7 @@ pub fn row_reads_right_to_left<T>(
     is_vertical: impl Fn(&T) -> bool,
     has_horizontal_text: impl Fn(&T) -> bool,
 ) -> bool {
-    items.iter().any(|item| is_vertical(item))
-        && !items.iter().any(|item| !is_vertical(item) && has_horizontal_text(item))
+    items.iter().any(&is_vertical) && !items.iter().any(|item| !is_vertical(item) && has_horizontal_text(item))
 }
 
 /// Sort one visual row in reading order.
@@ -238,7 +237,7 @@ pub fn sort_by_row_key_reading_order<T>(
     is_vertical: impl Fn(&T) -> bool,
     has_horizontal_text: impl Fn(&T) -> bool,
 ) {
-    items.sort_by(|a, b| get_key(b).cmp(&get_key(a)));
+    items.sort_by_key(|item| std::cmp::Reverse(get_key(item)));
     let mut start = 0;
     while start < items.len() {
         let key = get_key(&items[start]);

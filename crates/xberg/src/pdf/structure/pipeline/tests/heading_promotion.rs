@@ -1602,7 +1602,7 @@ fn column_join_stands(left: &[SegmentData]) -> bool {
 #[test]
 fn a_list_of_lines_of_two_runs_each_is_not_joined_across_the_corridor() {
     let left = [
-        ("harbor meadow", 38.0, 60.0, 140.0),
+        ("Harbor meadow", 38.0, 60.0, 140.0),
         ("lantern orchard", 110.0, 70.0, 140.0),
         ("granite willow", 38.0, 60.0, 129.0),
         ("ferry quarry", 110.0, 60.0, 129.0),
@@ -1639,7 +1639,7 @@ fn a_paragraph_of_lines_of_two_runs_each_still_joins_across_the_corridor() {
 #[test]
 fn white_space_to_the_corridor_does_not_fill_a_short_line_of_a_list() {
     let left = [
-        column_seg("harbor meadow lantern", 38.0, 110.0, 129.0),
+        column_seg("Harbor meadow lantern", 38.0, 110.0, 129.0),
         column_seg("   ", 160.0, 91.0, 129.0),
         column_seg("anchor bridge cellar", 38.0, 100.0, 118.0),
     ];
@@ -1660,7 +1660,7 @@ fn a_turned_run_to_the_corridor_does_not_fill_a_short_line_of_a_list() {
     turned.y = -129.0;
     let left = [
         turned,
-        column_seg("harbor meadow lantern", 38.0, 110.0, 129.0),
+        column_seg("Harbor meadow lantern", 38.0, 110.0, 129.0),
         column_seg("anchor bridge cellar", 38.0, 100.0, 118.0),
     ];
 
@@ -1780,7 +1780,7 @@ fn a_sentence_that_ends_above_the_block_is_not_one_of_its_wrapped_lines() {
 #[test]
 fn a_line_of_another_column_above_the_block_is_not_one_of_its_wrapped_lines() {
     let left = [
-        column_seg("tide tables", 38.0, 60.0, 151.0),
+        column_seg("Tide tables", 38.0, 60.0, 151.0),
         column_seg("the pump housing is filled with", 240.0, 150.0, 140.0),
         column_seg("vent plug is fitted", 240.0, 90.0, 129.0),
     ];
@@ -2066,7 +2066,7 @@ fn an_icon_glyph_read_back_into_the_left_column_does_not_split_the_right_paragra
 fn a_short_first_line_of_a_block_declines_the_join_though_the_next_one_is_full() {
     let (joined, texts) = left_column_joins_right(
         vec![
-            left_line("harbor meadow lantern orchard compass", 170.0, 140.0),
+            left_line("Harbor meadow lantern orchard compass", 170.0, 140.0),
             left_line(
                 "granite willow ferry quarry timber lantern harbor",
                 COLUMN_JOIN_FULL,
@@ -2103,7 +2103,7 @@ fn a_last_line_of_digits_does_not_abstain_from_the_join_test() {
 #[test]
 fn a_line_on_the_baseline_in_another_extent_does_not_start_the_block() {
     let left = [
-        left_line("harbor meadow lantern orchard compass", 170.0, 129.0),
+        left_line("Harbor meadow lantern orchard compass", 170.0, 129.0),
         left_line("anchor bridge cellar", 100.0, 118.0),
         left_line("quay", 40.0, 107.0),
         column_seg("margin", 200.0, 50.0, 118.0),
@@ -2116,19 +2116,23 @@ fn a_line_on_the_baseline_in_another_extent_does_not_start_the_block() {
     );
 }
 
-/// #2323: two panels of words whose lines fill the column as wrapped prose does. No line of the left panel
-/// opens in a capital, so the grouper does not join them; it records no break, and the merge decides.
+/// #4499: running text whose lines fill the column opens in lowercase on every line, while a
+/// sentence capital sits inside one line. The column's own text and its full wrapped lines keep
+/// the join across the corridor, not the page's one capitalised line (#2323).
 #[test]
-fn a_full_left_column_with_no_capitalised_line_is_not_joined_by_the_grouper_2323() {
+fn a_full_left_column_with_no_capitalised_line_joins_across_the_corridor_4499() {
     let (joined, texts) = left_column_joins_right(uncapitalised_full_lines(), 140.0);
 
-    assert!(!joined, "the grouper keeps the two panels apart, got {texts:?}");
+    assert!(
+        joined,
+        "the full wrapped lines run on into the right column, got {texts:?}"
+    );
 }
 
-/// #4499: the same page through the continuation merge, which reads the panels as running text. A break
-/// recorded here would cut a column of prose whose sentences all start inside a line.
+/// #4499: a column of running text with no capitalised line stays one paragraph through the
+/// continuation merge too, and a break recorded here would cut it at the column break.
 #[test]
-fn a_full_left_column_with_no_capitalised_line_leaves_the_decision_to_the_merge_4499() {
+fn a_full_left_column_with_no_capitalised_line_keeps_its_join_through_the_merge_4499() {
     let mut page = uncapitalised_full_lines();
     page.extend(right_column(140.0));
     let texts: Vec<String> = segments_to_paragraphs(page, &[], &[], &TextRepairWitnesses::default())
@@ -2142,6 +2146,52 @@ fn a_full_left_column_with_no_capitalised_line_leaves_the_decision_to_the_merge_
             .any(|text| text.contains("lantern harbor") && text.contains(COLUMN_JOIN_RIGHT_FIRST)),
         "the merge still joins the columns, got {texts:?}"
     );
+}
+
+/// #4499: a word-list pair with no page title leaves a gutter wider than `page_column_corridor`
+/// accepts. The left panel's own lines stop short of the right column left edge, so the panels
+/// stay apart through the panel corridor.
+#[test]
+fn word_list_panels_without_a_page_corridor_stay_apart_4499() {
+    let left = vec![
+        left_line("Nouns", 30.0, 140.0),
+        left_line("harbor meadow lantern", 108.0, 129.0),
+        left_line("bridge cellar dune", 83.5, 118.0),
+    ];
+    let mut page = left.clone();
+    page.extend(right_column(140.0));
+    assert_eq!(
+        page_column_corridor(&page),
+        None,
+        "the panels leave a gutter wider than the page corridor accepts"
+    );
+
+    let (joined, texts) = left_column_joins_right(left, 140.0);
+    assert!(
+        !joined,
+        "the word list stays apart from the list beside it, got {texts:?}"
+    );
+}
+
+/// #4499: prose whose gutter is too wide for the page corridor still runs on into the right
+/// column: every wrapped line reaches the left column's edge, and no line opens in a capital.
+#[test]
+fn prose_without_a_page_corridor_still_joins_across_the_corridor_4499() {
+    let left = vec![
+        left_line("of the harbour lights is shown on the Page", 120.0, 140.0),
+        left_line("table which lists each lamp with its", 120.0, 129.0),
+        left_line("and", 120.0, 118.0),
+    ];
+    let mut page = left.clone();
+    page.extend(right_column(140.0));
+    assert_eq!(
+        page_column_corridor(&page),
+        None,
+        "the columns leave a gutter wider than the page corridor accepts"
+    );
+
+    let (joined, texts) = left_column_joins_right(left, 140.0);
+    assert!(joined, "the prose runs on into the right column, got {texts:?}");
 }
 
 /// Two lines of a left-hand column that reach the corridor and open in no capital.
@@ -2228,7 +2278,7 @@ fn a_right_line_with_no_letter_or_digit_finds_no_run_on_4499() {
 #[test]
 fn a_right_hand_line_does_not_fill_a_short_line_of_a_list() {
     let left = [
-        left_line("harbor meadow lantern", 110.0, 129.0),
+        left_line("Harbor meadow lantern", 110.0, 129.0),
         column_seg("lagoon mast nectar", 307.0, COLUMN_JOIN_FULL, 129.0),
         left_line("anchor bridge cellar", 100.0, 118.0),
     ];
@@ -2244,7 +2294,7 @@ fn a_right_hand_line_does_not_fill_a_short_line_of_a_list() {
 #[test]
 fn a_short_line_that_ends_in_a_stop_above_a_lowercase_line_is_part_of_the_list() {
     let left = [
-        left_line("harbor meadow, 3 ft.", 110.0, 129.0),
+        left_line("Harbor meadow, 3 ft.", 110.0, 129.0),
         left_line("anchor bridge cellar", 100.0, 118.0),
     ];
 
