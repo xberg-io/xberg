@@ -723,7 +723,7 @@ pub(crate) mod test_support {
     }
 }
 
-#[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
+#[cfg(all(test, feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 #[path = "image_ocr/background_tests.rs"]
 pub(crate) mod background_tests;
 
