@@ -431,23 +431,223 @@ fn a_layout_page_number_beside_a_running_head_does_not_stay_without_it() {
     }
 }
 
-/// The mark of a layout note in the bottom margin goes with its words, also when it counts on from the marks above.
+/// The mark of a layout note in the bottom margin goes with its words, also when it counts on from the marks above, and
+/// when the marks are raised.
 #[test]
 fn a_layout_note_mark_in_the_bottom_margin_does_not_stay_without_its_words() {
     let media_box = [0, 0, 612, 792];
-    let mut page = with_body(Page::new(Vec::new()), 200);
-    for (mark, words) in [("41", "amber"), ("42", "barley"), ("43", "cobalt"), ("44", "dahlia")] {
-        let row = 620 + 35 * (mark.parse::<i32>().unwrap() - 41);
-        page.lines.push(cell_at(media_box, 0, Some(LAYOUT), row, 72, mark));
-        let note = format!("see the {words} ledger of the harbour office");
-        page.lines.push(cell_at(media_box, 0, Some(LAYOUT), row, 100, &note));
+    for rise in [0, 3, 5] {
+        let mut page = with_body(Page::new(Vec::new()), 200);
+        for (n, words) in ["amber", "barley", "cobalt", "dahlia"].into_iter().enumerate() {
+            let row = 620 + 35 * n as i32;
+            let mark = (41 + n).to_string();
+            page.lines
+                .push(cell_at(media_box, 0, Some(LAYOUT), row - rise, 72, &mark));
+            let note = format!("see the {words} ledger of the harbour office");
+            page.lines.push(cell_at(media_box, 0, Some(LAYOUT), row, 100, &note));
+        }
+        let pages = [page];
+        for text in ["43", "cobalt"] {
+            assert_count(
+                &pages,
+                text,
+                &format!("a note between the margins, mark raised {rise}"),
+                |_| 1,
+            );
+        }
+        for text in ["44", "dahlia"] {
+            assert_count(
+                &pages,
+                text,
+                &format!("a note in the bottom margin, mark raised {rise}"),
+                kept_with_either_setting,
+            );
+        }
     }
-    let pages = [page];
-    for text in ["43", "cobalt"] {
-        assert_count(&pages, text, "a note between the margins", |_| 1);
+}
+
+/// A page of layout numbers set flush right, each a display row and a text, beside untagged testimony.
+fn numbered_page(numbers: &[(i32, String)]) -> Page {
+    let media_box = [0, 0, 612, 792];
+    let mut lines = Vec::new();
+    for (row, number) in numbers {
+        let col = 90 - number.trim_end().len() as i32 * DIGIT_WIDTH / 100;
+        lines.push(cell_at(media_box, 0, Some(LAYOUT), *row, col, number));
+        let words = "the witness tells how the cider press turns";
+        lines.push(cell_at(media_box, 0, None, *row, 120, words));
     }
-    for text in ["44", "dahlia"] {
-        assert_count(&pages, text, "a note in the bottom margin", kept_with_either_setting);
+    Page::new(lines)
+}
+
+/// `values` from the display row `first`, one step apart.
+fn stepped(first: i32, step: i32, values: impl IntoIterator<Item = u32>) -> Vec<(i32, String)> {
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(n, value)| (first + step * n as i32, value.to_string()))
+        .collect()
+}
+
+/// Every number of the page is read in every mode.
+fn assert_all_numbers_kept(page: Page, all: &[(i32, String)], what: &str) {
+    let want: Vec<u32> = all.iter().map(|(_, number)| number.trim().parse().unwrap()).collect();
+    let bytes = pdf(&[page]);
+    for mode in MODES {
+        let content = extract(&bytes, mode);
+        assert_eq!(numbers(&content), want, "{what}, mode {mode:?}: {content}");
+    }
+}
+
+/// A number in a margin joins a column whose other numbers are not all in order.
+#[test]
+fn a_layout_line_number_joins_a_column_with_odd_rows() {
+    let row_of = |n: u32| 60 + TRANSCRIPT_STEP * (n as i32 - 1);
+    let on_own_line =
+        |values: &[u32]| -> Vec<(i32, String)> { values.iter().map(|n| (row_of(*n), n.to_string())).collect() };
+    let without_3: Vec<u32> = (1..=24).filter(|n| *n != 3).collect();
+    let mut misread = stepped(60, TRANSCRIPT_STEP, 1..=24);
+    misread[2].1 = "8".to_string();
+    let spaced: Vec<(i32, String)> = stepped(60, TRANSCRIPT_STEP, 1..=24)
+        .into_iter()
+        .map(|(row, number)| (row, number + " "))
+        .collect();
+    for (what, column) in [
+        ("no number 3", on_own_line(&without_3)),
+        ("the 3 is read as 8", misread),
+        ("1 and every fifth line", on_own_line(&[1, 5, 10, 15, 20])),
+        ("every second number", stepped(60, TRANSCRIPT_STEP, (1..=47).step_by(2))),
+        ("numbers above 255", stepped(60, TRANSCRIPT_STEP, 998..=1021)),
+        ("a space after each number", spaced),
+        ("a first step of 1.2", {
+            let mut column = stepped(74, TRANSCRIPT_STEP, 1..=22);
+            column[0].0 = 69;
+            column
+        }),
+    ] {
+        assert_all_numbers_kept(numbered_page(&column), &column, what);
+    }
+}
+
+/// Two small transcript pages above each other on one sheet: the numbers start again at the same edge.
+#[test]
+fn the_layout_line_numbers_of_two_small_pages_on_one_sheet_are_kept_in_every_mode() {
+    for first in [60, 110] {
+        let column = stepped(first, 13, (1..=25).chain(1..=25));
+        assert_all_numbers_kept(numbered_page(&column), &column, &format!("first row {first}"));
+    }
+}
+
+/// A number in the top margin over a column that it does not join follows the header setting.
+#[test]
+fn a_layout_number_off_the_line_of_the_column_follows_the_header_setting() {
+    let under = |number: &str, row: i32, column: Vec<(i32, String)>| {
+        let mut all = vec![(row, number.to_string())];
+        all.extend(column);
+        all
+    };
+    for (what, column) in [
+        ("equal numbers", stepped(60, TRANSCRIPT_STEP, [7; 20])),
+        (
+            "numbers that grow up the page",
+            stepped(60, TRANSCRIPT_STEP, (1..=24).rev()),
+        ),
+        (
+            "the next value at 1.35 steps",
+            under("1", 65, stepped(100, TRANSCRIPT_STEP, 2..=22)),
+        ),
+        (
+            "the next value at 1.5 steps",
+            under("1", 61, stepped(100, TRANSCRIPT_STEP, 2..=22)),
+        ),
+        (
+            "another value at one step",
+            under("88", 60, stepped(86, TRANSCRIPT_STEP, 2..=22)),
+        ),
+        (
+            "most numbers misread",
+            under("1", 60, stepped(86, TRANSCRIPT_STEP, [2, 3, 4, 4, 9, 5, 11])),
+        ),
+    ] {
+        let all: Vec<u32> = column.iter().map(|(_, number)| number.parse().unwrap()).collect();
+        let bytes = pdf(&[numbered_page(&column)]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert_eq!(
+                numbers(&content),
+                all[usize::from(!mode.0)..],
+                "{what}, mode {mode:?}: {content}"
+            );
+        }
+    }
+}
+
+/// The name of a reporting firm set vertically beside the line numbers, in the ways a producer draws it.
+#[test]
+fn a_vertical_firm_name_beside_layout_line_numbers_does_not_drop_the_first() {
+    const NAME: &str = "Marlowe Finch Reporting";
+    /// Turns the page a quarter turn to the left about its origin, so a line runs up the page.
+    const UPWARD: &str = "0 1 -1 0 0 0 cm";
+    let turned = |along: i32, text: &str| Line {
+        tag: Some(LAYOUT),
+        x: along,
+        y: -30,
+        text: text.to_string(),
+        state: UPWARD,
+    };
+    let letters = || NAME.chars().enumerate().filter(|(_, c)| *c != ' ');
+    let upright = |row: i32, text: String| cell_at([0, 0, 612, 792], 0, Some(LAYOUT), row, 30, &text);
+    for (what, name) in [
+        ("one turned run", vec![turned(560, NAME)]),
+        (
+            "one turned run for each letter",
+            letters()
+                .map(|(n, c)| turned(540 + 7 * n as i32, &c.to_string()))
+                .collect(),
+        ),
+        (
+            "upright letters under each other",
+            letters()
+                .map(|(n, c)| upright(90 + 9 * n as i32, c.to_string()))
+                .collect(),
+        ),
+        (
+            "upright words under each other",
+            NAME.split(' ')
+                .enumerate()
+                .map(|(n, word)| upright(112 + 11 * n as i32, word.to_string()))
+                .collect(),
+        ),
+    ] {
+        let column = stepped(60, TRANSCRIPT_STEP, 1..=24);
+        let mut page = numbered_page(&column);
+        page.lines.extend(name);
+        let bytes = pdf(&[page]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert!(numbers(&content).contains(&1), "{what}, mode {mode:?}: {content}");
+        }
+    }
+}
+
+/// Upright layout words beside three of the seven nearest numbers leave the column whole; beside four, it is a list.
+#[test]
+fn layout_words_beside_most_of_the_nearest_numbers_make_them_a_list() {
+    for (beside, kept) in [(1, true), (3, true), (4, false)] {
+        let column = stepped(60, TRANSCRIPT_STEP, 1..=24);
+        let mut page = numbered_page(&column);
+        for (row, _) in &column[1..=beside] {
+            page.lines
+                .push(cell_at([0, 0, 612, 792], 0, Some(LAYOUT), *row, 500, "Exhibit"));
+        }
+        let bytes = pdf(&[page]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert_eq!(
+                numbers(&content).contains(&1),
+                kept || mode.0,
+                "words beside {beside}, mode {mode:?}: {content}"
+            );
+        }
     }
 }
 
