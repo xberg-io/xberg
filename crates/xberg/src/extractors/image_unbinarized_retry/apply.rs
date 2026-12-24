@@ -491,8 +491,8 @@ fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
 /// The noise filter takes a line out of the text only, so such a change has no line to replace. A line counts
 /// as missing when most of its words are and `text` does not hold its letters and digits in one run. In doubt
 /// it stays out: a line that `text` holds in another shape does not print two times. Rows of a table print in
-/// the table, so their words do not count. A line inside a
-/// table, or matched to a table cell, stays with its table.
+/// the table, so their words do not count. A line inside a table stays with its table, and so does a line
+/// matched to a cell of a table with no box.
 fn with_missing_lines<'a>(
     new_lines: &'a [NewLine],
     text: &str,
@@ -510,7 +510,10 @@ fn with_missing_lines<'a>(
     let shown_run = words_in(text).concat();
     let mut lines = Cow::Borrowed(new_lines);
     for change in unplaced {
-        if change.table_cell.is_some()
+        if change
+            .table_cell
+            .as_ref()
+            .is_some_and(|cell| cell.table_bounds.is_none())
             || in_a_table(&change.bounds, tables)
             || shown_run.contains(&words_in(&change.old_text).concat())
         {
