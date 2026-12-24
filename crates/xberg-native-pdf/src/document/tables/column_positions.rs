@@ -194,7 +194,8 @@ mod tests {
     #[test]
     fn a_group_under_no_column_or_under_two_keeps_the_tags() {
         assert_eq!(places(&[&[A, B, D], &[A, (112.0, 128.0), D]]), None);
-        assert_eq!(places(&[&[A, B, D], &[A, (100.0, 135.0)]]), None);
+        // It starts where the third column does, so only the second column it reaches holds it back. ~keep
+        assert_eq!(places(&[&[A, B, D], &[A, (90.0, 135.0)]]), None);
     }
 
     #[test]
