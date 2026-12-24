@@ -54,6 +54,13 @@ async fn with_layout_detection_the_lines_around_the_table_print_too() {
     .await
     .expect("extract the hidden-layer scan with layout detection");
     let [document] = <[_; 1]>::try_from(output.results).expect("one document");
+    assert!(
+        !document.processing_warnings.iter().any(|warning| warning.source == "layout"),
+        "layout detection must run for this test: {:?}",
+        document.processing_warnings
+    );
+    // Without layout detection this page prints no table. The repeated table values are a known limit (#4825). ~keep
+    assert_eq!(document.content.matches("| --- |").count(), 1, "{}", document.content);
     // The first line is in the hidden layer; the second is body text that only the read holds.
     for held in [
         "The property is 3-year property",

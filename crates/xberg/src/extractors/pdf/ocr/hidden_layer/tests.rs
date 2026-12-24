@@ -1054,16 +1054,24 @@ fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
     use crate::types::Table;
 
     let tables = [Table {
-        cells: vec![vec!["North".into(), "214".into()]],
+        cells: vec![
+            vec!["Table Yearly B-2.".into(), "Delivery Depot Basis Count".into(), "Method".into()],
+            vec!["North".into(), "214".into()],
+        ],
         ..Default::default()
     }];
     let layer = "Table B-2. Delivery Count Method\nYearly Depot Basis";
     let read = "| Table Yearly B-2. | Delivery Depot Basis Count | Method |\n| North | 214 | 381 |";
+    let noted = "Counts close at noon\n| Table Yearly B-2. | Delivery Depot Basis Count | Method |\n| North | 214 |";
     for (native, text, typed, expected) in [
         (layer, read, &tables[..], true),
         (layer, read, &tables[..0], false),
         ("Table B-2. Missing", read, &tables[..], false),
         ("North North", read, &tables[..], false),
+        ("Counts Counts", "Counts once\n| North | 214 |", &tables[..], false),
+        ("Counts Counts", "Counts Counts again\n| North | 214 |", &tables[..], true),
+        ("Counts close at noon\nTable B-2.", noted, &tables[..], true),
+        ("noon close at Counts\nTable B-2.", noted, &tables[..], false),
         ("Table B-2.", "| Table B-2. |", &tables[..], false),
         ("", read, &tables[..], false),
     ] {

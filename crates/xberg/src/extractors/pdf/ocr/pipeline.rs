@@ -5276,8 +5276,8 @@ impl MixedOcrContext<'_> {
         }
         // A table read that only the table rule accepts prints from its page document. The rebuild from the
         // layout paragraphs drops lines outside the table, which can be the words of the hidden layer. ~keep
-        #[cfg(all(feature = "ocr", feature = "layout-types", not(target_arch = "wasm32")))]
-        if self.probing_hidden_layer && self.config.layout.is_some() {
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        if self.probing_hidden_layer && self.mixed_route_layout_active {
             for boundary in self.boundaries {
                 let page = boundary.page_number;
                 if let Some(native) = self.native_text.get(boundary.byte_start..boundary.byte_end)

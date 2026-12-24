@@ -1,4 +1,4 @@
-Synthetic scans for issue #4994. A script writes a born-digital page with two ruled tables and a
+Synthetic scans for issue #4994. `gen_scans.py` writes a born-digital page with two ruled tables and a
 caption that stands over the columns of the first one. `pdftoppm -gray -r 150` makes the picture, and a
 render-mode-3 Helvetica layer holds the first three lines of the page.
 
