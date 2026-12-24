@@ -251,6 +251,48 @@ fn a_script_nested_to_the_end_of_another_closes_first_in_the_table_markdown() {
 }
 
 #[test]
+fn bold_marks_in_a_table_cell_stay_on_their_words() {
+    let mut wrong = Vec::new();
+    for (rows, expected) in [
+        ("**Total** | 5", "| **Total** | 5 |"),
+        ("one<br>**Total** amount | 5", "| one<br>**Total** amount | 5 |"),
+        ("one<br>**Total** | **sum**", "| one<br>**Total** | **sum** |"),
+        ("**Total** | 10<sup>6</sup>", "| **Total** | 10<sup>6</sup> |"),
+        (
+            "**Total** | 5 |\n| H<sub>2</sub>O | 1",
+            "| **Total** | 5 |\n| H<sub>2</sub>O | 1 |",
+        ),
+    ] {
+        let written = markdown(&format!("| A | B |\n| --- | --- |\n| {rows} |\n"));
+        let body: Vec<&str> = written
+            .lines()
+            .skip_while(|line| !line.starts_with("| --- |"))
+            .skip(1)
+            .collect();
+        let actual = body.join("\n").trim_end().to_string();
+        if actual != expected {
+            wrong.push(format!("expected {expected}\n  actual {actual}"));
+        }
+    }
+    assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn bold_and_scripts_in_marked_table_cells_keep_their_ranges() {
+    let document = markdown_ocr_document(
+        "| A | B |\n| --- | --- |\n| **one<br>two** | x<sup>2</sup> **y** |",
+        None,
+    )
+    .unwrap()
+    .expect("structure");
+    assert_eq!(document.tables[0].cells, [["A", "B"], ["one\ntwo", "x2 y"]]);
+    assert_eq!(
+        crate::table_to_markdown(&document.tables[0]),
+        "| A | B |\n| --- | --- |\n| **one**<br>**two** | x<sup>2</sup> **y** |\n"
+    );
+}
+
+#[test]
 fn a_backslash_before_an_angle_bracket_cannot_unescape_it_in_the_table_markdown() {
     let document = markdown_ocr_document("| A |\n|---|\n| x<sup>2</sup> \\\\<script> |", None)
         .unwrap()

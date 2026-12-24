@@ -925,7 +925,7 @@ impl<'doc> TextExtractor<'doc> {
 
                 let mut is_excluded_layer = false;
 
-                if let Some(props_dict) = self.resolve_bdc_properties(&properties) {
+                if let Some((props_dict, props_ref)) = self.resolve_bdc_properties_with_ref(&properties) {
                     if let Some(mcid_obj) = props_dict.get("MCID") {
                         // Same id-space contract as the structure-tree side:
                         // wrapping would alias a malformed id onto a real MCID. ~keep
@@ -967,7 +967,7 @@ impl<'doc> TextExtractor<'doc> {
                     //  - Direct OCG: << /Type /OCG /Name /LayerName >>
                     //  - OCMD:       << /Type /OCMD /OCGs [refs...] /P /policy >> ~keep
                     if tag == "OC" && !self.excluded_layers.is_empty() {
-                        is_excluded_layer = self.check_ocg_excluded(&props_dict);
+                        is_excluded_layer = self.check_ocg_excluded(&props_dict, props_ref);
                     }
                 }
 

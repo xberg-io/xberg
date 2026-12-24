@@ -192,7 +192,7 @@ fn alphanumeric_token_retention(layout_text: &str, whole_image_text: &str) -> f6
     retained as f64 / whole_image_tokens.len() as f64
 }
 
-#[cfg(any(test, all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm"))))]
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 fn alphanumeric_token_retention_excluding(
     layout_text: &str,
     whole_image_text: &str,
