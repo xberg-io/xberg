@@ -148,10 +148,12 @@ fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)>
     let printed = occurrences(open.iter().map(|line| &line.words));
     // OCR can miss a line beside the table that repeats words of it, and the page can print that line
     // from the text layer. The read then has these words in the box only, so a line leaves only beside
-    // another line of the read in its block, and a line of one word only between two of them. ~keep
+    // another line of the read in its block, and a line of one word only between two of them. A line
+    // of which OCR missed a sign is still a line of the read. ~keep
+    let read_inside: HashSet<Vec<String>> = read.inside.iter().map(|line| sorted_tokens(line)).collect();
     let in_read: HashSet<(usize, usize)> = open
         .iter()
-        .filter(|line| inside.contains_key(&in_order(&line.words)))
+        .filter(|line| read_inside.contains(&line.tokens))
         .map(|line| (line.paragraph, line.line))
         .collect();
     let beside_the_read = |line: &PageLine| {
