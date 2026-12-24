@@ -5,27 +5,85 @@
 //! a cell. The cells have no space glyph between them, so the span's text fuses
 //! neighbouring values (`3` and `0` become `30`) and its single advance covers every
 //! cell. Splitting on the measured glyph advances keeps each cell's own box and text.
+//!
+//! A drawn space widened by word spacing (`Tw`) is not such a gap: it is the producer's own
+//! word separator, so the neighbours cannot fuse and the line stays one span.
 
 use super::*;
-use std::ops::Range;
+use crate::layout::TextStyles;
+use std::collections::HashSet;
 
 /// Multiple of the font size above which the advance from one glyph origin to the next
 /// is a cell or column gap rather than spacing inside a word.
 const CELL_GAP_FONT_SIZE_RATIO: f32 = 2.0;
 
-pub(super) fn split_spans_at_glyph_gaps(spans: Vec<TextSpan>) -> Vec<TextSpan> {
+pub(super) fn split_spans_at_glyph_gaps(spans: Vec<TextSpan>, word_spaced: &HashSet<usize>) -> Vec<TextSpan> {
     spans
         .into_iter()
-        .flat_map(|span| match split_span_at_glyph_gaps(&span) {
-            Some(pieces) => pieces,
-            None => vec![span],
+        .flat_map(|span| {
+            let word_spaced = span.word_spacing > 0.0 || word_spaced.contains(&span.sequence);
+            split_span_at_glyph_gaps(span, word_spaced)
         })
         .collect()
 }
 
-fn split_span_at_glyph_gaps(span: &TextSpan) -> Option<Vec<TextSpan>> {
+/// A span's per-glyph data, moved out of it so that cloning what is left for each piece costs the
+/// same however long the span is.
+struct Glyphs {
+    text: String,
+    chars: Vec<(usize, char)>,
+    positions: Vec<f32>,
+    char_x_offsets: Vec<f32>,
+    inferred_space_offsets: Vec<usize>,
+    style: Option<TextStyles>,
+    ink_end: Option<f32>,
+    last_visible: Option<usize>,
+}
+
+fn split_span_at_glyph_gaps(mut span: TextSpan, word_spaced: bool) -> Vec<TextSpan> {
+    let Some((chars, positions, positions_from_offsets)) = measure_glyphs(&span) else {
+        return vec![span];
+    };
+    let threshold = span.font_size * CELL_GAP_FONT_SIZE_RATIO;
+    let segments = visible_segments(&span, &chars, &positions, threshold, word_spaced);
+    if segments.len() < 2 {
+        return vec![span];
+    }
+    let median_width = glyph_width_median(&span, &chars, &positions, threshold);
+    let ink_end = span.ink_x_range().map(|(_, end)| end);
+    let last_visible = last_visible_char(&chars);
+    span.char_widths = Vec::new();
+    let glyphs = Glyphs {
+        text: std::mem::take(&mut span.text),
+        char_x_offsets: std::mem::take(&mut span.char_x_offsets),
+        inferred_space_offsets: std::mem::take(&mut span.inferred_space_offsets),
+        style: span.style.take(),
+        chars,
+        positions,
+        ink_end,
+        last_visible,
+    };
+    let had_ink = ink_end.is_some();
+    segments
+        .into_iter()
+        .map(|(first, last)| {
+            let mut piece = build_piece(&span, &glyphs, first, last, threshold, median_width);
+            if !positions_from_offsets {
+                piece.char_x_offsets.clear();
+            }
+            piece.set_ink_x_range(had_ink.then_some((piece.bbox.x, piece.bbox.x + piece.bbox.width)));
+            piece
+        })
+        .collect()
+}
+
+type MeasuredGlyphs = (Vec<(usize, char)>, Vec<f32>, bool);
+
+/// The characters and glyph origins of a span that can be split, or `None` for one that cannot.
+fn measure_glyphs(span: &TextSpan) -> Option<MeasuredGlyphs> {
     let chars: Vec<(usize, char)> = span.text.char_indices().collect();
     if chars.len() < 2
+        || span.text.len() > MAX_WORD_SPLIT_BYTES
         || span.wmode != 0
         || span.rotation_degrees != 0.0
         || span.mirrored
@@ -37,28 +95,40 @@ fn split_span_at_glyph_gaps(span: &TextSpan) -> Option<Vec<TextSpan>> {
         return None;
     }
     let (positions, positions_from_offsets) = glyph_positions(span, chars.len())?;
-    let threshold = span.font_size * CELL_GAP_FONT_SIZE_RATIO;
-    let median_width = glyph_width_median(span, &chars, &positions, threshold);
-    let mut pieces = Vec::new();
+    Some((chars, positions, positions_from_offsets))
+}
+
+/// The first and last visible character of each run of glyphs between two cell gaps.
+fn visible_segments(
+    span: &TextSpan,
+    chars: &[(usize, char)],
+    positions: &[f32],
+    threshold: f32,
+    word_spaced: bool,
+) -> Vec<(usize, usize)> {
+    let mut segments = Vec::new();
     let mut start = 0;
-    for index in 1..chars.len() {
-        if positions[index] - positions[index - 1] > threshold {
-            if let Some(mut piece) = build_piece(span, &chars, &positions, start..index, threshold, median_width) {
-                if !positions_from_offsets {
-                    piece.char_x_offsets.clear();
-                }
-                pieces.push(piece);
+    for index in 1..=chars.len() {
+        if index == chars.len()
+            || (positions[index] - positions[index - 1] > threshold
+                && !(word_spaced && is_drawn_space(span, chars[index - 1])))
+        {
+            let visible = |index: &usize| !chars[*index].1.is_whitespace();
+            if let Some(first) = (start..index).find(visible)
+                && let Some(last) = (start..index).rev().find(visible)
+            {
+                segments.push((first, last));
             }
             start = index;
         }
     }
-    if let Some(mut piece) = build_piece(span, &chars, &positions, start..chars.len(), threshold, median_width) {
-        if !positions_from_offsets {
-            piece.char_x_offsets.clear();
-        }
-        pieces.push(piece);
-    }
-    (pieces.len() > 1).then_some(pieces)
+    segments
+}
+
+/// Whether the character is a space the file itself draws, which word spacing widens. An
+/// inferred space stands for a positioning gap, which may well separate two cells.
+fn is_drawn_space(span: &TextSpan, (offset, ch): (usize, char)) -> bool {
+    ch == ' ' && span.inferred_space_offsets.binary_search(&offset).is_err()
 }
 
 /// Glyph origins for `span` and whether they are its original `char_x_offsets` rather than
@@ -111,65 +181,51 @@ fn last_visible_char(chars: &[(usize, char)]) -> Option<usize> {
 }
 
 fn build_piece(
-    span: &TextSpan,
-    chars: &[(usize, char)],
-    positions: &[f32],
-    range: Range<usize>,
+    shell: &TextSpan,
+    glyphs: &Glyphs,
+    first: usize,
+    last: usize,
     threshold: f32,
     median_width: f32,
-) -> Option<TextSpan> {
-    let first = range.clone().find(|&index| !chars[index].1.is_whitespace())?;
-    let last = range.rev().find(|&index| !chars[index].1.is_whitespace())?;
-    let byte_start = chars[first].0;
-    let byte_end = chars[last].0 + chars[last].1.len_utf8();
-    let x = positions[first];
+) -> TextSpan {
+    let byte_start = glyphs.chars[first].0;
+    let byte_end = glyphs.chars[last].0 + glyphs.chars[last].1.len_utf8();
+    let x = glyphs.positions[first];
     let glyph_widths: Vec<f32> = (first..=last)
         .map(|index| {
             if index < last {
-                positions[index + 1] - positions[index]
+                glyphs.positions[index + 1] - glyphs.positions[index]
             } else {
-                last_glyph_width(span, chars, positions, index, threshold, median_width)
+                last_glyph_width(glyphs, index, threshold, median_width)
             }
         })
         .collect();
     let width: f32 = glyph_widths.iter().sum();
-    let right = x + width;
-    let mut piece = span.clone();
-    piece.text = span.text[byte_start..byte_end].to_string();
+    let mut piece = shell.clone();
+    piece.text = glyphs.text[byte_start..byte_end].to_string();
     piece.bbox.x = x;
     piece.bbox.width = width;
     piece.char_widths = glyph_widths;
-    piece.char_x_offsets = if span.char_x_offsets.len() == chars.len() {
-        span.char_x_offsets[first..=last].to_vec()
+    piece.char_x_offsets = if glyphs.char_x_offsets.len() == glyphs.chars.len() {
+        glyphs.char_x_offsets[first..=last].to_vec()
     } else {
         Vec::new()
     };
-    piece.inferred_space_offsets = span
-        .inferred_space_offsets
-        .iter()
-        .copied()
-        .filter(|&offset| offset >= byte_start && offset < byte_end)
-        .map(|offset| offset - byte_start)
-        .collect();
-    piece.style = span.style.as_ref().and_then(|style| style.slice(first, last + 1));
-    let had_ink = span.ink_x_range().is_some();
-    piece.set_ink_x_range(had_ink.then_some((x, right)));
-    if piece.split_boundary_before || first > 0 {
+    let inferred = &glyphs.inferred_space_offsets;
+    let from = inferred.partition_point(|&offset| offset < byte_start);
+    let to = inferred.partition_point(|&offset| offset < byte_end);
+    piece.inferred_space_offsets = inferred[from..to].iter().map(|offset| offset - byte_start).collect();
+    piece.style = glyphs.style.as_ref().and_then(|style| style.slice(first, last + 1));
+    if first > 0 {
         piece.split_boundary_before = true;
     }
-    Some(piece)
+    piece
 }
 
-fn last_glyph_width(
-    span: &TextSpan,
-    chars: &[(usize, char)],
-    positions: &[f32],
-    index: usize,
-    threshold: f32,
-    median_width: f32,
-) -> f32 {
-    if Some(index) == last_visible_char(chars)
-        && let Some((_, ink_end)) = span.ink_x_range()
+fn last_glyph_width(glyphs: &Glyphs, index: usize, threshold: f32, median_width: f32) -> f32 {
+    let positions = &glyphs.positions;
+    if Some(index) == glyphs.last_visible
+        && let Some(ink_end) = glyphs.ink_end
     {
         let width = ink_end - positions[index];
         if width.is_finite() && width > 0.0 {
@@ -231,7 +287,7 @@ mod tests {
     fn trailing_whitespace_after_a_gap_does_not_abort_the_split() {
         let span = span_with_glyphs("30   ", vec![5.0; 5], vec![0.0, 100.0, 200.0, 205.0, 210.0]);
 
-        let pieces = split_spans_at_glyph_gaps(vec![span]);
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new());
         let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
 
         assert_eq!(texts, vec!["3", "0"]);
@@ -240,10 +296,33 @@ mod tests {
     }
 
     #[test]
+    fn a_drawn_space_widened_by_word_spacing_keeps_one_span() {
+        let mut span = span_with_glyphs("A B", vec![5.0, 55.0, 5.0], Vec::new());
+        span.word_spacing = 50.0;
+
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new());
+
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].text, "A B");
+    }
+
+    #[test]
+    fn an_inferred_space_over_a_cell_gap_splits_despite_word_spacing() {
+        let mut span = span_with_glyphs("3 0", vec![5.0, 55.0, 5.0], Vec::new());
+        span.word_spacing = 50.0;
+        span.inferred_space_offsets = vec![1];
+
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new());
+        let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+
+        assert_eq!(texts, vec!["3", "0"]);
+    }
+
+    #[test]
     fn non_monotonic_offsets_fall_back_to_widths_and_drop_the_offsets() {
         let span = span_with_glyphs("30", vec![50.0, 5.0], vec![5.0, 0.0]);
 
-        let pieces = split_spans_at_glyph_gaps(vec![span]);
+        let pieces = split_spans_at_glyph_gaps(vec![span], &HashSet::new());
         let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
 
         assert_eq!(texts, vec!["3", "0"]);

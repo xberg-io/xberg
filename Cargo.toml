@@ -10,7 +10,6 @@ members = [
     "crates/xberg-native-pdf",
     "crates/xberg-node",
     "crates/xberg-paddle-ocr",
-    "crates/xberg-pdfium-render",
     "crates/xberg-php",
     "crates/xberg-py",
     "crates/xberg-tesseract",
@@ -108,11 +107,10 @@ once_cell = "1.21.4"
 
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "api-24"] }
 parking_lot = "0.13.0"
-# Our fork of pdfium-render. `package =` keeps the extern crate name `pdfium_render`
-# (matches the `[lib] name = "pdfium_render"` in crates/xberg-pdfium-render/Cargo.toml),
-# so any `use pdfium_render::...` call site is unaffected. Path dependency inside the
-# workspace; needs no [patch.crates-io] entry (see the note above that block).
-pdfium-render = { package = "xberg-pdfium-render", path = "./crates/xberg-pdfium-render", version = "2.0.0" }
+# The `pdfium_<build>` feature selects a binding set. 0.9.8 has none for the pinned build 7678, so it
+# takes 7543, whose `FPDF_*` declarations 7678 provides unchanged (`mise run pdfium:check`).
+# `thread_safe` is required: without it `Pdfium::new` never initialises the library.
+pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_7543", "thread_safe"] }
 rayon = "1.12.0"
 reqwest = { version = "0.13.5", default-features = false }
 # SVG rendering (resvg re-exports tiny_skia and usvg; default-features = false

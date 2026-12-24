@@ -757,6 +757,11 @@ fn apply_bfrange_section(cmap: &mut CMap, section: &str, budget: &mut usize) {
         };
         tracing::trace!("ToUnicode bfrange: {} mappings parsed", mappings.len());
         for (src, dst) in mappings {
+            // `insert` still overwrites a full map, so later entries on the same line stop here too. ~keep
+            if cmap.is_full() {
+                capped = true;
+                break;
+            }
             cmap.insert(src, dst);
         }
     });

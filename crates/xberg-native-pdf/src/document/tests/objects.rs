@@ -1076,3 +1076,24 @@ fn page_without_resources_shares_an_empty_dictionary() {
 
     assert_eq!(resources.as_dict().map(|dict| dict.is_empty()), Some(true));
 }
+
+/// An object stream refused for its own dictionary never loads the objects its parameters name.
+#[test]
+fn a_malformed_object_stream_does_not_load_its_decode_parameters() {
+    let pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /ObjStm /First 0 /Filter /LZWDecode /DecodeParms 2 0 R /Length 0 >>\n\
+        stream\n\nendstream\nendobj\n2 0 obj\n<< /EarlyChange 0 >>\nendobj\n\
+        3 0 obj\n<< /Type /Catalog /Pages 4 0 R >>\nendobj\n4 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+        trailer\n<< /Root 3 0 R >>\n%%EOF\n";
+    let doc = PdfDocument::from_bytes(pdf.to_vec()).expect("open");
+    doc.object_cache.lock_or_recover().clear();
+    *doc.objstm_recovery_done.lock_or_recover() = false;
+
+    doc.recover_from_object_streams();
+
+    let cache = doc.object_cache.lock_or_recover();
+    assert!(
+        cache.get_shared(&ObjectRef::new(1, 0)).is_some(),
+        "the sweep read the stream"
+    );
+    assert!(cache.get_shared(&ObjectRef::new(2, 0)).is_none());
+}

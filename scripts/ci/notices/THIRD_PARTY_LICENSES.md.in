@@ -73,7 +73,7 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
 - **Feature:** `pdf-pdfium`. The engine `dlopen`s `libpdfium.so`/`pdfium.dll`/`libpdfium.dylib`
   from the release archive at PDFium revision {{pdfium_revision}}; the revision and every asset
   digest are pinned in `scripts/pdfium-runtime-checksums.sha256`.
-- **License:** BSD-3-Clause, reproduced from `crates/xberg-pdfium-render/include/LICENSE.pdfium`
+- **License:** BSD-3-Clause, reproduced from `scripts/ci/notices/vendored/pdfium/LICENSE`
   below.
 
 ## mimalloc (musl CLI) — MIT
