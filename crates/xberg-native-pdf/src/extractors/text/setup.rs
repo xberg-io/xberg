@@ -75,7 +75,7 @@ impl<'doc> TextExtractor<'doc> {
             marked_content_stack: Vec::new(),
             saw_reversed_chars: false,
             inside_artifact: false,
-            excluded_layers: HashSet::new(),
+            excluded_layers: crate::optional_content::ExcludedLayers::new(),
             inside_excluded_layer: false,
             inside_placed_pdf: false,
             placed_pdf_keep: false,
@@ -255,6 +255,12 @@ impl<'doc> TextExtractor<'doc> {
     /// Content within BDC/EMC scopes tagged "OC" whose OCG /Name matches one of
     /// the provided names will be suppressed during text extraction.
     pub fn set_excluded_layers(&mut self, layers: HashSet<String>) {
+        self.excluded_layers = crate::optional_content::ExcludedLayers::from_names(layers);
+    }
+
+    /// Set optional-content layers to exclude, preserving object identity for
+    /// default-off groups.
+    pub(crate) fn set_excluded_layer_set(&mut self, layers: crate::optional_content::ExcludedLayers) {
         self.excluded_layers = layers;
     }
 
