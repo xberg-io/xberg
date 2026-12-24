@@ -63,7 +63,7 @@ impl PageRenderer {
         // only short-circuit cheaply for simple OCG refs, which the
         // optional_content module handles internally. ~keep
         if tag == "OC" {
-            is_excluded = crate::optional_content::resolve_and_check_ocg_excluded(
+            is_excluded = crate::optional_content::resolve_and_check_ocg_excluded_in(
                 properties,
                 Some(resources),
                 Some(doc),

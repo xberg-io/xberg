@@ -2600,7 +2600,10 @@ struct MarkedContentContext {
     /// AFTER an inner EMC must still attribute to its enclosing
     /// MCID-bearing scope (the PDF spec specifies marked-content
     /// nesting at §14.6).
-    own_mcid: Option<u32>,
+    ///
+    /// Kept with the content stream that opened the sequence: a Form XObject drawn inside it
+    /// inherits the id, which still belongs to the outer stream (ISO 32000-1 §14.7.4.3). ~keep
+    own_mcid: Option<(u32, crate::structure::McidScope)>,
 }
 
 /// Text extractor that processes content streams.
@@ -2701,11 +2704,12 @@ pub struct TextExtractor<'doc> {
     /// Per PDF Spec Section 14.6, artifact content should be excluded from text extraction.
     /// This flag is true when any ancestor in the marked_content_stack has is_artifact=true.
     inside_artifact: bool,
-    /// Layer names (Optional Content Groups) to exclude from extraction.
+    /// Optional-content layers to exclude from extraction.
     ///
-    /// When a BDC operator with tag "OC" references an OCG whose /Name matches
-    /// one of these entries, all content within that marked content scope is suppressed.
-    excluded_layers: HashSet<String>,
+    /// When a BDC operator with tag "OC" references an excluded OCG (by object
+    /// identity or caller-supplied name), all content within that marked content
+    /// scope is suppressed.
+    excluded_layers: crate::optional_content::ExcludedLayers,
     /// Whether we're currently inside an excluded OCG layer.
     ///
     /// True when any ancestor in the marked_content_stack has is_excluded_layer=true.

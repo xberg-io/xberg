@@ -113,6 +113,15 @@ impl PdfDocument {
     /// bounding box. These spans merge naturally with content stream spans and get positioned
     /// correctly by existing layout algorithms.
     pub(super) fn extract_widget_spans(&self, page_index: usize) -> Vec<TextSpan> {
+        let excluded_layers = crate::optional_content::compute_default_off_layers(self);
+        self.extract_widget_spans_with_layers(page_index, &excluded_layers)
+    }
+
+    pub(super) fn extract_widget_spans_with_layers(
+        &self,
+        page_index: usize,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> Vec<TextSpan> {
         use crate::extractors::forms::field_flags;
 
         let summary = match self.page_annotation_summary(page_index) {
@@ -136,9 +145,15 @@ impl PdfDocument {
                 continue;
             }
 
-            // Check /F flags — skip invisible/hidden/noview annotations
-            // Bit 1 (0x1) = Invisible, Bit 2 (0x2) = Hidden, Bit 6 (0x20) = NoView ~keep
-            if self.annotation_is_suppressed(dict) {
+            // A Widget is a standard annotation type, so `Invisible` does not hide it;
+            // `Hidden` and `NoView` still do (ISO 32000-1 Table 165). ~keep
+            if self.widget_is_suppressed(dict) {
+                continue;
+            }
+            if dict
+                .get("OC")
+                .is_some_and(|oc| crate::optional_content::annotation_is_excluded_in(oc, self, excluded_layers))
+            {
                 continue;
             }
 
@@ -694,17 +709,27 @@ impl PdfDocument {
         annotation: &crate::annotations::Annotation,
         excluded_layers: &std::collections::HashSet<String>,
     ) -> Option<String> {
+        let layers = crate::optional_content::ExcludedLayers::from_names(excluded_layers.clone());
+        self.extract_annotation_appearance_text_with_layers(annotation, &layers)
+    }
+
+    /// Like [`Self::extract_annotation_appearance_text`], with identity-aware layers.
+    pub fn extract_annotation_appearance_text_with_layers(
+        &self,
+        annotation: &crate::annotations::Annotation,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> Option<String> {
         self.extract_text_from_ap_stream_filtered(annotation.raw_dict.as_deref()?, excluded_layers)
     }
 
     fn extract_text_from_ap_stream(&self, annot_dict: &std::collections::HashMap<String, Object>) -> Option<String> {
-        self.extract_text_from_ap_stream_filtered(annot_dict, &std::collections::HashSet::new())
+        self.extract_text_from_ap_stream_filtered(annot_dict, &crate::optional_content::ExcludedLayers::new())
     }
 
     fn extract_text_from_ap_stream_filtered(
         &self,
         annot_dict: &std::collections::HashMap<String, Object>,
-        excluded_layers: &std::collections::HashSet<String>,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
     ) -> Option<String> {
         use crate::extractors::TextExtractor;
 
@@ -731,7 +756,7 @@ impl PdfDocument {
 
         let mut extractor = TextExtractor::new();
         if !excluded_layers.is_empty() {
-            extractor.set_excluded_layers(excluded_layers.clone());
+            extractor.set_excluded_layer_set(excluded_layers.clone());
         }
 
         // Load fonts from the AP/N stream's own /Resources. No resources on

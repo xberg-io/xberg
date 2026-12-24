@@ -51,8 +51,9 @@ pub(crate) fn extract_form_fields(doc: &mut NativeDocument, truncated: bool) -> 
     match acroform_fields {
         Ok(native_fields) => {
             let pages = FormExtractor::field_page_indices(&doc.doc, &native_fields);
+            let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_layers(&doc.doc);
             for (index, field) in native_fields.iter().enumerate() {
-                if FormExtractor::field_is_hidden(&doc.doc, field) {
+                if FormExtractor::field_is_hidden_with_layers(&doc.doc, field, &excluded_layers) {
                     hidden_indices.insert(index);
                 }
             }
