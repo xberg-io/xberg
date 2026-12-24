@@ -983,7 +983,8 @@ fn a_table_change_updates_only_its_cell_and_markdown_occurrence() {
         table_cell: Some(table_cell_location(1, 0, 0)),
         words: lines[0].words.clone(),
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    let retry_text = change.new_text.clone();
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
     assert_eq!(
         primary.tables[0].cells,
         [
@@ -1045,7 +1046,8 @@ fn a_line_change_without_table_provenance_leaves_table_cells_alone() {
         table_cell: None,
         words: lines[0].words.clone(),
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    let retry_text = change.new_text.clone();
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
     assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
     assert_eq!(primary.content, crate::table_to_markdown(&primary.tables[0]).trim_end());
 }
@@ -1076,7 +1078,8 @@ fn a_table_change_ignores_a_location_with_another_table_identity() {
         table_cell: Some(table_cell_location(0, 0, 0)),
         words: lines[0].words.clone(),
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    let retry_text = change.new_text.clone();
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
     assert_eq!(primary.tables[0].cells, vec![vec!["Alpha".to_owned()]]);
 }
 
@@ -2352,7 +2355,8 @@ fn of_two_rows_alike_only_the_changed_one_takes_new_word_boxes() {
         table_cell: None,
         words,
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    let retry_text = change.new_text.clone();
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
     let sizes: Vec<usize> = word_lines_of(&primary).iter().map(Vec::len).collect();
     assert_eq!(sizes, [2, 3], "{:?}", word_lines_of(&primary));
 }
@@ -2565,6 +2569,77 @@ fn a_changed_line_that_only_the_elements_hold_still_prints_once() {
 }
 
 #[test]
+fn a_changed_line_that_the_second_read_does_not_show_is_not_added() {
+    let mut primary = read_with_a_filtered_line();
+    let mut candidate = candidate_document();
+    candidate.content = "echo golf".to_owned();
+    let shown = primary.content.clone();
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, shown);
+}
+
+/// The letters of the lost line `ho go` stand inside the words `echo golf`. ~keep
+#[test]
+fn a_short_line_whose_letters_stand_inside_other_words_is_added() {
+    let mut primary = document(&[
+        (
+            "ho go",
+            [10, 10, 300, 40],
+            &[("ho", [10, 10, 70, 40]), ("go", [230, 10, 300, 40])],
+        ),
+        SHOWN_LINE,
+    ]);
+    let shown = document(&[SHOWN_LINE]);
+    primary.content = shown.content;
+    primary.ocr_internal_document = None;
+    let candidate = document(&[(
+        "ho now go",
+        [10, 10, 300, 40],
+        &[
+            ("ho", [10, 10, 70, 40]),
+            ("now", [150, 10, 220, 40]),
+            ("go", [230, 10, 300, 40]),
+        ],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "ho now go\necho golf");
+}
+
+#[test]
+fn a_line_that_the_second_read_only_corrects_prints_once_with_the_correction() {
+    let mut primary = read_with_a_filtered_line();
+    let elements = primary.ocr_elements.as_mut().expect("elements of the first read");
+    for element in elements.iter_mut().filter(|element| element.text == "bravo") {
+        element.text = "brav".to_owned();
+    }
+    for element in elements
+        .iter_mut()
+        .filter(|element| element.text == "alpha bravo delta")
+    {
+        element.text = "alpha brav delta".to_owned();
+    }
+    let candidate = document(&[(
+        "alpha bravo delta",
+        [10, 10, 300, 40],
+        &[
+            ("alpha", [10, 10, 70, 40]),
+            ("bravo", [80, 10, 140, 40]),
+            ("delta", [230, 10, 300, 40]),
+        ],
+    )]);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "alpha bravo delta\n\necho golf");
+    let internal = primary.ocr_internal_document.as_ref().expect("internal document");
+    let [added, kept] = internal.elements.as_slice() else {
+        panic!("two elements, got {}", internal.elements.len());
+    };
+    assert_eq!((added.text.as_str(), added.page), ("alpha bravo delta", kept.page));
+    let elements = primary.ocr_elements.as_deref().expect("elements");
+    assert!(elements.iter().any(|element| element.text == "bravo"));
+    assert!(elements.iter().all(|element| element.text != "brav"));
+}
+
+#[test]
 fn a_changed_line_that_only_the_elements_hold_goes_into_text_without_a_document() {
     let mut primary = read_with_a_filtered_line();
     primary.ocr_internal_document = None;
@@ -2650,7 +2725,8 @@ fn a_changed_line_outside_a_table_is_added_even_when_it_is_matched_to_a_cell() {
         table_cell: Some(location),
         words: lines[0].words.clone(),
     };
-    apply::apply_changes(&mut primary, &lines, &[change], &[]);
+    let retry_text = change.new_text.clone();
+    apply::apply_changes(&mut primary, &lines, &[change], &[], &retry_text);
     assert_eq!(
         primary.content.lines().filter(|line| *line == "Delta").count(),
         1,

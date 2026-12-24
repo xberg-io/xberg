@@ -353,6 +353,7 @@ fn apply_internal_changes(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    retry_text: &str,
 ) {
     let original_content = primary.content.clone();
     let tables = primary.tables.clone();
@@ -361,21 +362,28 @@ fn apply_internal_changes(
         .as_ref()
         .is_some_and(|doc| crate::rendering::render_plain(doc) == original_content);
     if let Some(mut doc) = primary.ocr_internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables, retry_text);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.ocr_internal_document = Some(doc);
     }
     if let Some(mut doc) = primary.internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables, retry_text);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.internal_document = Some(doc);
     }
     if !render_matches {
-        update_content_text(&mut primary.content, primary_lines, changes, new_lines, &tables);
+        update_content_text(
+            &mut primary.content,
+            primary_lines,
+            changes,
+            new_lines,
+            &tables,
+            retry_text,
+        );
     }
 }
 
@@ -385,6 +393,7 @@ fn update_internal_document(
     changes: &[LineChange],
     new_lines: &[NewLine],
     tables: &[Arc<Table>],
+    retry_text: &str,
 ) {
     let mut remaining: Vec<usize> = (0..changes.len()).collect();
     for element in &mut doc.elements {
@@ -459,7 +468,7 @@ fn update_internal_document(
     let text = doc.elements.iter().map(|element| element.text.as_str());
     let text = text.collect::<Vec<_>>().join("\n");
     let holds = |line| resolve_line_anchor(doc, primary_lines, changes, line).is_some();
-    let new_lines = with_missing_lines(new_lines, &text, &unplaced, primary_lines, tables, holds);
+    let new_lines = with_missing_lines(new_lines, &text, retry_text, &unplaced, primary_lines, tables, holds);
     insert_internal_new_lines(doc, primary_lines, changes, &new_lines);
 }
 
@@ -487,15 +496,37 @@ fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
         .any(|table| line_center_inside(table, bounds))
 }
 
+/// Whether the letters and digits of `line` stand in `text` in one run that starts where a word starts and
+/// ends where a word ends. A line that ends in a hyphen can end inside a word.
+fn holds_run(text: &[String], line: &str) -> bool {
+    let run = words_in(line).concat();
+    let split = line.trim_end().ends_with('-');
+    (0..text.len()).any(|start| {
+        let mut rest = run.as_str();
+        for word in &text[start..] {
+            let Some(left) = rest.strip_prefix(word.as_str()) else {
+                return split && word.starts_with(rest);
+            };
+            if left.is_empty() {
+                return true;
+            }
+            rest = left;
+        }
+        false
+    })
+}
+
 /// `new_lines`, and each changed line that the elements of the read hold and `text` does not, in page order.
 /// The noise filter takes a line out of the text only, so such a change has no line to replace. A line counts
 /// as missing when most of its words are and `text` does not hold its letters and digits in one run. In doubt
 /// it stays out: a line that `text` holds in another shape does not print two times. Rows of a table print in
 /// the table, so their words do not count. A line inside a table stays with its table, and so does a line
-/// matched to a cell of a table with no box.
+/// matched to a cell of a table with no box. The text of the second read must hold most words of the changed
+/// line: a line that the noise filter takes out of both reads stays out.
 fn with_missing_lines<'a>(
     new_lines: &'a [NewLine],
     text: &str,
+    retry_text: &str,
     unplaced: &[&LineChange],
     primary_lines: &[TextLine],
     tables: &[Arc<Table>],
@@ -507,7 +538,8 @@ fn with_missing_lines<'a>(
     for (word, count) in &mut short {
         *count = count.saturating_sub(shown.get(word).copied().unwrap_or(0));
     }
-    let shown_run = words_in(text).concat();
+    let shown_words = words_in(text);
+    let read_again = word_counts(std::iter::once(retry_text));
     let mut lines = Cow::Borrowed(new_lines);
     for change in unplaced {
         if change
@@ -515,8 +547,13 @@ fn with_missing_lines<'a>(
             .as_ref()
             .is_some_and(|cell| cell.table_bounds.is_none())
             || in_a_table(&change.bounds, tables)
-            || shown_run.contains(&words_in(&change.old_text).concat())
+            || holds_run(&shown_words, &change.old_text)
         {
+            continue;
+        }
+        let new_words = words_in(&change.new_text);
+        let seen = new_words.iter().filter(|word| read_again.contains_key(*word)).count();
+        if seen * 2 <= new_words.len() {
             continue;
         }
         let words = words_in(&change.old_text);
@@ -933,6 +970,7 @@ fn update_content_text(
     changes: &[LineChange],
     new_lines: &[NewLine],
     tables: &[Arc<Table>],
+    retry_text: &str,
 ) {
     let mut lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
     let positions = content_line_positions(&lines, primary_lines);
@@ -953,7 +991,15 @@ fn update_content_text(
         let expected = updated_line_text(line, primary_lines, changes).trim_end();
         positions.get(line).copied().flatten().is_some() || lines.iter().any(|kept| kept.trim_end() == expected)
     };
-    let new_lines = with_missing_lines(new_lines, &lines.join("\n"), &unplaced, primary_lines, tables, holds);
+    let new_lines = with_missing_lines(
+        new_lines,
+        &lines.join("\n"),
+        retry_text,
+        &unplaced,
+        primary_lines,
+        tables,
+        holds,
+    );
     let mut insertions: Vec<(usize, &NewLine)> = Vec::new();
     for new_line in new_lines.iter() {
         let after = new_line.after_line.and_then(|line_index| {

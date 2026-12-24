@@ -1459,7 +1459,7 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
-    apply::apply_changes(primary, &primary_lines, &changes, &new_lines);
+    apply::apply_changes(primary, &primary_lines, &changes, &new_lines, &candidate.content);
     true
 }
 
