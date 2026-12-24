@@ -129,6 +129,7 @@ pub(crate) mod vendor;
 
 pub mod document;
 pub(crate) mod lexer;
+mod nesting;
 pub mod object;
 pub mod objstm;
 pub(crate) mod parser;

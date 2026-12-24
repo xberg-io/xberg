@@ -541,6 +541,11 @@ impl PdfDocument {
     ///
     /// PDF Spec: ISO 32000-1:2008, Section 12.3.2 - Destinations
     fn parse_destination(&self, dest_obj: &Object) -> Result<LinkDestination> {
+        let Some(_nesting) = crate::nesting::NestingGuard::enter() else {
+            return Err(crate::error::Error::InvalidPdf(
+                "destination refers to itself".to_string(),
+            ));
+        };
         match dest_obj {
             Object::String(s) => Ok(LinkDestination::Named(String::from_utf8_lossy(s).to_string())),
             Object::Name(n) => Ok(LinkDestination::Named(n.clone())),

@@ -293,7 +293,8 @@
 /// Invalidate cached PDFs whose tracked table cells drawn in one text run fused neighbouring numbers (#5036). ~keep
 /// Invalidate cached PDFs that split a word from an accent at a word start, OCR results that dropped non-English prose lines, and OCR pictures with transparent white margins (#5028, #5030). ~keep
 /// Invalidate cached OCR results and PDFs whose unbinarized retry replaced a right table word with a more confident misread or added fragments from a grainy scan (#5020, #5043). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 190;
+/// Invalidate cached PDFs whose alphabetic page labels past 27 read `AB` instead of `BB`, or whose page labels were not bounded (#5052). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 191;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
