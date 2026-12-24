@@ -806,6 +806,9 @@ fn soft_light_component(c_b: f32, c_s: f32) -> f32 {
 /// The returned ordering matches the source declaration order so the
 /// caller can pair component-index N with colorant-index N.
 pub(crate) fn extract_paint_spot_inks(space: &Object, components: &[f32], doc: &PdfDocument) -> Vec<(String, f32)> {
+    let Some(_nesting) = crate::nesting::NestingGuard::enter() else {
+        return Vec::new();
+    };
     let arr = match space.as_array() {
         Some(a) => a,
         None => return Vec::new(),

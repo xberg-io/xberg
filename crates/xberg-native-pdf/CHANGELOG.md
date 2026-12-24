@@ -12,6 +12,10 @@ and in the upstream project itself.
 
 ## [Unreleased]
 
+### Security
+
+- **(pdf): Objects that contain themselves are refused instead of overflowing the stack, and page labels are bounded.** Alphabetic labels repeat one letter (`Z`, `AA`, `BB`).
+
 ### Added
 
 - **(pdf): `PdfDocument::extract_spans_shared` and `PdfDocument::get_page_content_shared` return a page's spans and decoded content stream as shared `Arc`s.**

@@ -16,6 +16,11 @@ use std::collections::HashSet;
 
 const MAX_NUMBER_TREE_DEPTH: usize = 100;
 
+/// Most letters in an alphabetic label, thousands in a roman one and characters in a prefix. Every
+/// page gets its own label, so without a bound one number or string in the file decides how much
+/// memory the labels take. The bound is ours: ISO 32000-1 Table 159 sets none. ~keep
+const MAX_LABEL_REPEATS: u32 = 1024;
+
 /// Page numbering style as defined in PDF specification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageLabelStyle {
@@ -25,9 +30,9 @@ pub enum PageLabelStyle {
     RomanUpper,
     /// Lowercase Roman numerals (i, ii, iii, iv, ...)
     RomanLower,
-    /// Uppercase letters (A, B, C, ... Z, AA, AB, ...)
+    /// Uppercase letters (A, B, C, ... Z, AA, BB, ...)
     AlphaUpper,
-    /// Lowercase letters (a, b, c, ... z, aa, ab, ...)
+    /// Lowercase letters (a, b, c, ... z, aa, bb, ...)
     AlphaLower,
     /// No numbering style (only prefix is used, if any)
     None,
@@ -124,8 +129,8 @@ impl PageLabelRange {
     ///
     /// The formatted page label string.
     pub fn format_label(&self, page_index: usize) -> String {
-        let offset = (page_index - self.start_page) as u32;
-        let number = self.start_value + offset;
+        let offset = u32::try_from(page_index.saturating_sub(self.start_page)).unwrap_or(u32::MAX);
+        let number = self.start_value.saturating_add(offset);
 
         let number_str = match self.style {
             PageLabelStyle::Decimal => number.to_string(),
@@ -156,23 +161,32 @@ impl PageLabelExtractor {
         }
     }
 
-    /// Decode a PDF string that may be UTF-16BE (with BOM) or PDFDocEncoding.
-    fn decode_text_string(bytes: &[u8]) -> Option<String> {
+    /// Decode a PDF string without materialising more than `limit` characters.
+    fn decode_text_string_with_limit(bytes: &[u8], limit: usize) -> Option<String> {
         if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
             // UTF-16BE with BOM ~keep
-            let utf16_bytes = &bytes[2..];
-            let utf16_pairs: Vec<u16> = utf16_bytes
+            let units = bytes[2..]
                 .as_chunks::<2>()
                 .0
                 .iter()
-                .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-                .collect();
-            String::from_utf16(&utf16_pairs).ok()
+                .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]));
+            let mut decoded = String::new();
+            let mut count = 0;
+            for unit in char::decode_utf16(units) {
+                let ch = unit.ok()?;
+                if count == limit {
+                    break;
+                }
+                decoded.push(ch);
+                count += 1;
+            }
+            Some(decoded)
         } else {
             Some(
                 bytes
                     .iter()
                     .filter_map(|&b| crate::fonts::font_dict::pdfdoc_encoding_lookup(b))
+                    .take(limit)
                     .collect(),
             )
         }
@@ -199,7 +213,7 @@ impl PageLabelExtractor {
         // /P - prefix string (optional) ~keep
         if let Some(prefix_obj) = dict.get("P")
             && let Some(prefix_bytes) = prefix_obj.as_string()
-            && let Some(prefix_str) = Self::decode_text_string(prefix_bytes)
+            && let Some(prefix_str) = Self::decode_text_string_with_limit(prefix_bytes, MAX_LABEL_REPEATS as usize)
         {
             range.prefix = Some(prefix_str);
         }
@@ -209,7 +223,7 @@ impl PageLabelExtractor {
             && let Some(st_val) = st_obj.as_integer()
             && st_val > 0
         {
-            range.start_value = st_val as u32;
+            range.start_value = u32::try_from(st_val).unwrap_or(u32::MAX);
         }
 
         Ok(range)
@@ -368,8 +382,10 @@ fn to_roman(mut n: u32, uppercase: bool) -> String {
         return String::new();
     }
 
+    let thousands = (n / 1000).min(MAX_LABEL_REPEATS);
+    n %= 1000;
+
     let numerals = [
-        (1000, "m"),
         (900, "cm"),
         (500, "d"),
         (400, "cd"),
@@ -384,7 +400,7 @@ fn to_roman(mut n: u32, uppercase: bool) -> String {
         (1, "i"),
     ];
 
-    let mut result = String::new();
+    let mut result = "m".repeat(thousands as usize);
 
     for (value, numeral) in numerals.iter() {
         while n >= *value {
@@ -396,24 +412,18 @@ fn to_roman(mut n: u32, uppercase: bool) -> String {
     if uppercase { result.to_uppercase() } else { result }
 }
 
-/// Convert a number to alphabetic representation.
-/// 1=A, 2=B, ..., 26=Z, 27=AA, 28=AB, ...
-fn to_alpha(mut n: u32, uppercase: bool) -> String {
+/// Convert a number to alphabetic representation: `A`..`Z`, then `AA`..`ZZ`, then `AAA`..`ZZZ`
+/// (ISO 32000-1:2008 Table 159), so page 28 is `BB`.
+fn to_alpha(n: u32, uppercase: bool) -> String {
     if n == 0 {
         return String::new();
     }
 
-    let mut result = String::new();
     let base = if uppercase { b'A' } else { b'a' };
+    let letter = char::from(base + ((n - 1) % 26) as u8);
+    let repeats = ((n - 1) / 26 + 1).min(MAX_LABEL_REPEATS);
 
-    while n > 0 {
-        n -= 1;
-        let c = (base + (n % 26) as u8) as char;
-        result.insert(0, c);
-        n /= 26;
-    }
-
-    result
+    std::iter::repeat_n(letter, repeats as usize).collect()
 }
 
 #[cfg(test)]
@@ -438,10 +448,30 @@ mod tests {
         assert_eq!(to_alpha(2, true), "B");
         assert_eq!(to_alpha(26, true), "Z");
         assert_eq!(to_alpha(27, true), "AA");
-        assert_eq!(to_alpha(28, true), "AB");
-        assert_eq!(to_alpha(52, true), "AZ");
-        assert_eq!(to_alpha(53, true), "BA");
+        assert_eq!(to_alpha(28, true), "BB");
+        assert_eq!(to_alpha(52, true), "ZZ");
+        assert_eq!(to_alpha(53, true), "AAA");
         assert_eq!(to_alpha(1, false), "a");
+    }
+
+    #[test]
+    fn a_huge_start_value_makes_a_short_label() {
+        for style in [
+            PageLabelStyle::AlphaUpper,
+            PageLabelStyle::AlphaLower,
+            PageLabelStyle::RomanUpper,
+            PageLabelStyle::RomanLower,
+        ] {
+            let range = PageLabelRange::new(0).with_style(style).with_start_value(2_000_000_000);
+            let length = range.format_label(0).len();
+            assert!(length <= 1040, "{style:?}: {length}");
+        }
+    }
+
+    #[test]
+    fn numbers_past_the_largest_start_value_do_not_wrap() {
+        let range = PageLabelRange::new(0).with_start_value(u32::MAX);
+        assert_eq!(range.format_label(1), u32::MAX.to_string());
     }
 
     #[test]
@@ -663,8 +693,8 @@ mod tests {
 
     #[test]
     fn test_to_alpha_multi_digit() {
-        assert_eq!(to_alpha(702, true), "ZZ");
-        assert_eq!(to_alpha(703, true), "AAA");
+        assert_eq!(to_alpha(702, true), "Z".repeat(27));
+        assert_eq!(to_alpha(703, true), "A".repeat(28));
     }
 
     #[test]
@@ -690,14 +720,25 @@ mod tests {
     #[test]
     fn test_decode_text_string_utf16be() {
         let bytes = vec![0xFE, 0xFF, 0x00, 0x41];
-        let result = PageLabelExtractor::decode_text_string(&bytes);
+        let result = PageLabelExtractor::decode_text_string_with_limit(&bytes, usize::MAX);
         assert_eq!(result, Some("A".to_string()));
     }
 
     #[test]
     fn test_decode_text_string_pdfdoc() {
         let bytes = b"Hello";
-        let result = PageLabelExtractor::decode_text_string(bytes);
+        let result = PageLabelExtractor::decode_text_string_with_limit(bytes, usize::MAX);
         assert_eq!(result, Some("Hello".to_string()));
+    }
+
+    #[test]
+    fn a_long_utf16_prefix_is_decoded_only_up_to_the_limit() {
+        let mut bytes = vec![0xFE, 0xFF];
+        bytes.extend("ab\u{1F600}".encode_utf16().flat_map(u16::to_be_bytes));
+        bytes.extend(std::iter::repeat_n(0u8, 10_000));
+        assert_eq!(
+            PageLabelExtractor::decode_text_string_with_limit(&bytes, 3),
+            Some("ab\u{1F600}".to_string())
+        );
     }
 }

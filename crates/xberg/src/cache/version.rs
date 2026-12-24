@@ -295,7 +295,8 @@
 /// Invalidate cached OCR results and PDFs whose unbinarized retry replaced a right table word with a more confident misread or added fragments from a grainy scan (#5020, #5043). ~keep
 /// Invalidate cached PDFs that ignored annotation entries given by reference. ~keep
 /// Invalidate cached PDFs after ToUnicode and CID CMap parsing fixes. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 192;
+/// Invalidate cached PDFs whose alphabetic page labels past 27 read `AB` instead of `BB`, or whose page labels were not bounded (#5058). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 193;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

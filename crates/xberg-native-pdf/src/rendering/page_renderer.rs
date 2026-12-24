@@ -4316,6 +4316,7 @@ impl SMaskTransfer {
 /// types fall to Identity, the spec default for an absent or
 /// unrecognised /TR per §11.4.7.
 fn parse_transfer_function(doc: &PdfDocument, obj: &Object) -> Option<SMaskTransfer> {
+    let _nesting = crate::nesting::NestingGuard::enter()?;
     // Identity is a Name `/Identity` per Table 109. Anything else
     // should be a function dictionary. ~keep
     if let Some("Identity") = obj.as_name() {
@@ -4639,6 +4640,7 @@ fn evaluate_bc_tint_function(
     func_dict: &std::collections::HashMap<String, Object>,
     bc: &[f32],
 ) -> Option<Vec<f32>> {
+    let _nesting = crate::nesting::NestingGuard::enter()?;
     let func_type = func_dict.get("FunctionType").and_then(Object::as_integer)?;
     match func_type {
         0 => evaluate_type0_multi(func_resolved, func_dict, bc),
