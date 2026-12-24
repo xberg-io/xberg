@@ -117,4 +117,23 @@ mod corpus_word_loss_tests {
             "sideways spans sharing a horizontal line moved the split to {split}"
         );
     }
+
+    #[test]
+    fn sideways_spans_are_not_furniture_gap_or_column_evidence() {
+        let spans = vec![
+            loss_span("left", 72.0, 700.0, 120.0, 10.0, 10.0),
+            loss_span("right", 230.0, 700.0, 100.0, 10.0, 10.0),
+            {
+                let mut sideways = loss_span("sideways", 500.0, 700.0, 200.0, 8.0, 8.0);
+                sideways.rotation_degrees = 90.0;
+                sideways
+            },
+        ];
+        let line = vec![0, 1, 2];
+        assert!(!line_has_width_furniture(&spans, &line, 180.0));
+        assert!(!line_has_internal_gap_at(&spans, &line, 20.0, 400.0));
+        let rows = vec![line; MIN_DENSE_COLUMN_SPLIT_LINES];
+        let columns = strong_column_edges(&spans, &rows);
+        assert!(columns.iter().all(|&edge| (edge - 500.0).abs() > 1.0));
+    }
 }
