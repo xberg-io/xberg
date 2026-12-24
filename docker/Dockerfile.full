@@ -185,7 +185,7 @@ COPY scripts/ci/verify_no_gpl_codecs.py /opt/xberg-release/verify_no_gpl_codecs.
 RUN echo /usr/local/lib >/etc/ld.so.conf.d/00-xberg-ocr.conf && ldconfig && \
     python3 /opt/xberg-release/verify_no_gpl_codecs.py --min-artifacts 1 /usr/local/lib && \
     python3 /opt/xberg-ocr/verify-ocr-linux.py /usr/local && \
-    tesseract --version >/tmp/ocr-version 2>&1 && grep -q '^tesseract 5\.5\.5$' /tmp/ocr-version && \
+    tesseract --version >/tmp/ocr-version 2>&1 && grep -q '^tesseract 5\.5\.6$' /tmp/ocr-version && \
     tesseract --list-langs >/tmp/ocr-languages && grep -qx eng /tmp/ocr-languages && \
     tessdata="$(find /usr/share/tesseract-ocr -type f -name eng.traineddata -print -quit)" && \
     test -n "$tessdata" && \

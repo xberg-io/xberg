@@ -494,7 +494,11 @@ impl TesseractAPI {
             let _call = NativeCall::start().ok_or(TesseractError::OcrError)?;
             // SAFETY: The call only reads the engine's confidence accumulator.
             // The held handle lock keeps the engine live and unchanged for the call.
-            Ok(unsafe { TessBaseAPIMeanTextConf(*handle) })
+            match unsafe { TessBaseAPIMeanTextConf(*handle) } {
+                // The shim's answer for a C++ exception; real confidences are 0 to 100. ~keep
+                -1 => Err(TesseractError::OcrError),
+                confidence => Ok(confidence),
+            }
         })
     }
 
@@ -2691,6 +2695,7 @@ fn ensure_tesseract_cleanup_registered() {
 
 #[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
 ffi_extern! {
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIMeanTextConf")]
     fn TessBaseAPIMeanTextConf(handle: *mut c_void) -> c_int;
     fn TessBaseAPISetVariable(handle: *mut c_void, name: *const c_char, value: *const c_char) -> c_int;
     fn TessBaseAPIGetStringVariable(handle: *mut c_void, name: *const c_char) -> *const c_char;
@@ -2707,13 +2712,21 @@ ffi_extern! {
     #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIGetHOCRText(handle: *mut c_void, page: c_int) -> *mut c_char;
 
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetAltoText")]
     fn TessBaseAPIGetAltoText(handle: *mut c_void, page: c_int) -> *mut c_char;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetTsvText")]
     fn TessBaseAPIGetTsvText(handle: *mut c_void, page: c_int) -> *mut c_char;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetBoxText")]
     fn TessBaseAPIGetBoxText(handle: *mut c_void, page: c_int) -> *mut c_char;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetLSTMBoxText")]
     fn TessBaseAPIGetLSTMBoxText(handle: *mut c_void, page: c_int) -> *mut c_char;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetWordStrBoxText")]
     fn TessBaseAPIGetWordStrBoxText(handle: *mut c_void, page: c_int) -> *mut c_char;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetUNLVText")]
     fn TessBaseAPIGetUNLVText(handle: *mut c_void) -> *mut c_char;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIAllWordConfidences")]
     fn TessBaseAPIAllWordConfidences(handle: *mut c_void) -> *const c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIAdaptToWordStr")]
     fn TessBaseAPIAdaptToWordStr(handle: *mut c_void, mode: c_int, wordstr: *const c_char) -> c_int;
     #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIDetectOrientationScript(
@@ -2724,6 +2737,7 @@ ffi_extern! {
         script_conf: *mut c_float,
     ) -> c_int;
     fn TessBaseAPISetMinOrientationMargin(handle: *mut c_void, margin: c_double);
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetMutableIterator")]
     fn TessBaseAPIGetMutableIterator(handle: *mut c_void) -> *mut c_void;
     fn TessDeleteIntArray(arr: *const c_int);
     fn TessBaseAPISetInputImage(handle: *mut c_void, pix: *mut c_void);
@@ -2731,10 +2745,12 @@ ffi_extern! {
     fn TessBaseAPISetOutputName(handle: *mut c_void, name: *const c_char);
     fn TessBaseAPISetDebugVariable(handle: *mut c_void, name: *const c_char, value: *const c_char) -> c_int;
     fn TessBaseAPIPrintVariablesToFile(handle: *mut c_void, filename: *const c_char) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInitForAnalysePage")]
     fn TessBaseAPIInitForAnalysePage(handle: *mut c_void);
     fn TessBaseAPIReadConfigFile(handle: *mut c_void, filename: *const c_char);
     fn TessBaseAPIReadDebugConfigFile(handle: *mut c_void, filename: *const c_char);
     fn TessBaseAPIGetThresholdedImageScaleFactor(handle: *mut c_void) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIAnalyseLayout")]
     fn TessBaseAPIAnalyseLayout(handle: *mut c_void) -> *mut c_void;
     fn TessBaseAPIGetInitLanguagesAsString(handle: *mut c_void) -> *const c_char;
     fn TessBaseAPIGetLoadedLanguagesAsVector(handle: *mut c_void) -> *mut *mut c_char;
@@ -2745,7 +2761,9 @@ ffi_extern! {
     fn TessVersion() -> *const c_char;
     fn TessBaseAPICreate() -> *mut c_void;
     fn TessBaseAPIDelete(handle: *mut c_void);
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInit3")]
     fn TessBaseAPIInit3(handle: *mut c_void, datapath: *const c_char, language: *const c_char) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInit1")]
     fn TessBaseAPIInit1(
         handle: *mut c_void,
         datapath: *const c_char,
@@ -2754,7 +2772,9 @@ ffi_extern! {
         configs: *const *const c_char,
         configs_size: c_int,
     ) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInit2")]
     fn TessBaseAPIInit2(handle: *mut c_void, datapath: *const c_char, language: *const c_char, oem: c_int) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInit4")]
     fn TessBaseAPIInit4(
         handle: *mut c_void,
         datapath: *const c_char,
@@ -2767,6 +2787,7 @@ ffi_extern! {
         vars_vec_size: usize,
         set_only_non_debug_params: c_int,
     ) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIInit5")]
     fn TessBaseAPIInit5(
         handle: *mut c_void,
         data: *const u8,
@@ -2780,6 +2801,7 @@ ffi_extern! {
         vars_vec_size: usize,
         set_only_non_debug_params: c_int,
     ) -> c_int;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPISetImage")]
     fn TessBaseAPISetImage(
         handle: *mut c_void,
         imagedata: *const u8,
@@ -2788,6 +2810,7 @@ ffi_extern! {
         bytes_per_pixel: c_int,
         bytes_per_line: c_int,
     );
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPISetImage2")]
     fn TessBaseAPISetImage2(handle: *mut c_void, pix: *mut c_void);
     fn TessBaseAPISetSourceResolution(handle: *mut c_void, ppi: c_int);
     fn TessBaseAPISetRectangle(handle: *mut c_void, left: c_int, top: c_int, width: c_int, height: c_int);
@@ -2796,12 +2819,14 @@ ffi_extern! {
     #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIClear(handle: *mut c_void);
     fn TessBaseAPIEnd(handle: *mut c_void);
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIIsValidWord")]
     fn TessBaseAPIIsValidWord(handle: *mut c_void, word: *const c_char) -> c_int;
     fn TessBaseAPIGetTextDirection(handle: *mut c_void, out_offset: *mut c_int, out_slope: *mut c_float) -> c_int;
     pub fn TessDeleteText(text: *mut c_char);
 
     fn TessBaseAPIGetUnichar(handle: *mut c_void, unichar_id: c_int) -> *const c_char;
 
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIProcessPages")]
     fn TessBaseAPIProcessPages(
         handle: *mut c_void,
         filename: *const c_char,
@@ -2814,10 +2839,14 @@ ffi_extern! {
     fn TessBaseAPISetInputName(handle: *mut c_void, name: *const c_char);
     fn TessBaseAPIGetSourceYResolution(handle: *mut c_void) -> c_int;
     fn TessBaseAPIGetDatapath(handle: *mut c_void) -> *const c_char;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetThresholdedImage")]
     fn TessBaseAPIGetThresholdedImage(handle: *mut c_void) -> *mut c_void;
 
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetWords")]
     fn TessBaseAPIGetWords(handle: *mut c_void, pixa: *mut *mut c_void) -> *mut c_void;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetRegions")]
     fn TessBaseAPIGetRegions(handle: *mut c_void, pixa: *mut *mut c_void) -> *mut c_void;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetTextlines1")]
     fn TessBaseAPIGetTextlines1(
         handle: *mut c_void,
         raw_image: c_int,
@@ -2826,6 +2855,7 @@ ffi_extern! {
         blockids: *mut *mut c_int,
         paraids: *mut *mut c_int,
     ) -> *mut c_void;
+    #[cfg_attr(all(feature = "build-tesseract", not(target_arch = "wasm32")), link_name = "xberg_TessBaseAPIGetComponentImages")]
     fn TessBaseAPIGetComponentImages(
         handle: *mut c_void,
         level: c_int,

@@ -55,7 +55,7 @@ platforms). The Rust crate texts are collected from the same graphs `cargo deny`
 | Protocol Buffers lite runtime, needed by the ONNX Runtime on Alpine (`protobuf`) | BSD-3-Clause | Alpine edge package `libprotobuf-lite` | `T-02de69b64fc3`, `T-6e5e117324af` |
 | RE2 regular expression library, needed by the ONNX Runtime on Alpine (`re2`) | BSD-3-Clause | Alpine 3.24.3 package `re2` | `T-6040cda75d90` |
 | RE2 regular expression library, needed by the ONNX Runtime on Alpine (`re2`) | BSD-3-Clause | Alpine edge package `re2` | `T-6040cda75d90` |
-| OCR engine (`tesseract`) | Apache-2.0 | 5.5.5 — [pinned source](https://codeload.github.com/tesseract-ocr/tesseract/zip/4292f6890aa86ef64eba32090358f40f69dd6d28) | `T-cfc7749b96f6` |
+| OCR engine (`tesseract`) | Apache-2.0 | 5.5.6 — [pinned source](https://codeload.github.com/tesseract-ocr/tesseract/zip/fd17c671c51d6f752f5497345b8cd789297042a6) | `T-cfc7749b96f6` |
 | OCR engine (`tesseract`) | Apache-2.0 | Debian trixie-20261027-slim package `tesseract-ocr` | `T-cfc7749b96f6` |
 
 ## HEIF / HEIC / AVIF
@@ -151,7 +151,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Tesseract OCR + Leptonica
 
-- **Feature:** `xberg-tesseract` builds Tesseract 5.5.5 and Leptonica
+- **Feature:** `xberg-tesseract` builds Tesseract 5.5.6 and Leptonica
   1.87.0 from checksum-verified source archives when `build-tesseract` or
   `build-tesseract-wasm` is enabled; the `core`/`full` images build the same versions through
   `scripts/ci/install-system-deps/build-ocr-linux.sh`. The Debian trixie-20261027-slim package is also

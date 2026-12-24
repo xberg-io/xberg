@@ -59,4 +59,241 @@ int xberg_tess_detect_orientation_script(void *handle, int *orient_deg, float *o
         return 0;
     }
 }
+
+// Same signatures as the C entry points they wrap: `api.rs` and `page_iterator.rs` bind these with
+// `#[link_name]`, so no C++ exception can unwind out of them into Rust. ~keep
+
+int xberg_TessBaseAPIInit1(TessBaseAPI *handle, const char *datapath, const char *language,
+                           TessOcrEngineMode oem, char **configs, int configs_size) {
+    try {
+        return TessBaseAPIInit1(handle, datapath, language, oem, configs, configs_size);
+    } catch (...) {
+        return -1;
+    }
+}
+
+int xberg_TessBaseAPIInit2(TessBaseAPI *handle, const char *datapath, const char *language,
+                           TessOcrEngineMode oem) {
+    try {
+        return TessBaseAPIInit2(handle, datapath, language, oem);
+    } catch (...) {
+        return -1;
+    }
+}
+
+int xberg_TessBaseAPIInit3(TessBaseAPI *handle, const char *datapath, const char *language) {
+    try {
+        return TessBaseAPIInit3(handle, datapath, language);
+    } catch (...) {
+        return -1;
+    }
+}
+
+int xberg_TessBaseAPIInit4(TessBaseAPI *handle, const char *datapath, const char *language,
+                           TessOcrEngineMode mode, char **configs, int configs_size,
+                           char **vars_vec, char **vars_values, size_t vars_vec_size,
+                           BOOL set_only_non_debug_params) {
+    try {
+        return TessBaseAPIInit4(handle, datapath, language, mode, configs, configs_size, vars_vec,
+                                vars_values, vars_vec_size, set_only_non_debug_params);
+    } catch (...) {
+        return -1;
+    }
+}
+
+int xberg_TessBaseAPIInit5(TessBaseAPI *handle, const char *data, int data_size,
+                           const char *language, TessOcrEngineMode mode, char **configs,
+                           int configs_size, char **vars_vec, char **vars_values,
+                           size_t vars_vec_size, BOOL set_only_non_debug_params) {
+    try {
+        return TessBaseAPIInit5(handle, data, data_size, language, mode, configs, configs_size,
+                                vars_vec, vars_values, vars_vec_size, set_only_non_debug_params);
+    } catch (...) {
+        return -1;
+    }
+}
+
+void xberg_TessBaseAPIInitForAnalysePage(TessBaseAPI *handle) {
+    try {
+        TessBaseAPIInitForAnalysePage(handle);
+    } catch (...) {
+    }
+}
+
+void xberg_TessBaseAPISetImage(TessBaseAPI *handle, const unsigned char *imagedata, int width,
+                               int height, int bytes_per_pixel, int bytes_per_line) {
+    try {
+        TessBaseAPISetImage(handle, imagedata, width, height, bytes_per_pixel, bytes_per_line);
+    } catch (...) {
+        // Drop the previous image so a later read cannot return its text. ~keep
+        xberg_tess_clear(handle);
+    }
+}
+
+void xberg_TessBaseAPISetImage2(TessBaseAPI *handle, struct Pix *pix) {
+    try {
+        TessBaseAPISetImage2(handle, pix);
+    } catch (...) {
+        // Drop the previous image so a later read cannot return its text. ~keep
+        xberg_tess_clear(handle);
+    }
+}
+
+int xberg_TessBaseAPIMeanTextConf(TessBaseAPI *handle) {
+    try {
+        return TessBaseAPIMeanTextConf(handle);
+    } catch (...) {
+        return -1;
+    }
+}
+
+int *xberg_TessBaseAPIAllWordConfidences(TessBaseAPI *handle) {
+    try {
+        return TessBaseAPIAllWordConfidences(handle);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *xberg_TessBaseAPIGetAltoText(TessBaseAPI *handle, int page) {
+    try {
+        return TessBaseAPIGetAltoText(handle, page);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *xberg_TessBaseAPIGetTsvText(TessBaseAPI *handle, int page) {
+    try {
+        return TessBaseAPIGetTsvText(handle, page);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *xberg_TessBaseAPIGetBoxText(TessBaseAPI *handle, int page) {
+    try {
+        return TessBaseAPIGetBoxText(handle, page);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *xberg_TessBaseAPIGetLSTMBoxText(TessBaseAPI *handle, int page) {
+    try {
+        return TessBaseAPIGetLSTMBoxText(handle, page);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *xberg_TessBaseAPIGetWordStrBoxText(TessBaseAPI *handle, int page) {
+    try {
+        return TessBaseAPIGetWordStrBoxText(handle, page);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+char *xberg_TessBaseAPIGetUNLVText(TessBaseAPI *handle) {
+    try {
+        return TessBaseAPIGetUNLVText(handle);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+TessPageIterator *xberg_TessBaseAPIAnalyseLayout(TessBaseAPI *handle) {
+    try {
+        return TessBaseAPIAnalyseLayout(handle);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+TessResultIterator *xberg_TessBaseAPIGetIterator(TessBaseAPI *handle) {
+    try {
+        return TessBaseAPIGetIterator(handle);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+TessMutableIterator *xberg_TessBaseAPIGetMutableIterator(TessBaseAPI *handle) {
+    try {
+        return TessBaseAPIGetMutableIterator(handle);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+struct Pix *xberg_TessBaseAPIGetThresholdedImage(TessBaseAPI *handle) {
+    try {
+        return TessBaseAPIGetThresholdedImage(handle);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+struct Boxa *xberg_TessBaseAPIGetWords(TessBaseAPI *handle, struct Pixa **pixa) {
+    try {
+        return TessBaseAPIGetWords(handle, pixa);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+struct Boxa *xberg_TessBaseAPIGetRegions(TessBaseAPI *handle, struct Pixa **pixa) {
+    try {
+        return TessBaseAPIGetRegions(handle, pixa);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+struct Boxa *xberg_TessBaseAPIGetTextlines1(TessBaseAPI *handle, BOOL raw_image, int raw_padding,
+                                            struct Pixa **pixa, int **blockids, int **paraids) {
+    try {
+        return TessBaseAPIGetTextlines1(handle, raw_image, raw_padding, pixa, blockids, paraids);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+struct Boxa *xberg_TessBaseAPIGetComponentImages(TessBaseAPI *handle, TessPageIteratorLevel level,
+                                                 BOOL text_only, struct Pixa **pixa,
+                                                 int **blockids) {
+    try {
+        return TessBaseAPIGetComponentImages(handle, level, text_only, pixa, blockids);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+int xberg_TessBaseAPIAdaptToWordStr(TessBaseAPI *handle, TessPageSegMode mode,
+                                    const char *wordstr) {
+    try {
+        return TessBaseAPIAdaptToWordStr(handle, mode, wordstr);
+    } catch (...) {
+        return 0;
+    }
+}
+
+int xberg_TessBaseAPIIsValidWord(TessBaseAPI *handle, const char *word) {
+    try {
+        return TessBaseAPIIsValidWord(handle, word);
+    } catch (...) {
+        return 0;
+    }
+}
+
+int xberg_TessBaseAPIProcessPages(TessBaseAPI *handle, const char *filename,
+                                  const char *retry_config, int timeout_millisec,
+                                  TessResultRenderer *renderer) {
+    try {
+        return TessBaseAPIProcessPages(handle, filename, retry_config, timeout_millisec, renderer);
+    } catch (...) {
+        return 0;
+    }
+}
 }

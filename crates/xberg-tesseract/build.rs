@@ -66,11 +66,11 @@ mod build_tesseract {
     const LEPTONICA_ARCHIVE_SIZE: u64 = 14_348_280;
     const LEPTONICA_ARCHIVE_ROOT: &str = "leptonica-13275a278eb55b5746e33f95fbf5a2c8f604b3ab";
     const LEPTONICA_LICENSE_FILE: &str = "leptonica-license.txt";
-    const TESSERACT_VERSION: &str = "5.5.5";
-    const TESSERACT_REVISION: &str = "4292f6890aa86ef64eba32090358f40f69dd6d28";
-    const TESSERACT_SHA256: &str = "d590ac276138238eb80e4d5833f65cb057cb90d02088d78a05027190a5318e41";
-    const TESSERACT_ARCHIVE_SIZE: u64 = 2_752_925;
-    const TESSERACT_ARCHIVE_ROOT: &str = "tesseract-4292f6890aa86ef64eba32090358f40f69dd6d28";
+    const TESSERACT_VERSION: &str = "5.5.6";
+    const TESSERACT_REVISION: &str = "fd17c671c51d6f752f5497345b8cd789297042a6";
+    const TESSERACT_SHA256: &str = "33843421621614e5b594ef9154e6dd0f64a92a91ddfd16483cdab204db6979dc";
+    const TESSERACT_ARCHIVE_SIZE: u64 = 2_869_291;
+    const TESSERACT_ARCHIVE_ROOT: &str = "tesseract-fd17c671c51d6f752f5497345b8cd789297042a6";
     const TESSERACT_LICENSE_FILE: &str = "LICENSE";
     const TESSDATA_FAST_REVISION: &str = "87416418657359cb625c412a48b6e1d6d41c29bd";
     const ENG_TRAINEDDATA_SHA256: &str = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2";
@@ -768,7 +768,6 @@ mod build_tesseract {
 
             std::fs::write(&cmakelists_path, cmakelists).expect("Failed to write CMakeLists.txt");
             skip_legacy_tables_in_lstm_only_init(&tesseract_dir);
-            drop_dropout_exception(&tesseract_dir);
 
             // ~keep TESSDATA_PREFIX stays undefined: Tesseract would compile it in as its
             // fallback data directory, putting a build-machine path into every binary. The data
@@ -841,6 +840,7 @@ mod build_tesseract {
 
             if is_zigbuild() {
                 tesseract_config.define("HAVE_AVX512F", "OFF");
+                tesseract_config.define("HAVE_AVX512VNNI", "OFF");
             }
 
             for (key, value) in &additional_defines {
@@ -864,6 +864,8 @@ mod build_tesseract {
             .cpp(true)
             .std("c++17")
             .include(tool_argument_path(&tesseract_install_dir.join("include")))
+            .flag_if_supported("/EHs")
+            .flag_if_supported("/EHc-")
             .compile("xberg_shim");
 
         println!(
@@ -905,11 +907,9 @@ mod build_tesseract {
         if target_macos {
             cmake_cxx_flags.push_str("-stdlib=libc++ ");
             cmake_cxx_flags.push_str("-std=c++17 ");
-            cmake_cxx_flags.push_str("-fno-exceptions ");
         } else if is_android_target(&target) {
             cmake_c_flags.push_str("-std=gnu11 ");
             cmake_cxx_flags.push_str("-std=c++17 ");
-            cmake_cxx_flags.push_str("-fno-exceptions ");
 
             let abi = android_abi(&target);
             let api: u32 = 21;
@@ -940,7 +940,6 @@ mod build_tesseract {
         } else if target_linux {
             cmake_c_flags.push_str("-std=gnu11 ");
             cmake_cxx_flags.push_str("-std=gnu++17 ");
-            cmake_cxx_flags.push_str("-fno-exceptions ");
             if target_musl {
                 let cxx_compiler =
                     create_musl_cxx_wrapper(&target).unwrap_or_else(|| resolve_cxx_compiler(&target, "g++"));
@@ -955,7 +954,7 @@ mod build_tesseract {
             }
         } else if target_windows {
             if target_msvc {
-                cmake_cxx_flags.push_str("/MP /std:c++17 /DTESSERACT_STATIC ");
+                cmake_cxx_flags.push_str("/MP /std:c++17 /EHsc /DTESSERACT_STATIC ");
                 additional_defines.push(("CMAKE_C_FLAGS_RELEASE".to_string(), "/MD /O2".to_string()));
                 additional_defines.push(("CMAKE_C_FLAGS_DEBUG".to_string(), "/MDd /Od".to_string()));
                 additional_defines.push((
@@ -968,7 +967,7 @@ mod build_tesseract {
                 ));
                 additional_defines.push(("CMAKE_MSVC_RUNTIME_LIBRARY".to_string(), "MultiThreadedDLL".to_string()));
             } else if target_mingw {
-                cmake_cxx_flags.push_str("-std=c++17 -DTESSERACT_STATIC -fno-exceptions ");
+                cmake_cxx_flags.push_str("-std=c++17 -DTESSERACT_STATIC ");
                 additional_defines.push(("CMAKE_C_FLAGS_RELEASE".to_string(), "-O2 -DNDEBUG".to_string()));
                 additional_defines.push(("CMAKE_C_FLAGS_DEBUG".to_string(), "-O0 -g".to_string()));
                 let gcc_path = resolve_mingw_compiler("gcc");
@@ -1313,26 +1312,68 @@ mod build_tesseract {
         fs::write(&path, patched).expect("Failed to write tessedit.cpp");
     }
 
-    /// Tesseract 5.5.5 throws from the `Dropout` constructor, which `-fno-exceptions` rejects.
-    /// Every caller passes a valid rate and dimension (deserialization validates before constructing
-    /// the layer), so the throw is unreachable and becomes an abort. Idempotent.
-    fn drop_dropout_exception(tesseract_dir: &Path) {
-        let path = tesseract_dir.join("src/lstm/dropout.cpp");
-        let source = fs::read_to_string(&path).expect("Failed to read dropout.cpp");
-        if !source.contains("throw std::invalid_argument(") {
+    /// WebAssembly builds Tesseract with `-fno-exceptions`, which rejects `throw` and `try`. Each
+    /// `throw` becomes an abort and each `try` block loses its handler, so an image too large for an
+    /// array traps instead of failing the read. A tree already rewritten is left alone.
+    fn remove_wasm_exceptions(tesseract_dir: &Path) {
+        rewrite_throwing_source(
+            &tesseract_dir.join("src/ccstruct/matrix.h"),
+            &[
+                (
+                    "#include <stdexcept> // for std::length_error",
+                    "#include <cstdlib>   // for std::abort",
+                ),
+                (
+                    "throw std::length_error(\"GENERIC_2D_ARRAY: invalid or too large size\");",
+                    "std::abort();",
+                ),
+            ],
+        );
+        rewrite_throwing_source(
+            &tesseract_dir.join("src/lstm/dropout.cpp"),
+            &[
+                (
+                    "#include <stdexcept> // for std::invalid_argument",
+                    "#include <cstdlib>   // for std::abort",
+                ),
+                (
+                    "throw std::invalid_argument(\n        \"Invalid dropout layer. The rate must be in [0, 1), the dimension 0, 1 or 2.\");",
+                    "std::abort();",
+                ),
+            ],
+        );
+        rewrite_throwing_source(
+            &tesseract_dir.join("src/lstm/input.cpp"),
+            &[(
+                "  try {\n    input->FromPix(shape, normed_pix, randomizer);\n  } catch (...) {\n    // The input array would be too large. Don't leak the pix.\n    normed_pix.destroy();\n    throw;\n  }\n",
+                "  input->FromPix(shape, normed_pix, randomizer);\n",
+            )],
+        );
+        rewrite_throwing_source(
+            &tesseract_dir.join("src/lstm/lstmrecognizer.cpp"),
+            &[(
+                "  try {\n    Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs);\n    network_->Forward(debug, *inputs, nullptr, &scratch_space_, outputs);\n  } catch (const std::length_error &) {\n    // A layer needs an array with more elements than GENERIC_2D_ARRAY can\n    // hold (number of timesteps of the line x number of features of the\n    // layer). The sizes depend only on the network and on the size of the\n    // image, so the runs on the inverted image below cannot fail this way.\n    tprintf(\"Image too large to recognize!! Size = %dx%d\\n\", pixGetWidth(pix), pixGetHeight(pix));\n    pix.destroy();\n    return false;\n  }\n",
+                "  Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs);\n  network_->Forward(debug, *inputs, nullptr, &scratch_space_, outputs);\n",
+            )],
+        );
+    }
+
+    fn rewrite_throwing_source(path: &Path, replacements: &[(&str, &str)]) {
+        let mut source =
+            fs::read_to_string(path).unwrap_or_else(|error| panic!("Failed to read {}: {error}", path.display()));
+        if replacements.iter().all(|(from, _)| !source.contains(from)) {
             return;
         }
-        let include = "#include <stdexcept> // for std::invalid_argument";
-        let throw_stmt = "    throw std::invalid_argument(\n        \"Invalid dropout layer. The rate must be in [0, 1), the dimension 0, 1 or 2.\");";
-        assert!(
-            source.matches(include).count() == 1 && source.matches(throw_stmt).count() == 1,
-            "dropout.cpp no longer has the throw this build patches"
-        );
-        let patched = source.replace(include, "#include <cstdlib>   // for std::abort").replace(
-            throw_stmt,
-            "    tprintf(\"Invalid dropout layer. The rate must be in [0, 1), the dimension 0, 1 or 2.\\n\");\n    std::abort();",
-        );
-        fs::write(&path, patched).expect("Failed to write dropout.cpp");
+        for (from, to) in replacements {
+            assert_eq!(
+                source.matches(from).count(),
+                1,
+                "{} no longer has the exception code this build rewrites",
+                path.display()
+            );
+            source = source.replace(from, to);
+        }
+        fs::write(path, source).unwrap_or_else(|error| panic!("Failed to write {}: {error}", path.display()));
     }
 
     /// Apply C++ source fixups programmatically when the diff patch fails.
@@ -1648,7 +1689,7 @@ Installation instructions:
             &tesseract_url(),
         );
         apply_tesseract_wasm_patch(&tesseract_source.path);
-        drop_dropout_exception(&tesseract_source.path);
+        remove_wasm_exceptions(&tesseract_source.path);
         apply_wasm_noop_mutex_patch(&tesseract_source.path);
         let tesseract_dir = tesseract_source.path;
 
@@ -1970,7 +2011,11 @@ fn build_pkg_config_shim() {
         .unwrap_or_else(|error| panic!("failed to discover the system Leptonica headers with pkg-config: {error}"));
 
     let mut shim = cc::Build::new();
-    shim.file("src/shim.cpp").cpp(true).std("c++17");
+    shim.file("src/shim.cpp")
+        .cpp(true)
+        .std("c++17")
+        .flag_if_supported("/EHs")
+        .flag_if_supported("/EHc-");
     for include_path in tesseract.include_paths.iter().chain(&leptonica.include_paths) {
         shim.include(include_path);
     }
@@ -1992,7 +2037,11 @@ fn build_vcpkg_shim() {
         .unwrap_or_else(|error| panic!("failed to discover system Tesseract with vcpkg: {error}"));
 
     let mut shim = cc::Build::new();
-    shim.file("src/shim.cpp").cpp(true).std("c++17");
+    shim.file("src/shim.cpp")
+        .cpp(true)
+        .std("c++17")
+        .flag_if_supported("/EHs")
+        .flag_if_supported("/EHc-");
     for include_path in &tesseract.include_paths {
         shim.include(include_path);
     }
