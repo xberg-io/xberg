@@ -5187,8 +5187,8 @@ fn cell_text_in_reading_order(cell: &xberg_native_pdf::structure::table_extracto
     join_cell_spans(&sorted)
 }
 
-/// In a right-to-left cell, turn each left-to-right sorted line round, keeping every run of words
-/// without right-to-left letters (numbers, Latin phrases) in its own left-to-right order.
+/// In a right-to-left cell, read each line from the right, keeping every run of words without
+/// right-to-left letters (numbers, Latin phrases) in its own left-to-right order.
 fn order_right_to_left_lines(spans: &mut [&xberg_native_pdf::layout::TextSpan]) {
     if !xberg_native_pdf::text::page_reads_right_to_left(spans.iter().map(|span| span.text.as_str())) {
         return;
@@ -5203,7 +5203,12 @@ fn order_right_to_left_lines(spans: &mut [&xberg_native_pdf::layout::TextSpan]) 
         drop.abs() <= first.font_size.min(second.font_size) * 0.5
     };
     for line in spans.chunk_by_mut(same_line) {
-        line.reverse();
+        // Sorted, not reversed: baselines a fraction apart leave a line out of advance order. ~keep
+        line.sort_by(|first, second| {
+            super::span_geometry::upright_origin(second)
+                .0
+                .total_cmp(&super::span_geometry::upright_origin(first).0)
+        });
         for run in line.chunk_by_mut(|first, second| !holds_rtl(first) && !holds_rtl(second)) {
             run.reverse();
         }
@@ -5919,6 +5924,23 @@ mod tests {
         };
 
         assert_eq!(cell_text_in_reading_order(&cell), "שלום 2024 עולם");
+    }
+
+    #[test]
+    fn a_right_to_left_line_with_uneven_baselines_reads_from_the_right() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: String::new(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![make_span("עולם", 10.0, 200.0), make_span("שלום", 130.0, 200.2)],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "שלום עולם");
     }
 
     /// Build a synthetic rotated TextSpan for the GH#1358 sideways-table
