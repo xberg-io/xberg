@@ -291,8 +291,9 @@
 /// Invalidate cached OCR results and PDFs whose unbinarized retry dropped repeated words on a split second-read line or joined OCR line words across a line break (#4993). ~keep
 /// Invalidate cached PDFs that read single-glyph vertical-writing columns row by row, printed them twice as a table, or put two columns in one cell (#5046). ~keep
 /// Invalidate cached PDFs whose tracked table cells drawn in one text run fused neighbouring numbers (#5036). ~keep
+/// Invalidate cached PDFs whose encrypted resource streams (palettes, ICC profiles, functions, shadings, CID CMaps) were read without decryption. ~keep
 /// Invalidate cached PDFs that skipped inline annotations, lost encrypted files' clear-text metadata or misread `/Differences` names. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 189;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 190;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

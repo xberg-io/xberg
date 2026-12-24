@@ -989,6 +989,9 @@ pub struct PdfDocument {
     /// cache because the sweep is only triggered on free-entry misses that
     /// also failed the file-body scan — the common path never needs it.
     objstm_recovery_done: Mutex<bool>,
+    /// Threads inside the object-stream sweep. Loading a stream there can look up a free object,
+    /// which asks for the sweep again. ~keep
+    objstm_sweep_threads: Mutex<HashSet<std::thread::ThreadId>>,
     /// The inflate past 100:1 every object stream of this document shares.
     objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget,
     /// Whether this document's xref table came from full-file reconstruction
@@ -1116,6 +1119,8 @@ pub struct PdfDocument {
     /// lifetime here. `Some(None)` means "checked once, no usable CMYK
     /// OutputIntent" — distinct from `None` (not yet checked).
     output_intent_cmyk_profile_cache: Mutex<Option<Option<std::sync::Arc<crate::color::IccProfile>>>>,
+    /// Streams [`Self::decrypt_loaded_stream`] left encrypted. ~keep
+    undecrypted_streams: Mutex<HashSet<ObjectRef>>,
     /// Tint tables of `/Separation` images, shared by every image painted in the same colour
     /// space; see `extractors::separation_tints`.
     pub(crate) separation_tint_cache: Mutex<crate::extractors::separation_tints::TintTableCache>,

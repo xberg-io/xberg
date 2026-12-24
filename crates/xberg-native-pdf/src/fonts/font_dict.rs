@@ -3166,6 +3166,7 @@ impl FontInfo {
                         // nothing about the character. Elsewhere the base encoding's letter wins. ~keep
                         && !is_type3
                         && !encoding_map.contains_key(&code)
+                        && !multi_char_map.contains_key(&code)
                         && let Some(unicode_char) = decimal_glyph_name_to_unicode(glyph_name)
                     {
                         encoding_map.insert(code, unicode_char);

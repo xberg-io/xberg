@@ -81,6 +81,15 @@ fn decimal_glyph_names_never_replace_a_letter_of_the_base_encoding() {
 }
 
 #[test]
+fn a_decimal_name_does_not_replace_a_compound_name_at_the_same_code() {
+    let win_ansi = "/BaseEncoding /WinAnsiEncoding";
+    assert_eq!(
+        extract_font("Type1", win_ansi, "Plain", 32, "[65 /f_f 65 /72]", "41"),
+        "ff"
+    );
+}
+
+#[test]
 fn digits_inside_a_compound_glyph_name_are_not_character_codes() {
     assert_eq!(
         extract_font(
