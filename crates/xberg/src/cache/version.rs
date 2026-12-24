@@ -267,7 +267,8 @@
 /// Invalidate cached OCR results of scanned pages that lost a printed line when the unbinarized retry added a word to it (#4949). ~keep
 /// Invalidate cached PDFs that printed the words of a picture over a text layer a second time (#4897). ~keep
 /// Invalidate cached PDFs whose scan text layer printed with glued words (#4803). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 164;
+/// Invalidate cached PDFs that lacked the text under a layout artifact tag (#4796). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 165;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
