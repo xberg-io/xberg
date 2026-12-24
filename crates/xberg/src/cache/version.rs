@@ -324,7 +324,7 @@
 /// Invalidate cached PDFs whose table cells lost digits or nil markers, took in a caption or scattered turned text, whose hyphenated or right-to-left words joined wrongly, whose visible soft hyphens were deleted, or whose right-to-left columns read left first. ~keep
 /// Invalidate cached OCR results whose German, Polish or other-language lines the dictionary-noise filter removed below the English confidence floor (#5028). ~keep
 /// Invalidate cached PDFs whose tagged tables lost a column because the tags left out the empty cells (#4856). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 217;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 221;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
