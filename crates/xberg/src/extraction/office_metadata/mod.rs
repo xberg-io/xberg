@@ -87,9 +87,7 @@ pub(crate) fn read_zip_entry_to_string<R: Read + std::io::Seek>(
 ) -> Result<Option<String>> {
     match archive.by_name(entry_path) {
         Ok(file) => {
-            let mut content = String::new();
-            file.take(MAX_METADATA_ENTRY_SIZE)
-                .read_to_string(&mut content)
+            let content = crate::utils::xml_utils::read_package_xml(file.take(MAX_METADATA_ENTRY_SIZE))
                 .map_err(|e| XbergError::parsing(format!("Failed to read {display_name}: {e}")))?;
             Ok(Some(content))
         }

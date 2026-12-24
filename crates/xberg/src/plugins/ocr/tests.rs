@@ -922,7 +922,11 @@ fn a_supplied_png_must_declare_the_raster_dimensions() {
     };
     let raster = OcrRaster::from_rgb8_with_png(vec![0; 2 * 3 * 3], 2, 3, header(2, 3)).expect("matching header");
     assert!(raster.is_encoded());
-    for png in [header(3, 2), Arc::new(Vec::new()), Arc::new(b"not a png at all, just text".to_vec())] {
+    for png in [
+        header(3, 2),
+        Arc::new(Vec::new()),
+        Arc::new(b"not a png at all, just text".to_vec()),
+    ] {
         let error = OcrRaster::from_rgb8_with_png(vec![0; 2 * 3 * 3], 2, 3, png).expect_err("wrong or missing header");
         assert!(matches!(error, crate::XbergError::Validation { .. }), "{error:?}");
     }

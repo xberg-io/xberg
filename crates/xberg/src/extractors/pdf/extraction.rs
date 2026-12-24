@@ -38,6 +38,7 @@ pub(crate) type PdfExtractionPhaseResult = (
     Option<Vec<String>>,
     Vec<crate::types::PdfPageCoordinateFrame>,
     OutlinedPages,
+    std::collections::HashSet<usize>,
 );
 
 /// Pages the outline detector flagged, split by how OCR reads them.
@@ -1587,12 +1588,12 @@ pub(crate) fn extract_all_from_native_document(
     if cut_short && form_fields_requested {
         skipped_stages.push("form fields");
     }
-    let form_fields = if !cut_short && form_fields_requested {
-        let (fields, form_warnings) = crate::pdf::native::forms::extract_form_fields(doc, truncated);
+    let (form_fields, hidden_form_fields) = if !cut_short && form_fields_requested {
+        let (fields, hidden_indices, form_warnings) = crate::pdf::native::forms::extract_form_fields(doc, truncated);
         extraction_warnings.extend(form_warnings);
-        fields
+        (fields, hidden_indices)
     } else {
-        Vec::new()
+        (Vec::new(), std::collections::HashSet::new())
     };
 
     // Issue #66: `/PageLabels` (roman-numeral front matter, per-section
@@ -1654,6 +1655,7 @@ pub(crate) fn extract_all_from_native_document(
         page_labels,
         pdf_page_coordinate_frames,
         outlined_ocr_pages,
+        hidden_form_fields,
     ))
 }
 
@@ -2293,6 +2295,7 @@ mod tests {
     #[test]
     fn should_filter_reused_hierarchy_segments_by_page_margins() {
         let segment = |text: &str, baseline_y: f32| crate::pdf::hierarchy::SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 20.0,
             y: baseline_y,

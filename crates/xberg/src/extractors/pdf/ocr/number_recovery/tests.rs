@@ -3,6 +3,7 @@ use crate::pdf::hierarchy::SegmentData;
 
 fn segment(text: &str) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.into(),
         x: 0.0,
         y: 0.0,

@@ -5,6 +5,7 @@ use crate::pdf::structure::types::{PdfLine, PdfParagraph};
 
 fn paragraph(text: &str, (left, bottom, right, top): (f32, f32, f32, f32)) -> PdfParagraph {
     let segment = SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x: left,
         y: bottom,

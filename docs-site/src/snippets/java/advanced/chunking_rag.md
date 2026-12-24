@@ -13,10 +13,10 @@ import java.util.List;
 
 ExtractionConfig config = ExtractionConfig.builder()
     .withChunking(ChunkingConfig.builder()
-        .withMaxCharacters(500L)
+        .withMaxSize(500L)
         .withOverlap(50L)
         .withEmbedding(EmbeddingConfig.builder()
-            .withModel(new EmbeddingModelType.Preset("all-mpnet-base-v2"))
+            .withModel(new EmbeddingModelType.Preset("balanced"))
             .withNormalize(true)
             .withBatchSize(16L)
             .build())
