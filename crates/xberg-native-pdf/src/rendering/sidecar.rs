@@ -865,6 +865,11 @@ pub(crate) fn extract_paint_spot_inks(space: &Object, components: &[f32], doc: &
             // (e.g. /Pattern [/Separation /PMS185 /DeviceCMYK
             // <tint>]), the recursive call handles the /Separation
             // arm and surfaces (PMS185, components[0]). ~keep
+            // The underlying space shall not be another Pattern space, and recursing into one
+            // that names itself would overflow the stack. ~keep
+            if underlying.as_array().and_then(|a| a.first()).and_then(Object::as_name) == Some("Pattern") {
+                return Vec::new();
+            }
             extract_paint_spot_inks(&underlying, components, doc)
         }
         "DeviceN" => {
@@ -1950,6 +1955,22 @@ mod tests {
         assert!(!records[0].fields.contains_key("error"));
     }
 
+    #[test]
+    fn extract_paint_spot_inks_stops_at_a_self_referencing_pattern_space() {
+        let pdf: Vec<u8> = b"%PDF-1.4\n\
+                             1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+                             2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+                             3 0 obj\n[/Pattern 3 0 R]\nendobj\n\
+                             trailer\n<< /Size 4 /Root 1 0 R >>\n%%EOF\n"
+            .to_vec();
+        let doc = PdfDocument::from_bytes(pdf).expect("synthetic PDF parses");
+        let space = doc
+            .load_object(crate::object::ObjectRef::new(3, 0))
+            .expect("object 3 loads");
+
+        assert!(extract_paint_spot_inks(&space, &[0.5], &doc).is_empty());
+    }
+
     /// Round 5 / B2: `extract_paint_spot_inks` for a Pattern colour
     /// space with a /Separation underlying. The Pattern array form is
     /// `[/Pattern <underlying-cs>]`; the underlying may be any colour
@@ -2454,14 +2475,13 @@ mod tests {
         Object::Dictionary(HashMap::from([("ca".to_string(), Object::Real(0.5))]))
     }
 
-    /// A document whose object 4 has an xref offset past the end of the file, so loading it
-    /// fails. Returns the document and a reference to that object, which the shared parser refuses.
+    /// A document whose object 4 has an xref offset past the end of the file and no header in the
+    /// body, so loading it fails. Returns the document and a reference to that object, which the shared parser refuses.
     fn doc_with_unreadable_state() -> (PdfDocument, Object) {
         let objects = [
             "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
             "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
             "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> >>\nendobj\n",
-            "4 0 obj\n<< /Type /ExtGState /ca 0.5 >>\nendobj\n",
         ];
         let mut buf = b"%PDF-1.4\n".to_vec();
         let mut offsets = Vec::new();

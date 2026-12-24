@@ -604,11 +604,17 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
         line_idx += 1;
     }
 
+    // ISO 32000-1 §7.5.5 does not require a line break after the keyword: `trailer<<...>>` is valid. ~keep
+    let mut trailer_rest: &[u8] = b"";
     while line_idx < lines.len() {
         let trimmed = lines[line_idx].trim();
         line_idx += 1;
 
         if trimmed.starts_with("trailer") {
+            trailer_rest = raw_lines[line_idx - 1]
+                .trim_ascii_start()
+                .strip_prefix(b"trailer")
+                .unwrap_or_default();
             break;
         }
 
@@ -719,17 +725,15 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
     // decoded copy: literal /ID and /Encrypt (/O, /U) strings can contain
     // arbitrary bytes, and replacing invalid UTF-8 with U+FFFD corrupts the
     // key-derivation inputs. ~keep
-    let mut remaining_bytes = Vec::new();
-    for (index, line) in raw_lines[line_idx..].iter().enumerate() {
-        if index > 0 {
-            remaining_bytes.push(b'\n');
-        }
+    let mut remaining_bytes = trailer_rest.to_vec();
+    for line in &raw_lines[line_idx..] {
+        remaining_bytes.push(b'\n');
         remaining_bytes.extend_from_slice(line);
     }
-    let trimmed = remaining_bytes.trim_ascii();
-    if !trimmed.is_empty()
-        && trimmed.starts_with(b"<<")
-        && let Ok((_, trailer_obj)) = parse_object(trimmed)
+    // A comment may stand between the keyword and the dictionary. ~keep
+    if let Ok((start, _)) = crate::lexer::skip_ws(&remaining_bytes)
+        && start.starts_with(b"<<")
+        && let Ok((_, trailer_obj)) = parse_object(start)
         && let Some(dict) = trailer_obj.as_dict()
     {
         xref.set_trailer(dict.clone());
@@ -936,39 +940,44 @@ fn parse_xref_stream<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<Cros
         )));
     }
 
-    let decode_params = if let Some(decode_params_obj) = stream_dict.get("DecodeParms") {
-        extract_decode_params(decode_params_obj)?
-    } else {
-        None
-    };
-
     let decoded_data = if let Some(filter_obj) = stream_dict.get("Filter") {
-        let filter_name = match filter_obj {
-            Object::Name(name) => name.clone(),
-            Object::Array(arr) => {
-                // Multiple filters - use first one for now (or chain them) ~keep
-                if let Some(Object::Name(name)) = arr.first() {
-                    name.clone()
-                } else {
-                    return Err(Error::InvalidPdf("invalid filter array".to_string()));
-                }
-            }
-            _ => return Err(Error::InvalidPdf("invalid /Filter in xref stream".to_string())),
-        };
+        let filter_names = match filter_obj {
+            Object::Name(name) => Some(vec![name.clone()]),
+            Object::Array(arr) if !arr.is_empty() => arr.iter().map(|f| f.as_name().map(str::to_string)).collect(),
+            _ => None,
+        }
+        .ok_or_else(|| Error::InvalidPdf("invalid /Filter in xref stream".to_string()))?;
+
+        let parms = stream_dict.get("DecodeParms");
+        let stage_params = crate::object::filter_predictor_params(Some(filter_obj), parms);
+        let shared_params = crate::object::extract_decode_params(parms);
 
         // The decoded size of an xref stream is known exactly: one row per declared entry, plus the tag
         // byte a PNG predictor writes in front of every row. A stream of that exact size skips the ratio
         // check, since its rows repeat and compress past 100:1; any other size keeps the check. ~keep
-        let tag_bytes = usize::from(decode_params.as_ref().is_some_and(|params| params.predictor >= 10));
-        let expected_size = declared_entries as usize * (entry_size + tag_bytes);
-        let mut filters = [filter_name];
-        crate::object::mark_late_change_lzw(&mut filters, stream_dict.get("DecodeParms"));
-        crate::decoders::decode_stream_with_params_and_expected_size(
-            &stream_data,
-            &filters,
-            decode_params.as_ref(),
-            expected_size,
-        )?
+        let mut filter_names = filter_names;
+        crate::object::mark_late_change_lzw(&mut filter_names, parms);
+        let tag_bytes = usize::from(shared_params.as_ref().is_some_and(|params| params.predictor >= 10));
+        let png_stage = stage_params
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|params| params.predictor >= 10);
+        let expected_size = declared_entries as usize * (entry_size + tag_bytes.max(usize::from(png_stage)));
+        match stage_params {
+            Some(stages) => crate::decoders::decode_stream_with_filter_predictors(
+                &stream_data,
+                &filter_names,
+                &stages,
+                Some(expected_size),
+            )?,
+            None => crate::decoders::decode_stream_with_params_and_expected_size(
+                &stream_data,
+                &filter_names,
+                shared_params.as_ref(),
+                expected_size,
+            )?,
+        }
     } else {
         stream_data.to_vec()
     };
@@ -1025,40 +1034,6 @@ fn parse_xref_stream<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<Cros
     xref.set_trailer(stream_dict);
 
     Ok(xref)
-}
-
-/// Extract decode parameters from a DecodeParms object.
-///
-/// DecodeParms can be either a dictionary or an array of dictionaries.
-/// For simplicity, we only extract from the first dictionary if it's an array.
-fn extract_decode_params(decode_params_obj: &Object) -> Result<Option<crate::decoders::DecodeParams>> {
-    let dict = match decode_params_obj {
-        Object::Dictionary(d) => d,
-        Object::Array(arr) => {
-            // For array of params, use first one ~keep
-            if let Some(Object::Dictionary(d)) = arr.first() {
-                d
-            } else {
-                return Ok(None);
-            }
-        }
-        _ => return Ok(None),
-    };
-
-    let predictor = dict.get("Predictor").and_then(|o| o.as_integer()).unwrap_or(1);
-
-    let columns = dict.get("Columns").and_then(|o| o.as_integer()).unwrap_or(1) as usize;
-
-    let colors = dict.get("Colors").and_then(|o| o.as_integer()).unwrap_or(1) as usize;
-
-    let bits_per_component = dict.get("BitsPerComponent").and_then(|o| o.as_integer()).unwrap_or(8) as usize;
-
-    Ok(Some(crate::decoders::DecodeParams {
-        predictor,
-        columns,
-        colors,
-        bits_per_component,
-    }))
 }
 
 /// Read an integer from a byte slice (big-endian).
@@ -2149,5 +2124,17 @@ mod tests {
             "read {} bytes past the trailer dictionary",
             data.len()
         );
+    }
+
+    #[test]
+    fn a_trailer_string_keeps_the_space_before_a_line_break_on_the_keyword_line() {
+        let pdf = b"xref\n0 1\n0000000000 65535 f \ntrailer << /Size 1 /ID [(ab \ncd) (ef)] >>\nstartxref\n0\n%%EOF\n";
+
+        let table = parse_xref(&mut Cursor::new(pdf.to_vec()), 0).unwrap();
+
+        let id = table
+            .trailer()
+            .and_then(|trailer| trailer.get("ID")?.as_array()?.first());
+        assert_eq!(id.and_then(Object::as_string), Some(&b"ab \ncd"[..]));
     }
 }

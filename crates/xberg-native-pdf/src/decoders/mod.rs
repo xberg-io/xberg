@@ -496,6 +496,13 @@ fn decode_stream_with_options_and_expected_size(
     if let PredictorPlacement::AfterFilters(Some(params)) = predictors
         && params.predictor != 1
     {
+        // A complete decode is evidence that all the content is there, so a partial row is not salvaged. ~keep
+        if form_lzw_early_changes.is_some()
+            && params.predictor >= 10
+            && !current.len().is_multiple_of(params.checked_bytes_per_row()?)
+        {
+            return Err(Error::Decode("PNG predictor data ends inside a row".to_string()));
+        }
         current = Cow::Owned(predictor::decode_predictor_owned(
             std::mem::take(&mut current).into_owned(),
             params,
@@ -605,6 +612,21 @@ mod tests {
             let error = strict(incomplete).unwrap_err();
             assert!(matches!(error, Error::Decode(message) if message.starts_with("FlateDecode:")));
         }
+    }
+
+    #[test]
+    fn form_decoder_refuses_a_partial_predictor_row() {
+        let filters = ["ASCIIHexDecode".to_string()];
+        let params = DecodeParams {
+            predictor: 12,
+            columns: 2,
+            colors: 1,
+            bits_per_component: 8,
+        };
+        let options = ParserOptions::default();
+        let decode = |data: &[u8]| decode_complete_form_stream(data, &filters, Some(&params), &options, &[]);
+        assert_eq!(decode(b"004142>").unwrap(), b"AB");
+        assert!(decode(b"0041420043>").is_err());
     }
 
     #[test]

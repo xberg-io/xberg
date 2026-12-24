@@ -497,7 +497,7 @@ impl PdfDocument {
                 out.push(node_ref);
                 return Ok(());
             }
-            Some("Pages") => match dict.get("Kids").and_then(|k| k.as_array()) {
+            Some("Pages") => match self.unwalked_page_kids(dict, visited) {
                 Some(k) => k,
                 None => return Ok(()),
             },
@@ -510,7 +510,7 @@ impl PdfDocument {
         // brings this walker in line with the other four page-tree walkers, which all
         // skip a bad branch instead of failing the whole traversal. ~keep
         let first_leaf = out.len();
-        for kid in kids {
+        for kid in kids.iter() {
             if self.page_limit.is_some_and(|count| out.len() >= count) {
                 break;
             }
@@ -1412,6 +1412,22 @@ impl PdfDocument {
                 .read_until(b'\n', &mut header_bytes)?;
 
             if bytes_read == 0 {
+                // The offset is at or past the end of the file, so look for the header itself. ~keep
+                if !already_corrected
+                    && let Ok(scan_offset) = self.scan_for_object(obj_ref)
+                    && scan_offset != offset
+                {
+                    tracing::warn!(target: LOG_TARGET,
+                        operation = "load_uncompressed_object",
+                        error_code = "xref_offset_past_end",
+                        error_offset = offset,
+                        recovered_offset = scan_offset,
+                        object_id = obj_ref.id,
+                        generation = obj_ref.generation,
+                        "retrying PDF object load at scan-reported offset"
+                    );
+                    return self.read_uncompressed_object(obj_ref, scan_offset, true, cache);
+                }
                 let msg = format!("Unexpected EOF while reading object {} header", obj_ref.id);
                 tracing::warn!(target: LOG_TARGET, "{}", msg);
                 // also push into structured sink so

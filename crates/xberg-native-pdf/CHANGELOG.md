@@ -67,6 +67,19 @@ and in the upstream project itself.
 - **pdf:** optional-content filtering matches referenced groups by object identity, so duplicate `/Name` values do not hide a visible layer (#4999).
 - **pdf:** a form-field widget on a default-off optional-content layer is omitted from widget spans and field visibility (#5007).
 - **(pdf): Annotation entries given by reference are resolved, in `get_annotations` and text extraction, with at most 16 MiB copied per page, including link addresses and values inherited from a parent.**
+- **pdf:** images whose colour space is a one-element array such as `[/DeviceRGB]` are rendered and extracted.
+- **pdf:** a PNG-predicted stream with a partial last row after at least one whole row keeps the bytes it holds instead of failing to decode.
+- **pdf:** a JPEG 2000 codestream declaring more tiles than it can hold is refused before decoding.
+- **pdf:** one render attempt of a page runs at most 50,000 Type 3 glyph procedures, so a self-showing glyph cannot stall rendering.
+- **pdf:** a Pattern colour space naming Pattern as its underlying space no longer overflows the stack.
+- **pdf:** a page tree whose `/Kids` is an indirect reference keeps its page order, and an array that several nodes name is walked once.
+- **pdf:** the backslash of an undefined string escape is dropped, and NUL bytes in hex strings are skipped as white space.
+- **pdf:** a dictionary with one unparsable value keeps its other entries, unless the key is `/Contents`, `/DecodeParms`, `/Filter`, `/Kids` or `/Resources`, the value is an unclosed string, a `>>` ends an unclosed array, or a nesting or size limit is reached.
+- **pdf:** `/ca` and `/CA` outside 0..1 are clamped, and an odd-length dash array draws dashes instead of a solid line.
+- **pdf:** a `trailer<<...>>` written on one line, or with a nested dictionary, keeps its `/Prev` and `/XRefStm`, so incrementally updated and hybrid files merge their older sections.
+- **pdf:** xref reconstruction reads trailer entries from xref-stream dictionaries, so a damaged file keeps `/Encrypt`, `/ID` and `/Info`.
+- **pdf:** an in-use xref offset at or past the end of the file falls back to a header scan instead of failing with `UnexpectedEof`.
+- **pdf:** xref streams apply every filter in `/Filter` with its own `/DecodeParms` entry.
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` no longer prints a raw character code for an unmapped code or a made-up character for a damaged four-byte code; an unmapped, truncated, or invalid code becomes U+FFFD and the surrounding text keeps its order (#4978).
 - **pdf:** an AES-128 or RC4-128 PDF that opens with the empty password is no longer reported as password-protected when the trailer writes its `/ID` or an in-place `/Encrypt` dictionary's `/O` and `/U` as literal strings containing bytes that are not valid UTF-8; the trailer is parsed from the original bytes so the derived key matches producers such as `pdfseparate` (#4980).
