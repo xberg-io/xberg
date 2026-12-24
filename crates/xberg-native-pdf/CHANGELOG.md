@@ -22,7 +22,8 @@ and in the upstream project itself.
   `PdfDocument::dropped_white_text_spans()` returns `(page index, span count)` for each page that dropped some.
 - **(pdf): `Color::is_white()` tells whether every channel of a colour reaches the white-paint threshold.**
   The text reader and the painted-region check use the same threshold.
-- **(pdf): `FormExtractor::field_is_hidden` reports whether a form field's widget is suppressed by `/F` (`Invisible`, `Hidden`, or `NoView`), resolving indirect `/F` entries and treating a `/Kids` field as hidden only when all its kids are hidden.**
+- **(pdf): `FormExtractor::field_is_hidden` reports whether a form field's widget is suppressed by `/F` (`Hidden` or `NoView`, not `Invisible`) or belongs to a default-off optional-content layer, resolving indirect `/F` entries and treating a `/Kids` field as hidden only when all its kids are hidden.**
+- **(pdf): `optional_content::ExcludedLayers` and `compute_default_off_layers` keep optional-content group identity, and `check_ocg_excluded_in`, `resolve_and_check_ocg_excluded_in` and `annotation_is_excluded_in` accept it.**
 - **(pdf): `PdfDocument::extract_page_spans_filtered_with_options` (doc-hidden) extracts ordered page spans with optional-content layers excluded and optional CMSY witnesses.**
   The structured extraction path uses it to omit default-off optional-content layers in Markdown, Djot, and HTML output.
 
@@ -41,12 +42,16 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): Repeated broken inline image dictionaries no longer make the reader scan the rest of the stream for `>` once per image.** Each inline image dictionary is read from at most 4,096 bytes and unclosed dictionaries and hex strings share one scan record; a page of 60,000 `BI /X < EI` sequences extracts the text after them in bounded time (#5017).
 - **(pdf): A named OCMD is evaluated by its groups, and an indirect `/BaseState`, group `/Name`, or OCMD `/Type`, `/P` or `/OCGs` is read.**
 - **(pdf): Tagged table cells look up their text by MCID.**
 - **(pdf): `/RoleMap` chains are followed to a standard structure type**, stopping at a cycle.
 - **(pdf): Tagged reading order matches marked content by content stream and MCID.** An MCID a Form XObject inherits belongs to the stream whose `BDC` opened it.
 - **pdf:** a `TJ` offset after a glyph with no text moves the following word to the pen it sets, so a word drawn in a clipped form is kept, a small offset between arrays no longer splits a touching word, and a spacing accent drawn before the letter it overlaps stays before it (#4977).
 - **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).
+- **pdf:** a Widget's `Invisible` flag no longer hides its value; only `Hidden` and `NoView` do (#4998).
+- **pdf:** optional-content filtering matches referenced groups by object identity, so duplicate `/Name` values do not hide a visible layer (#4999).
+- **pdf:** a form-field widget on a default-off optional-content layer is omitted from widget spans and field visibility (#5007).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` is split by the CMap's codespace and decoded through Adobe-CNS1 instead of Big5, so ASCII mixed with CNS 11643 plane codes (including `41 C4 E3 32`, `A中2`) comes out correctly (#4890).
 - **pdf:** text in a PDF whose Type0 font names `CNS-EUC-H` or `CNS-EUC-V` no longer prints a raw character code for an unmapped code or a made-up character for a damaged four-byte code; an unmapped, truncated, or invalid code becomes U+FFFD and the surrounding text keeps its order (#4978).
 - **pdf:** an AES-128 or RC4-128 PDF that opens with the empty password is no longer reported as password-protected when the trailer writes its `/ID` or an in-place `/Encrypt` dictionary's `/O` and `/U` as literal strings containing bytes that are not valid UTF-8; the trailer is parsed from the original bytes so the derived key matches producers such as `pdfseparate` (#4980).

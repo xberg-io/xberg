@@ -2704,11 +2704,12 @@ pub struct TextExtractor<'doc> {
     /// Per PDF Spec Section 14.6, artifact content should be excluded from text extraction.
     /// This flag is true when any ancestor in the marked_content_stack has is_artifact=true.
     inside_artifact: bool,
-    /// Layer names (Optional Content Groups) to exclude from extraction.
+    /// Optional-content layers to exclude from extraction.
     ///
-    /// When a BDC operator with tag "OC" references an OCG whose /Name matches
-    /// one of these entries, all content within that marked content scope is suppressed.
-    excluded_layers: HashSet<String>,
+    /// When a BDC operator with tag "OC" references an excluded OCG (by object
+    /// identity or caller-supplied name), all content within that marked content
+    /// scope is suppressed.
+    excluded_layers: crate::optional_content::ExcludedLayers,
     /// Whether we're currently inside an excluded OCG layer.
     ///
     /// True when any ancestor in the marked_content_stack has is_excluded_layer=true.
