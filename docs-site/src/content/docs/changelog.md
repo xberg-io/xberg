@@ -339,6 +339,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** extracting a large tagged table no longer scans every text block of the page for every cell.
+- **pdf:** tagged headings and other elements mapped through more than one `/RoleMap` step are recognised.
+- **pdf:** tagged reading order no longer gives a Form XObject's marked content the position of the page content that happens to carry the same MCID.
 - **pdf:** a `TJ` offset after a glyph with no text moves the following word to the pen it sets, so a word drawn in a clipped form is kept, a small offset between arrays no longer splits a touching word, and a spacing accent drawn before the letter it overlaps stays before it (#4977).
 - **ocr:** a dense poorly scanned page no longer spends minutes in OCR table processing after Tesseract returns. Row detection, small-marker adoption and row/column alignment avoid whole-page scans, and table detection stops between its stages and regions when `extraction_timeout_secs` is reached, omitting that page's remaining tables with a `time_limit` warning naming the page (#4876).
 - **pdf:** a numbered list of math exercises set in columns is no longer reconstructed as a table, so the math pass keeps its formulas and source exponents instead of splitting the list into table cells. The cache version moves to 170 (#4969).

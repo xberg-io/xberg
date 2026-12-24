@@ -2600,7 +2600,10 @@ struct MarkedContentContext {
     /// AFTER an inner EMC must still attribute to its enclosing
     /// MCID-bearing scope (the PDF spec specifies marked-content
     /// nesting at §14.6).
-    own_mcid: Option<u32>,
+    ///
+    /// Kept with the content stream that opened the sequence: a Form XObject drawn inside it
+    /// inherits the id, which still belongs to the outer stream (ISO 32000-1 §14.7.4.3). ~keep
+    own_mcid: Option<(u32, crate::structure::McidScope)>,
 }
 
 /// Text extractor that processes content streams.

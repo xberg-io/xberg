@@ -193,6 +193,16 @@ impl<'doc> TextExtractor<'doc> {
             .unwrap_or(crate::structure::McidScope::Page(0))
     }
 
+    /// The scope of the MCID in effect: the stream whose `BDC` opened it, or the current
+    /// stream when no sequence carries one.
+    pub(super) fn current_mcid_owner_scope(&self) -> crate::structure::McidScope {
+        self.marked_content_stack
+            .iter()
+            .rev()
+            .find_map(|ctx| ctx.own_mcid.as_ref().map(|(_, scope)| scope.clone()))
+            .unwrap_or_else(|| self.current_mcid_scope())
+    }
+
     /// Create a new text extractor with custom merging configuration.
     ///
     /// This allows fine-tuning how adjacent spans are merged and when spaces
