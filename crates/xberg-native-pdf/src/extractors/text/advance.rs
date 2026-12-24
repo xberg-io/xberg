@@ -145,6 +145,18 @@ impl<'doc> TextExtractor<'doc> {
     /// eliminating one full per-byte iteration per Tj operator.
     pub(super) fn append_and_advance(&mut self, text: &[u8]) -> Result<()> {
         let text = if text.len() > 32_767 { &text[..32_767] } else { text };
+        if !text.is_empty()
+            && self.tj_span_buffer.as_ref().is_some_and(|buffer| {
+                buffer.is_empty() && buffer.char_widths.is_empty() && buffer.accumulated_width != 0.0
+            })
+        {
+            let mut buffer = self
+                .tj_span_buffer
+                .take()
+                .expect("tj_span_buffer initialized in begin_text_object");
+            self.anchor_textless_buffer(&mut buffer, text);
+            self.tj_span_buffer = Some(buffer);
+        }
 
         let state = self.state_stack.current();
         let font_size = state.font_size;
@@ -336,6 +348,22 @@ impl<'doc> TextExtractor<'doc> {
         Ok(())
     }
 
+    /// A glyph with no text leaves the buffer empty of text but records its advance. When a string
+    /// with text follows in the same buffer, start the run at the pen that string is drawn at (#4977). ~keep
+    fn anchor_textless_buffer(&self, buffer: &mut TjBuffer, text: &[u8]) {
+        if text.is_empty() || !buffer.is_empty() || !buffer.char_widths.is_empty() || buffer.accumulated_width == 0.0 {
+            return;
+        }
+        let pen_continuation = buffer.pen_continuation;
+        *buffer = TjBuffer::new_with_provenance_cache(
+            self.state_stack.current(),
+            self.current_mcid,
+            self.cached_current_font.clone(),
+            &self.font_provenance_cache,
+        );
+        buffer.pen_continuation = pen_continuation;
+    }
+
     /// Combined Unicode decode + width + position advance for a local buffer.
     /// Same as append_and_advance but works on an explicit buffer parameter
     /// instead of self.tj_span_buffer. Used by TJ array processing.
@@ -346,6 +374,7 @@ impl<'doc> TextExtractor<'doc> {
         repair_zero_widths: bool,
     ) -> Result<()> {
         let text = if text.len() > 32_767 { &text[..32_767] } else { text };
+        self.anchor_textless_buffer(buffer, text);
 
         let state = self.state_stack.current();
         let font_size = state.font_size;
@@ -580,7 +609,7 @@ impl<'doc> TextExtractor<'doc> {
     /// Insert a space character as a separate span. `closes_ltr_run` says the run the space follows
     /// ends in a left-to-right character.
     pub(super) fn insert_space_as_span(&mut self, closes_ltr_run: bool) -> Result<()> {
-        let mcid_scope = self.current_mcid_scope();
+        let mcid_scope = self.current_mcid_owner_scope();
         let state = self.state_stack.current();
         let font_size = state.font_size;
         let text_matrix = state.text_matrix;
@@ -1068,7 +1097,7 @@ impl<'doc> TextExtractor<'doc> {
                     buffer.fill_color_rgb.2,
                 ),
                 mcid: buffer.mcid,
-                mcid_scope: Some(self.current_mcid_scope()),
+                mcid_scope: Some(self.current_mcid_owner_scope()),
                 sequence: self.span_sequence_counter,
                 split_boundary_before: false,
                 offset_semantic: false,

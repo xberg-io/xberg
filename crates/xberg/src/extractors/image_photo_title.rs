@@ -751,7 +751,7 @@ mod tests {
         };
         assert!(eligible(&uncached, &cache_switch_only, "image/png"));
         let tuned = OcrConfig {
-            backend_options: Some(serde_json::json!({ "use_cache": false, "source_dpi": 150.0 })),
+            backend_options: Some(serde_json::json!({ "use_cache": false, "mode": "fast" })),
             ..stock
         };
         assert!(

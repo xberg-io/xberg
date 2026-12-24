@@ -4159,6 +4159,13 @@ fn admits_generic_reconstruction(
         );
         return false;
     }
+    if is_math_exercise_region(region) {
+        tracing::debug!(
+            words = region.len(),
+            "heuristic table region of math exercises rejected"
+        );
+        return false;
+    }
     let rows = crate::table_core::multi_cell_token_rows(region, REGION_ROW_THRESHOLD_RATIO);
     if has_multi_cell_rows(&rows) {
         return true;
@@ -4245,6 +4252,106 @@ pub(super) fn is_stacked_fraction_region(region: &[crate::pdf::table_reconstruct
         })
         .count();
     axis_rows >= STACKED_FRACTION_OPERATOR_ROWS && axis_rows.saturating_mul(STACKED_FRACTION_AXIS_SHARE) >= rows.len()
+}
+
+/// Fewest item labels and operator tokens a region needs to read as a numbered list of math
+/// exercises rather than a table. A complete two-column exercise list has many labels
+/// (Gutenberg 36670 p. 106 sets twenty); a partial band of a wider four-column table carries
+/// fewer (p. 251's seven).
+const MATH_EXERCISE_MIN_ITEMS: usize = 8;
+const MATH_EXERCISE_MIN_OPERATORS: usize = 3;
+
+/// Share of tokens that may read as prose words (in percent) before the region is not a pure
+/// exercise list. A heading such as `Exercise 34.` beside the block leaves a few; a paragraph
+/// or a data table of labels leaves many.
+const MATH_EXERCISE_MAX_PROSE_PERCENT: usize = 10;
+
+/// Whether `token` is an exercise label: a bare number followed by `.` or `)`, or wrapped in
+/// parentheses (`1.`, `10.`, `(4)`).
+fn is_exercise_label(token: &str) -> bool {
+    let core = token
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .or_else(|| token.strip_suffix('.'))
+        .or_else(|| token.strip_suffix(')'))
+        .unwrap_or("");
+    !core.is_empty() && core.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Whether `token` carries a math operator (`+`, `=`, `×`, `−`, ...).
+fn has_math_operator(token: &str) -> bool {
+    token
+        .chars()
+        .any(|character| crate::pdf::structure::is_math_operator(character) || matches!(character, '-' | '/' | '*'))
+}
+
+/// Whether `token` carries a run of two or more alphabetic characters, as an ordinary prose
+/// word or a named function does. A math variable (`x`, `2a`) does not.
+fn has_prose_word(token: &str) -> bool {
+    let mut run = 0usize;
+    for character in token.chars() {
+        if character.is_alphabetic() {
+            run += 1;
+            if run >= 2 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+/// Whether `region` is a numbered list of math exercises set in columns, such as
+/// `1. (x+y)^2 - z^2.` and `10. (2a+5c)^2 - 1.` side by side above each other.
+///
+/// Read as a table, the columns of exercises become cells with empty gaps between them and the
+/// math pass loses the formulas to the table (Gutenberg 36670 p. 106). The region is recognized
+/// by repeated exercise labels in two label columns, math operator tokens on the rows, and
+/// essentially no prose words; it is left to the math pass. A numbered data table has one
+/// label column, a wider grid of fractions carries more than two, and a prose list carries
+/// prose words, so none matches. ~keep
+pub(super) fn is_math_exercise_region(region: &[crate::pdf::table_reconstruct::HocrWord]) -> bool {
+    let mut items = 0usize;
+    let mut operators = 0usize;
+    let mut prose = 0usize;
+    let mut tokens = 0usize;
+    let mut label_lefts = Vec::new();
+    for word in region {
+        let mut labels_here = false;
+        for token in word.text.split_whitespace() {
+            tokens += 1;
+            // A label opens its own word at the start of its span; a trailing constant such as
+            // `1.` in `2a+5c) 2 −  1.` shares its span's leading space and is no item label.
+            if word.text == token && is_exercise_label(token) {
+                items += 1;
+                labels_here = true;
+            } else {
+                if has_math_operator(token) {
+                    operators += 1;
+                }
+                if has_prose_word(token) {
+                    prose += 1;
+                }
+            }
+        }
+        if labels_here {
+            label_lefts.push(word.left);
+        }
+    }
+    if items < MATH_EXERCISE_MIN_ITEMS
+        || operators < MATH_EXERCISE_MIN_OPERATORS
+        || prose * 100 > tokens * MATH_EXERCISE_MAX_PROSE_PERCENT
+    {
+        return false;
+    }
+    label_lefts.sort_unstable();
+    let tolerance = median_region_word_height(region).max(1).saturating_mul(2);
+    let label_columns = 1 + label_lefts
+        .windows(2)
+        .filter(|pair| pair[1].saturating_sub(pair[0]) > tolerance)
+        .count();
+    label_columns == 2
 }
 
 /// A vertical rule in image space (y grows down the page), the frame region words are in.
@@ -9933,6 +10040,9 @@ mod ruled_label_header_tests;
 
 #[cfg(test)]
 mod region_order_tests;
+
+#[cfg(test)]
+mod math_exercise_gate_tests;
 
 #[cfg(test)]
 mod region_gate_tests;

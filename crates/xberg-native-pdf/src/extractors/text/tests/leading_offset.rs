@@ -372,6 +372,25 @@ fn leading_tj_offset_moves_the_run_to_the_moved_pen() {
     );
 }
 
+/// A zero or missing `TJ` offset after a glyph with no text still starts the run at the pen the glyph
+/// moved to, without marking the run as continuing the previous array's pen (#4977). ~keep
+#[test]
+fn zero_or_missing_offset_after_a_textless_glyph_anchors_the_run_without_marking_pen_continuation() {
+    for array in ["[<01> 0 (abc)]", "[<01> (abc)]"] {
+        let stream = format!("BT /F1 10 Tf 300 600 Td {array} TJ ET");
+        assert_eq!(span_boxes(&stream), [("abc".to_string(), 310.0, 15.0)], "{array}");
+        let mut extractor = extractor();
+        extractor.extract_spans = true;
+        extractor.run_content_stream(stream.as_bytes()).unwrap();
+        extractor.flush_tj_span_buffer().unwrap();
+        extractor.settle_span_holds();
+        assert!(
+            extractor.pen_continuations.is_empty(),
+            "{array}: a zero or missing offset marked the run as a pen continuation"
+        );
+    }
+}
+
 /// A lead that moves the pen on, back to the left, does not end the run at its glyphs: the run keeps the
 /// 8 points of the pen move. The end of the run at its glyphs is for a lead that reaches forward. ~keep
 #[test]

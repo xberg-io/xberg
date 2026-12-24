@@ -563,12 +563,13 @@ run_mixed_plain_cases() {
   for test_name in \
     detected_scan_without_native_elements_renders_the_accepted_table \
     selected_scan_renders_prose_before_and_after_the_ocr_table \
-    selected_scan_keeps_section_labels_that_table_assembly_drops; do
+    selected_scan_keeps_section_labels_that_table_assembly_drops \
+    selected_scan_keeps_repeated_table_captions_and_plain_rows; do
     run_exact "mixed_tables::$test_name" --test pdf_all_pages_native_preservation_2768
   done
   run_exact 'extractors::pdf::ocr::pipeline::mixed_plain::inline_group_tests::mixed_plain_drops_a_repeat_of_projected_prose' --lib
-  if [ "$((passed - before))" -ne 8 ]; then
-    printf 'Expected 8 executed mixed Plain tests, observed %s\n' "$((passed - before))" >&2
+  if [ "$((passed - before))" -ne 9 ]; then
+    printf 'Expected 9 executed mixed Plain tests, observed %s\n' "$((passed - before))" >&2
     exit 1
   fi
 }
@@ -750,7 +751,7 @@ pdf-regression-pages)
   # ~keep The snapshots are written with the default features on, as the test's TEST_COMMAND
   # names, so this suite runs the whole test file rather than run_exact's --no-default-features.
   # ~keep The count is the tests that build with `pdf` alone; the OCR suite below runs the rest.
-  expected=28
+  expected=29
   cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
   cargo "${cargo_args[@]}" -- --list --color never 2>&1 | tee "$log_dir/list.log"
   if ! grep -Fxq "$expected tests, 0 benchmarks" "$log_dir/list.log"; then
@@ -786,6 +787,7 @@ pdf-regression-pages-ocr)
     input_checks::variants::a_variant_differing_only_in_trailing_whitespace_does_not_match
     input_checks::variants::an_empty_or_partial_output_does_not_match_a_variant
     input_checks::variants::write_mode_keeps_the_golden_of_a_page_read_as_a_variant
+    ocr_threshold_pages::embedded_image_retry_follows_the_callers_noise_threshold
   )
   expected=${#test_names[@]}
   # ~keep The workflow stages both default layout models with its setup-layout-models step. The suite

@@ -494,8 +494,10 @@ impl<'a> Iterator for TextCharIter<'a> {
             ByteMode::CnsEuc => {
                 let rest = &self.bytes[self.index..];
                 let lead = rest[0];
-                let len = if lead == 0x8E && rest.len() >= 4 {
-                    4
+                // 0x8E always introduces a four-byte plane code; a truncated
+                // tail is consumed whole rather than re-split as 2-byte codes.
+                let len = if lead == 0x8E {
+                    rest.len().min(4)
                 } else if (0xA1..=0xFE).contains(&lead) && rest.len() >= 2 {
                     2
                 } else {
