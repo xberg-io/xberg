@@ -4883,7 +4883,8 @@ mod tests {
 
     fn text_of_pdf(pdf: Vec<u8>, options: NativePageTextOptions) -> String {
         let document = xberg_native_pdf::PdfDocument::from_bytes(pdf).expect("PDF fixture must parse");
-        extract_page_text_column_aware(&document, 0, &std::collections::HashSet::new(), options)
+        let excluded = xberg_native_pdf::optional_content::ExcludedLayers::new();
+        extract_page_text_column_aware(&document, 0, &excluded, options)
             .expect("page text")
             .text
     }
