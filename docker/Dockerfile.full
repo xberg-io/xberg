@@ -33,11 +33,12 @@ RUN apt-get update && \
 COPY scripts/ci/install-system-deps/build-ocr-linux.sh scripts/ci/install-system-deps/verify-ocr-linux.py scripts/ci/install-system-deps/verify-ocr-fixture.sh /opt/xberg-ocr/
 RUN OCR_BUILD_JOBS="${CMAKE_BUILD_PARALLEL_LEVEL:-1}" bash /opt/xberg-ocr/build-ocr-linux.sh
 
-# Must equal the `pdfium_<build>` feature selected for `pdfium-render` in Cargo.toml. The engine
+# Must equal scripts/pdfium-version, which `mise run pdfium:check` matches against the
+# `pdfium-render` binding set in Cargo.toml. The engine
 # dlopen()s this library at run time, so a mismatch is not a build error: a missing symbol
 # surfaces as MissingDependency at bind time, but a symbol whose signature or struct layout
 # changed is undetected. ~keep
-ARG PDFIUM_VERSION=7763
+ARG PDFIUM_VERSION=7678
 ARG ONNXRUNTIME_VERSION=1.32.0
 ARG TARGETARCH
 ENV PDFIUM_VERSION=${PDFIUM_VERSION}

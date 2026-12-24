@@ -1047,7 +1047,7 @@ export PDFIUM_DYNAMIC_LIB_PATH=/usr/local/lib
 set PDFIUM_DYNAMIC_LIB_PATH=C:\path\to\pdfium\bin
 ```
 
-Use pdfium release **7763**, the release Xberg's `pdfium-render` bindings target. Symbols
+Use pdfium release **7678**, the release Xberg is tested against. Symbols
 are resolved at `dlopen` time, so a mismatched library can abort the process rather than
 raise an error.
 

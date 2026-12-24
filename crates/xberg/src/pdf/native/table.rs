@@ -7785,6 +7785,7 @@ mod tests {
 
         fn rotated_seg(text: &str, x: f32, y: f32) -> SegmentData {
             SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,
@@ -7842,6 +7843,7 @@ mod tests {
     /// emits (its snap set is `0 / 90 / 180 / -90`) — can be exercised too.
     fn sideways_table_segment(text: &str, x: f32, y: f32, rotation_degrees: f32) -> crate::pdf::hierarchy::SegmentData {
         crate::pdf::hierarchy::SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,

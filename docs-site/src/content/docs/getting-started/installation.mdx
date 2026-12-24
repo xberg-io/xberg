@@ -418,7 +418,7 @@ but they do **not** bundle `libpdfium` — you supply it.
 
 1. Download the library for your platform from
    [`bblanchon/pdfium-binaries`](https://github.com/bblanchon/pdfium-binaries/releases).
-   Prefer release **7763**: that is the release Xberg's `pdfium-render` bindings target. `FPDF_*` symbols are resolved by `dlopen` at run time rather
+   Prefer release **7678**: that is the release Xberg is tested against. `FPDF_*` symbols are resolved by `dlopen` at run time rather
    than at link time, so a library whose exported symbols disagree with the bindings
    can abort the process instead of returning a clean error.
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# The pin is the build whose bindings Cargo.toml selects for `pdfium-render` (its `pdfium_<build>`
-# feature), not the newest one: the constraint is the BINDINGS, not the binary. A library that lacks
-# a bound symbol fails at run time, and a symbol whose signature or struct layout changed is not
-# detected at all. Bump the pin only together with that feature, and verify by loading the library,
+# The pin is not the newest build: the `pdfium-render` binding set Cargo.toml selects must fit it
+# (`mise run pdfium:check`). A library that lacks a bound symbol fails at run time, and a symbol
+# whose signature or struct layout changed is not detected at all. Bump the pin only together with
+# that binding set, and verify by loading the library,
 # never by the download alone (`mise run pdfium:test`). ~keep
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # The pin lives in scripts/pdfium-version; override with PDFIUM_VERSION or the first argument.

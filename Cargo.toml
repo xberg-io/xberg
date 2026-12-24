@@ -107,9 +107,10 @@ once_cell = "1.21.4"
 
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "api-24"] }
 parking_lot = "0.13.0"
-# `pdfium_<build>` must equal scripts/pdfium-version (`mise run pdfium:check`). `thread_safe` is
-# required: without it `Pdfium::new` never initialises the library.
-pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_7763", "thread_safe"] }
+# The `pdfium_<build>` feature selects a binding set. 0.9.8 has none for the pinned build 7678, so it
+# takes 7543, whose `FPDF_*` declarations 7678 provides unchanged (`mise run pdfium:check`).
+# `thread_safe` is required: without it `Pdfium::new` never initialises the library.
+pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_7543", "thread_safe"] }
 rayon = "1.12.0"
 reqwest = { version = "0.13.5", default-features = false }
 # SVG rendering (resvg re-exports tiny_skia and usvg; default-features = false

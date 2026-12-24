@@ -137,3 +137,23 @@ async fn should_place_margins_relative_to_an_offset_crop_box() {
     };
     assert_eq!(text, "Body");
 }
+
+/// The two documents embed no font for their Japanese text, so on a host without a CJK font the
+/// text depends on the pdfium build alone: 7763 drops most of it there, the pinned build does not.
+#[tokio::test]
+async fn should_keep_unembedded_cjk_text_without_a_host_cjk_font() {
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../xberg-native-pdf/tests/fixtures/vertical_cjk");
+    let config = ExtractionConfig::default();
+    for (name, expected) in [("kampo.pdf", 2373), ("jo.pdf", 865)] {
+        let bytes = std::fs::read(fixtures.join(name)).expect("committed fixture");
+        let Some(text) = extract_text(&bytes, &config).await else {
+            return;
+        };
+        let cjk = text
+            .chars()
+            .filter(|ch| matches!(ch, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}'))
+            .count();
+        assert_eq!(cjk, expected, "{name}");
+    }
+}

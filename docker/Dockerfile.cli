@@ -6,11 +6,12 @@ FROM alpine:3.24.3@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c
 ARG CARGO_BUILD_JOBS=1
 
 ARG RUST_TOOLCHAIN=1.100.1
-# Must equal the `pdfium_<build>` feature selected for `pdfium-render` in Cargo.toml. The engine
+# Must equal scripts/pdfium-version, which `mise run pdfium:check` matches against the
+# `pdfium-render` binding set in Cargo.toml. The engine
 # dlopen()s this library at run time, so a mismatch is not a build error: a missing symbol
 # surfaces as MissingDependency at bind time, but a symbol whose signature or struct layout
 # changed is undetected. ~keep
-ARG PDFIUM_VERSION=7763
+ARG PDFIUM_VERSION=7678
 
 WORKDIR /build
 

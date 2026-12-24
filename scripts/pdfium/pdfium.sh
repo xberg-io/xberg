@@ -82,9 +82,17 @@ cache_root() {
 
 install_dir() { printf '%s/%s/%s' "$(cache_root)" "$version" "$platform"; }
 
+# The pdfium-render binding set for build $1: its own, unless pdfium-render ships none. ~keep
+binding_set() {
+  case "$1" in
+  7678) printf '7543' ;;
+  *) printf '%s' "$1" ;;
+  esac
+}
+
 # Succeeds when the workspace's pdfium-render dependency selects the bindings for build $1.
 bindings_selected() {
-  grep -q "^pdfium-render = .*\"pdfium_$1\"" "$manifest"
+  grep -q "^pdfium-render = .*\"pdfium_$(binding_set "$1")\"" "$manifest"
 }
 
 lib_subdir() {
@@ -234,7 +242,7 @@ cmd_bump() {
 
   if ! bindings_selected "$build" && [ "$allow" != true ]; then
     printf 'pdfium: Cargo.toml does not select the pdfium_%s bindings of pdfium-render; the pin must move together with that feature.\n' \
-      "$build" >&2
+      "$(binding_set "$build")" >&2
     if [ "$apply" = true ]; then die "refusing to apply; pass --allow-binding-mismatch to override"; fi
   fi
 
@@ -271,7 +279,7 @@ cmd_check() {
     }
   bindings_selected "$pin" ||
     {
-      printf 'MISMATCH Cargo.toml does not select pdfium_%s for pdfium-render\n' "$pin" >&2
+      printf 'MISMATCH Cargo.toml does not select pdfium_%s for pdfium-render\n' "$(binding_set "$pin")" >&2
       rc=1
     }
   [ "$rc" -eq 0 ] && printf 'pdfium pin %s is consistent\n' "$pin"

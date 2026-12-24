@@ -6,7 +6,7 @@
 set -euo pipefail
 
 PREFIX="${1:-${PREFIX:-/usr/local}}"
-# The version must equal the `pdfium_<build>` feature selected for `pdfium-render` in Cargo.toml.
+# The version must fit the `pdfium-render` binding set in Cargo.toml (`mise run pdfium:check`).
 # Verify a bump by loading the library (`mise run pdfium:test`), never by the download alone. ~keep
 PDFIUM_VERSION="${2:-${PDFIUM_VERSION:-$(tr -d '[:space:]' <"$(dirname "${BASH_SOURCE[0]}")/pdfium-version")}}"
 PDFIUM_PLATFORM="linux-x64"

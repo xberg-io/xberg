@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #   ./scripts/install-system-pdfium-macos.sh                    # uses defaults: version=scripts/pdfium-version, prefix=/usr/local
-#   PDFIUM_VERSION=7763 PDFIUM_CHECKSUMS_FILE=/path/to/trusted.sha256 ./scripts/install-system-pdfium-macos.sh
+#   PDFIUM_VERSION=7678 PDFIUM_CHECKSUMS_FILE=/path/to/trusted.sha256 ./scripts/install-system-pdfium-macos.sh
 
 set -euo pipefail
 
-# The version must equal the `pdfium_<build>` feature selected for `pdfium-render` in Cargo.toml.
+# The version must fit the `pdfium-render` binding set in Cargo.toml (`mise run pdfium:check`).
 # Verify a bump by loading the library (`mise run pdfium:test`), never by the download alone. ~keep
 SCRIPT_DIR="$(CDPATH="" cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly SCRIPT_DIR

@@ -1000,11 +1000,11 @@ jobs:
         with:
           label: xberg-cli-${{ matrix.name }}
 
-      - name: cargo clippy -p xberg-cli --features ${{ matrix.name }}
+      - name: cargo clippy -p xberg-cli --features ${{ matrix.features }}
         run: cargo clippy --locked -p xberg-cli --no-default-features --features "${{ matrix.features }}" -- -D warnings
         shell: bash
 
-      - name: cargo test -p xberg-cli feature_profile_tests --features ${{ matrix.name }}
+      - name: cargo test -p xberg-cli feature_profile_tests --features ${{ matrix.features }}
         if: matrix.run_tests
         run: |
           set -euo pipefail
@@ -1016,7 +1016,7 @@ jobs:
           fi
         shell: bash
 
-      - name: cargo test -p xberg-cli issue_4880_force_ocr_without_ocr --features ${{ matrix.name }}
+      - name: cargo test -p xberg-cli issue_4880_force_ocr_without_ocr --features ${{ matrix.features }}
         if: matrix.name == 'formats-core-cli-html'
         run: |
           set -euo pipefail
@@ -1068,11 +1068,11 @@ jobs:
   # provisions a real pdfium runtime via the existing `download-pdfium` composite action
   # before running the concurrent and pre-cancelled extraction tests.
   #
-  # The runtime is the pinned build in scripts/pdfium-version, the one whose bindings Cargo.toml
-  # selects for `pdfium-render`. Every `FPDF_*` symbol resolves via `dlopen` at run time, so a
+  # The runtime is the pinned build in scripts/pdfium-version; `mise run pdfium:check` matches it
+  # against the `pdfium-render` binding set Cargo.toml selects. Every `FPDF_*` symbol resolves via `dlopen` at run time, so a
   # mismatch is never a build error: a missing symbol fails the bind as
   # `XbergError::MissingDependency`, while a symbol whose signature or struct layout changed is
-  # silent UB. Keeping binary and bindings on one version is what avoids it.
+  # silent UB. Checking the binding set against the pinned build is what avoids it.
   #
   # `stage-pdfium-runtime` (the second existing composite action) copies the runtime library
   # into a binding crate/package directory for build-time linking or co-located dlopen (e.g.
@@ -1115,7 +1115,8 @@ jobs:
           for test_name in \
             extractors::pdf::tests::pdfium_engine_serializes_concurrent_extractions_when_the_library_is_available \
             extractors::pdf::pdfium_engine::tests::should_stop_pdfium_extraction_before_opening_the_document_when_cancelled \
-            extractors::pdf::pdfium_engine::whole_page_tests::should_keep_supplementary_plane_characters_in_whole_page_text; do
+            extractors::pdf::pdfium_engine::whole_page_tests::should_keep_supplementary_plane_characters_in_whole_page_text \
+            extractors::pdf::pdfium_engine::whole_page_tests::should_keep_unembedded_cjk_text_without_a_host_cjk_font; do
             cargo test --locked -p xberg --features "pdf,pdf-pdfium" --lib \
               -- --exact "$test_name" --nocapture 2>&1 | tee /tmp/pdfium-engine-test.log
             if ! grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored;' /tmp/pdfium-engine-test.log; then
