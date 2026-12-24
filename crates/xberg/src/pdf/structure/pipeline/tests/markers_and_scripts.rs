@@ -1565,6 +1565,49 @@ fn body_cluster_font_size_picks_the_non_heading_cluster_carrying_the_most_text()
     assert_eq!(body_cluster_font_size(&heading_map, &[]), None);
 }
 
+fn frame_segment(text: &str, x: f32, width: f32, font_size: f32, baseline_y: f32, vertical: bool) -> SegmentData {
+    let mut segment = seg(text, x, width);
+    segment.font_size = font_size;
+    segment.height = font_size;
+    segment.baseline_y = baseline_y;
+    segment.y = baseline_y - font_size;
+    segment.vertical_writing = vertical;
+    segment
+}
+
+#[test]
+fn vertical_writing_runs_are_not_script_or_inline_frame_relatives() {
+    let base = frame_segment("x", 100.0, 6.0, 10.0, 700.0, false);
+    let script_close = frame_segment("i", 106.0, 3.0, 5.0, 700.5, true);
+    assert!(!is_script_run_of(&base, &script_close));
+    assert!(!is_inline_style_transition(true, &base, &script_close, 0.5));
+    assert!(!continues_word_on_baseline(&base, &script_close));
+
+    let script_edge = frame_segment("i", 106.0, 3.0, 5.0, 702.0, true);
+    assert!(!is_edge_placed(&base, &script_edge));
+
+    let horizontal_script = frame_segment("i", 106.0, 3.0, 5.0, 702.0, false);
+    let vertical_next = frame_segment("j", 109.0, 3.0, 5.0, 702.0, true);
+    assert!(!opens_script_stack(&base, &horizontal_script, &vertical_next));
+    assert!(!abuts_script_run(&horizontal_script, &vertical_next));
+}
+
+#[test]
+fn pdf_line_spans_do_not_group_horizontal_and_vertical_runs() {
+    let horizontal = frame_segment("H", 100.0, 10.0, 10.0, 700.0, false);
+    let vertical = frame_segment("V", 120.0, 10.0, 10.0, 700.0, true);
+    let spans = pdf_line_spans(&[&horizontal, &vertical]);
+    assert_eq!(spans.len(), 2, "different writing frames are different visual lines");
+}
+
+#[test]
+fn visual_row_and_script_stack_ignore_another_writing_frame() {
+    let base = frame_segment("H", 100.0, 60.0, 10.0, 700.0, false);
+    let vertical_script = frame_segment("i", 106.0, 3.0, 5.0, 702.0, true);
+    assert!(!ParagraphVisualRow::new(&base).carries_script(&vertical_script));
+    assert!(script_stack_members(&[&base, &vertical_script], 0).is_empty());
+}
+
 /// Extracted PDF text keeps a space after a ligature: the extractor placed it from
 /// glyph geometry or the author wrote it (#2322).
 ///

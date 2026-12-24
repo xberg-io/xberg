@@ -178,6 +178,11 @@ impl SegmentData {
         (self.rotation_degrees - other.rotation_degrees).abs() <= f32::EPSILON
     }
 
+    /// Whether two segments share both rotation and writing direction (horizontal vs vertical).
+    pub(crate) fn has_same_frame(&self, other: &Self) -> bool {
+        self.has_same_rotation(other) && self.vertical_writing == other.vertical_writing
+    }
+
     /// Page-space origin rotated into this segment's upright reading frame.
     ///
     /// Returns `(advance, cross)`, where advance follows the baseline and cross

@@ -173,11 +173,10 @@ impl PageLabelExtractor {
             let mut decoded = String::new();
             let mut count = 0;
             for unit in char::decode_utf16(units) {
-                let ch = unit.ok()?;
                 if count == limit {
                     break;
                 }
-                decoded.push(ch);
+                decoded.push(unit.ok()?);
                 count += 1;
             }
             Some(decoded)
@@ -735,6 +734,7 @@ mod tests {
     fn a_long_utf16_prefix_is_decoded_only_up_to_the_limit() {
         let mut bytes = vec![0xFE, 0xFF];
         bytes.extend("ab\u{1F600}".encode_utf16().flat_map(u16::to_be_bytes));
+        bytes.extend([0xD8, 0x00, 0x00, 0x41]);
         bytes.extend(std::iter::repeat_n(0u8, 10_000));
         assert_eq!(
             PageLabelExtractor::decode_text_string_with_limit(&bytes, 3),

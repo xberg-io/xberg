@@ -35,7 +35,7 @@ fn split_span_at_glyph_gaps(mut span: TextSpan) -> Vec<TextSpan> {
         return vec![span];
     };
     let threshold = span.font_size * CELL_GAP_FONT_SIZE_RATIO;
-    let segments = visible_segments(&chars, &positions, threshold);
+    let segments = visible_segments(&chars, &positions, threshold, &span.inferred_space_offsets);
     if segments.len() < 2 {
         return vec![span];
     }
@@ -88,11 +88,24 @@ fn measure_glyphs(span: &TextSpan) -> Option<MeasuredGlyphs> {
 }
 
 /// The first and last visible character of each run of glyphs between two cell gaps.
-fn visible_segments(chars: &[(usize, char)], positions: &[f32], threshold: f32) -> Vec<(usize, usize)> {
+fn visible_segments(
+    chars: &[(usize, char)],
+    positions: &[f32],
+    threshold: f32,
+    inferred_spaces: &[usize],
+) -> Vec<(usize, usize)> {
     let mut segments = Vec::new();
     let mut start = 0;
     for index in 1..=chars.len() {
-        if index == chars.len() || positions[index] - positions[index - 1] > threshold {
+        let cell_gap = if index == chars.len() {
+            true
+        } else {
+            let whitespace_boundary = chars[index].1.is_whitespace() || chars[index - 1].1.is_whitespace();
+            let inferred_boundary = inferred_spaces.binary_search(&chars[index].0).is_ok()
+                || inferred_spaces.binary_search(&chars[index - 1].0).is_ok();
+            positions[index] - positions[index - 1] > threshold && (!whitespace_boundary || inferred_boundary)
+        };
+        if cell_gap {
             let visible = |index: &usize| !chars[*index].1.is_whitespace();
             if let Some(first) = (start..index).find(visible)
                 && let Some(last) = (start..index).rev().find(visible)
@@ -256,6 +269,16 @@ mod tests {
             style: None,
             inferred_space_offsets: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_large_word_spacing_after_a_space_keeps_the_phrase_together() {
+        let span = span_with_glyphs("A B", vec![10.0, 40.0, 10.0], vec![0.0, 10.0, 60.0]);
+
+        let pieces = split_spans_at_glyph_gaps(vec![span]);
+        let texts: Vec<&str> = pieces.iter().map(|piece| piece.text.as_str()).collect();
+
+        assert_eq!(texts, vec!["A B"], "word spacing is not a table cell gap");
     }
 
     #[test]
