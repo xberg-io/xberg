@@ -48,8 +48,9 @@ pub(crate) fn page_captions_of(
 /// Whether a page that reads `content` may read `captioned`, the same text with its captions.
 ///
 /// A page with no text of its own stays empty, so that OCR and annotation recovery still see
-/// an empty page. Captions never change what the language check concludes, and where `config`
-/// routes single pages to OCR they never change the verdict of the quality gate. ~keep
+/// an empty page. Captions never change what the language check or the rule for a layer of one
+/// symbol concludes, and where `config` routes single pages to OCR they never change the verdict
+/// of the quality gate. ~keep
 pub(crate) fn page_takes_captions(content: &str, captioned: &str, config: Option<&ExtractionConfig>) -> bool {
     let has_text = content
         .chars()
@@ -79,12 +80,11 @@ fn keeps_ocr_verdicts(content: &str, captioned: &str, config: Option<&Extraction
                     .as_ref()
                     .is_some_and(|images| images.text_layer_image_policy != TextLayerImagePolicy::Extract))
     });
-    // What selects a page for OCR: the quality gate, and the rule for a layer of one symbol. ~keep
-    let selects = |text: &str| {
-        let gate = evaluate_native_text_for_ocr(text, Some(1), &thresholds).fallback;
-        (gate, layer_holds_no_text(text))
-    };
-    language(content) == language(captioned) && (!routes_pages || selects(content) == selects(captioned))
+    let fails = |text: &str| evaluate_native_text_for_ocr(text, Some(1), &thresholds).fallback;
+    // The symbol layer rule needs page boundaries only, which `pages` alone also gives. ~keep
+    language(content) == language(captioned)
+        && layer_holds_no_text(content) == layer_holds_no_text(captioned)
+        && (!routes_pages || fails(content) == fails(captioned))
 }
 
 #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
@@ -167,4 +167,22 @@ fn line_end(text: &str, read: usize) -> usize {
         return 0;
     }
     text[read..].find('\n').map_or(text.len(), |end| read + end)
+}
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+mod tests {
+    use super::page_takes_captions;
+    use crate::core::config::{ExtractionConfig, PageConfig};
+
+    #[test]
+    fn captions_do_not_give_words_to_a_layer_of_one_symbol() {
+        let content = "? ?? ??? ???? ????? ?????? ??????? ????????\n".repeat(4);
+        let captioned = format!("{content}Print page\nGo back home");
+        // `pages` alone gives page boundaries, so the symbol layer rule runs with no `ocr` block.
+        let config = ExtractionConfig {
+            pages: Some(PageConfig::default()),
+            ..Default::default()
+        };
+        assert!(!page_takes_captions(&content, &captioned, Some(&config)));
+    }
 }
