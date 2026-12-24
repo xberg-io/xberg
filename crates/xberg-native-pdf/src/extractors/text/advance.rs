@@ -704,9 +704,11 @@ impl<'doc> TextExtractor<'doc> {
             artifact_type: self.current_artifact_type(),
             // One synthetic space char ⇒ one width entry, so the span-merge
             // lockstep (`char_widths.len() == text.chars().count()`) holds
-            // from birth regardless of merge order. The width is
-            // the bbox extent along x, consistent with `to_chars` geometry. ~keep
-            char_widths: vec![space_width],
+            // from birth regardless of merge order. Horizontal widths are the
+            // bbox extent along x; vertical widths are the signed downward
+            // advance matching `space_height`, so `to_chars_vertical` rebuilds
+            // the same vertical box instead of a full-em glyph. ~keep
+            char_widths: vec![if wmode == 0 { space_width } else { -space_height }],
             char_x_offsets: Vec::new(),
             heading_level: None,
             rotation_degrees: snap_run_rotation(&state.text_matrix.multiply(&state.ctm)),

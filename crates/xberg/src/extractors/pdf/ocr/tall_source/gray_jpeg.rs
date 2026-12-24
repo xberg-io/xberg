@@ -3,7 +3,7 @@ use super::{
 };
 use crate::extractors::pdf::ocr::scoring;
 
-pub(in crate::extractors::pdf::ocr) async fn recover_after_gray_jpeg_render_failure(
+pub(in crate::extractors::pdf::ocr) async fn recover_after_jpeg_render_failure(
     document: &PdfDocument,
     backend: &Arc<dyn OcrBackend>,
     config: &ExtractionConfig,
@@ -88,5 +88,19 @@ mod tests {
             certify(&pdf, 0, None, LIMIT, &mut None).is_none(),
             "additional paint must refuse projection"
         );
+    }
+
+    #[test]
+    fn rgb_jpeg_certificate_decodes_luma_samples() {
+        const JPEG: &[u8] = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/repros/large-scan-4991/scan.pdf"
+        ));
+        let source = PdfDocument::from_bytes(JPEG.to_vec()).unwrap();
+        let recovered = certify(&source, 0, None, 100 * 1024 * 1024, &mut None).expect("certified RGB JPEG");
+        assert_eq!((recovered.width, recovered.height, recovered.dpi), (3300, 5100, 300.0));
+        assert_eq!(recovered.samples.len(), 3300 * 5100);
+        assert!(recovered.samples.iter().any(|sample| *sample < 100));
+        assert!(recovered.samples.iter().any(|sample| *sample >= 240));
     }
 }
