@@ -294,7 +294,8 @@
 /// Invalidate cached PDFs that split a word from an accent at a word start, OCR results that dropped non-English prose lines, and OCR pictures with transparent white margins (#5028, #5030). ~keep
 /// Invalidate cached OCR results and PDFs whose unbinarized retry replaced a right table word with a more confident misread or added fragments from a grainy scan (#5020, #5043). ~keep
 /// Invalidate cached PDFs that ignored annotation entries given by reference. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 191;
+/// Invalidate cached results of the `pdfium` PDF backend, whose library wrapper changed to `pdfium-render` 0.9.8 (#702). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 192;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
