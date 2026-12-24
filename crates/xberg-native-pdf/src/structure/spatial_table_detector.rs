@@ -4380,10 +4380,9 @@ fn assign_spans_to_intersection_grid(
     // would always bias them into the earlier row or column. ~keep
     let mut grid_spans: Vec<Vec<Vec<usize>>> = vec![vec![Vec::new(); num_cols]; num_rows];
     for (idx, span) in spans.iter().enumerate() {
-        let cx = span.bbox.center().x;
-        let cy = span.bbox.center().y;
-        let col_idx = grid_interval_for_point(cx, xs);
-        let row_idx = grid_interval_for_point(cy, ys);
+        let center = span.bbox.center();
+        let col_idx = grid_interval_for_extent(center.x, span.bbox.x, span.bbox.x + span.bbox.width, xs);
+        let row_idx = grid_interval_for_extent(center.y, span.bbox.y, span.bbox.y + span.bbox.height, ys);
         if let (Some(ci), Some(ri)) = (col_idx, row_idx)
             && grid_has_cell[ri][ci]
         {
@@ -4483,6 +4482,18 @@ fn grid_interval_for_point(point: f32, boundaries: &[f32]) -> Option<usize> {
         point >= boundaries[index]
             && (point < boundaries[index + 1] || (index + 1 == interval_count && point <= boundaries[index + 1]))
     })
+}
+
+/// [`grid_interval_for_point`] for a span's centre, where a centre just outside the grid counts
+/// only if a quarter or more of the span's own extent `from..to` lies inside: a caption set under a
+/// table, its centre a few points below the last rule, is not a line of its last row, and a span's
+/// box is taller than its letters, so a sliver of overlap does not count either. ~keep
+fn grid_interval_for_extent(center: f32, from: f32, to: f32, boundaries: &[f32]) -> Option<usize> {
+    let interval = grid_interval_for_point(center, boundaries)?;
+    let (first, last) = (*boundaries.first()?, *boundaries.last()?);
+    let (low, high) = (from.min(to), from.max(to));
+    let outside = center < first || center > last;
+    (!outside || high.min(last) - low.max(first) >= 0.25 * (high - low)).then_some(interval)
 }
 
 /// GH#1358 feature gate: re-orient a fully-built ruled table from the page's

@@ -1425,3 +1425,12 @@ fn test_extended_grid_when_lines_dont_cross() {
         table.col_count
     );
 }
+
+#[test]
+fn a_caption_just_under_the_last_rule_is_outside_the_grid() {
+    let rows = [600.0, 620.0, 640.0];
+    assert_eq!(grid_interval_for_extent(597.35, 595.0, 599.7, &rows), None);
+    assert_eq!(grid_interval_for_extent(598.5, 595.0, 602.0, &rows), Some(0));
+    assert_eq!(grid_interval_for_extent(610.0, 606.0, 614.0, &rows), Some(0));
+    assert_eq!(grid_interval_for_extent(641.0, 636.0, 646.0, &rows), Some(1));
+}

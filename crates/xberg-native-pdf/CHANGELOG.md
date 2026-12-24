@@ -49,6 +49,7 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): A caption just under a ruled table no longer joins its last row.**
 - **(pdf): Ruled table cells keep lone digits, `-` nil markers and digit-only rows.** Form line numbering is read from span geometry and a rising sequence, not from the cell text.
 - **(pdf): Direct annotation dictionaries in `/Annots` are read.**
 - **(pdf): Metadata streams are not decrypted when `/EncryptMetadata` is false (`/V` 4 and 5).**
