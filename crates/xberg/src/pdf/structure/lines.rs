@@ -8,6 +8,11 @@ use crate::pdf::hierarchy::SegmentData;
 /// convention. Zero and negative gaps remain joined, preserving kerning-run repair.
 const SEGMENT_GAP_SPACE_RATIO: f32 = 0.15;
 
+/// A turned run's word gap is measured in its own advance frame. Its producer often places two
+/// adjacent labels a fraction of an em apart, narrower than the upright threshold; the rotated
+/// kerning-fragment convention keeps 0.05 em.
+const ROTATED_SEGMENT_GAP_SPACE_RATIO: f32 = 0.05;
+
 /// Maximum horizontal gap between two same-line, same-font-size segments, expressed as a
 /// fraction of the larger segment's font size, that identifies two spans as one word split
 /// across a font-resource change (xberg-io/xberg#1566) rather than a genuine inter-word
@@ -339,11 +344,45 @@ pub(super) fn segments_need_space_at_line_break(
     next_seg: &SegmentData,
     next_word: &str,
 ) -> bool {
-    if crosses_visual_line_break(prev_seg, next_seg) {
+    if crosses_visual_line_break(prev_seg, next_seg) && !is_script_or_accent_pair(prev_seg, next_seg) {
         segments_need_space_with(prev_seg, prev_word, next_seg, next_word, Some(false))
     } else {
         segments_need_space(prev_seg, prev_word, next_seg, next_word)
     }
+}
+
+/// A spacing accent or a sub/superscript run sits on its own baseline slightly off its base.
+/// Treating that offset as a visual line break would force a space between the accent or script
+/// and the letter it belongs to.
+fn is_script_or_accent_pair(prev_seg: &SegmentData, next_seg: &SegmentData) -> bool {
+    is_spacing_accent_segment(prev_seg)
+        || is_spacing_accent_segment(next_seg)
+        || is_script_pair_geometry(prev_seg, next_seg)
+}
+
+fn is_spacing_accent_segment(seg: &SegmentData) -> bool {
+    let mut chars = seg.text.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(glyph), None) if xberg_native_pdf::text::spacing_accent_combining_mark(glyph).is_some()
+    )
+}
+
+fn is_script_pair_geometry(first: &SegmentData, second: &SegmentData) -> bool {
+    if first.vertical_writing != second.vertical_writing {
+        return false;
+    }
+    let (smaller, larger) = if first.font_size <= second.font_size {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let font_size = larger.font_size.max(larger.height).max(1.0);
+    if !smaller.font_size.is_finite() || smaller.font_size <= 0.0 || smaller.font_size >= font_size * 0.85 {
+        return false;
+    }
+    let baseline_delta = (first.upright_baseline() - second.upright_baseline()).abs();
+    baseline_delta.is_finite() && baseline_delta > 0.0 && baseline_delta <= font_size * 0.35
 }
 
 /// The spacing between two pieces known to sit on the same visual line (two segments of one
@@ -421,7 +460,41 @@ fn segments_need_space_with(
         return true;
     }
 
-    advance_gap > next_seg.font_size * SEGMENT_GAP_SPACE_RATIO
+    if same_line_advance_forces_space(prev_seg, next_seg, next_word, advance_gap) {
+        return true;
+    }
+
+    let gap_ratio = if !prev_seg.is_unrotated() {
+        ROTATED_SEGMENT_GAP_SPACE_RATIO
+    } else {
+        SEGMENT_GAP_SPACE_RATIO
+    };
+    advance_gap > next_seg.font_size * gap_ratio
+}
+
+/// Whether an advance-axis overlap or a vertical-writing boundary forces a word space on one
+/// visual line, before the ordinary kerning threshold is consulted.
+fn same_line_advance_forces_space(
+    prev_seg: &SegmentData,
+    next_seg: &SegmentData,
+    next_word: &str,
+    advance_gap: f32,
+) -> bool {
+    // A full word that starts inside the previous run is a separate label drawn over it, not a
+    // kerning fragment; a short mark inside its base is a script and stays attached.
+    let next_letters = next_word.chars().filter(|character| character.is_alphabetic()).count();
+    if !prev_seg.vertical_writing
+        && !next_seg.vertical_writing
+        && advance_gap < -next_seg.font_size * SEGMENT_GAP_SPACE_RATIO
+        && next_letters >= 4
+    {
+        return true;
+    }
+
+    // Vertical-writing runs advance down their columns; separate runs in one column are separate
+    // labels or words, and their stored advance extents can overlap when the producer places each
+    // run from its own top. A script/accent-free boundary that needs a space keeps it.
+    prev_seg.vertical_writing || next_seg.vertical_writing
 }
 
 #[cfg(test)]
@@ -498,6 +571,53 @@ mod tests {
             text_style: None,
             inferred_space_offsets: Vec::new(),
         }
+    }
+
+    #[test]
+    fn test_line_break_keeps_a_spacing_accent_on_its_base() {
+        let accent = segment("ˆ", 57.69, 4.98, 9.96, 343.23);
+        let base = segment("β", 56.25, 5.63, 9.96, 340.59);
+        assert!(
+            !segments_need_space_at_line_break(&accent, "ˆ", &base, "β"),
+            "an accent on its base must not get a word space at the line-break test"
+        );
+    }
+
+    #[test]
+    fn test_line_break_keeps_a_subscript_on_its_base() {
+        let base = segment("x", 56.25, 5.63, 9.96, 340.59);
+        let script = segment("i", 61.89, 3.97, 6.97, 339.15);
+        assert!(
+            !segments_need_space_at_line_break(&base, "x", &script, "i"),
+            "a subscript must stay attached across the line-break spacing test"
+        );
+    }
+
+    #[test]
+    fn test_full_word_over_a_larger_label_gets_a_space() {
+        let label = segment("6502", 101.88, 19.17, 9.59, 545.87);
+        let word = segment("SALLY", 113.38, 8.14, 2.53, 543.32);
+        assert!(same_line_segments_need_space(&label, "6502", &word, "SALLY"));
+    }
+
+    #[test]
+    fn test_rotated_label_with_a_small_positive_gap_gets_a_space() {
+        let mut first = segment("VBCOMP", 220.51, 22.73, 5.25, 643.12);
+        first.rotation_degrees = 90.0;
+        let mut second = segment("GPIN4", 220.51, 15.73, 5.25, 666.13);
+        second.rotation_degrees = 90.0;
+        assert!(same_line_segments_need_space(&first, "VBCOMP", &second, "GPIN4"));
+    }
+
+    #[test]
+    fn test_vertical_writing_runs_keep_a_word_boundary() {
+        let mut first = segment("℃栲。z", 72.0, 34.68, 8.85, 305.25);
+        first.vertical_writing = true;
+        first.rotation_degrees = 90.0;
+        let mut second = segment("乏一什j", 72.0, 25.68, 8.85, 332.25);
+        second.vertical_writing = true;
+        second.rotation_degrees = 90.0;
+        assert!(segments_need_space(&first, "z", &second, "乏一什j"));
     }
 
     #[test]
