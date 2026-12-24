@@ -32,7 +32,7 @@ pub(super) struct OpLoopState<'a> {
     /// is inherently capped — coverage folds into a fixed-size buffer, so no
     /// unbounded path growth is possible. ~keep
     pub(super) text_clip_accum: Option<Pixmap>,
-    pub(super) excluded_layers: &'a HashSet<String>,
+    pub(super) excluded_layers: &'a crate::optional_content::ExcludedLayers,
     /// OCG layer exclusion tracking.
     /// `excluded_layer_depth` counts how many nested BDC/OC scopes we are
     /// inside that match an excluded layer. >0 means content is suppressed.
@@ -50,7 +50,7 @@ pub(super) struct OpLoopState<'a> {
 impl<'a> OpLoopState<'a> {
     pub(super) fn new(
         gs_stack: GraphicsStateStack,
-        excluded_layers: &'a HashSet<String>,
+        excluded_layers: &'a crate::optional_content::ExcludedLayers,
         ext_g_states: Option<&'a HashMap<String, Object>>,
     ) -> Self {
         Self {
