@@ -23,7 +23,7 @@ func main() {
 	}
 
 	output, err := xberg.Extract(
-		xberg.ExtractInput{Kind: &kind, URI: &uri},
+		xberg.ExtractInput{Kind: kind, URI: &uri},
 		config,
 	)
 	if err != nil {

@@ -834,7 +834,11 @@ struct NewLineMerge {
 }
 
 enum NewLineWordPlacement {
+    /// The word collides with a different retry reading of a primary word and is skipped.
     Suppress,
+    /// The word repeats a primary word at the same place; it is kept only if the line also
+    /// carries words the primary read lacks, so a partial second reading is not truncated.
+    SuppressDuplicate,
     Replacement(usize, ReplacedWord),
     Add,
 }
@@ -1024,6 +1028,15 @@ fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bo
 fn line_sits_on(primary_line: &TextLine, candidate_line: &TextLine, fit: WordFit) -> bool {
     let candidate_bounds = fit.map_bounds(candidate_line.bounds);
     primary_line.bounds.intersection_area(&candidate_bounds) / candidate_bounds.area().max(1.0) >= MIN_OVERLAP_SHARE
+}
+
+/// Whether `candidate_line` covers the same row as `primary_line`, rather than only a fragment
+/// of it, in the default read's pixel frame.
+fn line_coincides_with(primary_line: &TextLine, candidate_line: &TextLine, fit: WordFit) -> bool {
+    primary_line
+        .bounds
+        .same_place_share(&fit.map_bounds(candidate_line.bounds))
+        >= MIN_OVERLAP_SHARE
 }
 
 fn replacement_candidate(primary_line: &TextLine, candidate_word: &Word, mapped: BoxBounds) -> Option<ReplacedWord> {
@@ -1216,6 +1229,7 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         }
     }
     merge_replacements(&primary_lines, &table_cells, &mut changes, replacements);
+    merge_same_row_new_lines(&mut new_lines);
     if changes.is_empty() && new_lines.is_empty() {
         return false;
     }
@@ -1328,6 +1342,7 @@ fn classify_new_line_word(
     mapped: BoxBounds,
     holding: &[(usize, &TextLine)],
     table_cells: &[Option<TableCellLocation>],
+    keeps_partial_duplicates: bool,
 ) -> NewLineWordPlacement {
     for (primary_index, line) in holding {
         if table_cells[*primary_index].is_some()
@@ -1336,7 +1351,17 @@ fn classify_new_line_word(
             return NewLineWordPlacement::Replacement(*primary_index, replacement);
         }
         if word_coincides(&line.words, candidate_word, &mapped) {
-            return NewLineWordPlacement::Suppress;
+            let repeats_primary_word = keeps_partial_duplicates
+                && holding.iter().any(|(_, other)| {
+                    other.words.iter().any(|known| {
+                        known.key == candidate_word.key && word_shares_place(known, candidate_word, &mapped)
+                    })
+                });
+            return if repeats_primary_word {
+                NewLineWordPlacement::SuppressDuplicate
+            } else {
+                NewLineWordPlacement::Suppress
+            };
         }
     }
     NewLineWordPlacement::Add
@@ -1383,28 +1408,80 @@ fn merge_new_line(
         .enumerate()
         .filter(|(_, line)| line_sits_on(line, candidate_line, fit))
         .collect::<Vec<_>>();
+    let keeps_partial_duplicates = !holding
+        .iter()
+        .any(|(_, line)| line_coincides_with(line, candidate_line, fit));
     let mut words = Vec::new();
+    let mut suppressed_duplicates = Vec::new();
+    let mut has_added = false;
     let mut replacements = Vec::new();
     for candidate_word in &candidate_line.words {
         if candidate_word.key.is_empty() {
             continue;
         }
         let mapped = fit.map_word(candidate_word);
-        match classify_new_line_word(candidate_word, mapped, &holding, table_cells) {
+        match classify_new_line_word(candidate_word, mapped, &holding, table_cells, keeps_partial_duplicates) {
             NewLineWordPlacement::Suppress => {}
+            NewLineWordPlacement::SuppressDuplicate => {
+                if let Some(word) = added_candidate(candidate_word, mapped) {
+                    suppressed_duplicates.push(word);
+                }
+            }
             NewLineWordPlacement::Replacement(primary_index, replacement) => {
                 replacements.push((primary_index, replacement));
             }
             NewLineWordPlacement::Add => {
                 if let Some(word) = added_candidate(candidate_word, mapped) {
+                    has_added = true;
                     words.push(word);
                 }
             }
         }
     }
+    if has_added {
+        words.extend(suppressed_duplicates);
+    }
     NewLineMerge {
         new_line: new_line_from_words(candidate_index, words),
         replacements,
+    }
+}
+
+/// Join adjacent lines only the second read has when they are disjoint horizontal fragments of
+/// one printed row, so the row keeps its word spacing instead of being emitted as two pieces.
+fn merge_same_row_new_lines(new_lines: &mut Vec<NewLine>) {
+    let mut index = 0;
+    while index + 1 < new_lines.len() {
+        let left_is_first = new_lines[index].bounds.left <= new_lines[index + 1].bounds.left;
+        let (left, right) = if left_is_first {
+            (&new_lines[index], &new_lines[index + 1])
+        } else {
+            (&new_lines[index + 1], &new_lines[index])
+        };
+        let min_height = left.bounds.height().min(right.bounds.height());
+        let vertical_overlap = left.bounds.bottom.min(right.bounds.bottom) - left.bounds.top.max(right.bounds.top);
+        let gap = right.bounds.left - left.bounds.right;
+        let max_height = left.bounds.height().max(right.bounds.height());
+        let same_row = min_height > 0.0
+            && vertical_overlap / min_height >= MIN_OVERLAP_SHARE
+            && gap >= 0.0
+            && gap <= max_height * 2.0;
+        if !same_row {
+            index += 1;
+            continue;
+        }
+        let (left_index, right_index) = if left_is_first {
+            (index, index + 1)
+        } else {
+            (index + 1, index)
+        };
+        let candidate_index = new_lines[left_index].candidate_index;
+        let mut words = new_lines[left_index].words.clone();
+        words.extend(new_lines[right_index].words.iter().cloned());
+        if let Some(merged) = new_line_from_words(candidate_index, words) {
+            new_lines[left_index] = merged;
+        }
+        new_lines.remove(right_index);
     }
 }
 

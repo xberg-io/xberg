@@ -9,7 +9,7 @@ use crate::pdf::native::hierarchy::script_evidence::{SegmentIdentity, SegmentKey
 
 use super::lines::{
     crosses_visual_line_break, needs_space_between, raised_numeric_prefix_has_word_gap, same_line_segments_abut,
-    same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space,
+    same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space_at_line_break,
 };
 use super::pipeline::{WrapHyphen, classify_wrap};
 use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, PdfLine, PdfParagraph};
@@ -2604,7 +2604,7 @@ fn annotated_segments_need_space(
     }
     match relation {
         SegmentRelation::SameLine => same_line_segments_need_space(previous, previous_word, next, next_word),
-        SegmentRelation::LineBreak => segments_need_space(previous, previous_word, next, next_word),
+        SegmentRelation::LineBreak => segments_need_space_at_line_break(previous, previous_word, next, next_word),
     }
 }
 
@@ -3517,7 +3517,7 @@ fn join_line_texts_plain(
             }
             WrapHyphen::KeepHyphen => {}
             WrapHyphen::NotApplicable => {
-                if segments_need_space(previous_segment, &previous_word.0, next_segment, &next_word.0) {
+                if segments_need_space_at_line_break(previous_segment, &previous_word.0, next_segment, &next_word.0) {
                     result.push(' ');
                 }
             }
