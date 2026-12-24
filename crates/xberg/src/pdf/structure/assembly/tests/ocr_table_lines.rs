@@ -198,6 +198,12 @@ fn a_line_with_a_sign_that_the_table_dropped_stays() {
         ("Ada $ 21", "21", "$21"),
         ("Ada - 21.0", "21.0", "-21.0"),
         ("Ada −$21", "$21", "-$21"),
+        ("Ada ~ 21.0", "21.0", "~21.0"),
+        ("Ada ≈ 21.0", "21.0", "≈21.0"),
+        ("Ada > 21.0", "21.0", "> 21.0"),
+        ("Ada ± 21.0", "21.0", "± 21.0"),
+        ("Ada ≤ 21.0", "21.0", "≤ 21.0"),
+        ("Ada ≥ 21.0", "21.0", "≥ 21.0"),
     ] {
         let beside = |cell: &str| {
             let printed = table(&[&["Name", "Pay"], &["Ada", cell]], &["Name Pay", line], &[NOTE]);
@@ -239,9 +245,9 @@ fn a_sign_that_only_the_page_has_keeps_its_line() {
 
 #[test]
 fn a_dash_that_is_no_minus_does_not_keep_a_line() {
-    let line = "Ada-7 10-20 — early";
+    let line = "Ada-7 10-20 — early - late – ~ off";
     let printed = table(
-        &[&["Name", "Hours", "Shift"], &["Ada 7", "10 20", "early"]],
+        &[&["Name", "Hours", "Shift"], &["Ada 7", "10 20", "early late off"]],
         &["Name Hours Shift", line],
         &[NOTE],
     );

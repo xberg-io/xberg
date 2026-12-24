@@ -49,7 +49,7 @@ pub(super) fn join_second_read(first: &mut ExtractedDocument, second: &Extracted
 }
 
 /// A word counts by its lowercase alphanumerics, so punctuation and case do not make a word new.
-fn word_key(token: &str) -> String {
+pub(super) fn word_key(token: &str) -> String {
     token
         .chars()
         .filter(|c| c.is_alphanumeric())
@@ -156,9 +156,9 @@ fn is_sure(word: &OcrElement) -> bool {
 }
 
 /// The left, top, right and bottom of a box.
-type Extent = [f64; 4];
+pub(super) type Extent = [f64; 4];
 
-fn extent(element: &OcrElement, (scale_x, scale_y): (f64, f64)) -> Extent {
+pub(super) fn extent(element: &OcrElement, (scale_x, scale_y): (f64, f64)) -> Extent {
     let (left, top, width, height) = element.geometry.to_aabb();
     let (left, top) = (f64::from(left), f64::from(top));
     [
@@ -174,7 +174,7 @@ fn overlaps(one: &Extent, other: &Extent) -> bool {
 }
 
 /// Whether one of `places` overlaps `extent`. That place is then used up.
-fn takes_place(places: Option<&mut Vec<Extent>>, extent: &Extent) -> bool {
+pub(super) fn takes_place(places: Option<&mut Vec<Extent>>, extent: &Extent) -> bool {
     let Some(places) = places else { return false };
     let found = places.iter().position(|place| overlaps(place, extent));
     found.map(|index| places.swap_remove(index)).is_some()
@@ -383,7 +383,7 @@ fn scale_between(from: &Metadata, to: &Metadata) -> Option<(f64, f64)> {
     }
 }
 
-fn raster_size(metadata: &Metadata) -> Option<(f64, f64)> {
+pub(super) fn raster_size(metadata: &Metadata) -> Option<(f64, f64)> {
     let side = |key: &str| {
         let value = metadata.additional.get(key).and_then(serde_json::Value::as_f64);
         value.filter(|side| *side > 0.0)
@@ -395,7 +395,7 @@ fn raster_size(metadata: &Metadata) -> Option<(f64, f64)> {
 }
 
 /// The turn, in degrees, that the boxes of a read still carry.
-fn applied_turn(metadata: &Metadata) -> Option<i64> {
+pub(super) fn applied_turn(metadata: &Metadata) -> Option<i64> {
     let is_set = |key: &str| metadata.additional.get(key).and_then(serde_json::Value::as_bool) == Some(true);
     if !is_set(OCR_AUTO_ROTATED_METADATA_KEY) || is_set(OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY) {
         return None;

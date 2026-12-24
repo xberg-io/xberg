@@ -40,6 +40,8 @@ pub(crate) mod ocr_markdown;
 pub mod plan_geometry;
 pub mod structured;
 pub mod transform;
+#[cfg(feature = "pdf")]
+pub(crate) mod value_signs;
 
 #[cfg(feature = "hwp")]
 pub mod hwp;

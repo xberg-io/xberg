@@ -8,6 +8,7 @@ use super::{
     PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_line_texts,
     positioned_line_rect, table_coverage_tokens, token_counts, token_counts_within,
 };
+use crate::extraction::value_signs::value_signs;
 use crate::pdf::structure::pipeline::{HyphenWitnesses, is_wrap_hyphen};
 use crate::types::Table;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -87,22 +88,12 @@ fn letters_of(line: &str) -> String {
     table_coverage_tokens(line).concat()
 }
 
-/// How often `lines` hold each sign that changes the meaning of a value. The words of a line leave out
-/// every sign, and other signs are often noise of the read.
+/// How often `lines` hold each sign that changes a value. The words of a line leave out every sign.
 fn signs_of(lines: impl IntoIterator<Item = impl AsRef<str>>) -> HashMap<char, usize> {
     let mut counts = HashMap::new();
     for line in lines {
-        let line = line.as_ref();
-        for (index, character) in line.char_indices() {
-            // Only a dash before a value is a minus: not the hyphen of a word or of a range. ~keep
-            let minus = matches!(character, '-' | '−' | '–')
-                && !line[..index].ends_with(char::is_alphanumeric)
-                && line[index + character.len_utf8()..]
-                    .trim_start()
-                    .starts_with(|next: char| next.is_ascii_digit() || ".$€£¥".contains(next));
-            if minus || "+<>±≤≥%$€£¥¢".contains(character) {
-                *counts.entry(if minus { '-' } else { character }).or_insert(0) += 1;
-            }
+        for (_, sign) in value_signs(line.as_ref()) {
+            *counts.entry(sign).or_insert(0) += 1;
         }
     }
     counts
