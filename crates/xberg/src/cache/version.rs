@@ -296,7 +296,8 @@
 /// Invalidate cached PDFs that ignored annotation entries given by reference. ~keep
 /// Invalidate cached PDFs after ToUnicode and CID CMap parsing fixes. ~keep
 /// Invalidate cached PDFs whose alphabetic page labels past 27 read `AB` instead of `BB`, or whose page labels were not bounded (#5058). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 193;
+/// Invalidate cached PDFs whose rotated gutter votes, glyph-fragmentation checks, accent/script line spacing, overlapping labels, or vertical-writing paragraphs lost words (#5028). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 194;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
