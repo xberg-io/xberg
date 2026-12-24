@@ -38,6 +38,11 @@ and in the upstream project itself.
 
 ### Changed
 
+- **(pdf):** link destinations and other page-reference lookups walk the page tree once per document instead of once per lookup, so annotation-heavy documents no longer cost links times pages.
+- **(pdf):** plot-heavy content streams and large cross-reference tables parse with less work; number values are unchanged.
+- **(pdf):** a page holding one huge glyph no longer makes superscript attachment compare every run with every other.
+- **(pdf):** decoded Form XObject images are cached up to 64 MiB, and a table cell with corrupt geometry no longer exhausts memory during text assembly.
+- **(pdf):** the Adobe CJK character-collection tables ship as packed binary tables, which makes the crate smaller to build.
 - **(pdf): System-font discovery uses the published `fontdb` 0.24.0 crate, with its `memmap` feature, instead of the vendored copy in `src/vendor/fontdb`.**
   `fontdb`, `slotmap` and `memmap2` rejoin the dependency graph. Font files are memory-mapped during the system-font scan, so truncating an installed font during the scan can end the process with `SIGBUS`. `fontdb` parses with its own copy of `ttf-parser` and logs through `log` under the `fontdb` target. A face without a PostScript name is no longer loaded, and a face without an `OS/2` table counts as Regular 400.
 
@@ -49,6 +54,10 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): The XY-cut reads the right column of right-to-left text first.** The letters of the columns being cut decide, and the page's letters only for columns without any. New `text::page_reads_right_to_left` and `text::region_reads_right_to_left`.
+- **(pdf): Quarter-turned text in tables is placed where it is drawn.** Table word extraction keeps turned runs whole with their rotation.
+- **(pdf): A caption just under a ruled table no longer joins its last row.**
+- **(pdf): Ruled table cells keep lone digits, `-` nil markers and digit-only rows.** Form line numbering is read from span geometry and a rising sequence, not from the cell text.
 - **(pdf): Direct annotation dictionaries in `/Annots` are read.**
 - **(pdf): Metadata streams are not decrypted when `/EncryptMetadata` is false (`/V` 4 and 5).**
 - **(pdf): A missing `/Length` for encryption version 2 means 40 bits, then 128 bits is tried.** A real `/Length` such as `128.0` is read.

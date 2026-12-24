@@ -21,7 +21,10 @@ pub use complex_script_detector::{ComplexScript, detect_complex_script, is_compl
 pub use document_classifier::{DocumentClassifier, DocumentStats};
 pub use hyphenation::HyphenationHandler;
 pub use justification::{JustificationDetector, JustificationMode};
-pub use rtl_detector::{RTLScript, detect_rtl_script, is_arabic_diacritic, is_hebrew_diacritic, is_rtl_text};
+pub use rtl_detector::{
+    RTLScript, detect_rtl_script, is_arabic_diacritic, is_hebrew_diacritic, is_rtl_text, page_reads_right_to_left,
+    region_reads_right_to_left,
+};
 pub use script_detector::{CJKScript, DocumentLanguage};
 pub use spacing_accents::{compose_onto_last_letter, spacing_accent_combining_mark, without_accents};
 pub use word_boundary::{BoundaryContext, CharacterInfo, DocumentScript, WordBoundaryDetector, detect_word_boundaries};

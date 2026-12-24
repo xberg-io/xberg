@@ -3275,7 +3275,16 @@ fn reorder_band_columns(
     } else {
         order_region_by_panels(spans, right)
     };
-    Some(left.into_iter().chain(right).collect())
+    // Right-to-left columns read the right one first; the band's own letters decide. ~keep
+    let (first, second) = if xberg_native_pdf::text::region_reads_right_to_left(
+        band.iter().map(|&index| spans[index].text.as_str()),
+        spans.iter().map(|span| span.text.as_str()),
+    ) {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    Some(first.into_iter().chain(second).collect())
 }
 
 /// Group one region's spans into visual rows, top-to-bottom then left-to-right.
@@ -4401,7 +4410,7 @@ fn apply_text_cleanup(text: &str) -> Cow<'_, str> {
 pub(crate) mod column_change;
 
 #[path = "text/line_wrap_hyphens.rs"]
-mod line_wrap_hyphens;
+pub(crate) mod line_wrap_hyphens;
 
 #[path = "text/margin_notes.rs"]
 mod margin_notes;
@@ -6065,6 +6074,58 @@ mod tests {
             spans.push(span_with_width(right_line, RIGHT_X, y, 190.0, 11.0, 11.0));
         }
         spans
+    }
+
+    #[test]
+    fn dense_two_column_right_to_left_page_reads_the_right_column_first() {
+        let mut spans = dense_two_column_spans();
+        for (index, span) in spans.iter_mut().enumerate() {
+            let side = if span.bbox.x < 200.0 {
+                "השמאלי"
+            } else {
+                "הימני"
+            };
+            span.text = format!("שורה בטור {side} של המסמך הזה {index}");
+        }
+
+        assert!(reorder_dense_two_column_page(&mut spans, 612.0));
+
+        let xs = spans.iter().map(|span| span.bbox.x).collect::<Vec<_>>();
+        assert_eq!(xs, [[320.0_f32; 9], [60.0_f32; 9]].concat());
+    }
+
+    /// The interleaved left and right lines of `dense_two_column_spans`, as band indices.
+    fn dense_band_columns() -> (Vec<usize>, Vec<usize>) {
+        ((0..18).step_by(2).collect(), (1..18).step_by(2).collect())
+    }
+
+    #[test]
+    fn left_to_right_columns_on_a_right_to_left_page_read_the_left_column_first() {
+        let mut spans = dense_two_column_spans();
+        let band: Vec<usize> = (0..spans.len()).collect();
+        for row in 0..60 {
+            let text = format!("שורה ברוחב מלא של המסמך הזה שנכתב כולו בעברית {row}");
+            spans.push(span_with_width(&text, 60.0, 600.0 - row as f32 * 10.0, 450.0, 9.0, 9.0));
+        }
+        let (left, right) = dense_band_columns();
+
+        assert_eq!(reorder_band_columns(&spans, &band, 290.0), Some([left, right].concat()));
+    }
+
+    #[test]
+    fn right_to_left_columns_on_a_left_to_right_page_read_the_right_column_first() {
+        let mut spans = dense_two_column_spans();
+        let band: Vec<usize> = (0..spans.len()).collect();
+        for (index, span) in spans.iter_mut().enumerate() {
+            span.text = format!("שורה בטור של המסמך הזה {index}");
+        }
+        for row in 0..60 {
+            let text = format!("a full width line of a page written left to right in English {row}");
+            spans.push(span_with_width(&text, 60.0, 600.0 - row as f32 * 10.0, 450.0, 9.0, 9.0));
+        }
+        let (left, right) = dense_band_columns();
+
+        assert_eq!(reorder_band_columns(&spans, &band, 290.0), Some([right, left].concat()));
     }
 
     #[test]

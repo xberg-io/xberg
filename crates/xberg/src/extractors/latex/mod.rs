@@ -1289,7 +1289,10 @@ impl LatexExtractor {
                 continue;
             }
             let row_str = trimmed.replace("\\\\", "").replace("\\hline", "");
-            let cells: Vec<String> = row_str.split('&').map(|s| s.trim().to_string()).collect();
+            let cells: Vec<String> = utilities::split_table_cells(&row_str)
+                .into_iter()
+                .map(|s| s.trim().replace("\\&", "&"))
+                .collect();
             if cells.iter().any(|cell| !cell.is_empty()) {
                 rows.push(cells);
             }

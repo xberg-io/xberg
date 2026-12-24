@@ -944,7 +944,7 @@ fn forward_scan_ctm(
             while i < len && (data[i].is_ascii_digit() || data[i] == b'.') {
                 i += 1;
             }
-            if let Ok(val) = std::str::from_utf8(&data[start..i]).unwrap_or("").parse::<f32>() {
+            if let Some(val) = parse_number_bytes(&data[start..i]) {
                 if num_count < 6 {
                     num_buf[num_count] = val;
                     num_count += 1;
@@ -4012,13 +4012,55 @@ enum ScanResult<'a> {
 /// reject the operator outright, and a page translated by such a `cm` extracts
 /// empty (xberg-io/xberg#3383).
 fn parse_floats<const N: usize>(data: &[u8]) -> Option<[f32; N]> {
-    let s = std::str::from_utf8(data).ok()?;
-    let mut iter = s.split_ascii_whitespace().rev().take(N);
+    // A non-ASCII byte anywhere can make the slice invalid UTF-8, which rejects all of it. ~keep
+    if !data.is_ascii() {
+        std::str::from_utf8(data).ok()?;
+    }
+    let mut tokens = data.rsplit(u8::is_ascii_whitespace).filter(|token| !token.is_empty());
     let mut result = [0.0f32; N];
     for val in result.iter_mut().rev() {
-        *val = iter.next()?.parse::<f32>().ok()?;
+        *val = parse_number_bytes(tokens.next()?)?;
     }
     Some(result)
+}
+
+/// One number token, with exactly the answer `str::parse::<f32>` gives, without the UTF-8 check
+/// and the general float grammar for the PDF form (ISO 32000-1 §7.3.3: sign, digits, point).
+///
+/// Ported from pdf_oxide (#2282). A mantissa of at most 24 bits over a power of ten up to 1e10
+/// is exact in both operands, so one `f32` division rounds once. Anything longer, or not in the
+/// PDF form (exponent, `inf`, stray bytes), goes to `str::parse`.
+fn parse_number_bytes(token: &[u8]) -> Option<f32> {
+    const POW10: [f32; 11] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10];
+    let slow = || std::str::from_utf8(token).ok()?.parse::<f32>().ok();
+    let (negative, body) = match token.first() {
+        Some(b'-') => (true, &token[1..]),
+        Some(b'+') => (false, &token[1..]),
+        _ => (false, token),
+    };
+    let mut mantissa: u32 = 0;
+    let mut digits = 0usize;
+    let mut fraction = 0usize;
+    let mut seen_point = false;
+    for &byte in body {
+        match byte {
+            b'0'..=b'9' => {
+                mantissa = mantissa * 10 + u32::from(byte - b'0');
+                if mantissa > (1 << 24) {
+                    return slow();
+                }
+                digits += 1;
+                fraction += usize::from(seen_point);
+            }
+            b'.' if !seen_point => seen_point = true,
+            _ => return slow(),
+        }
+    }
+    if digits == 0 || fraction >= POW10.len() {
+        return slow();
+    }
+    let value = mantissa as f32 / POW10[fraction];
+    Some(if negative { -value } else { value })
 }
 
 /// Parse 6 float operands from a raw byte slice (for inline `cm` parsing).
@@ -7924,6 +7966,69 @@ mod tests {
         assert!(is_whitespace_or_delimiter(b'%'));
         assert!(!is_whitespace_or_delimiter(b'A'));
         assert!(!is_whitespace_or_delimiter(b'0'));
+    }
+
+    #[test]
+    fn number_bytes_match_the_standard_float_parser() {
+        let mut tokens: Vec<String> = [
+            "",
+            "-",
+            "+",
+            ".",
+            "-.",
+            "1.2.3",
+            "--1",
+            "1e5",
+            "inf",
+            "NaN",
+            "0x1",
+            "1,5",
+            "12a",
+            "-0",
+            "+0.0",
+            "5.",
+            ".5",
+            "16777216",
+            "16777217",
+            "33554433",
+            "0.1",
+            "0.0000000001",
+            "0.00000000001",
+            "3.4028235e38",
+            "340282350000000000000000000000000000000",
+            "1.00000000000000000000001",
+            "00000000000000000000012.5",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        // A fixed linear congruential sequence: signs, lengths and point positions all vary. ~keep
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        for _ in 0..50_000 {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let digits = format!("{:020}", state);
+            let length = 1 + (state >> 8) as usize % 14;
+            let point = (state >> 16) as usize % (length + 1);
+            let sign = ["", "-", "+"][(state >> 24) as usize % 3];
+            let body = &digits[digits.len() - length..];
+            tokens.push(format!("{sign}{}.{}", &body[..point], &body[point..]));
+            tokens.push(format!("{sign}{body}"));
+        }
+        for token in &tokens {
+            assert_eq!(
+                parse_number_bytes(token.as_bytes()).map(f32::to_bits),
+                token.parse::<f32>().ok().map(f32::to_bits),
+                "{token:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_floats_binds_the_last_operands_and_rejects_invalid_utf8() {
+        assert_eq!(parse_floats::<2>(b"  7 1\t2\n"), Some([1.0, 2.0]));
+        assert_eq!(parse_floats::<2>(b"1"), None);
+        assert_eq!(parse_floats::<1>(b"\xff 1"), None);
+        assert_eq!(parse_floats::<1>("é 1".as_bytes()), Some([1.0]));
     }
 
     #[test]
