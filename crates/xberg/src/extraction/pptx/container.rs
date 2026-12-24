@@ -154,6 +154,17 @@ impl<R: Read + Seek> PptxContainer<R> {
         if let Ok(rels_data) = Self::read_file_from_archive(archive, "ppt/_rels/presentation.xml.rels")
             && let Ok(paths) = super::parser::parse_presentation_rels(&rels_data)
         {
+            if let Ok(presentation) = Self::read_file_from_archive(archive, "ppt/presentation.xml")
+                && let Ok(order) = super::parser::parse_slide_id_list(&presentation)
+                && !order.is_empty()
+                && let Ok(rels) = super::parser::parse_presentation_slide_rels(&rels_data)
+            {
+                let ordered = Self::order_slides_by_id_list(&rels, &order);
+                // Only trust the list when it accounts for every slide part.
+                if ordered.len() == paths.len() {
+                    return Ok(ordered);
+                }
+            }
             return Ok(paths);
         }
 
@@ -184,6 +195,18 @@ impl<R: Read + Seek> PptxContainer<R> {
             slide_num(a).cmp(&slide_num(b))
         });
         Ok(slide_paths)
+    }
+
+    fn order_slides_by_id_list(rels: &[(String, String)], order: &[String]) -> Vec<String> {
+        let mut ordered = Vec::with_capacity(rels.len());
+        for id in order {
+            if let Some((_, path)) = rels.iter().find(|(rel_id, _)| rel_id == id)
+                && !ordered.contains(path)
+            {
+                ordered.push(path.clone());
+            }
+        }
+        ordered
     }
 
     fn read_file_from_archive(archive: &mut ZipArchive<R>, path: &str) -> Result<Vec<u8>> {

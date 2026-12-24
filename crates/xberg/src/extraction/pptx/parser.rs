@@ -842,6 +842,54 @@ pub(super) fn parse_slide_rels(rels_data: &[u8]) -> Result<SlideRels> {
     })
 }
 
+/// Slide parts listed in `ppt/_rels/presentation.xml.rels`, as `(relationship id, part path)`.
+pub(super) fn parse_presentation_slide_rels(rels_data: &[u8]) -> Result<Vec<(String, String)>> {
+    let xml_str = utf8_validation::from_utf8(rels_data)
+        .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in presentation rels: {}", e)))?;
+
+    let doc = Document::parse(xml_str)
+        .map_err(|e| XbergError::parsing(format!("Failed to parse presentation rels: {}", e)))?;
+
+    let mut slides = Vec::new();
+    for node in doc.descendants() {
+        if node.has_tag_name("Relationship")
+            && let Some(rel_type) = node.attribute("Type")
+            && rel_type.contains("slide")
+            && !rel_type.contains("slideMaster")
+            && let Some(target) = node.attribute("Target")
+        {
+            let normalized_target = target.strip_prefix('/').unwrap_or(target);
+            let path = if normalized_target.starts_with("ppt/") {
+                normalized_target.to_string()
+            } else {
+                format!("ppt/{}", normalized_target)
+            };
+            slides.push((node.attribute("Id").unwrap_or("").to_string(), path));
+        }
+    }
+    Ok(slides)
+}
+
+/// Relationship ids of the slides in `ppt/presentation.xml`, in the order of its
+/// `<p:sldIdLst>`. That list is the order PowerPoint shows the slides in; the part
+/// numbers stay as they were when each slide was first created.
+pub(super) fn parse_slide_id_list(presentation_data: &[u8]) -> Result<Vec<String>> {
+    let xml_str = utf8_validation::from_utf8(presentation_data)
+        .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in presentation.xml: {}", e)))?;
+    let doc = Document::parse(xml_str)
+        .map_err(|e| XbergError::parsing(format!("Failed to parse presentation.xml: {}", e)))?;
+
+    let mut ids = Vec::new();
+    for list in doc.descendants().filter(|n| n.has_tag_name("sldIdLst")) {
+        for node in list.children().filter(|n| n.has_tag_name("sldId")) {
+            if let Some(id) = node.attributes().find(|a| a.name() == "id" && a.namespace().is_some()) {
+                ids.push(id.value().to_string());
+            }
+        }
+    }
+    Ok(ids)
+}
+
 pub(super) fn parse_presentation_rels(rels_data: &[u8]) -> Result<Vec<String>> {
     let xml_str = utf8_validation::from_utf8(rels_data)
         .map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in presentation rels: {}", e)))?;
