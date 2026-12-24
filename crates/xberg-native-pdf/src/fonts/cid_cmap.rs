@@ -169,12 +169,16 @@ fn has_any_structural_keyword(content: &str) -> bool {
         .any(|keyword| content.contains(keyword))
 }
 
-/// Parse a `<lo> <hi>` codespace entry. The hex-digit count of the wider of
-/// the two operands determines the byte width (2 digits/byte, rounded up).
-fn parse_codespacerange_entry(line: &str) -> Option<CodespaceRange> {
+/// Parse a `begincodespacerange` line, returning every `<lo> <hi>` entry on it.
+/// The hex-digit count of the wider of the two operands determines the byte
+/// width (2 digits/byte, rounded up).
+fn parse_codespacerange_line(line: &str) -> impl Iterator<Item = CodespaceRange> {
     static RE: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>").unwrap());
-    let caps = RE.captures(line)?;
+        std::sync::LazyLock::new(|| regex::Regex::new(r"<([^<>]*)>\s*<([^<>]*)>").unwrap());
+    RE.captures_iter(line).filter_map(|caps| codespace_range(&caps))
+}
+
+fn codespace_range(caps: &regex::Captures) -> Option<CodespaceRange> {
     let lo_hex = &caps[1];
     let hi_hex = &caps[2];
     let n_bytes = lo_hex.len().max(hi_hex.len()).div_ceil(2).clamp(1, 4) as u8;
@@ -201,11 +205,14 @@ fn parse_cidchar_line(line: &str) -> Vec<(u32, u16)> {
         .collect()
 }
 
-/// Parse a `begincidrange` line: `<lo> <hi> cid`.
-fn parse_cidrange_line(line: &str) -> Option<CidRangeEntry> {
+/// Parse a `begincidrange` line, returning every `<lo> <hi> cid` entry on it.
+fn parse_cidrange_line(line: &str) -> impl Iterator<Item = CidRangeEntry> {
     static RE: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(\d+)").unwrap());
-    let caps = RE.captures(line)?;
+    RE.captures_iter(line).filter_map(|caps| cid_range(&caps))
+}
+
+fn cid_range(caps: &regex::Captures) -> Option<CidRangeEntry> {
     let start = u32::from_str_radix(&caps[1], 16).ok()?;
     let end = u32::from_str_radix(&caps[2], 16).ok()?;
     let start_cid: u32 = caps[3].parse().ok()?;
@@ -240,9 +247,7 @@ pub(crate) fn parse_cid_cmap(data: &[u8]) -> Result<CidCMap> {
 
     for section in extract_sections(&content, "begincodespacerange", "endcodespacerange") {
         for line in significant_lines(section) {
-            if let Some(range) = parse_codespacerange_entry(line) {
-                map.codespace.push(range);
-            }
+            map.codespace.extend(parse_codespacerange_line(line));
         }
     }
     map.widths = map.codespace.iter().map(|r| r.n_bytes).collect();
@@ -259,9 +264,7 @@ pub(crate) fn parse_cid_cmap(data: &[u8]) -> Result<CidCMap> {
 
     for section in extract_sections(&content, "begincidrange", "endcidrange") {
         for line in significant_lines(section) {
-            if let Some(entry) = parse_cidrange_line(line) {
-                map.ranges.push(entry);
-            }
+            map.ranges.extend(parse_cidrange_line(line));
         }
     }
 
@@ -361,5 +364,36 @@ mod tests {
         let data = b"1 begincidrange\n<0000> <005E> 1\n"; // no endcidrange
         let map = parse_cid_cmap(data).unwrap();
         assert!(map.is_empty());
+    }
+
+    #[test]
+    fn should_read_every_codespacerange_and_cidrange_entry_on_one_line() {
+        let data = b"2 begincodespacerange\n<00> <7F> <8140> <9FFC>\nendcodespacerange\n\
+                      2 begincidrange\n<41> <41> 7 <8140> <8141> 100\nendcidrange\n";
+        let map = parse_cid_cmap(data).unwrap();
+        assert_eq!(map.codespace_widths(), vec![1, 2]);
+        assert_eq!(map.lookup(0x41), Some(7));
+        assert_eq!(map.lookup(0x8141), Some(101));
+    }
+
+    #[test]
+    fn should_ignore_cid_entries_after_an_inline_comment() {
+        let data = b"1 begincodespacerange\n<0000> <FFFF> % <00> <7F>\nendcodespacerange\n\
+                      1 begincidrange\n<0041> <0041> 7 % <0042> <0042> 9\nendcidrange\n\
+                      1 begincidchar\n<0043> 11 % <0044> 12\rendcidchar\n";
+        let map = parse_cid_cmap(data).unwrap();
+        assert_eq!(map.codespace_widths(), vec![2]);
+        assert_eq!(map.lookup(0x41), Some(7));
+        assert_eq!(map.lookup(0x42), None);
+        assert_eq!(map.lookup(0x43), Some(11));
+        assert_eq!(map.lookup(0x44), None);
+    }
+
+    #[test]
+    fn should_not_let_a_malformed_codespacerange_entry_consume_the_next_one() {
+        let data = b"3 begincodespacerange\n<00> <7F> <GG> <80> <8140> <9FFC>\nendcodespacerange\n";
+        let map = parse_cid_cmap(data).unwrap();
+        let ranges: Vec<_> = map.codespace.iter().map(|r| (r.low, r.high)).collect();
+        assert_eq!(ranges, vec![(0x00, 0x7F), (0x8140, 0x9FFC)]);
     }
 }

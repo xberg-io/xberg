@@ -1068,20 +1068,11 @@ jobs:
   # provisions a real pdfium runtime via the existing `download-pdfium` composite action
   # before running the concurrent and pre-cancelled extraction tests.
   #
-  # Version pin: 7678, the release the checked-in bindings were generated against
-  # (crates/xberg-pdfium-render/src/lib.rs includes bindgen/pdfium_7678.rs, the only binding set
-  # in the tree). Every other pdfium version pin in the repo now agrees -- the three install
-  # scripts and the four Dockerfiles -- so this job no longer diverges from the script default
-  # (GH#1882; it read 7881 until then, against 7678 bindings).
-  #
-  # Every `FPDF_*` symbol resolves via `dlopen` at run time, not at compile time, so a mismatch
-  # is never a build error. `DynamicPdfiumBindings::new` probes all 446 required symbols before
-  # constructing anything, so a MISSING symbol does fail cleanly as
-  # `XbergError::MissingDependency` -- an earlier version of this comment claimed such a mismatch
-  # "can crash the test process", which the probe disproves. The case that genuinely goes
-  # undetected is a symbol that is still exported but whose signature or struct layout changed:
-  # nothing validates arity or layout (build.rs sets layout_tests(false)), so that is silent UB.
-  # Keeping binary and bindings on one version is what avoids it.
+  # The runtime is the pinned build in scripts/pdfium-version; `mise run pdfium:check` matches it
+  # against the `pdfium-render` binding set Cargo.toml selects. Every `FPDF_*` symbol resolves via `dlopen` at run time, so a
+  # mismatch is never a build error: a missing symbol fails the bind as
+  # `XbergError::MissingDependency`, while a symbol whose signature or struct layout changed is
+  # silent UB. Checking the binding set against the pinned build is what avoids it.
   #
   # `stage-pdfium-runtime` (the second existing composite action) copies the runtime library
   # into a binding crate/package directory for build-time linking or co-located dlopen (e.g.
@@ -1115,17 +1106,17 @@ jobs:
           cache-key-prefix: rust-pdfium-engine
           use-sccache: "true"
 
-      - name: Download Pdfium runtime (pinned to the checked-in bindings' release)
+      - name: Download Pdfium runtime (pinned by scripts/pdfium-version)
         uses: ./.github/actions/download-pdfium
-        with:
-          pdfium-version: "7678"
 
       - name: Run Pdfium engine tests (real library required)
         run: |
           set -euo pipefail
           for test_name in \
             extractors::pdf::tests::pdfium_engine_serializes_concurrent_extractions_when_the_library_is_available \
-            extractors::pdf::pdfium_engine::tests::should_stop_pdfium_extraction_before_opening_the_document_when_cancelled; do
+            extractors::pdf::pdfium_engine::tests::should_stop_pdfium_extraction_before_opening_the_document_when_cancelled \
+            extractors::pdf::pdfium_engine::whole_page_tests::should_keep_supplementary_plane_characters_in_whole_page_text \
+            extractors::pdf::pdfium_engine::whole_page_tests::should_keep_unembedded_cjk_text_without_a_host_cjk_font; do
             cargo test --locked -p xberg --features "pdf,pdf-pdfium" --lib \
               -- --exact "$test_name" --nocapture 2>&1 | tee /tmp/pdfium-engine-test.log
             if ! grep -qE '^test result: ok\. 1 passed; 0 failed; 0 ignored;' /tmp/pdfium-engine-test.log; then
@@ -1142,25 +1133,6 @@ jobs:
           # Turns the test's soft-skip-on-absence into a hard failure (see mod.rs:4008-4050): both
           # the unreadable-fixture path and the bind-failure path assert `!require_pdfium`.
           XBERG_REQUIRE_PDFIUM: "1"
-
-      # The fork binds pdfium through one process-global cell, so its tests run on one thread.
-      # Fixtures are test_documents/vendored/pdfium-render. The test count is asserted: a filter
-      # or feature typo would otherwise pass with zero tests. ~keep
-      - name: Run xberg-pdfium-render tests (real library required)
-        run: |
-          set -euo pipefail
-          cargo test --locked -p xberg-pdfium-render 2>&1 | tee /tmp/pdfium-render-test.log
-          passed=$(grep -E '^test result: ok\. [0-9]+ passed' /tmp/pdfium-render-test.log | head -1 | sed -E 's/^test result: ok\. ([0-9]+) passed.*/\1/')
-          if [ -z "${passed}" ] || [ "${passed}" -lt 50 ]; then
-            echo "::error::Expected at least 50 passing xberg-pdfium-render tests, saw '${passed:-none}'" >&2
-            exit 1
-          fi
-        shell: bash
-        env:
-          RUST_TEST_THREADS: "1"
-          LD_LIBRARY_PATH: ${{ env.XBERG_PDFIUM_PREBUILT }}/lib
-          DYLD_LIBRARY_PATH: ${{ env.XBERG_PDFIUM_PREBUILT }}/lib
-          DYLD_FALLBACK_LIBRARY_PATH: ${{ env.XBERG_PDFIUM_PREBUILT }}/lib
 
   # No libpdfium here: type-checks the pdfium engine and proves a build without it still refuses
   # PdfBackend::Pdfium with the actionable validation error instead of falling back to native. ~keep

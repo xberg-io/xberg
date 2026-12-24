@@ -902,3 +902,21 @@ fn decode_text_string_strips_language_tag_escape() {
     let bytes = b"\x1Ben-US\x1BWhat's New";
     assert_eq!(decode_pdf_text_string(bytes), "What's New");
 }
+
+#[test]
+fn a_file_cannot_name_the_internal_late_change_lzw_filter() {
+    let stream = Object::Stream {
+        dict: std::collections::HashMap::from([(
+            "Filter".to_string(),
+            Object::Name(crate::decoders::LZW_LATE_CHANGE_FILTER.to_string()),
+        )]),
+        data: bytes::Bytes::from_static(b"\x80\x0B\x60\x50"),
+    };
+
+    let error = stream.decode_stream_data().expect_err("unsupported filter");
+
+    assert!(
+        matches!(&error, crate::error::Error::UnsupportedFilter(name) if name == "/LZWDecode/LateChange"),
+        "{error:?}"
+    );
+}

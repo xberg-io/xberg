@@ -87,6 +87,8 @@ encoding_rs = "0.8"
 fast_image_resize = "6"
 fax = "0.3"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+# Default features: `memmap` keeps the system-font scan from reading every font file whole. ~keep
+fontdb = "0.24.0"
 getrandom = "0.4"
 harfrust = "0.16"
 hayro-jbig2 = { version = "0.5", default-features = false }
@@ -126,13 +128,6 @@ zeroize = "1"
 getrandom = { version = "0.4", features = ["wasm_js"] }
 # `Timestamp::now()` panics on wasm32-unknown-unknown without the `js` clock source (cbom_json). ~keep
 jiff = { version = "1", features = ["js"] }
-
-# Mirrors fontdb's own target gating for this dependency: Linux/BSD system-font
-# discovery (src/vendor/fontdb) reads the host's fontconfig config to resolve
-# CSS generic-family defaults and font directories; macOS/Windows don't use
-# fontconfig at all. ~keep
-[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
-fontconfig-parser = { version = "0.5", default-features = false }
 
 # jpeg-decoder's default thread-per-component worker queues full-resolution coefficient rows without a
 # bound; its rayon worker converts each row as it is read. Reduced JPEG decoding relies on that. The

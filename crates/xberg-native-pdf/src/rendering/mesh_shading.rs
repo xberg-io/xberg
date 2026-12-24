@@ -886,6 +886,7 @@ fn eval_pdf_function(
     inputs: &[f32],
     sampled_bytes: Option<&[u8]>,
 ) -> Option<Vec<f32>> {
+    let _nesting = crate::nesting::NestingGuard::enter()?;
     if let Object::Array(arr) = func {
         // An array of n single-output functions, one per colour component. ~keep
         let mut out = Vec::with_capacity(arr.len());
