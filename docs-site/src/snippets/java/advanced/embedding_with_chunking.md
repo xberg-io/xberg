@@ -13,7 +13,7 @@ import java.util.List;
 
 ExtractionConfig config = ExtractionConfig.builder()
     .withChunking(ChunkingConfig.builder()
-        .withMaxCharacters(512L)
+        .withMaxSize(512L)
         .withOverlap(50L)
         .withEmbedding(EmbeddingConfig.builder()
             .withModel(new EmbeddingModelType.Preset("balanced"))

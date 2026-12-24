@@ -11,7 +11,7 @@ class RagPipelineExample
         {
             Chunking = new ChunkingConfig
             {
-                MaxCharacters = 500,
+                MaxSize = 500,
                 Overlap = 50,
                 Embedding = new EmbeddingConfig
                 {
