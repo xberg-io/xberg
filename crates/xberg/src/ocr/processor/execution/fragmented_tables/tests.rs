@@ -116,6 +116,29 @@ fn fragmented_empty_bounds_keep_boxes_and_exact_bounds_update_every_table() {
     }
 }
 
+/// The line between the two tables stands in the first box of the second table, and not in its last one. ~keep
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+#[test]
+fn the_record_of_a_table_describes_the_box_that_the_table_keeps() {
+    let (hocr, tsv, mut document, mut tables) = two_fragmented_hocr_tables();
+    let first_boxes: Vec<_> = tables.iter().map(|table| table.bounding_box.unwrap().top).collect();
+    let reads = super::super::publish_hocr_table_rows(
+        &mut document,
+        &mut tables,
+        Some(&hocr),
+        Some(&tsv),
+        &Default::default(),
+        super::super::ImageOcrPolicy::Default,
+        &Default::default(),
+    );
+    let boxes: Vec<_> = tables.iter().map(|table| table.bounding_box.unwrap().top).collect();
+    assert_ne!(boxes, first_boxes, "the match gives the tables new boxes");
+    let read = reads[1].as_ref().expect("the second table has a record");
+    let between = "Between".to_string();
+    assert!(!read.inside.contains(&between), "{:?}", read.inside);
+    assert!(read.outside.contains(&between), "{:?}", read.outside);
+}
+
 #[test]
 fn fragmented_source_rejects_malformed_bbox_tokens() {
     let valid = r#"span class="ocrx_word" title="bbox 10 20 30 40">Item</span>"#;

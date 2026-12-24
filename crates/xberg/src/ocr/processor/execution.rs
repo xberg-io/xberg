@@ -1364,7 +1364,6 @@ fn publish_hocr_table_rows(
         return Vec::new();
     }
 
-    let reads = table_reads::of(hocr, tables);
     let allow_dot_leader = policy == ImageOcrPolicy::StandaloneDotLeaderRows;
     let reconciled = hocr.and_then(|hocr| {
         tsv.and_then(|tsv| {
@@ -1392,7 +1391,8 @@ fn publish_hocr_table_rows(
     } else {
         filter_elements_covered_by_tables(document, tables, leader_aware);
     }
-    reads
+    // The match of the rows can give a table a new box, and the record describes the box that the table keeps. ~keep
+    table_reads::of(hocr, tables)
 }
 
 /// Claim the rows a leader-aware proof could not match out of the document it returned. The proof
