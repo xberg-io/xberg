@@ -102,10 +102,13 @@ fn a_type3_font_does_not_read_decimal_glyph_names_as_character_codes() {
 }
 
 #[test]
-fn a_type3_decimal_name_does_not_override_the_symbol_table() {
+fn a_decimal_name_does_not_override_the_symbol_table() {
     // The base encoding gives code 97 an `a`, the same character `/97` spells.
-    assert_eq!(
-        extract_font("Type3", "/BaseEncoding /WinAnsiEncoding", "Symbol", 4, "[97 /97]", "61"),
-        "\u{03B1}"
-    );
+    for subtype in ["Type1", "Type3"] {
+        assert_eq!(
+            extract_font(subtype, "/BaseEncoding /WinAnsiEncoding", "Symbol", 4, "[97 /97]", "61"),
+            "\u{03B1}",
+            "{subtype}"
+        );
+    }
 }
