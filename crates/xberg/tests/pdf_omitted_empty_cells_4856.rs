@@ -22,6 +22,8 @@ const HEADER: [&str; 5] = ["Code", "Item", "Received", "Shipped", "Left"];
 const ROWS_PER_PAGE: usize = 40;
 const COLUMN_WIDTH: f32 = 64.0;
 const INDENT: f32 = 30.0;
+/// Where a right-aligned number starts in its column: past the end of a short header.
+const NUMBER_OFFSET: f32 = 40.0;
 
 /// A cell's text and its offset from the left of its column. An empty text is an empty cell.
 type Cell = (String, f32);
@@ -250,9 +252,67 @@ fn assert_all_stock_rows_are_right(pdf: &[u8]) {
     }
 }
 
-fn tagged_tables(pdf: &[u8], page: usize) -> usize {
+/// The rows of the one tagged table of a page.
+fn tagged_rows(pdf: &[u8], page: usize) -> Vec<Vec<String>> {
     let document = PdfDocument::from_bytes(pdf.to_vec()).unwrap();
-    document.extract_tagged_tables(page).unwrap().len()
+    let tables = document.extract_tagged_tables(page).unwrap();
+    assert_eq!(tables.len(), 1, "page {page}");
+    tables[0]
+        .rows
+        .iter()
+        .map(|row| row.cells.iter().map(|cell| cell.text.trim().to_string()).collect())
+        .collect()
+}
+
+/// The rows of `page` as its tags declare them: the filled cells only.
+fn declared_rows(page: &Page) -> Vec<Vec<String>> {
+    page.rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .filter(|(text, _)| !text.is_empty())
+                .map(|(text, _)| text.clone())
+                .collect()
+        })
+        .collect()
+}
+
+/// Asserts that the page at `page` of `pages` is read as its tags declare it, from both producers.
+fn assert_read_from_tags(pages: &[Page], page: usize) {
+    for producer in [Producer::Calc, Producer::Chromium] {
+        let pdf = tagged_pdf(pages, producer);
+        assert_eq!(tagged_rows(&pdf, page), declared_rows(&pages[page]), "{producer:?}");
+    }
+}
+
+/// A right table of three columns under a header with a fourth, note cell. The last column mixes
+/// left-aligned words under its short header with right-aligned numbers that stand clear of it.
+/// `note_offset` moves the note cell from the left of its own column.
+fn note_header_pages(header: &[&str], note_offset: f32) -> Vec<Page> {
+    let mut first_row = cells(header);
+    first_row.last_mut().unwrap().1 = note_offset;
+    let body = |numbers: std::ops::RangeInclusive<usize>| -> Vec<Vec<Cell>> {
+        numbers
+            .map(|i| {
+                let mut row = cells(&[&format!("C{i}"), &format!("Item {i}")]);
+                row.push(if i % 3 == 0 {
+                    ("none".to_string(), 0.0)
+                } else {
+                    (format!("{i}.50"), NUMBER_OFFSET)
+                });
+                row
+            })
+            .collect()
+    };
+    let mut first = vec![first_row];
+    first.extend(body(1..=ROWS_PER_PAGE));
+    vec![
+        Page { sheet: 0, rows: first },
+        Page {
+            sheet: 0,
+            rows: body(ROWS_PER_PAGE + 1..=2 * ROWS_PER_PAGE),
+        },
+    ]
 }
 
 #[test]
@@ -269,53 +329,94 @@ fn a_chromium_table_keeps_both_columns_on_its_second_page() {
 fn a_shorter_table_after_a_wider_one_is_still_read_from_its_tags() {
     let mut pages = stock_pages();
     pages.push(parts_page(1));
+    assert_read_from_tags(&pages, 2);
+}
+
+/// Two tables on one Calc sheet share their columns. The narrower one is right in its tags.
+#[test]
+fn an_indented_column_below_a_wider_table_on_one_calc_sheet_is_read_from_its_tags() {
+    let mut pages = stock_pages();
+    pages.truncate(1);
+    pages.push(parts_page(0));
+    let pdf = tagged_pdf(&pages, Producer::Calc);
+    assert_eq!(tagged_rows(&pdf, 1), declared_rows(&pages[1]));
+}
+
+#[test]
+fn an_indented_column_alone_is_read_from_its_tags() {
+    assert_read_from_tags(&[parts_page(0)], 0);
+}
+
+/// The numbers share no position with the header of their column, so they must not pass to the
+/// note column beside it.
+#[test]
+fn right_numbers_under_a_short_header_do_not_move_to_the_note_column() {
+    let pages = note_header_pages(&["Code", "Item", "Qty", "", "Note"], 0.0);
+    assert_read_from_tags(&pages, 1);
+}
+
+/// A known limit. A note cell that reaches over the numbers of the column before it takes them.
+#[test]
+fn a_note_cell_that_reaches_over_the_column_before_it_takes_its_numbers() {
+    let pages = note_header_pages(&["Code", "Item", "Qty", "Note"], NUMBER_OFFSET);
     for producer in [Producer::Calc, Producer::Chromium] {
-        let pdf = tagged_pdf(&pages, producer);
-        assert_eq!(
-            tagged_tables(&pdf, 2),
-            1,
-            "{producer:?}: the longer row is in another table"
-        );
+        let rows = tagged_rows(&tagged_pdf(&pages, producer), 1);
+        assert_eq!(rows[0], ["C41", "Item 41", "", "41.50"], "{producer:?}");
+        assert_eq!(rows[1], ["C42", "Item 42", "none", ""], "{producer:?}");
     }
 }
 
+/// A right table of 43 rows and 7 columns under a header with one cell more. One column mixes
+/// words and numbers.
 #[test]
-fn an_indented_column_alone_does_not_refuse_the_tags() {
-    let pdf = tagged_pdf(&[parts_page(0)], Producer::Calc);
-    assert_eq!(tagged_tables(&pdf, 0), 1);
+fn a_long_table_under_a_wider_header_keeps_every_row() {
+    let rows = |page: usize| -> Vec<Vec<Cell>> {
+        (1..=43)
+            .map(|i| {
+                let mut row: Vec<Cell> = (0..7).map(|column| (format!("v{page}c{column}r{i}"), 0.0)).collect();
+                if i % 4 == 0 {
+                    row[3] = (format!("{i}"), NUMBER_OFFSET);
+                }
+                row
+            })
+            .collect()
+    };
+    let mut first = vec![cells(&["A", "B", "C", "D", "E", "F", "G", "Note"])];
+    first.extend(rows(1));
+    let pages = [
+        Page { sheet: 0, rows: first },
+        Page {
+            sheet: 0,
+            rows: rows(2),
+        },
+    ];
+    assert_read_from_tags(&pages, 1);
 }
 
-/// A second page with its columns filled is right in its tags, whatever its header says.
+/// A known limit. A column that is blank on a whole page looks the same as a second, narrower
+/// table, so the page is read from its tags and keeps every word.
 #[test]
-fn a_shorter_page_without_a_split_column_is_still_read_from_its_tags() {
+fn a_column_blank_on_a_whole_page_is_read_from_its_tags() {
     let mut pages = stock_pages();
     for row in &mut pages[1].rows {
         row[2] = (row[0].0.replace('C', "R"), 0.0);
         row.remove(3);
     }
-    let pdf = tagged_pdf(&pages, Producer::Calc);
-    assert_eq!(tagged_tables(&pdf, 1), 1);
+    assert_read_from_tags(&pages, 1);
 }
 
-/// A known limit. Calc tags two tables on one sheet as it tags one table over two pages, so the
-/// wider first table counts as a longer row of the second. If a column of the second is split too,
-/// its tags are refused although they are right. Its words must stay in the output.
+/// A known limit. Right-aligned numbers under short headers share no position with them, so two
+/// such columns that lost their tags are not told apart.
 #[test]
-fn a_split_column_below_a_wider_table_on_one_calc_sheet_is_refused_and_keeps_its_words() {
+fn omitted_cells_of_right_numbers_under_short_headers_are_read_from_their_tags() {
     let mut pages = stock_pages();
-    pages.truncate(1);
-    pages.push(parts_page(0));
-    let pdf = tagged_pdf(&pages, Producer::Calc);
-    assert_eq!(tagged_tables(&pdf, 1), 0);
-
-    let content = extract(&pdf).content;
-    let words: Vec<&str> = content
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    for (text, _) in pages[1].rows.iter().flatten() {
-        for word in text.split(' ') {
-            assert!(words.contains(&word), "{word:?} is not in {content}");
+    pages[0].rows[0] = cells(&["Code", "Item", "In", "Out", "Left"]);
+    for page in &mut pages {
+        for row in page.rows.iter_mut().filter(|row| row[0].0 != "Code") {
+            for cell in &mut row[2..4] {
+                cell.1 = NUMBER_OFFSET;
+            }
         }
     }
+    assert_read_from_tags(&pages, 1);
 }

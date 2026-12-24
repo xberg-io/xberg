@@ -7,6 +7,7 @@
 use super::*;
 
 mod body_paint;
+mod column_positions;
 mod source_ownership;
 
 /// Gap, in em, within which two source-adjacent word fragments are re-glued into
@@ -75,47 +76,6 @@ fn is_tagged_data_table(table: &crate::structure::Table) -> bool {
         && table.is_real_grid()
         && !looks_like_prose_closed_grid(table)
         && !holds_paragraphs(table)
-}
-
-/// Whether the tags leave out the empty cells of this page, so that the cells after a gap sit in
-/// the wrong column. LibreOffice Calc and Chromium write no `TD` for an empty cell. When every row
-/// of a page leaves out the same number of cells, the rows agree and hide it.
-///
-/// Two signs must meet. The table has a longer row on another page, usually its header. And a
-/// column holds two groups of cells with a gap between them; indented items and right-aligned
-/// totals give such a gap too, so it proves nothing alone. (#4856)
-fn omits_empty_cells(
-    declared: &crate::structure::table_extractor::DeclaredTable,
-    table: &crate::structure::Table,
-) -> bool {
-    declared.longest_row > table.col_count && holds_split_column(table)
-}
-
-/// Fewest cells that make a group in [`holds_split_column`]. One cell alone can be a header or a
-/// total set at the other side of its column.
-const COLUMN_GROUP_MIN_CELLS: usize = 2;
-
-/// Whether the cells of one column form two groups that share no horizontal position.
-fn holds_split_column(table: &crate::structure::Table) -> bool {
-    (0..table.col_count).any(|column| {
-        let mut extents: Vec<(f32, f32)> = table
-            .rows
-            .iter()
-            .filter_map(|row| upright_bounds(row.cells.get(column)?.spans.iter()))
-            .map(|bounds| (bounds.x, bounds.x + bounds.width))
-            .collect();
-        extents.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-        let (mut groups, mut cells, mut right) = (0usize, 0usize, f32::NEG_INFINITY);
-        for (start, end) in extents {
-            if start > right {
-                cells = 0;
-            }
-            cells += 1;
-            groups += usize::from(cells == COLUMN_GROUP_MIN_CELLS);
-            right = right.max(end);
-        }
-        groups > 1
-    })
 }
 
 /// Whether most non-empty cells hold more than one sentence: a layout table that sets
@@ -724,9 +684,9 @@ impl PdfDocument {
     /// Empty for an untagged document, for one whose `/MarkInfo /Suspects` is true, and
     /// for a page with no `Table` element. A declared table is dropped when it holds a nested
     /// table, when its rows differ in cell count (the structure parser does not read
-    /// `/ColSpan` or `/RowSpan`, so such a grid would misalign), when the tags leave out its empty
-    /// cells, and when it is no data grid: fewer than two rows or columns, prose fragments, or a
-    /// layout of paragraphs.
+    /// `/ColSpan` or `/RowSpan`, so such a grid would misalign), and when it is no data grid:
+    /// fewer than two rows or columns, prose fragments, or a layout of paragraphs. Where the
+    /// tags leave out empty cells, the positions give each cell its column.
     pub fn extract_tagged_tables(&self, page_index: usize) -> Result<Vec<crate::structure::table_extractor::Table>> {
         let Some(struct_tree) = self.struct_tree_trustworthy() else {
             return Ok(Vec::new());
@@ -740,10 +700,8 @@ impl PdfDocument {
         }
         let spans = self.extract_spans_shared(page_index)?;
         Ok(
-            self.structure_tree_page_tables(page_index, &struct_tree, &spans, |declared, table| {
-                !contains_nested_table(&declared.elem)
-                    && is_tagged_data_table(table)
-                    && !omits_empty_cells(declared, table)
+            self.structure_tree_page_tables(page_index, &struct_tree, &spans, |elem, table| {
+                !contains_nested_table(elem) && is_tagged_data_table(table)
             }),
         )
     }
@@ -762,13 +720,13 @@ impl PdfDocument {
 
     /// The non-empty tables `struct_tree` declares on a page that `accept` admits, built from
     /// that page's `spans`. A table without its own bounding box gets
-    /// [`cell_span_bounds`].
+    /// [`cell_span_bounds`]. The cells of a data grid stand in the columns their positions give.
     fn structure_tree_page_tables(
         &self,
         page_index: usize,
         struct_tree: &crate::structure::StructTreeRoot,
         spans: &[TextSpan],
-        accept: impl Fn(&crate::structure::table_extractor::DeclaredTable, &crate::structure::Table) -> bool,
+        accept: impl Fn(&crate::structure::StructElem, &crate::structure::Table) -> bool,
     ) -> Vec<crate::structure::Table> {
         let by_page = self.table_elements_by_page(struct_tree);
         let declared_tables = by_page.get(&(page_index as u32)).map(Vec::as_slice).unwrap_or_default();
@@ -781,9 +739,16 @@ impl PdfDocument {
                 if table.bbox.is_none() {
                     table.bbox = cell_span_bounds(&table);
                 }
-                if accept(declared, &table) {
-                    tables.push(table);
+                if !accept(&declared.elem, &table) {
+                    continue;
                 }
+                if let Some(longest) = &declared.longest_row
+                    && !contains_nested_table(&declared.elem)
+                    && is_tagged_data_table(&table)
+                {
+                    self.place_by_position(&mut table, longest, page_index, spans);
+                }
+                tables.push(table);
             }
         }
         tables
