@@ -1223,13 +1223,14 @@ impl TextRasterizer {
 
     /// The advance each decoded char carries, so that a run paints the same length
     /// [`Self::measure_text_bytes`] reports: a code that decodes to several chars splits its width
-    /// between them, and a code that decodes to none adds its advance to the char before it. ~keep
+    /// between them, and a code that decodes to none adds its advance to the char before it. The
+    /// first value is the advance of the codes before the first decoded char. ~keep
     fn type0_char_advances(
         &self,
         bytes: &[u8],
         codes: &[(u32, usize)],
         font: &crate::fonts::FontInfo,
-    ) -> Vec<CharAdvance> {
+    ) -> (CharAdvance, Vec<CharAdvance>) {
         let mut rest = bytes;
         let mut advances = Vec::with_capacity(codes.len());
         let mut leading = CharAdvance::default();
@@ -1261,17 +1262,11 @@ impl TextRasterizer {
                     ..CharAdvance::default()
                 },
             );
-            // Codes before the first decoded char have no predecessor to follow. ~keep
-            let leading = std::mem::take(&mut leading);
-            advances[first].width += leading.width;
-            advances[first].w1y += leading.w1y;
-            advances[first].codes += leading.codes;
-            advances[first].word_spaces += leading.word_spaces;
             let last = &mut advances[first + chars - 1];
             last.codes += 1;
             last.word_spaces += takes_word_space;
         }
-        advances
+        (leading, advances)
     }
 
     /// Measure-only: compute the horizontal advance of a Tj text string
@@ -1684,7 +1679,15 @@ impl TextRasterizer {
         // CID == code by definition. ~keep
         let type0 = font_info.filter(|info| info.subtype == "Type0");
         let codes: Vec<(u32, usize)> = type0.map_or_else(Vec::new, |info| char_codes_with_len(bytes, info));
-        let type0_advances = type0.map_or_else(Vec::new, |info| self.type0_char_advances(bytes, &codes, info));
+        let (leading, type0_advances) =
+            type0.map_or_else(Default::default, |info| self.type0_char_advances(bytes, &codes, info));
+        // Codes before the first decoded char move the cursor before that char is painted. ~keep
+        let lead_spacing = gs.char_space * leading.codes as f32 + gs.word_space * leading.word_spaces as f32;
+        if wmode == 0 {
+            x_cursor = leading.width * font_size / 1000.0 + lead_spacing;
+        } else {
+            y_cursor = leading.w1y * font_size / 1000.0 + lead_spacing;
+        }
 
         // Build mapping from Unicode byte offset → character index for correct CID lookup.
         // Rustybuzz clusters are byte offsets into the Unicode string, but we need
