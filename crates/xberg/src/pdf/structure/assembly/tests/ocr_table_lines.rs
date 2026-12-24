@@ -461,19 +461,33 @@ fn two_lines_of_the_read_join_only_at_a_hyphen() {
 fn a_block_that_loses_lines_describes_the_lines_left() {
     let mut paragraph = duty_block();
     paragraph.text = "Name Hours Shift\nworked\nAda 38 early\nPosted at the lock house door".to_string();
-    paragraph.ocr_source_spans = vec![crate::types::internal::OcrSourceSpan {
+    let span = |occurrence, length, destination| crate::types::internal::OcrSourceSpan {
         owner: InternalElement::text(ElementKind::Paragraph, "Ada", 0).id,
-        occurrence: 0,
+        occurrence,
         replacement: None,
         insertion: None,
         panel_order: None,
-        source: 0..3,
-        destination: 0,
-    }];
+        source: 0..length,
+        destination,
+    };
+    paragraph.ocr_source_spans = vec![span(0, 4, 0), span(1, 6, 37)];
+    for other_text in [
+        paragraph.text.replace("door", "yard"),
+        format!("{} again", paragraph.text),
+    ] {
+        let mut other = paragraph.clone();
+        other.text = other_text;
+        let (kept, _) = checked(&[other], &[table(DUTY, DUTY_LINES, &[NOTE])], HashSet::new());
+        let left = &kept.expect("the block has lines of the table")[0];
+        assert!(
+            left.ocr_source_spans.is_empty(),
+            "a text that is not its lines gives no place"
+        );
+    }
     let (kept, _) = checked(&[paragraph], &[table(DUTY, DUTY_LINES, &[NOTE])], HashSet::new());
     let left = &kept.expect("the block has lines of the table")[0];
     assert_eq!((left.text.as_str(), left.word_count), (NOTE, 6));
-    assert!(left.ocr_source_spans.is_empty());
+    assert_eq!(left.ocr_source_spans, [span(1, 6, 0)]);
     let (_, bottom, _, _) = left.block_bbox.expect("the line left has a box");
     let (_, line_bottom, _, _) = positioned_line_rect(&left.lines[0]).expect("the line has a box");
     assert_eq!(bottom, line_bottom);

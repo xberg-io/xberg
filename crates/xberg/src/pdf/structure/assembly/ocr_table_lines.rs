@@ -240,8 +240,38 @@ fn rows_pay_for(words: &TokenCounts, rows: &[TokenCounts], left: &mut [TokenCoun
     false
 }
 
+/// Where each of `lines` starts in `text`, or `None` when `text` is not these lines with one byte between them.
+fn line_starts(text: &str, lines: &[String]) -> Option<Vec<usize>> {
+    let mut next = 0;
+    let mut starts = Vec::with_capacity(lines.len());
+    for line in lines {
+        let end = next + line.len();
+        if text.get(next..end) != Some(line.as_str()) {
+            return None;
+        }
+        starts.push(next);
+        next = end + 1;
+    }
+    (next == text.len() + 1).then_some(starts)
+}
+
 /// Leave only the lines `kept` of `paragraph`, whose lines read as `texts`.
 fn keep_lines(paragraph: &mut PdfParagraph, texts: &[String], kept: &[usize]) {
+    let spans = std::mem::take(&mut paragraph.ocr_source_spans);
+    if let Some(starts) = line_starts(&paragraph.text, texts) {
+        let mut offset = 0;
+        for &line in kept {
+            let (start, end) = (starts[line], starts[line] + texts[line].len());
+            for span in &spans {
+                if span.destination >= start && span.destination + span.source.len() <= end {
+                    let mut span = span.clone();
+                    span.destination = span.destination - start + offset;
+                    paragraph.ocr_source_spans.push(span);
+                }
+            }
+            offset += texts[line].len() + 1;
+        }
+    }
     if !paragraph.text.is_empty() {
         paragraph.text = kept
             .iter()
@@ -250,7 +280,6 @@ fn keep_lines(paragraph: &mut PdfParagraph, texts: &[String], kept: &[usize]) {
             .join("\n");
     }
     paragraph.lines = kept.iter().map(|&line| paragraph.lines[line].clone()).collect();
-    paragraph.ocr_source_spans.clear();
     paragraph.block_bbox = paragraph
         .lines
         .iter()
