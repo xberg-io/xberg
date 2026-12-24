@@ -11,7 +11,7 @@
 mod helpers;
 use helpers::extract_bytes_document_blocking;
 use std::collections::BTreeMap;
-use xberg::core::config::{ExtractionConfig, OcrConfig};
+use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
 
 /// A duty list with titles of two lines, and a note at the foot of the page. The font has no map
 /// from glyphs to characters, so the page has to be read with OCR. ~keep
@@ -33,30 +33,40 @@ fn read(pdf: &[u8], config: &ExtractionConfig) -> xberg::ExtractedDocument {
     extract_bytes_document_blocking(pdf, "application/pdf", config).expect("the page must be read")
 }
 
-fn config() -> ExtractionConfig {
+/// Every format but plain text builds the page a second time from the lines of the read. ~keep
+const FORMATS: [OutputFormat; 2] = [OutputFormat::Plain, OutputFormat::Markdown];
+
+fn config(output_format: OutputFormat) -> ExtractionConfig {
     ExtractionConfig {
+        output_format,
         use_cache: false,
         ocr: Some(OcrConfig::default()),
         ..Default::default()
     }
 }
 
-#[test]
-fn a_duty_list_with_titles_of_two_lines_is_printed_once() {
-    let document = read(CREW, &config());
-    let counts = word_counts(&document);
-    assert_eq!(document.tables.len(), 1, "{}", document.content);
-    for word in ["Family", "name", "Bridge", "Lindqvist", "Granite", "Osprey", "door"] {
-        assert_eq!(counts.get(word), Some(&1), "{word}: {}", document.content);
+fn assert_printed_once(pdf: &[u8], words: &[&str]) {
+    for format in FORMATS {
+        let document = read(pdf, &config(format.clone()));
+        let counts = word_counts(&document);
+        assert_eq!(document.tables.len(), 1, "{format:?}: {}", document.content);
+        for word in words {
+            assert_eq!(counts.get(*word), Some(&1), "{format:?} {word}: {}", document.content);
+        }
     }
 }
 
 #[test]
+fn a_duty_list_with_titles_of_two_lines_is_printed_once() {
+    assert_printed_once(
+        CREW,
+        &["Family", "name", "Bridge", "Lindqvist", "Granite", "Osprey", "door"],
+    );
+}
+
+#[test]
 fn a_water_log_with_titles_of_two_lines_is_printed_once() {
-    let document = read(POOL, &config());
-    let counts = word_counts(&document);
-    assert_eq!(document.tables.len(), 1, "{}", document.content);
-    for word in [
+    let words = [
         "Station",
         "Tester",
         "Morning",
@@ -64,7 +74,6 @@ fn a_water_log_with_titles_of_two_lines_is_printed_once() {
         "Lindqvist",
         "Observatory",
         "Moreau",
-    ] {
-        assert_eq!(counts.get(word), Some(&1), "{word}: {}", document.content);
-    }
+    ];
+    assert_printed_once(POOL, &words);
 }

@@ -23,6 +23,23 @@ pub(super) fn apply_changes(
     {
         update_word_lines(&mut doc.ocr_word_lines, raster, primary_lines, changes, new_lines);
     }
+    let texts = changes.iter().map(|change| &change.new_text);
+    let texts: Vec<String> = texts.chain(new_lines.iter().map(|line| &line.text)).cloned().collect();
+    let documents = [&mut primary.ocr_internal_document, &mut primary.internal_document];
+    for table in documents.into_iter().flatten().flat_map(|doc| &mut doc.tables) {
+        keep_beside(table, &texts);
+    }
+    for table in &mut primary.tables {
+        keep_beside(Arc::make_mut(table), &texts);
+    }
+}
+
+/// Note at `table` that the page prints `lines` beside it. The read that found the table does not have
+/// them, so the table is no proof that it prints them. ~keep
+fn keep_beside(table: &mut Table, lines: &[String]) {
+    if let Some(read) = table.ocr_read.0.as_mut() {
+        Arc::make_mut(read).outside.extend_from_slice(lines);
+    }
 }
 
 /// Keep the word boxes of the read in step with the rows it now prints: a changed row takes the place of the

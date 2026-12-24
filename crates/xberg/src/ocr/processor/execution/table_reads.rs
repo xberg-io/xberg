@@ -60,13 +60,16 @@ mod tests {
         format!(r#"<p class="ocr_par"><span class="ocr_line">{words}</span></p>"#)
     }
 
-    /// A line in the table, a line below it, and a line whose last word alone is in the table.
+    /// A line in the table, a line on each side of it, and a line whose last word alone is in the table.
     fn page() -> String {
         [
             r#"<div class="ocr_page" title="ppageno 0">"#.to_string(),
             line(&[("Ada", [10, 10, 50, 30]), ("38", [60, 10, 90, 30])]),
             line(&[("Posted", [10, 300, 90, 320])]),
             line(&[("Margin", [300, 60, 500, 80]), ("note", [150, 60, 190, 80])]),
+            line(&[("Above", [10, 0, 90, 6])]),
+            line(&[("Left", [0, 40, 6, 60])]),
+            line(&[("Right", [210, 40, 290, 60])]),
             "</div>".to_string(),
         ]
         .concat()
@@ -83,8 +86,8 @@ mod tests {
 
     fn tables() -> [OcrTable; 2] {
         let bbox = OcrTableBoundingBox {
-            left: 0,
-            top: 0,
+            left: 5,
+            top: 5,
             right: 200,
             bottom: 100,
         };
@@ -94,7 +97,9 @@ mod tests {
     fn expected() -> OcrTableRead {
         OcrTableRead {
             inside: vec!["Ada 38".to_string()],
-            outside: vec!["Posted".to_string(), "Margin note".to_string()],
+            outside: ["Posted", "Margin note", "Above", "Left", "Right"]
+                .map(String::from)
+                .to_vec(),
             strays: vec!["note".to_string()],
         }
     }

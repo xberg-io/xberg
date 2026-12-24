@@ -32,13 +32,17 @@ fn the_result_drops_the_read_behind_each_table() {
     let mut pages = build_pages(&doc, true).expect("the document has a page");
     pages[0].tables = vec![Arc::new(table.clone())];
     doc.prebuilt_pages = Some(pages);
-    doc.tables = vec![table];
+    let on_no_page = Table {
+        cells: vec![vec!["Ben".to_string(), "40".to_string()]],
+        ..table.clone()
+    };
+    doc.tables = vec![table, on_no_page];
 
     let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
 
     let pages = result.pages.expect("the pages were prebuilt");
-    assert_eq!((result.tables.len(), pages[0].tables.len()), (1, 1));
-    assert!(result.tables[0].ocr_read.0.is_none());
+    assert_eq!((result.tables.len(), pages[0].tables.len()), (2, 1));
+    assert!(result.tables.iter().all(|table| table.ocr_read.0.is_none()));
     assert!(pages[0].tables[0].ocr_read.0.is_none());
     assert!(Arc::ptr_eq(&result.tables[0], &pages[0].tables[0]));
 }
