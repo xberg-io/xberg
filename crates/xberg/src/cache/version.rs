@@ -302,7 +302,8 @@
 /// Invalidate cached PDFs read before damaged trailers, xref offsets, page trees, dictionaries and string escapes were tolerated. ~keep
 /// Invalidate cached PDFs whose legacy CJK CMap text was split byte by byte, or whose page with a lost Type0 glyph was mixed with OCR text that recovered nothing. ~keep
 /// Invalidate cached results of the `pdfium` PDF backend, whose library wrapper changed to `pdfium-render` 0.9.8 (#702). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 199;
+/// Invalidate cached PDFs whose alphabetic page labels past 27 read `AB` instead of `BB`, or whose page labels were not bounded (#5058). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 200;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

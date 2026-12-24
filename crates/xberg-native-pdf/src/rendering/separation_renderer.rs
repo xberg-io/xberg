@@ -852,6 +852,9 @@ fn classify_resolved(
     resources: &Object,
     doc: &PdfDocument,
 ) -> ResolvedSpace {
+    let Some(_nesting) = crate::nesting::NestingGuard::enter() else {
+        return ResolvedSpace::Unknown;
+    };
     // Plain name (e.g. /DeviceCMYK as the array's tail target). ~keep
     if let Some(name) = cs_obj.as_name() {
         return match name {

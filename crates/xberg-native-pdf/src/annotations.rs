@@ -585,6 +585,11 @@ impl PdfDocument {
     /// `referenced` says `dest_obj` was reached through a reference, so what is copied out of it
     /// counts against `budget`. ~keep
     fn parse_destination(&self, dest_obj: &Object, referenced: bool, budget: &AtomicUsize) -> Result<LinkDestination> {
+        let Some(_nesting) = crate::nesting::NestingGuard::enter() else {
+            return Err(crate::error::Error::InvalidPdf(
+                "destination refers to itself".to_string(),
+            ));
+        };
         match dest_obj {
             Object::String(s) => Ok(LinkDestination::Named(Self::copy_address(s, referenced, budget)?)),
             Object::Name(n) => Ok(LinkDestination::Named(Self::copy_address(
