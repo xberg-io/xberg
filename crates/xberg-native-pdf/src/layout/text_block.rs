@@ -316,11 +316,20 @@ impl TextStyles {
             return None;
         }
         let mut slice: Option<TextStyles> = None;
-        for (range, style) in self.runs() {
-            if range.end <= start || range.start >= end {
+        let covering = self
+            .runs
+            .partition_point(|(at, _)| *at as usize <= start)
+            .saturating_sub(1);
+        for (index, (at, style)) in self.runs.iter().enumerate().skip(covering) {
+            let at = *at as usize;
+            if at >= end {
+                break;
+            }
+            let next = self.runs.get(index + 1).map_or(self.len, |(next, _)| *next);
+            if next as usize <= start {
                 continue;
             }
-            let from = range.start.max(start) - start;
+            let from = at.max(start) - start;
             match slice.as_mut() {
                 Some(runs) => runs.restyle(from, style.clone()),
                 None => slice = Some(TextStyles::new(style.clone(), end - start)),
