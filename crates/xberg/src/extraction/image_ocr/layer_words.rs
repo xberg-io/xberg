@@ -49,6 +49,8 @@ struct LayerWord {
     key: String,
     /// The box of the word in the raster of the picture, whose sides are 1 long.
     place: Extent,
+    /// The axis of the raster along which the row of the word runs: 0 across, 1 down.
+    along: usize,
     /// The line of the page that holds the word.
     line: usize,
     /// The position of the word in the words of the page.
@@ -102,6 +104,7 @@ pub(crate) fn words_under_pictures(doc: &PdfDocument, images: &[ExtractedImage])
                     lies_in_raster(&place).then(|| LayerWord {
                         key: word.key.clone(),
                         place,
+                        along: frame.axis_of_row(source.runs_up),
                         line: source.line,
                         on_page,
                     })
@@ -151,6 +154,12 @@ impl RasterFrame {
 
     fn area(&self) -> f64 {
         self.across.0 * self.down.1 - self.across.1 * self.down.0
+    }
+
+    /// The axis of the raster along which a row of the page runs.
+    fn axis_of_row(&self, runs_up: bool) -> usize {
+        let is_level = self.across.0.abs() >= self.across.1.abs();
+        usize::from(is_level == runs_up)
     }
 
     /// The box in the raster of a box on the page.
@@ -209,6 +218,8 @@ struct PlacedWord {
     text: String,
     place: Rect,
     displayed: bool,
+    /// Whether the row of the word runs along the y axis of that frame.
+    runs_up: bool,
     line: usize,
 }
 
@@ -231,13 +242,14 @@ fn placed_words(doc: &PdfDocument, page_index: usize) -> xberg_native_pdf::error
     };
     let mut placed: Vec<PlacedWord> = Vec::with_capacity(words.len());
     for word in words {
-        let (place, displayed) = if has_own_box(&word) {
-            (word.bbox, false)
+        let (place, displayed, runs_up) = if has_own_box(&word) {
+            (word.bbox, false, false)
         } else {
             let Some(span) = spans.get(&word.sequence) else {
                 continue;
             };
-            (word_box_in_span(&word, span), span.page_rotation_applied != 0)
+            let runs_up = (45..135).contains(&direction_of(span).rem_euclid(180));
+            (word_box_in_span(&word, span), span.page_rotation_applied != 0, runs_up)
         };
         let line = placed.last().map_or(0, |previous| {
             let same_line = previous.displayed == displayed && share_a_line(&previous.place, &place);
@@ -247,6 +259,7 @@ fn placed_words(doc: &PdfDocument, page_index: usize) -> xberg_native_pdf::error
             text: word.text,
             place,
             displayed,
+            runs_up,
             line,
         });
     }
@@ -260,10 +273,14 @@ fn share_a_line(one: &Rect, other: &Rect) -> bool {
     holds(one, middle(other)) && holds(other, middle(one))
 }
 
+/// The direction of the row of a span, in degrees, in the frame of its box.
+fn direction_of(span: &TextSpan) -> i32 {
+    span.rotation_degrees.round() as i32 - span.page_rotation_applied
+}
+
 fn word_box_in_span(word: &Word, span: &TextSpan) -> Rect {
     let filled = span.page_bbox();
-    let direction = span.rotation_degrees.round() as i32 - span.page_rotation_applied;
-    if direction.rem_euclid(360) != 0 {
+    if direction_of(span).rem_euclid(360) != 0 {
         return filled;
     }
     let along = word.bbox.x - span.bbox.x;
@@ -503,15 +520,15 @@ impl Held {
         layer: &LayerWords,
         printed: &[Printed],
     ) -> Self {
-        let mut on_paper: HashMap<&str, Vec<Extent>> = HashMap::new();
-        let mut unknown: HashMap<&str, Vec<Extent>> = HashMap::new();
+        let mut on_paper: HashMap<&str, Vec<&LayerWord>> = HashMap::new();
+        let mut unknown: HashMap<&str, Vec<&LayerWord>> = HashMap::new();
         for word in &layer.under_picture {
             let free = match printed[word.on_page] {
                 Printed::No => continue,
                 Printed::Yes => &mut on_paper,
                 Printed::Unknown => &mut unknown,
             };
-            free.entry(&word.key).or_default().push(word.place);
+            free.entry(&word.key).or_default().push(word);
         }
         let has_words = elements.iter().any(|element| element.level == OcrElementLevel::Word);
         let level = if has_words {
@@ -531,9 +548,9 @@ impl Held {
         for element in elements.iter().filter(|element| element.level == level) {
             let place = turned_back(extent(element, scale), turn);
             for key in element.text.split_whitespace().filter_map(key_of) {
-                let is_printed = if takes_layer_word(on_paper.get_mut(key.as_str()), &place, turn) {
+                let is_printed = if takes_layer_word(on_paper.get_mut(key.as_str()), &place) {
                     Printed::Yes
-                } else if takes_layer_word(unknown.get_mut(key.as_str()), &place, turn) {
+                } else if takes_layer_word(unknown.get_mut(key.as_str()), &place) {
                     Printed::Unknown
                 } else {
                     Printed::No
@@ -594,24 +611,25 @@ impl Held {
     }
 }
 
-/// Whether one of `places`, the copies of a word in the layer, is the word read at `read`. That copy
+/// Whether one of `copies`, the copies of a word in the layer, is the word read at `read`. That copy
 /// is then used up.
 ///
 /// The engine can give a sign a box that reaches over the next row, so boxes that only touch are no
 /// evidence. The copy must hold the middle of the read across its row. A box that spans two rows has
 /// its middle in neither of them, so its word stays. Along the row, the middle of either box may lie
-/// in the other, because an engine can report one box for a whole line. ~keep
-fn takes_layer_word(places: Option<&mut Vec<Extent>>, read: &Extent, turn: Option<i64>) -> bool {
-    let Some(places) = places else { return false };
-    let along = usize::from(matches!(turn, Some(90 | 270)));
-    let across = 1 - along;
+/// in the other, because an engine can report one box for a whole line. The layer gives the direction
+/// of the row: an engine can read a raster whose rows run down and report no turn. ~keep
+fn takes_layer_word(copies: Option<&mut Vec<&LayerWord>>, read: &Extent) -> bool {
+    let Some(copies) = copies else { return false };
     let holds = |one: &Extent, other: &Extent, axis: usize| {
         (one[axis]..=one[axis + 2]).contains(&((other[axis] + other[axis + 2]) / 2.0))
     };
-    let is_same =
-        |layer: &Extent| holds(layer, read, across) && (holds(layer, read, along) || holds(read, layer, along));
-    let found = places.iter().position(is_same);
-    found.map(|index| places.swap_remove(index)).is_some()
+    let is_same = |copy: &&LayerWord| {
+        let (layer, along) = (&copy.place, copy.along);
+        holds(layer, read, 1 - along) && (holds(layer, read, along) || holds(read, layer, along))
+    };
+    let found = copies.iter().position(is_same);
+    found.map(|index| copies.swap_remove(index)).is_some()
 }
 
 /// A box of a read that the engine made on a raster turned by `turn` degrees, in the raster as it
@@ -746,6 +764,7 @@ mod tests {
                 under_picture.push(LayerWord {
                     key: key.clone(),
                     place: [left + 0.01, top + 0.01, left + 0.09, top + 0.09],
+                    along: 0,
                     line,
                     on_page: on_page.len(),
                 });
@@ -1073,6 +1092,7 @@ mod tests {
         let (mut layer, printed) = layer(&["Gate open"]);
         for word in &mut layer.under_picture {
             word.place = turned_back(word.place, Some(90));
+            word.along = 1;
         }
         let mut read = ExtractedDocument::default();
         let facts = &mut read.metadata.additional;
@@ -1339,5 +1359,8 @@ mod tests {
         assert!(near(upright.place_of(&word), [0.1, 0.1, 0.3, 0.2]));
         assert!(near(turned.place_of(&word), [0.1, 0.7, 0.2, 0.9]));
         assert!(RasterFrame::new((0.0, 0.0), (1.0, 1.0), (2.0, 2.0)).is_none());
+        for (runs_up, axes) in [(false, [0, 1]), (true, [1, 0])] {
+            assert_eq!([&upright, &turned].map(|frame| frame.axis_of_row(runs_up)), axes);
+        }
     }
 }
