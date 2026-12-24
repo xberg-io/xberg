@@ -3552,7 +3552,11 @@ fn inline_image_extent<'a>(
                 token = end + remaining[end..].iter().take_while(|&&b| is_whitespace(b)).count();
             }
             if let Some(after) = strip_ei(&remaining[token..]) {
-                return Ok((after, (dict, &remaining[start..end])));
+                let data = &remaining[start..end];
+                if let Some((encoded, after)) = ei_after_end_of_data(&dict, data, &remaining[start..]) {
+                    return Ok((after, (dict, encoded)));
+                }
+                return Ok((after, (dict, data)));
             }
         }
     }
@@ -3570,6 +3574,57 @@ fn inline_image_extent<'a>(
     remaining = &remaining[skip..];
     let (_, ei_pos) = find_ei_operator(remaining)?;
     Ok((&remaining[ei_pos + 3..], (dict, &remaining[..ei_pos])))
+}
+
+/// Bound on the bytes inflated to find where the Flate data of an inline image ends.
+const MAX_INLINE_IMAGE_PROBE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The data and the input after `EI` when the first filter's own end-of-data comes before the end `/L` claims
+/// and `EI` follows it: a `/L` that is too large reaches a later `EI` and swallows the operators in between.
+/// `input` starts at the data. `None` keeps the declared length.
+fn ei_after_end_of_data<'a>(
+    dict: &HashMap<String, Object>,
+    data: &[u8],
+    input: &'a [u8],
+) -> Option<(&'a [u8], &'a [u8])> {
+    let filter = match dict.get("F").or_else(|| dict.get("Filter"))? {
+        Object::Name(name) => name.as_str(),
+        Object::Array(filters) => filters.first()?.as_name()?,
+        _ => return None,
+    };
+    let end = match filter {
+        "AHx" | "ASCIIHexDecode" => memchr::memchr(b'>', data)? + 1,
+        "A85" | "ASCII85Decode" => memchr::memmem::find(data, b"~>")? + 2,
+        "Fl" | "FlateDecode" => zlib_stream_length(data)?,
+        _ => return None,
+    };
+    if data[end..].iter().all(|&b| is_whitespace(b)) {
+        return None;
+    }
+    let space = input[end..].iter().take_while(|&&b| is_whitespace(b)).count();
+    let after = strip_ei(&input[end + space..])?;
+    Some((&input[..end], after))
+}
+
+/// How many bytes of `data` the zlib stream at its start takes. `None` when it does not end within them, or
+/// inflates past [`MAX_INLINE_IMAGE_PROBE_BYTES`].
+fn zlib_stream_length(data: &[u8]) -> Option<usize> {
+    let mut inflater = flate2::Decompress::new(true);
+    let mut sink = [0u8; 8 * 1024];
+    loop {
+        let before = (inflater.total_in(), inflater.total_out());
+        let input = &data[usize::try_from(before.0).ok()?..];
+        let status = inflater
+            .decompress(input, &mut sink, flate2::FlushDecompress::None)
+            .ok()?;
+        if status == flate2::Status::StreamEnd {
+            return usize::try_from(inflater.total_in()).ok();
+        }
+        let stalled = before == (inflater.total_in(), inflater.total_out());
+        if stalled || inflater.total_out() > MAX_INLINE_IMAGE_PROBE_BYTES as u64 {
+            return None;
+        }
+    }
 }
 
 /// What follows the `EI` operator that `input` starts with, or `None` when it starts with none.
@@ -5711,6 +5766,27 @@ mod tests {
         let (data, shown) = image_and_shown_text(b"BI /W 9 /H 9 /BPC 8 /CS /G ID abcd EI BT (after) Tj ET");
         assert_eq!(data, b"abcd");
         assert_eq!(shown, [b"after".to_vec()]);
+    }
+
+    #[test]
+    fn a_length_past_the_filters_end_of_data_does_not_swallow_the_operators_after_the_image() {
+        // zlib of "A", then the two ASCII filters' own end-of-data markers. ~keep
+        let cases: [(&str, &[u8]); 3] = [
+            ("/Fl", b"x\x9cs\x04\x00\x00B\x00B"),
+            ("/AHx", b"41>"),
+            ("/A85", b"5l~>"),
+        ];
+        for (filter, encoded) in cases {
+            let tail = b"\nEI Q BT (kept) Tj ET ";
+            let length = encoded.len() + tail.len();
+            let mut stream = format!("BI /W 1 /H 1 /BPC 8 /CS /G /F {filter} /L {length} ID\n").into_bytes();
+            stream.extend_from_slice(encoded);
+            stream.extend_from_slice(tail);
+            stream.extend_from_slice(b"EI BT (after) Tj ET");
+            let (data, shown) = image_and_shown_text(&stream);
+            assert_eq!(data, encoded, "{filter}");
+            assert_eq!(shown, [b"kept".to_vec(), b"after".to_vec()], "{filter}");
+        }
     }
 
     #[test]
