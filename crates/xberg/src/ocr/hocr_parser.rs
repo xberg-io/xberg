@@ -882,22 +882,24 @@ fn mean_word_confidence(line: &HocrLineInfo) -> Option<f64> {
 
 /// Common function words of languages whose prose can appear under an English OCR model. A line
 /// carrying one of these words is prose, not dictionary noise, even when the English dictionary
-/// rejects most of its words.
+/// rejects most of its words. Kept as a short curated function-word subset separate from the
+/// embedded `crates/xberg/stopwords` tables: full stopword lists include content words and
+/// short tokens that would keep genuine garbage lines, while this list also carries the ASCII
+/// fallbacks OCR produces when it drops `ü`, `ö` or `ä` (`uber`, `fur`, `konnen`, `mussen`).
 const PROSE_FUNCTION_WORDS: &[&str] = &[
     "and", "are", "but", "for", "from", "had", "has", "have", "her", "his", "into", "not", "only", "our", "out",
     "that", "the", "their", "then", "there", "these", "they", "this", "those", "was", "were", "what", "when", "where",
     "which", "while", "will", "with", "would", "you", "your", "über", "uber", "aber", "auch", "aus", "bei", "das",
     "dass", "dem", "den", "der", "des", "die", "durch", "ein", "eine", "einem", "einen", "einer", "eines", "fur",
     "für", "gegen", "haben", "hat", "ist", "kann", "kein", "keine", "konnen", "können", "mit", "muss", "müssen",
-    "mussen", "nach", "nicht", "nur", "noch", "ohne", "schon", "sehr", "sich", "sind", "soll", "sollen", "über",
-    "uber", "und", "vom", "von", "war", "waren", "werden", "wird", "wurde", "wurden", "zum", "zur", "zwischen", "avec",
-    "aux", "comme", "dans", "des", "elle", "est", "ils", "les", "mais", "nous", "par", "pas", "plus", "pour", "que",
-    "qui", "sont", "sur", "tout", "une", "vous", "como", "con", "del", "desde", "donde", "entre", "esta", "este",
-    "estos", "hasta", "hay", "las", "los", "mas", "más", "muy", "para", "pero", "por", "porque", "que", "ser", "sin",
-    "sobre", "son", "sus", "una", "anche", "che", "come", "con", "del", "della", "fra", "gli", "nel", "nella", "non",
-    "per", "più", "piu", "questo", "questa", "sono", "tra", "una", "aan", "als", "bij", "dan", "dat", "een", "geen",
-    "het", "hebben", "maar", "met", "naar", "niet", "nog", "ook", "over", "uit", "van", "voor", "wel", "worden",
-    "wordt", "zijn",
+    "mussen", "nach", "nicht", "nur", "noch", "ohne", "schon", "sehr", "sich", "sind", "soll", "sollen", "und", "vom",
+    "von", "war", "waren", "werden", "wird", "wurde", "wurden", "zum", "zur", "zwischen", "avec", "aux", "comme",
+    "dans", "elle", "est", "ils", "les", "mais", "nous", "par", "pas", "plus", "pour", "que", "qui", "sont", "sur",
+    "tout", "une", "vous", "como", "con", "del", "desde", "donde", "entre", "esta", "este", "estos", "hasta", "hay",
+    "las", "los", "mas", "más", "muy", "para", "pero", "por", "porque", "ser", "sin", "sobre", "son", "sus", "una",
+    "anche", "che", "come", "della", "fra", "gli", "nel", "nella", "non", "per", "più", "piu", "questo", "questa",
+    "sono", "tra", "aan", "als", "bij", "dan", "dat", "een", "geen", "het", "hebben", "maar", "met", "naar", "niet",
+    "nog", "ook", "over", "uit", "van", "voor", "wel", "worden", "wordt", "zijn",
 ];
 
 /// Whether a line contains a common prose function word rather than only dictionary-invalid

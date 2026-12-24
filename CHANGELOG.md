@@ -739,15 +739,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **xlsx:** a long worksheet that exceeds `security_limits.max_table_cells` no longer starves the short sheets after it: whole sheets that fit the limit are kept smallest first, and the cells left over go to the leading rows of the sheets that did not fit, in workbook order. The total stays within the limit, sheet order is unchanged, and a workbook whose measurement does not fit `security_limits.max_iterations` falls back to the previous workbook-order result instead of failing (#4808).
 - **xml:** Markdown, HTML, Djot, JSON and DocTags write the field names of a KML or KMZ file beside their values. The `name` attribute of `Data`, `SimpleData` and `SimpleField` in a KML namespace is now written even when it is a single word. Other XML, plain output and the document structure do not change (#4835).
 - **xlsx:** a workbook whose sheets together hold more than three times `security_limits.max_table_cells` no longer loses its short sheets. Past that point each further sheet is measured only up to its equal share of the limit, so every sheet no larger than its share is still kept whole (#4837).
+- **pdf:** a spacing accent over the first letter of a word is no longer moved ahead of it when the letter follows a word gap, keeping a hyphenated word such as `between` whole instead of splitting it at the page break (#5028).
+- **ocr:** a line of non-English prose carrying a common function word survives the dictionary line filter even when the OCR language is English, restoring German lines that were dropped (#5028).
+- **ocr:** a content-bearing transparent picture whose hidden canvas is light composites onto white rather than a midtone, so a plot with transparent white margins keeps its dark labels in OCR. The cache version moves to 189 (#5030, #5028).
 
 ### Security
 
 - **wordperfect:** the vendored librevenge is 0.0.7 (was 0.0.6), which hardens its OLE2 and Zip readers against damaged input; a WordPerfect file in an OLE2 container that has been cut short, or whose directory chain runs past the end of the file, is now rejected as unsupported, so a truncated file that previously yielded partial text now yields none.
 - **pdf:** embedded-file collection now bounds the `/EmbeddedFiles` name-tree walk by `security_limits.max_files_in_archive` entries and `security_limits.max_archive_size` aggregate encoded stream bytes before cloning stream content, stopping with one processing warning instead of cloning a stream for every `/Names` entry.
 
-- **pdf:** a spacing accent over the first letter of a word is no longer moved ahead of it when the letter follows a word gap, keeping a hyphenated word such as `between` whole instead of splitting it at the page break (#5028).
-- **ocr:** a line of non-English prose carrying a common function word survives the dictionary line filter even when the OCR language is English, restoring German lines that were dropped (#5028).
-- **ocr:** a content-bearing transparent picture whose hidden canvas is light composites onto white rather than a midtone, so a plot with transparent white margins keeps its dark labels in OCR. The cache version moves to 189 (#5030, #5028).
 ## [1.5.5] - 2026-11-30
 
 ### Added

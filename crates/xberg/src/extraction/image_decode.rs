@@ -706,8 +706,10 @@ fn hidden_canvas_is_light(rgba: &image::RgbaImage) -> bool {
 /// Background for a content-bearing transparent picture: it contrasts with ink of one polarity
 /// and uses [`MIXED_INK_BACKGROUND`] when dark and light ink both appear. Transparent pixels of a
 /// dark-on-black picture therefore become white, while a picture with light ink keeps it visible.
-/// A picture whose hidden canvas is light gets white instead, because its opaque white areas are
-/// the page background rather than light ink, as in a plot saved with transparent margins.
+/// When dark and light ink both appear, a picture whose hidden canvas is light gets white instead,
+/// because its opaque white areas are the page background rather than light ink, as in a plot saved
+/// with transparent margins. Light ink alone keeps black, since a light hidden canvas must not make
+/// light-only labels invisible on white.
 #[cfg(all(
     feature = "image-encode",
     any(
@@ -716,9 +718,6 @@ fn hidden_canvas_is_light(rgba: &image::RgbaImage) -> bool {
     )
 ))]
 fn content_background(rgba: &image::RgbaImage) -> u16 {
-    if hidden_canvas_is_light(rgba) {
-        return u16::from(u8::MAX);
-    }
     let min_alpha = visible_alpha_floor(rgba);
     let (dark, light) =
         rgba.pixels()
@@ -731,6 +730,7 @@ fn content_background(rgba: &image::RgbaImage) -> u16 {
     match (dark, light) {
         (true, false) => u16::from(u8::MAX),
         (false, true) => 0,
+        (true, true) if hidden_canvas_is_light(rgba) => u16::from(u8::MAX),
         (true, true) => u16::from(MIXED_INK_BACKGROUND),
         (false, false) => u16::from(u8::MAX),
     }

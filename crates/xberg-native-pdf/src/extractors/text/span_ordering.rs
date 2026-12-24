@@ -261,8 +261,10 @@ impl<'doc> TextExtractor<'doc> {
             return false;
         }
         let font_size = accent.font_size.max(previous.font_size).max(1.0);
-        let starts_a_word = previous_before
-            .is_some_and(|before| previous.bbox.x - (before.bbox.x + before.bbox.width) > font_size * 0.15);
+        let starts_a_word = previous_before.is_some_and(|before| {
+            (before.bbox.y - previous.bbox.y).abs() < font_size * 0.5
+                && previous.bbox.x - (before.bbox.x + before.bbox.width) > font_size * 0.15
+        });
         if starts_a_word {
             return false;
         }
@@ -989,6 +991,19 @@ mod accent_ordering_tests {
         let (previous, letter, accent) = placed("and", "y", 14.0);
         assert!(!TextExtractor::spacing_accent_belongs_before(
             Some(&previous),
+            &letter,
+            &accent,
+        ));
+    }
+
+    /// A run at the start of a line whose preceding run ended on another line is not a word gap:
+    /// only a same-line gap makes the letter a word start, so the accent still moves before it.
+    #[test]
+    fn moves_an_accent_before_a_line_start_letter_whose_preceding_run_is_on_another_line() {
+        let (mut before, letter, accent) = placed("word", "y", 14.0);
+        before.bbox.y = 680.0;
+        assert!(TextExtractor::spacing_accent_belongs_before(
+            Some(&before),
             &letter,
             &accent,
         ));
