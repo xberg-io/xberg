@@ -1411,10 +1411,7 @@ pub(crate) fn extract_all_from_native_document(
             // widget text. ~keep
             let read = || {
                 doc.doc
-                    .extract_spans_with_reading_order(
-                        page_index,
-                        xberg_native_pdf::document::ReadingOrder::TopToBottom,
-                    )
+                    .extract_spans_with_reading_order(page_index, xberg_native_pdf::document::ReadingOrder::TopToBottom)
                     .unwrap_or_default()
             };
             page.captions = crate::pdf::native::captions::page_captions(
