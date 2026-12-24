@@ -911,6 +911,11 @@ fn is_dup_punct_byte(b: u8) -> bool {
     matches!(b, b',' | b'.' | b';' | b':')
 }
 
+/// A letter, or what a word can end in before a break: a combining accent or an apostrophe.
+fn ends_word_fragment(c: char) -> bool {
+    c.is_alphabetic() || matches!(c, '\u{0300}'..='\u{036F}' | '\'' | '\u{2019}')
+}
+
 /// Whether a U+00AD between `previous` and `next` stands for a hyphen: at the end of a word, or
 /// between characters that are not both letters.
 fn soft_hyphen_shows(previous: Option<char>, next: Option<char>) -> bool {
@@ -920,7 +925,7 @@ fn soft_hyphen_shows(previous: Option<char>, next: Option<char>) -> bool {
         // The last soft hyphen of a run decides. ~keep
         (_, Some('\u{00AD}')) => false,
         (Some(previous), Some(next)) => {
-            !previous.is_whitespace() && !(previous.is_alphabetic() && next.is_alphabetic())
+            !previous.is_whitespace() && !(ends_word_fragment(previous) && next.is_alphabetic())
         }
         (None, Some(_)) => false,
     }
@@ -1620,5 +1625,11 @@ mod overreach_regression_tests {
             repair_contextual_ligatures("method:skippedTest()"),
             "method:skippedTest()"
         );
+    }
+
+    #[test]
+    fn a_soft_hyphen_after_an_accent_or_apostrophe_stays_invisible() {
+        assert_eq!(normalize_text_encoding("cafe\u{301}\u{AD}teria"), "cafe\u{301}teria");
+        assert_eq!(normalize_text_encoding("l\u{2019}\u{AD}eau"), "l\u{2019}eau");
     }
 }
