@@ -268,15 +268,14 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Simple Y-then-X sorting for single-column layouts.
     fn simple_sort_spans(&mut self) {
-        self.spans.sort_by(|a, b| {
-            let a_y_rounded = a.bbox.y.round() as i32;
-            let b_y_rounded = b.bbox.y.round() as i32;
-
-            match b_y_rounded.cmp(&a_y_rounded) {
-                std::cmp::Ordering::Equal => crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x),
-                other => other,
-            }
-        });
+        crate::layout::column_tail::sort_by_row_key_reading_order(
+            &mut self.spans,
+            |span| span.reading_order_y().round() as i32,
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
     }
 
     /// Detect columns by analyzing X-coordinate distribution.
@@ -371,15 +370,14 @@ impl<'doc> TextExtractor<'doc> {
         }
 
         for col_spans in &mut column_spans {
-            col_spans.sort_by(|a, b| {
-                let a_y_rounded = a.bbox.y.round() as i32;
-                let b_y_rounded = b.bbox.y.round() as i32;
-
-                match b_y_rounded.cmp(&a_y_rounded) {
-                    std::cmp::Ordering::Equal => crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x),
-                    other => other,
-                }
-            });
+            crate::layout::column_tail::sort_by_row_key_reading_order(
+                col_spans,
+                |span| span.reading_order_y().round() as i32,
+                |span| span.reading_order_y(),
+                |span| span.bbox.x,
+                |span| span.wmode != 0,
+                |span| !span.text.trim().is_empty(),
+            );
         }
 
         for col_spans in column_spans {

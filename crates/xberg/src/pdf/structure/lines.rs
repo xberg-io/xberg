@@ -330,6 +330,22 @@ pub(super) fn segments_need_space(
     segments_need_space_with(prev_seg, prev_word, next_seg, next_word, None)
 }
 
+/// Like [`segments_need_space`] for two segments on different visual lines. Overlapping OCR line
+/// boxes whose baselines differ must not make the break read as one same-line kerning split, while
+/// geometry-less same-baseline runs keep the text-only decision.
+pub(super) fn segments_need_space_at_line_break(
+    prev_seg: &SegmentData,
+    prev_word: &str,
+    next_seg: &SegmentData,
+    next_word: &str,
+) -> bool {
+    if crosses_visual_line_break(prev_seg, next_seg) {
+        segments_need_space_with(prev_seg, prev_word, next_seg, next_word, Some(false))
+    } else {
+        segments_need_space(prev_seg, prev_word, next_seg, next_word)
+    }
+}
+
 /// The spacing between two pieces known to sit on the same visual line (two segments of one
 /// [`PdfLine`]), including raised note numbers and superscripts. A raised piece changes the
 /// baseline but not the line, so its geometry is still meaningful and it never reads as a line
@@ -463,6 +479,7 @@ mod tests {
 
     fn segment(text: &str, x: f32, width: f32, font_size: f32, baseline_y: f32) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y: baseline_y,
@@ -649,6 +666,17 @@ mod tests {
                 "{prev_word} / {next_word}"
             );
         }
+    }
+
+    #[test]
+    fn overlapping_ocr_line_boxes_still_need_a_space_at_a_line_break() {
+        let prev = segment("DER KOMMISSION", 623.0, 1233.0, 100.0, 100.0);
+        let next = segment("from 21 June 2024", 1053.0, 372.0, 41.0, 56.0);
+        assert!(
+            !segments_need_space(&prev, "DER KOMMISSION", &next, "vom"),
+            "overlapping OCR line boxes read as one same-line span without the line-break rule"
+        );
+        assert!(segments_need_space_at_line_break(&prev, "DER KOMMISSION", &next, "vom"));
     }
 
     #[test]

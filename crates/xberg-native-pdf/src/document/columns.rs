@@ -68,14 +68,13 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
     // baseline). The downstream row grouping already uses a 3pt tolerance; ~keep
     // matching it here keeps the two consistent.
     let mut src: Vec<usize> = (0..spans.len()).filter(|index| !separate_set.contains(index)).collect();
-    src.sort_by(|&a, &b| {
-        crate::utils::row_aware_span_cmp(
-            spans[a].reading_order_y(),
-            spans[a].bbox.x,
-            spans[b].reading_order_y(),
-            spans[b].bbox.x,
-        )
-    });
+    crate::layout::column_tail::sort_by_reading_order(
+        &mut src,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
     let mut out: Vec<usize> = Vec::with_capacity(spans.len());
     let mut col_buf: Vec<usize> = Vec::new();
     let flush = |buf: &mut Vec<usize>, out: &mut Vec<usize>| {
@@ -94,14 +93,6 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         // Row-banded (Y quantized to ROW_BAND_TOLERANCE_PT) so sub-point
         // baseline jitter on a single visual line cannot invert the X order
         // within that line; see the pre-sort note above. ~keep
-        let by_yx = |&a: &usize, &b: &usize| {
-            crate::utils::row_aware_span_cmp(
-                spans[a].reading_order_y(),
-                spans[a].bbox.x,
-                spans[b].reading_order_y(),
-                spans[b].bbox.x,
-            )
-        };
         // Trailing-block peel: a block lying a full line-height BELOW the
         // entire opposite column is a bottom-spanning block (e.g. a
         // bottom-left References section), not a parallel column member, so
@@ -137,11 +128,32 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
                 !below
             });
         }
-        left.sort_by(by_yx);
-        right.sort_by(by_yx);
-        trailing.sort_by(by_yx);
-        out.append(&mut left);
-        out.append(&mut right);
+        let sort_column = |column: &mut Vec<usize>| {
+            crate::layout::column_tail::sort_by_reading_order(
+                column,
+                |&index| spans[index].reading_order_y(),
+                |&index| spans[index].bbox.x,
+                |&index| spans[index].wmode != 0,
+                |&index| !spans[index].text.trim().is_empty(),
+            );
+        };
+        sort_column(&mut left);
+        sort_column(&mut right);
+        sort_column(&mut trailing);
+        // Vertical-writing columns read right-to-left, so the side at the larger x comes first;
+        // horizontal two-column prose keeps its left-to-right column order. ~keep
+        let vertical_columns = left.iter().chain(&right).any(|&index| spans[index].wmode != 0)
+            && left
+                .iter()
+                .chain(&right)
+                .all(|&index| spans[index].wmode != 0 || spans[index].text.trim().is_empty());
+        if vertical_columns {
+            out.append(&mut right);
+            out.append(&mut left);
+        } else {
+            out.append(&mut left);
+            out.append(&mut right);
+        }
         out.append(&mut trailing);
     };
     let mut i = 0;
@@ -154,7 +166,13 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         }
         if row.iter().any(|&index| crosses(index)) {
             flush(&mut col_buf, &mut out);
-            row.sort_by(|&a, &b| crate::utils::safe_float_cmp(spans[a].bbox.x, spans[b].bbox.x));
+            crate::layout::column_tail::sort_row_reading_order(
+                &mut row,
+                |&index| spans[index].reading_order_y(),
+                |&index| spans[index].bbox.x,
+                |&index| spans[index].wmode != 0,
+                |&index| !spans[index].text.trim().is_empty(),
+            );
             out.append(&mut row);
         } else {
             col_buf.append(&mut row);
@@ -176,11 +194,25 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         (ys[0] + ys[ys.len() - 1]) * 0.5
     };
     let mut separate = separate;
-    separate.sort_by(|&a, &b| {
-        page_vertical_anchor(&spans[b])
-            .total_cmp(&page_vertical_anchor(&spans[a]))
-            .then_with(|| spans[a].bbox.x.total_cmp(&spans[b].bbox.x))
-    });
+    separate.sort_by(|&a, &b| page_vertical_anchor(&spans[b]).total_cmp(&page_vertical_anchor(&spans[a])));
+    let mut start = 0;
+    while start < separate.len() {
+        let anchor = page_vertical_anchor(&spans[separate[start]]);
+        let mut end = start + 1;
+        while end < separate.len()
+            && page_vertical_anchor(&spans[separate[end]]).total_cmp(&anchor) == std::cmp::Ordering::Equal
+        {
+            end += 1;
+        }
+        crate::layout::column_tail::sort_row_reading_order(
+            &mut separate[start..end],
+            |&index| spans[index].reading_order_y(),
+            |&index| spans[index].bbox.x,
+            |&index| spans[index].wmode != 0,
+            |&index| !spans[index].text.trim().is_empty(),
+        );
+        start = end;
+    }
     let (mut leading, mut trailing) = (Vec::new(), Vec::new());
     for index in separate {
         let painted = spans[index].page_bbox();

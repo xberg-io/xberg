@@ -96,6 +96,7 @@ impl ProcessorRegistryState {
     }
 
     /// Unregister a post-processor from this isolated registry by name.
+    #[cfg(feature = "tokio-runtime")]
     pub(crate) fn unregister(&self, name: &str) -> Result<()> {
         self.with_mutation(|| self.registry.write().remove(name))
     }
@@ -115,6 +116,7 @@ impl ProcessorRegistryState {
     /// Run `update` under this instance's registration gate without touching the registry
     /// itself, for tests that exercise the gate (e.g. rejecting a mutation while a lease is
     /// held) rather than a specific register/unregister call.
+    #[cfg(feature = "tokio-runtime")]
     pub(crate) fn with_gate<T>(&self, update: impl FnOnce() -> Result<T>) -> Result<T> {
         self.with_mutation(update)
     }
