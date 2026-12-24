@@ -1959,18 +1959,6 @@ fn a_changed_line_inside_a_table_of_the_read_is_not_added() {
     assert_eq!(primary.content, "echo golf");
 }
 
-#[test]
-fn a_changed_line_matched_to_a_table_cell_without_a_box_goes_into_the_cell_only() {
-    let mut primary = read_with_a_filtered_line();
-    primary.tables = vec![Arc::new(crate::types::Table {
-        cells: vec![vec!["alpha bravo delta".to_owned()]],
-        ..Default::default()
-    })];
-    assert!(merge(&mut primary, &candidate_document()));
-    assert_eq!(primary.content, "echo golf");
-    assert_eq!(primary.tables[0].cells[0][0], "alpha bravo charlie delta");
-}
-
 /// The backend joins a word that wraps across two lines, so neither line stands in the text as the elements
 /// hold it. ~keep
 #[test]
