@@ -48,6 +48,13 @@ const MIN_TABLE_ROW_SPANS: usize = 3;
 const MIN_TABLE_ROWS: usize = 3;
 const TABLE_ROW_GAP_HEIGHTS: f32 = 3.0;
 const TABLE_COLUMN_SLACK_PTS: f32 = 1.0;
+/// Line numbers between the margins that must agree to make a column.
+const LINE_NUMBER_COLUMN_LINES: usize = 3;
+/// Numbers nearest to a margin number that vote on its column. Two small pages above each other on one sheet number
+/// their lines at one edge, so the whole edge is not one column.
+const LINE_NUMBER_VOTERS: usize = 7;
+/// Difference allowed between the side edges of a column of line numbers.
+const LINE_NUMBER_COLUMN_SLACK_PTS: f32 = 1.0;
 // GH#2227: two pages printed side by side are kept apart by both pages' margins, an empty
 // corridor no text crosses. One inch is two half-inch margins. ~keep
 const MIN_TWO_UP_CORRIDOR_PTS: f32 = 72.0;
@@ -1368,10 +1375,11 @@ fn is_typed_by_place(span: &xberg_native_pdf::layout::TextSpan) -> bool {
 /// running-margin band the page's other margin passes read, it becomes pagination: a tag in the top band
 /// becomes a header and follows the header setting, a tag in the bottom band becomes a page number and
 /// follows the page-number rule. Outside the band it is a column header or a caption, and its text is
-/// ordinary body text. A layout tag on a run that `is_layout_decoration` accepts is not placed. A tag that no
-/// band can place, because the visible box has no height or the span has no finite extent, keeps a value that is
-/// dropped in every mode. The band is the one the structure
-/// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
+/// ordinary body text. A line number under a layout tag that continues a column of line numbers from the body is
+/// body text in a band too: the first and last line numbers of a legal transcript. A layout tag on a run that
+/// `is_layout_decoration` accepts is not placed. A tag that no band can place, because the visible box has no
+/// height or the span has no finite extent, keeps a value that is dropped in every mode. The band is the one the
+/// structure pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
 /// axis, which is the horizontal axis of a page turned by 90 or 270 degrees. It runs after the reading-order
 /// passes, which see the tag as extracted.
 fn resolve_position_typed_artifacts(
@@ -1412,18 +1420,36 @@ fn resolve_position_typed_artifacts(
     let line_height = median_line_height(&page_text_data.spans, display_rows);
     let mut pending: Vec<BandRun> = Vec::new();
     let mut tagged_body: Vec<BandRun> = Vec::new();
+    let mut body_numbers: Vec<LineNumber> = Vec::new();
+    let mut band_numbers: Vec<LineNumber> = Vec::new();
+    let mut layout_words: Vec<BandRun> = Vec::new();
     for (index, span) in page_text_data.spans.iter_mut().enumerate() {
         if !is_typed_by_place(span) || span.is_layout_decoration() {
             continue;
         }
         let bbox = span.page_bbox();
         let rows = display_rows(&bbox);
+        let is_layout = span.artifact_type == Some(ArtifactType::Layout);
         span.artifact_type = untyped_tag_at_rows(rows.0, rows.1, frame);
         let run = BandRun {
             index,
             cols: display_cols(&bbox),
             rows,
         };
+        if is_layout {
+            let number = span.text.trim().parse::<u16>().ok();
+            match (number, &span.artifact_type) {
+                (Some(value), None) => body_numbers.push(LineNumber { run, value }),
+                (
+                    Some(value),
+                    Some(ArtifactType::Pagination(PaginationSubtype::Header | PaginationSubtype::PageNumber)),
+                ) => {
+                    band_numbers.push(LineNumber { run, value });
+                }
+                (None, None) if is_upright_words(&run, &span.text) => layout_words.push(run),
+                _ => {}
+            }
+        }
         match span.artifact_type {
             None if !span.text.trim().is_empty() => tagged_body.push(run),
             Some(ArtifactType::Pagination(PaginationSubtype::Header | PaginationSubtype::PageNumber)) => {
@@ -1435,6 +1461,18 @@ fn resolve_position_typed_artifacts(
     let column_slack = TABLE_COLUMN_SLACK_PTS.max(line_height);
     grow_tables_over_tagged_header_rows(&mut tables, tagged_body, column_slack);
     release_table_lines(&mut page_text_data.spans, pending, tables, column_slack);
+    // Only the number is released: a running head on its line keeps its tag.
+    for number in band_numbers {
+        if number.joins_column(&body_numbers, &layout_words) {
+            page_text_data.spans[number.run.index].artifact_type = None;
+        }
+    }
+}
+
+/// True for a run of words that reads along the display's rows. A name set vertically beside a transcript is one
+/// tall run, or a run for each letter, so it is not one.
+fn is_upright_words(run: &BandRun, text: &str) -> bool {
+    run.cols.1 - run.cols.0 > run.rows.1 - run.rows.0 && text.chars().filter(|c| c.is_alphabetic()).count() >= 2
 }
 
 /// ~keep A producer that repeats a table's header rows on every page can tag them as untyped pagination, from
@@ -1463,10 +1501,75 @@ fn grow_tables_over_tagged_header_rows(tables: &mut [TableExtent], mut body: Vec
 }
 
 /// A span carrying a tag typed by its place, with its display extent.
+#[derive(Clone, Copy)]
 struct BandRun {
     index: usize,
     cols: (f32, f32),
     rows: (f32, f32),
+}
+
+/// A layout run whose whole text is a number.
+#[derive(Clone, Copy)]
+struct LineNumber {
+    run: BandRun,
+    value: u16,
+}
+
+impl LineNumber {
+    /// ~keep A producer that tags the line numbers of a transcript as layout numbers the whole page, so the first and
+    /// the last number can stand in a margin band. In a column of line numbers the value of a number gives its row:
+    /// `row = start - pitch * value`. The [`LINE_NUMBER_VOTERS`] numbers of `body` nearest to this one at its left or
+    /// its right edge give that line, and more than half of them, [`LINE_NUMBER_COLUMN_LINES`] at least, must stand on
+    /// it. This number gives no part of the line, because its own error would move the line towards it. A list or
+    /// notes under the layout tag have words beside more than half of their numbers, and are no such column.
+    fn joins_column(&self, body: &[LineNumber], words: &[BandRun]) -> bool {
+        let row = |number: &LineNumber| number.run.rows.0;
+        let distance = |number: &LineNumber| (row(number) - row(self)).abs();
+        let median = |mut values: Vec<f32>| {
+            values.sort_by(f32::total_cmp);
+            values.get(values.len() / 2).copied()
+        };
+        let joins_at = |edge: fn(&BandRun) -> f32| {
+            let mut near: Vec<LineNumber> = body
+                .iter()
+                .filter(|other| (edge(&other.run) - edge(&self.run)).abs() <= LINE_NUMBER_COLUMN_SLACK_PTS)
+                .copied()
+                .collect();
+            near.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+            near.truncate(LINE_NUMBER_VOTERS);
+            let pitches = near.iter().enumerate().flat_map(|(index, a)| {
+                near[index + 1..]
+                    .iter()
+                    .filter(move |b| a.value != b.value)
+                    .map(move |b| (row(a) - row(b)) / (f32::from(b.value) - f32::from(a.value)))
+            });
+            let pitch = median(pitches.collect())?;
+            let start_of = |number: &LineNumber| row(number) + pitch * f32::from(number.value);
+            let start = median(near.iter().map(start_of).collect())?;
+            // Numbers that grow up the page have a pitch below 0, and nothing is on their line.
+            let on_line = |number: &LineNumber| (start_of(number) - start).abs() <= pitch / 4.0;
+            let voters = near.len();
+            near.retain(on_line);
+            let with_words = near.iter().filter(|number| number.has_beside(words)).count();
+            Some(
+                near.len() >= LINE_NUMBER_COLUMN_LINES
+                    && 2 * near.len() > voters
+                    && 2 * with_words <= near.len()
+                    && on_line(self),
+            )
+        };
+        joins_at(|run| run.cols.0) == Some(true) || joins_at(|run| run.cols.1) == Some(true)
+    }
+
+    /// True when the rows of a run of `words` overlap those of the number by a third of the smaller height, so the
+    /// raised mark of a note has its words beside it.
+    fn has_beside(&self, words: &[BandRun]) -> bool {
+        let (low, high) = self.run.rows;
+        words.iter().any(|word| {
+            let overlap = high.min(word.rows.1) - low.max(word.rows.0);
+            overlap >= (high - low).min(word.rows.1 - word.rows.0) / 3.0
+        })
+    }
 }
 
 /// A line is kept or dropped whole: a header chopped into word runs must not lose some of its words. A line of

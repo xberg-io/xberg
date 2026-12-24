@@ -325,7 +325,8 @@
 /// Invalidate cached OCR results whose German, Polish or other-language lines the dictionary-noise filter removed below the English confidence floor (#5028). ~keep
 /// Invalidate cached PDFs whose tagged tables lost a column because the tags left out the empty cells (#4856). ~keep
 /// Invalidate cached OCR results and PDFs whose transparent pictures with dark and light ink lack the words that only white or black shows (#4937). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 222;
+/// Invalidate cached PDFs that lacked a layout-tagged line number in a page margin (#5021). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 223;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
