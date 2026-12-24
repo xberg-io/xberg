@@ -1091,27 +1091,3 @@ fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
         );
     }
 }
-
-#[test]
-fn the_short_layer_rule_takes_only_a_page_that_no_other_rule_decides() {
-    use crate::types::Table;
-
-    let tables = [Table {
-        cells: vec![vec!["Depot Count".into()]],
-        ..Default::default()
-    }];
-    let layer = "Count Depot";
-    let long_read = format!("| Depot Count |\n| --- |\n{}", "north ".repeat(30));
-    let short_read = format!("| Depot Count |\n| --- |\n{}", "north ".repeat(8));
-    for (read, noise, accepted) in [
-        (&long_read, false, true),
-        (&long_read, true, false),
-        (&short_read, false, false),
-    ] {
-        assert_eq!(
-            super::only_the_short_layer_rule_accepts(layer, read, &tables, noise),
-            accepted,
-            "noise {noise}: {read}"
-        );
-    }
-}

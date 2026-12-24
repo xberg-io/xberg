@@ -1052,17 +1052,6 @@ pub(super) fn short_layer_table_read(native: &str, text: &str, tables: &[crate::
     layer_is_short(native, text) && table_read_holds_native_words(native, text, tables)
 }
 
-/// Whether the short-layer table rule is the only rule that accepts this probed read. A noise verdict rejects a
-/// read, so it is never such a page.
-pub(super) fn only_the_short_layer_rule_accepts(
-    native: &str,
-    text: &str,
-    tables: &[crate::types::Table],
-    noise_verdict: bool,
-) -> bool {
-    !noise_verdict && !adds_text_preserving_native(native, text) && short_layer_table_read(native, text, tables)
-}
-
 fn word_counts<'a>(words: impl IntoIterator<Item = &'a str>) -> std::collections::HashMap<&'a str, usize> {
     let mut counts = std::collections::HashMap::new();
     for word in words {

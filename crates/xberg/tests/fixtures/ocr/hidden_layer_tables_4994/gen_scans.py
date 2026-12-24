@@ -1,6 +1,6 @@
-"""Make the three scans of this folder.
+"""Make the two scans of this folder.
 
-usage: gen_scans.py <regression_pages dir> <output dir>
+usage: gen_scans.py <output dir>
 
 It needs `pdftoppm`, `pdftotext` and `pdfunite` (poppler). Each scan is the gray picture of a born-digital
 page at 150 dpi, with its first three text lines as a render-mode-3 layer. Another poppler version can
@@ -122,7 +122,7 @@ def scan(source, target, with_layer):
 
 
 def main():
-    regression_pages, out = Path(sys.argv[1]), Path(sys.argv[2])
+    out = Path(sys.argv[1])
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         source, blank = Path(tmp) / "born.pdf", Path(tmp) / "blank.pdf"
@@ -134,7 +134,6 @@ def main():
         scan(source, blank, with_layer=False)
         joined = ["pdfunite", blank, out / "caption-over-table.pdf", out / "second-page-layer.pdf"]
         subprocess.run(joined, check=True, timeout=60)
-    scan(regression_pages / "irs-p946--2024-p23.pdf", out / "paragraphs-above-table.pdf", with_layer=True)
 
 
 main()
