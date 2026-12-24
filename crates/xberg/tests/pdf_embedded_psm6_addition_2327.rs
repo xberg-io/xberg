@@ -189,3 +189,27 @@ async fn explicit_decode_remains_outside_the_pixel_proof() {
     let image = &result.images.as_deref().unwrap()[0];
     assert_eq!(image.ocr_result.as_ref().unwrap().content, format!("{FIRST}\n{LAST}"));
 }
+
+/// The text layer holds a line under the panel that shares words with the panel's faint line.
+#[tokio::test]
+async fn a_recovered_line_keeps_the_words_that_the_layer_holds_under_the_panel() {
+    let mut pdf = Document::load_mem(&panel_pdf(false, false)).unwrap();
+    let page = *pdf.get_pages().get(&1).unwrap();
+    let mut drawing = b"BT /F1 12 Tf 1 0 0 1 72 60 Tm (Monday service notes) Tj ET\n".to_vec();
+    drawing.extend(pdf.get_page_content(page));
+    pdf.change_page_content(page, drawing).unwrap();
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+
+    let mut plain = config(6, false);
+    plain.output_format = xberg::core::config::OutputFormat::Plain;
+    let result = extract(bytes, &plain).await;
+    for line in [FIRST, MISSING, LAST, "Monday service notes"] {
+        assert_eq!(
+            result.content.matches(line).count(),
+            1,
+            "{line:?} in {:?}",
+            result.content
+        );
+    }
+}

@@ -1288,6 +1288,7 @@ pub(crate) fn extract_all_from_native_document(
                 &extracted,
                 &config.security_limits.clone().unwrap_or_default(),
             );
+            gap.layer_words = crate::extraction::image_ocr::layer_words::words_under_pictures(&doc.doc, &extracted);
         }
         #[cfg(all(
             feature = "pdf",
