@@ -310,7 +310,8 @@
 /// Invalidate cached PDFs whose mixed horizontal/vertical writing frames were treated as one line or script, or whose rotated spans still contributed gutter or column evidence (#5028). ~keep
 /// Invalidate cached Org tables that dropped empty cells and shifted later values left (#4996). ~keep
 /// Invalidate cached LaTeX tables that split a cell at an escaped ampersand (#4997). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 207;
+/// Invalidate cached pdfium-backend PDFs with U+FFFE, or a dropped hyphen under page margins, at line-end hyphens (#4902). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 208;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

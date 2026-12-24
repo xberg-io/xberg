@@ -4282,7 +4282,7 @@ fn apply_text_cleanup(text: &str) -> Cow<'_, str> {
 pub(crate) mod column_change;
 
 #[path = "text/line_wrap_hyphens.rs"]
-mod line_wrap_hyphens;
+pub(crate) mod line_wrap_hyphens;
 
 #[path = "text/margin_notes.rs"]
 mod margin_notes;
