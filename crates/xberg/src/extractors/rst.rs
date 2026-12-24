@@ -655,26 +655,80 @@ impl RstReferences<'_> {
     /// For each top border of a simple table with two columns or more, the border that ends the table, if
     /// the borders show it.
     ///
-    /// It is the last line equal to the top border before the first blank line, when three or more stand
-    /// there. The second of only two can be the header border, so it closes nothing. One pass from the last
-    /// line up finds them all, so that many tables with no blank line between do not multiply the work.
+    /// Before the next blank line, it is the last line equal to the top border when three or more stand
+    /// there. The second of only two can be the header border, so it closes nothing. A second border right
+    /// above the blank line ends the table there. In every other case the body can hold blank lines, and
+    /// the closing border stands below them. One pass from the last line up finds them all. Only the last
+    /// two equal borders of a block look below it, so that many tables do not multiply the work.
     fn table_ends(lines: &[&str]) -> AHashMap<usize, usize> {
         let mut ends = AHashMap::new();
         // The last line of each border before the next blank line, and how many of them stand there ~keep
         let mut borders: AHashMap<&str, (usize, usize)> = AHashMap::new();
+        let mut blank = lines.len();
+        // The nearest line of `=` below the current line, and the first one below the next blank line ~keep
+        let mut separator = None;
+        let mut separator_below = None;
         for (index, line) in lines.iter().enumerate().rev() {
             if line.trim().is_empty() {
                 // A new map: to clear a map that was large once costs its whole size each time ~keep
                 borders = AHashMap::new();
-            } else if Self::is_table_border(line) {
+                blank = index;
+                separator_below = separator;
+            } else if RstExtractor::is_simple_table_separator(line) {
+                separator = Some(index);
+                if !Self::is_table_border(line) {
+                    continue;
+                }
                 let (last, count) = borders.entry(line.trim_end()).or_insert((index, 0));
                 *count += 1;
                 if *count > 2 {
                     ends.insert(index, *last);
+                    continue;
+                }
+                // A border with a blank line right under it is more likely an end than a top ~keep
+                if blank == index + 1 {
+                    continue;
+                }
+                // The second of two borders right above a blank line or the end closes the table there ~keep
+                if *count == 2 && *last + 1 == blank {
+                    ends.insert(index, *last);
+                    continue;
+                }
+                if let Some(closer) = separator_below
+                    && Self::closes_below_blank_lines(lines, index, blank, closer)
+                {
+                    ends.insert(index, closer);
                 }
             }
         }
         ends
+    }
+
+    /// Whether `lines[closer]`, the first line of `=` below the blank line, closes the table that starts on
+    /// `lines[top]`. It must stand at the indent of the top border, equal it and have a blank line or
+    /// nothing below it: the top border of a later table has a row below it. Every line above it must fit
+    /// the columns and read as a table row rather than a comment, list item, heading or code introduction,
+    /// as docutils requires, so that no comment shows and no word of a paragraph is cut and a list or
+    /// literal block stays text.
+    fn closes_below_blank_lines(lines: &[&str], top: usize, blank: usize, closer: usize) -> bool {
+        if lines[closer].trim_end() != lines[top].trim_end()
+            || Self::column(lines[closer]) != Self::column(lines[top])
+            || lines.get(closer + 1).is_some_and(|line| !line.trim().is_empty())
+        {
+            return false;
+        }
+        let columns = RstExtractor::simple_table_column_ranges(lines[top].trim_end());
+        let gap = columns[0].1..columns[1].0;
+        lines[blank..closer].iter().enumerate().all(|(offset, line)| {
+            let row = blank + offset;
+            let trimmed = line.trim();
+            (!Self::is_comment(trimmed) || Self::is_dotted_row(lines, row, &gap))
+                && RstExtractor::fits_columns(line, &columns)
+                && !RstExtractor::is_list_item(trimmed)
+                && !RstExtractor::opens_literal_block(trimmed)
+                && !trimmed.starts_with("::")
+                && !RstExtractor::is_section_underline(trimmed)
+        })
     }
 
     /// For each border of a simple table with two columns or more, the next border at its column that
@@ -2331,10 +2385,9 @@ impl RstExtractor {
             }
 
             if Self::is_simple_table_separator(trimmed) {
-                let end = table_ends
-                    .get(&i)
-                    .map_or_else(|| Self::next_blank(&lines, i), |&closer| closer + 1);
-                let cells = Self::parse_simple_table_cells(&lines[i..end]);
+                let closer = table_ends.get(&i).copied();
+                let end = closer.map_or_else(|| Self::next_blank(&lines, i), |closer| closer + 1);
+                let cells = Self::parse_simple_table_cells(&lines[i..end], closer.is_some());
                 i = end;
                 if !cells.is_empty() {
                     Self::push_inline_table(&mut b, cells, &references);
@@ -2638,6 +2691,17 @@ impl RstExtractor {
         trimmed.contains('=')
     }
 
+    /// Whether `line` has only white space outside the `columns`. The last column has no right edge.
+    fn fits_columns(line: &str, columns: &[(usize, usize)]) -> bool {
+        let mut display_col = 0;
+        line.chars().all(|c| {
+            let at = display_col;
+            display_col += unicode_width::UnicodeWidthChar::width(c).unwrap_or(1);
+            let begun = columns.partition_point(|&(start, _)| start <= at);
+            c.is_whitespace() || begun == columns.len() || (begun > 0 && at < columns[begun - 1].1)
+        })
+    }
+
     /// Parse a simple RST table into cell rows.
     ///
     /// Simple tables use `=====  =====` separator lines. Column boundaries
@@ -2647,7 +2711,8 @@ impl RstExtractor {
     /// in display columns too (an `é` is one column, a CJK ideograph two), not in
     /// bytes. A column runs up to the start of the next one, and the rightmost
     /// column is unbounded: docutils lets its text run past the separator's end.
-    fn parse_simple_table_cells(lines: &[&str]) -> Vec<Vec<String>> {
+    /// In a table with a closing border, a cell of two dots is empty, as docutils reads it.
+    fn parse_simple_table_cells(lines: &[&str], closed: bool) -> Vec<Vec<String>> {
         if lines.is_empty() {
             return Vec::new();
         }
@@ -2675,7 +2740,13 @@ impl RstExtractor {
                 row[col_idx].push(ch);
                 display_col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
             }
-            let row: Vec<String> = row.into_iter().map(|cell| cell.trim().to_string()).collect();
+            let row: Vec<String> = row
+                .iter()
+                .map(|cell| match cell.trim() {
+                    ".." if closed => String::new(),
+                    text => text.to_string(),
+                })
+                .collect();
             if row.iter().any(|c| !c.is_empty()) {
                 cells.push(row);
             }
@@ -3027,7 +3098,7 @@ Second paragraph.
     fn test_simple_table_margin_text_keeps_every_character() {
         let lines = ["===  ===", "\u{e9}\u{e9}\u{e9} yyy", "===  ==="];
         assert_eq!(
-            RstExtractor::parse_simple_table_cells(&lines),
+            RstExtractor::parse_simple_table_cells(&lines, true),
             vec![vec!["\u{e9}\u{e9}\u{e9} y".to_string(), "yy".to_string()]]
         );
     }
@@ -3037,7 +3108,7 @@ Second paragraph.
     fn test_simple_table_combining_mark_takes_no_column() {
         let lines = ["===  ===", "e\u{301}ee yyy", "===  ==="];
         assert_eq!(
-            RstExtractor::parse_simple_table_cells(&lines),
+            RstExtractor::parse_simple_table_cells(&lines, true),
             vec![vec!["e\u{301}ee y".to_string(), "yy".to_string()]]
         );
     }
@@ -4244,6 +4315,122 @@ Second paragraph.
             ]
         );
         assert!(plain_lines(&rst).contains(&"A paragraph that crosses the columns.".to_string()));
+    }
+
+    /// A simple table keeps the rows below a blank line up to its closing border, and a `..` cell is empty.
+    #[test]
+    fn should_keep_the_rows_under_a_blank_line_in_a_simple_table() {
+        let rst = "Start.\n\n=======  =======\nName     Colour\n=======  =======\napple    green\n\n\
+                   ..       red\ncherry   black\n=======  =======\n\nEnd.\n";
+        assert_eq!(
+            table_cells(rst),
+            vec![rows(&[
+                ["Name", "Colour"],
+                ["apple", "green"],
+                ["", "red"],
+                ["cherry", "black"],
+            ])]
+        );
+        let lines = plain_lines(rst);
+        assert_eq!(lines.first().map(String::as_str), Some("Start."));
+        assert_eq!(lines.last().map(String::as_str), Some("End."));
+        let markdown = crate::rendering::render_markdown(&RstExtractor::build_internal_document(rst, false));
+        for word in ["Name", "Colour", "apple", "green", "red", "cherry", "black"] {
+            assert!(markdown.contains(word), "{markdown}");
+        }
+
+        for body in [
+            "apple    green\n\n..       red\ncherry   black\n",
+            "apple    green\n..       red\n\n\ncherry   black\n",
+        ] {
+            let rst = format!("Start.\n\n{BORDER}Name     Colour\n{BORDER}{body}{BORDER}\nEnd.\n");
+            assert_eq!(
+                table_cells(&rst),
+                vec![rows(&[
+                    ["Name", "Colour"],
+                    ["apple", "green"],
+                    ["", "red"],
+                    ["cherry", "black"],
+                ])],
+                "{rst}"
+            );
+            assert_eq!(plain_lines(&rst).last().map(String::as_str), Some("End."), "{rst}");
+        }
+        // No header, no line end after the closing border, and a last cell that runs past it
+        let headerless = format!("{BORDER}apple    green\n\n..       red and very dark\n=======  =======");
+        assert_eq!(
+            table_cells(&headerless),
+            vec![rows(&[["apple", "green"], ["", "red and very dark"]])],
+            "{headerless}"
+        );
+        // A headerless table closed by its own border, with no blank line in the body
+        for closed in [
+            format!("{BORDER}..       red\n{BORDER}\n"),
+            format!("{BORDER}..       red\n{BORDER}"),
+        ] {
+            assert_eq!(table_cells(&closed), vec![rows(&[["", "red"]])], "{closed}");
+        }
+    }
+
+    /// Text between a table with no closing border and a later table stays text, and a comment stays hidden.
+    #[test]
+    fn should_leave_text_under_a_table_that_has_no_closing_border() {
+        let second = format!("{BORDER}papa     romeo\n{BORDER}sierra   tango\n{BORDER}");
+        for (between, shown) in [
+            ("Short\n", Some("Short")),
+            ("Paragraph crosses.\n", Some("Paragraph crosses.")),
+            ("Head\n----\n", Some("Head")),
+            ("- one\n- two\n", Some("two")),
+            ("Code::\n\n   x=1\n", Some("x=1")),
+            (".. hidden words\n", None),
+        ] {
+            let rst = format!("{HEADER}\n{between}\n{second}");
+            assert_eq!(
+                table_cells(&rst),
+                vec![
+                    rows(&[["Kolone", "Ketto"], ["alfa", "bravo"]]),
+                    rows(&[["papa", "romeo"], ["sierra", "tango"]]),
+                ],
+                "{rst}"
+            );
+            let text = plain_lines(&rst).join("\n");
+            assert!(shown.is_none_or(|word| text.contains(word)), "{rst} {text}");
+            assert!(!text.contains("hidden"), "{rst} {text}");
+        }
+    }
+
+    /// A matching border directly under text, a heading, a list or a code block closes no open table.
+    #[test]
+    fn should_not_close_an_open_table_on_a_border_under_text_or_markup() {
+        let table = format!("{HEADER}\n");
+        let cells = rows(&[["Kolone", "Ketto"], ["alfa", "bravo"]]);
+        for (between, shown) in [
+            ("Paragraph crosses.\n", Some("Paragraph crosses.")),
+            ("Head\n----\n", Some("Head")),
+            ("- one\n- two\n", Some("two")),
+            ("Code::\n\n   x=1\n", Some("x=1")),
+            (".. hidden words\n", None),
+            (".. hide\n", None),
+            ("..\n   hide\n", None),
+        ] {
+            let rst = format!("{table}{between}\n{BORDER}\n\nOutro.\n");
+            assert_eq!(table_cells(&rst), vec![cells.clone()], "{rst}");
+            let text = plain_lines(&rst).join("\n");
+            assert!(shown.is_none_or(|word| text.contains(word)), "{rst} {text}");
+            assert!(!text.contains("hide"), "{rst} {text}");
+        }
+    }
+
+    /// An indented border inside a code block closes no table, also when an unindented border follows.
+    #[test]
+    fn should_not_take_an_indented_border_in_a_code_block_as_a_closing_border() {
+        let open = vec![rows(&[["Kolone", "Ketto"], ["alfa", "bravo"]])];
+        for rst in [
+            format!("{HEADER}\nCode::\n\n   {BORDER}\n\n{BORDER}"),
+            format!("{HEADER}\nCode::\n\n   {BORDER}   x\n\n{BORDER}"),
+        ] {
+            assert_eq!(table_cells(&rst), open, "{rst}");
+        }
     }
 
     #[test]

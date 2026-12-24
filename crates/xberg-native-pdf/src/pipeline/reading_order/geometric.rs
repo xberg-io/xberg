@@ -253,9 +253,13 @@ impl ReadingOrderStrategy for GeometricStrategy {
         // resolves the form-style false-column-detection bug. ~keep
         if !is_likely_columnar(&spans) {
             let mut indexed: Vec<(usize, TextSpan)> = spans.into_iter().enumerate().collect();
-            indexed.sort_by(|(_, a), (_, b)| {
-                crate::utils::row_aware_span_cmp(a.reading_order_y(), a.bbox.x, b.reading_order_y(), b.bbox.x)
-            });
+            crate::layout::column_tail::sort_by_reading_order(
+                &mut indexed,
+                |(_, span)| span.reading_order_y(),
+                |(_, span)| span.bbox.x,
+                |(_, span)| span.wmode != 0,
+                |(_, span)| !span.text.trim().is_empty(),
+            );
             return Ok(indexed
                 .into_iter()
                 .enumerate()

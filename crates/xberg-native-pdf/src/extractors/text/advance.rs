@@ -609,7 +609,7 @@ impl<'doc> TextExtractor<'doc> {
     /// Insert a space character as a separate span. `closes_ltr_run` says the run the space follows
     /// ends in a left-to-right character.
     pub(super) fn insert_space_as_span(&mut self, closes_ltr_run: bool) -> Result<()> {
-        let mcid_scope = self.current_mcid_scope();
+        let mcid_scope = self.current_mcid_owner_scope();
         let state = self.state_stack.current();
         let font_size = state.font_size;
         let text_matrix = state.text_matrix;
@@ -704,9 +704,11 @@ impl<'doc> TextExtractor<'doc> {
             artifact_type: self.current_artifact_type(),
             // One synthetic space char ⇒ one width entry, so the span-merge
             // lockstep (`char_widths.len() == text.chars().count()`) holds
-            // from birth regardless of merge order. The width is
-            // the bbox extent along x, consistent with `to_chars` geometry. ~keep
-            char_widths: vec![space_width],
+            // from birth regardless of merge order. Horizontal widths are the
+            // bbox extent along x; vertical widths are the signed downward
+            // advance matching `space_height`, so `to_chars_vertical` rebuilds
+            // the same vertical box instead of a full-em glyph. ~keep
+            char_widths: vec![if wmode == 0 { space_width } else { -space_height }],
             char_x_offsets: Vec::new(),
             heading_level: None,
             rotation_degrees: snap_run_rotation(&state.text_matrix.multiply(&state.ctm)),
@@ -1097,7 +1099,7 @@ impl<'doc> TextExtractor<'doc> {
                     buffer.fill_color_rgb.2,
                 ),
                 mcid: buffer.mcid,
-                mcid_scope: Some(self.current_mcid_scope()),
+                mcid_scope: Some(self.current_mcid_owner_scope()),
                 sequence: self.span_sequence_counter,
                 split_boundary_before: false,
                 offset_semantic: false,

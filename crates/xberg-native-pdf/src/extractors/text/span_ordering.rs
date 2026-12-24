@@ -234,14 +234,24 @@ impl<'doc> TextExtractor<'doc> {
     fn place_spacing_accents_before_overlapped_runs(&mut self) {
         for index in 1..self.spans.len() {
             let mut at = index;
-            while at > 0 && Self::spacing_accent_belongs_before(&self.spans[at - 1], &self.spans[at]) {
+            while at > 0
+                && Self::spacing_accent_belongs_before(
+                    (at >= 2).then(|| &self.spans[at - 2]),
+                    &self.spans[at - 1],
+                    &self.spans[at],
+                )
+            {
                 self.spans.swap(at - 1, at);
                 at -= 1;
             }
         }
     }
 
-    fn spacing_accent_belongs_before(previous: &TextSpan, accent: &TextSpan) -> bool {
+    fn spacing_accent_belongs_before(
+        previous_before: Option<&TextSpan>,
+        previous: &TextSpan,
+        accent: &TextSpan,
+    ) -> bool {
         let mut glyphs = accent.text.chars();
         let single_accent = glyphs
             .next()
@@ -251,6 +261,13 @@ impl<'doc> TextExtractor<'doc> {
             return false;
         }
         let font_size = accent.font_size.max(previous.font_size).max(1.0);
+        let starts_a_word = previous_before.is_some_and(|before| {
+            (before.bbox.y - previous.bbox.y).abs() < font_size * 0.5
+                && previous.bbox.x - (before.bbox.x + before.bbox.width) > font_size * 0.15
+        });
+        if starts_a_word {
+            return false;
+        }
         let same_line = (accent.bbox.y - previous.bbox.y).abs() < font_size * 0.5;
         let overlaps_previous = accent.bbox.x > previous.bbox.x
             && accent.bbox.x < previous.bbox.x + previous.bbox.width
@@ -268,15 +285,14 @@ impl<'doc> TextExtractor<'doc> {
 
     /// Simple Y-then-X sorting for single-column layouts.
     fn simple_sort_spans(&mut self) {
-        self.spans.sort_by(|a, b| {
-            let a_y_rounded = a.bbox.y.round() as i32;
-            let b_y_rounded = b.bbox.y.round() as i32;
-
-            match b_y_rounded.cmp(&a_y_rounded) {
-                std::cmp::Ordering::Equal => crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x),
-                other => other,
-            }
-        });
+        crate::layout::column_tail::sort_by_row_key_reading_order(
+            &mut self.spans,
+            |span| span.reading_order_y().round() as i32,
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
     }
 
     /// Detect columns by analyzing X-coordinate distribution.
@@ -371,15 +387,14 @@ impl<'doc> TextExtractor<'doc> {
         }
 
         for col_spans in &mut column_spans {
-            col_spans.sort_by(|a, b| {
-                let a_y_rounded = a.bbox.y.round() as i32;
-                let b_y_rounded = b.bbox.y.round() as i32;
-
-                match b_y_rounded.cmp(&a_y_rounded) {
-                    std::cmp::Ordering::Equal => crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x),
-                    other => other,
-                }
-            });
+            crate::layout::column_tail::sort_by_row_key_reading_order(
+                col_spans,
+                |span| span.reading_order_y().round() as i32,
+                |span| span.reading_order_y(),
+                |span| span.bbox.x,
+                |span| span.wmode != 0,
+                |span| !span.text.trim().is_empty(),
+            );
         }
 
         for col_spans in column_spans {
@@ -944,6 +959,67 @@ impl SnapBaseSearch<'_> {
             }
         }
         best_base
+    }
+}
+
+#[cfg(test)]
+mod accent_ordering_tests {
+    use super::*;
+
+    fn shaped_span(text: &str, x: f32, width: f32, sequence: usize) -> TextSpan {
+        TextSpan {
+            text: text.to_string(),
+            bbox: crate::geometry::Rect::new(x, 700.0, width, 10.0),
+            font_size: 10.0,
+            sequence,
+            ..Default::default()
+        }
+    }
+
+    fn placed(prefix: &str, word: &str, accent_x: f32) -> (TextSpan, TextSpan, TextSpan) {
+        let previous = shaped_span(prefix, 0.0, 10.0, 1);
+        let word_x = 13.0;
+        let letter = shaped_span(word, word_x, 5.0, 3);
+        let accent = shaped_span("\u{2c6}", accent_x, 3.0, 2);
+        (previous, letter, accent)
+    }
+
+    /// A word-start accent must not be swapped ahead of the letter, or it merges into the word
+    /// before it and splits a hyphenated word across the page.
+    #[test]
+    fn keeps_an_accent_on_a_word_starting_letter_after_it() {
+        let (previous, letter, accent) = placed("and", "y", 14.0);
+        assert!(!TextExtractor::spacing_accent_belongs_before(
+            Some(&previous),
+            &letter,
+            &accent,
+        ));
+    }
+
+    /// A run at the start of a line whose preceding run ended on another line is not a word gap:
+    /// only a same-line gap makes the letter a word start, so the accent still moves before it.
+    #[test]
+    fn moves_an_accent_before_a_line_start_letter_whose_preceding_run_is_on_another_line() {
+        let (mut before, letter, accent) = placed("word", "y", 14.0);
+        before.bbox.y = 680.0;
+        assert!(TextExtractor::spacing_accent_belongs_before(
+            Some(&before),
+            &letter,
+            &accent,
+        ));
+    }
+
+    /// An accent over a letter that touches the run before it keeps its place before the letter.
+    #[test]
+    fn moves_an_accent_before_a_letter_that_touches_the_previous_run() {
+        let (mut previous, mut letter, accent) = placed("(", "x", 5.0);
+        previous.bbox.width = 4.0;
+        letter.bbox.x = 4.5;
+        assert!(TextExtractor::spacing_accent_belongs_before(
+            Some(&previous),
+            &letter,
+            &accent,
+        ));
     }
 }
 

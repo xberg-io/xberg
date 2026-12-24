@@ -752,8 +752,9 @@ fn build_sparse_final_view_grid(
     cols.dedup();
     let total_rows = rows.len();
     let total_cols = cols.len();
-    rows.truncate(super::MAX_SPARSE_OUTPUT_ROWS);
-    cols.truncate(super::MAX_SPARSE_OUTPUT_COLS);
+    let (display_rows, display_cols) = super::sparse_display_size(total_rows, total_cols);
+    rows.truncate(display_rows);
+    cols.truncate(display_cols);
     let cells = rows
         .iter()
         .map(|row| {
@@ -1452,8 +1453,10 @@ mod tests {
 
     #[test]
     fn should_compute_sparse_bounds_from_rendered_content_not_blank_cells() {
-        let mut visibility = SheetVisibilityHints::default();
-        visibility.show_zeros = false;
+        let visibility = SheetVisibilityHints {
+            show_zeros: false,
+            ..Default::default()
+        };
         let merged = vec![Dimensions::new((1000, 0), (1000, 1))];
         let grid = build_final_view_grid(
             vec![
@@ -1609,9 +1612,10 @@ mod tests {
 
     #[test]
     fn should_note_sparse_final_view_truncation_past_the_output_cap() {
-        let mut cells: Vec<_> = (0..=1000u32)
+        let mut cells: Vec<_> = (0..20_000u32)
             .map(|row| ((row, 0), Data::String(format!("r{row}"))))
             .collect();
+        cells.extend((1..=48u32).map(|col| ((0, col), Data::String(format!("h{col}")))));
         cells.push(((1_048_575, 99), Data::String("far".to_string())));
         let grid = build_final_view_grid(
             cells,
@@ -1625,7 +1629,9 @@ mod tests {
         let sheet = process_display_grid("Sheet1", grid, &mut warnings);
         assert_eq!(sheet.table_cells.as_ref().map(Vec::len), Some(1000));
         assert!(
-            sheet.markdown.contains("*Truncated: showing 1000x2 of 1002x2 cells*"),
+            sheet
+                .markdown
+                .contains("*Truncated: showing 1000x50 of 20001x50 cells*"),
             "{}",
             sheet.markdown
         );
@@ -1634,12 +1640,13 @@ mod tests {
             .find(|warning| warning.source == "excel")
             .expect("the truncation warning is recorded");
         assert!(warning.message.contains("Sheet1"), "{warning:?}");
-        assert!(warning.message.contains("1000x2 of 1002x2"), "{warning:?}");
+        assert!(warning.message.contains("1000x50 of 20001x50"), "{warning:?}");
 
-        let mut columns: Vec<_> = (0..=50u32)
+        let mut columns: Vec<_> = (0..=1000u32)
             .map(|col| ((0, col), Data::String(format!("c{col}"))))
             .collect();
-        columns.push(((1_048_575, 99), Data::String("far".to_string())));
+        columns.extend((1..999u32).map(|row| ((row, 0), Data::String(format!("r{row}")))));
+        columns.push(((999, 5000), Data::String("far".to_string())));
         let grid = build_final_view_grid(
             columns,
             &SheetVisibilityHints::default(),
@@ -1655,14 +1662,16 @@ mod tests {
             Some(50)
         );
         assert!(
-            sheet.markdown.contains("*Truncated: showing 2x50 of 2x52 cells*"),
+            sheet
+                .markdown
+                .contains("*Truncated: showing 1000x50 of 1000x1002 cells*"),
             "{}",
             sheet.markdown
         );
         assert!(
             warnings
                 .iter()
-                .any(|warning| warning.source == "excel" && warning.message.contains("2x50 of 2x52")),
+                .any(|warning| warning.source == "excel" && warning.message.contains("1000x50 of 1000x1002")),
             "{warnings:?}"
         );
     }

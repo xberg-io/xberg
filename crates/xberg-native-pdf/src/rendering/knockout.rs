@@ -5,7 +5,7 @@ use crate::content::operators::Operator;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::Object;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use tiny_skia::{PathBuilder, Pixmap, Transform};
 
 /// RGBA-sized snapshots a paint workspace holds when the page has a sidecar.
@@ -678,7 +678,7 @@ impl PageRenderer {
     /// with no path, or inside a hidden section, charges nothing, so it is left out and the count
     /// never exceeds the pass.
     pub(super) fn certain_path_paints(&self, operators: &[Operator], doc: &PdfDocument, resources: &Object) -> usize {
-        let none = HashSet::new();
+        let none = crate::optional_content::ExcludedLayers::new();
         let excluded = self.excluded_layers_snapshot.as_deref().unwrap_or(&none);
         let mut path = PathBuilder::new();
         let mut layers: Vec<bool> = Vec::new();
@@ -688,7 +688,7 @@ impl PageRenderer {
                 Operator::BeginMarkedContent { .. } => layers.push(false),
                 Operator::BeginMarkedContentDict { tag, properties } => layers.push(
                     tag == "OC"
-                        && crate::optional_content::resolve_and_check_ocg_excluded(
+                        && crate::optional_content::resolve_and_check_ocg_excluded_in(
                             properties,
                             Some(resources),
                             Some(doc),

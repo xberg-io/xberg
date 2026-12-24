@@ -11,6 +11,7 @@ const HAT_RISE: f32 = 3.02;
 
 fn seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: baseline_y,

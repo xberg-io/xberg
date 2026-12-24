@@ -7,9 +7,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PostProcessorTest {
-    // process() returns void and ExtractedDocument is immutable, so a test
-    // double captures the observed result on a field instead of returning a
-    // mutated copy.
+    // This test double records what it observed on a field and returns the
+    // document unchanged.
     static class WordCountProcessor implements IPostProcessor {
         long lastWordCount;
 
@@ -24,8 +23,9 @@ class PostProcessorTest {
         }
 
         @Override
-        public void process(ExtractedDocument result, ExtractionConfig config) {
+        public ExtractedDocument process(ExtractedDocument result, ExtractionConfig config) {
             lastWordCount = result.content().split("\\s+").length;
+            return result;
         }
 
         @Override

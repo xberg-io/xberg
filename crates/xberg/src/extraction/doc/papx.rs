@@ -150,12 +150,14 @@ pub(super) struct TableParagraph {
 }
 
 /// Scan a `grpprl` for the two sprms that describe list membership.
+#[cfg(test)]
 pub(super) fn list_binding_from_grpprl(grpprl: &[u8]) -> Option<ListBinding> {
     ParagraphProperties::parse(grpprl).list_binding()
 }
 
 /// Scan a `grpprl` for table membership; `None` when the paragraph is not in a
 /// table.
+#[cfg(test)]
 fn table_paragraph_from_grpprl(grpprl: &[u8]) -> Option<TableParagraph> {
     ParagraphProperties::parse(grpprl).table_paragraph()
 }

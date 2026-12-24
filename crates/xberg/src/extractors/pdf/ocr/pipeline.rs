@@ -4205,7 +4205,7 @@ impl MixedOcrContext<'_> {
             .await;
             #[cfg(target_arch = "wasm32")]
             let result = backend
-                .process_image(upright_data.png()?.as_slice(), config_for_page.as_ref())
+                .process_image(upright_data.png()?.as_slice(), &config_for_page)
                 .await;
             crate::engine::seams::emit_ocr_page(*page_idx + 1, self.page_rotations.len(), backend.name());
             let extraction_result = match result {
@@ -6949,7 +6949,7 @@ async fn try_gray_jpeg_render_recovery(
         return Ok(None);
     };
     let Some((result, psm)) =
-        super::tall_source::recover_after_gray_jpeg_render_failure(&document, &backend, config, &ocr).await?
+        super::tall_source::recover_after_jpeg_render_failure(&document, &backend, config, &ocr).await?
     else {
         return Ok(None);
     };
@@ -11353,6 +11353,7 @@ mod mixed_fallback_furniture_tests {
 
     fn paragraph(text: &str, (left, bottom, right, top): (f32, f32, f32, f32)) -> PdfParagraph {
         let segment = SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: left,
             y: bottom,

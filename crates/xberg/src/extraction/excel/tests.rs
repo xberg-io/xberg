@@ -1163,23 +1163,26 @@ fn should_warn_when_xlsx_sheet_part_is_missing() {
 
 #[test]
 fn should_keep_tall_sparse_process_sheet_cells_without_skipping_gh4932() {
-    let mut range: Range<Data> = Range::new((0, 0), (100_001, 0));
+    let mut range: Range<Data> = Range::new((0, 0), (100_001, 111));
     for row in 0..=100_001u32 {
-        if row < 1999 || row == 100_001 {
+        if row < 8999 || row == 100_001 {
             range.set_value((row, 0), Data::String(format!("r{row}")));
         }
+    }
+    for col in 1..=111u32 {
+        range.set_value((0, col), Data::String(format!("h{col}")));
     }
 
     let mut warnings = Vec::new();
     let sheet = process_sheet("Tall", &range, &mut warnings);
 
     assert_eq!(sheet.row_count, 100_002);
-    assert_eq!(sheet.col_count, 1);
-    assert_eq!(sheet.cell_count, 2000);
+    assert_eq!(sheet.col_count, 112);
+    assert_eq!(sheet.cell_count, 9111);
     assert_eq!(sheet.table_cells.as_ref().map(Vec::len), Some(1000));
     assert!(sheet.markdown.contains("r0"), "{}", sheet.markdown);
     assert!(
-        sheet.markdown.contains("*Truncated: showing 1000x1 of 2000x1"),
+        sheet.markdown.contains("*Truncated: showing 1000x50 of 9000x112"),
         "{}",
         sheet.markdown
     );
@@ -1242,22 +1245,23 @@ fn should_keep_far_apart_cells_when_declared_dimensions_greatly_exceed_actual_da
 /// displayed size, in addition to the existing in-markdown truncation notice.
 #[test]
 fn should_warn_when_sparse_sheet_output_is_truncated() {
-    let cells: Vec<((u32, u32), Data)> = (0..1500u32)
+    let mut cells: Vec<((u32, u32), Data)> = (0..20_001u32)
         .map(|row| ((row, 0u32), Data::String(format!("v{row}"))))
         .collect();
+    cells.extend((1..50u32).map(|col| ((0, col), Data::String(format!("h{col}")))));
 
     let mut warnings = Vec::new();
     let bounding_box = SparseSheetBoundingBox {
         row_min: 0,
-        row_max: 1499,
+        row_max: 20_000,
         col_min: 0,
-        col_max: 0,
+        col_max: 49,
     };
     let sheet = process_sparse_sheet_from_cells("Big", cells, bounding_box, &mut warnings);
 
-    assert_eq!(sheet.row_count, 1500);
+    assert_eq!(sheet.row_count, 20_001);
     assert!(
-        sheet.markdown.contains("Truncated: showing 1000x1"),
+        sheet.markdown.contains("Truncated: showing 1000x50"),
         "markdown must retain the existing truncation notice: {}",
         sheet.markdown
     );
@@ -1269,7 +1273,73 @@ fn should_warn_when_sparse_sheet_output_is_truncated() {
         "expected exactly one truncation warning, got: {warnings:?}"
     );
     assert!(truncation_warnings[0].message.contains("Big"));
-    assert!(truncation_warnings[0].message.contains("1000x1"));
+    assert!(truncation_warnings[0].message.contains("1000x50 of 20001x50"));
+}
+
+#[test]
+fn should_cut_a_sparse_table_only_above_the_position_limit_gh4995() {
+    assert_eq!(sparse_display_size(20_000, 50), (20_000, 50));
+    assert_eq!(sparse_display_size(20_001, 50), (1000, 50));
+    assert_eq!(sparse_display_size(2, 500_001), (2, 50));
+}
+
+/// Both views must print every value of a sheet with few filled cells.
+fn assert_every_value_printed_gh4995(cells: &[(u32, u32, String)]) {
+    let rows: std::collections::BTreeSet<u32> = cells.iter().map(|(row, _, _)| *row).collect();
+    let data: String = rows
+        .iter()
+        .map(|row| {
+            let body: String = cells
+                .iter()
+                .filter(|(cell_row, _, _)| cell_row == row)
+                .map(|(_, col, value)| {
+                    let reference = format!("{}{}", excel_column_name(*col), row + 1);
+                    format!(r#"<c r="{reference}" t="inlineStr"><is><t>{value}</t></is></c>"#)
+                })
+                .collect();
+            format!(r#"<row r="{}">{body}</row>"#, row + 1)
+        })
+        .collect();
+    let bytes = make_xlsx_with_worksheet(&format!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{data}</sheetData></worksheet>"#
+    ));
+    for final_view in [false, true] {
+        let options = SpreadsheetOptions { final_view };
+        let (workbook, warnings) = read_excel_bytes_with_options(&bytes, ".xlsx", &SecurityLimits::default(), options)
+            .expect("the workbook extracts");
+        let sheet = &workbook.sheets[0];
+        let printed: std::collections::HashSet<&str> =
+            sheet.markdown.split(|c: char| c == '|' || c.is_whitespace()).collect();
+        let lost = cells
+            .iter()
+            .filter(|(_, _, value)| !printed.contains(value.as_str()))
+            .count();
+        assert_eq!(lost, 0, "final_view={final_view}: {warnings:?}");
+    }
+}
+
+fn excel_column_name(col: u32) -> String {
+    let mut index = col + 1;
+    let mut name = Vec::new();
+    while index > 0 {
+        index -= 1;
+        name.push(char::from(b'A' + (index % 26) as u8));
+        index /= 26;
+    }
+    name.iter().rev().collect()
+}
+
+#[test]
+fn should_keep_a_long_list_with_one_far_note_gh4995() {
+    let mut cells: Vec<(u32, u32, String)> = (0..1200).map(|row| (row, 0, format!("item{row}"))).collect();
+    cells.push((0, 69, "NOTE".to_string()));
+    assert_every_value_printed_gh4995(&cells);
+}
+
+#[test]
+fn should_keep_values_on_a_long_diagonal_gh4995() {
+    let cells: Vec<(u32, u32, String)> = (0..120).map(|i| (i, i, format!("item{i}"))).collect();
+    assert_every_value_printed_gh4995(&cells);
 }
 
 /// xberg-io/xberg#119: a hidden or very-hidden sheet must be flagged in
