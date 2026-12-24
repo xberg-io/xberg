@@ -2260,6 +2260,7 @@ mod tests {
     #[test]
     fn should_filter_reused_hierarchy_segments_by_page_margins() {
         let segment = |text: &str, baseline_y: f32| crate::pdf::hierarchy::SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 20.0,
             y: baseline_y,
