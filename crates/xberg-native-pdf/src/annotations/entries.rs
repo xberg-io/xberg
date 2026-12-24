@@ -6,8 +6,12 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Bytes of referenced values one page's annotations may copy. Many annotations can name one large
-/// string or array, so without a bound a small file costs gigabytes. ~keep
+/// Bytes of referenced values one read of a page's annotations may copy. Many annotations can name
+/// one large string or array, so without a bound a small file costs gigabytes.
+///
+/// Each read has its own: the cached `/Annots` walk with the parsed annotations that follow it, and
+/// every widget, content-span or plain-text pass. A shared one would make a second extraction of the
+/// same page return less than the first. ~keep
 pub(crate) const REFERENCED_VALUE_BUDGET: usize = 16 * 1024 * 1024;
 
 /// Whether `bytes` of a value may be copied. Only what is reached through a reference is charged:
@@ -25,6 +29,15 @@ fn take_budget(budget: &AtomicUsize, bytes: usize) -> bool {
         tracing::warn!(bytes, "annotation value skipped: copy budget spent");
     }
     taken
+}
+
+/// Bytes a copy of a string or name takes; 0 for anything else. ~keep
+pub(crate) fn text_len(value: Option<&Object>) -> usize {
+    match value {
+        Some(Object::String(bytes)) => bytes.len(),
+        Some(Object::Name(name)) => name.len(),
+        _ => 0,
+    }
 }
 
 /// Roughly what one deep copy of `object` costs. References are not followed. ~keep

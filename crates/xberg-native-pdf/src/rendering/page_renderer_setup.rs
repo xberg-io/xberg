@@ -34,6 +34,7 @@ impl PageRenderer {
             force_cmyk_sidecar: false,
             k_zero_warning_emitted: false,
             type3_depth: 0,
+            type3_glyphs_left: MAX_TYPE3_GLYPHS_PER_PAGE,
             form_depth: 0,
             form_entry: None,
             #[cfg(test)]

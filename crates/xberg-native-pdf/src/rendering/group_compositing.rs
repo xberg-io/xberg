@@ -610,6 +610,9 @@ pub(super) struct GroupReplay<'a> {
     pub(super) knockout: bool,
     pub(super) entry: &'a FormEntry,
     pub(super) group_rect: PixelRect,
+    /// The page's Type 3 glyph allowance when the group was first painted, so that a replay
+    /// draws the same glyphs.
+    pub(super) type3_glyphs_left: u32,
 }
 
 pub(super) fn sidecar_replay_bytes(renderer: &PageRenderer) -> Option<usize> {
@@ -679,6 +682,7 @@ impl PageRenderer {
             .as_ref()
             .map(|sidecar| CmykSidecar::new(alpha.width(), alpha.height(), sidecar.spot_names().to_vec()));
         self.form_entry = Some(replay.entry.clone());
+        let spent = std::mem::replace(&mut self.type3_glyphs_left, replay.type3_glyphs_left);
         let rendered = if replay.knockout {
             self.execute_knockout_group(
                 alpha,
@@ -700,6 +704,7 @@ impl PageRenderer {
             )
             .map(|_| None)
         };
+        self.type3_glyphs_left = spent;
         let alpha_sidecar = self.cmyk_sidecar.take();
         self.cmyk_sidecar = saved_sidecar;
         self.knockout_shape = saved_shape;
@@ -734,6 +739,7 @@ impl PageRenderer {
         }
         let shape = self.knockout_shape.take();
         self.form_entry = Some(replay.entry.clone());
+        let spent = std::mem::replace(&mut self.type3_glyphs_left, replay.type3_glyphs_left);
         let result = self.execute_operators(
             group,
             replay.transform,
@@ -742,6 +748,7 @@ impl PageRenderer {
             replay.page_num,
             replay.resources,
         );
+        self.type3_glyphs_left = spent;
         self.knockout_shape = shape;
         result
     }

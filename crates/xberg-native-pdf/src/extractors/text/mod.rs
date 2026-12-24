@@ -1198,34 +1198,10 @@ pub(crate) fn strip_prime_decimal_boundary_spaces(text: &str) -> String {
     out
 }
 
-/// True when any drawn glyph run puts ink inside the horizontal gap between
-/// `left` and `right`, overlapping their vertical band.
-///
-/// Used by the decimal-value merge: two pure-digit runs a split-box-sized
-/// gap apart merge into one decimal amount ONLY if the gap is empty. A
-/// separator glyph occupying the gap — the comma of a subscript index pair
-/// (`P_{1,0}`), a list delimiter — proves the runs are distinct tokens, no
-/// matter where in the content stream it was drawn. The pair's own boxes
-/// bound the gap exactly, so a small epsilon keeps them (and touching
-/// neighbours) from counting as intruders.
-fn decimal_gap_has_ink(ink_boxes: &[Rect], left: &Rect, right: &Rect) -> bool {
-    const EPS: f32 = 0.01;
-    let gap_start = left.x + left.width;
-    let gap_end = right.x;
-    if gap_end - gap_start <= 2.0 * EPS {
-        return false;
-    }
-    let band_bottom = left.y.min(right.y);
-    let band_top = (left.y + left.height).max(right.y + right.height);
-    ink_boxes.iter().any(|b| {
-        b.x + b.width > gap_start + EPS && b.x < gap_end - EPS && b.y < band_top && b.y + b.height > band_bottom
-    })
-}
-
 /// True when a *full intervening glyph* occupies the horizontal gap between
 /// `left` and `right` — e.g. a subscript drawn between a variable and the next
 /// symbol (`λᵢr…`), which inflates the `λ`→`r` gap though both share a
-/// baseline. Distinct from [`decimal_gap_has_ink`]: it requires an ink box to
+/// baseline. It requires an ink box to
 /// cover a substantial fraction (>= 35%) of the gap width, so a mere
 /// descender/ascender edge of an adjacent glyph clipping the gap band does NOT
 /// count. Used by the narrow-word-gap rescue to suppress splitting a math
@@ -2449,10 +2425,6 @@ impl TjBuffer {
 
     fn append(&mut self, bytes: &[u8]) -> Result<()> {
         self.note_cmsy_slot(bytes);
-        // PDF spec Section 7.3.4.2: implementation limit of 32,767 bytes per string.
-        // Malformed PDFs may exceed this, causing text blowup. ~keep
-        let bytes = if bytes.len() > 32_767 { &bytes[..32_767] } else { bytes };
-
         let font = self.cached_font.as_deref();
         let len_before = self.unicode.len();
 
@@ -2779,6 +2751,9 @@ pub struct TextExtractor<'doc> {
     /// Used as a tie-breaker when sorting spans by Y-coordinate. Ensures
     /// that spans with identical Y-coordinates maintain extraction order.
     span_sequence_counter: usize,
+    /// Sequence numbers of the `Tj` spans drawn under a positive word spacing. Their `word_spacing`
+    /// field stays zero, which reading order relies on. ~keep
+    word_spaced_spans: std::collections::HashSet<usize>,
     /// The seam the last operator left, if it was a `TJ` array or a `Td` right after one.
     pen_seam: Option<PenSeam>,
     /// The spans that start where the previous `TJ` array left the pen. The merge reads their gap
@@ -3071,6 +3046,10 @@ mod run;
 mod script_stack;
 mod setup;
 mod span_gaps;
+
+/// Longest run of tracked text that is split into words. Every word costs later assembly time that
+/// grows with the run, quadratic in all for one long string, so a longer run stays one word. ~keep
+const MAX_WORD_SPLIT_BYTES: usize = 32_767;
 mod span_merging;
 mod span_ordering;
 pub use ordering_snap::script_stacks;

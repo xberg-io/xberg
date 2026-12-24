@@ -137,13 +137,9 @@ impl<'doc> TextExtractor<'doc> {
     /// holds the pen-continuation and OCR-layer marks of `spans`, index for index. ~keep
     fn fold_line_spans(&self, spans: Vec<TextSpan>, marks: &[FoldMarks]) -> Vec<TextSpan> {
         let old_len = spans.len();
-        // Geometry of every drawn (non-whitespace) glyph run, captured
-        // before the fold consumes the list. The decimal-merge branch below
-        // needs it: a separator glyph between two digit runs — the comma of
-        // a subscript index pair like `P_{1,0}` — is often drawn elsewhere
-        // in the content stream, so the fold sees the digits as adjacent
-        // and only a geometric test over ALL runs can spot the ink sitting
-        // in the gap. ~keep
+        // Geometry of every drawn (non-whitespace) glyph run, captured before
+        // the fold consumes the list: a script or separator between two runs
+        // is often drawn elsewhere in the content stream. ~keep
         let ink_boxes: Vec<Rect> = spans
             .iter()
             .filter(|s| !s.text.trim().is_empty())
@@ -191,7 +187,7 @@ impl<'doc> TextExtractor<'doc> {
             // a horizontal bbox even if the right-hand side was a vertical
             // column. Fold per-span wmode into the line-equality test
             // up-front so all downstream merge variants (same-font,
-            // cross-font glue, small-caps, decimal-merge) inherit the
+            // cross-font glue, small-caps) inherit the
             // gate. Without this, `BT 100 700 Td /F1 12 Tf (A) Tj
             // /F2 12 Tf (B) Tj ET` with F1 horizontal + F2 vertical glues
             // the two glyphs into a single horizontal span and clobbers
@@ -223,8 +219,7 @@ impl<'doc> TextExtractor<'doc> {
             //
             // `space_gap` is a corrected gap value used ONLY for the
             // space-insertion decision below. The original `gap` is left
-            // unchanged so the merge-vs-column decision, the decimal-merge
-            // heuristic, and any downstream branch that reasons about the
+            // unchanged so the merge-vs-column decision and any downstream branch that reasons about the
             // actual bbox layout still see the real layout and don't
             // suddenly reclassify legitimate adjacent words as column
             // boundaries. In other words: the merge still happens exactly
@@ -413,57 +408,6 @@ impl<'doc> TextExtractor<'doc> {
                 || (cross_font_word_glue && same_mcid)
                 || (small_caps_glue && same_mcid);
 
-            // DECIMAL VALUE MERGE: Some forms place integer and decimal parts
-            // of dollar amounts in separate fixed-width boxes.
-            // e.g., "123456" (integer box) + "72" (cents box) with ~10pt gap.
-            // Detect this pattern: both spans are pure digits, the second is
-            // exactly 1-2 digits (cents), same line, and there's a meaningful
-            // column-boundary-sized gap between them.
-            //
-            // Without a minimum-gap floor this
-            // also matches tightly-packed adjacent digit characters from CJK
-            // documents that emit each glyph as its own Tj — e.g. the year
-            // "2013" rendered as four separate TjL operators with sub-pixel
-            // gaps was being mangled into "201.3", losing the year token from
-            // word-F1 scoring. Real "$123 _ 45" split-box layouts always have
-            // a gap > ~half the font size; tight letter spacing is < 0.1 em.
-            // A separator glyph drawn INSIDE the gap is proof the two digit
-            // runs are distinct tokens (the comma of a subscript index pair
-            // like `P_{1,0}`, drawn out of content-stream order): a genuine
-            // split-box amount has nothing between its boxes. The gap band
-            // alone cannot make this call — an index pair and a real
-            // split-box amount can sit at the same gap-to-font-size ratio.
-            // A genuine split-box amount prints its integer and cents at
-            // the SAME size; a digit run markedly smaller than its
-            // neighbour is super/subscript context (the exponent of a
-            // scientific-notation value next to the following value's
-            // mantissa), and fusing those fabricates a decimal. ~keep
-            let decimal_sizes_match = {
-                let (a, b) = (current.font_size, span.font_size);
-                a > 0.0 && b > 0.0 && (a.min(b) / a.max(b)) >= 0.85
-            };
-            //
-            // The gap also needs an upper ceiling. In scientific and math
-            // PDFs, subscript index pairs like `P_{1,0}` draw the two subscript
-            // digits in a smaller font (~7pt) spaced ~1.5-1.7x the font size
-            // apart; too loose a ceiling lets the rule fire and invent a
-            // decimal ("1" + "0" -> "1.0"). Genuine split-box amounts cluster
-            // near ~0.8-1.0x the font size, so a 1.3x ceiling separates real
-            // integer/cents boxes from widely-spaced subscripts. ~keep
-            let min_decimal_gap = current.font_size * 0.4;
-            let max_decimal_gap = current.font_size * 1.3;
-            let decimal_merge = same_line
-                && same_mcid
-                && decimal_sizes_match
-                && gap > min_decimal_gap
-                && gap < max_decimal_gap
-                && !current.text.is_empty()
-                && !span.text.is_empty()
-                && current.text.chars().all(|c| c.is_ascii_digit())
-                && span.text.chars().all(|c| c.is_ascii_digit())
-                && (1..=2).contains(&span.text.len())
-                && !decimal_gap_has_ink(&ink_boxes, &current.bbox, &span.bbox);
-
             // Snapshot the pre-merge shape for the positional `char_widths`
             // maintenance below: the merged text is `current + [separator] +
             // span`, so each contribution's widths must land at the same
@@ -472,18 +416,7 @@ impl<'doc> TextExtractor<'doc> {
             let current_chars_before = current.text.chars().count();
             let span_char_count = span.text.chars().count();
 
-            if decimal_merge {
-                tracing::trace!(target: LOG_TARGET,
-                    "Decimal value merge: '{}' + '{}' -> '{}.{}' (gap={:.1}pt)",
-                    current.text,
-                    span.text,
-                    current.text,
-                    span.text,
-                    gap
-                );
-                current.text.push('.');
-                append_span_text_with_provenance(&mut current, &span);
-            } else if cross_font_word_glue || (small_caps_glue && has_small_caps_size_step && same_mcid) {
+            if cross_font_word_glue || (small_caps_glue && has_small_caps_size_step && same_mcid) {
                 // Mid-word font/weight change (including a small-capitals
                 // initial): concatenate without any space or space-heuristic —
                 // these are same-word character runs. A size step under 10% is
@@ -657,7 +590,7 @@ impl<'doc> TextExtractor<'doc> {
                 }
             }
 
-            if decimal_merge || should_merge || cross_font_word_glue {
+            if should_merge || cross_font_word_glue {
                 // A merged span is logical-draw RTL if any of its glyph runs was
                 // drawn right-to-left (see `detect_rtl_draw_direction`). ~keep
                 current.rtl_draw_logical |= span.rtl_draw_logical;

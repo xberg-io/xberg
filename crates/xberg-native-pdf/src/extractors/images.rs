@@ -940,6 +940,8 @@ pub fn parse_color_space(obj: &crate::object::Object) -> Result<ColorSpace> {
             if let Some(name) = arr[0].as_name() {
                 match name {
                     "DeviceGray" if arr.len() == 1 => Ok(ColorSpace::DeviceGray),
+                    "DeviceRGB" if arr.len() == 1 => Ok(ColorSpace::DeviceRGB),
+                    "DeviceCMYK" if arr.len() == 1 => Ok(ColorSpace::DeviceCMYK),
                     "Indexed" => Ok(ColorSpace::Indexed),
                     "CalGray" => Ok(ColorSpace::CalGray),
                     "CalRGB" => Ok(ColorSpace::CalRGB),

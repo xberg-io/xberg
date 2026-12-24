@@ -13,7 +13,7 @@ class Program
                 Overlap = 200,
                 Embedding = new EmbeddingConfig
                 {
-                    Model = new EmbeddingModelType.Preset("all-minilm-l6-v2"),
+                    Model = new EmbeddingModelType.Preset("fast"),
                     Normalize = true,
                     BatchSize = 32
                 }
@@ -60,6 +60,7 @@ class Program
             {
                 MaxSize = 500,
                 Overlap = 50,
+                ChunkerType = ChunkerType.Markdown,
                 Sizing = new ChunkSizing.Tokenizer("Xenova/gpt-4o", null)
             }
         };

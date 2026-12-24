@@ -214,7 +214,7 @@ impl PageLabelExtractor {
             && let Some(prefix_bytes) = prefix_obj.as_string()
             && let Some(prefix_str) = Self::decode_text_string_with_limit(prefix_bytes, MAX_LABEL_REPEATS as usize)
         {
-            range.prefix = Some(prefix_str);
+            range.prefix = Some(prefix_str.chars().take(MAX_LABEL_REPEATS as usize).collect());
         }
 
         // /St - starting value (optional, default 1) ~keep

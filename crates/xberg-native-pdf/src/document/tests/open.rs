@@ -878,3 +878,111 @@ fn from_bytes_adopts_a_vec_allocation_without_copying() {
 
     assert_eq!(doc.source_bytes.as_ptr(), ptr);
 }
+
+#[test]
+fn an_lzw_stream_with_indirect_decode_parms_is_decoded_with_its_early_change() {
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [] /Count 0 >>",
+        "<< /EarlyChange 4 0 R >>",
+        "0",
+    ];
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref_offset = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n").as_bytes());
+    let doc = PdfDocument::from_bytes(pdf).expect("open");
+
+    // Long enough to cross the 9-bit code width, where the two modes differ. ~keep
+    let data: Vec<u8> = (0..=253u8).chain([128]).collect();
+    let encoded = weezl::encode::Encoder::new(weezl::BitOrder::Msb, 8)
+        .encode(&data)
+        .expect("encode");
+    let stream = Object::Stream {
+        dict: std::collections::HashMap::from([
+            ("Filter".to_string(), Object::Name("LZWDecode".to_string())),
+            ("DecodeParms".to_string(), Object::Reference(ObjectRef::new(3, 0))),
+        ]),
+        data: encoded.into(),
+    };
+
+    let decoded = doc
+        .decode_stream_with_encryption(&stream, ObjectRef::new(5, 0))
+        .expect("decode");
+    assert_eq!(decoded, data);
+}
+
+#[test]
+fn an_object_stream_whose_decode_parms_are_a_free_object_does_not_sweep_itself() {
+    let encoded = weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8)
+        .encode(b"5 0 42")
+        .expect("encode");
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [] /Count 0 >>",
+    ]
+    .iter()
+    .enumerate()
+    {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(
+        format!(
+            "3 0 obj\n<< /Type /ObjStm /N 1 /First 4 /Filter /LZWDecode /DecodeParms 4 0 R /Length {} >>\nstream\n",
+            encoded.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&encoded);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    let xref_offset = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(b"0000000000 00000 f \n0000000000 00000 f \n");
+    pdf.extend_from_slice(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n").as_bytes());
+    let doc = PdfDocument::from_bytes(pdf).expect("open");
+
+    let object = doc.load_object(ObjectRef::new(5, 0)).expect("load");
+
+    assert_eq!(object, Object::Integer(42));
+}
+
+/// A read that started before `authenticate` publishes nothing into the caches it cleared.
+#[test]
+fn a_read_from_before_authentication_is_not_published_after_it() {
+    let doc = PdfDocument::from_bytes(rc4_encrypted_page_with_one_readable_stream()).expect("parse pdf");
+    let stale = doc.authentication_generation();
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+    let reference = ObjectRef::new(99, 0);
+
+    doc.publish_object(stale, reference, std::sync::Arc::new(Object::Null));
+    doc.store_output_intent_cmyk_profile(stale, None);
+    assert!(doc.object_cache.lock_or_recover().get_shared(&reference).is_none());
+    assert!(doc.output_intent_cmyk_profile_cache.lock_or_recover().is_none());
+
+    let current = doc.authentication_generation();
+    doc.publish_object(current, reference, std::sync::Arc::new(Object::Integer(7)));
+    doc.store_output_intent_cmyk_profile(current, None);
+    assert_eq!(
+        doc.object_cache.lock_or_recover().get_shared(&reference).as_deref(),
+        Some(&Object::Integer(7))
+    );
+    assert!(matches!(
+        *doc.output_intent_cmyk_profile_cache.lock_or_recover(),
+        Some(None)
+    ));
+}
