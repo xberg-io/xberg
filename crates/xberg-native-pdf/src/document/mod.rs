@@ -990,6 +990,9 @@ pub struct PdfDocument {
     /// Moved on by `authenticate` when it clears `page_cache`, so a page read that started before
     /// it does not store a page decoded under the old state afterwards.
     page_cache_generation: AtomicU64,
+    /// Moved on by `authenticate` before it clears the object and output-intent caches, so a read that started
+    /// before it publishes nothing into them afterwards.
+    authentication_generation: AtomicU64,
     /// The visible page count once [`PdfDocument::page_count`] has read it, so a damaged page tree
     /// is walked, recovered and reported once per document rather than once per caller (#3923).
     /// Cleared when authentication changes what the page tree decrypts to.

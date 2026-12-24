@@ -960,3 +960,29 @@ fn an_object_stream_whose_decode_parms_are_a_free_object_does_not_sweep_itself()
 
     assert_eq!(object, Object::Integer(42));
 }
+
+/// A read that started before `authenticate` publishes nothing into the caches it cleared.
+#[test]
+fn a_read_from_before_authentication_is_not_published_after_it() {
+    let doc = PdfDocument::from_bytes(rc4_encrypted_page_with_one_readable_stream()).expect("parse pdf");
+    let stale = doc.authentication_generation();
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+    let reference = ObjectRef::new(99, 0);
+
+    doc.publish_object(stale, reference, std::sync::Arc::new(Object::Null));
+    doc.store_output_intent_cmyk_profile(stale, None);
+    assert!(doc.object_cache.lock_or_recover().get_shared(&reference).is_none());
+    assert!(doc.output_intent_cmyk_profile_cache.lock_or_recover().is_none());
+
+    let current = doc.authentication_generation();
+    doc.publish_object(current, reference, std::sync::Arc::new(Object::Integer(7)));
+    doc.store_output_intent_cmyk_profile(current, None);
+    assert_eq!(
+        doc.object_cache.lock_or_recover().get_shared(&reference).as_deref(),
+        Some(&Object::Integer(7))
+    );
+    assert!(matches!(
+        *doc.output_intent_cmyk_profile_cache.lock_or_recover(),
+        Some(None)
+    ));
+}

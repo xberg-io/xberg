@@ -351,6 +351,7 @@ impl PdfDocument {
             table_elements_cache: Mutex::new(None),
             page_cache: Mutex::new(pages::PageCache::default()),
             page_cache_generation: AtomicU64::new(0),
+            authentication_generation: AtomicU64::new(0),
             page_count_cache: Mutex::new(None),
             recovered_page_refs: Mutex::new(None),
             page_tree_reports: Mutex::new(HashSet::new()),
@@ -939,7 +940,9 @@ impl PdfDocument {
             // runs `decrypt_strings_in_object` on the uncompressed
             // string values. The `/Encrypt` dictionary is not in this
             // cache path (it is resolved independently), so clearing
-            // is always safe. ~keep
+            // is always safe. The generation moves on first, so a racing read
+            // cannot publish after the clear. ~keep
+            self.authentication_generation.fetch_add(1, Ordering::AcqRel);
             self.object_cache.lock_or_recover().clear();
             if let Some(cache) = self.painted_regions_cache.lock_or_recover().as_mut() {
                 cache.clear();
