@@ -447,6 +447,24 @@ pub(crate) fn is_table_structural_line(trimmed: &str) -> bool {
         || trimmed.starts_with("\\end{")
 }
 
+/// Splits a table row at each `&` that is not escaped, i.e. that follows an even number of backslashes.
+///
+/// Not covered: an `&` that is literal without a backslash still splits the cell, as inside
+/// `\verb`, `\url` and the address of `\href`, or after a `%` comment. ~keep
+pub(crate) fn split_table_cells(row: &str) -> Vec<&str> {
+    let mut cells = Vec::new();
+    let mut start = 0;
+    for (index, _) in row.match_indices('&') {
+        let backslashes = row[..index].bytes().rev().take_while(|byte| *byte == b'\\').count();
+        if backslashes % 2 == 0 {
+            cells.push(&row[start..index]);
+            start = index + 1;
+        }
+    }
+    cells.push(&row[start..]);
+    cells
+}
+
 /// Collects content of an environment from begin to end.
 ///
 /// Returns the content and the index of the line after \end{environment}.
@@ -532,4 +550,25 @@ pub(crate) fn extract_heading_title(line: &str, command: &str) -> Option<String>
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_split_a_row_only_at_unescaped_ampersands() {
+        for (row, cells) in [
+            (r"a & b", vec!["a ", " b"]),
+            (r"a \& b", vec![r"a \& b"]),
+            (r"a \\& b", vec![r"a \\", " b"]),
+            (r"a \\\& b", vec![r"a \\\& b"]),
+            (r"a & b\&", vec!["a ", r" b\&"]),
+            (r"\& a & b", vec![r"\& a ", " b"]),
+            ("&", vec!["", ""]),
+            ("", vec![""]),
+        ] {
+            assert_eq!(split_table_cells(row), cells, "{row}");
+        }
+    }
 }

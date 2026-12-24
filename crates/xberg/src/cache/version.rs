@@ -309,7 +309,8 @@
 /// Invalidate cached PDFs whose rotated gutter votes, glyph-fragmentation checks, accent/script line spacing, overlapping labels, or vertical-writing paragraphs lost words (#5028). ~keep
 /// Invalidate cached PDFs whose mixed horizontal/vertical writing frames were treated as one line or script, or whose rotated spans still contributed gutter or column evidence (#5028). ~keep
 /// Invalidate cached Org tables that dropped empty cells and shifted later values left (#4996). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 206;
+/// Invalidate cached LaTeX tables that split a cell at an escaped ampersand (#4997). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 207;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

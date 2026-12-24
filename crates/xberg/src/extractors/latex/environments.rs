@@ -4,7 +4,9 @@
 //! tabular, and table environments.
 
 use super::commands::process_line;
-use super::utilities::{clean_text, collect_environment, extract_braced, extract_env_name, is_table_structural_line};
+use super::utilities::{
+    clean_text, collect_environment, extract_braced, extract_env_name, is_table_structural_line, split_table_cells,
+};
 use crate::rendering::common::render_table_markdown;
 use crate::types::Table;
 
@@ -120,7 +122,10 @@ pub(crate) fn process_table(content: &str, output: &mut String, tables: &mut Vec
         }
 
         let row_str = trimmed.replace("\\\\", "");
-        let cells: Vec<String> = row_str.split('&').map(|s| clean_text(s.trim())).collect();
+        let cells: Vec<String> = split_table_cells(&row_str)
+            .into_iter()
+            .map(|s| clean_text(s.trim()))
+            .collect();
 
         if cells.iter().any(|cell| !cell.is_empty()) {
             rows.push(cells);
@@ -186,6 +191,20 @@ mod tests {
         assert_eq!(
             output,
             "| item | jan | feb |\n| --- | --- | --- |\n| rent |  | 100 |\n| food | 20 |  |\n"
+        );
+    }
+
+    #[test]
+    fn should_keep_escaped_ampersands_in_their_cell() {
+        let content = "Johnson \\& Johnson & Research\\& \\\\\n\\& first & last \\\\\n";
+        let mut tables = Vec::new();
+
+        process_table(content, &mut String::new(), &mut tables);
+
+        assert_eq!(tables.len(), 1);
+        assert_eq!(
+            tables[0].cells,
+            vec![vec!["Johnson & Johnson", "Research&"], vec!["& first", "last"]]
         );
     }
 }

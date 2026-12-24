@@ -67,12 +67,14 @@ async fn should_render_tabularx_rows_as_markdown_table() {
 Key & Description \\
 \hline
 Height & Tall building \\
+Johnson \& Johnson & Research\& \\
+\& first & last \\
 \hline
 \end{tabularx}
 \end{document}"#;
 
     let content = extract_markdown(latex).await;
-    let expected = "| Key | Description |\n| --- | --- |\n| Height | Tall building |\n";
+    let expected = "| Key | Description |\n| --- | --- |\n| Height | Tall building |\n| Johnson & Johnson | Research& |\n| & first | last |\n";
     assert!(
         content.contains(expected),
         "expected tabularx to render as a markdown table.\nExpected substring:\n{}\nActual content:\n{}",
