@@ -95,6 +95,40 @@ pub(crate) fn upright_advance_extent(span: &TextSpan) -> (f32, f32) {
     (start, start + span.bbox.width)
 }
 
+/// Whether the smaller span actually sits beside the larger one, as a sub/superscript does.
+/// Two unrelated runs far apart on the page are not a script pair even when one is much smaller.
+pub(crate) fn script_pair_horizontally_near(base: &TextSpan, script: &TextSpan) -> bool {
+    let (base_start, base_end) = upright_advance_extent(base);
+    let (script_start, script_end) = upright_advance_extent(script);
+    let reach = base.font_size.max(1.0);
+    script_end >= base_start - reach && script_start <= base_end + reach
+}
+
+/// A smaller span off its symbol's baseline, lowered or raised by its matrix or by `Ts`, is a script
+/// of that symbol, such as `c` with subscript `B`. The size and rise bounds are those of
+/// `needs_numeric_script_boundary`. ~keep
+pub(crate) fn is_script_of(base: &TextSpan, script: &TextSpan) -> bool {
+    script.font_size < base.font_size * 0.8
+        && (script.text_rise.abs() >= 0.10 || (script.bbox.y - base.bbox.y).abs() >= base.font_size * 0.1)
+}
+
+/// Whether a seam of the fragmented rebuild keeps the line's word-gap test, half the line's largest
+/// font size, instead of the right span's own size: a script on its symbol, or a CJK seam character
+/// on either side. A script joins at gaps that are wide in its own size. Han and kana mark no word
+/// with a gap; Korean separates words with spaces, but Hangul keeps the line's test too, so that its
+/// reading stays as at the base. ~keep
+pub(crate) fn keeps_line_word_gap(prev: &TextSpan, span: &TextSpan) -> bool {
+    is_script_of(prev, span)
+        || prev.text.chars().next_back().is_some_and(is_cjk_seam_char)
+        || span.text.chars().next().is_some_and(is_cjk_seam_char)
+}
+
+/// A CJK character (Han, kana or Hangul), CJK punctuation (U+3000 to U+303F) or a fullwidth or
+/// halfwidth form (U+FF00 to U+FFEF): the blocks the native span assembler's CJK test knows. ~keep
+fn is_cjk_seam_char(c: char) -> bool {
+    crate::pdf::structure::lines::is_cjk_char(c) || matches!(c as u32, 0x3000..=0x303F | 0xFF00..=0xFFEF)
+}
+
 /// `(low, high)` of the span on its own cross axis (the axis lines stack along).
 ///
 /// Equivalent to `(bbox.y, bbox.y + bbox.height)` for unrotated spans.
