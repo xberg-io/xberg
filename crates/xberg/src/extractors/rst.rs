@@ -1825,7 +1825,39 @@ impl RstExtractor {
     }
 
     /// Push an RST table after reading each cell's inline markup into its annotations.
-    fn push_inline_table(b: &mut InternalDocumentBuilder, cells: Vec<Vec<String>>, references: &RstReferences) -> u32 {
+    ///
+    /// The table stops before the first row that takes its padded cell count (rows x widest row) past
+    /// the `security_limits.max_table_cells` left in the document's budget.
+    fn push_inline_table(b: &mut InternalDocumentBuilder, mut cells: Vec<Vec<String>>, references: &RstReferences) {
+        if let Some(budget) = &references.budget {
+            let mut budget = budget.borrow_mut();
+            let remaining = budget.remaining_table_cells();
+            let (mut rows, mut width, mut charged) = (0usize, 0usize, 0usize);
+            for row in &cells {
+                width = width.max(row.len());
+                let Some(needed) = (rows + 1).checked_mul(width).filter(|&needed| needed <= remaining) else {
+                    break;
+                };
+                charged = needed;
+                rows += 1;
+            }
+            budget.add_cells(charged).expect("table cells fit the remaining budget");
+            if rows < cells.len() {
+                cells.truncate(rows);
+                let max = budget.max_table_cells();
+                b.add_warning(crate::core::diagnostics::warning(
+                    RST_WARNING_SOURCE,
+                    format!(
+                        "a table exceeded the maximum of {max} table cells \
+                         (`security_limits.max_table_cells`); the table stopped at the limit and remaining rows \
+                         were not extracted"
+                    ),
+                ));
+            }
+            if cells.is_empty() {
+                return;
+            }
+        }
         let mut parsed_rows = Vec::with_capacity(cells.len());
         let mut annotations = Vec::new();
         for (row_index, row) in cells.into_iter().enumerate() {
@@ -1846,9 +1878,9 @@ impl RstExtractor {
             parsed_rows.push(parsed_row);
         }
         if annotations.is_empty() {
-            b.push_table_from_cells(&parsed_rows, None, None)
+            b.push_table_from_cells(&parsed_rows, None, None);
         } else {
-            b.push_table_from_cells_with_annotations(&parsed_rows, annotations, None, None)
+            b.push_table_from_cells_with_annotations(&parsed_rows, annotations, None, None);
         }
     }
 
@@ -1863,6 +1895,8 @@ impl RstExtractor {
     /// * - Alice
     ///   - 30
     /// ```
+    ///
+    /// A bare `-` is an empty cell.
     fn parse_list_table_rows(lines: &[&str], start: &mut usize) -> Vec<Vec<String>> {
         let mut rows: Vec<Vec<String>> = Vec::new();
         while *start < lines.len() {
@@ -1875,7 +1909,7 @@ impl RstExtractor {
             let Some(after_star) = trimmed.strip_prefix("* ") else {
                 break;
             };
-            let Some(cell_text) = after_star.strip_prefix("- ") else {
+            let Some(cell_text) = Self::list_table_cell(after_star) else {
                 break;
             };
             let mut row = vec![cell_text.trim().to_string()];
@@ -1887,8 +1921,10 @@ impl RstExtractor {
                 }
                 let cell_leading = cell_line.len() - cell_line.trim_start().len();
                 let cell_trimmed = cell_line.trim_start();
-                if cell_leading > leading && cell_trimmed.starts_with("- ") {
-                    row.push(cell_trimmed[2..].trim().to_string());
+                if cell_leading > leading
+                    && let Some(text) = Self::list_table_cell(cell_trimmed)
+                {
+                    row.push(text.trim().to_string());
                     *start += 1;
                 } else {
                     break;
@@ -1897,6 +1933,11 @@ impl RstExtractor {
             rows.push(row);
         }
         rows
+    }
+
+    /// The text of a list-table cell item, if `item` is one.
+    fn list_table_cell(item: &str) -> Option<&str> {
+        item.strip_prefix("- ").or_else(|| (item == "-").then_some(""))
     }
 
     /// Parse a single CSV-formatted line into fields, honoring double-quoted fields with
@@ -2653,11 +2694,21 @@ impl RstExtractor {
         }
     }
 
-    /// Parse cells from grid table lines (for DocumentStructure).
+    /// Parse cells from grid table lines (for DocumentStructure). An empty cell keeps its column.
     fn parse_grid_table_cells(lines: &[&str]) -> Vec<Vec<String>> {
+        let mut boundaries: Vec<usize> = lines
+            .iter()
+            .map(|line| line.trim())
+            .filter(|line| line.starts_with('+'))
+            .flat_map(|border| border.match_indices('+').map(|(column, _)| column))
+            .collect();
+        boundaries.sort_unstable();
+        boundaries.dedup();
+
         let mut cells = Vec::new();
         for line in lines {
-            let content = line.trim().trim_matches('|');
+            let row = line.trim();
+            let content = row.trim_matches('|');
             if content.is_empty() {
                 continue;
             }
@@ -2667,16 +2718,55 @@ impl RstExtractor {
             {
                 continue;
             }
-            let row: Vec<String> = content
-                .split('|')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !row.is_empty() {
-                cells.push(row);
-            }
+            cells.push(Self::split_grid_row(row, &boundaries));
         }
         cells
+    }
+
+    /// Split a grid table row into its cells. `boundaries` are the display columns of the `+` in
+    /// the borders.
+    ///
+    /// Only a `|` at a boundary separates cells, so the `|` of a substitution reference stays in its
+    /// cell, and a cell that spans columns is followed by an empty cell for each further column. A
+    /// row that does not line up with the borders is split at every `|`.
+    fn split_grid_row(row: &str, boundaries: &[usize]) -> Vec<String> {
+        let mut separators: Vec<(usize, usize)> = Vec::new();
+        let mut has_other_pipe = false;
+        let mut column = 0;
+        for (at, c) in row.char_indices() {
+            if c == '|' {
+                match boundaries.binary_search(&column) {
+                    Ok(boundary) => separators.push((at, boundary)),
+                    Err(_) => has_other_pipe = true,
+                }
+            }
+            column += unicode_width::UnicodeWidthChar::width(c).unwrap_or(1);
+        }
+
+        let lines_up = separators
+            .first()
+            .is_some_and(|&(at, boundary)| at == 0 && boundary == 0)
+            && separators
+                .last()
+                .is_some_and(|&(at, boundary)| at + 1 == row.len() && boundary + 1 == boundaries.len());
+        // A stray `|` next to a missing separator is a misplaced separator, not a span ~keep
+        if lines_up && (!has_other_pipe || separators.len() == boundaries.len()) {
+            let mut cells = Vec::new();
+            for pair in separators.windows(2) {
+                let ((open, first), (close, next)) = (pair[0], pair[1]);
+                cells.push(row[open + 1..close].trim().to_string());
+                cells.extend(std::iter::repeat_n(String::new(), next - first - 1));
+            }
+            return cells;
+        }
+
+        let inner = row.strip_prefix('|').unwrap_or(row);
+        inner
+            .strip_suffix('|')
+            .unwrap_or(inner)
+            .split('|')
+            .map(|cell| cell.trim().to_string())
+            .collect()
     }
 
     /// Check if a line is a simple RST table separator (e.g. `=====  =====  =====`).
@@ -4169,6 +4259,96 @@ Second paragraph.
 
     fn rows(rows: &[[&str; 2]]) -> Vec<Vec<String>> {
         rows.iter().map(|row| row.map(String::from).to_vec()).collect()
+    }
+
+    #[test]
+    fn should_keep_empty_grid_cells_in_their_column() {
+        let document = RstExtractor::build_internal_document(
+            "+------+-----+-----+\n\
+             | item | jan | feb |\n\
+             +======+=====+=====+\n\
+             | rent |     | 100 |\n\
+             +------+-----+-----+\n\
+             | food | 20  |     |\n\
+             +------+-----+-----+\n\
+             |      |     | 5   |\n\
+             +------+-----+-----+\n\
+             |      |     |     |\n\
+             +------+-----+-----+\n",
+            false,
+        );
+        assert_eq!(document.tables.len(), 1);
+        assert_eq!(
+            document.tables[0].cells,
+            vec![
+                vec!["item", "jan", "feb"],
+                vec!["rent", "", "100"],
+                vec!["food", "20", ""],
+                vec!["", "", "5"],
+            ]
+        );
+        assert_eq!(
+            crate::rendering::render_markdown(&document),
+            "| item | jan | feb |\n| --- | --- | --- |\n| rent |  | 100 |\n| food | 20 |  |\n|  |  | 5 |\n"
+        );
+    }
+
+    #[test]
+    fn should_split_grid_rows_only_at_column_boundaries() {
+        let border = "+--------+-----+-----+\n";
+        for (row, cells) in [
+            // A substitution reference ~keep
+            ("| |who|  |     | 100 |\n", ["ann", "", "100"]),
+            // A cell that spans two columns ~keep
+            ("| wide         | 100 |\n", ["wide", "", "100"]),
+            // Wide characters take two columns each ~keep
+            ("| 家賃   |     | 100 |\n", ["家賃", "", "100"]),
+            // Separators that miss the boundaries ~keep
+            ("| rent |    |    100 |\n", ["rent", "", "100"]),
+        ] {
+            let rst = format!(".. |who| replace:: ann\n\n{border}{row}{border}");
+            assert_eq!(
+                table_cells(&rst),
+                vec![vec![cells.map(str::to_string).to_vec()]],
+                "{rst}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_keep_bare_dash_list_table_cells_empty() {
+        assert_eq!(
+            table_cells(".. list-table::\n\n   * - rent\n     -\n     - 100\n   * -\n     - 20\n     -\n"),
+            vec![vec![vec!["rent", "", "100"], vec!["", "20", ""]]]
+        );
+    }
+
+    #[tokio::test]
+    async fn should_charge_empty_grid_cells_to_max_table_cells() {
+        let grid = "+---+---+---+\n| a |   |   |\n+---+---+---+\n| b |   |   |\n+---+---+---+\n";
+        for (max_table_cells, rows, warnings) in [(6, 2, 0), (5, 1, 1), (2, 0, 1)] {
+            let config = ExtractionConfig {
+                security_limits: Some(crate::extractors::security::SecurityLimits {
+                    max_table_cells,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let doc = RstExtractor::new()
+                .extract_content(grid.as_bytes(), "text/x-rst", &config)
+                .await
+                .expect("extraction should truncate the table instead of failing");
+
+            let found: usize = doc.tables.iter().map(|table| table.cells.len()).sum();
+            assert_eq!(found, rows, "limit {max_table_cells}");
+            let found = rst_warnings(&doc);
+            assert_eq!(found.len(), warnings, "limit {max_table_cells}: {found:?}");
+            assert!(
+                found.iter().all(|w| w.contains("security_limits.max_table_cells")),
+                "{found:?}"
+            );
+        }
     }
 
     /// What stands right under the last border of a table reads as it does under a blank line.
