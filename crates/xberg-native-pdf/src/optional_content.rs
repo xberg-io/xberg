@@ -25,9 +25,171 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 
 use crate::document::{PdfDocument, ResolvedObject};
-use crate::object::Object;
+use crate::object::{Object, ObjectRef};
+
+/// Optional-content layers excluded from extraction or rendering.
+///
+/// Caller-supplied exclusions name layers; the document's default configuration
+/// (`/OCProperties/D`) identifies layers by their object reference so two OCGs
+/// that share a `/Name` stay independent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExcludedLayers {
+    names: HashSet<String>,
+    refs: HashSet<ObjectRef>,
+}
+
+impl ExcludedLayers {
+    /// An empty exclusion set.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Build an exclusion set from caller-supplied layer names.
+    pub fn from_names(names: HashSet<String>) -> Self {
+        Self {
+            names,
+            refs: HashSet::new(),
+        }
+    }
+
+    /// Whether no layer is excluded.
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty() && self.refs.is_empty()
+    }
+
+    /// Exclude a layer by name.
+    pub fn insert_name(&mut self, name: String) {
+        self.names.insert(name);
+    }
+
+    /// Exclude a layer by its object reference.
+    pub fn insert_ref(&mut self, reference: ObjectRef) {
+        self.refs.insert(reference);
+    }
+
+    /// Merge another exclusion set into this one.
+    pub fn extend(&mut self, other: Self) {
+        self.names.extend(other.names);
+        self.refs.extend(other.refs);
+    }
+
+    /// Whether a layer name is excluded.
+    pub fn contains_name(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    /// Whether a layer object reference is excluded.
+    pub fn contains_ref(&self, reference: ObjectRef) -> bool {
+        self.refs.contains(&reference)
+    }
+}
+
+impl From<HashSet<String>> for ExcludedLayers {
+    fn from(names: HashSet<String>) -> Self {
+        Self::from_names(names)
+    }
+}
+
+/// One OCG entry from `/OCProperties` or an OCMD `/OCGs` list.
+struct OcgEntry {
+    reference: Option<ObjectRef>,
+    name: Option<String>,
+}
+
+fn ocg_entry(obj: &Object, doc: &PdfDocument) -> Option<OcgEntry> {
+    let reference = obj.as_reference();
+    let resolved = doc.resolve_borrowed(obj).ok()?;
+    let dict = resolved.as_dict()?;
+    let name = dict.get("Name").and_then(|name_obj| {
+        let name_obj = resolve_entry(name_obj, doc);
+        if let Object::Name(n) = &*name_obj {
+            Some(n.clone())
+        } else {
+            name_obj.as_string().map(decode_pdf_text_string)
+        }
+    });
+    Some(OcgEntry { reference, name })
+}
+
+fn collect_ocg_entries(arr_obj: Option<&Object>, doc: &PdfDocument) -> Vec<OcgEntry> {
+    let resolved = match resolve_indirect(arr_obj, doc) {
+        Some(o) => o,
+        None => return Vec::new(),
+    };
+    let arr = match resolved.as_array() {
+        Some(a) => a,
+        None => return Vec::new(),
+    };
+    arr.iter().filter_map(|item| ocg_entry(item, doc)).collect()
+}
+
+fn same_ocg(a: &OcgEntry, b: &OcgEntry) -> bool {
+    match (a.reference, b.reference) {
+        (Some(left), Some(right)) => left == right,
+        _ => a.name.is_some() && a.name == b.name,
+    }
+}
+
+/// Compute the document's default-off OCGs per ISO 32000-1 §8.11.4, keeping
+/// object identity for referenced groups so duplicate `/Name` values do not
+/// hide one another.
+pub fn compute_default_off_layers(doc: &PdfDocument) -> ExcludedLayers {
+    let mut off = ExcludedLayers::new();
+    let catalog = match doc.catalog_shared() {
+        Ok(c) => c,
+        Err(_) => return off,
+    };
+    let catalog_dict = match catalog.as_dict() {
+        Some(d) => d,
+        None => return off,
+    };
+    let oc_props = match resolve_indirect(catalog_dict.get("OCProperties"), doc) {
+        Some(o) => o,
+        None => return off,
+    };
+    let oc_dict = match oc_props.as_dict() {
+        Some(d) => d,
+        None => return off,
+    };
+    let d_obj = match resolve_indirect(oc_dict.get("D"), doc) {
+        Some(o) => o,
+        None => return off,
+    };
+    let d_dict = match d_obj.as_dict() {
+        Some(d) => d,
+        None => return off,
+    };
+
+    let base_state_obj = resolve_indirect(d_dict.get("BaseState"), doc);
+    let base_state = base_state_obj.as_deref().and_then(Object::as_name).unwrap_or("ON");
+    let on_entries = collect_ocg_entries(d_dict.get("ON"), doc);
+    let off_entries = collect_ocg_entries(d_dict.get("OFF"), doc);
+
+    fn add(off: &mut ExcludedLayers, entry: &OcgEntry) {
+        if let Some(reference) = entry.reference {
+            off.insert_ref(reference);
+        } else if let Some(name) = &entry.name {
+            off.insert_name(name.clone());
+        }
+    }
+
+    if base_state == "OFF" {
+        for entry in collect_ocg_entries(oc_dict.get("OCGs"), doc) {
+            if !on_entries.iter().any(|on| same_ocg(&entry, on)) {
+                add(&mut off, &entry);
+            }
+        }
+    } else {
+        for entry in &off_entries {
+            add(&mut off, entry);
+        }
+    }
+
+    off
+}
 
 /// Compute the document's default-off OCG names per ISO 32000-1 §8.11.4.
 ///
@@ -71,7 +233,8 @@ pub fn compute_default_off_ocgs(doc: &PdfDocument) -> HashSet<String> {
         None => return off,
     };
 
-    let base_state = d_dict.get("BaseState").and_then(|o| o.as_name()).unwrap_or("ON");
+    let base_state_obj = resolve_indirect(d_dict.get("BaseState"), doc);
+    let base_state = base_state_obj.as_deref().and_then(Object::as_name).unwrap_or("ON");
     let on_set = collect_ocg_name_set(d_dict.get("ON"), doc);
     let off_set = collect_ocg_name_set(d_dict.get("OFF"), doc);
 
@@ -107,12 +270,11 @@ fn collect_ocg_name_set(arr_obj: Option<&Object>, doc: &PdfDocument) -> HashSet<
         let Ok(resolved) = doc.resolve_borrowed(item) else {
             continue;
         };
-        if let Some(d) = resolved.as_dict() {
-            if let Some(Object::Name(n)) = d.get("Name") {
+        if let Some(name_obj) = resolved.as_dict().and_then(|d| d.get("Name")) {
+            let name_obj = resolve_entry(name_obj, doc);
+            if let Object::Name(n) = &*name_obj {
                 names.insert(n.clone());
-            } else if let Some(name_obj) = d.get("Name")
-                && let Some(b) = name_obj.as_string()
-            {
+            } else if let Some(b) = name_obj.as_string() {
                 names.insert(decode_pdf_text_string(b));
             }
         }
@@ -150,6 +312,11 @@ impl OcmdPolicy {
 /// implementation lives in [`crate::object::decode_pdf_text_string`].
 pub use crate::object::decode_pdf_text_string;
 
+/// A dictionary entry's value, which like any object may be an indirect reference (ISO 32000-1 §7.3.10).
+fn resolve_entry<'a>(obj: &'a Object, doc: &PdfDocument) -> ResolvedObject<'a> {
+    doc.resolve_borrowed(obj).unwrap_or(ResolvedObject::Direct(obj))
+}
+
 /// Check if a `Name` value (which can be either a `/Name` token or a PDF string)
 /// matches any entry in `excluded`.
 pub fn ocg_name_is_excluded(name_obj: &Object, excluded: &HashSet<String>) -> bool {
@@ -159,6 +326,17 @@ pub fn ocg_name_is_excluded(name_obj: &Object, excluded: &HashSet<String>) -> bo
     if let Some(name_bytes) = name_obj.as_string() {
         let name_str = decode_pdf_text_string(name_bytes);
         return excluded.contains(&name_str);
+    }
+    false
+}
+
+fn ocg_name_is_excluded_in(name_obj: &Object, excluded: &ExcludedLayers) -> bool {
+    if let Some(name_str) = name_obj.as_name() {
+        return excluded.contains_name(name_str);
+    }
+    if let Some(name_bytes) = name_obj.as_string() {
+        let name_str = decode_pdf_text_string(name_bytes);
+        return excluded.contains_name(&name_str);
     }
     false
 }
@@ -188,8 +366,24 @@ pub(crate) fn resolve_bdc_properties_cow<'a>(
     resources: Option<&Object>,
     doc: Option<&PdfDocument>,
 ) -> Option<Cow<'a, HashMap<String, Object>>> {
+    resolve_bdc_properties_cow_with_ref(properties, resources, doc).map(|(dict, _)| dict)
+}
+
+/// Like [`resolve_bdc_properties_cow`], also returning the object reference of the resolved
+/// property dictionary when it came from an indirect object (the OCG/OCMD identity).
+pub(crate) fn resolve_bdc_properties_cow_with_ref<'a>(
+    properties: &'a Object,
+    resources: Option<&Object>,
+    doc: Option<&PdfDocument>,
+) -> Option<(Cow<'a, HashMap<String, Object>>, Option<ObjectRef>)> {
     if let Some(dict) = properties.as_dict() {
-        return Some(Cow::Borrowed(dict));
+        return Some((Cow::Borrowed(dict), None));
+    }
+    if let Some(reference) = properties.as_reference() {
+        let doc = doc?;
+        let shared = doc.load_object_shared(reference).ok()?;
+        let dict = shared.as_dict()?;
+        return Some((Cow::Owned(dict.clone()), Some(reference)));
     }
 
     let prop_name = properties.as_name()?;
@@ -211,80 +405,90 @@ pub(crate) fn resolve_bdc_properties_cow<'a>(
         properties_dict_obj.as_dict()?
     };
     let prop_obj = properties_dict.get(prop_name)?;
+    let reference = prop_obj.as_reference();
     let shared_property;
-    let resolved = if let Some(r) = prop_obj.as_reference() {
+    let resolved = if let Some(r) = reference {
         shared_property = doc.load_object_shared(r).ok()?;
         shared_property.as_dict()?
     } else {
         prop_obj.as_dict()?
     };
-    Some(Cow::Owned(resolved.clone()))
+    Some((Cow::Owned(resolved.clone()), reference))
 }
 
-/// Collect the `/Name` strings of every OCG referenced by an OCMD `/OCGs` entry.
+/// Collect the OCG entries referenced by an OCMD `/OCGs` entry.
 ///
 /// `/OCGs` may be either a single OCG dictionary (or reference) or an array of
-/// them. Each entry that resolves to a dictionary with a `/Name` contributes
-/// one name. References that fail to resolve are silently skipped.
-fn collect_ocmd_ocg_names(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<Object> {
-    let refs: Vec<&Object> = if let Some(arr) = ocgs_obj.as_array() {
-        arr.iter().collect()
-    } else {
-        vec![ocgs_obj]
+/// them. Each entry that resolves to a dictionary contributes its reference and
+/// `/Name`. References that fail to resolve are silently skipped.
+fn collect_ocmd_ocg_entries(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<OcgEntry> {
+    let membership = resolve_entry(ocgs_obj, doc);
+    let refs: Vec<&Object> = match membership.as_array() {
+        Some(arr) => arr.iter().collect(),
+        None => vec![ocgs_obj],
     };
 
-    let mut names = Vec::with_capacity(refs.len());
-    for obj in refs {
-        let Ok(resolved) = doc.resolve_borrowed(obj) else {
-            continue;
-        };
-        if let Some(d) = resolved.as_dict()
-            && let Some(name_obj) = d.get("Name")
-        {
-            names.push(name_obj.clone());
-        }
-    }
-    names
+    refs.into_iter().filter_map(|obj| ocg_entry(obj, doc)).collect()
 }
 
 /// Decide whether a resolved BDC properties dict represents an excluded
 /// optional-content scope (OCG or OCMD).
 ///
 /// Semantics:
-///  - **OCG** (dict has `/Name`): excluded iff the name is in `excluded`.
+///  - **OCG** (dict has `/Name` and is not an OCMD): excluded iff the name is in `excluded`.
 ///  - **OCMD** (dict has `/Type /OCMD`): if `/VE` is present, evaluate the
 ///    visibility expression tree (`/And`, `/Or`, `/Not`); otherwise apply
 ///    the `/P` policy (`AnyOn` default) over the `/OCGs` membership where
 ///    `on = !excluded`. Content is excluded iff the result is "hidden".
 pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocument, excluded: &HashSet<String>) -> bool {
-    if let Some(ocg_name) = props_dict.get("Name") {
-        return ocg_name_is_excluded(ocg_name, excluded);
-    }
+    let layers = ExcludedLayers::from_names(excluded.clone());
+    check_ocg_excluded_in(props_dict, None, doc, &layers)
+}
 
-    if let Some(Object::Name(t)) = props_dict.get("Type")
-        && t == "OCMD"
-    {
+/// Decide whether a resolved optional-content dictionary is excluded, using
+/// object identity for referenced OCGs and names for caller-supplied exclusions.
+pub fn check_ocg_excluded_in(
+    props_dict: &HashMap<String, Object>,
+    props_ref: Option<ObjectRef>,
+    doc: &PdfDocument,
+    excluded: &ExcludedLayers,
+) -> bool {
+    // An OCMD may carry a `/Name` too, so `/Type` decides which dictionary this is. ~keep
+    let is_membership = props_dict
+        .get("Type")
+        .is_some_and(|kind| resolve_entry(kind, doc).as_name() == Some("OCMD"));
+    if is_membership {
         // /VE takes precedence over /P per ISO 32000-1 §8.11.2.4. ~keep
         if let Some(ve) = props_dict.get("VE") {
-            return !evaluate_visibility_expression(ve, doc, excluded);
+            return !evaluate_visibility_expression_in(ve, doc, excluded);
         }
 
         let policy = props_dict
             .get("P")
-            .and_then(|o| o.as_name())
-            .map(OcmdPolicy::from_name)
+            .and_then(|p| resolve_entry(p, doc).as_name().map(OcmdPolicy::from_name))
             .unwrap_or(OcmdPolicy::AnyOn);
 
-        let names = match props_dict.get("OCGs") {
-            Some(o) => collect_ocmd_ocg_names(o, doc),
+        let entries = match props_dict.get("OCGs") {
+            Some(o) => collect_ocmd_ocg_entries(o, doc),
             None => return false,
         };
 
-        return ocmd_is_hidden(&names, policy, excluded);
+        return ocmd_is_hidden_in(&entries, policy, excluded);
     }
 
-    false
+    let ref_excluded = props_ref.is_some_and(|reference| excluded.contains_ref(reference));
+    let name_excluded = props_dict
+        .get("Name")
+        .is_some_and(|name| ocg_name_is_excluded_in(&resolve_entry(name, doc), excluded));
+    ref_excluded || name_excluded
 }
+
+/// Evaluator calls one `/VE` expression may make before it counts as malformed.
+const VISIBILITY_EXPRESSION_BUDGET: u32 = 1024;
+
+/// Expressions of one document that may run out of budget. From then on every `/VE` counts as
+/// visible without evaluation, so that repeated uses of such a file cannot add up.
+const VISIBILITY_EXPRESSION_OVERRUN_LIMIT: u32 = 64;
 
 /// Evaluate an OCMD `/VE` visibility expression to a boolean visibility state.
 ///
@@ -296,20 +500,52 @@ pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocumen
 ///
 /// Returns `true` if the expression resolves to "visible", `false` to "hidden".
 /// For our exclusion model an OCG is on iff its `/Name` is NOT in `excluded`.
-/// Bounded recursion depth prevents stack overflow on hostile/malformed input.
+/// Bounded recursion depth prevents stack overflow on hostile/malformed input. References can
+/// make a small file describe an exponential tree, so the number of operands is bounded too.
+#[cfg(test)]
 fn evaluate_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>) -> bool {
-    fn eval(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>, depth: u8) -> bool {
-        if depth > 16 {
+    let layers = ExcludedLayers::from_names(excluded.clone());
+    evaluate_visibility_expression_in(expr, doc, &layers)
+}
+
+fn evaluate_visibility_expression_in(expr: &Object, doc: &PdfDocument, excluded: &ExcludedLayers) -> bool {
+    let overruns = &doc.visibility_expression_overruns;
+    if overruns.load(Ordering::Relaxed) >= VISIBILITY_EXPRESSION_OVERRUN_LIMIT {
+        return true;
+    }
+    let (visible, calls) = walk_visibility_expression_in(expr, doc, excluded);
+    if calls > VISIBILITY_EXPRESSION_BUDGET {
+        overruns.fetch_add(1, Ordering::Relaxed);
+        // A `/Not` above the cut-off would turn the permissive answer into "hidden". ~keep
+        return true;
+    }
+    visible
+}
+
+/// The value of a `/VE` expression and the number of evaluator calls it took.
+#[cfg(test)]
+fn walk_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>) -> (bool, u32) {
+    let layers = ExcludedLayers::from_names(excluded.clone());
+    walk_visibility_expression_in(expr, doc, &layers)
+}
+
+fn walk_visibility_expression_in(expr: &Object, doc: &PdfDocument, excluded: &ExcludedLayers) -> (bool, u32) {
+    fn eval(expr: &Object, doc: &PdfDocument, excluded: &ExcludedLayers, depth: u8, calls: &mut u32) -> bool {
+        // Count before the depth test: a call that the depth limit cuts costs work too. ~keep
+        *calls += 1;
+        if depth > 16 || *calls > VISIBILITY_EXPRESSION_BUDGET {
             return true; // permissive: don't suppress on malformed/circular input ~keep
         }
 
+        let reference = expr.as_reference();
         let resolved = doc.resolve_borrowed(expr).unwrap_or(ResolvedObject::Direct(expr));
 
         if let Some(d) = resolved.as_dict() {
+            let ref_excluded = reference.is_some_and(|r| excluded.contains_ref(r));
             if let Some(name) = d.get("Name") {
-                return !ocg_name_is_excluded(name, excluded);
+                return !(ref_excluded || ocg_name_is_excluded_in(&resolve_entry(name, doc), excluded));
             }
-            return true;
+            return !ref_excluded;
         }
 
         let arr = match resolved.as_array() {
@@ -322,14 +558,22 @@ fn evaluate_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &H
         };
 
         match op {
-            "Not" => !arr.get(1).map(|o| eval(o, doc, excluded, depth + 1)).unwrap_or(true),
-            "And" => arr[1..].iter().all(|o| eval(o, doc, excluded, depth + 1)),
-            "Or" => arr[1..].iter().any(|o| eval(o, doc, excluded, depth + 1)),
+            "Not" => !arr
+                .get(1)
+                .map(|o| eval(o, doc, excluded, depth + 1, calls))
+                .unwrap_or(true),
+            // A spent budget ends the loop; an `/Or` ends on the permissive `true` by itself. ~keep
+            "And" => arr[1..]
+                .iter()
+                .all(|o| *calls <= VISIBILITY_EXPRESSION_BUDGET && eval(o, doc, excluded, depth + 1, calls)),
+            "Or" => arr[1..].iter().any(|o| eval(o, doc, excluded, depth + 1, calls)),
             _ => true,
         }
     }
 
-    eval(expr, doc, excluded, 0)
+    let mut calls = 0;
+    let visible = eval(expr, doc, excluded, 0, &mut calls);
+    (visible, calls)
 }
 
 /// Resolve BDC properties and decide if the resulting scope is excluded.
@@ -343,7 +587,18 @@ pub fn resolve_and_check_ocg_excluded(
     doc: Option<&PdfDocument>,
     excluded: &HashSet<String>,
 ) -> bool {
-    let props_dict = match resolve_bdc_properties(properties, resources, doc) {
+    let layers = ExcludedLayers::from_names(excluded.clone());
+    resolve_and_check_ocg_excluded_in(properties, resources, doc, &layers)
+}
+
+/// Like [`resolve_and_check_ocg_excluded`], with identity-aware exclusions.
+pub fn resolve_and_check_ocg_excluded_in(
+    properties: &Object,
+    resources: Option<&Object>,
+    doc: Option<&PdfDocument>,
+    excluded: &ExcludedLayers,
+) -> bool {
+    let (props_dict, props_ref) = match resolve_bdc_properties_cow_with_ref(properties, resources, doc) {
         Some(d) => d,
         None => return false,
     };
@@ -351,10 +606,10 @@ pub fn resolve_and_check_ocg_excluded(
     // but the inline-OCG case (Name in the props dict) does not. If we have no
     // doc, only the OCG-Name short-circuit inside check_ocg_excluded can fire. ~keep
     match doc {
-        Some(d) => check_ocg_excluded(&props_dict, d, excluded),
+        Some(d) => check_ocg_excluded_in(&props_dict, props_ref, d, excluded),
         None => {
             if let Some(ocg_name) = props_dict.get("Name") {
-                return ocg_name_is_excluded(ocg_name, excluded);
+                return ocg_name_is_excluded_in(ocg_name, excluded);
             }
             false
         }
@@ -368,9 +623,16 @@ pub fn resolve_and_check_ocg_excluded(
 /// that references the OCG / OCMD the annotation belongs to. If that scope is
 /// excluded, the annotation should not be rendered.
 pub fn annotation_is_excluded(oc_obj: &Object, doc: &PdfDocument, excluded: &HashSet<String>) -> bool {
+    let layers = ExcludedLayers::from_names(excluded.clone());
+    annotation_is_excluded_in(oc_obj, doc, &layers)
+}
+
+/// Like [`annotation_is_excluded`], with identity-aware exclusions.
+pub fn annotation_is_excluded_in(oc_obj: &Object, doc: &PdfDocument, excluded: &ExcludedLayers) -> bool {
     if excluded.is_empty() {
         return false;
     }
+    let reference = oc_obj.as_reference();
     let Ok(resolved) = doc.resolve_borrowed(oc_obj) else {
         return false;
     };
@@ -378,7 +640,7 @@ pub fn annotation_is_excluded(oc_obj: &Object, doc: &PdfDocument, excluded: &Has
         Some(d) => d,
         None => return false,
     };
-    check_ocg_excluded(dict, doc, excluded)
+    check_ocg_excluded_in(dict, reference, doc, excluded)
 }
 
 /// Apply an OCMD policy to a list of referenced OCG names.
@@ -392,8 +654,8 @@ pub fn annotation_is_excluded(oc_obj: &Object, doc: &PdfDocument, excluded: &Has
 ///  - `AllOn`  — visible iff all referenced OCGs are on → hide iff any is off.
 ///  - `AnyOff` — visible iff any referenced OCG is off → hide iff all are on.
 ///  - `AllOff` — visible iff all referenced OCGs are off → hide iff any is on.
-fn ocmd_is_hidden(ocg_names: &[Object], policy: OcmdPolicy, excluded: &HashSet<String>) -> bool {
-    if ocg_names.is_empty() {
+fn ocmd_is_hidden_in(ocg_entries: &[OcgEntry], policy: OcmdPolicy, excluded: &ExcludedLayers) -> bool {
+    if ocg_entries.is_empty() {
         return false;
     }
 
@@ -402,8 +664,9 @@ fn ocmd_is_hidden(ocg_names: &[Object], policy: OcmdPolicy, excluded: &HashSet<S
     let mut all_on = true;
     let mut all_off = true;
 
-    for name in ocg_names {
-        let is_off = ocg_name_is_excluded(name, excluded);
+    for entry in ocg_entries {
+        let is_off = entry.reference.is_some_and(|r| excluded.contains_ref(r))
+            || entry.name.as_deref().is_some_and(|name| excluded.contains_name(name));
         if is_off {
             any_off = true;
             all_on = false;
@@ -419,6 +682,18 @@ fn ocmd_is_hidden(ocg_names: &[Object], policy: OcmdPolicy, excluded: &HashSet<S
         OcmdPolicy::AnyOff => !any_off,
         OcmdPolicy::AllOff => !all_off,
     }
+}
+
+#[cfg(test)]
+fn ocmd_is_hidden(ocg_names: &[Object], policy: OcmdPolicy, excluded: &HashSet<String>) -> bool {
+    let entries: Vec<OcgEntry> = ocg_names
+        .iter()
+        .map(|name| OcgEntry {
+            reference: None,
+            name: name.as_name().map(str::to_string),
+        })
+        .collect();
+    ocmd_is_hidden_in(&entries, policy, &ExcludedLayers::from_names(excluded.clone()))
 }
 
 #[cfg(test)]
@@ -485,6 +760,59 @@ mod tests {
             format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n").as_bytes(),
         );
         PdfDocument::from_bytes(pdf).expect("open synthetic document")
+    }
+
+    #[test]
+    fn an_exponential_visibility_expression_ends_and_cannot_add_up() {
+        // Object 3 names itself; 4 to 19 name the next one, with no cycle. Ten operands each. ~keep
+        let ten = |number: usize| format!("[/And{}]", format!(" {number} 0 R").repeat(10));
+        let mut bodies = vec![ten(3)];
+        bodies.extend((4..20).map(|number| ten(number + 1)));
+        bodies.push("[/Or 21 0 R]".to_string());
+        bodies.push("<< /Type /OCG /Name (Off) >>".to_string());
+        bodies.push("<< /Type /OCG /Name (On) >>".to_string());
+        // Object 23 names itself 10,000 times: most of its operands meet the depth limit. ~keep
+        bodies.push(format!("[/And{}]", " 23 0 R".repeat(10_000)));
+        let document = document_with_objects(&bodies.iter().map(String::as_str).collect::<Vec<_>>());
+        let excluded = HashSet::from(["Off".to_string()]);
+        let reference = |number| Object::Reference(crate::object::ObjectRef::new(number, 0));
+        let visible = |expr: &Object| evaluate_visibility_expression(expr, &document, &excluded);
+        let overruns = || document.visibility_expression_overruns.load(Ordering::Relaxed);
+        let name = |name: &str| Object::Name(name.into());
+
+        let neither = Object::Array(vec![
+            name("And"),
+            reference(22),
+            Object::Array(vec![name("Not"), reference(22)]),
+        ]);
+        let either = Object::Array(vec![name("Or"), reference(21), reference(22)]);
+        assert!(!visible(&neither));
+        assert!(visible(&either));
+        assert_eq!(overruns(), 0, "an ordinary expression stays inside its budget");
+
+        for root in [3, 4, 23] {
+            let (_, calls) = walk_visibility_expression(&reference(root), &document, &excluded);
+            // One call over the budget stops the walk; each enclosing `/Or` or `/Not` adds at most one. ~keep
+            assert!(
+                calls <= VISIBILITY_EXPRESSION_BUDGET + 17,
+                "object {root}: {calls} calls"
+            );
+        }
+
+        for (expected, root) in [(1, 3), (2, 4)] {
+            assert!(visible(&reference(root)), "object {root}");
+            assert!(
+                visible(&Object::Array(vec![name("Not"), reference(root)])),
+                "object {root}"
+            );
+            assert_eq!(overruns(), 2 * expected, "object {root}");
+        }
+
+        for _ in 0..100 {
+            assert!(visible(&reference(3)));
+        }
+        assert_eq!(overruns(), VISIBILITY_EXPRESSION_OVERRUN_LIMIT);
+        assert!(visible(&neither), "no expression is evaluated after the limit");
     }
 
     #[test]
