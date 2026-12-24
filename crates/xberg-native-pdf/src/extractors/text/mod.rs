@@ -2522,12 +2522,14 @@ impl TjBuffer {
 pub enum ArtifactType {
     /// Pagination artifacts (headers, footers, page numbers)
     Pagination(PaginationSubtype),
-    /// Layout artifacts (ruled lines, backgrounds, borders)
+    /// Layout artifacts: ruled lines, borders and decoration. Some producers also put real text under this tag.
     Layout,
     /// Page artifacts (full-page backgrounds, watermarks)
     Page,
     /// Background graphics or decorations
     Background,
+    /// `/Layout` text that its render mode leaves unpainted. No tag in a file names this type.
+    UnpaintedLayout,
 }
 
 /// Pagination artifact subtypes per PDF Spec Section 14.8.2.2.1

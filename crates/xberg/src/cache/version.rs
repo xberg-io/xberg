@@ -282,7 +282,9 @@
 /// Invalidate cached tagged PDFs whose reading order or roles ignored marked-content streams and /RoleMap chains. ~keep
 /// Invalidate cached PDFs whose layout reading order changed with the docling head and predecessor sorting. ~keep
 /// Invalidate cached PDFs that extracted text from a hidden optional content group. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 179;
+/// Invalidate cached PDFs whose scan text layer printed with glued words (#4803). ~keep
+/// Invalidate cached PDFs that lacked the text under a layout artifact tag (#4796). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 181;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
