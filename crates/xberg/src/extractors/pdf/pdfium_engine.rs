@@ -119,13 +119,26 @@ fn is_already_bound(error: &PdfiumError) -> bool {
     matches!(error, PdfiumError::PdfiumLibraryBindingsAlreadyInitialized)
 }
 
+#[cfg(any(pdfium_use_static, test))]
+fn static_bind_failure_message(error: &PdfiumError) -> String {
+    match error {
+        PdfiumError::PdfiumLibraryBindingsAlreadyInitialized => {
+            "pdfium was already bound in this process before xberg, and this statically linked build \
+             cannot attach to those bindings. Build without PDFIUM_STATIC_LIB_PATH and the \
+             pdfium-render `static` feature to load pdfium dynamically, which reuses them."
+                .to_string()
+        }
+        other => bind_failure_message(true, None, &other.to_string()),
+    }
+}
+
 /// `pdfium-render` has no way to attach to existing bindings in a static build, so a host that
 /// bound pdfium first is an error here.
 #[cfg(pdfium_use_static)]
 fn load_bindings() -> std::result::Result<Option<Box<dyn PdfiumLibraryBindings>>, String> {
     Pdfium::bind_to_statically_linked_library()
         .map(Some)
-        .map_err(|error| bind_failure_message(true, None, &error.to_string()))
+        .map_err(|error| static_bind_failure_message(&error))
 }
 
 /// `Ok(None)` when bindings already exist in this process.
@@ -607,6 +620,21 @@ mod tests {
         assert!(message.contains("symbol missing"));
         assert!(!message.contains("/ignored"), "{message}");
         assert!(message.contains("rebuild"));
+    }
+
+    #[test]
+    fn should_not_tell_a_static_build_to_rebuild_when_the_host_bound_pdfium_first() {
+        assert_eq!(
+            static_bind_failure_message(&PdfiumError::PdfiumLibraryBindingsAlreadyInitialized),
+            "pdfium was already bound in this process before xberg, and this statically linked build cannot \
+             attach to those bindings. Build without PDFIUM_STATIC_LIB_PATH and the pdfium-render `static` \
+             feature to load pdfium dynamically, which reuses them."
+        );
+        let other = PdfiumError::PageIndexOutOfBounds;
+        assert_eq!(
+            static_bind_failure_message(&other),
+            bind_failure_message(true, None, &other.to_string())
+        );
     }
 
     #[cfg(not(pdfium_use_static))]
