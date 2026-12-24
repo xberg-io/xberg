@@ -339,6 +339,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **excel:** date and time cells show their time rounded to the nearest second, halves up, with the carry into the minute, hour, day, month and year, instead of cut to the second. A time that reaches the end of the day shows as `00:00:00`, and a date whose time rounds to midnight shows the next day at `00:00:00`; whole dates and durations are unchanged, in both date systems.
 - **pdf:** text in a hidden optional content group is no longer extracted when its membership dictionary has a `/Name`, or when the default configuration gives `/BaseState`, a group `/Name`, or a membership dictionary's `/Type`, `/P` or `/OCGs` by reference.
 - **pdf:** extracting a large tagged table no longer scans every text block of the page for every cell.
 - **pdf:** tagged headings and other elements mapped through more than one `/RoleMap` step are recognised.

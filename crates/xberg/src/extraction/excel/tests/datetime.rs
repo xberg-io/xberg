@@ -26,6 +26,118 @@ fn test_format_cell_value_date_in_the_1904_system() {
     assert_eq!(format_cell_to_string(&date), "2024-09-30");
 }
 
+fn cell_1904(value: f64) -> String {
+    format_cell_to_string(&Data::DateTime(ExcelDateTime::new(
+        value,
+        ExcelDateTimeType::DateTime,
+        true,
+    )))
+}
+
+#[test]
+fn should_round_a_time_alone_to_the_nearest_second_half_up() {
+    assert_eq!(cell(0.64604166, ExcelDateTimeType::DateTime), "15:30:18");
+    assert_eq!(cell_1904(0.64604166), "15:30:18");
+    assert_eq!(cell(0.5 + 0.5 / 86_400.0, ExcelDateTimeType::DateTime), "12:00:01");
+    assert_eq!(cell(0.5, ExcelDateTimeType::DateTime), "12:00:00");
+    assert_eq!(cell(30.0 / 86_400.0, ExcelDateTimeType::DateTime), "00:00:30");
+}
+
+#[test]
+fn should_show_a_time_alone_that_rounds_to_the_end_of_the_day_as_midnight() {
+    assert_eq!(cell(0.99999999, ExcelDateTimeType::DateTime), "00:00:00");
+    assert_eq!(cell_1904(0.99999999), "00:00:00");
+}
+
+#[test]
+fn should_round_a_date_with_a_time_to_the_nearest_second() {
+    assert_eq!(
+        cell(41224.999988368058, ExcelDateTimeType::DateTime),
+        "2012-11-11 23:59:59"
+    );
+    assert_eq!(cell(45565.5, ExcelDateTimeType::DateTime), "2024-09-30 12:00:00");
+    assert_eq!(
+        cell(45565.500005787037, ExcelDateTimeType::DateTime),
+        "2024-09-30 12:00:01"
+    );
+    assert_eq!(cell_1904(39762.999988368058), "2012-11-11 23:59:59");
+}
+
+#[test]
+fn should_carry_a_date_with_a_time_that_rounds_to_midnight_into_the_next_day() {
+    // 45356.999999999999 parses to exactly 45357.0, a whole date, so it stays a date.
+    assert_eq!(cell(45356.999999999999, ExcelDateTimeType::DateTime), "2024-03-06");
+    assert_eq!(
+        cell(45356.99999999999, ExcelDateTimeType::DateTime),
+        "2024-03-06 00:00:00"
+    );
+    assert_eq!(cell_1904(43894.99999999999), "2024-03-06 00:00:00");
+    assert_eq!(cell(45382.999999, ExcelDateTimeType::DateTime), "2024-04-01 00:00:00");
+    assert_eq!(cell(45291.999999, ExcelDateTimeType::DateTime), "2024-01-01 00:00:00");
+    assert_eq!(cell_1904(43829.999999), "2024-01-01 00:00:00");
+    assert_eq!(cell(59.999999, ExcelDateTimeType::DateTime), "1900-02-29 00:00:00");
+    assert_eq!(cell(60.999999, ExcelDateTimeType::DateTime), "1900-03-01 00:00:00");
+}
+
+#[test]
+fn should_keep_a_whole_date_as_a_date_when_its_time_is_already_exact() {
+    assert_eq!(cell(45565.0, ExcelDateTimeType::DateTime), "2024-09-30");
+    assert_eq!(cell_1904(44103.0), "2024-09-30");
+}
+
+#[test]
+fn should_keep_the_last_second_of_the_calendar_in_both_date_systems() {
+    // 9999-12-31 23:59:59.6 in each system: the half second would pass the last day.
+    assert_eq!(
+        cell(2_958_465.999_995_370_4, ExcelDateTimeType::DateTime),
+        "9999-12-31 23:59:59"
+    );
+    assert_eq!(cell_1904(2_957_003.999_995_370_4), "9999-12-31 23:59:59");
+}
+
+#[test]
+fn should_round_every_second_of_a_day_to_the_nearest_second_in_both_date_systems() {
+    // 2024-03-20 is serial 45370 in the 1900 system and 43908 in the 1904 system.
+    for (base, is_1904) in [(45_370.0_f64, false), (43_908.0_f64, true)] {
+        let value = |serial: f64| ExcelDateTime::new(serial, ExcelDateTimeType::DateTime, is_1904);
+        let shown = |serial: f64| format_cell_to_string(&Data::DateTime(value(serial)));
+        let day = shown(base);
+        let next_day = shown(base + 1.0);
+        for second in 0..86_400_u32 {
+            let clock = |total: u32| format!("{:02}:{:02}:{:02}", total / 3600, total / 60 % 60, total % 60);
+            let exact = base + f64::from(second) / 86_400.0;
+            let expected = if second == 0 {
+                day.clone()
+            } else {
+                format!("{day} {}", clock(second))
+            };
+            assert_eq!(shown(exact), expected, "exact second {second}, 1904 system: {is_1904}");
+
+            // Half a second later rounds up to the next second, and the end of the day carries into the next date.
+            let half = base + (f64::from(second) + 0.5) / 86_400.0;
+            let up = second + 1;
+            let date = if up == 86_400 { &next_day } else { &day };
+            assert_eq!(
+                shown(half),
+                format!("{date} {}", clock(up % 86_400)),
+                "half second after {second}, 1904 system: {is_1904}"
+            );
+
+            let time_alone = f64::from(second) / 86_400.0;
+            assert_eq!(
+                shown(time_alone),
+                clock(second),
+                "time alone at second {second}, 1904 system: {is_1904}"
+            );
+            assert_eq!(
+                shown((f64::from(second) + 0.5) / 86_400.0),
+                clock(up % 86_400),
+                "time alone half a second after {second}, 1904 system: {is_1904}"
+            );
+        }
+    }
+}
+
 fn xlsx_with_zero_serials(date1904: bool) -> Vec<u8> {
     xlsx_with_zero_row(
         r#"<c r="A1" s="1"><v>0</v></c><c r="B1" s="2"><v>0</v></c><c r="C1" s="2"><v>0.7027777777777777</v></c>"#,
