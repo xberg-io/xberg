@@ -18,29 +18,17 @@ fn cell_extent(cell: &TableCell) -> Option<Extent> {
 }
 
 impl PdfDocument {
-    /// Moves the cells of `table`, read on page `page_index` from `spans`, to the columns of
-    /// `longest`, the longest row of the same declared table or sheet.
-    pub(super) fn place_by_position(
-        &self,
-        table: &mut Table,
-        longest: &LongestRow,
-        page_index: usize,
-        spans: &[TextSpan],
-    ) {
+    /// Moves the cells of `table` to the columns of `longest`, the longest row of the same
+    /// declared table or sheet. The columns come from the document's own read of that row's
+    /// page, so they do not depend on which caller asks first.
+    pub(super) fn place_by_position(&self, table: &mut Table, longest: &LongestRow) {
         if longest.cells <= table.col_count {
             return;
         }
         let columns = longest.columns.get_or_init(|| {
-            let page = longest.page? as usize;
-            let other_page;
-            let spans = if page == page_index {
-                spans
-            } else {
-                other_page = self.extract_spans_shared(page).ok()?;
-                &other_page
-            };
+            let spans = self.extract_spans_shared(longest.page? as usize).ok()?;
             let source =
-                crate::structure::extract_table_from_spans_on_page(&longest.table, spans, longest.page).ok()?;
+                crate::structure::extract_table_from_spans_on_page(&longest.table, &spans, longest.page).ok()?;
             let row = source.rows.iter().find(|row| row.cells.len() == longest.cells)?;
             row.cells.iter().map(cell_extent).collect()
         });

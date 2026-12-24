@@ -530,7 +530,8 @@ fn collect_table_elements_all_pages(
         return; // mirror collect_table_elements: don't recurse into table children ~keep
     }
 
-    let own_sheet_row = (elem.source_role.as_deref() == Some(SHEET_ROLE))
+    // A sheet inside a sheet keeps the outer one's row, so one table is copied once. ~keep
+    let own_sheet_row = (sheet_row.is_none() && elem.source_role.as_deref() == Some(SHEET_ROLE))
         .then(|| longest_row(elem, None))
         .flatten();
     let sheet_row = own_sheet_row.as_ref().or(sheet_row);

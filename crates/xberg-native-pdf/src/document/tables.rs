@@ -746,7 +746,7 @@ impl PdfDocument {
                     && !contains_nested_table(&declared.elem)
                     && is_tagged_data_table(&table)
                 {
-                    self.place_by_position(&mut table, longest, page_index, spans);
+                    self.place_by_position(&mut table, longest);
                 }
                 tables.push(table);
             }
