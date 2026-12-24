@@ -6,6 +6,7 @@ use crate::types::document_structure::AnnotationKind;
 
 fn segment(text: &str, x: f32, width: f32, baseline: f32, font_size: f32) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: baseline,

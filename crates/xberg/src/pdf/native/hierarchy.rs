@@ -235,12 +235,13 @@ fn group_spans_into_lines<'a>(
     spans: &[&'a xberg_native_pdf::layout::TextSpan],
 ) -> Vec<Vec<&'a xberg_native_pdf::layout::TextSpan>> {
     let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by(|&left, &right| {
-        spans[right]
-            .reading_order_y()
-            .total_cmp(&spans[left].reading_order_y())
-            .then_with(|| spans[left].bbox.x.total_cmp(&spans[right].bbox.x))
-    });
+    xberg_native_pdf::layout::column_tail::sort_by_exact_y_reading_order(
+        &mut order,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
     let mut lines: Vec<Vec<&xberg_native_pdf::layout::TextSpan>> = Vec::new();
     let mut anchor_y = f32::NAN;
     for index in order {
@@ -252,7 +253,13 @@ fn group_spans_into_lines<'a>(
         lines.last_mut().expect("just pushed above").push(spans[index]);
     }
     for line in &mut lines {
-        line.sort_by(|left, right| left.bbox.x.total_cmp(&right.bbox.x));
+        xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+            line,
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
     }
     lines
 }
@@ -738,7 +745,13 @@ fn collect_inline_prose_symbol_pairs(
     row: &mut [usize],
     pairs: &mut Vec<(usize, usize)>,
 ) {
-    row.sort_by(|&left, &right| spans[left].bbox.x.total_cmp(&spans[right].bbox.x));
+    xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+        row,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
     for (position, triple) in row.windows(3).enumerate() {
         let [left, symbol, right] = [triple[0], triple[1], triple[2]];
         let overlaps_left = position.checked_sub(1).is_some_and(|previous| {
@@ -1762,6 +1775,7 @@ fn project_final_span(
     let style = span.style.clone();
 
     let mut segment = SegmentData {
+        vertical_writing: span.wmode != 0,
         text: span.text,
         inferred_space_offsets: span.inferred_space_offsets,
         x: bbox.x,
@@ -3599,6 +3613,7 @@ mod tests {
 
     fn seg(text: &str, x: f32, y: f32, font_size: f32, is_bold: bool) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,

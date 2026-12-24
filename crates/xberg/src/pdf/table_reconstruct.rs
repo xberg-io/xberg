@@ -4055,6 +4055,7 @@ mod tests {
     #[cfg(feature = "pdf")]
     fn make_seg(text: &str, x: f32, y: f32, width: f32, height: f32) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,
@@ -8630,6 +8631,7 @@ mod fixed_width_fortran_tests {
 
     fn segment(text: &str, monospace: bool) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 100.0,
             y: 700.0,

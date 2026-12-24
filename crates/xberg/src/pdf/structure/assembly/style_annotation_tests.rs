@@ -8,6 +8,7 @@ fn segment(text: &str) -> SegmentData {
     let mut style = TextStyle::of_fill(Color::new(1.0, 0.0, 0.0), false);
     style.set_font("Helvetica");
     SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x: 0.0,
         y: 0.0,
