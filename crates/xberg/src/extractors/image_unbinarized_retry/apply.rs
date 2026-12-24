@@ -498,23 +498,33 @@ fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
         .any(|table| line_center_inside(table, bounds))
 }
 
-/// The changed lines of the first read at whose place a line of the second read stands in the text of that read.
+/// The changed lines of the first read that the second read shows in its text. For a changed line with a matched
+/// line in the second read, that line stands in the text. For one without, a line at its place does.
 pub(super) fn lines_read_again(
     text: &str,
     primary_lines: &[TextLine],
     candidate_lines: &[TextLine],
+    matches: &[Option<usize>],
     changes: &[LineChange],
     fit: WordFit,
 ) -> HashSet<usize> {
     let words = words_in(text);
-    let shown: Vec<&TextLine> = candidate_lines
+    let shown: Vec<bool> = candidate_lines
         .iter()
-        .filter(|line| holds_run(&words, &line.original_text))
+        .map(|line| holds_run(&words, &line.original_text))
         .collect();
     changes
         .iter()
         .map(|change| change.line_index)
-        .filter(|index| shown.iter().any(|line| line_sits_on(&primary_lines[*index], line, fit)))
+        .filter(
+            |&index| match matches.iter().position(|matched| *matched == Some(index)) {
+                Some(candidate) => shown[candidate],
+                None => candidate_lines
+                    .iter()
+                    .zip(&shown)
+                    .any(|(line, shown)| *shown && line_sits_on(&primary_lines[index], line, fit)),
+            },
+        )
         .collect()
 }
 
@@ -523,19 +533,20 @@ pub(super) fn lines_read_again(
 fn holds_run(text: &[String], line: &str) -> bool {
     let run = words_in(line).concat();
     let split = line.trim_end().ends_with('-');
-    (0..text.len()).any(|start| {
-        let mut rest = run.as_str();
-        for word in &text[start..] {
-            let Some(left) = rest.strip_prefix(word.as_str()) else {
-                return split && word.starts_with(rest);
-            };
-            if left.is_empty() {
-                return true;
+    !run.is_empty()
+        && (0..text.len()).any(|start| {
+            let mut rest = run.as_str();
+            for word in &text[start..] {
+                let Some(left) = rest.strip_prefix(word.as_str()) else {
+                    return split && word.starts_with(rest);
+                };
+                if left.is_empty() {
+                    return true;
+                }
+                rest = left;
             }
-            rest = left;
-        }
-        false
-    })
+            false
+        })
 }
 
 /// `new_lines`, and each changed line that the elements of the read hold and `text` does not, in page order.

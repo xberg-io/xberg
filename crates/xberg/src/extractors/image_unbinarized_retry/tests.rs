@@ -2660,8 +2660,27 @@ fn a_line_that_the_second_read_only_corrects_prints_once_with_the_correction() {
     assert!(elements.iter().all(|element| element.text != "brav"));
 }
 
-/// The first read holds one wide line, and the second read holds it as two rows that reach further. The word
-/// that both rows hold prints two times, as it does when the filter keeps the line. ~keep
+/// The second read makes the lost line more than two times as wide, so less than half of its line is inside the
+/// line of the first read. The two lines still match. ~keep
+#[test]
+fn a_lost_line_that_the_second_read_makes_much_wider_is_added() {
+    let mut primary = document(&[
+        (
+            "alpha bravo",
+            [10, 10, 140, 40],
+            &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+        ),
+        SHOWN_LINE,
+    ]);
+    let shown = document(&[SHOWN_LINE]);
+    primary.content = shown.content;
+    primary.ocr_internal_document = shown.ocr_internal_document;
+    assert!(merge(&mut primary, &candidate_document()));
+    assert_eq!(primary.content, "alpha bravo charlie delta\n\necho golf");
+}
+
+/// The first read holds one wide line, and the second read holds it as two rows. The word that both rows hold
+/// prints two times, as it does when the filter keeps the line. ~keep
 #[test]
 fn a_word_prints_twice_when_the_second_read_splits_a_lost_row() {
     let mut primary = document(&[
