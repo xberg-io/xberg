@@ -591,6 +591,64 @@ fn type0_retention_counts_meaningful_literal_occurrences_and_requires_markers() 
     ));
 }
 
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[test]
+fn type0_retention_keeps_broken_words_that_the_read_does_not_recover() {
+    use super::super::document::native_survives_type0_ink_loss;
+    let native = "The committee met on Tuesd\u{FFFD}y to review the pl\u{FFFD}n for the new libr\u{FFFD}ry. \
+                  Members read the report about the budget and the parking.";
+    let same_words = "The committee met on Tuesd y to review the pl n forthe new libr ry. \
+                      Members read the report about the budget and the parking.";
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let survives = |read: &str| native_survives_type0_ink_loss(native, read, &thresholds);
+
+    assert!(survives(same_words), "the read holds the same broken words");
+    assert!(
+        !survives(&same_words.replace("Tuesd y", "Tuesday")),
+        "the read recovers a broken word"
+    );
+    assert!(
+        !survives(&format!("{same_words} 4815")),
+        "the read holds a number the layer lacks"
+    );
+    assert!(
+        !survives(&format!("{same_words} parking")),
+        "the read holds a word more often than the layer"
+    );
+    assert!(
+        !survives(
+            &same_words
+                .replace("Tuesd y", "Tuesday")
+                .replace("pl n", "plan")
+                .replace("libr ry", "library")
+        ),
+        "the read recovers each of the broken words"
+    );
+    // Each pair is what the layer adds to its broken words and what OCR saw there.
+    for (lost, seen) in [
+        ("\u{FFFD}500", "500"),
+        ("1\u{FFFD}5", "1.5"),
+        ("price \u{FFFD} high", "price \u{20AC} high"),
+    ] {
+        assert!(
+            !native_survives_type0_ink_loss(
+                &format!("{native} {lost}"),
+                &format!("{same_words} {seen}"),
+                &thresholds
+            ),
+            "the read can hold the lost sign: {seen}"
+        );
+    }
+    assert!(
+        native_survives_type0_ink_loss(
+            &format!("{native} price \u{FFFD} high"),
+            &format!("{same_words} price high"),
+            &thresholds
+        ),
+        "a lost glyph that OCR does not read either changes nothing"
+    );
+}
+
 /// A readable page that lost six glyphs: the lost-glyph markers sit between its words.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn readable_page_with_lost_glyphs() -> String {
