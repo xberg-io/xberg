@@ -570,6 +570,16 @@ fn a_line_of_two_words_leaves_beside_one_line_of_the_read() {
     assert_eq!(text_beside(page, &[printed]), NOTE);
 }
 
+/// The same limit when OCR also missed the sign of the line beside it: that line is still a line of the
+/// read, so the two words leave and the line with the sign stays. ~keep
+#[test]
+fn a_line_of_two_words_leaves_beside_a_line_of_which_the_read_lacks_the_sign() {
+    let rows: &[&[&str]] = &[&["El Fontaine", "33.2"], &["Ben Haddad", "34.3"]];
+    let printed = table(rows, &["El Fontaine", "33.2", "Ben Haddad 34.3"], &[NOTE]);
+    let page = vec![block(&["Ben Haddad < 34.3", "El Fontaine", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("Ben Haddad < 34.3 {NOTE}"));
+}
+
 #[test]
 fn a_line_of_the_read_in_another_block_is_not_beside_a_line() {
     let rows: &[&[&str]] = &[&["El Fontaine", "33.2"], &["Ben Haddad", "34.3"]];
