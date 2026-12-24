@@ -120,13 +120,9 @@ pub(crate) fn process_table(content: &str, output: &mut String, tables: &mut Vec
         }
 
         let row_str = trimmed.replace("\\\\", "");
-        let cells: Vec<String> = row_str
-            .split('&')
-            .map(|s| clean_text(s.trim()))
-            .filter(|s| !s.is_empty())
-            .collect();
+        let cells: Vec<String> = row_str.split('&').map(|s| clean_text(s.trim())).collect();
 
-        if !cells.is_empty() {
+        if cells.iter().any(|cell| !cell.is_empty()) {
             rows.push(cells);
         }
     }
@@ -163,5 +159,33 @@ pub(crate) fn process_table_with_caption(content: &str, output: &mut String, tab
     {
         let tabular_content = &content[start..end + end_tag.len()];
         process_table(tabular_content, output, tables);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_keep_empty_cells_in_their_columns() {
+        let content = "item & jan & feb \\\\\nrent &  & 100 \\\\\nfood & 20 & \\\\\n & & \\\\\n";
+        let mut output = String::new();
+        let mut tables = Vec::new();
+
+        process_table(content, &mut output, &mut tables);
+
+        assert_eq!(tables.len(), 1);
+        assert_eq!(
+            tables[0].cells,
+            vec![
+                vec!["item", "jan", "feb"],
+                vec!["rent", "", "100"],
+                vec!["food", "20", ""],
+            ]
+        );
+        assert_eq!(
+            output,
+            "| item | jan | feb |\n| --- | --- | --- |\n| rent |  | 100 |\n| food | 20 |  |\n"
+        );
     }
 }

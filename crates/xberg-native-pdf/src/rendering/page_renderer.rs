@@ -300,7 +300,7 @@ pub struct PageRenderer {
     /// deep-cloning the set per nested Form XObject. Recomputed on the first
     /// access per `render_page` invocation. Stays `None` (no allocation) when
     /// the set is empty — the common case.
-    excluded_layers_snapshot: Option<Arc<HashSet<String>>>,
+    excluded_layers_snapshot: Option<Arc<crate::optional_content::ExcludedLayers>>,
     /// Per-page compiled qcms transform cache. The resolution
     /// pipeline borrows this through `ResolutionContext` so every
     /// CMYK paint operator within a page reuses the same compiled
@@ -806,11 +806,10 @@ impl PageRenderer {
         // (BaseState, /ON, /OFF) — ISO 32000-1 §8.11.4 — with (b) the caller's
         // explicit excluded_layers. This makes the renderer respect the PDF's
         // default visibility configuration, matching a viewer's initial state. ~keep
-        let default_off = crate::optional_content::compute_default_off_ocgs(doc);
-        let effective: HashSet<String> = default_off
-            .into_iter()
-            .chain(self.options.excluded_layers.iter().cloned())
-            .collect();
+        let mut effective = crate::optional_content::compute_default_off_layers(doc);
+        for name in &self.options.excluded_layers {
+            effective.insert_name(name.clone());
+        }
         self.excluded_layers_snapshot = if effective.is_empty() {
             None
         } else {
@@ -1302,10 +1301,11 @@ impl PageRenderer {
         // local `Arc::clone` (cheap pointer copy) so the operator loop below
         // can hold a `&HashSet` reference while still calling `&mut self`
         // methods through the inner match arms. ~keep
-        let snapshot: Option<Arc<HashSet<String>>> = self.excluded_layers_snapshot.clone();
-        static EMPTY: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
-        let empty_ref: &HashSet<String> = EMPTY.get_or_init(HashSet::new);
-        let excluded_layers: &HashSet<String> = snapshot.as_deref().unwrap_or(empty_ref);
+        let snapshot: Option<Arc<crate::optional_content::ExcludedLayers>> = self.excluded_layers_snapshot.clone();
+        static EMPTY: std::sync::OnceLock<crate::optional_content::ExcludedLayers> = std::sync::OnceLock::new();
+        let empty_ref: &crate::optional_content::ExcludedLayers =
+            EMPTY.get_or_init(crate::optional_content::ExcludedLayers::new);
+        let excluded_layers: &crate::optional_content::ExcludedLayers = snapshot.as_deref().unwrap_or(empty_ref);
         let entry = self.form_entry.take();
         let mut gs_stack = self.seed_operator_graphics_state();
         // §8.10.1: a form starts from the graphics state in force at `Do`. The CTM is already
@@ -3713,14 +3713,15 @@ impl PageRenderer {
     ) -> Result<()> {
         let annotations = doc.get_annotations(page_num)?;
         // Reuse the per-render snapshot so we don't deep-clone the HashSet here. ~keep
-        let excluded_snapshot: Option<Arc<HashSet<String>>> = self.excluded_layers_snapshot.clone();
+        let excluded_snapshot: Option<Arc<crate::optional_content::ExcludedLayers>> =
+            self.excluded_layers_snapshot.clone();
         for annot in annotations {
             // Per ISO 32000-1 §12.5.2, an annotation dict may carry an /OC
             // entry referencing the OCG/OCMD the annotation belongs to. Skip
             // the annotation entirely if its layer is excluded. ~keep
             if let Some(ref excluded_layers) = excluded_snapshot {
                 if let Some(oc_obj) = annot.raw_dict.as_ref().and_then(|d| d.get("OC")) {
-                    if crate::optional_content::annotation_is_excluded(oc_obj, doc, excluded_layers) {
+                    if crate::optional_content::annotation_is_excluded_in(oc_obj, doc, excluded_layers) {
                         continue;
                     }
                 }

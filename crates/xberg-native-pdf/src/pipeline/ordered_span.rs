@@ -352,6 +352,16 @@ impl OrderedSpans {
             lines.push(current_line);
         }
 
+        for line in &mut lines {
+            crate::layout::column_tail::sort_row_reading_order(
+                line,
+                |span| span.span.reading_order_y(),
+                |span| span.span.bbox.x,
+                |span| span.span.wmode != 0,
+                |span| !span.span.text.trim().is_empty(),
+            );
+        }
+
         lines
     }
 }
