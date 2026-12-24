@@ -25,6 +25,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 
 use crate::document::{PdfDocument, ResolvedObject};
 use crate::object::Object;
@@ -71,7 +72,8 @@ pub fn compute_default_off_ocgs(doc: &PdfDocument) -> HashSet<String> {
         None => return off,
     };
 
-    let base_state = d_dict.get("BaseState").and_then(|o| o.as_name()).unwrap_or("ON");
+    let base_state_obj = resolve_indirect(d_dict.get("BaseState"), doc);
+    let base_state = base_state_obj.as_deref().and_then(Object::as_name).unwrap_or("ON");
     let on_set = collect_ocg_name_set(d_dict.get("ON"), doc);
     let off_set = collect_ocg_name_set(d_dict.get("OFF"), doc);
 
@@ -107,12 +109,11 @@ fn collect_ocg_name_set(arr_obj: Option<&Object>, doc: &PdfDocument) -> HashSet<
         let Ok(resolved) = doc.resolve_borrowed(item) else {
             continue;
         };
-        if let Some(d) = resolved.as_dict() {
-            if let Some(Object::Name(n)) = d.get("Name") {
+        if let Some(name_obj) = resolved.as_dict().and_then(|d| d.get("Name")) {
+            let name_obj = resolve_entry(name_obj, doc);
+            if let Object::Name(n) = &*name_obj {
                 names.insert(n.clone());
-            } else if let Some(name_obj) = d.get("Name")
-                && let Some(b) = name_obj.as_string()
-            {
+            } else if let Some(b) = name_obj.as_string() {
                 names.insert(decode_pdf_text_string(b));
             }
         }
@@ -149,6 +150,11 @@ impl OcmdPolicy {
 /// Kept here as a re-export for callers of this module; the canonical
 /// implementation lives in [`crate::object::decode_pdf_text_string`].
 pub use crate::object::decode_pdf_text_string;
+
+/// A dictionary entry's value, which like any object may be an indirect reference (ISO 32000-1 §7.3.10).
+fn resolve_entry<'a>(obj: &'a Object, doc: &PdfDocument) -> ResolvedObject<'a> {
+    doc.resolve_borrowed(obj).unwrap_or(ResolvedObject::Direct(obj))
+}
 
 /// Check if a `Name` value (which can be either a `/Name` token or a PDF string)
 /// matches any entry in `excluded`.
@@ -227,10 +233,10 @@ pub(crate) fn resolve_bdc_properties_cow<'a>(
 /// them. Each entry that resolves to a dictionary with a `/Name` contributes
 /// one name. References that fail to resolve are silently skipped.
 fn collect_ocmd_ocg_names(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<Object> {
-    let refs: Vec<&Object> = if let Some(arr) = ocgs_obj.as_array() {
-        arr.iter().collect()
-    } else {
-        vec![ocgs_obj]
+    let membership = resolve_entry(ocgs_obj, doc);
+    let refs: Vec<&Object> = match membership.as_array() {
+        Some(arr) => arr.iter().collect(),
+        None => vec![ocgs_obj],
     };
 
     let mut names = Vec::with_capacity(refs.len());
@@ -241,7 +247,7 @@ fn collect_ocmd_ocg_names(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<Object> {
         if let Some(d) = resolved.as_dict()
             && let Some(name_obj) = d.get("Name")
         {
-            names.push(name_obj.clone());
+            names.push((*resolve_entry(name_obj, doc)).clone());
         }
     }
     names
@@ -251,19 +257,17 @@ fn collect_ocmd_ocg_names(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<Object> {
 /// optional-content scope (OCG or OCMD).
 ///
 /// Semantics:
-///  - **OCG** (dict has `/Name`): excluded iff the name is in `excluded`.
+///  - **OCG** (dict has `/Name` and is not an OCMD): excluded iff the name is in `excluded`.
 ///  - **OCMD** (dict has `/Type /OCMD`): if `/VE` is present, evaluate the
 ///    visibility expression tree (`/And`, `/Or`, `/Not`); otherwise apply
 ///    the `/P` policy (`AnyOn` default) over the `/OCGs` membership where
 ///    `on = !excluded`. Content is excluded iff the result is "hidden".
 pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocument, excluded: &HashSet<String>) -> bool {
-    if let Some(ocg_name) = props_dict.get("Name") {
-        return ocg_name_is_excluded(ocg_name, excluded);
-    }
-
-    if let Some(Object::Name(t)) = props_dict.get("Type")
-        && t == "OCMD"
-    {
+    // An OCMD may carry a `/Name` too, so `/Type` decides which dictionary this is. ~keep
+    let is_membership = props_dict
+        .get("Type")
+        .is_some_and(|kind| resolve_entry(kind, doc).as_name() == Some("OCMD"));
+    if is_membership {
         // /VE takes precedence over /P per ISO 32000-1 §8.11.2.4. ~keep
         if let Some(ve) = props_dict.get("VE") {
             return !evaluate_visibility_expression(ve, doc, excluded);
@@ -271,8 +275,7 @@ pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocumen
 
         let policy = props_dict
             .get("P")
-            .and_then(|o| o.as_name())
-            .map(OcmdPolicy::from_name)
+            .and_then(|p| resolve_entry(p, doc).as_name().map(OcmdPolicy::from_name))
             .unwrap_or(OcmdPolicy::AnyOn);
 
         let names = match props_dict.get("OCGs") {
@@ -283,8 +286,17 @@ pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocumen
         return ocmd_is_hidden(&names, policy, excluded);
     }
 
-    false
+    props_dict
+        .get("Name")
+        .is_some_and(|name| ocg_name_is_excluded(&resolve_entry(name, doc), excluded))
 }
+
+/// Evaluator calls one `/VE` expression may make before it counts as malformed.
+const VISIBILITY_EXPRESSION_BUDGET: u32 = 1024;
+
+/// Expressions of one document that may run out of budget. From then on every `/VE` counts as
+/// visible without evaluation, so that repeated uses of such a file cannot add up.
+const VISIBILITY_EXPRESSION_OVERRUN_LIMIT: u32 = 64;
 
 /// Evaluate an OCMD `/VE` visibility expression to a boolean visibility state.
 ///
@@ -296,10 +308,28 @@ pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocumen
 ///
 /// Returns `true` if the expression resolves to "visible", `false` to "hidden".
 /// For our exclusion model an OCG is on iff its `/Name` is NOT in `excluded`.
-/// Bounded recursion depth prevents stack overflow on hostile/malformed input.
+/// Bounded recursion depth prevents stack overflow on hostile/malformed input. References can
+/// make a small file describe an exponential tree, so the number of operands is bounded too.
 fn evaluate_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>) -> bool {
-    fn eval(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>, depth: u8) -> bool {
-        if depth > 16 {
+    let overruns = &doc.visibility_expression_overruns;
+    if overruns.load(Ordering::Relaxed) >= VISIBILITY_EXPRESSION_OVERRUN_LIMIT {
+        return true;
+    }
+    let (visible, calls) = walk_visibility_expression(expr, doc, excluded);
+    if calls > VISIBILITY_EXPRESSION_BUDGET {
+        overruns.fetch_add(1, Ordering::Relaxed);
+        // A `/Not` above the cut-off would turn the permissive answer into "hidden". ~keep
+        return true;
+    }
+    visible
+}
+
+/// The value of a `/VE` expression and the number of evaluator calls it took.
+fn walk_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>) -> (bool, u32) {
+    fn eval(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>, depth: u8, calls: &mut u32) -> bool {
+        // Count before the depth test: a call that the depth limit cuts costs work too. ~keep
+        *calls += 1;
+        if depth > 16 || *calls > VISIBILITY_EXPRESSION_BUDGET {
             return true; // permissive: don't suppress on malformed/circular input ~keep
         }
 
@@ -307,7 +337,7 @@ fn evaluate_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &H
 
         if let Some(d) = resolved.as_dict() {
             if let Some(name) = d.get("Name") {
-                return !ocg_name_is_excluded(name, excluded);
+                return !ocg_name_is_excluded(&resolve_entry(name, doc), excluded);
             }
             return true;
         }
@@ -322,14 +352,22 @@ fn evaluate_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &H
         };
 
         match op {
-            "Not" => !arr.get(1).map(|o| eval(o, doc, excluded, depth + 1)).unwrap_or(true),
-            "And" => arr[1..].iter().all(|o| eval(o, doc, excluded, depth + 1)),
-            "Or" => arr[1..].iter().any(|o| eval(o, doc, excluded, depth + 1)),
+            "Not" => !arr
+                .get(1)
+                .map(|o| eval(o, doc, excluded, depth + 1, calls))
+                .unwrap_or(true),
+            // A spent budget ends the loop; an `/Or` ends on the permissive `true` by itself. ~keep
+            "And" => arr[1..]
+                .iter()
+                .all(|o| *calls <= VISIBILITY_EXPRESSION_BUDGET && eval(o, doc, excluded, depth + 1, calls)),
+            "Or" => arr[1..].iter().any(|o| eval(o, doc, excluded, depth + 1, calls)),
             _ => true,
         }
     }
 
-    eval(expr, doc, excluded, 0)
+    let mut calls = 0;
+    let visible = eval(expr, doc, excluded, 0, &mut calls);
+    (visible, calls)
 }
 
 /// Resolve BDC properties and decide if the resulting scope is excluded.
@@ -485,6 +523,59 @@ mod tests {
             format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n").as_bytes(),
         );
         PdfDocument::from_bytes(pdf).expect("open synthetic document")
+    }
+
+    #[test]
+    fn an_exponential_visibility_expression_ends_and_cannot_add_up() {
+        // Object 3 names itself; 4 to 19 name the next one, with no cycle. Ten operands each. ~keep
+        let ten = |number: usize| format!("[/And{}]", format!(" {number} 0 R").repeat(10));
+        let mut bodies = vec![ten(3)];
+        bodies.extend((4..20).map(|number| ten(number + 1)));
+        bodies.push("[/Or 21 0 R]".to_string());
+        bodies.push("<< /Type /OCG /Name (Off) >>".to_string());
+        bodies.push("<< /Type /OCG /Name (On) >>".to_string());
+        // Object 23 names itself 10,000 times: most of its operands meet the depth limit. ~keep
+        bodies.push(format!("[/And{}]", " 23 0 R".repeat(10_000)));
+        let document = document_with_objects(&bodies.iter().map(String::as_str).collect::<Vec<_>>());
+        let excluded = HashSet::from(["Off".to_string()]);
+        let reference = |number| Object::Reference(crate::object::ObjectRef::new(number, 0));
+        let visible = |expr: &Object| evaluate_visibility_expression(expr, &document, &excluded);
+        let overruns = || document.visibility_expression_overruns.load(Ordering::Relaxed);
+        let name = |name: &str| Object::Name(name.into());
+
+        let neither = Object::Array(vec![
+            name("And"),
+            reference(22),
+            Object::Array(vec![name("Not"), reference(22)]),
+        ]);
+        let either = Object::Array(vec![name("Or"), reference(21), reference(22)]);
+        assert!(!visible(&neither));
+        assert!(visible(&either));
+        assert_eq!(overruns(), 0, "an ordinary expression stays inside its budget");
+
+        for root in [3, 4, 23] {
+            let (_, calls) = walk_visibility_expression(&reference(root), &document, &excluded);
+            // One call over the budget stops the walk; each enclosing `/Or` or `/Not` adds at most one. ~keep
+            assert!(
+                calls <= VISIBILITY_EXPRESSION_BUDGET + 17,
+                "object {root}: {calls} calls"
+            );
+        }
+
+        for (expected, root) in [(1, 3), (2, 4)] {
+            assert!(visible(&reference(root)), "object {root}");
+            assert!(
+                visible(&Object::Array(vec![name("Not"), reference(root)])),
+                "object {root}"
+            );
+            assert_eq!(overruns(), 2 * expected, "object {root}");
+        }
+
+        for _ in 0..100 {
+            assert!(visible(&reference(3)));
+        }
+        assert_eq!(overruns(), VISIBILITY_EXPRESSION_OVERRUN_LIMIT);
+        assert!(visible(&neither), "no expression is evaluated after the limit");
     }
 
     #[test]

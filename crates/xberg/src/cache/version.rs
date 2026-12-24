@@ -279,7 +279,10 @@
 /// Invalidate cached OCR results of declined Plain pages that omitted a table's dropped section label or another line only the page elements held (#4971). ~keep
 /// Invalidate cached PDFs whose scanned table page under a short hidden text layer printed only that layer in Markdown, or printed a table two times with layout detection (#4994). ~keep
 /// Invalidate cached PDFs that printed the words of a picture over a text layer a second time (#4897). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 176;
+/// Invalidate cached tagged PDFs whose reading order or roles ignored marked-content streams and /RoleMap chains. ~keep
+/// Invalidate cached PDFs whose layout reading order changed with the docling head and predecessor sorting. ~keep
+/// Invalidate cached PDFs that extracted text from a hidden optional content group. ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 179;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

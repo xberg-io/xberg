@@ -338,6 +338,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** text in a hidden optional content group is no longer extracted when its membership dictionary has a `/Name`, or when the default configuration gives `/BaseState`, a group `/Name`, or a membership dictionary's `/Type`, `/P` or `/OCGs` by reference.
+- **pdf:** extracting a large tagged table no longer scans every text block of the page for every cell.
+- **pdf:** tagged headings and other elements mapped through more than one `/RoleMap` step are recognised.
+- **pdf:** tagged reading order no longer gives a Form XObject's marked content the position of the page content that happens to carry the same MCID.
 - **pdf:** a `TJ` offset after a glyph with no text moves the following word to the pen it sets, so a word drawn in a clipped form is kept, a small offset between arrays no longer splits a touching word, and a spacing accent drawn before the letter it overlaps stays before it (#4977).
 - **ocr:** a dense poorly scanned page no longer spends minutes in OCR table processing after Tesseract returns. Row detection, small-marker adoption and row/column alignment avoid whole-page scans, and table detection stops between its stages and regions when `extraction_timeout_secs` is reached, omitting that page's remaining tables with a `time_limit` warning naming the page (#4876).
 - **pdf:** a numbered list of math exercises set in columns is no longer reconstructed as a table, so the math pass keeps its formulas and source exponents instead of splitting the list into table cells. The cache version moves to 170 (#4969).
@@ -536,6 +540,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a formula region whose recognition fails now adds a `formula_recognition` processing warning, naming the page and, for an explicit GPU provider, that provider. Before, PDF extraction wrote only a log line and the page silently kept its OCR text (#3730).
 - **ocr:** the `layout-ocr` warning on an image whose layout stage failed now names an explicit execution provider that had no CPU retry, as the PDF layout stage does (#3726).
 - **runtime:** a forked child (gunicorn `--preload`, `multiprocessing` with the fork start method) builds its own Tokio runtime on first use instead of waiting forever on the parent's, which has no worker threads after `fork`.
+- **pdf:** layout-based reading order (`pdf_options.reading_order`) no longer risks a panic on a page whose regions make the block comparison cyclic.
+- **pdf:** layout-based reading order reads the columns above a full-width block left to right, not in the order the layout model listed them (ported from docling).
+- **pdf:** layout-based reading order no longer reads a short line before a centred title far above it when a full-width block lies between them (ported from docling).
 - **runtime:** a forked child runs xberg's parallel stages (PDF pages, OCR and render batches, PDF image and OCR JPEG decoding, embedding normalisation) on a Rayon pool of its own instead of waiting forever on the parent's global pool, which has no worker threads after `fork`; the concurrency guide lists what still needs xberg loaded after the fork (#3849).
 - **engine:** a batch that mixes http(s) URLs with files or bytes runs the shared-URL group and the per-item group concurrently instead of one after the other.
 - **api:** `POST /extract-async` answers 429 while the job store is full before reading its body, so a submission that would be refused no longer buffers and parses up to the body limit first; a full store now returns 429 ahead of any validation error. `/detect`, a MIME sniff, no longer takes an extraction concurrency slot, so it answers while every extraction slot is busy (#3877).
