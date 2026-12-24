@@ -15,7 +15,7 @@ mod behavior;
 fn should_avoid_materializing_unused_character_records_in_the_core_span_carrier() {
     let bytes = build_paged_text_pdf(1, 24);
     let document = xberg_native_pdf::PdfDocument::from_bytes(bytes).unwrap();
-    let excluded = HashSet::new();
+    let excluded = xberg_native_pdf::optional_content::ExcludedLayers::new();
     for _ in 0..2 {
         page_text_with_options_excluding_layers(&document, 0, &excluded).unwrap();
         document

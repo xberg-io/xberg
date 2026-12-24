@@ -877,14 +877,19 @@ fn should_split_table_cells_and_rows_at_their_marks() {
 }
 
 const HUGE_PAPX: &[u8] = &[0x46, 0x66, 3, 0, 0, 0];
+const TABLE_PROPS: &[u8] = &[0x6b, 0x64, 3, 0, 0, 0];
 
-fn doc_with_huge_papx(data: &[u8]) -> Vec<u8> {
+fn doc_with_row_end_reference(row_end: &[u8], data: &[u8]) -> Vec<u8> {
     // Both rows reference the same PrcData at a nonzero offset in /Data.
     let bytes = build_utf16_doc_with_papx(
         "A\x07\x07\x07B\x07C\x07\x07",
-        &[(0..3, IN_TABLE), (3..4, HUGE_PAPX), (4..8, IN_TABLE), (8..9, HUGE_PAPX)],
+        &[(0..3, IN_TABLE), (3..4, row_end), (4..8, IN_TABLE), (8..9, row_end)],
     );
     with_data(bytes, data)
+}
+
+fn doc_with_huge_papx(data: &[u8]) -> Vec<u8> {
+    doc_with_row_end_reference(HUGE_PAPX, data)
 }
 
 fn with_data(bytes: Vec<u8>, data: &[u8]) -> Vec<u8> {
@@ -896,6 +901,58 @@ fn with_data(bytes: Vec<u8>, data: &[u8]) -> Vec<u8> {
         .write_all(data)
         .expect("write PrcData");
     comp.into_inner().into_inner()
+}
+
+#[test]
+fn should_keep_rows_separate_when_ptableprops_stores_the_row_end() {
+    use base64::Engine;
+    use std::io::Read;
+
+    // The two-row table from #4942, whose row ends are referenced by sprmPTableProps.
+    let doc = base64::engine::general_purpose::STANDARD
+        .decode(concat!(
+            "H4sIAAAAAAACA+3byy4DURzH8d9MS1vqfpdILGwsvYDEbWErEmvXjVsiLOyasBAsxd7CA3gET8AjsPcKOv49PWRc0oxGaOv7aX7a",
+            "02h/2kwl5/TM/V3Xw9XN8KM+mFRaxSivZj8OYnE6pdCPi1EUvd4doa4IAAAAAPAvPNscsBgLAAAAAABoPAvatcu+RjWnHbve0+G3",
+            "1g/61RS8PleY8DEpS8FvLFiy9j2tadauV3Wgba27vyOpYYXv9hwkfqDvn9CilrWiLeutRrvCIOX3QSTtH7SM+9uz1r5vqVZLFa9/",
+            "yNL1Q+tH4Yc9H7+9fkU//fTTTz/99NNPP/30009/MoF/jtIcNm1p8lPjjCVrybk5ptRqyVva3JxX6pA7BcDNI7stPZZeS59bE5AG",
+            "VD4vgH0FAAAAAAD8vafr2/hSwhffb1f+9j8uV5dnQIz4lY1alfWrKmhUU8q4y7Rlxt36Pccp6dRybrmwXFoK8V84ig9O4oOzRnjv",
+            "7eX2jwWlpc/NtdQX4waX/vTPP/d2WJR/lg6Iyhu78qV3bGAsmN8I+CwDAADUuhd7W/b6AFAAAA=="
+        ))
+        .expect("table.b64");
+    let mut document = Vec::new();
+    flate2::read::GzDecoder::new(doc.as_slice())
+        .read_to_end(&mut document)
+        .expect("gunzip table.doc");
+
+    let result = extract_doc_text(&document).expect("DOC extraction");
+    let cell = Some((true, false));
+    let row = Some((false, true));
+    assert_eq!(
+        table_marks(&result),
+        [("A", cell), ("", cell), ("", row), ("B", cell), ("C", cell), ("", row)]
+    );
+}
+
+#[test]
+fn should_follow_ptableprops_through_huge_papx_chains() {
+    let mut data = vec![0, 0, 0];
+    data.extend_from_slice(&[12, 0]);
+    data.extend_from_slice(&[0x6b, 0x64, 17, 0, 0, 0]); // sprmPTableProps -> 17 ~keep
+    data.extend_from_slice(&[0x0b, 0x46, 1, 0, 0x03, 0x24]); // ignored after the reference ~keep
+    data.extend_from_slice(&[12, 0]);
+    data.extend_from_slice(&[0x46, 0x66, 31, 0, 0, 0]); // sprmPHugePapx -> 31 ~keep
+    data.extend_from_slice(&[0x0b, 0x46, 2, 0, 0x03, 0x24]);
+    data.extend_from_slice(&[12, 0]);
+    data.extend_from_slice(ROW_END);
+    data.extend_from_slice(&[0x49, 0x66, 1, 0, 0, 0]);
+
+    let result = extract_doc_text(&doc_with_row_end_reference(TABLE_PROPS, &data)).expect("DOC extraction");
+    let cell = Some((true, false));
+    let row = Some((false, true));
+    assert_eq!(
+        table_marks(&result),
+        [("A", cell), ("", cell), ("", row), ("B", cell), ("C", cell), ("", row)]
+    );
 }
 
 #[test]

@@ -250,17 +250,21 @@ impl PdfDocument {
         out
     }
 
-    /// Sort spans top-to-bottom then left-to-right, keying each span to the row
+    /// Sort spans top-to-bottom then in row reading order, keying each span to the row
     /// it is printed on rather than to its own baseline, which on a row mixing
-    /// font sizes lands on either side of the 3 pt band grid.
+    /// font sizes lands on either side of the 3 pt band grid. A row written vertically
+    /// only reads right-to-left; horizontal and mixed rows read left-to-right.
     pub(crate) fn sort_spans_by_snapped_rows(spans: &mut [crate::layout::TextSpan]) {
         let all: Vec<usize> = (0..spans.len()).collect();
         let row_baseline = crate::utils::snap_baselines_to_rows(spans, &all);
         let mut order: Vec<usize> = all;
-        order.sort_by(|&a, &b| {
-            crate::utils::row_band_then_x(row_baseline[a], spans[a].bbox.x, row_baseline[b], spans[b].bbox.x)
-                .then_with(|| crate::utils::safe_float_cmp(spans[b].bbox.y, spans[a].bbox.y))
-        });
+        crate::layout::column_tail::sort_by_reading_order(
+            &mut order,
+            |&index| row_baseline[index],
+            |&index| spans[index].bbox.x,
+            |&index| spans[index].wmode != 0,
+            |&index| !spans[index].text.trim().is_empty(),
+        );
         gather_in_place(spans, order);
     }
 

@@ -213,6 +213,7 @@ mod tests {
 
     fn paragraph(text: &str) -> PdfParagraph {
         let segments = vec![SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 72.0,
             y: 700.0,

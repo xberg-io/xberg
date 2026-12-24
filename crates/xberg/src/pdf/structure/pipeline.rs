@@ -3186,11 +3186,6 @@ fn blocks_to_paragraphs_with_column_breaks(
     let gap_info = super::classify::precompute_gap_info(heading_map);
     let visual_line_texts = visual_line_texts(&lines);
     let column_corridor = page_column_corridor(&lines);
-    let left_column_has_capitalised_line = column_corridor.is_some_and(|(corridor_left, _)| {
-        lines.iter().any(|line| {
-            line.upright_advance_extent().1 <= corridor_left && super::paragraphs::text_starts_uppercase(&line.text)
-        })
-    });
     let mut column_breaks: Vec<stray_scripts::RowBreak> = Vec::new();
 
     let mut pending: Vec<(std::ops::Range<usize>, PendingParagraph)> = Vec::new();
@@ -3424,32 +3419,42 @@ fn blocks_to_paragraphs_with_column_breaks(
             // lowercase at the top of the next is one paragraph, so across the corridor neither
             // this term nor `crossed_gap` breaks it: the next column starts above the foot of the
             // first, so every paragraph gap of the page lies between the two baselines (#4153). ~keep
-            let corridor_sides = column_corridor
-                .filter(|_| starts_new_line)
-                .map(|(corridor_left, corridor_right)| {
+            // A page whose gutter is too wide for `page_column_corridor` still has a column break
+            // where a left stack runs into a stack on its right (#4499). Its left edge feeds the
+            // same per-column join test as the page corridor. ~keep
+            let panel_corridor_left = if column_corridor.is_none() && starts_new_line {
+                column_join::panel_corridor_left(&lines, prev, line)
+            } else {
+                None
+            };
+            let corridor_sides = match column_corridor {
+                Some((corridor_left, corridor_right)) if starts_new_line => {
                     let (prev_left, prev_right) = prev.upright_advance_extent();
                     let (line_left, line_right) = line.upright_advance_extent();
-                    (
+                    Some((
                         prev_right <= corridor_left && line_left >= corridor_right,
                         line_right <= corridor_left && prev_left >= corridor_right,
-                    )
-                });
+                    ))
+                }
+                Some(_) => None,
+                None => panel_corridor_left.map(|_| (true, false)),
+            };
             let across_corridor = corridor_sides.is_some_and(|(onto_right, onto_left)| onto_right || onto_left);
             // Only the column to the right can carry on the sentence: a line read back into a column
             // on the left follows from the order of the blocks, not from the text. A paragraph that
             // stops at the foot of the left column carries on only when the right column starts
             // higher than that foot and no wrapped line of the paragraph stopped short. A list
             // of words, set beside another (#4499), a side note and a cell of a diagram do
-            // not, and the continuation merge keeps that break. A left column in which no line opens
-            // in a capital shows no sentence to carry on (#2323): the grouper does not join it, and
-            // records no break, so the merge decides. ~keep
+            // not, and the continuation merge keeps that break. ~keep
             let open_in_next_column =
                 corridor_sides.is_some_and(|(onto_right, _)| onto_right) && runs_on_in_next_column(prev, line);
-            let may_run_on = open_in_next_column
-                && column_corridor.is_some_and(|(corridor_left, _)| {
+            let corridor_left = column_corridor
+                .map(|(corridor_left, _)| corridor_left)
+                .or(panel_corridor_left);
+            let runs_on_across_corridor = open_in_next_column
+                && corridor_left.is_some_and(|corridor_left| {
                     column_join::carries_on_across_corridor(&lines, prev, line, corridor_left)
                 });
-            let runs_on_across_corridor = may_run_on && left_column_has_capitalised_line;
             // The merge also keeps apart a line of lowercase text read back into the left column while
             // the right column runs on under `prev`: it would join that line onto an unfinished
             // right-hand paragraph (#4499). A line that opens in no lowercase letter, such as an icon
@@ -3459,7 +3464,7 @@ fn blocks_to_paragraphs_with_column_breaks(
                 && column_corridor.is_some_and(|(_, corridor_right)| {
                     column_join::right_column_runs_on_under(&lines, prev, line, corridor_right)
                 });
-            if (open_in_next_column && !may_run_on) || read_back_into_left {
+            if (open_in_next_column && !runs_on_across_corridor) || read_back_into_left {
                 column_breaks.push(stray_scripts::RowBreak::between(prev, line));
             }
             let crosses_column_corridor = across_corridor && !runs_on_across_corridor;
@@ -4614,8 +4619,25 @@ fn finish_pdf_line(mut segments: Vec<SegmentData>, baseline_y: f32) -> super::ty
             .chars()
             .any(|character| xberg_native_pdf::text::is_rtl_text(character as u32))
     });
-    if !contains_rtl {
-        segments.sort_by(|a, b| a.upright_advance_extent().0.total_cmp(&b.upright_advance_extent().0));
+    let has_vertical = segments.iter().any(|segment| segment.vertical_writing);
+    let vertical_only = has_vertical
+        && !segments
+            .iter()
+            .any(|segment| !segment.vertical_writing && !segment.text.trim().is_empty());
+    if !contains_rtl || vertical_only {
+        xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+            &mut segments,
+            |segment| segment.upright_baseline(),
+            |segment| {
+                if segment.vertical_writing {
+                    segment.x
+                } else {
+                    segment.upright_advance_extent().0
+                }
+            },
+            |segment| segment.vertical_writing,
+            |segment| !segment.text.trim().is_empty(),
+        );
     }
 
     let dominant_font_size = segments.iter().map(|s| s.font_size).fold(0.0, |a, b| {
@@ -6762,7 +6784,14 @@ fn build_document_structure_with_native(
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let processed_pages: Vec<_> = page_inputs.into_par_iter().map(process_page).fork_safe_collect();
+    let processed_pages: Vec<_> = if cancel_token.is_some_and(|token| token.time_limit_reached()) {
+        // A stopped OCR run can still have abandoned page draws holding every shared Rayon worker.
+        // Building the finished pages must not wait on that pool, or the grace period expires
+        // before the partial result is returned (GH#4968).
+        page_inputs.into_iter().map(process_page).collect()
+    } else {
+        page_inputs.into_par_iter().map(process_page).fork_safe_collect()
+    };
     #[cfg(target_arch = "wasm32")]
     let processed_pages: Vec<_> = page_inputs.into_iter().map(process_page).collect();
     let mut all_page_paragraphs = Vec::with_capacity(processed_pages.len());

@@ -3,7 +3,7 @@
 extern crate xberg;
 
 use lopdf::{Document, Object, dictionary};
-use xberg::core::config::ExtractInput;
+use xberg::core::config::{ExtractInput, OutputFormat};
 
 #[path = "embedded_psm6_2327/fixture.rs"]
 mod fixture;
@@ -29,7 +29,10 @@ async fn explicit_psm6_adds_only_the_missing_embedded_line() {
         panic!("expected one page");
     };
     assert_eq!(page.page_number, 1);
-    let expected = format!("{}\n\n{FIRST}\n{MISSING}\n{LAST}", NATIVE.join("\n\n"));
+    let expected = format!(
+        "{} {} {}\n\n{}\n\n{FIRST} {MISSING} {LAST}\n",
+        NATIVE[0], NATIVE[1], NATIVE[2], NATIVE[3]
+    );
     assert_eq!(result.content, expected);
     assert_eq!(page.content, expected);
     let mut automatic = config(6, false);
@@ -77,7 +80,10 @@ async fn omitted_psm_keeps_actual_psm3_and_adds_only_the_missing_embedded_line()
         panic!("one extracted page")
     };
     assert_eq!(page.page_number, 1);
-    let expected = format!("{}\n\n{FIRST}\n\n{MISSING}\n\n{LAST}", NATIVE.join("\n\n"));
+    let expected = format!(
+        "{} {} {}\n\n{}\n\n{FIRST} {MISSING} {LAST}\n",
+        NATIVE[0], NATIVE[1], NATIVE[2], NATIVE[3]
+    );
     assert_eq!(
         result.content, expected,
         "recover the literal missing line under actual PSM 3"
@@ -140,7 +146,10 @@ async fn png_predictor_panel_recovers_missing_line_without_changing_primary_ocr(
         serde_json::to_value(&ordinary_image.ocr_result).unwrap(),
         serde_json::to_value(&predicted_image.ocr_result).unwrap()
     );
-    let expected = format!("{}\n\n{FIRST}\n\n{MISSING}\n\n{LAST}", NATIVE.join("\n\n"));
+    let expected = format!(
+        "{} {} {}\n\n{}\n\n{FIRST} {MISSING} {LAST}\n",
+        NATIVE[0], NATIVE[1], NATIVE[2], NATIVE[3]
+    );
     assert_eq!(ordinary.content, expected);
     assert_eq!(predicted.content, expected);
     assert_eq!(predicted.pages.as_deref().unwrap()[0].content, expected);
@@ -188,4 +197,31 @@ async fn explicit_decode_remains_outside_the_pixel_proof() {
     assert!(!result.content.contains(MISSING));
     let image = &result.images.as_deref().unwrap()[0];
     assert_eq!(image.ocr_result.as_ref().unwrap().content, format!("{FIRST}\n{LAST}"));
+}
+
+/// Issue #4948: the faint middle line is recovered in every structured output
+/// format, not only plain text, and the surrounding native paragraphs stay intact.
+#[tokio::test]
+async fn faint_line_recovers_in_markdown_html_and_djot_output() {
+    for output_format in [OutputFormat::Markdown, OutputFormat::Html, OutputFormat::Djot] {
+        let mut config = config(None, false);
+        config.output_format = output_format.clone();
+        let result = extract(panel_pdf(false, false), &config).await;
+        assert!(
+            result.content.contains(MISSING),
+            "{output_format:?} lost the recovered line: {}",
+            result.content
+        );
+        for line in NATIVE {
+            assert!(
+                result.content.contains(line),
+                "{output_format:?} lost native line {line:?}: {}",
+                result.content
+            );
+        }
+        let [page] = result.pages.as_deref().expect("tracked page") else {
+            panic!("expected one page");
+        };
+        assert!(page.content.contains(MISSING), "{output_format:?} page lost the line");
+    }
 }

@@ -235,17 +235,17 @@ fn group_spans_into_lines<'a>(
     spans: &[&'a xberg_native_pdf::layout::TextSpan],
 ) -> Vec<Vec<&'a xberg_native_pdf::layout::TextSpan>> {
     let mut order: Vec<usize> = (0..spans.len()).collect();
-    order.sort_by(|&left, &right| {
-        spans[right]
-            .bbox
-            .y
-            .total_cmp(&spans[left].bbox.y)
-            .then_with(|| spans[left].bbox.x.total_cmp(&spans[right].bbox.x))
-    });
+    xberg_native_pdf::layout::column_tail::sort_by_exact_y_reading_order(
+        &mut order,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
     let mut lines: Vec<Vec<&xberg_native_pdf::layout::TextSpan>> = Vec::new();
     let mut anchor_y = f32::NAN;
     for index in order {
-        let y = spans[index].bbox.y;
+        let y = spans[index].reading_order_y();
         if lines.is_empty() || (anchor_y - y).abs() > PROSE_LINE_Y_TOLERANCE_PTS {
             anchor_y = y;
             lines.push(Vec::new());
@@ -253,7 +253,13 @@ fn group_spans_into_lines<'a>(
         lines.last_mut().expect("just pushed above").push(spans[index]);
     }
     for line in &mut lines {
-        line.sort_by(|left, right| left.bbox.x.total_cmp(&right.bbox.x));
+        xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+            line,
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
     }
     lines
 }
@@ -287,7 +293,7 @@ fn side_support(spans: Vec<&xberg_native_pdf::layout::TextSpan>) -> SideSupport 
             let monospace_count = line.iter().filter(|span| span.is_monospace).count();
             prose_like(&joined, monospace_count, line.len())
         })
-        .map(|line| line.first().map_or(0.0, |span| span.bbox.y))
+        .map(|line| line.first().map_or(0.0, |span| span.reading_order_y()))
         .collect();
     prose_line_ys.sort_by(f32::total_cmp);
     prose_line_ys.dedup_by(|left, right| (*left - *right).abs() <= PROSE_LINE_Y_TOLERANCE_PTS);
@@ -405,7 +411,7 @@ fn two_up_gutter(spans: &[xberg_native_pdf::layout::TextSpan], page_width: f32, 
     let line_ys = |side: Vec<&xberg_native_pdf::layout::TextSpan>| -> Vec<f32> {
         group_spans_into_lines(&side)
             .iter()
-            .filter_map(|line| line.first().map(|span| span.bbox.y))
+            .filter_map(|line| line.first().map(|span| span.reading_order_y()))
             .collect()
     };
     let left_ys = line_ys(usable.iter().copied().filter(|span| span.bbox.x < gutter_x).collect());
@@ -739,7 +745,13 @@ fn collect_inline_prose_symbol_pairs(
     row: &mut [usize],
     pairs: &mut Vec<(usize, usize)>,
 ) {
-    row.sort_by(|&left, &right| spans[left].bbox.x.total_cmp(&spans[right].bbox.x));
+    xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+        row,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
     for (position, triple) in row.windows(3).enumerate() {
         let [left, symbol, right] = [triple[0], triple[1], triple[2]];
         let overlaps_left = position.checked_sub(1).is_some_and(|previous| {
@@ -1268,13 +1280,18 @@ fn extract_final_spans_from_page_with_primes(
     math: Option<super::math_latex::Delimiters>,
 ) -> Result<Vec<xberg_native_pdf::layout::TextSpan>> {
     let reading_order = xberg_native_pdf::document::ReadingOrder::TopToBottom;
+    // Issue #4940: the structured path must honor the same default-off optional-content
+    // layers as the plain text pass, or Markdown/Djot/HTML render hidden layers.
+    let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_layers(&doc.doc);
+    let preserve_script_geometry = script_geometry == ScriptGeometry::Preserve;
     // Only the spans and the page size are read below, so the per-character list is not built. ~keep
-    let extracted = if script_geometry == ScriptGeometry::Preserve {
-        doc.doc
-            .extract_page_spans_with_cmsy_capture(page_index, reading_order, cmsy_witnesses)
-    } else {
-        doc.doc.extract_page_spans_with_options(page_index, reading_order)
-    };
+    let extracted = doc.doc.extract_page_spans_filtered_with_layers(
+        page_index,
+        reading_order,
+        excluded_layers,
+        preserve_script_geometry,
+        if preserve_script_geometry { cmsy_witnesses } else { None },
+    );
     let mut page_text_data = match extracted {
         Ok(data) => data,
         Err(e) => {
@@ -1735,10 +1752,22 @@ fn project_final_span(
     let is_bold = span.font_weight == xberg_native_pdf::layout::text_block::FontWeight::Bold;
     let bbox = &span.bbox;
 
-    let pdf_baseline_y = if script_geometry == ScriptGeometry::Preserve {
+    let pdf_baseline_y = if span.wmode != 0 {
+        // A vertical-writing span's box starts at the lower end of its column; its reading
+        // baseline/start is the top of that box, independent of the column's length. ~keep
+        span.reading_order_y()
+    } else if script_geometry == ScriptGeometry::Preserve {
         bbox.y + span.text_rise * span.font_size
     } else {
         bbox.y
+    };
+    // A vertical-writing span's bbox.height is the advance length of the whole column, not a
+    // line height: keeping it beside the top-based y would extend the segment box a second
+    // column length upward and distort paragraph gaps and table bounds. ~keep
+    let segment_height = if span.wmode != 0 {
+        span.reading_order_height()
+    } else {
+        bbox.height
     };
 
     let assigned_role = span.mcid.and_then(|mcid| mcid_roles.get(&mcid).copied()).flatten();
@@ -1746,12 +1775,13 @@ fn project_final_span(
     let style = span.style.clone();
 
     let mut segment = SegmentData {
+        vertical_writing: span.wmode != 0,
         text: span.text,
         inferred_space_offsets: span.inferred_space_offsets,
         x: bbox.x,
         y: pdf_baseline_y,
         width: bbox.width,
-        height: bbox.height,
+        height: segment_height,
         font_size: span.font_size,
         is_bold,
         is_italic: span.is_italic,
@@ -3508,6 +3538,30 @@ mod tests {
         );
     }
 
+    /// #4944: a vertical-writing span projects to a segment box no taller than its line, starting
+    /// at the column top, instead of extending another column length upward past the page. ~keep
+    #[test]
+    fn vertical_span_projection_keeps_the_box_at_its_start_with_a_line_height() {
+        let mut span = xberg_native_pdf::layout::TextSpan {
+            text: "αβγδεζηθι".to_string(),
+            bbox: xberg_native_pdf::geometry::Rect::new(440.0, 480.0, 20.0, 240.0),
+            font_size: 20.0,
+            wmode: 1,
+            ..Default::default()
+        };
+        let segment = super::project_flat_painted_span(&span);
+        assert_eq!(segment.x, 440.0);
+        assert_eq!(segment.y, 720.0);
+        assert_eq!(segment.baseline_y, 720.0);
+        assert_eq!(segment.height, 20.0);
+        assert_eq!(segment.y + segment.height, 740.0);
+
+        span.wmode = 0;
+        let horizontal = super::project_flat_painted_span(&span);
+        assert_eq!(horizontal.y, 480.0);
+        assert_eq!(horizontal.height, 240.0);
+    }
+
     /// The text hierarchy's span path drops an untagged diagonal watermark, and keeps it when the
     /// content filter includes watermarks.
     #[test]
@@ -3559,6 +3613,7 @@ mod tests {
 
     fn seg(text: &str, x: f32, y: f32, font_size: f32, is_bold: bool) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,

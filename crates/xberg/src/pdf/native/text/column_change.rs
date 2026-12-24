@@ -49,8 +49,14 @@ pub(crate) fn column_change_continues(previous_text: &str, next: LineType, body:
 pub(crate) fn is_column_change(previous: &TextSpan, span: &TextSpan) -> bool {
     let (previous_start, previous_end) = upright_advance_extent(previous);
     let (span_start, span_end) = upright_advance_extent(span);
-    let (previous_baseline, _) = upright_cross_extent(previous);
-    let (span_baseline, _) = upright_cross_extent(span);
+    let baseline = |s: &TextSpan| {
+        if s.wmode != 0 {
+            s.reading_order_y()
+        } else {
+            upright_cross_extent(s).0
+        }
+    };
+    let (previous_baseline, span_baseline) = (baseline(previous), baseline(span));
     span_baseline > previous_baseline && (span_start >= previous_end || span_end <= previous_start)
 }
 

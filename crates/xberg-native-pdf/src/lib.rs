@@ -530,6 +530,7 @@ pub(crate) mod utils {
     /// from a fixed topmost anchor and sorted left-to-right. The tolerance is
     /// proportional to the largest text scale seen in that row, bounded so it
     /// absorbs baseline jitter without chaining adjacent lines together.
+    #[allow(dead_code)]
     pub fn sort_by_visual_rows<T>(
         items: &mut [T],
         get_y: impl Fn(&T) -> f32,
@@ -569,6 +570,55 @@ pub(crate) mod utils {
             }
 
             items[row_start..row_end].sort_by(|a, b| get_x(a).total_cmp(&get_x(b)));
+            row_start = row_end;
+        }
+    }
+
+    /// [`sort_by_visual_rows`] sorting each visual row in row reading order: a
+    /// vertical-writing-only row reads right-to-left, every other row left-to-right.
+    pub fn sort_by_visual_rows_oriented<T>(
+        items: &mut [T],
+        get_y: impl Fn(&T) -> f32,
+        get_scale: impl Fn(&T) -> f32,
+        get_x: impl Fn(&T) -> f32,
+        is_vertical: impl Fn(&T) -> bool,
+        has_horizontal_text: impl Fn(&T) -> bool,
+    ) {
+        const ROW_TOLERANCE_SCALE_FACTOR: f32 = 0.25;
+
+        let all_finite = items
+            .iter()
+            .all(|item| get_y(item).is_finite() && get_x(item).is_finite() && get_scale(item).is_finite());
+        if !all_finite {
+            items.sort_by(|a, b| safe_float_cmp(get_y(b), get_y(a)).then_with(|| safe_float_cmp(get_x(a), get_x(b))));
+            return;
+        }
+
+        items.sort_by(|a, b| get_y(b).total_cmp(&get_y(a)));
+
+        let mut row_start = 0;
+        while row_start < items.len() {
+            let anchor_y = get_y(&items[row_start]);
+            let mut row_scale = get_scale(&items[row_start]).abs();
+            let mut row_end = row_start + 1;
+            while row_end < items.len() {
+                let candidate_scale = get_scale(&items[row_end]).abs();
+                let tolerance =
+                    (row_scale.max(candidate_scale) * ROW_TOLERANCE_SCALE_FACTOR).min(ROW_BAND_TOLERANCE_PT);
+                if anchor_y - get_y(&items[row_end]) > tolerance {
+                    break;
+                }
+                row_scale = row_scale.max(candidate_scale);
+                row_end += 1;
+            }
+
+            crate::layout::column_tail::sort_row_reading_order(
+                &mut items[row_start..row_end],
+                &get_y,
+                &get_x,
+                &is_vertical,
+                &has_horizontal_text,
+            );
             row_start = row_end;
         }
     }
