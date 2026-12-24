@@ -366,6 +366,44 @@ fn layout_words_beside_a_kept_line_number_stay_with_it() {
     assert_count(&[page], "Volume Nine", "words beside line number 1", |_| 1);
 }
 
+/// Numbers on every fifth line put `5` flush right over `10`, so only the right edge carries the column to it.
+#[test]
+fn a_layout_number_flush_right_over_wider_numbers_is_kept_in_every_mode() {
+    let media_box = [0, 0, 612, 792];
+    let mut lines = Vec::new();
+    for n in 1..=10 {
+        let number = (5 * n).to_string();
+        let col = 90 - number.len() as i32 * DIGIT_WIDTH / 100;
+        lines.push(cell_at(media_box, 0, Some(LAYOUT), 60 * n, col, &number));
+        lines.push(cell_at(
+            media_box,
+            0,
+            None,
+            60 * n,
+            120,
+            "the claim names a turning press",
+        ));
+    }
+    let bytes = pdf(&[Page::new(lines)]);
+    let all: Vec<u32> = (1..=10).map(|n| 5 * n).collect();
+    for mode in MODES {
+        let content = extract(&bytes, mode);
+        assert_eq!(numbers(&content), all, "mode {mode:?}: {content}");
+    }
+}
+
+/// Line numbers at the right side of the page stand last on their line, after the layout words beside them.
+#[test]
+fn layout_words_before_a_kept_line_number_on_the_right_stay_with_it() {
+    let mut page = transcript_page([0, 0, 612, 792], 0, 60);
+    for line in page.lines.iter_mut().filter(|line| line.tag.is_some()) {
+        line.x += 450;
+    }
+    page.lines
+        .push(cell_at(page.media_box, 0, Some(LAYOUT), 60, 380, "Volume Nine"));
+    assert_count(&[page], "Volume Nine", "words before line number 1", |_| 1);
+}
+
 /// The running lines of a transcript page follow the settings: a tagged running head, and a page number under the
 /// layout tag that stands in the middle or in the column of line numbers at another distance.
 #[test]
