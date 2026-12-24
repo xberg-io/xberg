@@ -34,13 +34,10 @@ pub(super) fn form_images_bytes(images: &Vec<crate::extractors::PdfImage>) -> us
     images
         .iter()
         .map(|image| {
-            let data = match image.data() {
-                crate::extractors::ImageData::Jpeg(data) => data.capacity(),
-                crate::extractors::ImageData::Raw { pixels, .. } => pixels.capacity(),
-            };
-            size_of::<crate::extractors::PdfImage>() + data
+            let buffers = image.retained_image_buffer_bytes().unwrap_or(u64::MAX);
+            size_of::<crate::extractors::PdfImage>().saturating_add(usize::try_from(buffers).unwrap_or(usize::MAX))
         })
-        .sum()
+        .fold(0, usize::saturating_add)
 }
 
 /// Upper bound on the filters one stream may name; real PDFs chain two or three.
