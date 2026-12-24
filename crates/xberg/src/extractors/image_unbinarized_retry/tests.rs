@@ -1198,3 +1198,37 @@ fn a_changed_read_with_no_word_boxes_stays_without() {
     assert!(merge(&mut primary, &candidate_document()));
     assert!(word_lines_of(&primary).is_empty(), "{:?}", word_lines_of(&primary));
 }
+
+/// The page assembly drops a line that a table prints. A line that only the second read has must not count as one. ~keep
+#[test]
+fn every_table_of_the_read_notes_the_lines_that_the_second_read_adds() {
+    let noted = crate::types::Table {
+        ocr_read: crate::types::TableOcrRead(Some(Arc::default())),
+        ..Default::default()
+    };
+    let outside = |table: &crate::types::Table| table.ocr_read.0.as_ref().map(|read| read.outside.clone());
+    let mut candidate = candidate_document();
+    let below = document(&[(
+        "echo golf",
+        [10, 200, 200, 230],
+        &[("echo", [10, 200, 70, 230]), ("golf", [80, 200, 140, 230])],
+    )]);
+    candidate
+        .ocr_elements
+        .as_mut()
+        .unwrap()
+        .extend(below.ocr_elements.unwrap());
+    let mut primary = primary_document();
+    primary.internal_document = primary.ocr_internal_document.clone();
+    primary.tables = vec![Arc::new(noted.clone()), Arc::default()];
+    for doc in [&mut primary.ocr_internal_document, &mut primary.internal_document] {
+        doc.as_mut().unwrap().tables = vec![noted.clone()];
+    }
+    assert!(merge(&mut primary, &candidate));
+    let added = Some(vec!["alpha bravo charlie delta".to_owned(), "echo golf".to_owned()]);
+    assert_eq!(outside(&primary.tables[0]), added);
+    assert_eq!(outside(&primary.tables[1]), None);
+    for doc in [&primary.ocr_internal_document, &primary.internal_document] {
+        assert_eq!(outside(&doc.as_ref().unwrap().tables[0]), added);
+    }
+}

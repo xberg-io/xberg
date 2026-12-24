@@ -5,16 +5,16 @@
 //! doubt stays: a repeated line is harmless where a lost one is not. ~keep
 
 use super::{
-    BoundingBox, PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_line_texts,
-    positioned_line_rect, token_counts, token_counts_within,
+    PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_line_texts,
+    positioned_line_rect, table_coverage_tokens, token_counts, token_counts_within,
 };
-use crate::pdf::structure::pipeline::HyphenWitnesses;
+use crate::pdf::structure::pipeline::{HyphenWitnesses, is_wrap_hyphen};
 use crate::types::Table;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// `paragraphs` without the lines that `tables` print, or `None` when every line stays. The indices
-/// do not move: a paragraph that loses all its lines is added to `gone`, and a paragraph in `gone`
-/// is not read.
+/// do not move: a paragraph that loses all its lines is added to `gone`. A line of a paragraph in
+/// `gone` counts as printed, so its twin elsewhere on the page does not leave as well.
 pub(super) fn without_printed_lines(
     paragraphs: &[PdfParagraph],
     tables: &[(&Table, TableTokenCoverage)],
@@ -34,13 +34,17 @@ pub(super) fn without_printed_lines(
     // A caption prints below the paragraph it belongs to, so both keep their lines. ~keep
     let captioned: HashSet<usize> = paragraphs.iter().filter_map(|p| p.caption_for).collect();
     let mut open: Vec<PageLine> = Vec::new();
-    for (index, paragraph) in paragraphs.iter().enumerate().filter(|(index, _)| !gone.contains(index)) {
-        let fixed = paragraph.caption_for.is_some() || captioned.contains(&index) || paragraph.lines.is_empty();
+    for (index, paragraph) in paragraphs.iter().enumerate() {
+        let fixed = gone.contains(&index)
+            || paragraph.caption_for.is_some()
+            || captioned.contains(&index)
+            || paragraph.lines.is_empty();
         open.extend(texts[index].iter().enumerate().map(|(line, text)| PageLine {
             paragraph: index,
             line,
-            block: paragraph.block_bbox.filter(|_| !fixed),
+            fixed,
             words: token_counts([text.as_str()]),
+            letters: letters_of(text),
         }));
     }
     let mut printed = HashSet::new();
@@ -70,23 +74,38 @@ pub(super) fn without_printed_lines(
 struct PageLine {
     paragraph: usize,
     line: usize,
-    /// The box of its paragraph, or `None` for a line that must stay.
-    block: Option<(f32, f32, f32, f32)>,
+    /// Whether the line must stay.
+    fixed: bool,
     words: TokenCounts,
+    letters: String,
+}
+
+/// The words of `line` in one string, so that `T O T A L` equals `TOTAL`.
+fn letters_of(line: &str) -> String {
+    table_coverage_tokens(line).concat()
 }
 
 /// The `(paragraph, line)` of each line of `open` that `table` prints.
 ///
-/// The lines of an OCR paragraph are spread evenly over its box, so their boxes are no evidence. The
+/// The lines of an OCR paragraph are spread evenly over its box, so no box on the page is evidence:
+/// neither the box of a line, nor the box of a paragraph that is built again from such lines. The
 /// place of a line comes from the read of the page that found the table. ~keep
 fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLine]) -> HashSet<(usize, usize)> {
-    let (Some(read), Some(bbox)) = (table.ocr_read.0.as_deref(), table.bounding_box) else {
+    let Some(read) = table.ocr_read.0.as_deref().filter(|_| table.bounding_box.is_some()) else {
         return HashSet::new();
     };
     let counts_of =
         |lines: &[String]| -> Vec<TokenCounts> { lines.iter().map(|line| token_counts([line.as_str()])).collect() };
     let (inside, outside) = (counts_of(&read.inside), counts_of(&read.outside));
     let (inside, outside) = (occurrences(&inside), occurrences(&outside));
+    let beside: HashSet<String> = read.outside.iter().map(|line| letters_of(line)).collect();
+    // The page can join a word that wraps, so its line can hold letters of two lines of the read. ~keep
+    let wrapped: Vec<String> = read
+        .outside
+        .windows(2)
+        .filter(|pair| pair[0].trim_end().ends_with(is_wrap_hyphen))
+        .map(|pair| letters_of(&pair[0]) + &letters_of(&pair[1]))
+        .collect();
     let printed = occurrences(open.iter().map(|line| &line.words));
     let in_box = token_counts(read.inside.iter().chain(&read.strays).map(String::as_str));
     let mut asked: Vec<&PageLine> = open
@@ -94,9 +113,11 @@ fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLi
         .filter(|line| {
             let words = &line.words;
             let key = in_order(words);
-            !words.is_empty()
-                && line.block.is_some_and(|block| reaches_into(block, bbox))
+            !line.fixed
+                && !words.is_empty()
                 && !outside.contains_key(&key)
+                && !beside.contains(&line.letters)
+                && !wrapped.iter().any(|letters| letters.contains(&line.letters))
                 && printed.get(&key) <= inside.get(&key)
                 // The table can lack a word that the read has in its box. Then the line may be the only print. ~keep
                 && words
@@ -131,10 +152,6 @@ fn occurrences<'a>(lines: impl IntoIterator<Item = &'a TokenCounts>) -> HashMap<
 /// `words` as a key that two lines with the same words share.
 fn in_order(words: &TokenCounts) -> BTreeMap<&str, usize> {
     words.iter().map(|(word, count)| (word.as_str(), *count)).collect()
-}
-
-fn reaches_into((x0, y0, x1, y1): (f32, f32, f32, f32), bbox: BoundingBox) -> bool {
-    f64::from(x0) < bbox.x1 && f64::from(x1) > bbox.x0 && f64::from(y0) < bbox.y1 && f64::from(y1) > bbox.y0
 }
 
 /// Whether one row still holds all of `words`, or whole neighbouring rows together hold them and no

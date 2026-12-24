@@ -3,8 +3,9 @@ use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS
 use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
-use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
+use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel, Table};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub(super) fn apply_changes(
     primary: &mut ExtractedDocument,
@@ -20,6 +21,23 @@ pub(super) fn apply_changes(
         .flatten()
     {
         update_word_lines(&mut doc.ocr_word_lines, raster, primary_lines, changes, new_lines);
+    }
+    let texts = changes.iter().map(|change| &change.new_text);
+    let texts: Vec<String> = texts.chain(new_lines.iter().map(|line| &line.text)).cloned().collect();
+    let documents = [&mut primary.ocr_internal_document, &mut primary.internal_document];
+    for table in documents.into_iter().flatten().flat_map(|doc| &mut doc.tables) {
+        keep_beside(table, &texts);
+    }
+    for table in &mut primary.tables {
+        keep_beside(Arc::make_mut(table), &texts);
+    }
+}
+
+/// Note at `table` that the page prints `lines` beside it. The read that found the table does not have
+/// them, so the table is no proof that it prints them. ~keep
+fn keep_beside(table: &mut Table, lines: &[String]) {
+    if let Some(read) = table.ocr_read.0.as_mut() {
+        Arc::make_mut(read).outside.extend_from_slice(lines);
     }
 }
 
