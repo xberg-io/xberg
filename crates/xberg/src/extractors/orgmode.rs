@@ -867,16 +867,16 @@ impl OrgModeExtractor {
                 *i += 1;
                 continue;
             }
-            let cells: Vec<String> = t
+            // Counted before they are stored, so a row beyond the budget allocates nothing.
+            let cells = t
                 .strip_prefix('|')
                 .and_then(|row| row.strip_suffix('|'))
                 .unwrap_or_default()
                 .split('|')
-                .map(|cell| cell.trim().to_string())
-                .collect();
-            if cells.iter().any(|cell| !cell.is_empty()) {
+                .map(str::trim);
+            if cells.clone().any(|cell| !cell.is_empty()) {
                 let row_count = table_cells.len() + 1;
-                let width = widest_row.max(cells.len());
+                let width = widest_row.max(cells.clone().count());
                 let Some(needed) = row_count.checked_mul(width) else {
                     stopped = true;
                     *i += 1;
@@ -891,7 +891,7 @@ impl OrgModeExtractor {
                         .expect("table-cell growth fits the remaining budget");
                     charged_cells = needed;
                     widest_row = width;
-                    table_cells.push(cells);
+                    table_cells.push(cells.map(str::to_string).collect());
                 }
             }
             *i += 1;
