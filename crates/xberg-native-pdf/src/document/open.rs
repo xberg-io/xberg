@@ -310,6 +310,7 @@ impl PdfDocument {
             trailer,
             object_cache: Mutex::new(object_cache),
             object_recovery_epoch: AtomicUsize::new(0),
+            visibility_expression_overruns: Default::default(),
             corrupt_placeholders: Mutex::new(HashSet::new()),
             object_stream_cache: Mutex::new(BoundedObjectStreamCache::new(DEFAULT_OBJECT_STREAM_CACHE_MAX_BYTES)),
             object_stream_telemetry_seen: Mutex::new(BoundedRecoveryTelemetry::new(

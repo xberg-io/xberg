@@ -818,6 +818,8 @@ pub struct PdfDocument {
     /// Advances only when object-stream loading publishes a previously absent or Null object.
     /// Path caches can then retry failures without retrying on every graphics-state use. ~keep
     object_recovery_epoch: AtomicUsize,
+    /// `/VE` expressions that used up their evaluation budget, see [`crate::optional_content`]. ~keep
+    pub(crate) visibility_expression_overruns: std::sync::atomic::AtomicU32,
     /// Objects whose failed parse became `Object::Null`; tells a corrupt object from a real null. ~keep
     corrupt_placeholders: Mutex<HashSet<ObjectRef>>,
     /// Parsed object streams keyed by the stream reference and bounded by accounted bytes.
