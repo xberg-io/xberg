@@ -269,7 +269,8 @@
 /// Invalidate cached PDFs whose scan text layer printed with glued words (#4803). ~keep
 /// Invalidate cached PDFs that lacked the text under a layout artifact tag (#4796). ~keep
 /// Invalidate cached PDFs whose list lines joined after an end mark, or whose custom markup format name gave text without headings, lists and tables (#4609). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 166;
+/// Invalidate cached PDFs whose hidden text layer of one symbol was returned in place of the text of the page (#4720). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 167;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

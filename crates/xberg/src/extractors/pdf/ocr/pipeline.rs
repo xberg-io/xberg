@@ -2647,13 +2647,56 @@ impl MixedOcrContext<'_> {
             .cancel_token
             .as_ref()
             .map(crate::cancellation::CancellationToken::enter_page_loop);
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        let mut longest_batch = std::time::Duration::ZERO;
         for batch_start in (0..self.total).step_by(self.batch_size) {
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            if self.stop_before_batch(batch_start, longest_batch) {
+                break;
+            }
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            let started = web_time::Instant::now();
             if !self.run_page_batch(batch_start).await? {
                 break;
+            }
+            #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            {
+                longest_batch = longest_batch.max(started.elapsed());
             }
         }
         drop(page_loop);
         Ok(())
+    }
+
+    /// For paced reads: whether the time left does not cover one more batch as long as the longest
+    /// so far plus the work after the reads. The pages from `batch_start` on are then recorded as
+    /// unread, and a warning says how many.
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    fn stop_before_batch(&mut self, batch_start: usize, longest_batch: std::time::Duration) -> bool {
+        let Some(token) = self.config.cancel_token.clone() else {
+            return false;
+        };
+        let Some((deadline, end_work)) = token.page_read_pace() else {
+            return false;
+        };
+        if deadline.saturating_duration_since(web_time::Instant::now()) >= longest_batch + end_work {
+            return false;
+        }
+        let pending: Vec<usize> = self.page_indices[batch_start..].to_vec();
+        crate::core::diagnostics::push_warning(
+            &mut self.accumulated_warnings,
+            "timeout",
+            format!(
+                "OCR stopped early to stay within extraction_timeout_secs: {} of {} pages were not read, and \
+                 page {} is the first of them. Their text layer is kept.",
+                pending.len(),
+                self.total,
+                pending[0] + 1
+            ),
+        );
+        token.note_stage_cut();
+        self.mark_pages_unread(Some(token), pending.into_iter());
+        true
     }
 
     fn stop_token(&self) -> Option<crate::cancellation::CancellationToken> {
@@ -7866,39 +7909,8 @@ fn xobject_recovery_page_document(
 }
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]
-mod xobject_recovery_page_document_tests {
-    use super::*;
-    use crate::types::internal::ElementKind;
-
-    /// #3499: a joined parsed document becomes the page as it is, on its page.
-    #[test]
-    fn a_joined_document_is_the_page_document() {
-        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
-        builder.push_heading(2, "Minutes", None, None);
-        builder.push_table_from_cells(&[vec!["a".to_owned()]], None, None);
-        let page = xobject_recovery_page_document(Some(builder.build()), "ignored flat text", 3);
-        let kinds: Vec<_> = page.elements.iter().map(|element| element.kind).collect();
-        assert_eq!(
-            kinds,
-            [ElementKind::Heading { level: 2 }, ElementKind::Table { table_index: 0 }]
-        );
-        assert!(page.elements.iter().all(|element| element.page == Some(3)));
-        assert_eq!(page.tables[0].page_number, 3);
-    }
-
-    /// Without a joined document the page is the flat recovered text, one block per paragraph.
-    #[test]
-    fn without_a_joined_document_the_page_is_the_flat_text() {
-        let page = xobject_recovery_page_document(None, "# Minutes\n\nBody.", 3);
-        let texts: Vec<_> = page.elements.iter().map(|element| element.text.as_str()).collect();
-        assert_eq!(texts, ["# Minutes", "Body."]);
-        assert!(
-            page.elements
-                .iter()
-                .all(|element| matches!(element.kind, ElementKind::OcrText { .. }))
-        );
-    }
-}
+#[path = "pipeline/xobject_recovery_page_document_tests.rs"]
+mod xobject_recovery_page_document_tests;
 
 /// Last-resort image-XObject recovery for the OCR *pipeline* route, used when every stage
 /// failed outright (#1444).
@@ -8043,205 +8055,12 @@ fn plain_budget_recovery_list_document(
 }
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]
-mod plain_budget_recovery_list_document_tests {
-    use super::*;
-
-    const NOTES: &str = "GENERAL NOTES\n\n1. All lot lines are shown for\n\n1\n\nplanning purposes only.";
-
-    fn plain(backend: &str) -> String {
-        let mut recovery = PipelineXObjectRecoveryOutcome::new(1);
-        recovery.page_texts[0] = NOTES.to_owned();
-        let config = ExtractionConfig {
-            output_format: crate::core::config::OutputFormat::Plain,
-            ocr: Some(crate::core::config::OcrConfig {
-                backend: backend.to_owned(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let document = plain_budget_recovery_list_document(&recovery, &config).expect("the notes hold a list item");
-        crate::extraction::derive::derive_extraction_result(document, false, crate::core::config::OutputFormat::Plain)
-            .content
-    }
-
-    /// The built-in Tesseract's default route reads each page through the synthesized
-    /// Tesseract-to-Paddle pipeline when Paddle is compiled in; that route keeps every recovered
-    /// block its own paragraph, so a numbered note is not joined to the next block.
-    #[test]
-    fn recovered_notes_keep_the_paragraphs_of_the_default_route_of_their_backend() {
-        let listed = "GENERAL NOTES\n\n1. All lot lines are shown for\n1\n\nplanning purposes only.";
-        let tesseract = if cfg!(paddle_ocr) { NOTES } else { listed };
-        assert_eq!(plain("tesseract"), tesseract);
-        assert_eq!(plain("budget-recovery-custom-backend"), listed);
-    }
-}
+#[path = "pipeline/plain_budget_recovery_list_document_tests.rs"]
+mod plain_budget_recovery_list_document_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]
-mod recovered_document_tests {
-    use super::*;
-    use crate::types::internal::InternalDocument;
-
-    /// One page's embedded-image retry as the multi-page recovery receives it.
-    fn read(
-        text: &str,
-        document: Option<InternalDocument>,
-        tables: Vec<crate::types::Table>,
-    ) -> XObjectRecoveryOutcome {
-        XObjectRecoveryOutcome {
-            text: text.to_owned(),
-            text_outside_tables: text.to_owned(),
-            attempted: 1,
-            images: Vec::new(),
-            llm_usage: Vec::new(),
-            tables,
-            formulas: Vec::new(),
-            image_preprocessing: None,
-            tesseract_psm: None,
-            failure_causes: Vec::new(),
-            warnings: Vec::new(),
-            mean_confidence: None,
-            read_is_noise: false,
-            document,
-        }
-    }
-
-    fn parsed_page(heading: &str) -> InternalDocument {
-        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
-        builder.push_heading(1, heading, None, None);
-        builder.build()
-    }
-
-    fn table_on(page_number: u32) -> crate::types::Table {
-        crate::types::Table {
-            cells: vec![vec!["Item".to_owned()]],
-            page_number,
-            ..Default::default()
-        }
-    }
-
-    fn headings(document: &InternalDocument) -> Vec<&str> {
-        document
-            .elements
-            .iter()
-            .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Heading { .. }))
-            .map(|element| element.text.as_str())
-            .collect()
-    }
-
-    /// A page with text that kept only flat text would drop out of the joined document, so the page
-    /// set stays flat. A page with no text and no document does not count as flat text.
-    #[test]
-    fn a_page_set_with_an_unparsed_text_page_stays_flat() {
-        let mut flat_beside_parsed = PipelineXObjectRecoveryOutcome::new(2);
-        append_pipeline_xobject_page(
-            &mut flat_beside_parsed,
-            read("Minutes", Some(parsed_page("Minutes")), vec![]),
-            0,
-            0,
-            false,
-        );
-        append_pipeline_xobject_page(
-            &mut flat_beside_parsed,
-            read("Flat second page.", None, vec![]),
-            1,
-            1,
-            false,
-        );
-        assert!(flat_beside_parsed.recovered_document().is_none());
-
-        let mut blank_beside_parsed = PipelineXObjectRecoveryOutcome::new(2);
-        append_pipeline_xobject_page(
-            &mut blank_beside_parsed,
-            read("Minutes", Some(parsed_page("Minutes")), vec![]),
-            0,
-            0,
-            false,
-        );
-        let joined = blank_beside_parsed
-            .recovered_document()
-            .expect("a blank page beside a parsed page does not keep the recovery flat");
-        assert_eq!(headings(&joined), ["Minutes"]);
-
-        let mut whitespace_beside_parsed = PipelineXObjectRecoveryOutcome::new(2);
-        append_pipeline_xobject_page(
-            &mut whitespace_beside_parsed,
-            read("Minutes", Some(parsed_page("Minutes")), vec![]),
-            0,
-            0,
-            false,
-        );
-        append_pipeline_xobject_page(
-            &mut whitespace_beside_parsed,
-            read("  \n\t ", None, vec![]),
-            1,
-            1,
-            false,
-        );
-        let joined = whitespace_beside_parsed
-            .recovered_document()
-            .expect("a page of whitespace beside a parsed page does not keep the recovery flat");
-        assert_eq!(headings(&joined), ["Minutes"]);
-
-        let mut both_parsed = PipelineXObjectRecoveryOutcome::new(2);
-        for (page, heading) in [(0, "First"), (1, "Second")] {
-            append_pipeline_xobject_page(
-                &mut both_parsed,
-                read(heading, Some(parsed_page(heading)), vec![]),
-                page,
-                page,
-                false,
-            );
-        }
-        let joined = both_parsed
-            .recovered_document()
-            .expect("every page with text is parsed");
-        assert_eq!(headings(&joined), ["First", "Second"]);
-    }
-
-    /// A recovered table of a page with no parsed document has no place in the joined document, so
-    /// the whole recovery stays flat. The same table on the parsed page does not.
-    #[test]
-    fn a_table_on_an_unparsed_page_keeps_the_recovery_flat() {
-        let recovery = |table_page: u32| {
-            let mut recovery = PipelineXObjectRecoveryOutcome::new(2);
-            append_pipeline_xobject_page(
-                &mut recovery,
-                read("Minutes", Some(parsed_page("Minutes")), vec![]),
-                0,
-                0,
-                false,
-            );
-            append_pipeline_xobject_page(&mut recovery, read("", None, vec![table_on(table_page)]), 1, 1, false);
-            recovery
-        };
-        assert!(recovery(2).recovered_document().is_none());
-        assert!(recovery(1).recovered_document().is_some());
-    }
-
-    /// The page document of a page read through a later slot of the recovery belongs to the page it
-    /// was read from: a table on document page 3 sits on a parsed page when the third page of the
-    /// document was read into the first slot.
-    #[test]
-    fn a_recovered_page_is_numbered_by_its_document_page() {
-        let recovery = |table_page: u32| {
-            let mut recovery = PipelineXObjectRecoveryOutcome::new(1);
-            append_pipeline_xobject_page(
-                &mut recovery,
-                read("Minutes", Some(parsed_page("Minutes")), vec![table_on(table_page)]),
-                2,
-                0,
-                false,
-            );
-            recovery
-        };
-        let joined = recovery(3)
-            .recovered_document()
-            .expect("the table is on the page that was read");
-        assert_eq!(headings(&joined), ["Minutes"]);
-        assert!(joined.elements.iter().all(|element| element.page == Some(3)));
-        assert!(recovery(1).recovered_document().is_none());
-    }
-}
+#[path = "pipeline/recovered_document_tests.rs"]
+mod recovered_document_tests;
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) struct XObjectRecoveryContext<'a> {
@@ -11081,165 +10900,8 @@ mod time_limit_run_error_tests;
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]
-mod in_flight_page_tests {
-    use super::*;
-    use crate::cancellation::CancellationToken;
-    use std::time::Duration;
-    use tokio::task::JoinSet;
-
-    #[tokio::test]
-    async fn queued_ocr_error_keeps_pre_deadline_classification() {
-        let token = CancellationToken::new();
-        let worker_token = token.clone();
-        let (completed, wait) = tokio::sync::oneshot::channel();
-        let mut join_set = JoinSet::new();
-        join_set.spawn(async move {
-            let completion = capture_ocr_completion(
-                Err::<(), _>(crate::XbergError::Ocr {
-                    message: "original OCR error".to_string(),
-                    source: None,
-                }),
-                Some(&worker_token),
-            );
-            completed.send(()).unwrap();
-            completion
-        });
-        wait.await.unwrap();
-        token.set_deadline(web_time::Instant::now());
-        assert!(token.time_limit_reached());
-
-        let (result, expired) = join_set.join_next().await.unwrap().unwrap();
-        assert!(matches!(result, Err(crate::XbergError::Ocr { message, .. }) if message == "original OCR error"));
-        assert!(expired.is_none());
-    }
-
-    /// A page task that takes `secs` of (paused, virtual) time.
-    fn slow_pages(secs: &[u64]) -> JoinSet<usize> {
-        let mut join_set = JoinSet::new();
-        for (page, &secs) in secs.iter().enumerate() {
-            join_set.spawn(async move {
-                tokio::time::sleep(Duration::from_secs(secs)).await;
-                page
-            });
-        }
-        join_set
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn cancellation_interrupts_the_wait_for_a_stuck_page_during_soft_stop() {
-        let token = CancellationToken::new();
-        token.request_stop();
-        let mut join_set = JoinSet::new();
-        join_set.spawn(std::future::pending::<()>());
-        let started = tokio::time::Instant::now();
-        let mut abandon_at = None;
-        let caller = token.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(STOP_POLL_INTERVAL * 2).await;
-            caller.cancel();
-        });
-
-        let outcome = next_page_task(&mut join_set, Some(&token), &mut abandon_at).await;
-
-        assert!(token.is_cancelled());
-        assert!(
-            started.elapsed() <= STOP_POLL_INTERVAL * 3,
-            "cancellation did not interrupt the page wait"
-        );
-        assert!(matches!(outcome, NextPageTask::Cancelled));
-        assert!(join_set.join_next().await.unwrap().unwrap_err().is_cancelled());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_batch_without_a_stop_is_awaited_to_its_end() {
-        let token = CancellationToken::new();
-        let mut join_set = slow_pages(&[1, 60]);
-        let mut abandon_at = None;
-
-        let mut finished = Vec::new();
-        loop {
-            match next_page_task(&mut join_set, Some(&token), &mut abandon_at).await {
-                NextPageTask::Finished(page) => finished.push(page.unwrap()),
-                NextPageTask::Drained => break,
-                NextPageTask::Cancelled => panic!("no cancellation was requested"),
-                NextPageTask::Abandoned => panic!("no stop was requested"),
-            }
-        }
-        assert_eq!(finished, [0, 1]);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_stop_abandons_the_pages_still_in_flight_after_the_grace_and_keeps_the_finished_ones() {
-        let token = CancellationToken::new();
-        let mut join_set = slow_pages(&[1, 600]);
-        let mut abandon_at = None;
-        let started = tokio::time::Instant::now();
-
-        let first = next_page_task(&mut join_set, Some(&token), &mut abandon_at).await;
-        assert!(
-            matches!(first, NextPageTask::Finished(Ok(0))),
-            "the quick page finishes first"
-        );
-
-        token.request_stop();
-        let second = next_page_task(&mut join_set, Some(&token), &mut abandon_at).await;
-
-        assert!(
-            matches!(second, NextPageTask::Abandoned),
-            "the slow page must be given up"
-        );
-        let waited = started.elapsed();
-        assert!(
-            waited < Duration::from_secs(1) + IN_FLIGHT_PAGE_GRACE + STOP_POLL_INTERVAL * 2,
-            "the batch was awaited for {waited:?}, past the in-flight grace"
-        );
-        assert!(
-            join_set.join_next().await.is_none() || join_set.is_empty(),
-            "the slow task was aborted"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_page_that_finishes_inside_the_grace_after_a_stop_is_kept() {
-        let token = CancellationToken::new();
-        token.request_stop();
-        let mut join_set = slow_pages(&[2]);
-        let mut abandon_at = None;
-
-        let outcome = next_page_task(&mut join_set, Some(&token), &mut abandon_at).await;
-
-        assert!(matches!(outcome, NextPageTask::Finished(Ok(0))));
-    }
-
-    #[test]
-    fn unread_pages_are_recorded_as_failures_with_the_time_limit_error() {
-        let token = CancellationToken::new();
-        let mut failures = Vec::new();
-        let mut errors = ahash::AHashMap::new();
-
-        mark_pages_unread(
-            Some(&token),
-            [4usize, 2].into_iter(),
-            &mut failures,
-            &mut errors,
-            |page| page == 2,
-        );
-
-        assert_eq!(token.first_unread_page(), Some(3));
-        assert_eq!(failures.len(), 2);
-        assert!(
-            failures
-                .iter()
-                .all(|failure| failure.error == TIME_LIMIT_UNREAD_PAGE_ERROR)
-        );
-        assert!(matches!(errors.get(&4), Some(crate::XbergError::Timeout { .. })));
-        let recovered: Vec<_> = failures
-            .iter()
-            .map(|failure| (failure.page, failure.recovered))
-            .collect();
-        assert!(recovered.contains(&(3, true)) && recovered.contains(&(5, false)));
-    }
-}
+#[path = "pipeline/in_flight_page_tests.rs"]
+mod in_flight_page_tests;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn orientation_retry_page_eligible(
     whole_page_raster: bool,
@@ -11265,181 +10927,8 @@ fn layout_orientation_retry_uses_each_siblings_frame() {
 }
 
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-mod mixed_fallback_furniture_tests {
-    use super::*;
-    use crate::core::config::ContentFilterConfig;
-    use crate::pdf::hierarchy::SegmentData;
-    use crate::pdf::structure::types::{PdfLine, PdfParagraph};
-
-    fn paragraph(text: &str, (left, bottom, right, top): (f32, f32, f32, f32)) -> PdfParagraph {
-        let segment = SegmentData {
-            text: text.to_string(),
-            x: left,
-            y: bottom,
-            width: right - left,
-            height: top - bottom,
-            font_size: 12.0,
-            is_bold: false,
-            is_italic: false,
-            is_monospace: false,
-            baseline_y: bottom,
-            rotation_degrees: 0.0,
-            assigned_role: None,
-            ocr_heading_spans: None,
-            heading_text: None,
-            ink_extent: None,
-            text_style: None,
-            inferred_space_offsets: Vec::new(),
-        };
-        PdfParagraph {
-            text: String::new(),
-            lines: vec![PdfLine {
-                native_scripts: Vec::new(),
-                segments: vec![segment],
-                baseline_y: Some(bottom),
-                dominant_font_size: 12.0,
-                is_bold: false,
-                is_monospace: false,
-                end: Default::default(),
-            }],
-            dominant_font_size: 12.0,
-            heading_level: None,
-            is_bold: false,
-            is_list_item: false,
-            is_code_block: false,
-            is_formula: false,
-            is_page_furniture: false,
-            layout_class: None,
-            layout_region_path: None,
-            ocr_source_spans: Vec::new(),
-            caption_for: None,
-            block_bbox: Some((left, bottom, right, top)),
-            word_count: text.split_whitespace().count(),
-        }
-    }
-
-    fn body_text(index: usize) -> &'static str {
-        match index {
-            0 => "The harbour committee recorded exactly one hundred arrivals for the southern market this evening.",
-            1 => "The orchard committee recorded exactly one hundred shipments for the northern market this morning.",
-            _ => "The railway committee recorded exactly one hundred departures for the western market this afternoon.",
-        }
-    }
-
-    fn text(paragraph: &PdfParagraph) -> String {
-        paragraph
-            .lines
-            .iter()
-            .flat_map(|line| &line.segments)
-            .map(|segment| segment.text.as_str())
-            .collect()
-    }
-
-    /// A page recognition read from a raster stores its paragraphs in raster pixels (here
-    /// 2x the 612x792pt page). The furniture pass must still see the header and the footer
-    /// in the band it knows: the header survives because it is included, the footer goes.
-    #[test]
-    fn raster_scaled_fallback_keeps_the_header_and_drops_the_footer() {
-        let page_numbers = [1u32, 2, 3];
-        let raster: ahash::AHashMap<u32, (u32, u32)> = page_numbers.iter().map(|&page| (page, (1224, 1584))).collect();
-        let mut pages: Vec<Vec<PdfParagraph>> = page_numbers
-            .iter()
-            .map(|&page_number| {
-                vec![
-                    paragraph("ACME ANNUAL REPORT 2026", (100.0, 1500.0, 800.0, 1520.0)),
-                    paragraph(body_text(page_number as usize - 1), (100.0, 700.0, 1100.0, 800.0)),
-                    paragraph(
-                        &format!("CONFIDENTIAL - PAGE {page_number}"),
-                        (100.0, 40.0, 500.0, 60.0),
-                    ),
-                ]
-            })
-            .collect();
-        let header_bbox = pages[0][0].block_bbox;
-
-        strip_fallback_furniture_in_page_points(
-            &mut pages,
-            &page_numbers,
-            &raster,
-            |_| false,
-            |_| (612.0, 792.0),
-            &[792.0; 3],
-            &ContentFilterConfig {
-                include_headers: true,
-                include_footers: false,
-                ..Default::default()
-            },
-        );
-
-        for page in &pages {
-            assert!(
-                page.iter().any(|paragraph| text(paragraph).contains("ACME")),
-                "include_headers keeps the running header: {:?}",
-                page.iter().map(text).collect::<Vec<_>>()
-            );
-            assert!(
-                !page.iter().any(|paragraph| text(paragraph).contains("CONFIDENTIAL")),
-                "the excluded footer must be stripped: {:?}",
-                page.iter().map(text).collect::<Vec<_>>()
-            );
-            assert!(
-                page.iter().any(|paragraph| text(paragraph).contains("committee")),
-                "body text must survive"
-            );
-        }
-        assert_eq!(
-            pages[0][0].block_bbox, header_bbox,
-            "the surviving header geometry must be back in the raster frame"
-        );
-    }
-
-    /// #3898: the mixed route hands the document-global heuristic raster-pixel paragraphs
-    /// (300 dpi, 2550x3300 for a 612x792pt page) with page heights in points. Read against
-    /// 792pt, a form line at pixel y 1600 sits in the top band, so repeating on every page
-    /// it was dropped as running furniture from all but the first.
-    #[test]
-    fn heuristic_furniture_pass_keeps_a_repeated_body_line_read_from_a_raster() {
-        let page_numbers = [1u32, 2, 3, 4];
-        let raster: ahash::AHashMap<u32, (u32, u32)> = page_numbers.iter().map(|&page| (page, (2550, 3300))).collect();
-        let pages: Vec<Vec<PdfParagraph>> = page_numbers
-            .iter()
-            .map(|&page_number| {
-                let mut heading = paragraph(
-                    &format!("Intake Section {page_number}"),
-                    (300.0, 2700.0, 1500.0, 2760.0),
-                );
-                heading.heading_level = Some(2);
-                vec![
-                    heading,
-                    paragraph(body_text(page_number as usize - 1), (300.0, 2400.0, 2250.0, 2600.0)),
-                    paragraph("Field 4:", (300.0, 1600.0, 600.0, 1640.0)),
-                ]
-            })
-            .collect();
-        let config = ExtractionConfig {
-            output_format: crate::core::config::OutputFormat::Markdown,
-            content_filter: Some(ContentFilterConfig::default()),
-            ..ExtractionConfig::default()
-        };
-
-        let doc = heuristically_restructured_ocr_pages_with_furniture_strip(&pages, &[], &config, |pages, filter| {
-            strip_fallback_furniture_in_page_points(
-                pages,
-                &page_numbers,
-                &raster,
-                |_| false,
-                |_| (612.0, 792.0),
-                &[792.0; 4],
-                filter,
-            );
-        })
-        .expect("pages that already carry headings are assembled once the furniture pass ran");
-
-        let plain = crate::rendering::render_plain(&doc);
-        assert_eq!(plain.matches("Field 4:").count(), 4, "{plain}");
-        assert_eq!(plain.matches("Intake Section").count(), 4, "{plain}");
-    }
-}
+#[path = "pipeline/mixed_fallback_furniture_tests.rs"]
+mod mixed_fallback_furniture_tests;
 
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod matched_layer_evidence_tests {
