@@ -19,7 +19,7 @@ impl ReadingOrderStrategy for SimpleStrategy {
         let mut spans_with_index: Vec<_> = spans.into_iter().enumerate().collect();
 
         spans_with_index.sort_by(|(_, a), (_, b)| {
-            let y_cmp = crate::utils::safe_float_cmp(b.bbox.y, a.bbox.y);
+            let y_cmp = crate::utils::safe_float_cmp(b.reading_order_y(), a.reading_order_y());
             if y_cmp != std::cmp::Ordering::Equal {
                 return y_cmp;
             }

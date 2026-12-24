@@ -2298,14 +2298,15 @@ fn resolve_mixed_ocr_routing(
 ) -> crate::Result<MixedOcrRouting> {
     let mut ocr_config_resolved = super::resolve_ocr_config(config).into_owned();
     if probing_hidden_layer {
-        // Without layout the probe publishes literal text and no tables. With layout detection
-        // the page route needs a recognized structured document to apply the layout hints to,
-        // so Tesseract keeps its hOCR-backed output format there. ~keep
+        // The probe keeps the hidden layer's structure for structured output, so its read
+        // carries headings and tables the renderer can keep. Plain output only needs the
+        // flat transcript. ~keep
+        let structured = config.output_format != crate::core::config::OutputFormat::Plain;
         let mut tesseract = crate::types::TesseractConfig {
-            enable_table_detection: false,
+            enable_table_detection: structured,
             ..Default::default()
         };
-        if !mixed_route_layout_active {
+        if !mixed_route_layout_active && !structured {
             tesseract.output_format = "text".to_owned();
         }
         ocr_config_resolved.tesseract_config = Some(tesseract);
@@ -2710,6 +2711,81 @@ impl MixedOcrContext<'_> {
         self.failed_page_errors.insert(page_idx, error);
     }
 
+    /// Admit and render this batch's pages for OCR. With a runtime, the blocking admission hook
+    /// and rasterization run off the extraction task so the time limit can stop waiting for them.
+    async fn render_batch_pages(
+        &self,
+        render_pages: &[usize],
+        security_limits: &crate::extractors::security::SecurityLimits,
+    ) -> crate::Result<(
+        Vec<(usize, image::DynamicImage)>,
+        Vec<(usize, crate::XbergError)>,
+        super::rendering::PageRasterDpis,
+    )> {
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        {
+            let render_doc = std::sync::Arc::clone(&self.render_doc);
+            let page_rotations = self.page_rotations.clone();
+            let pages = render_pages.to_vec();
+            let limits = security_limits.clone();
+            let preprocessing_render_dpi = self.preprocessing_render_dpi;
+            let admission_hook = self.config.render_admission_hook.clone();
+            let images_configs: ahash::AHashMap<usize, Option<crate::core::config::ImageExtractionConfig>> = pages
+                .iter()
+                .map(|&idx| (idx, self.images_for_page(idx).cloned()))
+                .collect();
+            let token = self.config.cancel_token.clone();
+            let wait_token = token.clone();
+            let (rendered, warnings) =
+                crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {
+                    let images_config = |idx: usize| images_configs.get(&idx).and_then(Option::as_ref);
+                    crate::pdf::render::capture_render_warnings(|| {
+                        let admitted_pages = admit_render_pages(
+                            &render_doc,
+                            &pages,
+                            &limits,
+                            images_config,
+                            preprocessing_render_dpi,
+                            admission_hook.as_ref(),
+                        );
+                        crate::extractors::pdf::check_pdf_blocking_stop(token.as_ref())?;
+                        Ok(render_selected_pages_with_image_config(
+                            &render_doc,
+                            &page_rotations,
+                            &admitted_pages,
+                            &limits,
+                            images_config,
+                            preprocessing_render_dpi,
+                        ))
+                    })
+                })
+                .await?;
+            for warning in warnings {
+                crate::pdf::render::record_render_warning(warning);
+            }
+            Ok(rendered)
+        }
+        #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+        {
+            let admitted_pages = admit_render_pages(
+                &self.render_doc,
+                render_pages,
+                security_limits,
+                |idx| self.images_for_page(idx),
+                self.preprocessing_render_dpi,
+                self.config.render_admission_hook.as_ref(),
+            );
+            Ok(render_selected_pages_with_image_config(
+                &self.render_doc,
+                &self.page_rotations,
+                &admitted_pages,
+                security_limits,
+                |idx| self.images_for_page(idx),
+                self.preprocessing_render_dpi,
+            ))
+        }
+    }
+
     /// Render and read one batch. Returns `false` when the caller asked the loop to stop.
     async fn run_page_batch(&mut self, batch_start: usize) -> OcrRunResult<bool> {
         // The extraction time limit asks for the pages read so far: the pages of the batches
@@ -2755,60 +2831,46 @@ impl MixedOcrContext<'_> {
         let render_pages: &[usize] = &batch_pages;
 
         #[cfg(feature = "layout-detection")]
-        let (page_images, render_failures, batch_raster_dpis) = {
-            if let Some(images) = self.layout_images_for_mixed() {
-                let mut page_images = Vec::with_capacity(batch_end - batch_start);
-                let mut render_failures = Vec::new();
-                for &page_idx in render_pages {
-                    match images.get(page_idx) {
-                        Some(image) => page_images.push((page_idx, image.clone())),
-                        None => render_failures.push((
-                            page_idx,
-                            crate::XbergError::Ocr {
-                                message: format!("prepared layout image missing for page {}", page_idx + 1),
-                                source: None,
-                            },
-                        )),
-                    }
+        let batch_render = if let Some(images) = self.layout_images_for_mixed() {
+            let mut page_images = Vec::with_capacity(batch_end - batch_start);
+            let mut render_failures = Vec::new();
+            for &page_idx in render_pages {
+                match images.get(page_idx) {
+                    Some(image) => page_images.push((page_idx, image.clone())),
+                    None => render_failures.push((
+                        page_idx,
+                        crate::XbergError::Ocr {
+                            message: format!("prepared layout image missing for page {}", page_idx + 1),
+                            source: None,
+                        },
+                    )),
                 }
-                (page_images, render_failures, super::rendering::PageRasterDpis::new())
-            } else {
-                let admitted_pages = admit_render_pages(
-                    &self.render_doc,
-                    render_pages,
-                    &security_limits,
-                    |idx| self.images_for_page(idx),
-                    self.preprocessing_render_dpi,
-                    self.config.render_admission_hook.as_ref(),
-                );
-                render_selected_pages_with_image_config(
-                    &self.render_doc,
-                    &self.page_rotations,
-                    &admitted_pages,
-                    &security_limits,
-                    |idx| self.images_for_page(idx),
-                    self.preprocessing_render_dpi,
-                )
             }
+            Ok((page_images, render_failures, super::rendering::PageRasterDpis::new()))
+        } else {
+            self.render_batch_pages(render_pages, &security_limits).await
         };
         #[cfg(not(feature = "layout-detection"))]
-        let (page_images, render_failures, batch_raster_dpis) = {
-            let admitted_pages = admit_render_pages(
-                &self.render_doc,
-                render_pages,
-                &security_limits,
-                |idx| self.images_for_page(idx),
-                self.preprocessing_render_dpi,
-                self.config.render_admission_hook.as_ref(),
-            );
-            render_selected_pages_with_image_config(
-                &self.render_doc,
-                &self.page_rotations,
-                &admitted_pages,
-                &security_limits,
-                |idx| self.images_for_page(idx),
-                self.preprocessing_render_dpi,
-            )
+        let batch_render = self.render_batch_pages(render_pages, &security_limits).await;
+        let (page_images, render_failures, batch_raster_dpis) = match batch_render {
+            Ok(rendered) => rendered,
+            Err(crate::XbergError::Cancelled) => return Err(crate::XbergError::Cancelled.into()),
+            Err(error) => {
+                let time_limit = self
+                    .config
+                    .cancel_token
+                    .as_ref()
+                    .filter(|token| token.time_limit_reached())
+                    .cloned();
+                if let Some(token) = time_limit {
+                    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                    token.request_stop();
+                    let pending: Vec<usize> = self.page_indices[batch_start..].to_vec();
+                    self.mark_pages_unread(Some(token), pending.into_iter());
+                    return Ok(false);
+                }
+                return Err(error.into());
+            }
         };
         self.raster_dpis.extend(batch_raster_dpis);
         let mut budget_refused: Vec<(usize, crate::XbergError)> = Vec::new();
@@ -3292,6 +3354,7 @@ impl MixedOcrContext<'_> {
                             images_config: self.images_for_page(idx).cloned(),
                             preprocessing_dpi: preprocessing_render_dpi,
                             admission_hook: self.config.render_admission_hook.clone(),
+                            cancel_token: config.cancel_token.clone(),
                         },
                     );
                     continue;
@@ -3304,9 +3367,16 @@ impl MixedOcrContext<'_> {
                     // blocking worker that rendered them.
                     let (retry_images, retry_failures, retry_dpis, retry_warnings) = match *rendered {
                         Ok(rendered) => rendered,
+                        Err(crate::XbergError::Cancelled) => {
+                            return Err(crate::XbergError::Cancelled.into());
+                        }
                         Err(error) => {
                             pending_pages.remove(&idx);
-                            self.record_page_failure(idx, error);
+                            if let Some(token) = self.time_limit_token() {
+                                self.mark_pages_unread(Some(token), std::iter::once(idx));
+                            } else {
+                                self.record_page_failure(idx, error);
+                            }
                             continue;
                         }
                     };
@@ -3756,7 +3826,11 @@ impl MixedOcrContext<'_> {
                 .read()
                 .is_builtin_tesseract(backend)
                 && self.use_khmer_hint(*page_idx, whole_page_raster);
-            let config_clone = config_clone.into_owned();
+            let mut config_clone = config_clone.into_owned();
+            crate::core::config::ocr::stamp_page_number_hint(
+                &mut config_clone,
+                u32::try_from(*page_idx + 1).unwrap_or(u32::MAX),
+            );
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             let normal_page_config = self
                 .sparse_glyph_pages
@@ -4078,13 +4152,18 @@ impl MixedOcrContext<'_> {
                 detection_for_mixed_route_page(self.layout_detections_for_mixed(), *page_idx).is_some();
             #[cfg(not(feature = "layout-detection"))]
             let layout_assembly = false;
-            let config_for_page = ocr_config_with_page_rotation_hint(
+            let mut config_for_page = ocr_config_with_page_rotation_hint(
                 &self.ocr_config_owned,
                 page_rotation_degrees,
                 source_dpi,
                 whole_page_raster,
                 self.single_block_pages.contains(&(*page_idx as u32 + 1)),
                 layout_assembly,
+            )
+            .into_owned();
+            crate::core::config::ocr::stamp_page_number_hint(
+                &mut config_for_page,
+                u32::try_from(*page_idx + 1).unwrap_or(u32::MAX),
             );
             let (upright_data, upright_width, upright_height, correction_degrees) = match upright_raster_for_backend(
                 data,
@@ -4107,7 +4186,7 @@ impl MixedOcrContext<'_> {
                 let retained_bytes = retained_ocr_source_bytes(data, &upright_data, 0);
                 let (original, effective) = crate::extractors::image::reserve_retained_ocr_raster(
                     backend,
-                    (ocr_config_resolved, config_for_page.into_owned()),
+                    (ocr_config_resolved, config_for_page),
                     retained_bytes,
                 )?;
                 crate::extractors::image::process_whole_page_ocr_with_sparse_retry(
@@ -5221,22 +5300,23 @@ impl MixedOcrContext<'_> {
                     // no low-confidence or dictionary-noise verdict. The fragmentation signal does not
                     // veto it: a table of numbers is mostly short tokens. ~keep
                     // The layer is a transcript of the picture, not a text of its own, when its words lie on the
-                    // words of the read. A label laid over a picture replaces nothing. ~keep
+                    // words of the read or it is page-sized despite being displaced or re-set. A short label laid
+                    // over a picture replaces nothing. ~keep
                     && !(self.probing_hidden_layer
-                        && super::hidden_layer::layer_is_transcript_of_picture(
-                            self.hidden_layer_alignment.get(&page).copied(),
-                        )
                         && self
                             .native_text
                             .get(boundary.byte_start..boundary.byte_end)
                             .is_some_and(|native| {
-                                super::hidden_layer::confident_read_replaces_layer(
-                                    self.low_confidence_pages.contains(&page),
-                                    self.dictionary_noise_pages.contains(&page),
-                                    self.ocr_confidence_by_page.get(&page).and_then(|confidence| confidence.score),
-                                    native,
-                                    text,
-                                )
+                                (super::hidden_layer::layer_is_transcript_of_picture(
+                                    self.hidden_layer_alignment.get(&page).copied(),
+                                ) || super::hidden_layer::layer_is_page_sized(native, text))
+                                    && super::hidden_layer::confident_read_replaces_layer(
+                                        self.low_confidence_pages.contains(&page),
+                                        self.dictionary_noise_pages.contains(&page),
+                                        self.ocr_confidence_by_page.get(&page).and_then(|confidence| confidence.score),
+                                        native,
+                                        text,
+                                    )
                             }))
                 {
                     // A read that adds words but lacks a native line keeps the page: the missing native

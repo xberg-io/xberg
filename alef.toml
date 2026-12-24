@@ -5,10 +5,10 @@
 # re-run of `alef all` produces an empty diff, which is the check that hold existed
 # for. 0.83.0 additionally fixes the php/napi/pyo3 mirror defaults, the elixir bytes
 # hop and the typescript/wasm mock-url builder that this repo's e2e legs were red on.
-# 1.0.0 maps bytes::Bytes across bindings (alef#1178) and emits Python to_json for eligible classes,
-# though ExtractedDocument/ExtractionResult stay blocked on alef#1219 (xberg#4358).
-# ~keep
-alef_version = "1.0.0"
+# 1.0.0 maps bytes::Bytes across bindings (alef#1178) and emits Python to_json for eligible classes.
+# 1.0.1 emits Python to_json for ExtractedDocument/ExtractionResult with serde-skipped,
+# binding-excluded private fields (alef#1219, xberg#4358). ~keep
+alef_version = "1.0.1"
 # Alef 0.115.5 emits a redundant PathBuf conversion closure in the Dart bridge. ~keep
 # Alef 1.0.0 emits `b"...\0".as_ptr() as *const c_char` in napi carried-state
 # descriptors and `Clone::clone` for a copied bool in the Dart bridge, which current

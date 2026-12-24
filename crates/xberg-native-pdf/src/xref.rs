@@ -562,7 +562,7 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
     // Read only until "trailer" or "startxref" instead of the entire remaining file.
     // For linearized PDFs, the first xref may be near byte 0, and read_to_end would
     // load the entire file (e.g., 375MB) just to parse an 8-entry xref table. ~keep
-    let lines = read_until_trailer(reader).map_err(|_| {
+    let data = read_until_trailer(reader).map_err(|_| {
         tracing::error!(
             operation = "read_xref_lines",
             error_code = "io_error",
@@ -570,6 +570,11 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
         );
         Error::InvalidXref
     })?;
+    let raw_lines = split_lines_bytes(&data);
+    let lines: Vec<String> = raw_lines
+        .iter()
+        .map(|line| String::from_utf8_lossy(line).into_owned())
+        .collect();
 
     tracing::debug!(count = lines.len(), "parse_traditional_xref: read lines");
 
@@ -710,22 +715,24 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
         }
     }
 
-    // Parse the trailer dictionary from the remaining lines.
-    // After the "trailer" keyword, the lines contain the trailer dict (e.g., "<< /Size 100 /Root 1 0 R /Prev 12345 >>").
-    // We concatenate remaining lines and parse the dictionary so that /Prev and other
-    // trailer entries are available via xref.trailer(). ~keep
-    let remaining_text: String = lines[line_idx..].join("\n");
-    if !remaining_text.trim().is_empty() {
-        let trimmed = remaining_text.trim();
-        if (trimmed.starts_with("<<")
-            || trimmed.starts_with("<< ")
-            || trimmed.starts_with("<<\n")
-            || trimmed.starts_with("<<\r"))
-            && let Ok((_, trailer_obj)) = parse_object(trimmed.as_bytes())
-            && let Some(dict) = trailer_obj.as_dict()
-        {
-            xref.set_trailer(dict.clone());
+    // Parse the trailer dictionary from the original bytes, not a lossily
+    // decoded copy: literal /ID and /Encrypt (/O, /U) strings can contain
+    // arbitrary bytes, and replacing invalid UTF-8 with U+FFFD corrupts the
+    // key-derivation inputs. ~keep
+    let mut remaining_bytes = Vec::new();
+    for (index, line) in raw_lines[line_idx..].iter().enumerate() {
+        if index > 0 {
+            remaining_bytes.push(b'\n');
         }
+        remaining_bytes.extend_from_slice(line);
+    }
+    let trimmed = remaining_bytes.trim_ascii();
+    if !trimmed.is_empty()
+        && trimmed.starts_with(b"<<")
+        && let Ok((_, trailer_obj)) = parse_object(trimmed)
+        && let Some(dict) = trailer_obj.as_dict()
+    {
+        xref.set_trailer(dict.clone());
     }
 
     if malformed_entry_count > 0 {
@@ -1061,6 +1068,42 @@ fn read_int(bytes: &[u8]) -> u64 {
     result
 }
 
+/// Split raw bytes into lines, handling all PDF line ending styles (LF, CRLF, CR).
+///
+/// Unlike [`split_lines`], this preserves the exact bytes of every line. Trailer
+/// dictionaries must be parsed from the original bytes because literal strings
+/// may hold non-UTF-8 values that `from_utf8_lossy` would corrupt.
+fn split_lines_bytes(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\r' => {
+                lines.push(&bytes[start..i]);
+                i += if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+                    2
+                } else {
+                    1
+                };
+                start = i;
+            }
+            b'\n' => {
+                lines.push(&bytes[start..i]);
+                i += 1;
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+
+    if start < bytes.len() {
+        lines.push(&bytes[start..]);
+    }
+    lines
+}
+
 /// Split a string into lines, handling all PDF line ending styles (LF, CRLF, CR).
 ///
 /// Standard .lines() only handles LF and CRLF, but some PDFs use
@@ -1116,7 +1159,7 @@ fn split_lines(text: &str) -> Vec<String> {
 /// linearized PDFs where the first xref is near byte 0. Instead, we read in
 /// chunks and search for the "trailer" keyword in raw bytes, which correctly
 /// handles all line ending styles (CR, LF, CRLF).
-fn read_until_trailer<R: Read + Seek>(reader: &mut R) -> std::io::Result<Vec<String>> {
+fn read_until_trailer<R: Read + Seek>(reader: &mut R) -> std::io::Result<Vec<u8>> {
     // Read in chunks until we find "trailer" keyword followed by a dict,
     // followed by "startxref" or ">>" closing the dict.
     // Most xref tables are <1MB. We cap at 32MB to prevent runaway reads. ~keep
@@ -1138,18 +1181,12 @@ fn read_until_trailer<R: Read + Seek>(reader: &mut R) -> std::io::Result<Vec<Str
             break;
         }
 
-        if let Some(trailer_pos) = find_bytes(&data, b"trailer") {
-            let after_trailer = &data[trailer_pos + 7..];
-            if let Some(dict_end) = find_bytes(after_trailer, b">>") {
-                let after_dict = &after_trailer[dict_end + 2..];
-                if find_bytes(after_dict, b"startxref").is_some() || after_dict.len() > 20 {
-                    found_end = true;
-                    // Truncate to just past the trailer dict + a bit more ~keep
-                    let end_pos = trailer_pos + 7 + dict_end + 2 + 50.min(after_dict.len());
-                    data.truncate(end_pos);
-                    break;
-                }
-            }
+        if let Some(dict_end) = find_trailer_dict_end(&data) {
+            found_end = true;
+            // Truncate to just past the trailer dict + a bit more ~keep
+            let end_pos = dict_end + 50.min(data.len() - dict_end);
+            data.truncate(end_pos);
+            break;
         }
 
         if total_read >= MAX_TOTAL {
@@ -1165,8 +1202,7 @@ fn read_until_trailer<R: Read + Seek>(reader: &mut R) -> std::io::Result<Vec<Str
         );
     }
 
-    let text = String::from_utf8_lossy(&data);
-    Ok(split_lines(&text))
+    Ok(data)
 }
 
 // Xref streams this thread decoded, so a test can prove a rejection happened before decoding without timing it. ~keep
@@ -1178,6 +1214,124 @@ thread_local! {
 /// Find the position of a byte pattern in a byte slice.
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Find the byte offset just past the closing `>>` of the first `trailer`
+/// keyword followed by a PDF dictionary.
+///
+/// A `trailer` word can appear earlier inside a comment or xref data, so each
+/// occurrence is tried in turn. Nested dictionaries (e.g. an in-place
+/// `/Encrypt` dictionary with `/CF << ... >>`) and `>>` inside literal or hex
+/// strings must not end the trailer early, so the dictionary structure is
+/// scanned rather than looking for the first `>>` pair.
+fn find_trailer_dict_end(data: &[u8]) -> Option<usize> {
+    const KEYWORD: &[u8] = b"trailer";
+    let mut search_from = 0;
+    while search_from + KEYWORD.len() <= data.len() {
+        let relative = find_bytes(&data[search_from..], KEYWORD)?;
+        let keyword_pos = search_from + relative;
+        let after_keyword = keyword_pos + KEYWORD.len();
+        search_from = after_keyword;
+        if is_in_comment(data, keyword_pos) {
+            continue;
+        }
+        if let Some(open) = find_dict_open_after_keyword(data, after_keyword) {
+            return scan_dict_end(data, open);
+        }
+    }
+    None
+}
+
+/// Whether `pos` lies after a `%` comment marker on its line.
+fn is_in_comment(data: &[u8], pos: usize) -> bool {
+    let line_start = data[..pos]
+        .iter()
+        .rposition(|&byte| byte == b'\r' || byte == b'\n')
+        .map_or(0, |newline| newline + 1);
+    data[line_start..pos].contains(&b'%')
+}
+
+/// Skip whitespace and `%` comments after the `trailer` keyword, returning the
+/// offset of the opening `<<`. Returns `None` if another token comes first.
+fn find_dict_open_after_keyword(data: &[u8], mut i: usize) -> Option<usize> {
+    while i < data.len() {
+        match data[i] {
+            b'%' => i = skip_comment(data, i),
+            b'<' if data.get(i + 1) == Some(&b'<') => return Some(i),
+            b if b.is_ascii_whitespace() => i += 1,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Skip a `%` comment up to and including its line ending, or to the end of data.
+fn skip_comment(data: &[u8], mut i: usize) -> usize {
+    while i < data.len() && data[i] != b'\r' && data[i] != b'\n' {
+        i += 1;
+    }
+    i
+}
+
+/// Skip a literal string starting at `(` with nested parentheses and escapes,
+/// returning the offset just past its closing `)`.
+fn skip_literal_string(data: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    let mut depth = 1usize;
+    while i < data.len() && depth > 0 {
+        match data[i] {
+            b'\\' => i += 2,
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    (depth == 0).then_some(i)
+}
+
+/// Skip a hex string starting at `<`, returning the offset just past its `>`.
+fn skip_hex_string(data: &[u8], start: usize) -> Option<usize> {
+    let mut i = start + 1;
+    while i < data.len() {
+        if data[i] == b'>' {
+            return Some(i + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Scan a PDF dictionary starting at its opening `<<`, returning the offset
+/// just past the matching `>>`.
+fn scan_dict_end(data: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut i = open + 2;
+    while i < data.len() {
+        match data[i] {
+            b'(' => i = skip_literal_string(data, i)?,
+            b'<' if data.get(i + 1) == Some(&b'<') => {
+                depth += 1;
+                i += 2;
+            }
+            b'<' => i = skip_hex_string(data, i)?,
+            b'>' if data.get(i + 1) == Some(&b'>') => {
+                depth -= 1;
+                i += 2;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            b'%' => i = skip_comment(data, i),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -1956,5 +2110,42 @@ mod tests {
     fn test_xref_entry_type_debug() {
         let debug = format!("{:?}", XRefEntryType::Compressed);
         assert!(debug.contains("Compressed"));
+    }
+
+    #[test]
+    fn find_trailer_dict_end_skips_nested_dicts_and_literal_double_angle() {
+        let data = b"trailer\n<< /Encrypt << /CF << /StdCF << /CFM /AESV2 >> >> >> \
+            /ID [(AB>>CD>>EF>>GH>>)] >>\nstartxref\n0\n%%EOF\n";
+
+        let end = find_trailer_dict_end(data).unwrap();
+
+        assert_eq!(&data[end..], b"\nstartxref\n0\n%%EOF\n");
+    }
+
+    #[test]
+    fn find_trailer_dict_end_handles_hex_string_adjacent_to_dict_close() {
+        let data = b"trailer\n<< /Size 3 /ID [<4142>] /Encrypt << /O <4344>>>>>\nstartxref\n0\n";
+
+        let end = find_trailer_dict_end(data).unwrap();
+
+        assert_eq!(&data[end..], b"\nstartxref\n0\n");
+    }
+
+    #[test]
+    fn read_until_trailer_skips_trailer_word_in_earlier_comment() {
+        let mut pdf = b"xref\n0 1\n0000000000 65535 f \n% trailer is named in this comment\n% trailer\n\
+            << /Fake 1 >>\ntrailer\n<< /Size 1 >>\nstartxref\n0\n%%EOF\n"
+            .to_vec();
+        pdf.extend(std::iter::repeat_n(b'X', 4096));
+
+        let data = read_until_trailer(&mut Cursor::new(pdf)).unwrap();
+
+        let text = String::from_utf8_lossy(&data);
+        assert!(text.contains("<< /Size 1 >>"), "trailer dictionary was not read");
+        assert!(
+            data.len() < 512,
+            "read {} bytes past the trailer dictionary",
+            data.len()
+        );
     }
 }
