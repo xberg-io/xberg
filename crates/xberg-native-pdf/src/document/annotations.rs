@@ -5,6 +5,7 @@
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
 use super::*;
+use std::collections::hash_map::Entry;
 
 impl PdfDocument {
     /// Parse font size from a /DA (Default Appearance) string.
@@ -82,6 +83,9 @@ impl PdfDocument {
         };
 
         let mut entries = Vec::new();
+        // Listing one annotation again copies all of it again, so repeats are charged. ~keep
+        let mut sizes = std::collections::HashMap::new();
+        let budget = AtomicUsize::new(crate::annotations::REFERENCED_VALUE_BUDGET);
         for (index, annot_obj) in annots.iter().enumerate() {
             let Object::Reference(annot_ref) = annot_obj else {
                 continue;
@@ -92,9 +96,19 @@ impl PdfDocument {
             if object.as_dict().is_none() {
                 continue;
             }
+            match sizes.entry(*annot_ref) {
+                Entry::Vacant(first) => {
+                    first.insert(crate::annotations::copy_size(&object));
+                }
+                Entry::Occupied(size) => {
+                    if !crate::annotations::may_copy(&budget, true, *size.get()) {
+                        continue;
+                    }
+                }
+            }
             entries.push(crate::annotations::CachedAnnotation::new(index, object));
         }
-        let summary = std::sync::Arc::new(crate::annotations::PageAnnotationSummary::new(entries));
+        let summary = std::sync::Arc::new(crate::annotations::PageAnnotationSummary::new(entries, budget));
         #[cfg(test)]
         self.annotation_summary_build_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -418,7 +432,7 @@ impl PdfDocument {
             }
 
             let text = {
-                if let Some(t) = self.annotation_contents(dict, false, &budget) {
+                if let Ok(Some(t)) = self.annotation_contents(dict, false, &budget) {
                     t
                 } else {
                     match self.extract_text_from_ap_stream(dict) {
@@ -637,7 +651,7 @@ impl PdfDocument {
                     continue;
                 }
                 "freetext" | "stamp" => {
-                    annot_texts.extend(self.annotation_contents(dict, false, &budget));
+                    annot_texts.extend(self.annotation_contents(dict, false, &budget).unwrap_or_default());
                 }
                 // Text (sticky-note) /Contents is reviewer popup comment text, not
                 // visible page content — skip to avoid injecting popup notes. ~keep
@@ -659,7 +673,7 @@ impl PdfDocument {
                 // Link /Contents is an accessibility alternate description (§12.5.6.5).
                 // Treated as supplementary text on pages with no body content. ~keep
                 "link" => {
-                    annot_texts.extend(self.annotation_contents(dict, false, &budget));
+                    annot_texts.extend(self.annotation_contents(dict, false, &budget).unwrap_or_default());
                 }
                 // Popup annotations — per §12.5.6.14 Table 183, the parent
                 // annotation's /Contents overrides the popup's own /Contents. ~keep
@@ -668,15 +682,21 @@ impl PdfDocument {
                         .get("Parent")
                         .and_then(|o| o.as_reference())
                         .and_then(|parent_ref| self.load_object_shared(parent_ref).ok());
-                    let contents = parent
+                    let inherited = parent
                         .as_deref()
                         .and_then(Object::as_dict)
-                        .and_then(|parent_dict| self.annotation_contents(parent_dict, true, &budget))
-                        .or_else(|| self.annotation_contents(dict, false, &budget));
-                    annot_texts.extend(contents);
+                        .map_or(Ok(None), |parent_dict| {
+                            self.annotation_contents(parent_dict, true, &budget)
+                        });
+                    // The parent's text wins even when it cannot be copied. ~keep
+                    let contents = match inherited {
+                        Ok(None) => self.annotation_contents(dict, false, &budget),
+                        other => other,
+                    };
+                    annot_texts.extend(contents.unwrap_or_default());
                 }
                 _ => {
-                    annot_texts.extend(self.annotation_contents(dict, false, &budget));
+                    annot_texts.extend(self.annotation_contents(dict, false, &budget).unwrap_or_default());
                 }
             }
 

@@ -153,8 +153,9 @@ fn a_large_address_reached_by_reference_is_copied_a_bounded_number_of_times() {
 #[test]
 fn a_field_value_inherited_from_one_parent_is_copied_a_bounded_number_of_times() {
     let annotation = "<< /Type /Annot /Subtype /Widget /Rect [10 10 20 20] /Parent 21 0 R >>".to_string();
-    let parent = format!("<< /FT /Tx /V {} >>", large_string());
-    let parsed = page_of(&vec![annotation; 17], &[parent])
+    let parent = format!("<< /FT /Tx /V {} /Parent 22 0 R >>", large_string());
+    let grandparent = "<< /V (Stale) >>".to_string();
+    let parsed = page_of(&vec![annotation; 17], &[parent, grandparent])
         .get_annotations(0)
         .expect("annotations");
     assert_eq!(parsed.iter().filter(|a| a.field_value.is_some()).count(), 16);
@@ -162,12 +163,14 @@ fn a_field_value_inherited_from_one_parent_is_copied_a_bounded_number_of_times()
 
 #[test]
 fn contents_inherited_from_one_popup_parent_are_copied_a_bounded_number_of_times() {
-    let annotation = "<< /Type /Annot /Subtype /Popup /Rect [10 10 20 20] /Parent 21 0 R >>".to_string();
+    let annotation =
+        "<< /Type /Annot /Subtype /Popup /Rect [10 10 20 20] /Parent 21 0 R /Contents (Fallback) >>".to_string();
     let parent = format!("<< /Contents {} >>", large_string());
     let doc = page_of(&vec![annotation; 17], &[parent]);
     let text = doc.extract_text(0).expect("text");
     let copies = text.len() / ((1 << 20) - 1024);
     assert_eq!(copies, 16);
+    assert!(!text.contains("Fallback"));
 }
 
 #[test]
@@ -191,4 +194,27 @@ fn referenced_flags_hide_field_values_and_link_descriptions() {
     assert!(text.contains("ShownLink"), "{text:?}");
     assert!(!text.contains("HiddenField"), "{text:?}");
     assert!(!text.contains("HiddenLink"), "{text:?}");
+}
+
+#[test]
+fn one_annotation_listed_many_times_is_copied_a_bounded_number_of_times() {
+    let annots = "4 0 R ".repeat(40);
+    let objects = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (
+            3,
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [{annots}] >>"),
+        ),
+        (
+            4,
+            format!(
+                "<< /Type /Annot /Subtype /Square /Rect [10 10 20 20] /Contents {} >>",
+                large_string()
+            ),
+        ),
+    ];
+    let doc = PdfDocument::from_bytes(build_pdf_from_objects(&objects)).expect("open PDF");
+    // The first listing is free and 16 repeats fit the budget. ~keep
+    assert_eq!(doc.get_annotations(0).expect("annotations").len(), 17);
 }

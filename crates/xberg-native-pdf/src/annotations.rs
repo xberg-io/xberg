@@ -21,8 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
 mod entries;
-pub(crate) use entries::REFERENCED_VALUE_BUDGET;
-use entries::may_copy;
+pub(crate) use entries::{REFERENCED_VALUE_BUDGET, copy_size, may_copy};
 mod geometry;
 pub use geometry::{MeasureDictionary, PageViewport, PolygonAnnotation};
 
@@ -400,6 +399,8 @@ impl PdfDocument {
         if ft.is_some() && field_flags.is_some() && field_value.is_some() && default_value.is_some() {
             return;
         }
+        // A nearer value that cannot be copied still hides the ones further up. ~keep
+        let (mut type_refused, mut value_refused, mut default_refused) = (false, false, false);
         let mut parent_ref = dict
             .get("Parent")
             .and_then(|p| if let Object::Reference(r) = p { Some(*r) } else { None });
@@ -415,8 +416,12 @@ impl PdfDocument {
             let Some(parent_dict) = parent_obj.as_dict() else {
                 break;
             };
-            if ft.is_none() && shared(parent_dict.get("FT")) {
-                *ft = parent_dict.get("FT").and_then(|f| f.as_name()).map(|s| s.to_string());
+            if ft.is_none() && !type_refused {
+                if shared(parent_dict.get("FT")) {
+                    *ft = parent_dict.get("FT").and_then(|f| f.as_name()).map(|s| s.to_string());
+                } else {
+                    type_refused = true;
+                }
             }
             if field_flags.is_none() {
                 *field_flags = parent_dict.get("Ff").and_then(|f| match f {
@@ -424,11 +429,19 @@ impl PdfDocument {
                     _ => None,
                 });
             }
-            if field_value.is_none() && shared(parent_dict.get("V")) {
-                *field_value = Self::parse_string_value(parent_dict.get("V"));
+            if field_value.is_none() && !value_refused {
+                if shared(parent_dict.get("V")) {
+                    *field_value = Self::parse_string_value(parent_dict.get("V"));
+                } else {
+                    value_refused = true;
+                }
             }
-            if default_value.is_none() && shared(parent_dict.get("DV")) {
-                *default_value = Self::parse_string_value(parent_dict.get("DV"));
+            if default_value.is_none() && !default_refused {
+                if shared(parent_dict.get("DV")) {
+                    *default_value = Self::parse_string_value(parent_dict.get("DV"));
+                } else {
+                    default_refused = true;
+                }
             }
             parent_ref = parent_dict
                 .get("Parent")

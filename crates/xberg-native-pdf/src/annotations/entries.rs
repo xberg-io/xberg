@@ -12,18 +12,41 @@ pub(crate) const REFERENCED_VALUE_BUDGET: usize = 16 * 1024 * 1024;
 
 /// Whether `bytes` of a value may be copied. Only what is reached through a reference is charged:
 /// a direct value costs no more than the file holds it. ~keep
-pub(super) fn may_copy(budget: &AtomicUsize, referenced: bool, bytes: usize) -> bool {
+pub(crate) fn may_copy(budget: &AtomicUsize, referenced: bool, bytes: usize) -> bool {
     !referenced || take_budget(budget, bytes)
 }
 
 fn take_budget(budget: &AtomicUsize, bytes: usize) -> bool {
-    let Some(left) = budget.load(Ordering::Relaxed).checked_sub(bytes) else {
-        tracing::warn!(bytes, "annotation entry given by reference skipped: copy budget spent");
-        return false;
-    };
-    budget.store(left, Ordering::Relaxed);
-    true
+    // One update, so two threads reading a page cannot spend the same bytes. ~keep
+    let taken = budget
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(bytes))
+        .is_ok();
+    if !taken {
+        tracing::warn!(bytes, "annotation value skipped: copy budget spent");
+    }
+    taken
 }
+
+/// Roughly what one deep copy of `object` costs. References are not followed. ~keep
+pub(crate) fn copy_size(object: &Object) -> usize {
+    let entries = |dict: &HashMap<String, Object>| {
+        dict.iter()
+            .map(|(key, value)| key.len() + size_of::<Object>() + copy_size(value))
+            .sum()
+    };
+    match object {
+        Object::String(bytes) => bytes.len(),
+        Object::Name(name) => name.len(),
+        Object::Array(items) => items.iter().map(|item| size_of::<Object>() + copy_size(item)).sum(),
+        Object::Dictionary(dict) => entries(dict),
+        Object::Stream { dict, data } => entries(dict) + data.len(),
+        _ => 0,
+    }
+}
+
+/// A value was left out because the page's copy budget is spent.
+#[derive(Debug)]
+pub(crate) struct CopyBudgetSpent;
 
 impl PdfDocument {
     /// The annotation dictionary with the entries read by value resolved: each may be an
@@ -82,21 +105,28 @@ impl PdfDocument {
     }
 
     /// The trimmed, non-empty `/Contents` of an annotation, direct or referenced. `referenced`
-    /// says that `dict` was itself reached through a reference other annotations may share. ~keep
+    /// says that `dict` was itself reached through a reference other annotations may share.
+    /// `Err` means there is text but the budget cannot take another copy of it. ~keep
     pub(crate) fn annotation_contents(
         &self,
         dict: &HashMap<String, Object>,
         referenced: bool,
         budget: &AtomicUsize,
-    ) -> Option<String> {
-        let entry = dict.get("Contents")?;
-        let resolved = self.resolve_borrowed(entry).ok()?;
-        let bytes = resolved.as_string()?;
+    ) -> Result<Option<String>, CopyBudgetSpent> {
+        let Some(entry) = dict.get("Contents") else {
+            return Ok(None);
+        };
+        let Ok(resolved) = self.resolve_borrowed(entry) else {
+            return Ok(None);
+        };
+        let Some(bytes) = resolved.as_string() else {
+            return Ok(None);
+        };
         if !may_copy(budget, referenced || entry.as_reference().is_some(), bytes.len()) {
-            return None;
+            return Err(CopyBudgetSpent);
         }
         let decoded = crate::object::decode_pdf_text_string(bytes);
         let trimmed = decoded.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_string())
+        Ok((!trimmed.is_empty()).then(|| trimmed.to_string()))
     }
 }

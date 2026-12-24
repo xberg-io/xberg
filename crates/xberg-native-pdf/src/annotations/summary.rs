@@ -25,10 +25,11 @@ pub(crate) struct CachedAnnotation {
 }
 
 impl PageAnnotationSummary {
-    pub(crate) fn new(entries: Vec<CachedAnnotation>) -> Self {
+    /// `referenced_budget` is what building the list left of the page's copy budget.
+    pub(crate) fn new(entries: Vec<CachedAnnotation>, referenced_budget: AtomicUsize) -> Self {
         Self {
             entries,
-            referenced_budget: AtomicUsize::new(super::REFERENCED_VALUE_BUDGET),
+            referenced_budget,
         }
     }
 
