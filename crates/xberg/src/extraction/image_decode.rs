@@ -682,9 +682,34 @@ fn visible_pixels_are_one_color(rgba: &image::RgbaImage) -> bool {
     })
 }
 
+/// Whether the fully transparent pixels are mostly light, which means the picture was authored
+/// on a light canvas and its stored hidden colour is the page colour rather than filler black.
+#[cfg(all(
+    feature = "image-encode",
+    any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    )
+))]
+fn hidden_canvas_is_light(rgba: &image::RgbaImage) -> bool {
+    let (light, total) = rgba
+        .pixels()
+        .filter(|pixel| pixel[3] == 0)
+        .fold((0usize, 0usize), |(light, total), pixel| {
+            let [r, g, b, _] = pixel.0.map(u64::from);
+            let is_light = (299 * r + 587 * g + 114 * b) / 1000 >= LIGHT_INK_LUMA;
+            (light + usize::from(is_light), total + 1)
+        });
+    total > 0 && light * 2 > total
+}
+
 /// Background for a content-bearing transparent picture: it contrasts with ink of one polarity
 /// and uses [`MIXED_INK_BACKGROUND`] when dark and light ink both appear. Transparent pixels of a
 /// dark-on-black picture therefore become white, while a picture with light ink keeps it visible.
+/// When dark and light ink both appear, a picture whose hidden canvas is light gets white instead,
+/// because its opaque white areas are the page background rather than light ink, as in a plot saved
+/// with transparent margins. Light ink alone keeps black, since a light hidden canvas must not make
+/// light-only labels invisible on white.
 #[cfg(all(
     feature = "image-encode",
     any(
@@ -705,6 +730,7 @@ fn content_background(rgba: &image::RgbaImage) -> u16 {
     match (dark, light) {
         (true, false) => u16::from(u8::MAX),
         (false, true) => 0,
+        (true, true) if hidden_canvas_is_light(rgba) => u16::from(u8::MAX),
         (true, true) => u16::from(MIXED_INK_BACKGROUND),
         (false, false) => u16::from(u8::MAX),
     }
