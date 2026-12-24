@@ -749,7 +749,10 @@ impl PdfDocument {
             }
             objstms_found += 1;
 
-            let direct_parms = self.resolve_lzw_decode_parms(&stream_obj);
+            // A malformed stream must not load its parameter objects: that can inflate further streams. ~keep
+            let direct_parms = crate::objstm::object_stream_layout(&stream_obj)
+                .ok()
+                .and_then(|_| self.resolve_lzw_decode_parms(&stream_obj));
             let stream_obj: &Object = direct_parms.as_ref().unwrap_or(&stream_obj);
 
             // Parse the stream body. ISO 32000-2:2020 §7.6.3 says ObjStm
@@ -1850,8 +1853,11 @@ impl PdfDocument {
             )));
         }
         let stream_obj = self.load_uncompressed_object(stream_ref, stream_entry.offset)?;
-        // Before the handler is locked: resolving loads objects, which may lock it. ~keep
-        let direct_parms = self.resolve_lzw_decode_parms(&stream_obj);
+        // A malformed stream must not load its parameter objects: that can inflate further streams. Resolved
+        // before the handler is locked: loading objects may lock it. ~keep
+        let direct_parms = crate::objstm::object_stream_layout(&stream_obj)
+            .ok()
+            .and_then(|_| self.resolve_lzw_decode_parms(&stream_obj));
         let stream_obj: &Object = direct_parms.as_ref().unwrap_or(&stream_obj);
         let handler_ref = self.encryption_handler.lock_or_recover();
         let outcome = if let Some(handler) = handler_ref.as_ref() {
