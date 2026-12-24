@@ -690,7 +690,16 @@ fn format_datetime(value: &ExcelDateTime, code: &str) -> Option<String> {
                 .collect(),
         );
     }
-    let (year, month, day, hour, minute, second, millis) = value.to_ymd_hms_milli();
+    // A format that shows fractions of a second needs the stored value; the others round it to the second.
+    let shows_fraction = tokens
+        .iter()
+        .any(|token| matches!(token, DateToken::FractionalSecond(_)));
+    let shown = if shows_fraction {
+        *value
+    } else {
+        super::datetime::round_to_second(value)
+    };
+    let (year, month, day, hour, minute, second, millis) = shown.to_ymd_hms_milli();
     let meridiem = tokens.iter().any(|token| matches!(token, DateToken::Meridiem(_)));
     let mut result = String::with_capacity(code.len() + 8);
     for token in tokens {
@@ -979,7 +988,7 @@ mod tests {
             format_datetime(&timestamp, "h:mm:ss.000"),
             Some("12:34:56.750".to_string())
         );
-        assert_eq!(format_datetime(&timestamp, "h:mm:ss"), Some("12:34:56".to_string()));
+        assert_eq!(format_datetime(&timestamp, "h:mm:ss"), Some("12:34:57".to_string()));
     }
 
     #[test]

@@ -1,3 +1,6 @@
+// Serials are written with the digits a workbook stores, which can exceed what an f64 holds.
+#![allow(clippy::excessive_precision)]
+
 use super::*;
 use calamine::{ExcelDateTime, ExcelDateTimeType};
 
@@ -96,6 +99,74 @@ fn should_keep_the_last_second_of_the_calendar_in_both_date_systems() {
 }
 
 #[test]
+fn should_round_only_once_just_below_half_a_second() {
+    // 0.4996 of a second past noon, which rounding to milliseconds first would turn into a half.
+    assert_eq!(
+        cell(45_565.500_005_782_407, ExcelDateTimeType::DateTime),
+        "2024-09-30 12:00:00"
+    );
+    assert_eq!(cell_1904(44_103.500_005_782_407), "2024-09-30 12:00:00");
+}
+
+#[test]
+fn should_stop_at_the_last_second_from_the_last_millisecond_of_the_calendar() {
+    assert_eq!(
+        cell(2_958_465.999_999_999, ExcelDateTimeType::DateTime),
+        "9999-12-31 23:59:59"
+    );
+    assert_eq!(cell_1904(2_957_003.999_999_999), "9999-12-31 23:59:59");
+}
+
+#[test]
+fn should_leave_a_serial_past_the_calendar_as_stored() {
+    assert_eq!(cell(2_958_466.5, ExcelDateTimeType::DateTime), "9999-12-31 12:00:00");
+}
+
+#[test]
+fn should_keep_the_1904_system_for_a_serial_that_is_not_a_number() {
+    assert_eq!(cell_1904(f64::NAN), "1904-01-01 00:00:00");
+}
+
+#[test]
+fn should_round_times_in_the_final_view_in_both_date_systems() {
+    let cells = r#"<c r="A1" s="3"><v>0.64604166</v></c><c r="B1" s="3"><v>0.5000057870370371</v></c><c r="C1" s="3"><v>0.99999999</v></c>"#;
+    for date1904 in [false, true] {
+        let bytes = xlsx_with_zero_row(cells, date1904);
+        let options = SpreadsheetOptions { final_view: true };
+        let (workbook, _) =
+            read_excel_bytes_with_options(&bytes, ".xlsx", &SecurityLimits::default(), options).unwrap();
+        assert_eq!(
+            workbook.sheets[0].table_cells.as_ref().unwrap()[0],
+            ["15:30:18", "12:00:01", "00:00:00"],
+            "1904 system: {date1904}"
+        );
+    }
+}
+
+#[test]
+fn should_round_a_whole_second_format_to_the_nearest_second_in_both_date_systems() {
+    let show = |serial: f64, is_1904: bool, code: &str| {
+        let value = ExcelDateTime::new(serial, ExcelDateTimeType::DateTime, is_1904);
+        crate::extraction::excel::display::display_cell(&Data::DateTime(value), Some(code), true)
+    };
+    for is_1904 in [false, true] {
+        assert_eq!(show(0.64604166, is_1904, "hh:mm:ss"), "15:30:18");
+        assert_eq!(show(43_200.5 / 86_400.0, is_1904, "hh:mm:ss"), "12:00:01");
+        assert_eq!(show(43_200.499_6 / 86_400.0, is_1904, "hh:mm:ss"), "12:00:00");
+        assert_eq!(show(0.99999999, is_1904, "hh:mm:ss"), "00:00:00");
+    }
+    assert_eq!(
+        show(45_356.999_999_999_99, false, "yyyy-mm-dd hh:mm:ss"),
+        "2024-03-06 00:00:00"
+    );
+    assert_eq!(
+        show(43_894.999_999_999_99, true, "yyyy-mm-dd hh:mm:ss"),
+        "2024-03-06 00:00:00"
+    );
+    assert_eq!(show(0.64604166, false, "h:mm:ss.00"), "15:30:17.99");
+}
+
+#[test]
 fn should_round_every_second_of_a_day_to_the_nearest_second_in_both_date_systems() {
     // 2024-03-20 is serial 45370 in the 1900 system and 43908 in the 1904 system.
     for (base, is_1904) in [(45_370.0_f64, false), (43_908.0_f64, true)] {
@@ -177,8 +248,8 @@ fn xlsx_with_zero_row(cells: &str, date1904: bool) -> Vec<u8> {
     writer
         .write_all(
             br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-            <numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="h:mm"/></numFmts>
-            <cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="165" applyNumberFormat="1"/></cellXfs>
+            <numFmts count="3"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="h:mm"/><numFmt numFmtId="166" formatCode="hh:mm:ss"/></numFmts>
+            <cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="165" applyNumberFormat="1"/><xf numFmtId="166" applyNumberFormat="1"/></cellXfs>
             </styleSheet>"#,
         )
         .unwrap();
