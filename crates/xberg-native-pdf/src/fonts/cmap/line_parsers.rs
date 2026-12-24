@@ -407,7 +407,14 @@ fn parse_bfrange_multi_unit(start: u32, end: u32, dst: &str, budget: &mut usize)
     if dst.len() > MAX_RANGE_DESTINATION_DIGITS || !dst.len().is_multiple_of(4) || !is_ascii_hex_digits(dst) {
         return None;
     }
-    let text = decode_utf16_hex(dst)?;
+    // Strict, unlike `decode_utf16_hex`: counting up a destination whose half surrogate was dropped would map
+    // codes to characters the font never named. ~keep
+    let units = dst
+        .as_bytes()
+        .chunks(4)
+        .map(|unit| u16::from_str_radix(std::str::from_utf8(unit).ok()?, 16).ok())
+        .collect::<Option<Vec<u16>>>()?;
+    let text = char::decode_utf16(units).collect::<Result<String, _>>().ok()?;
     let mut chars = text.chars();
     let last = u32::from(chars.next_back()?);
     let prefix = chars.as_str();
