@@ -12,7 +12,7 @@ use helpers::extract_bytes_document_blocking;
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use xberg::{ExtractionConfig, OcrMode};
+use xberg::{ExtractionConfig, OcrMode, OutputFormat};
 
 const MANUAL: [&str; 10] = [
     "Switch the boiler off with the main key",
@@ -71,6 +71,8 @@ struct Page {
     base: u32,
     /// The page draws its content through a Form XObject.
     in_form: bool,
+    /// The caption of a push button under the text.
+    button: Option<&'static str>,
 }
 
 impl Page {
@@ -105,12 +107,15 @@ impl Page {
         let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding";
         let page_body = if self.in_form { "/Fm0 Do" } else { &body };
         let fonts = "<< /Font << /F1 5 0 R /F2 6 0 R >> >>";
-        let objects = [
+        let annots = if self.button.is_some() { " /Annots [9 0 R]" } else { "" };
+        let mut objects = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R \
-             /F2 6 0 R >> /XObject << /Fm0 8 0 R >> >> >>"
-                .to_owned(),
+             /F2 6 0 R >> /XObject << /Fm0 8 0 R >> >>"
+                .to_owned()
+                + annots
+                + " >>",
             format!("<< /Length {} >>\nstream\n{page_body}\nendstream", page_body.len()),
             format!("{font} >>"),
             format!("{font} /ToUnicode 7 0 R >>"),
@@ -121,6 +126,19 @@ impl Page {
                 body.len()
             ),
         ];
+        if let Some(caption) = self.button {
+            let label = format!("BT /F1 10 Tf 8 8 Td ({caption}) Tj ET");
+            objects.push(
+                "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (b) /F 4 /Rect [72 300 372 324] \
+                 /AP << /N 10 0 R >> >>"
+                    .to_owned(),
+            );
+            objects.push(format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 300 24] /Resources {fonts} /Length {} >>\n\
+                 stream\n{label}\nendstream",
+                label.len()
+            ));
+        }
         let mut pdf = String::from("%PDF-1.4\n");
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {
@@ -128,16 +146,25 @@ impl Page {
             let _ = write!(pdf, "{} 0 obj\n{object}\nendobj\n", index + 1);
         }
         let xref = pdf.len();
-        pdf.push_str("xref\n0 9\n0000000000 65535 f \n");
+        let _ = write!(pdf, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
         for offset in offsets {
             let _ = writeln!(pdf, "{offset:010} 00000 n ");
         }
-        let _ = write!(pdf, "trailer << /Size 9 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        let _ = write!(
+            pdf,
+            "trailer << /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        );
         pdf.into_bytes()
     }
 
     fn text(&self) -> String {
+        self.text_as(OutputFormat::default())
+    }
+
+    fn text_as(&self, output_format: OutputFormat) -> String {
         let config = ExtractionConfig {
+            output_format,
             ocr_mode: OcrMode::Disabled,
             use_cache: false,
             ..ExtractionConfig::default()
@@ -254,6 +281,20 @@ fn assert_lines(lines: &[String], text: &str) {
 fn touching_words_of_an_ocr_layer_stay_apart() {
     let page = scan(0.0, &[0.0, 1.8]);
     assert_words(&page, &page.text());
+}
+
+#[test]
+fn a_button_beside_a_rebuilt_ocr_layer_reads_its_caption_once() {
+    let caption = "Print the winter checklist";
+    let mut page = scan(0.6, &DRIFT);
+    page.button = Some(caption);
+    for format in [OutputFormat::Markdown, OutputFormat::Plain] {
+        let text = page.text_as(format);
+        assert_eq!(text.matches(caption).count(), 1, "{text}");
+        let without = text.replace(caption, "");
+        assert_words(&page, &without);
+        assert_lines(&page.lines, &without);
+    }
 }
 
 #[test]

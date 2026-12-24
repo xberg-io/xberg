@@ -268,7 +268,7 @@ pub(super) fn no_text_pages(
 /// hold a symbol come in at least eight different lengths, as words do. Tally marks, rows of arrows, sums of
 /// operators and tables of dashes fail one of these. A run of four or more equal leader characters is a ruled
 /// line of a form and does not count. An empty layer is not judged here: the blank-text route covers it.
-fn layer_holds_no_text(layer: &str) -> bool {
+pub(crate) fn layer_holds_no_text(layer: &str) -> bool {
     const LEADERS: &str = "._-·…–—=";
     const WORD_LENGTHS: usize = 8;
     let (mut counted, mut alphanumeric) = (0_usize, 0_usize);

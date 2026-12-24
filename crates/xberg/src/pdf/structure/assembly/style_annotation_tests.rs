@@ -628,6 +628,7 @@ fn split_at_a_hard_end(segments: Vec<SegmentData>, hard: usize) -> InternalDocum
         &Default::default(),
         false,
         &[],
+        &[],
     )
 }
 

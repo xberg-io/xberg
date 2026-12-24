@@ -54,6 +54,11 @@ impl OcrBackend for FailingBackend {
 
 /// One page: a full-page grey raster under an invisible layer of symbols.
 fn symbol_layer_scan() -> Vec<u8> {
+    symbol_layer_page(8, &[])
+}
+
+/// The page of [`symbol_layer_scan`] with `lines` of symbols and one push button for each caption.
+fn symbol_layer_page(lines: i32, captions: &[&str]) -> Vec<u8> {
     let mut document = Document::with_version("1.4");
     let pages = document.new_object_id();
     let font = document.add_object(dictionary! {
@@ -67,7 +72,7 @@ fn symbol_layer_scan() -> Vec<u8> {
         vec![0xA0; 612 * 792],
     ));
     let mut operators = "q 612 0 0 792 0 0 cm /Scan Do Q\nBT /F1 11 Tf 3 Tr\n".to_owned();
-    for line in 0..8 {
+    for line in 0..lines {
         let y = 740 - 16 * line;
         operators.push_str(&format!(
             "1 0 0 1 36 {y} Tm (? ?? ??? ???? ????? ?????? ??????? ???????? ?????????) Tj\n"
@@ -84,11 +89,36 @@ fn symbol_layer_scan() -> Vec<u8> {
         },
         "Contents" => content,
     });
+    let annotations: Vec<Object> = captions
+        .iter()
+        .zip(0_i64..)
+        .map(|(caption, index)| {
+            let appearance = document.add_object(Stream::new(
+                dictionary! {
+                    "Type" => "XObject", "Subtype" => "Form",
+                    "BBox" => vec![0.into(), 0.into(), 200.into(), 24.into()],
+                    "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+                },
+                format!("BT /F1 10 Tf 8 8 Td ({caption}) Tj ET").into_bytes(),
+            ));
+            let bottom = 200 - 40 * index;
+            Object::Reference(document.add_object(dictionary! {
+                "Type" => "Annot", "Subtype" => "Widget", "FT" => "Btn", "Ff" => 65_536, "F" => 4,
+                "T" => Object::string_literal(format!("button{index}")),
+                "Rect" => vec![60.into(), bottom.into(), 260.into(), (bottom + 24).into()],
+                "AP" => dictionary! { "N" => appearance },
+            }))
+        })
+        .collect();
+    if let Ok(Object::Dictionary(page_dictionary)) = document.get_object_mut(page) {
+        page_dictionary.set("Annots", annotations);
+    }
     document.objects.insert(
         pages,
         Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1 }),
     );
-    let root = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    let form = dictionary! { "Fields" => Vec::<Object>::new() };
+    let root = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages, "AcroForm" => form });
     document.trailer.set("Root", root);
     document.compress();
     let mut bytes = Vec::new();
@@ -224,4 +254,59 @@ fn a_failing_backend_keeps_the_symbol_layer_and_reports_the_failure() {
             .collect::<Vec<_>>(),
         vec![(1, true)]
     );
+}
+
+const READ: &str = "The scanned timetable lists the winter crossings of the ferry.";
+
+struct ReadingBackend;
+
+impl Plugin for ReadingBackend {
+    fn name(&self) -> &str {
+        "tesseract"
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+    fn initialize(&self) -> xberg::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> xberg::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl OcrBackend for ReadingBackend {
+    async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
+        let mut document = ExtractedDocument::default();
+        document.content = READ.to_string();
+        Ok(document)
+    }
+    fn supports_language(&self, _language: &str) -> bool {
+        true
+    }
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+}
+
+#[test]
+fn a_button_caption_does_not_keep_a_symbol_layer_from_ocr() {
+    let _registry = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = unregister_ocr_backend("tesseract");
+    register_ocr_backend(Arc::new(ReadingBackend)).expect("the stub backend registers");
+    // Few and short words: a tenth of the characters, and nothing else that judges a page sees them.
+    let read: Vec<String> = [&[][..], &["Print page", "Go to top of it"]]
+        .into_iter()
+        .map(|captions| {
+            extract_bytes_document_blocking(&symbol_layer_page(3, captions), "application/pdf", &default_config())
+                .expect("the PDF extracts")
+                .content
+        })
+        .collect();
+    unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
+
+    for content in read {
+        assert!(content.contains(READ), "{content:?}");
+    }
 }

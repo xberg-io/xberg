@@ -225,7 +225,9 @@ pub(crate) fn page_boundaries_required(config: &ExtractionConfig) -> bool {
 }
 
 #[derive(Clone, Copy, Default)]
-struct NativePageTextOptions {
+struct NativePageTextOptions<'a> {
+    /// The caller's configuration, which decides the pages that take captions.
+    config: Option<&'a ExtractionConfig>,
     margins: PageMarginFractions,
     preserve_panel_rows: bool,
 }
@@ -252,6 +254,7 @@ fn extract_text_from_native_document(
     let needs_boundaries = extraction_config.is_some_and(page_boundaries_required);
     let cancel_token = extraction_config.and_then(|config| config.cancel_token.as_ref());
     let options = NativePageTextOptions {
+        config: extraction_config,
         margins,
         preserve_panel_rows: extraction_config.is_some_and(|config| {
             config.output_format == crate::core::config::OutputFormat::Plain
@@ -1173,7 +1176,7 @@ fn append_visual_word_gap(text: &mut String, gap: f32, font_size: f32) {
     }
 }
 
-fn assemble_page_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
+pub(crate) fn assemble_page_text(spans: &[xberg_native_pdf::layout::TextSpan]) -> String {
     let notes = numeric_notes(spans);
     let ordered = order_spans_with_inline_fragments(spans, &notes);
     line_wrap_hyphens::rejoin_line_wrap_hyphens(assemble_ordered_page_text(spans, ordered, &notes, |_, _| {}))
@@ -3871,7 +3874,7 @@ fn prefer_tagged_rtl_structure_order(
     }
 }
 
-fn page_vertical_bounds(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> Result<(f32, f32)> {
+pub(crate) fn page_vertical_bounds(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> Result<(f32, f32)> {
     let (_, lower_y, _, upper_y) = doc.get_page_media_box(page_index).map_err(|error| {
         PdfError::TextExtractionFailed(format!(
             "Failed to read page {} media box for margin filtering: {error}",
@@ -4010,13 +4013,22 @@ fn extract_page_text_column_aware(
         None
     };
 
+    let bounds = (page_bottom, page_top);
+    let printed = || page_text_data.spans.as_slice();
+    let captions = super::captions::page_captions(doc, page_index, bounds, options.margins, excluded_layers, printed);
+    // Each branch hands over the spans its text was built from, to place the captions among. ~keep
+    let captioned = |mut text: String, read: &[TextSpan]| {
+        super::captions::insert_into_text(&mut text, &captions, read, options.config);
+        text
+    };
+
     let panel_text = (options.preserve_panel_rows && complete_page && financial_rows.is_none())
         .then(|| render_stepped_panel_text(doc, page_index, &page_text_data.spans))
         .flatten();
     let mut text = if let Some(repaired) = panel_text {
-        repaired
+        captioned(repaired, &page_text_data.spans)
     } else if let Some(repaired) = repair_rotated_spans(&page_text_data.spans) {
-        repaired
+        captioned(repaired, &page_text_data.spans)
     } else if is_fragmented_span_list(&page_text_data.spans) {
         tracing::debug!(
             span_count = page_text_data.spans.len(),
@@ -4024,12 +4036,13 @@ fn extract_page_text_column_aware(
         );
         let scan_layer = strings_are_words(&page_text_data.spans)
             && doc.text_layer_invisible_ratio(page_index) >= INVISIBLE_TEXT_MIN;
-        let spans = with_math_as_latex(doc, page_index, &page_text_data.spans);
-        if scan_layer {
-            scan_layer_text(&spans)
+        let read = with_math_as_latex(doc, page_index, &page_text_data.spans);
+        let rebuilt = if scan_layer {
+            scan_layer_text(&read)
         } else {
-            fragmented_page_text(&spans)
-        }
+            fragmented_page_text(&read)
+        };
+        captioned(rebuilt, &read)
     } else if financial_rows.is_none()
         && !producer_order_applied
         && !page_text_data.structure_ordered
@@ -4041,9 +4054,11 @@ fn extract_page_text_column_aware(
             page_text_data.raw.as_ref(),
         )
     {
-        assemble_page_text(&with_math_as_latex(doc, page_index, &spans))
+        let read = with_math_as_latex(doc, page_index, &spans);
+        captioned(assemble_page_text(&read), &read)
     } else {
-        assemble_page_text(&with_math_as_latex(doc, page_index, &page_text_data.spans))
+        let read = with_math_as_latex(doc, page_index, &page_text_data.spans);
+        captioned(assemble_page_text(&read), &read)
     };
 
     append_missing_widget_values(&mut text, &widgets);
