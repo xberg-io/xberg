@@ -357,13 +357,30 @@ fn layout_line_numbers_that_run_into_a_margin_band_are_kept_in_every_mode() {
     }
 }
 
-/// A margin line is kept or dropped whole: layout words beside a kept line number stay with it.
+/// Layout words on the row of a kept line number are a running head: they follow the setting, at either side of it.
 #[test]
-fn layout_words_beside_a_kept_line_number_stay_with_it() {
-    let mut page = transcript_page([0, 0, 612, 792], 0, 60);
-    page.lines
-        .push(cell_at(page.media_box, 0, Some(LAYOUT), 60, 440, "Volume Nine"));
-    assert_count(&[page], "Volume Nine", "words beside line number 1", |_| 1);
+fn layout_words_beside_a_kept_line_number_follow_the_header_setting() {
+    for (what, shift, col) in [
+        ("words after line number 1", 0, 440),
+        ("words before line number 1", 450, 380),
+    ] {
+        let mut page = transcript_page([0, 0, 612, 792], 0, 60);
+        for line in page.lines.iter_mut().filter(|line| line.tag.is_some()) {
+            line.x += shift;
+        }
+        page.lines
+            .push(cell_at(page.media_box, 0, Some(LAYOUT), 60, col, "Volume Nine"));
+        let bytes = pdf(&[page]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert_eq!(
+                content.matches("Volume Nine").count(),
+                usize::from(mode.0),
+                "{what}, mode {mode:?}: {content}"
+            );
+            assert!(numbers(&content).contains(&1), "{what}, mode {mode:?}: {content}");
+        }
+    }
 }
 
 /// Numbers on every fifth line put `5` flush right over `10`, so only the right edge carries the column to it.
@@ -390,18 +407,6 @@ fn a_layout_number_flush_right_over_wider_numbers_is_kept_in_every_mode() {
         let content = extract(&bytes, mode);
         assert_eq!(numbers(&content), all, "mode {mode:?}: {content}");
     }
-}
-
-/// Line numbers at the right side of the page stand last on their line, after the layout words beside them.
-#[test]
-fn layout_words_before_a_kept_line_number_on_the_right_stay_with_it() {
-    let mut page = transcript_page([0, 0, 612, 792], 0, 60);
-    for line in page.lines.iter_mut().filter(|line| line.tag.is_some()) {
-        line.x += 450;
-    }
-    page.lines
-        .push(cell_at(page.media_box, 0, Some(LAYOUT), 60, 380, "Volume Nine"));
-    assert_count(&[page], "Volume Nine", "words before line number 1", |_| 1);
 }
 
 /// A producer draws a line number twice, at one place or less than a point apart, to make it look bold.
@@ -434,7 +439,7 @@ fn a_layout_line_number_drawn_twice_is_kept_in_every_mode() {
 
 /// The running lines of a transcript page follow the settings: a tagged running head, and a page number under the
 /// layout tag that stands in the middle, one step below the last number or not, or in the column of line numbers at
-/// another distance.
+/// two steps or another distance.
 #[test]
 fn running_lines_beside_a_layout_number_column_still_follow_the_settings() {
     for tag in [TYPED_HEADER, UNTYPED, LAYOUT] {
@@ -446,6 +451,7 @@ fn running_lines_beside_a_layout_number_column_still_follow_the_settings() {
     for (row, col) in [
         (740, 300),
         (70 + 25 * TRANSCRIPT_STEP, 300),
+        (70 + 26 * TRANSCRIPT_STEP, 90 - 3 * DIGIT_WIDTH / 100),
         (760, 90 - 3 * DIGIT_WIDTH / 100),
     ] {
         let mut page = transcript_page([0, 0, 612, 792], 0, 70);
@@ -460,27 +466,60 @@ fn running_lines_beside_a_layout_number_column_still_follow_the_settings() {
     }
 }
 
-/// Two layout lines between the margins are not a column, nor is a column of untyped pagination or of plain text.
+/// A line of `text` in the top band under the layout tag, over `body_lines` numbers at its edge and step.
+fn number_column_page(text: &str, body_tag: Option<&'static str>, body_lines: i32) -> [Page; 1] {
+    let mut lines = vec![cell_at([0, 0, 612, 792], 0, Some(LAYOUT), 60, 72, text)];
+    for n in 1..=body_lines {
+        let number = (41 + n).to_string();
+        lines.push(cell_at([0, 0, 612, 792], 0, body_tag, 60 + 20 * n, 72, &number));
+    }
+    [with_body(Page::new(lines), 400)]
+}
+
+/// Two numbers between the margins are not a column, nor is a column of untyped pagination or of plain text.
 #[test]
-fn a_layout_line_in_a_band_with_no_layout_column_follows_the_settings() {
-    let page = |body_tag: Option<&'static str>, body_lines: i32| {
-        let mut lines = vec![cell_at([0, 0, 612, 792], 0, Some(LAYOUT), 60, 72, RUNNING_HEAD)];
-        for n in 1..=body_lines {
-            let text = format!("Entry {n} of the ledger");
-            lines.push(cell_at([0, 0, 612, 792], 0, body_tag, 60 + 20 * n, 72, &text));
-        }
-        [with_body(Page::new(lines), 400)]
-    };
+fn a_layout_number_in_a_band_with_no_column_of_layout_numbers_follows_the_settings() {
     let with_headers = |(headers, _): (bool, bool)| usize::from(headers);
-    assert_count(&page(Some(LAYOUT), 2), RUNNING_HEAD, "two layout lines", with_headers);
+    for (what, tag, lines) in [
+        ("two layout numbers", Some(LAYOUT), 2),
+        ("untyped pagination column", Some(UNTYPED), 5),
+        ("untagged column", None, 5),
+    ] {
+        assert_count(&number_column_page("41", tag, lines), "41", what, with_headers);
+    }
     assert_count(
-        &page(Some(UNTYPED), 5),
-        RUNNING_HEAD,
-        "untyped pagination column",
-        with_headers,
+        &number_column_page("41", Some(LAYOUT), 3),
+        "41",
+        "three layout numbers",
+        |_| 1,
     );
-    assert_count(&page(None, 5), RUNNING_HEAD, "untagged column", with_headers);
-    assert_count(&page(Some(LAYOUT), 3), RUNNING_HEAD, "three layout lines", |_| 1);
+}
+
+/// Words, or a number too long for a line number, that stand where the next line number would stand.
+#[test]
+fn a_layout_line_that_is_not_a_line_number_follows_the_settings_over_a_number_column() {
+    for text in [RUNNING_HEAD, "2024", "4a"] {
+        assert_count(
+            &number_column_page(text, Some(LAYOUT), 5),
+            text,
+            "over five layout numbers",
+            |(headers, _)| usize::from(headers),
+        );
+    }
+}
+
+/// A running head at the edge and step of a column of layout text: the page's words are not line numbers.
+#[test]
+fn a_layout_running_head_over_a_column_of_layout_text_follows_the_header_setting() {
+    let mut lines = vec![cell_at([0, 0, 612, 792], 0, Some(LAYOUT), 60, 72, RUNNING_HEAD)];
+    for n in 1..=5 {
+        let text = format!("Entry {n} of the ledger");
+        lines.push(cell_at([0, 0, 612, 792], 0, Some(LAYOUT), 60 + 20 * n, 72, &text));
+    }
+    let pages = [with_body(Page::new(lines), 400)];
+    assert_count(&pages, RUNNING_HEAD, "column of layout text", |(headers, _)| {
+        usize::from(headers)
+    });
 }
 
 /// A contents line with its dot leaders under the tag, a ruled line of dashes and single symbols, in the body
