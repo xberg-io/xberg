@@ -41,7 +41,7 @@ and in the upstream project itself.
 
 ### Fixed
 
-- **pdf:** in an encrypted PDF, every stream is decrypted when its object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards; a metadata stream that `/EncryptMetadata false` leaves in the clear is not decrypted.
+- **pdf:** in an encrypted PDF, streams are decrypted when their object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards; a metadata stream that `/EncryptMetadata false` leaves in the clear is not decrypted.
 - **pdf:** breaking for callers of `xberg-native-pdf` that decrypted by hand: `load_object` and `resolve_object` now return stream data already decrypted.
 - **pdf:** a `TJ` offset after a glyph with no text moves the following word to the pen it sets, so a word drawn in a clipped form is kept, a small offset between arrays no longer splits a touching word, and a spacing accent drawn before the letter it overlaps stays before it (#4977).
 - **pdf:** annotation and form-field `/F` flags resolve indirect references, so a hidden widget stays suppressed in annotation listing, plain text, and structured content (#4924).

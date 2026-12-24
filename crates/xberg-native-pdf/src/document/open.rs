@@ -537,12 +537,14 @@ impl PdfDocument {
         }
         let is_metadata_stream = matches!(object, Object::Stream { dict, .. }
             if dict.get("Type").and_then(|t| t.as_name()) == Some("Metadata"));
-        if !self
-            .encryption_handler
-            .lock_or_recover()
-            .as_ref()
-            .is_some_and(|handler| handler.is_authenticated() && !(is_metadata_stream && handler.metadata_is_clear()))
-        {
+        let authenticated = match self.encryption_handler.lock_or_recover().as_ref() {
+            Some(handler) if !(is_metadata_stream && handler.metadata_is_clear()) => handler.is_authenticated(),
+            _ => return,
+        };
+        if !authenticated {
+            // Recorded, and kept across `authenticate()`: a load racing it can cache these bytes
+            // after the cache is cleared. ~keep
+            self.undecrypted_streams.lock_or_recover().insert(obj_ref);
             return;
         }
         // Resolved before the handler is locked again because loading an object may lock it. ~keep
@@ -876,7 +878,6 @@ impl PdfDocument {
             self.icc_cache.clear();
             // A profile looked up before authentication was cached as absent. ~keep
             *self.output_intent_cmyk_profile_cache.lock_or_recover() = None;
-            self.undecrypted_streams.lock_or_recover().clear();
             // The page tree may decrypt to something else: drop every page read from it. The count
             // is cleared after the generation moves on, so a count read before either stored first
             // and is cleared here or fails the generation check in `cache_page_count`. ~keep

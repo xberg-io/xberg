@@ -908,10 +908,19 @@ mod crypt_filters {
     }
 
     fn encrypted_pdf_custom(stm_f: Option<&str>, plain_xmp_dict: Option<&str>, extra_object: Option<&[u8]>) -> Vec<u8> {
+        encrypted_pdf_for_user(b"", stm_f, plain_xmp_dict, extra_object)
+    }
+
+    fn encrypted_pdf_for_user(
+        password: &[u8],
+        stm_f: Option<&str>,
+        plain_xmp_dict: Option<&str>,
+        extra_object: Option<&[u8]>,
+    ) -> Vec<u8> {
         let encrypt_xmp = plain_xmp_dict.is_none();
         let stm_f = stm_f.map(|name| format!("/StmF /{name} ")).unwrap_or_default();
-        let owner = algorithms::compute_owner_password_hash(b"owner", b"", 4, 16).unwrap();
-        let key = algorithms::compute_encryption_key(b"", &owner, PERMISSIONS, FILE_ID, 4, 16, true).unwrap();
+        let owner = algorithms::compute_owner_password_hash(b"owner", password, 4, 16).unwrap();
+        let key = algorithms::compute_encryption_key(password, &owner, PERMISSIONS, FILE_ID, 4, 16, true).unwrap();
         let user = algorithms::compute_user_password_hash(&key, FILE_ID, 4).unwrap();
         let title = aes128_string(&key, 5, SECRET_TITLE);
         let content = b"BT /F1 12 Tf 10 10 Td (Plain body) Tj ET";
@@ -1069,6 +1078,21 @@ mod crypt_filters {
         let metadata = doc.load_object(metadata_ref).unwrap();
 
         assert!(doc.decode_stream_with_encryption(&metadata, metadata_ref).is_err());
+    }
+
+    #[test]
+    fn stream_loaded_before_authentication_is_decrypted_when_read_after_it() {
+        // Stands for a load that races `authenticate()` and caches its bytes afterwards.
+        let pdf = encrypted_pdf_for_user(b"secret", Some("StdCF"), None, None);
+        let doc = PdfDocument::from_bytes(pdf).unwrap();
+        let metadata_ref = ObjectRef::new(6, 0);
+        let stale = doc.load_object(metadata_ref).unwrap();
+        assert!(doc.authenticate(b"secret").unwrap());
+
+        assert_eq!(
+            doc.decode_stream_with_encryption(&stale, metadata_ref).unwrap(),
+            ENCRYPTED_XMP
+        );
     }
 
     fn decode_plain_metadata(pdf: Vec<u8>) -> Result<Vec<u8>> {
