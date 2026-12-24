@@ -286,7 +286,11 @@
 /// Invalidate cached PDFs whose list lines joined after an end mark, or whose custom markup format name gave text without headings, lists and tables (#4609). ~keep
 /// Invalidate cached PDFs whose hidden text layer of one symbol was returned in place of the text of the page (#4720). ~keep
 /// Invalidate cached PDF results that lacked the captions of push buttons (#4792). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 183;
+/// Invalidate cached spreadsheets that cut a sparse sheet of up to a million positions at 1,000 rows or 50 columns (#4995). ~keep
+/// Invalidate cached LaTeX tables that dropped empty cells and shifted later values left (#5011). ~keep
+/// Invalidate cached Org tables whose row padding exceeded `security_limits.max_table_cells` (#5015). ~keep
+/// Invalidate cached PDFs that dropped an Invisible-flagged widget value, dropped visible text when two optional-content groups shared a name, or printed a form-field value on a default-off layer (#4998, #4999, #5007). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 187;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

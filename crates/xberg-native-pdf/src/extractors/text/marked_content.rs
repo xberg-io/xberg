@@ -592,17 +592,25 @@ impl<'doc> TextExtractor<'doc> {
         crate::optional_content::decode_pdf_text_string(bytes)
     }
 
-    /// Resolve BDC properties: can be an inline dictionary or a name referencing /Properties resource.
+    /// Resolve BDC properties: can be an inline dictionary or a name referencing /Properties resource,
+    /// also returning the indirect property object reference that identifies an OCG/OCMD.
     ///
-    /// Thin delegate to [`crate::optional_content::resolve_bdc_properties`].
+    /// Thin delegate to [`crate::optional_content::resolve_bdc_properties_cow_with_ref`].
     /// Passing `self.document` as `Option` lets the inline-dict fast path work
     /// even on a freshly-constructed extractor with no document attached (used
     /// by unit tests).
-    pub(super) fn resolve_bdc_properties<'a>(
+    pub(super) fn resolve_bdc_properties_with_ref<'a>(
         &self,
         properties: &'a Object,
-    ) -> Option<std::borrow::Cow<'a, std::collections::HashMap<String, Object>>> {
-        crate::optional_content::resolve_bdc_properties_cow(properties, self.resources.as_deref(), self.document)
+    ) -> Option<(
+        std::borrow::Cow<'a, std::collections::HashMap<String, Object>>,
+        Option<crate::object::ObjectRef>,
+    )> {
+        crate::optional_content::resolve_bdc_properties_cow_with_ref(
+            properties,
+            self.resources.as_deref(),
+            self.document,
+        )
     }
 
     /// Resolve a named color space from the /Resources /ColorSpace dictionary.
@@ -697,12 +705,16 @@ impl<'doc> TextExtractor<'doc> {
     /// Thin delegate to [`crate::optional_content::check_ocg_excluded`] — that
     /// module is the single source of truth for OCG/OCMD evaluation, including
     /// OCMD `/P` visibility-policy handling.
-    pub(super) fn check_ocg_excluded(&self, props_dict: &std::collections::HashMap<String, Object>) -> bool {
+    pub(super) fn check_ocg_excluded(
+        &self,
+        props_dict: &std::collections::HashMap<String, Object>,
+        props_ref: Option<crate::object::ObjectRef>,
+    ) -> bool {
         let doc = match self.document {
             Some(d) => d,
             None => return false,
         };
-        crate::optional_content::check_ocg_excluded(props_dict, doc, &self.excluded_layers)
+        crate::optional_content::check_ocg_excluded_in(props_dict, props_ref, doc, &self.excluded_layers)
     }
 
     /// Get current ActualText from marked content stack (PDF Spec Section 14.9.4).

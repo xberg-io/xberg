@@ -290,7 +290,7 @@ struct NativePageText {
 fn extract_one_page_text(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
-    excluded_layers: &std::collections::HashSet<String>,
+    excluded_layers: &xberg_native_pdf::optional_content::ExcludedLayers,
     options: NativePageTextOptions,
 ) -> Result<NativePageText> {
     let mut page = extract_page_text_column_aware(doc, page_index, excluded_layers, options)?;
@@ -336,9 +336,9 @@ fn extract_page_texts_until(
     })?;
 
     // Issue #67: default-off optional-content (OCG/layer) groups per
-    // `/OCProperties/D` (ISO 32000-1:2008 §8.11.4). Computed once per
-    // document; empty for the common case of no `/OCProperties`.
-    let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_ocgs(doc);
+    // `/OCProperties/D` (ISO 32000-1:2008 §8.11.4), matched by object identity.
+    // Computed once per document; empty for the common case of no `/OCProperties`.
+    let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_layers(doc);
     let mut evidence = NativeTextEvidence {
         provenance_counts: excluded_layers.is_empty().then(|| Vec::with_capacity(page_count)),
         ..Default::default()
@@ -529,7 +529,11 @@ fn extract_text_with_tracking(
 /// Empty values and annotations without a `/V` entry are excluded. This function is
 /// intentionally infallible: a failed `get_annotations` call is logged at DEBUG level
 /// and returns an empty list so that the rest of the extraction path is unaffected.
-fn collect_widget_field_values(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> Vec<(f64, String)> {
+fn collect_widget_field_values(
+    doc: &xberg_native_pdf::PdfDocument,
+    page_index: usize,
+    excluded_layers: &xberg_native_pdf::optional_content::ExcludedLayers,
+) -> Vec<(f64, String)> {
     let annotations = match doc.get_annotations(page_index) {
         Ok(a) => a,
         Err(e) => {
@@ -545,9 +549,14 @@ fn collect_widget_field_values(doc: &xberg_native_pdf::PdfDocument, page_index: 
         .into_iter()
         .filter(|a| a.subtype_enum == xberg_native_pdf::AnnotationSubtype::Widget)
         .filter(|a| {
-            !a.flags.is_invisible()
-                && !a.flags.is_hidden()
-                && !a.flags.contains(xberg_native_pdf::AnnotationFlags::NO_VIEW)
+            // A Widget is a standard annotation type, so `Invisible` does not hide it;
+            // `Hidden` and `NoView` still do (ISO 32000-1 Table 165). ~keep
+            !a.flags.is_hidden() && !a.flags.contains(xberg_native_pdf::AnnotationFlags::NO_VIEW)
+        })
+        .filter(|a| {
+            !a.raw_dict.as_ref().and_then(|dict| dict.get("OC")).is_some_and(|oc| {
+                xberg_native_pdf::optional_content::annotation_is_excluded_in(oc, doc, excluded_layers)
+            })
         })
         .filter_map(|a| {
             let value = a.field_value?.trim().to_string();
@@ -3991,7 +4000,7 @@ struct NativeSpanPage {
 fn page_text_with_options_excluding_layers(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
-    excluded_layers: &std::collections::HashSet<String>,
+    excluded_layers: &xberg_native_pdf::optional_content::ExcludedLayers,
 ) -> xberg_native_pdf::error::Result<NativeSpanPage> {
     let (spans, raw) = if excluded_layers.is_empty() {
         (
@@ -3999,7 +4008,7 @@ fn page_text_with_options_excluding_layers(
             None,
         )
     } else {
-        let raw = doc.raw_page_spans(page_index, excluded_layers.clone(), Default::default())?;
+        let raw = doc.raw_page_spans_with_layers(page_index, excluded_layers.clone(), Default::default())?;
         (doc.order_raw_page_spans(&raw, ReadingOrder::ColumnAware)?, Some(raw))
     };
     let (left, _, right, _) = doc.get_page_media_box(page_index)?;
@@ -4032,7 +4041,7 @@ fn page_text_with_options_excluding_layers(
 fn structured_path_page_spans(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
-    excluded_layers: &std::collections::HashSet<String>,
+    excluded_layers: &xberg_native_pdf::optional_content::ExcludedLayers,
     margins: PageMarginFractions,
     raw: Option<&RawPageSpans>,
 ) -> Option<Vec<TextSpan>> {
@@ -4042,7 +4051,7 @@ fn structured_path_page_spans(
             None if excluded_layers.is_empty() => {
                 doc.extract_spans_with_reading_order(page_index, ReadingOrder::TopToBottom)
             }
-            None => doc.extract_spans_filtered_with_reading_order(
+            None => doc.extract_spans_filtered_with_reading_order_with_layers(
                 page_index,
                 ReadingOrder::TopToBottom,
                 excluded_layers.clone(),
@@ -4183,11 +4192,11 @@ fn retain_spans_inside_page_margins(
 fn extract_page_text_column_aware(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
-    excluded_layers: &std::collections::HashSet<String>,
+    excluded_layers: &xberg_native_pdf::optional_content::ExcludedLayers,
     options: NativePageTextOptions,
 ) -> Result<NativePageText> {
     let (page_bottom, page_top) = page_vertical_bounds(doc, page_index)?;
-    let mut widgets = collect_widget_field_values(doc, page_index);
+    let mut widgets = collect_widget_field_values(doc, page_index, excluded_layers);
     widgets.retain(|(baseline_y, _)| {
         baseline_is_inside_page_margins(*baseline_y as f32, page_bottom, page_top, options.margins)
     });
@@ -4606,7 +4615,7 @@ mod tests {
             extract_page_text_column_aware(
                 &document,
                 page_index,
-                &std::collections::HashSet::new(),
+                &xberg_native_pdf::optional_content::ExcludedLayers::new(),
                 NativePageTextOptions::default(),
             )
             .expect("PDF fixture must extract")
@@ -4696,7 +4705,9 @@ mod tests {
             return;
         };
         let document = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("RTL PDF fixture must parse");
-        let excluded = std::collections::HashSet::from(["absent-test-layer".to_string()]);
+        let excluded = xberg_native_pdf::optional_content::ExcludedLayers::from(std::collections::HashSet::from([
+            "absent-test-layer".to_string(),
+        ]));
         let page = page_text_with_options_excluding_layers(&document, 0, &excluded)
             .expect("filtered RTL PDF fixture must extract");
         let text = assemble_page_text(&page.spans);
@@ -4716,7 +4727,9 @@ mod tests {
         let Some(bytes) = crate::utils::read_test_fixture("pdf/rtl_hebrew_native.pdf") else {
             return;
         };
-        let excluded = std::collections::HashSet::from(["absent-test-layer".to_string()]);
+        let excluded = xberg_native_pdf::optional_content::ExcludedLayers::from(std::collections::HashSet::from([
+            "absent-test-layer".to_string(),
+        ]));
         let margins = PageMarginFractions::default();
 
         let document = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).expect("fixture must parse");
@@ -9962,7 +9975,7 @@ mod tests {
         let mut doc = NativeDocument::open_bytes(&pdf).expect("fixture must open");
         let margins = PageMarginFractions::default();
 
-        let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_ocgs(&doc.doc);
+        let excluded_layers = xberg_native_pdf::optional_content::compute_default_off_layers(&doc.doc);
         let options = NativePageTextOptions {
             margins,
             ..Default::default()

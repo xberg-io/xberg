@@ -1000,11 +1000,11 @@ jobs:
         with:
           label: xberg-cli-${{ matrix.name }}
 
-      - name: cargo clippy -p xberg-cli --features ${{ matrix.name }}
+      - name: cargo clippy -p xberg-cli --features ${{ matrix.features }}
         run: cargo clippy --locked -p xberg-cli --no-default-features --features "${{ matrix.features }}" -- -D warnings
         shell: bash
 
-      - name: cargo test -p xberg-cli feature_profile_tests --features ${{ matrix.name }}
+      - name: cargo test -p xberg-cli feature_profile_tests --features ${{ matrix.features }}
         if: matrix.run_tests
         run: |
           set -euo pipefail
@@ -1016,7 +1016,7 @@ jobs:
           fi
         shell: bash
 
-      - name: cargo test -p xberg-cli issue_4880_force_ocr_without_ocr --features ${{ matrix.name }}
+      - name: cargo test -p xberg-cli issue_4880_force_ocr_without_ocr --features ${{ matrix.features }}
         if: matrix.name == 'formats-core-cli-html'
         run: |
           set -euo pipefail

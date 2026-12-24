@@ -107,9 +107,11 @@ impl PdfDocument {
         Ok(summary)
     }
 
-    /// The `/Rect` of a widget whose flags do not suppress its display. ~keep
+    /// The `/Rect` of a widget whose flags do not suppress its display.
+    /// A Widget is a standard annotation type, so `Invisible` does not hide it;
+    /// `Hidden` and `NoView` still do (ISO 32000-1 Table 165). ~keep
     fn visible_widget_rect(&self, dict: &std::collections::HashMap<String, Object>) -> Option<crate::geometry::Rect> {
-        if self.annotation_is_suppressed(dict) {
+        if self.widget_is_suppressed(dict) {
             return None;
         }
         let rect = self.resolve_borrowed(dict.get("Rect")?).ok()?;
@@ -163,7 +165,7 @@ impl PdfDocument {
     fn push_button_appearance(
         &self,
         dict: &std::collections::HashMap<String, Object>,
-        excluded_layers: &std::collections::HashSet<String>,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
     ) -> Option<(String, f32)> {
         let mut painted = self.ap_stream_spans(dict, excluded_layers)?;
         if let Some(clip) = self.appearance_bbox(dict) {
@@ -211,6 +213,17 @@ impl PdfDocument {
         excluded_layers: &std::collections::HashSet<String>,
         printed: impl FnOnce() -> P,
     ) -> Vec<TextSpan> {
+        let layers = crate::optional_content::ExcludedLayers::from_names(excluded_layers.clone());
+        self.push_button_captions_with_layers(page_index, &layers, printed)
+    }
+
+    /// Like [`Self::push_button_captions`], with identity-aware layers.
+    pub fn push_button_captions_with_layers<P: AsRef<[TextSpan]>>(
+        &self,
+        page_index: usize,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+        printed: impl FnOnce() -> P,
+    ) -> Vec<TextSpan> {
         let mut captions = Vec::new();
         let Ok(summary) = self.page_annotation_summary(page_index) else {
             return captions;
@@ -224,14 +237,14 @@ impl PdfDocument {
         if buttons.is_empty() {
             return captions;
         }
-        let mut hidden = crate::optional_content::compute_default_off_ocgs(self);
-        hidden.extend(excluded_layers.iter().cloned());
+        let mut hidden = crate::optional_content::compute_default_off_layers(self);
+        hidden.extend(excluded_layers.clone());
         // Buttons often share one appearance, which is then read once. ~keep
         let mut appearances = std::collections::HashMap::new();
         for entry in buttons {
             let dict = entry.dict();
             if let Some(layer) = dict.get("OC")
-                && crate::optional_content::annotation_is_excluded(layer, self, &hidden)
+                && crate::optional_content::annotation_is_excluded_in(layer, self, &hidden)
             {
                 continue;
             }
@@ -317,6 +330,15 @@ impl PdfDocument {
     /// bounding box. These spans merge naturally with content stream spans and get positioned
     /// correctly by existing layout algorithms.
     pub(super) fn extract_widget_spans(&self, page_index: usize) -> Vec<TextSpan> {
+        let excluded_layers = crate::optional_content::compute_default_off_layers(self);
+        self.extract_widget_spans_with_layers(page_index, &excluded_layers)
+    }
+
+    pub(super) fn extract_widget_spans_with_layers(
+        &self,
+        page_index: usize,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> Vec<TextSpan> {
         use crate::extractors::forms::field_flags;
 
         let summary = match self.page_annotation_summary(page_index) {
@@ -343,6 +365,12 @@ impl PdfDocument {
             let Some(rect) = self.visible_widget_rect(dict) else {
                 continue;
             };
+            if dict
+                .get("OC")
+                .is_some_and(|oc| crate::optional_content::annotation_is_excluded_in(oc, self, excluded_layers))
+            {
+                continue;
+            }
 
             let ft = dict
                 .get("FT")
@@ -868,17 +896,27 @@ impl PdfDocument {
         annotation: &crate::annotations::Annotation,
         excluded_layers: &std::collections::HashSet<String>,
     ) -> Option<String> {
+        let layers = crate::optional_content::ExcludedLayers::from_names(excluded_layers.clone());
+        self.extract_annotation_appearance_text_with_layers(annotation, &layers)
+    }
+
+    /// Like [`Self::extract_annotation_appearance_text`], with identity-aware layers.
+    pub fn extract_annotation_appearance_text_with_layers(
+        &self,
+        annotation: &crate::annotations::Annotation,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> Option<String> {
         self.extract_text_from_ap_stream_filtered(annotation.raw_dict.as_deref()?, excluded_layers)
     }
 
     fn extract_text_from_ap_stream(&self, annot_dict: &std::collections::HashMap<String, Object>) -> Option<String> {
-        self.extract_text_from_ap_stream_filtered(annot_dict, &std::collections::HashSet::new())
+        self.extract_text_from_ap_stream_filtered(annot_dict, &crate::optional_content::ExcludedLayers::new())
     }
 
     fn extract_text_from_ap_stream_filtered(
         &self,
         annot_dict: &std::collections::HashMap<String, Object>,
-        excluded_layers: &std::collections::HashSet<String>,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
     ) -> Option<String> {
         let spans = self.ap_stream_spans(annot_dict, excluded_layers)?;
         let text: String = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
@@ -892,7 +930,7 @@ impl PdfDocument {
     fn ap_stream_spans(
         &self,
         annot_dict: &std::collections::HashMap<String, Object>,
-        excluded_layers: &std::collections::HashSet<String>,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
     ) -> Option<Vec<TextSpan>> {
         use crate::extractors::TextExtractor;
 
@@ -919,7 +957,7 @@ impl PdfDocument {
 
         let mut extractor = TextExtractor::new();
         if !excluded_layers.is_empty() {
-            extractor.set_excluded_layers(excluded_layers.clone());
+            extractor.set_excluded_layer_set(excluded_layers.clone());
         }
 
         // Load fonts from the AP/N stream's own /Resources. No resources on
