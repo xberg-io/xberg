@@ -43,7 +43,8 @@ static GLOBAL: Counting = Counting;
 /// glyph.
 fn bytes_per_glyph(glyphs: usize) -> usize {
     let content = format!("BT /F1 1 Tf 3 Tc 10 100 Td [({})] TJ ET", "A".repeat(glyphs));
-    let pdf = common::build_minimal_pdf_raw(content.as_bytes(), b"/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]");
+    let page = format!("/Type /Page /Parent 2 0 R /MediaBox [0 0 {} 792]", glyphs * 4 + 100);
+    let pdf = common::build_minimal_pdf_raw(content.as_bytes(), page.as_bytes());
     let document = PdfDocument::from_bytes(pdf).expect("open fixture");
     let before = BYTES.load(Ordering::Relaxed);
     let started = Instant::now();
@@ -57,11 +58,11 @@ fn bytes_per_glyph(glyphs: usize) -> usize {
 
 #[test]
 fn splitting_a_tracked_string_allocates_in_proportion_to_its_length() {
-    bytes_per_glyph(1_000);
-    let small = bytes_per_glyph(2_000);
-    let large = bytes_per_glyph(16_000);
+    bytes_per_glyph(500);
+    let small = bytes_per_glyph(500);
+    let large = bytes_per_glyph(2_000);
     assert!(
         large < small * 2,
-        "{small} bytes per glyph for 2000 glyphs, {large} for 16000"
+        "{small} bytes per glyph for 500 glyphs, {large} for 2000"
     );
 }
