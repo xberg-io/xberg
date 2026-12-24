@@ -337,6 +337,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** the same word on two closely set lines of small text, or drawn in two directions from one origin, is no longer dropped as a duplicate on upright pages. On a page whose text is mostly turned, two opposite copies from one origin can still collapse.
+- **pdf:** text in a single show string longer than 32,767 bytes is no longer cut off. Widely tracked text is still split into words only in strings up to that length, so a longer one reads as one word.
+- **pdf:** two digit runs a gap apart on one line, such as neighbouring table cells, are no longer joined with a decimal point the page never draws (`7` and `5` became `7.5`). Split integer and cents boxes now read as two numbers.
 - **ocr:** the unbinarized retry of a scanned page no longer replaces a right first-read word with a slightly more confident misread of similar shape, and skips the retry on a film-grain raster or rejects a noise-dominated second read so a grainy scan keeps only its printed lines without fragments. The cache version moves to 190 (#5020, #5043).
 - **pdf:** table cells drawn in one text run with wide tracking (`Tc`) or compensating `TJ` offsets are split at the measured cell gaps, so neighbouring narrow numeric cells no longer join (`3` and `0` stay `3 0`) in plain text, Markdown or the structured table, and the cache version moves to 187 (#5036).
 - **pdf:** in an encrypted PDF, streams are decrypted when their object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards.

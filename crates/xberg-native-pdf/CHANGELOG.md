@@ -44,6 +44,9 @@ and in the upstream project itself.
 
 - **pdf:** in an encrypted PDF, streams are decrypted when their object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards; the document metadata stream that `/EncryptMetadata false` leaves in the clear is not decrypted.
 - **pdf:** breaking for callers of `xberg-native-pdf` that decrypted by hand: `load_object` and `resolve_object` now return stream data already decrypted.
+- **(pdf): Overprint removal respects text size and direction.** The position checks treat two copies as one only within half the text size across the line (at most 2 pt); every overprint check requires the same direction.
+- **(pdf): A show string past 32,767 bytes is read whole.**
+- **(pdf): No decimal point is invented between digit runs.** The split-box merge that joined `123456` and `72` as `123456.72` is removed (upstream #2694).
 - **(pdf): Repeated broken inline image dictionaries no longer make the reader scan the rest of the stream for `>` once per image.** Each inline image dictionary is read from at most 4,096 bytes and unclosed dictionaries and hex strings share one scan record; a page of 60,000 `BI /X < EI` sequences extracts the text after them in bounded time (#5017).
 - **(pdf): A named OCMD is evaluated by its groups, and an indirect `/BaseState`, group `/Name`, or OCMD `/Type`, `/P` or `/OCGs` is read.**
 - **(pdf): Tagged table cells look up their text by MCID.**
