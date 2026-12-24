@@ -45,7 +45,7 @@ const IMAGE_COVERAGE_MIN: f32 = 0.15;
 const IMAGE_COVERAGE_FULL: f32 = 0.80;
 
 /// Fraction of glyphs in render mode 3 (invisible) that marks an OCR sidecar.
-const INVISIBLE_TEXT_MIN: f32 = 0.50;
+pub(crate) const INVISIBLE_TEXT_MIN: f32 = 0.50;
 
 /// Max fraction of the page a header/footer-style text layer may cover before it counts as
 /// substantive content rather than a scan's running header, footer, or stamp.
