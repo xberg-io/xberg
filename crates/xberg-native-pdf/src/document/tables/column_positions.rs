@@ -201,7 +201,7 @@ mod tests {
     fn a_cell_moves_only_to_a_column_it_is_aligned_with() {
         let right_aligned = (97.0, 110.0);
         let centred = (95.0, 105.0);
-        let unaligned = (93.0, 108.5);
+        let unaligned = (95.0, 108.0);
         assert!(places(&[&[A, B, D], &[A, right_aligned, D]]).is_some());
         assert!(places(&[&[A, B, D], &[A, centred, D]]).is_some());
         assert_eq!(places(&[&[A, B, D], &[A, unaligned, D]]), None);
