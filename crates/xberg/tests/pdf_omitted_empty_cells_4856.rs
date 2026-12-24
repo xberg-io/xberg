@@ -355,6 +355,50 @@ fn right_numbers_under_a_short_header_do_not_move_to_the_note_column() {
     assert_read_from_tags(&pages, 1);
 }
 
+/// A full table of three columns on a later page. Its `Value` column is two sheet columns wide, with
+/// words at the left and numbers at the right, so the numbers stand under a column of the wider table.
+#[test]
+fn a_double_width_column_is_read_from_its_tags() {
+    let mut first = vec![cells(&HEADER)];
+    first.extend((1..=ROWS_PER_PAGE).map(|i| {
+        let (code, item) = (format!("C{i:03}"), format!("Item {i}"));
+        cells(&[&code, &item, &format!("R{i}"), &format!("S{i}"), &format!("L{i}")])
+    }));
+    let mut second = vec![cells(&["Name", "Value", "", "Unit"])];
+    second.extend((1..=30).map(|i| {
+        let mut row = cells(&[&format!("N{i}"), "", "", "kg"]);
+        if i % 3 == 0 {
+            row[1].0 = "none".to_string();
+        } else {
+            row[2] = (format!("{i}.50"), 25.0);
+        }
+        row
+    }));
+    let pages = [Page { sheet: 0, rows: first }, Page { sheet: 0, rows: second }];
+    assert_read_from_tags(&pages, 1);
+}
+
+/// A known limit. Under a centred header, left-aligned words share no edge or centre with it, so
+/// the cells are not moved.
+#[test]
+fn left_aligned_words_under_a_centred_header_are_read_from_their_tags() {
+    let mut pages = stock_pages();
+    pages[0].rows[0][2].1 = 11.0;
+    pages[0].rows[0][3].1 = 13.5;
+    for row in pages.iter_mut().flat_map(|page| &mut page.rows) {
+        for (column, word) in [(2, "rcvd"), (3, "sent")] {
+            if let Some(number) = row[column]
+                .0
+                .strip_prefix(['R', 'S'])
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                row[column].0 = format!("{word} {number}");
+            }
+        }
+    }
+    assert_read_from_tags(&pages, 1);
+}
+
 /// A known limit. A note cell that reaches over the numbers of the column before it takes them.
 #[test]
 fn a_note_cell_that_reaches_over_the_column_before_it_takes_its_numbers() {

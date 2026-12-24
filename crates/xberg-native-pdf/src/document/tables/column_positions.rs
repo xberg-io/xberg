@@ -45,6 +45,7 @@ impl PdfDocument {
 /// - each group of overlapping cells shares a horizontal position with exactly one column, and
 ///   the groups take different columns in order;
 /// - each row then runs in that order;
+/// - each cell that moves shares a left edge, a right edge or a centre with its column's cell;
 /// - two rows put a cell of the same ordinal in different columns, so the rows do not leave out
 ///   the same cells. A column that is blank on the whole page looks the same as a second,
 ///   narrower table, and stays as the tags declare it.
@@ -105,8 +106,24 @@ fn column_of_each_cell(mut rows: Vec<Vec<Extent>>, mut columns: Vec<Extent>) -> 
     let moved = places
         .iter()
         .any(|row| row.iter().enumerate().any(|(ordinal, &column)| ordinal != column));
+    let anchored = rows.iter().zip(&places).all(|(row, places)| {
+        row.iter()
+            .zip(places)
+            .enumerate()
+            .all(|(ordinal, (&cell, &column))| ordinal == column || is_aligned(cell, columns[column]))
+    });
     let rows_differ = places.windows(2).any(|pair| pair[0] != pair[1]);
-    (in_order && moved && rows_differ).then_some(places)
+    (in_order && moved && anchored && rows_differ).then_some(places)
+}
+
+/// Whether the two share a left edge, a right edge or a centre, as the cells of one column do
+/// under left, right or centred alignment. Words at one side of a double-width cell and numbers
+/// at the other overlap two columns of a wider table and share no such line with the second.
+fn is_aligned(cell: Extent, column: Extent) -> bool {
+    const TOLERANCE: f32 = 1.0;
+    (cell.0 - column.0).abs() <= TOLERANCE
+        || (cell.1 - column.1).abs() <= TOLERANCE
+        || (cell.0 + cell.1 - column.0 - column.1).abs() <= 2.0 * TOLERANCE
 }
 
 /// The column of each group, both in left-to-right order. A group takes the one column it shares a
@@ -178,6 +195,21 @@ mod tests {
     fn a_group_under_no_column_or_under_two_keeps_the_tags() {
         assert_eq!(places(&[&[A, B, D], &[A, (112.0, 128.0), D]]), None);
         assert_eq!(places(&[&[A, B, D], &[A, (100.0, 135.0)]]), None);
+    }
+
+    #[test]
+    fn a_cell_moves_only_to_a_column_it_is_aligned_with() {
+        let right_aligned = (97.0, 110.0);
+        let centred = (95.0, 105.0);
+        let unaligned = (93.0, 108.5);
+        assert!(places(&[&[A, B, D], &[A, right_aligned, D]]).is_some());
+        assert!(places(&[&[A, B, D], &[A, centred, D]]).is_some());
+        assert_eq!(places(&[&[A, B, D], &[A, unaligned, D]]), None);
+    }
+
+    #[test]
+    fn a_cell_that_stays_needs_no_alignment() {
+        assert!(places(&[&[A, (53.0, 61.5), D], &[A, C, D]]).is_some());
     }
 
     #[test]
