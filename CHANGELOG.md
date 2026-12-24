@@ -338,6 +338,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **orgmode:** an Org table's padded cells (rows times the widest row) count against `security_limits.max_table_cells`; above the limit the table stops at the last row that fits with a warning instead of rendering megabytes of padding (#5015).
+- **ocr:** bold marks and other inline formatting in a VLM OCR Markdown table cell stay on their words when the cell also has a line break or a superscript or subscript, and a script in one cell no longer drops the bold marks of the whole table. The cache version moves to 179 (#4992).
 - **pdf:** text in a hidden optional content group is no longer extracted when its membership dictionary has a `/Name`, or when the default configuration gives `/BaseState`, a group `/Name`, or a membership dictionary's `/Type`, `/P` or `/OCGs` by reference.
 - **pdf:** extracting a large tagged table no longer scans every text block of the page for every cell.
 - **pdf:** tagged headings and other elements mapped through more than one `/RoleMap` step are recognised.

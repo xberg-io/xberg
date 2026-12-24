@@ -281,7 +281,8 @@
 /// Invalidate cached spreadsheets that cut a sparse sheet of up to a million positions at 1,000 rows or 50 columns (#4995). ~keep
 /// Invalidate cached LaTeX tables that dropped empty cells and shifted later values left (#5011). ~keep
 /// Invalidate cached Org tables whose row padding exceeded `security_limits.max_table_cells` (#5015). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 178;
+/// Invalidate cached OCR results whose Markdown table cells misplaced or dropped inline marks beside a line break or script marker (#4992). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 179;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
