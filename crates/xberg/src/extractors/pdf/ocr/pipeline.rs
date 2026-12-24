@@ -5283,8 +5283,12 @@ impl MixedOcrContext<'_> {
                 if let Some(native) = self.native_text.get(boundary.byte_start..boundary.byte_end)
                     && let Some(text) = accepted_replacements.get(&page)
                     && let Some(document) = self.structured_ocr_pages.get(&page)
-                    && !super::hidden_layer::adds_text_preserving_native(native, text)
-                    && super::hidden_layer::table_read_holds_native_words(native, text, &document.tables)
+                    && super::hidden_layer::only_the_short_layer_rule_accepts(
+                        native,
+                        text,
+                        &document.tables,
+                        self.noise_verdict_pages.contains(&page),
+                    )
                 {
                     self.ocr_page_paragraphs.remove(&page);
                 }
@@ -5310,7 +5314,7 @@ impl MixedOcrContext<'_> {
                                     || self.structured_ocr_pages.get(&page).is_some_and(|doc| {
                                         let tables = &doc.tables;
                                         if self.probing_hidden_layer {
-                                            super::hidden_layer::table_read_holds_native_words(native, text, tables)
+                                            super::hidden_layer::short_layer_table_read(native, text, tables)
                                         } else {
                                             super::hidden_layer::table_read_preserves_native(native, text, tables)
                                         }

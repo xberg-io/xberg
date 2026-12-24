@@ -1055,7 +1055,11 @@ fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
 
     let tables = [Table {
         cells: vec![
-            vec!["Table Yearly B-2.".into(), "Delivery Depot Basis Count".into(), "Method".into()],
+            vec![
+                "Table Yearly B-2.".into(),
+                "Delivery Depot Basis Count".into(),
+                "Method".into(),
+            ],
             vec!["North".into(), "214".into()],
         ],
         ..Default::default()
@@ -1069,7 +1073,12 @@ fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
         ("Table B-2. Missing", read, &tables[..], false),
         ("North North", read, &tables[..], false),
         ("Counts Counts", "Counts once\n| North | 214 |", &tables[..], false),
-        ("Counts Counts", "Counts Counts again\n| North | 214 |", &tables[..], true),
+        (
+            "Counts Counts",
+            "Counts Counts again\n| North | 214 |",
+            &tables[..],
+            true,
+        ),
         ("Counts close at noon\nTable B-2.", noted, &tables[..], true),
         ("noon close at Counts\nTable B-2.", noted, &tables[..], false),
         ("Table B-2.", "| Table B-2. |", &tables[..], false),
@@ -1079,6 +1088,30 @@ fn table_read_in_layout_order_keeps_a_layer_it_holds_word_for_word() {
             table_read_holds_native_words(native, text, typed),
             expected,
             "{native:?} {text:?}"
+        );
+    }
+}
+
+#[test]
+fn the_short_layer_rule_takes_only_a_page_that_no_other_rule_decides() {
+    use crate::types::Table;
+
+    let tables = [Table {
+        cells: vec![vec!["Depot Count".into()]],
+        ..Default::default()
+    }];
+    let layer = "Count Depot";
+    let long_read = format!("| Depot Count |\n| --- |\n{}", "north ".repeat(30));
+    let short_read = format!("| Depot Count |\n| --- |\n{}", "north ".repeat(8));
+    for (read, noise, accepted) in [
+        (&long_read, false, true),
+        (&long_read, true, false),
+        (&short_read, false, false),
+    ] {
+        assert_eq!(
+            super::only_the_short_layer_rule_accepts(layer, read, &tables, noise),
+            accepted,
+            "noise {noise}: {read}"
         );
     }
 }

@@ -60,7 +60,8 @@ async fn with_layout_detection_the_lines_around_the_table_print_too() {
         document.processing_warnings
     );
     // Without layout detection this page prints no table. The repeated table values are a known limit (#4825). ~keep
-    assert_eq!(document.content.matches("| --- |").count(), 1, "{}", document.content);
+    let separators = document.content.lines().filter(|line| line.starts_with("| ---")).count();
+    assert_eq!(separators, 1, "{}", document.content);
     // The first line is in the hidden layer; the second is body text that only the read holds.
     for held in [
         "The property is 3-year property",

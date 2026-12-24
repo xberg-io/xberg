@@ -27,8 +27,8 @@ mod ccitt_params;
 use ccitt_params::{decode_is_inverted, supported_group4_params};
 mod layer_judgement;
 pub(super) use layer_judgement::{
-    confident_read_replaces_layer, layer_is_page_sized, layer_is_transcript_of_picture, layer_judged_plausible,
-    pages_to_probe,
+    confident_read_replaces_layer, layer_is_page_sized, layer_is_short, layer_is_transcript_of_picture,
+    layer_judged_plausible, pages_to_probe,
 };
 mod source_audit;
 use source_audit::audited_image_name;
@@ -1046,6 +1046,26 @@ pub(super) fn table_read_holds_native_words(native: &str, text: &str, tables: &[
     keeps_native_lines_in_order(&outside_cells.join("\n"), text)
 }
 
+/// The typed-table rule for a probed page. It applies only to a short layer, so a page that already prints
+/// much of its text from the layer stays as it is.
+pub(super) fn short_layer_table_read(native: &str, text: &str, tables: &[crate::types::Table]) -> bool {
+    layer_is_short(native, text) && table_read_holds_native_words(native, text, tables)
+}
+
+/// Whether the short-layer table rule is the only rule that accepts this read. A noise verdict rejects a read,
+/// so it is never such a page.
+pub(super) fn only_the_short_layer_rule_accepts(
+    native: &str,
+    text: &str,
+    tables: &[crate::types::Table],
+    noise_verdict: bool,
+) -> bool {
+    !noise_verdict
+        && !adds_text_preserving_native(native, text)
+        && !table_read_preserves_native(native, text, tables)
+        && short_layer_table_read(native, text, tables)
+}
+
 fn word_counts<'a>(words: impl IntoIterator<Item = &'a str>) -> std::collections::HashMap<&'a str, usize> {
     let mut counts = std::collections::HashMap::new();
     for word in words {
@@ -1057,7 +1077,10 @@ fn word_counts<'a>(words: impl IntoIterator<Item = &'a str>) -> std::collections
 /// Take `words` out of `pool`, each as often as it stands there. Takes nothing when one of them is short.
 fn take_words<'a>(pool: &mut std::collections::HashMap<&'a str, usize>, words: &[&'a str]) -> bool {
     let wanted = word_counts(words.iter().copied());
-    if wanted.iter().any(|(word, count)| pool.get(word).is_none_or(|held| held < count)) {
+    if wanted
+        .iter()
+        .any(|(word, count)| pool.get(word).is_none_or(|held| held < count))
+    {
         return false;
     }
     for (word, count) in wanted {
