@@ -880,11 +880,48 @@ fn mean_word_confidence(line: &HocrLineInfo) -> Option<f64> {
     (count > 0).then(|| sum / count as f64)
 }
 
+/// Common function words of languages whose prose can appear under an English OCR model. A line
+/// carrying one of these words is prose, not dictionary noise, even when the English dictionary
+/// rejects most of its words.
+const PROSE_FUNCTION_WORDS: &[&str] = &[
+    "and", "are", "but", "for", "from", "had", "has", "have", "her", "his", "into", "not", "only", "our", "out",
+    "that", "the", "their", "then", "there", "these", "they", "this", "those", "was", "were", "what", "when", "where",
+    "which", "while", "will", "with", "would", "you", "your", "über", "uber", "aber", "auch", "aus", "bei", "das",
+    "dass", "dem", "den", "der", "des", "die", "durch", "ein", "eine", "einem", "einen", "einer", "eines", "fur",
+    "für", "gegen", "haben", "hat", "ist", "kann", "kein", "keine", "konnen", "können", "mit", "muss", "müssen",
+    "mussen", "nach", "nicht", "nur", "noch", "ohne", "schon", "sehr", "sich", "sind", "soll", "sollen", "über",
+    "uber", "und", "vom", "von", "war", "waren", "werden", "wird", "wurde", "wurden", "zum", "zur", "zwischen", "avec",
+    "aux", "comme", "dans", "des", "elle", "est", "ils", "les", "mais", "nous", "par", "pas", "plus", "pour", "que",
+    "qui", "sont", "sur", "tout", "une", "vous", "como", "con", "del", "desde", "donde", "entre", "esta", "este",
+    "estos", "hasta", "hay", "las", "los", "mas", "más", "muy", "para", "pero", "por", "porque", "que", "ser", "sin",
+    "sobre", "son", "sus", "una", "anche", "che", "come", "con", "del", "della", "fra", "gli", "nel", "nella", "non",
+    "per", "più", "piu", "questo", "questa", "sono", "tra", "una", "aan", "als", "bij", "dan", "dat", "een", "geen",
+    "het", "hebben", "maar", "met", "naar", "niet", "nog", "ook", "over", "uit", "van", "voor", "wel", "worden",
+    "wordt", "zijn",
+];
+
+/// Whether a line contains a common prose function word rather than only dictionary-invalid
+/// tokens, as a non-English line read with an English OCR model does.
+fn line_holds_prose_function_word(line: &HocrLineInfo) -> bool {
+    line.words.iter().any(|word| {
+        let text = word
+            .text
+            .trim()
+            .trim_matches(|character: char| !character.is_alphabetic());
+        if text.chars().count() < MIN_WORD_LEN_FOR_DICT_CHECK {
+            return false;
+        }
+        let lower = text.to_lowercase();
+        PROSE_FUNCTION_WORDS.contains(&lower.as_str())
+    })
+}
+
 /// Whether `line`'s dictionary-checkable words are, on balance, not real words.
 ///
 /// Returns `false` (never noise) for a line with fewer than
-/// [`MIN_DICT_CANDIDATES_FOR_LINE`] checkable words — see that constant's doc comment — and for a line
-/// whose mean word confidence reaches [`MIN_CONFIDENT_LINE_MEAN_WCONF`].
+/// [`MIN_DICT_CANDIDATES_FOR_LINE`] checkable words — see that constant's doc comment — for a line
+/// that holds a common prose function word, and for a line whose mean word confidence reaches
+/// [`MIN_CONFIDENT_LINE_MEAN_WCONF`].
 fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'_>) -> bool {
     let mut candidates = 0usize;
     let mut invalid = 0usize;
@@ -906,6 +943,9 @@ fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'
         return false;
     }
     if (invalid as f64 / candidates as f64) <= filter.max_invalid_ratio {
+        return false;
+    }
+    if line_holds_prose_function_word(line) {
         return false;
     }
     !mean_word_confidence(line).is_some_and(|mean| mean >= MIN_CONFIDENT_LINE_MEAN_WCONF)
@@ -2987,6 +3027,34 @@ mod tests {
         /// module tests is the *filtering mechanism* at a fixed, known threshold, not
         /// that the production default stays at any particular value.
         const TEST_THRESHOLD: f64 = 0.6;
+
+        /// A German line read with the English model has almost no dictionary-valid words but
+        /// carries common function words, so it is prose and must survive the dictionary filter.
+        #[test]
+        fn keeps_a_non_english_prose_line_with_a_function_word() {
+            let hocr = confident_line(&[
+                ("Bisher", 91),
+                ("versorgte", 91),
+                ("das", 93),
+                ("Nahwarmenetz", 88),
+                ("lediglich", 92),
+                ("die", 92),
+                ("Mérburghalle", 64),
+            ]);
+            let always_invalid = |_: &str| Some(false);
+            let filter = DictionaryLineFilter {
+                is_valid_word: &always_invalid,
+                max_invalid_ratio: TEST_THRESHOLD,
+            };
+
+            let result = parse_hocr_to_internal_document_with_page_offset_and_stats(&hocr, Some(&filter), 1);
+
+            assert_eq!(result.dictionary_filtered_line_count, 0);
+            assert_eq!(
+                result.document.elements[0].text,
+                "Bisher versorgte das Nahwarmenetz lediglich die Mérburghalle"
+            );
+        }
 
         #[test]
         fn rejected_table_restores_an_exact_repeat_at_its_original_line_position() {
