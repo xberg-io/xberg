@@ -1002,6 +1002,39 @@ pub(crate) struct HeuristicTableExtraction {
     pub(crate) hierarchy_segments: ExtractedHierarchySegments,
 }
 
+/// A page whose body text is predominantly vertical-writing text: its parallel columns are lines
+/// of text read right-to-left, not table columns (the native counterpart of the OCR vertical-script
+/// table decline, #3607). Upright running headers, folios and footers sit in the page's margin
+/// bands and do not make a vertical page a table again; upright body text that outweighs the
+/// vertical text keeps the normal table path. ~keep
+fn is_vertical_text_columns_page(segments: &[crate::pdf::hierarchy::SegmentData], page_height: f32) -> bool {
+    let margin_band = if page_height.is_finite() && page_height > 0.0 {
+        page_height * crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION
+    } else {
+        0.0
+    };
+    let mut vertical_chars = 0usize;
+    let mut horizontal_chars = 0usize;
+    for segment in segments {
+        let chars = segment.text.chars().filter(|c| !c.is_whitespace()).count();
+        if chars == 0 {
+            continue;
+        }
+        if segment.vertical_writing {
+            vertical_chars += chars;
+            continue;
+        }
+        let top = segment.y + segment.height;
+        let in_margin = segment.y.is_finite()
+            && segment.height.is_finite()
+            && (segment.y <= margin_band || top >= page_height - margin_band);
+        if !in_margin {
+            horizontal_chars += chars;
+        }
+    }
+    vertical_chars > 0 && vertical_chars > horizontal_chars
+}
+
 /// Heuristic table reconstruction for text-layer PDFs without layout hints.
 ///
 /// Pulls per-page text segments via the same hierarchy extractor used by the
@@ -1083,12 +1116,18 @@ pub(crate) fn extract_tables_heuristic(
         if segments.is_empty() {
             continue;
         }
-
         let page_height = segments
             .iter()
             .map(|s| s.y + s.height)
             .fold(0.0_f32, f32::max)
             .max(792.0);
+        if is_vertical_text_columns_page(segments, page_height) {
+            tracing::debug!(
+                page = page_number,
+                "heuristic table extraction: vertical-writing page keeps its text columns"
+            );
+            continue;
+        }
 
         let source_frame = source_columns::supports_page_frame(segments);
         let mut sources = Vec::new();
@@ -5349,6 +5388,75 @@ mod header_metadata_tests;
 mod tests {
     use super::*;
     use xberg_native_pdf::layout::Color;
+
+    fn text_segment(text: &str, y: f32, vertical: bool) -> crate::pdf::hierarchy::SegmentData {
+        crate::pdf::hierarchy::SegmentData {
+            vertical_writing: vertical,
+            text: text.to_string(),
+            x: 72.0,
+            y,
+            width: 14.0,
+            height: 14.0,
+            font_size: 14.0,
+            is_bold: false,
+            is_italic: false,
+            is_monospace: false,
+            baseline_y: y,
+            rotation_degrees: 0.0,
+            assigned_role: None,
+            ocr_heading_spans: None,
+            heading_text: None,
+            ink_extent: None,
+            text_style: None,
+            inferred_space_offsets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn vertical_text_columns_page_needs_dominant_vertical_body_text() {
+        let vertical = vec![text_segment("vertical body", 600.0, true)];
+        let horizontal = vec![text_segment("horizontal body", 600.0, false)];
+        assert!(
+            is_vertical_text_columns_page(&vertical, 792.0),
+            "all vertical-writing text is a text-column page"
+        );
+        assert!(
+            !is_vertical_text_columns_page(&horizontal, 792.0),
+            "all horizontal text keeps the table path"
+        );
+        assert!(!is_vertical_text_columns_page(&[], 792.0));
+    }
+
+    #[test]
+    fn vertical_text_columns_page_ignores_margin_pagination() {
+        let segments = vec![
+            text_segment("竖向正文", 600.0, true),
+            text_segment("running head", 760.0, false),
+            text_segment("12", 28.0, false),
+        ];
+        assert!(
+            is_vertical_text_columns_page(&segments, 792.0),
+            "upright margin header and folio must not flip a vertical page to tables"
+        );
+    }
+
+    #[test]
+    fn vertical_text_columns_page_compares_inked_characters() {
+        let vertical_dominant = vec![
+            text_segment("vertical body", 600.0, true),
+            text_segment("note", 500.0, false),
+        ];
+        assert!(is_vertical_text_columns_page(&vertical_dominant, 792.0));
+
+        let horizontal_dominant = vec![
+            text_segment("vertical", 600.0, true),
+            text_segment("horizontal body text", 500.0, false),
+        ];
+        assert!(
+            !is_vertical_text_columns_page(&horizontal_dominant, 792.0),
+            "upright body text outweighing the vertical text must keep the table path"
+        );
+    }
 
     fn cluster_words_into_vertical_regions(
         words: &[crate::pdf::table_reconstruct::HocrWord],

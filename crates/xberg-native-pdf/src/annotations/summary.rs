@@ -1,5 +1,6 @@
 use crate::object::Object;
 use std::collections::HashMap;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, OnceLock};
 
 use super::Annotation;
@@ -13,6 +14,7 @@ use super::Annotation;
 /// dictionary once on demand.
 pub(crate) struct PageAnnotationSummary {
     entries: Vec<CachedAnnotation>,
+    referenced_budget: AtomicUsize,
 }
 
 pub(crate) struct CachedAnnotation {
@@ -23,8 +25,17 @@ pub(crate) struct CachedAnnotation {
 }
 
 impl PageAnnotationSummary {
-    pub(crate) fn new(entries: Vec<CachedAnnotation>) -> Self {
-        Self { entries }
+    /// `referenced_budget` is what building the list left of the page's copy budget.
+    pub(crate) fn new(entries: Vec<CachedAnnotation>, referenced_budget: AtomicUsize) -> Self {
+        Self {
+            entries,
+            referenced_budget,
+        }
+    }
+
+    /// What is left of the page's budget for copying values given by reference.
+    pub(crate) fn referenced_budget(&self) -> &AtomicUsize {
+        &self.referenced_budget
     }
 
     pub(crate) fn entries(&self) -> &[CachedAnnotation] {
