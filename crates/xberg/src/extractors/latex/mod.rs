@@ -1289,12 +1289,8 @@ impl LatexExtractor {
                 continue;
             }
             let row_str = trimmed.replace("\\\\", "").replace("\\hline", "");
-            let cells: Vec<String> = row_str
-                .split('&')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-            if !cells.is_empty() {
+            let cells: Vec<String> = row_str.split('&').map(|s| s.trim().to_string()).collect();
+            if cells.iter().any(|cell| !cell.is_empty()) {
                 rows.push(cells);
             }
         }

@@ -349,6 +349,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **xlsx:** `spreadsheet_options.final_view` caps sparse rows and columns by visible content only: zeros hidden by the sheet, hidden number formats and merged cells no longer fill the 1000-row/50-column cap and drop a later visible value (#4931).
 - **xlsx:** the default view renders a tall sheet sparsely instead of skipping it when far-apart cells span far more rows than its populated cells justify, keeping its cells (#4932).
 - **xlsx:** a long or wide sheet with few filled cells keeps all its values. The cut to 1,000 rows and 50 columns applies only when used rows times used columns is over 1,000,000 (#4995).
+- **latex:** an empty table cell keeps its place instead of being dropped, so the cells after it no longer move one column to the left (#5011).
 - **pdf:** a scanned page whose invisible junk text layer is displaced from the printed lines, or whose junk words have other widths, replaces the layer with the confident OCR read instead of keeping only the junk, while a short label laid over the picture still stays (#4961).
 - **pdf:** a hidden form-field widget's value (`/F` carrying Invisible, Hidden, or NoView, direct or indirect) is no longer printed in extracted content (#4924).
 - **pdf:** text in an optional-content layer that is off by default (`/OCProperties/D`) is omitted from Markdown, Djot, and HTML output as it already was from plain text (#4940).
