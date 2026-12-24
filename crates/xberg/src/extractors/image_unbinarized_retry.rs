@@ -839,7 +839,7 @@ enum NewLineWordPlacement {
     /// The word repeats a primary word at the same place; it is kept only if the line also
     /// carries words the primary read lacks, so a partial second reading is not truncated.
     SuppressDuplicate,
-    Replacement(usize, ReplacedWord),
+    Replacement(usize, Box<ReplacedWord>),
     Add,
 }
 
@@ -1348,7 +1348,7 @@ fn classify_new_line_word(
         if table_cells[*primary_index].is_some()
             && let Some(replacement) = replacement_candidate(line, candidate_word, mapped)
         {
-            return NewLineWordPlacement::Replacement(*primary_index, replacement);
+            return NewLineWordPlacement::Replacement(*primary_index, Box::new(replacement));
         }
         if word_coincides(&line.words, candidate_word, &mapped) {
             let repeats_primary_word = keeps_partial_duplicates
@@ -1428,7 +1428,7 @@ fn merge_new_line(
                 }
             }
             NewLineWordPlacement::Replacement(primary_index, replacement) => {
-                replacements.push((primary_index, replacement));
+                replacements.push((primary_index, *replacement));
             }
             NewLineWordPlacement::Add => {
                 if let Some(word) = added_candidate(candidate_word, mapped) {

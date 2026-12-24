@@ -1290,7 +1290,7 @@ pub(in crate::extractors::pdf) fn budget_recovery_preserves_native(config: &Extr
     }
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> bool {
     config
         .ocr
