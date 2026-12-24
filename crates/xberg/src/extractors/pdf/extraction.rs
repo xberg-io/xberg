@@ -244,7 +244,8 @@ fn effective_layout_acceleration<'a>(
 /// Whether the PDF pipeline must retain the full native hierarchy/geometry pass
 /// rather than take the cheaper flat-text path.
 ///
-/// `Custom(_)` is deliberately excluded: `OutputFormat::from_str` never rejects an
+/// A `Custom` name counts only when it names a built-in renderer that prints this structure.
+/// Any other `Custom(_)` is deliberately excluded: `OutputFormat::from_str` never rejects an
 /// unknown string (any typo becomes `Custom(other)`), so treating every `Custom`
 /// value as structure-hungry ran the full hierarchy pass — `extract_all_segments`
 /// plus `extract_document_structure_from_segments`, including k-means heading
@@ -276,7 +277,7 @@ fn needs_structured_extraction(
             output_format,
             OutputFormat::Markdown | OutputFormat::Djot | OutputFormat::Html | OutputFormat::DocTags
         )
-        || matches!(output_format, OutputFormat::Custom(name) if crate::plugins::registry::renders_from_markdown(name))
+        || matches!(output_format, OutputFormat::Custom(name) if crate::plugins::registry::renders_structure(name))
         || ocr_inline_images
         || content_filter_configured
 }
@@ -971,6 +972,7 @@ pub(crate) fn extract_all_from_native_document(
             config.pages.as_ref(),
             margins,
             layout.region_text,
+            Some(config),
         ) {
             Ok((reordered, reordered_boundaries, reordered_per_page)) => {
                 native_text = reordered;
@@ -1406,6 +1408,34 @@ pub(crate) fn extract_all_from_native_document(
                         ),
                         source: None,
                     })?;
+            let bounds = (lower_y.min(upper_y), lower_y.max(upper_y));
+            // The read the page's segments came from, served by the page-pass cache. It holds no
+            // widget text. ~keep
+            let read = || {
+                doc.doc
+                    .extract_spans_with_reading_order(page_index, xberg_native_pdf::document::ReadingOrder::TopToBottom)
+                    .unwrap_or_default()
+            };
+            page.captions = crate::pdf::native::captions::page_captions(
+                &doc.doc,
+                page_index,
+                bounds,
+                margins,
+                &Default::default(),
+                read,
+            );
+            if !page.captions.is_empty() {
+                // The same rule as the flat text. ~keep
+                let content = crate::pdf::native::text::assemble_page_text(&read());
+                let mut captioned = content.clone();
+                for caption in &page.captions {
+                    captioned.push('\n');
+                    captioned.push_str(&caption.text);
+                }
+                if !crate::pdf::native::captions::page_takes_captions(&content, &captioned, Some(config)) {
+                    page.captions.clear();
+                }
+            }
             page.retain_segments(|segment| {
                 crate::pdf::native::text::baseline_is_inside_page_margins(
                     segment.baseline_y,
@@ -1652,6 +1682,7 @@ fn apply_reading_order_reordering(
     page_config: Option<&crate::core::config::PageConfig>,
     margins: crate::pdf::native::text::PageMarginFractions,
     region_text_layout: Option<&crate::engine::layout_region_text::RegionTextLayout>,
+    config: Option<&ExtractionConfig>,
 ) -> Result<(String, Vec<crate::types::PageBoundary>, Vec<String>)> {
     use crate::extractors::pdf::{reading_order, rotation::page_has_rotated_spans};
     use crate::pdf::native::text::{assemble_upright_layout_text, extract_spans_from_page, rotation_span};
@@ -1692,7 +1723,7 @@ fn apply_reading_order_reordering(
             reading_order::reorder_spans_by_layout(&spans, hints)
         };
 
-        let text = if page_has_rotated_spans(&spans) {
+        let mut text = if page_has_rotated_spans(&spans) {
             reading_order::assemble_reading_order_text(&spans, &span_order)
         } else if let Some(layout) = region_text_layout.filter(|layout| layout.selection.contains_index(page_idx))
             && let Some(classes) = layout
@@ -1707,6 +1738,9 @@ fn apply_reading_order_reordering(
         } else {
             assemble_upright_layout_text(&doc.doc, page_idx, &native_spans, &span_order)
         };
+        let read: Vec<_> = span_order.iter().map(|&index| native_spans[index].clone()).collect();
+        let captions = crate::pdf::native::captions::page_captions_of(&doc.doc, page_idx, margins, &read)?;
+        crate::pdf::native::captions::insert_into_text(&mut text, &captions, &read, config);
         reordered_pages.push(text);
     }
 
@@ -2373,6 +2407,25 @@ mod tests {
         assert!(needs_structured_extraction(false, false, &output_format, false, false));
     }
 
+    /// A custom name that resolves to a built-in markup renderer gives the output of that built-in format.
+    #[test]
+    fn should_trigger_structured_extraction_for_custom_names_of_builtin_markup_renderers() {
+        for name in ["markdown", "html", "djot", "doctags"] {
+            let output_format = OutputFormat::Custom(name.to_string());
+            assert!(
+                needs_structured_extraction(false, false, &output_format, false, false),
+                "{name}"
+            );
+        }
+        for name in ["plain", "dot", "Markdown"] {
+            let output_format = OutputFormat::Custom(name.to_string());
+            assert!(
+                !needs_structured_extraction(false, false, &output_format, false, false),
+                "{name}"
+            );
+        }
+    }
+
     /// The pre-existing markup formats must keep triggering the structured path.
     #[test]
     fn should_trigger_structured_extraction_for_markdown_djot_and_html() {
@@ -2619,6 +2672,76 @@ mod tests {
         bytes
     }
 
+    /// One page of two lines with a push button between them.
+    #[cfg(feature = "layout-detection")]
+    fn button_between_lines_pdf() -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut document = Document::with_version("1.6");
+        let pages_id = document.new_object_id();
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        });
+        let resources = dictionary! { "Font" => dictionary! { "F1" => font } };
+        let lines = "BT /F1 10 Tf 60 720 Td (The line above the button.) Tj ET\n\
+                     BT /F1 10 Tf 60 600 Td (The line below the button.) Tj ET";
+        let content = document.add_object(Stream::new(dictionary! {}, lines.into()));
+        let appearance = document.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form", "Resources" => resources.clone(),
+                "BBox" => vec![0.into(), 0.into(), 160.into(), 24.into()],
+            },
+            "BT /F1 10 Tf 8 8 Td (Show details) Tj ET".into(),
+        ));
+        let button = document.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget", "FT" => "Btn", "Ff" => 65536, "F" => 4,
+            "T" => Object::string_literal("b"),
+            "Rect" => vec![60.into(), 650.into(), 220.into(), 674.into()],
+            "AP" => dictionary! { "N" => appearance },
+        });
+        let page = document.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => content, "Resources" => resources,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Annots" => vec![Object::Reference(button)],
+        });
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![page.into()] }),
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        document.trailer.set("Root", catalog);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("button PDF must serialize");
+        bytes
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn should_keep_a_button_caption_in_selected_layout_order() {
+        use crate::pdf::native::{NativeDocument, text::PageMarginFractions};
+        use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
+
+        let mut doc = NativeDocument::open_bytes(&button_between_lines_pdf()).expect("button PDF must open");
+        let margins = PageMarginFractions { top: 0.0, bottom: 0.0 };
+        let hints = [vec![LayoutHint {
+            class_name: LayoutHintClass::Text,
+            confidence: 0.9,
+            left: 50.0,
+            bottom: 590.0,
+            right: 560.0,
+            top: 740.0,
+        }]];
+        let (content, _, _) =
+            super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None, None).unwrap();
+
+        let at = |needle: &str| content.find(needle).unwrap_or_else(|| panic!("{needle}: {content}"));
+        assert_eq!(content.matches("Show details").count(), 1, "{content}");
+        assert!(
+            at("above") < at("Show details") && at("Show details") < at("below"),
+            "{content}"
+        );
+    }
+
     #[cfg(feature = "layout-detection")]
     #[test]
     fn should_preserve_body_and_table_separators_in_selected_layout_order() {
@@ -2640,7 +2763,7 @@ mod tests {
         let mut doc = NativeDocument::open_bytes(&layout_spacing_pdf()).expect("layout spacing PDF must open");
         let margins = PageMarginFractions { top: 0.0, bottom: 0.0 };
         let hints = [page_hints.clone(), page_hints];
-        let legacy = super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None).unwrap();
+        let legacy = super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, None, None).unwrap();
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(vec![2]);
         let collector = crate::engine::layout_region_text::RegionTextCollector::default();
         selection.region_text = Some(collector.clone());
@@ -2652,7 +2775,7 @@ mod tests {
             ],
         };
         let (content, boundaries, pages) =
-            super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, Some(&layout))
+            super::apply_reading_order_reordering(&mut doc, "", &hints, None, margins, Some(&layout), None)
                 .expect("layout order must assemble both pages");
         assert_eq!(legacy.0, content);
         assert_eq!(legacy.2, pages);

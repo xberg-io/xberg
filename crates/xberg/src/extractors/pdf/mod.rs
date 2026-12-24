@@ -42,6 +42,8 @@ mod unreadable_script;
 mod whole_document_hints_tests;
 #[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
 pub(crate) use layout_runner::inherit_test_selected_page_detections;
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(crate) use native_auto_route::layer_holds_no_text;
 pub(crate) mod ocr;
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 mod outline_ocr;

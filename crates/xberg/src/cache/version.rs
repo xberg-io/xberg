@@ -283,7 +283,10 @@
 /// Invalidate cached PDFs that extracted text from a hidden optional content group. ~keep
 /// Invalidate cached PDFs whose scan text layer printed with glued words (#4803). ~keep
 /// Invalidate cached PDFs that lacked the text under a layout artifact tag (#4796). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 180;
+/// Invalidate cached PDFs whose list lines joined after an end mark, or whose custom markup format name gave text without headings, lists and tables (#4609). ~keep
+/// Invalidate cached PDFs whose hidden text layer of one symbol was returned in place of the text of the page (#4720). ~keep
+/// Invalidate cached PDF results that lacked the captions of push buttons (#4792). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 183;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -518,7 +521,10 @@ mod tests {
         (132, "d70bcc46a1580a51536b127cce32359326f0e8074cd6a6fc0be1f0a12699cde4"),
         (133, "ef8cbb5e0ea2bb00e6504d5700eacb56b16b322477d3b7db19e2b8dd388d23eb"),
         (137, "0366676bd5b8dcd0f1aae7a49d07da0d6f203611d7851d3d3ff114db9b154386"),
+        (166, "f2fdd36791b2e5a399358a971420762591daf1155902f88546c8e31b8477bd41"),
+        (167, "f6a5fc88bab9bbb034833a57d1384005cddfcb6cd025d851c917b92a453d1a70"),
         (172, "e58154fc88f374dfa084b51882a096ba8bc6686123797b81bf3de67b1d573fcc"),
+        (183, "4031fd9ba18d2e7266bfbd1473cbb3c2b521447f82dd2567c0fce348dd04a688"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

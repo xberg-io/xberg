@@ -330,6 +330,45 @@ async fn extract_batch_applies_item_timeout() {
     assert_eq!(error_type(&error), "timeout");
 }
 
+/// A URL input has a batch timer of its own around the conversion.
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "url-ingestion"
+))]
+#[tokio::test]
+async fn a_url_item_gives_paced_page_reads_the_grace_and_other_work_none() {
+    for paced in [true, false] {
+        let token = crate::cancellation::CancellationToken::new();
+        let shared = SharedUrlItem {
+            index: 0,
+            source: "<test>".to_string(),
+            uri: "https://example.invalid/scan.pdf".to_string(),
+            config: ExtractionConfig {
+                extraction_timeout_secs: Some(1),
+                cancel_token: Some(token.clone()),
+                ..Default::default()
+            },
+        };
+        let conversion = async move {
+            let scoped = token.scoped();
+            scoped.set_deadline(Instant::now() + std::time::Duration::from_secs(1));
+            if paced {
+                scoped.pace_page_reads();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+            Ok(ExtractionResult::default())
+        };
+
+        let item = finalize_shared_item(&shared, Instant::now(), conversion).await;
+
+        match item.result {
+            Ok(_) => assert!(paced, "work that is not paced got time past the limit"),
+            Err(error) => assert!(!paced && error_code(&error) == 1014, "paced={paced}: {error}"),
+        }
+    }
+}
+
 #[test]
 fn should_map_every_variant_to_its_canonical_code_and_type() {
     let cases: [(XbergError, u32, &str); 18] = [
