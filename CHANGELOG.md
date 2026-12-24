@@ -337,6 +337,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** table cells drawn in one text run with wide tracking (`Tc`) or compensating `TJ` offsets are split at the measured cell gaps, so neighbouring narrow numeric cells no longer join (`3` and `0` stay `3 0`) in plain text, Markdown or the structured table, and the cache version moves to 187 (#5036).
 - **ocr:** the unbinarized retry of a scanned page no longer drops repeated words from a split second-read line that also adds a word, and horizontal fragments of one second-read row keep their spacing; OCR line breaks no longer fuse words when their line boxes overlap in Markdown. The cache version moves to 186 (#4993).
 - **pdf:** a page that repeats broken inline image dictionaries (`BI /X < EI`) no longer scans the rest of the stream for `>` once per image: every inline image dictionary is read within 4,096 bytes and unclosed dictionaries and hex strings share one scan record, so 60,000 broken images extract their following text in bounded time; an inline image dictionary longer than 4,096 bytes is no longer parsed, and the cache version moves to 181 (#5017).
 - **rst:** a simple table keeps the rows below a blank line up to its closing border, and a row whose first cell is `..` is read as an empty cell instead of a comment. Text under a table with no closing border, an indented border in a code block, and a comment between two tables stay as they are. The cache version moves to 184 (#4823).
