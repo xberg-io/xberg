@@ -1750,6 +1750,7 @@ fn project_final_span(
 
     let assigned_role = span.mcid.and_then(|mcid| mcid_roles.get(&mcid).copied()).flatten();
     let ink = span.ink_x_range();
+    let leading_word = leading_word_advance(&span);
     let style = span.style.clone();
 
     let mut segment = SegmentData {
@@ -1772,7 +1773,28 @@ fn project_final_span(
         text_style: style,
     };
     segment.set_ink_x_range(ink);
+    segment.set_leading_word(leading_word);
     segment
+}
+
+/// The advance of the span's first word and of the space after it, summed from the glyph advances.
+/// `None` when the span has no glyph advances or holds no space after its first word.
+fn leading_word_advance(span: &xberg_native_pdf::layout::TextSpan) -> Option<(f32, f32)> {
+    let chars: Vec<char> = span.text.chars().collect();
+    let advances: Vec<f32> = if !chars.is_empty() && span.char_x_offsets.len() == chars.len() {
+        let mut steps: Vec<f32> = span.char_x_offsets.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        steps.push(f32::NAN);
+        steps
+    } else if !chars.is_empty() && span.char_widths.len() == chars.len() {
+        span.char_widths.clone()
+    } else {
+        return None;
+    };
+    let start = chars.iter().position(|c| !c.is_whitespace())?;
+    let end = start + chars[start..].iter().position(|c| c.is_whitespace())?;
+    let word: f32 = advances[start..end].iter().sum();
+    let space = advances[end];
+    (word.is_finite() && space.is_finite()).then_some((word, space))
 }
 
 /// Reorder `spans` by the structure tree when the page holds RTL text and the tree supplies
@@ -3591,6 +3613,44 @@ mod tests {
             char_x_offsets,
             ..super::test_spans::span(text, x, y, width, font_size)
         }
+    }
+
+    #[test]
+    fn leading_word_advance_sums_the_origins_of_the_first_word_and_its_space() {
+        let span = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![0.0, 5.0, 10.0, 17.0, 22.0]);
+        assert_eq!(super::leading_word_advance(&span), Some((10.0, 7.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_skips_leading_blanks_and_falls_back_to_char_widths() {
+        let mut span = positioned_span(" ab c", 0.0, 0.0, 12.0, 10.0, vec![]);
+        span.char_widths = vec![2.0, 3.0, 3.0, 2.0, 3.0];
+        assert_eq!(super::leading_word_advance(&span), Some((6.0, 2.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_is_none_without_a_space_or_glyph_advances() {
+        let one_word = positioned_span("abc", 0.0, 0.0, 15.0, 10.0, vec![0.0, 5.0, 10.0]);
+        assert_eq!(super::leading_word_advance(&one_word), None);
+        let unmeasured = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![]);
+        assert_eq!(super::leading_word_advance(&unmeasured), None);
+    }
+
+    #[test]
+    fn projected_segment_carries_the_leading_word_advance_of_its_span() {
+        let span = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![0.0, 5.0, 10.0, 17.0, 22.0]);
+        let segment =
+            super::project_final_span(span, &std::collections::HashMap::new(), super::ScriptGeometry::Flatten);
+        assert_eq!(segment.leading_word_advance(), Some((10.0, 7.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_is_none_when_the_space_is_the_last_glyph() {
+        let trailing = positioned_span("ab ", 0.0, 0.0, 15.0, 10.0, vec![0.0, 5.0, 10.0]);
+        assert_eq!(super::leading_word_advance(&trailing), None);
+        let mut widths = positioned_span("ab ", 0.0, 0.0, 15.0, 10.0, vec![]);
+        widths.char_widths = vec![5.0, 5.0, f32::NAN];
+        assert_eq!(super::leading_word_advance(&widths), None);
     }
 
     #[test]

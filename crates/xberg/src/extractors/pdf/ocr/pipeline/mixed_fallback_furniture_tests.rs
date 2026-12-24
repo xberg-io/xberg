@@ -32,6 +32,7 @@ fn paragraph(text: &str, (left, bottom, right, top): (f32, f32, f32, f32)) -> Pd
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }],
         dominant_font_size: 12.0,
         heading_level: None,

@@ -44,7 +44,7 @@ use super::text_repair::{
     normalize_text_encoding_with_inferred_spaces, normalize_unicode_text, normalize_unicode_text_mapped,
     repair_contextual_ligatures, repair_contextual_ligatures_mapped, repair_ligature_spaces,
 };
-use super::types::{LayoutHint, LayoutHintClass, PdfLine, PdfParagraph};
+use super::types::{LayoutHint, LayoutHintClass, LineEnd, PdfLine, PdfParagraph};
 
 mod linked_footnote;
 
@@ -84,6 +84,7 @@ const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
 mod column_edge;
 mod column_join;
+mod hard_ends;
 mod loose_entries;
 mod numbered_listing;
 mod prose_rows;
@@ -1400,6 +1401,7 @@ fn prose_to_paragraphs(
     reattach_detached_list_markers(&mut paragraphs, DetachedMarkerFrame::Native);
     let folio =
         merge_native_continuations_keeping_apart(&mut paragraphs, paragraph_gap_ys, isolated_folio_frame, &row_breaks);
+    hard_ends::mark_hard_ends(&mut paragraphs);
     if isolated_folio_frame.is_some() {
         *accepted_folio = folio;
     }
@@ -2366,7 +2368,7 @@ fn paragraph_geometry_bbox(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f
 
 /// A segment's `(left, bottom, right, top)` box, its vertical extent taken from both `y` and
 /// `baseline_y`.
-fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
+pub(super) fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
     (
         segment.x,
         segment.y.min(segment.baseline_y),
@@ -4268,10 +4270,9 @@ pub(super) fn heading_fills_column(prev: &SegmentData, next_right_edge: f32) -> 
 /// to the body.
 ///
 /// ~keep The first word's width is ESTIMATED, proportionally, from the
-/// continuation's own mean character width (`width / chars`). True per-word advance
-/// widths are not reachable here: `SegmentData` carries whole-segment geometry only
-/// (`pdf/hierarchy/types.rs`), and a span's chars and glyph widths are dropped
-/// where it is built (`pdf/native/hierarchy.rs`). The estimate is defensible
+/// continuation's own mean character width (`width / chars`). The segment also holds the
+/// measured advance of its first word (`SegmentData::leading_word_advance`), which the
+/// hard-end pass (`hard_ends.rs`) reads; this wrap test keeps the estimate. The estimate is defensible
 /// because the mean is taken over the SAME line as the word it measures -- same
 /// font, same size. Checked against Helvetica's own advance widths on GH#1758's
 /// reproducer it lands within -14%/+24% (`patches` 28.02pt true against 25.78pt
@@ -4634,6 +4635,7 @@ fn finish_pdf_line(mut segments: Vec<SegmentData>, baseline_y: f32) -> super::ty
         dominant_font_size,
         is_bold,
         is_monospace,
+        end: Default::default(),
     }
 }
 
@@ -8469,6 +8471,7 @@ fn dehyphenate_line_breaks(
         let remainder = continuation[leading_word.len()..].trim_start().to_string();
         let leading_word = leading_word.to_string();
 
+        para.lines[i].end = LineEnd::InsideWord;
         match stem_segment {
             Some(index) => {
                 let line = &mut para.lines[i];
@@ -9180,6 +9183,9 @@ mod running_margin_tests;
 
 #[cfg(test)]
 mod table_box_claim_tests;
+
+#[cfg(test)]
+mod hard_ends_tests;
 
 #[cfg(test)]
 mod matrix_fragment_tests {

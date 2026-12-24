@@ -12,7 +12,7 @@ use super::lines::{
     same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space,
 };
 use super::pipeline::{WrapHyphen, classify_wrap};
-use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, PdfLine, PdfParagraph};
+use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, LineEnd, PdfLine, PdfParagraph};
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipKind, RelationshipTarget};
@@ -2075,11 +2075,155 @@ fn push_paragraph_element_by_kind(
         annotations.extend(styled);
         push_paragraph_text(builder, para, text, annotations, page, bbox)
     } else {
-        let (text, mut annotations) = get_annotated_text(para);
-        let styled = text_style_annotations(para, hyphen_witnesses, &text, &annotations);
-        annotations.extend(styled);
-        push_paragraph_text(builder, para, &text, annotations, page, bbox)
+        let ParagraphWalk {
+            text,
+            mut annotations,
+            mut styles,
+            breaks,
+            ..
+        } = walk_paragraph(para, hyphen_witnesses, None);
+        cut_styles_at(
+            &mut styles,
+            &text,
+            annotations.iter().flat_map(|run| [run.start, run.end]),
+        );
+        annotations.extend(styles);
+        if breaks.is_empty() {
+            push_paragraph_text(builder, para, &text, annotations, page, bbox)
+        } else {
+            push_paragraph_parts(builder, para, &text, &annotations, &breaks, page, bbox)
+        }
     }
+}
+
+/// A place in a paragraph's text where a line that ends hard joins the next line with a space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HardBreak {
+    /// Byte offset of the joining space in the paragraph text.
+    at: usize,
+    /// Index of the line that ends hard.
+    line: usize,
+}
+
+/// A part of a paragraph cut at its hard breaks: its byte range in the text and its last line.
+struct ParagraphPart {
+    from: usize,
+    to: usize,
+    last_line: usize,
+}
+
+/// The parts of `text` that `breaks` cut it into. A break inside one of `math_spans` is dropped, and a
+/// part with no letter or digit stays with its neighbour: a mark never stands as a paragraph.
+fn paragraph_parts(
+    text: &str,
+    breaks: &[HardBreak],
+    math_spans: &[(usize, usize)],
+    last_line: usize,
+) -> Vec<ParagraphPart> {
+    let mut parts: Vec<ParagraphPart> = Vec::with_capacity(breaks.len() + 1);
+    let mut from = 0usize;
+    for hard in breaks {
+        let inside_math = math_spans.iter().any(|&(start, end)| start < hard.at && hard.at < end);
+        if inside_math || !text[from..hard.at].chars().any(char::is_alphanumeric) {
+            continue;
+        }
+        parts.push(ParagraphPart {
+            from,
+            to: hard.at,
+            last_line: hard.line,
+        });
+        from = hard.at + 1;
+    }
+    if !text[from..].chars().any(char::is_alphanumeric)
+        && let Some(previous) = parts.pop()
+    {
+        from = previous.from;
+    }
+    parts.push(ParagraphPart {
+        from,
+        to: text.len(),
+        last_line,
+    });
+    parts
+}
+
+/// The box of lines `first..=last` of `para`, when the paragraph has a block box.
+fn lines_bounding_box(para: &PdfParagraph, first: usize, last: usize) -> Option<BoundingBox> {
+    para.block_bbox?;
+    let (left, bottom, right, top) = para.lines[first..=last]
+        .iter()
+        .flat_map(|line| &line.segments)
+        .map(super::pipeline::segment_bbox)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))?;
+    Some(BoundingBox {
+        x0: left as f64,
+        y0: bottom as f64,
+        x1: right as f64,
+        y1: top as f64,
+    })
+}
+
+/// Push a paragraph as one element for each part that its hard breaks cut it into, and return the
+/// index of the first. The text is the one the paragraph line join built; each part keeps the
+/// annotations that fall in it, and the inline math read once over the whole text.
+fn push_paragraph_parts(
+    builder: &mut InternalDocumentBuilder,
+    para: &PdfParagraph,
+    text: &str,
+    annotations: &[TextAnnotation],
+    breaks: &[HardBreak],
+    page: Option<u32>,
+    bbox: Option<BoundingBox>,
+) -> u32 {
+    let whole = |builder: &mut InternalDocumentBuilder| {
+        push_paragraph_text(builder, para, text, annotations.to_vec(), page, bbox)
+    };
+    if crate::pdf::native::math_latex::sentinels::contains_sentinel(text) {
+        return whole(builder);
+    }
+    let math_spans = if is_typewriter_paragraph(para) {
+        Vec::new()
+    } else {
+        inline_math_spans(builder.inline_math(), text, annotations)
+    };
+    let parts = paragraph_parts(text, breaks, &math_spans, para.lines.len().saturating_sub(1));
+    if parts.len() < 2 {
+        return whole(builder);
+    }
+    let mut first = None;
+    let mut first_line = 0usize;
+    for part in parts {
+        let part_annotations: Vec<TextAnnotation> = annotations
+            .iter()
+            .filter_map(|annotation| {
+                let begin = (annotation.start as usize).clamp(part.from, part.to);
+                let end = (annotation.end as usize).clamp(part.from, part.to);
+                (begin < end).then(|| TextAnnotation {
+                    start: (begin - part.from) as u32,
+                    end: (end - part.from) as u32,
+                    kind: annotation.kind.clone(),
+                })
+            })
+            .collect();
+        let part_spans: Vec<(usize, usize)> = math_spans
+            .iter()
+            .filter(|&&(start, end)| start >= part.from && end <= part.to)
+            .map(|&(start, end)| (start - part.from, end - part.from))
+            .collect();
+        let bbox = lines_bounding_box(para, first_line, part.last_line);
+        first_line = part.last_line + 1;
+        let index = push_text_with_math_spans(
+            builder,
+            &text[part.from..part.to],
+            part_annotations,
+            &part_spans,
+            page,
+            bbox,
+        );
+        builder.set_measured_font_size(index, para.dominant_font_size);
+        first.get_or_insert(index);
+    }
+    first.expect("a split paragraph has a first part")
 }
 
 /// Push a paragraph's text, reading inline math in it unless a typewriter font sets the whole
@@ -2119,48 +2263,65 @@ fn is_typewriter_paragraph(para: &PdfParagraph) -> bool {
 fn push_text_with_inline_math(
     builder: &mut InternalDocumentBuilder,
     text: &str,
-    mut annotations: Vec<TextAnnotation>,
+    annotations: Vec<TextAnnotation>,
     page: Option<u32>,
     bbox: Option<BoundingBox>,
 ) -> u32 {
     if crate::pdf::native::math_latex::sentinels::contains_sentinel(text) {
         return push_text_with_native_math(builder, text, annotations, page, bbox);
     }
-    let spans = if !builder.inline_math()
+    let spans = inline_math_spans(builder.inline_math(), text, &annotations);
+    push_text_with_math_spans(builder, text, annotations, &spans, page, bbox)
+}
+
+/// The byte ranges of `text` that `push_text_with_inline_math` sets as inline math. Empty when
+/// inline math is off, when `text` or its annotations already hold math, and for a span that cuts
+/// its scripts or emphasis.
+fn inline_math_spans(inline_math: bool, text: &str, annotations: &[TextAnnotation]) -> Vec<(usize, usize)> {
+    if !inline_math
         || text.contains('$')
         || annotations
             .iter()
             .any(|annotation| annotation.kind.math_display().is_some())
     {
-        Vec::new()
-    } else {
-        super::math_inline::inline_math_annotations(text)
-    };
-    if spans.is_empty() {
-        return builder.push_paragraph(text, annotations, page, bbox);
+        return Vec::new();
     }
-
     let scripts: Vec<&TextAnnotation> = annotations
         .iter()
         .filter(|annotation| matches!(annotation.kind, AnnotationKind::Superscript | AnnotationKind::Subscript))
         .collect();
-    let spans: Vec<(usize, usize)> = spans
+    super::math_inline::inline_math_annotations(text)
         .into_iter()
         .map(|(start, end)| (start as usize, end as usize))
         .filter(|&(start, end)| {
-            math_span_holds_its_scripts(text, &scripts, start, end) && !crosses_emphasis(&annotations, start, end)
+            math_span_holds_its_scripts(text, &scripts, start, end) && !crosses_emphasis(annotations, start, end)
         })
-        .collect();
+        .collect()
+}
+
+/// Push `text` with the byte ranges `spans` set as inline math, written between `$` delimiters.
+fn push_text_with_math_spans(
+    builder: &mut InternalDocumentBuilder,
+    text: &str,
+    mut annotations: Vec<TextAnnotation>,
+    spans: &[(usize, usize)],
+    page: Option<u32>,
+    bbox: Option<BoundingBox>,
+) -> u32 {
     if spans.is_empty() {
         return builder.push_paragraph(text, annotations, page, bbox);
     }
+    let scripts: Vec<&TextAnnotation> = annotations
+        .iter()
+        .filter(|annotation| matches!(annotation.kind, AnnotationKind::Superscript | AnnotationKind::Subscript))
+        .collect();
     let mut marked = String::with_capacity(text.len() + 2 * spans.len());
     let mut start_map = vec![0usize; text.len() + 1];
     let mut end_map = vec![0usize; text.len() + 1];
     let mut math_annotations = Vec::with_capacity(spans.len());
     let mut converted = Vec::new();
     let mut cursor = 0usize;
-    for &(start, end) in &spans {
+    for &(start, end) in spans {
         copy_mapped(&mut marked, text, cursor, start, &mut start_map, &mut end_map);
         end_map[start] = marked.len();
         let delimited_start = marked.len();
@@ -2809,7 +2970,7 @@ fn line_first_word(line: &PdfLine) -> Option<(String, usize)> {
     })
 }
 
-fn line_last_word(line: &PdfLine) -> Option<(String, usize)> {
+pub(super) fn line_last_word(line: &PdfLine) -> Option<(String, usize)> {
     line.segments.iter().enumerate().rev().find_map(|(index, segment)| {
         segment
             .text
@@ -3230,6 +3391,9 @@ struct ParagraphWalk {
     /// `annotations` for emptiness, or rewrites text by them, sees a style.
     styles: Vec<TextAnnotation>,
     glyph_offset: Option<usize>,
+    /// The places where a line marked as a hard end joins the next line with a space. A join that
+    /// prints no space (a weld, a kept hyphen, a script that sets none) is no break.
+    breaks: Vec<HardBreak>,
 }
 
 fn walk_paragraph(
@@ -3243,6 +3407,7 @@ fn walk_paragraph(
             annotations: Vec::new(),
             styles: Vec::new(),
             glyph_offset: None,
+            breaks: Vec::new(),
         };
     }
 
@@ -3288,6 +3453,7 @@ fn walk_paragraph(
     let mut style_annotations: Vec<TextAnnotation> = Vec::new();
     let mut glyph_offset = None;
     let mut previous_line_idx: Option<usize> = None;
+    let mut breaks: Vec<HardBreak> = Vec::new();
 
     for (line_idx, extracted) in extracted_lines.iter().enumerate() {
         if extracted.text.is_empty() {
@@ -3340,6 +3506,12 @@ fn walk_paragraph(
         }
 
         let previous_end = text.len();
+        if separator == " " && previous_line.end == LineEnd::Hard {
+            breaks.push(HardBreak {
+                at: previous_end,
+                line: prev_idx,
+            });
+        }
         let line_offset = previous_end + separator.len();
         let runs_continue = line_run_keys_continue(previous_extracted.last_key.as_ref(), extracted.first_key.as_ref());
         merge_boundary_annotations(
@@ -3370,6 +3542,7 @@ fn walk_paragraph(
         annotations,
         styles: style_annotations,
         glyph_offset,
+        breaks,
     }
 }
 
@@ -4453,6 +4626,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         PdfParagraph {
@@ -6372,6 +6546,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: true,
             is_monospace: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         let paragraph = PdfParagraph {
@@ -6449,6 +6624,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }];
         let mut paragraph = make_paragraph("", None);
         paragraph.lines = lines;
@@ -6482,6 +6658,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
 
         let lines = vec![line];
@@ -6571,6 +6748,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
 
         let lines = vec![line];
@@ -6655,6 +6833,7 @@ mod tests {
                 dominant_font_size: 24.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             })
             .collect::<Vec<_>>();
         let word_count = PdfParagraph::compute_word_count(text, &lines);
@@ -6766,6 +6945,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -6790,6 +6970,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -6820,6 +7001,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -6831,6 +7013,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -6854,6 +7037,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let second = PdfLine {
             native_scripts: Vec::new(),
@@ -6865,6 +7049,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![first, second];
@@ -6917,6 +7102,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 
@@ -6966,6 +7152,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 
@@ -7429,6 +7616,7 @@ mod tests {
             dominant_font_size: 10.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut first = single_segment_line("Earlier line", 700.0);
         first.segments[0].width = 150.0;
@@ -7517,6 +7705,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -7528,6 +7717,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -7566,6 +7756,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -7577,6 +7768,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -7605,6 +7797,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -7635,6 +7828,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let line2 = PdfLine {
             native_scripts: Vec::new(),
@@ -7646,6 +7840,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line1, line2];
@@ -7666,6 +7861,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let mut para = make_paragraph("", None);
         para.lines = vec![line];
@@ -7725,6 +7921,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         let second = PdfLine {
             native_scripts: Vec::new(),
@@ -7736,6 +7933,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: true,
             is_monospace: false,
+            end: Default::default(),
         };
         assert_eq!(
             join_line_texts_plain(&[first, second], &Default::default()),
@@ -7758,6 +7956,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: bold,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 
@@ -7860,6 +8059,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: true,
                 is_monospace: false,
+                end: Default::default(),
             };
             let second = PdfLine {
                 native_scripts: Vec::new(),
@@ -7871,6 +8071,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![first, second];
@@ -7903,6 +8104,7 @@ mod tests {
                 dominant_font_size: 12.0,
                 is_bold: false,
                 is_monospace: false,
+                end: Default::default(),
             };
             let mut para = make_paragraph("", None);
             para.lines = vec![wrapped_line(trailing, 700.0), wrapped_line(leading, 686.0)];
@@ -8163,6 +8365,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 
@@ -8993,4 +9196,309 @@ fn native_volume_limit_counts_only_matching_witness_offsets() {
     assert_eq!(text, r"V is a label. ${\mathcal{V}}(\psi_m)\rightarrow +\infty$.");
     assert_eq!(annotations.len(), 1);
     assert_eq!(annotations[0].kind.math_display(), Some(false));
+}
+
+#[cfg(test)]
+mod hard_end_join_tests {
+    use super::*;
+    use crate::pdf::hierarchy::SegmentData;
+
+    fn segment(text: &str, baseline_y: f32) -> SegmentData {
+        SegmentData {
+            text: text.to_string(),
+            x: 40.0,
+            y: baseline_y,
+            width: 5.0 * text.chars().count() as f32,
+            height: 12.0,
+            font_size: 12.0,
+            is_bold: false,
+            is_italic: false,
+            is_monospace: false,
+            baseline_y,
+            rotation_degrees: 0.0,
+            assigned_role: None,
+            ocr_heading_spans: None,
+            heading_text: None,
+            ink_extent: None,
+            inferred_space_offsets: Vec::new(),
+            text_style: None,
+        }
+    }
+
+    /// A paragraph of one segment per line, each line `(text, ends hard)`, 20 units apart going down.
+    fn paragraph(lines: &[(&str, bool)]) -> PdfParagraph {
+        let lines: Vec<PdfLine> = lines
+            .iter()
+            .enumerate()
+            .map(|(index, (text, hard_end))| {
+                let baseline_y = 700.0 - 20.0 * index as f32;
+                PdfLine {
+                    native_scripts: Vec::new(),
+                    segments: vec![segment(text, baseline_y)],
+                    baseline_y: Some(baseline_y),
+                    dominant_font_size: 12.0,
+                    is_bold: false,
+                    is_monospace: false,
+                    end: if *hard_end { LineEnd::Hard } else { LineEnd::Wrap },
+                }
+            })
+            .collect();
+        let word_count = PdfParagraph::compute_word_count("", &lines);
+        PdfParagraph {
+            text: String::new(),
+            lines,
+            dominant_font_size: 12.0,
+            heading_level: None,
+            is_bold: false,
+            is_list_item: false,
+            is_code_block: false,
+            is_formula: false,
+            is_page_furniture: false,
+            layout_class: None,
+            layout_region_path: None,
+            ocr_source_spans: Vec::new(),
+            caption_for: None,
+            block_bbox: Some((40.0, 600.0, 560.0, 712.0)),
+            word_count,
+        }
+    }
+
+    fn assemble(paragraph: PdfParagraph, inline_math: bool) -> InternalDocument {
+        assemble_internal_document_with_inline_math(
+            vec![vec![paragraph]],
+            &[],
+            &[],
+            None,
+            &[],
+            &Default::default(),
+            inline_math,
+            &[],
+        )
+    }
+
+    fn texts(document: &InternalDocument) -> Vec<&str> {
+        document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .map(|element| element.text.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn line_join_prints_a_break_where_it_prints_a_space() {
+        let document = assemble(paragraph(&[("Alpha one.", true), ("Bravo two.", false)]), false);
+        assert_eq!(texts(&document), ["Alpha one.", "Bravo two."]);
+    }
+
+    #[test]
+    fn line_join_prints_no_break_where_it_prints_no_space() {
+        let document = assemble(paragraph(&[("日本語の", true), ("文章です。", false)]), false);
+        assert_eq!(texts(&document), ["日本語の文章です。"]);
+    }
+
+    #[test]
+    fn line_join_keeps_a_math_span_whole_across_a_hard_end() {
+        let document = assemble(paragraph(&[("so a = b + c", true), ("= d + e holds.", false)]), true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 1, "{elements:?}");
+        assert!(elements[0].contains("$a = b + c = d + e$"), "{elements:?}");
+    }
+
+    #[test]
+    fn line_join_marks_the_math_span_inside_the_part_that_holds_it() {
+        let document = assemble(paragraph(&[("Alpha one.", true), ("so a = b + c holds.", false)]), true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 2, "{elements:?}");
+        assert_eq!(elements[0], "Alpha one.");
+        assert!(elements[1].contains("$a = b + c$"), "{elements:?}");
+    }
+
+    #[test]
+    fn line_join_prints_no_part_without_a_letter_or_digit() {
+        let trailing = assemble(paragraph(&[("Alpha one.", true), ("____", false)]), false);
+        assert_eq!(texts(&trailing), ["Alpha one. ____"]);
+        let leading = assemble(paragraph(&[("____", true), ("Alpha one.", false)]), false);
+        assert_eq!(texts(&leading), ["____ Alpha one."]);
+    }
+
+    #[test]
+    fn split_paragraph_keeps_the_words_of_the_unsplit_text() {
+        let lines = [("Alpha one.", true), ("Bravo two.", true), ("Charlie three.", false)];
+        let unsplit: Vec<(&str, bool)> = lines.iter().map(|&(text, _)| (text, false)).collect();
+        let joined = assemble(paragraph(&unsplit), false);
+        let split = assemble(paragraph(&lines), false);
+        assert_eq!(texts(&joined).len(), 1);
+        assert_eq!(texts(&split).len(), 3);
+        let words = |document: &InternalDocument| -> Vec<String> {
+            texts(document)
+                .iter()
+                .flat_map(|text| text.split_whitespace().map(str::to_owned))
+                .collect()
+        };
+        assert_eq!(words(&split), words(&joined));
+    }
+
+    #[test]
+    fn split_paragraph_gives_each_part_the_box_of_its_own_lines() {
+        let document = assemble(paragraph(&[("Alpha one.", true), ("Bravo two.", false)]), false);
+        let boxes: Vec<&BoundingBox> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .filter_map(|element| element.bbox.as_ref())
+            .collect();
+        assert_eq!(boxes.len(), 2);
+        assert!(boxes[0].y0 > boxes[1].y1, "{boxes:?}");
+    }
+
+    fn bounding_boxes(document: &InternalDocument) -> Vec<Option<BoundingBox>> {
+        document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .map(|element| element.bbox)
+            .collect()
+    }
+
+    fn paragraph_elements(document: &InternalDocument) -> Vec<&crate::types::internal::InternalElement> {
+        document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, ElementKind::Paragraph))
+            .collect()
+    }
+
+    #[test]
+    fn split_paragraph_has_no_box_where_the_paragraph_has_none() {
+        let mut unboxed = paragraph(&[("Alpha one.", true), ("Bravo two.", false)]);
+        unboxed.block_bbox = None;
+        let document = assemble(unboxed, false);
+        assert_eq!(bounding_boxes(&document), [None, None]);
+    }
+
+    #[test]
+    fn split_paragraph_boxes_each_part_by_its_own_lines() {
+        let document = assemble(
+            paragraph(&[("Alpha one.", true), ("Bravo two.", true), ("Charlie three.", false)]),
+            false,
+        );
+        let boxes = bounding_boxes(&document);
+        assert_eq!(boxes.len(), 3);
+        let boxes: Vec<BoundingBox> = boxes
+            .into_iter()
+            .map(|bbox| bbox.expect("each part has a box"))
+            .collect();
+        assert!(boxes[0].y0 > boxes[1].y1, "{boxes:?}");
+        assert!(boxes[1].y0 > boxes[2].y1, "{boxes:?}");
+        assert!(boxes[0].y1 - boxes[0].y0 < 20.0, "{boxes:?}");
+    }
+
+    #[test]
+    fn split_paragraph_keeps_the_box_of_the_paragraph_when_no_part_is_cut() {
+        let whole = assemble(paragraph(&[("Alpha one.", false), ("____", false)]), false);
+        let held = assemble(paragraph(&[("Alpha one.", true), ("____", false)]), false);
+        assert_eq!(paragraph_elements(&held).len(), 1);
+        assert_eq!(bounding_boxes(&held), bounding_boxes(&whole));
+    }
+
+    #[test]
+    fn split_paragraph_stamps_the_font_size_on_every_part() {
+        let document = assemble(
+            paragraph(&[("Alpha one.", true), ("Bravo two.", true), ("Charlie three.", false)]),
+            false,
+        );
+        let sizes: Vec<Option<f32>> = paragraph_elements(&document)
+            .iter()
+            .map(|element| element.measured_font_size())
+            .collect();
+        assert_eq!(sizes, [Some(12.0), Some(12.0), Some(12.0)]);
+    }
+
+    #[test]
+    fn split_paragraph_gives_each_part_the_annotations_that_fall_in_it() {
+        let mut bold = paragraph(&[("Alpha one.", true), ("Bravo two.", false)]);
+        for line in &mut bold.lines {
+            line.is_bold = true;
+            for segment in &mut line.segments {
+                segment.is_bold = true;
+            }
+        }
+        let document = assemble(bold, false);
+        let markdown = crate::rendering::render_markdown(&document);
+        assert_eq!(markdown.trim_end(), "**Alpha one.**\n\n**Bravo two.**");
+        let parts = paragraph_elements(&document);
+        assert_eq!(parts.len(), 2);
+        for part in parts {
+            let ranges: Vec<(u32, u32)> = part
+                .annotations
+                .iter()
+                .filter(|annotation| annotation.kind == AnnotationKind::Bold)
+                .map(|annotation| (annotation.start, annotation.end))
+                .collect();
+            assert_eq!(ranges, [(0, part.text.len() as u32)], "{:?}", part.text);
+        }
+    }
+
+    #[test]
+    fn split_paragraph_starts_an_annotation_where_its_text_starts_in_the_part() {
+        let mut mixed = paragraph(&[("Alpha one.", true), ("Bravo charlie", false)]);
+        let mut bold = segment("two.", 680.0);
+        bold.x = 110.0;
+        bold.is_bold = true;
+        mixed.lines[1].segments.push(bold);
+        let document = assemble(mixed, false);
+        assert_eq!(texts(&document), ["Alpha one.", "Bravo charlie two."]);
+        let ranges: Vec<Vec<(u32, u32)>> = paragraph_elements(&document)
+            .iter()
+            .map(|part| {
+                part.annotations
+                    .iter()
+                    .filter(|annotation| annotation.kind == AnnotationKind::Bold)
+                    .map(|annotation| (annotation.start, annotation.end))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(ranges, [vec![], vec![(14, 18)]]);
+    }
+
+    #[test]
+    fn split_paragraph_stays_whole_when_the_text_holds_a_math_sentinel() {
+        let text = format!("Alpha {}x{} one.", '\u{FDD0}', '\u{FDD1}');
+        let document = assemble(paragraph(&[(text.as_str(), true), ("Bravo two.", false)]), false);
+        assert_eq!(paragraph_elements(&document).len(), 1);
+    }
+
+    #[test]
+    fn split_paragraph_ignores_inline_math_in_a_typewriter_paragraph() {
+        let mut typed = paragraph(&[("so a = b + c", true), ("= d + e holds.", false)]);
+        for line in &mut typed.lines {
+            line.is_monospace = true;
+            for segment in &mut line.segments {
+                segment.is_monospace = true;
+            }
+        }
+        let document = assemble(typed, true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 2, "{elements:?}");
+        assert!(elements.iter().all(|text| !text.contains('$')), "{elements:?}");
+    }
+
+    #[test]
+    fn split_paragraph_reads_no_inline_math_in_text_that_holds_a_dollar_sign() {
+        let document = assemble(
+            paragraph(&[("cost $5 so a = b + c", true), ("= d + e holds.", false)]),
+            true,
+        );
+        assert_eq!(texts(&document).len(), 2);
+    }
+
+    #[test]
+    fn split_paragraph_cuts_where_a_math_span_ends_with_the_line() {
+        let document = assemble(paragraph(&[("so a = b + c", true), ("holds here.", false)]), true);
+        let elements = texts(&document);
+        assert_eq!(elements.len(), 2, "{elements:?}");
+        assert!(elements[0].ends_with("$a = b + c$"), "{elements:?}");
+        assert_eq!(elements[1], "holds here.");
+    }
 }
