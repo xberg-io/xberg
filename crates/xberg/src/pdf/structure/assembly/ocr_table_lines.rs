@@ -45,6 +45,7 @@ pub(super) fn without_printed_lines(
             fixed,
             words: token_counts([text.as_str()]),
             letters: letters_of(text),
+            signs: signs_of([text.as_str()]),
         }));
     }
     let mut printed = HashSet::new();
@@ -78,11 +79,33 @@ struct PageLine {
     fixed: bool,
     words: TokenCounts,
     letters: String,
+    signs: HashMap<char, usize>,
 }
 
 /// The words of `line` in one string, so that `T O T A L` equals `TOTAL`.
 fn letters_of(line: &str) -> String {
     table_coverage_tokens(line).concat()
+}
+
+/// How often `lines` hold each sign that changes the meaning of a value. The words of a line leave out
+/// every sign, and other signs are often noise of the read.
+fn signs_of(lines: impl IntoIterator<Item = impl AsRef<str>>) -> HashMap<char, usize> {
+    let mut counts = HashMap::new();
+    for line in lines {
+        let line = line.as_ref();
+        for (index, character) in line.char_indices() {
+            // Only a dash before a value is a minus: not the hyphen of a word or of a range. ~keep
+            let minus = matches!(character, '-' | '−' | '–')
+                && !line[..index].ends_with(char::is_alphanumeric)
+                && line[index + character.len_utf8()..]
+                    .trim_start()
+                    .starts_with(|next: char| next.is_ascii_digit() || ".$€£¥".contains(next));
+            if minus || "+<>±≤≥%$€£¥¢".contains(character) {
+                *counts.entry(if minus { '-' } else { character }).or_insert(0) += 1;
+            }
+        }
+    }
+    counts
 }
 
 /// The `(paragraph, line)` of each line of `open` that `table` prints.
@@ -108,6 +131,8 @@ fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLi
         .collect();
     let printed = occurrences(open.iter().map(|line| &line.words));
     let in_box = token_counts(read.inside.iter().chain(&read.strays).map(String::as_str));
+    let signs_in_box = signs_of(read.inside.iter().chain(&read.strays));
+    let signs_in_table = signs_of(table.cells.iter().map(|row| row.join(" ")));
     let mut asked: Vec<&PageLine> = open
         .iter()
         .filter(|line| {
@@ -123,6 +148,10 @@ fn lines_printed_by(table: &Table, coverage: &TableTokenCoverage, open: &[PageLi
                 && words
                     .keys()
                     .all(|word| coverage.table.get(word).copied().unwrap_or(0) >= in_box.get(word).copied().unwrap_or(0))
+                // The same for a sign: a table that prints `21.0` for `< 21.0` does not hold the line. ~keep
+                && line.signs.iter().all(|(sign, count)| {
+                    signs_in_table.get(sign) >= signs_in_box.get(sign).max(Some(count))
+                })
         })
         .collect();
     // A line of one row pays before a line of several rows, and a long line before a short one. ~keep
