@@ -315,11 +315,18 @@ fn walk_to_unvisited_root(start: usize, up: &[Vec<usize>], visited: &[bool]) -> 
     }
 }
 
-/// Emit `start`'s successor subtree in reading order.
+/// Emit `start`'s successor subtree in reading order. A root that `waits` is left for a later head.
 ///
 /// Port of docling `_depth_first_search_downwards` (iterative, explicit stack).
 #[cfg(feature = "layout-detection")]
-fn emit_downwards(start: usize, order: &mut Vec<usize>, visited: &mut [bool], up: &[Vec<usize>], dn: &[Vec<usize>]) {
+fn emit_downwards(
+    start: usize,
+    order: &mut Vec<usize>,
+    visited: &mut [bool],
+    up: &[Vec<usize>],
+    dn: &[Vec<usize>],
+    waits: impl Fn(usize, &[bool]) -> bool,
+) {
     let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
     while let Some(&(node, offset)) = stack.last() {
         let mut next = offset;
@@ -327,7 +334,7 @@ fn emit_downwards(start: usize, order: &mut Vec<usize>, visited: &mut [bool], up
         while next < dn[node].len() {
             let child = dn[node][next];
             let root = walk_to_unvisited_root(child, up, visited);
-            if !visited[root] {
+            if !visited[root] && !waits(root, visited) {
                 order.push(root);
                 visited[root] = true;
                 let top = stack.len() - 1;
@@ -397,6 +404,13 @@ fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> 
         }
     });
     let heads = hoist_separated_heads(blocks, heads);
+    // A walk can reach a head before the heads loop does; it must not pass a head above it. ~keep
+    let waits = |root: usize, visited: &[bool]| {
+        up[root].is_empty()
+            && heads
+                .iter()
+                .any(|&head| head != root && !visited[head] && is_separated_above(blocks, head, root))
+    };
 
     let mut visited = vec![false; n];
     let mut order = Vec::with_capacity(n);
@@ -404,7 +418,7 @@ fn order_blocks_by_graph(blocks: &[OrderBlock], page_width_pts: Option<f32>) -> 
         if !visited[head] {
             order.push(head);
             visited[head] = true;
-            emit_downwards(head, &mut order, &mut visited, &up, &dn);
+            emit_downwards(head, &mut order, &mut visited, &up, &dn, waits);
         }
     }
     // Safety net: append any block the traversal missed (degenerate geometry /
@@ -1766,6 +1780,22 @@ mod tests {
         ];
 
         assert_eq!(order_blocks_by_graph(&blocks, None), [3, 2, 4, 5, 1, 0]);
+    }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn a_walk_does_not_emit_a_head_before_the_head_separated_above_it() {
+        // Block 0 is separated above block 2, and the walk from head 4 reaches block 2 first.
+        let blocks = vec![
+            order_block(0.0, 300.0, 100.0, 320.0),
+            order_block(0.0, 200.0, 200.0, 220.0),
+            order_block(150.0, 100.0, 250.0, 120.0),
+            order_block(0.0, 140.0, 100.0, 160.0),
+            order_block(-400.0, 100.0, -300.0, 120.0),
+            order_block(-400.0, 20.0, 250.0, 40.0),
+        ];
+
+        assert_eq!(order_blocks_by_graph(&blocks, None), [4, 0, 1, 3, 2, 5]);
     }
 
     #[cfg(feature = "layout-detection")]
