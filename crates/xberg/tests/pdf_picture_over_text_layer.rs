@@ -25,6 +25,7 @@ const PAGE_HEIGHT: i64 = 842;
 const LINE_LEFT: i64 = 72;
 const CHAR_WIDTH: i64 = 6;
 const CAPITAL_HEIGHT: i64 = 9;
+const WIDE_GAP: &str = "                    ";
 /// What the stub reads from a render of a whole page.
 const PAGE_RENDER_WORDS: &str = "Signed pages arrive by courier every single Thursday morning";
 
@@ -155,6 +156,9 @@ fn text_of(lines: &[Line]) -> String {
 struct Page {
     /// The `/Rotate` of the page. The content is turned against it, so the page reads the same.
     rotate: i64,
+    /// Whether the page leaves out its `/Rotate`, so the turned content stands on the displayed page.
+    /// Each part of a line between wide gaps is then a string of its own.
+    standing: bool,
     /// The lower left corner of the media box.
     origin: (i64, i64),
     lines: Vec<Line>,
@@ -205,13 +209,18 @@ fn pdf(pages: &[Page]) -> Vec<u8> {
             content.push_str(&format!("q {matrix} cm /Im{index} Do Q\n"));
         }
         for (y, text) in &page.lines {
-            content.push_str(&format!("BT /F1 12 Tf {LINE_LEFT} {y} Td ({text}) Tj ET\n"));
+            let mut start = 0;
+            for part in text.split(if page.standing { WIDE_GAP } else { "\n" }) {
+                let x = LINE_LEFT + start * CHAR_WIDTH;
+                content.push_str(&format!("BT /F1 12 Tf {x} {y} Td ({part}) Tj ET\n"));
+                start += (part.len() + WIDE_GAP.len()) as i64;
+            }
         }
         let content = document.add_object(Stream::new(dictionary! {}, content.into_bytes()));
         let page = document.add_object(dictionary! {
             "Type" => "Page", "Parent" => tree, "Contents" => content,
             "MediaBox" => vec![left.into(), bottom.into(), (left + width).into(), (bottom + height).into()],
-            "Rotate" => page.rotate,
+            "Rotate" => if page.standing { 0 } else { page.rotate },
             "Resources" => dictionary! { "Font" => dictionary! { "F1" => font }, "XObject" => names },
         });
         kids.push(page.into());
@@ -418,6 +427,35 @@ fn a_picture_stored_sideways_adds_only_its_new_words() {
     }
 }
 
+/// The text runs up the displayed page, so its rows run along the other axis than the rows of the
+/// page. The middle of the box of the line lies in the gap between the two parts of the layer.
+#[test]
+fn a_picture_of_text_that_runs_up_the_page_adds_only_its_new_words() {
+    let read: [Line; 2] = [
+        (700, "Invoices                    Harbor fees"),
+        (640, "Gate code 4711 for deliveries"),
+    ];
+    for (sideways, backend) in [
+        (false, "over-layer-standing-turned"),
+        (true, "over-layer-standing-level"),
+    ] {
+        let mut picture = upper_part(600, read.to_vec());
+        (picture.by_line, picture.sideways) = (true, sideways);
+        let pages = [Page {
+            rotate: 90,
+            standing: true,
+            lines: [&read[..1], &LOWER[..]].concat(),
+            pictures: vec![picture],
+            ..Default::default()
+        }];
+        let document = extract(backend, &pages);
+        for text in ["Invoices", "Harbor fees", read[1].1] {
+            let printed = document.content.matches(text).count();
+            assert_eq!(printed, 1, "{backend}: {text:?} in {:?}", document.content);
+        }
+    }
+}
+
 #[test]
 fn a_picture_adds_only_the_words_that_the_layer_lacks_under_it() {
     let read = [&UPPER[..], &[(640, "Gate code 4711 for deliveries")]].concat();
@@ -537,6 +575,7 @@ fn a_rotated_page_compares_each_picture_with_the_words_under_it() {
             backend,
             &[Page {
                 rotate,
+                standing: false,
                 origin,
                 lines: UPPER.to_vec(),
                 pictures: vec![upper_part(600, UPPER.to_vec()), lower_part(300, UPPER[..1].to_vec())],
