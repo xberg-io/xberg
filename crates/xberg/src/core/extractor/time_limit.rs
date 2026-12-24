@@ -330,6 +330,32 @@ mod tests {
         }
     }
 
+    /// The limit cut an added read and then a first read. The document that lost the text of a picture
+    /// is refused, and nothing of the run is cached.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[tokio::test]
+    async fn finish_grace_keeps_a_run_that_lost_text_out_of_the_cache() {
+        let token = CancellationToken::new();
+        let added_read = token.enter_page_loop();
+        begin_grace(Some(&token), 3, Instant::now()).expect("the added read opens the grace period");
+        drop(added_read);
+        token.note_background_read_overtaken();
+        token.note_unread_picture(Some(1));
+
+        super::super::cacheability::scope(async {
+            assert!(super::super::cacheability::is_cacheable());
+            let result = finish_grace(Ok(Ok(ExtractedDocument::default())), &token, 3, Instant::now());
+            assert!(matches!(result, Err(XbergError::Timeout { .. })), "{result:?}");
+            assert!(!super::super::cacheability::is_cacheable());
+        })
+        .await;
+    }
+
     #[test]
     fn finish_grace_adds_no_warning_when_the_run_read_every_page() {
         let token = CancellationToken::new();
