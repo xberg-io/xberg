@@ -136,4 +136,5 @@ mod corpus_word_loss_tests {
         let columns = strong_column_edges(&spans, &rows);
         assert!(columns.iter().all(|&edge| (edge - 500.0).abs() > 1.0));
     }
+
 }

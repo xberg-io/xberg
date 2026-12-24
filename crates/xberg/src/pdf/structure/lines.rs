@@ -370,6 +370,7 @@ fn is_spacing_accent_segment(seg: &SegmentData) -> bool {
 
 fn is_script_pair_geometry(first: &SegmentData, second: &SegmentData) -> bool {
     if !first.has_same_frame(second) {
+
         return false;
     }
     let (smaller, larger) = if first.font_size <= second.font_size {
@@ -394,6 +395,7 @@ fn is_script_pair_geometry(first: &SegmentData, second: &SegmentData) -> bool {
         run_width,
         smaller.font_size,
     )
+
 }
 
 /// The spacing between two pieces known to sit on the same visual line (two segments of one
@@ -498,6 +500,7 @@ pub(super) fn is_overlapping_full_word(
         && next_letters >= 4
 }
 
+
 /// Whether an advance-axis overlap or a vertical-writing boundary forces a word space on one
 /// visual line, before the ordinary kerning threshold is consulted.
 fn same_line_advance_forces_space(
@@ -507,6 +510,7 @@ fn same_line_advance_forces_space(
     advance_gap: f32,
 ) -> bool {
     if is_overlapping_full_word(prev_seg, next_seg, next_word, advance_gap) {
+
         return true;
     }
 
@@ -624,6 +628,7 @@ mod tests {
     }
 
     #[test]
+
     fn test_full_word_over_a_larger_label_gets_a_space() {
         let label = segment("6502", 101.88, 19.17, 9.59, 545.87);
         let word = segment("SALLY", 113.38, 8.14, 2.53, 543.32);
@@ -659,6 +664,7 @@ mod tests {
     }
 
     #[test]
+
     fn test_segments_need_space_kerning_split_stays_joined() {
         let prev = segment("eli", 100.0, 15.0, 10.0, 700.0);
         let next = segment("t", 115.0, 5.0, 10.0, 700.0);

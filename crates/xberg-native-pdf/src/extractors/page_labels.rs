@@ -177,6 +177,7 @@ impl PageLabelExtractor {
                     break;
                 }
                 decoded.push(unit.ok()?);
+
                 count += 1;
             }
             Some(decoded)
@@ -214,7 +215,7 @@ impl PageLabelExtractor {
             && let Some(prefix_bytes) = prefix_obj.as_string()
             && let Some(prefix_str) = Self::decode_text_string_with_limit(prefix_bytes, MAX_LABEL_REPEATS as usize)
         {
-            range.prefix = Some(prefix_str.chars().take(MAX_LABEL_REPEATS as usize).collect());
+            range.prefix = Some(prefix_str);
         }
 
         // /St - starting value (optional, default 1) ~keep
@@ -735,6 +736,7 @@ mod tests {
         let mut bytes = vec![0xFE, 0xFF];
         bytes.extend("ab\u{1F600}".encode_utf16().flat_map(u16::to_be_bytes));
         bytes.extend([0xD8, 0x00, 0x00, 0x41]);
+
         bytes.extend(std::iter::repeat_n(0u8, 10_000));
         assert_eq!(
             PageLabelExtractor::decode_text_string_with_limit(&bytes, 3),

@@ -3274,6 +3274,7 @@ fn blocks_to_paragraphs_with_column_breaks(
                     INLINE_STYLE_MAX_FORWARD_GAP_FONT_FACTOR,
                 );
             let rotation_change = !line.has_same_frame(prev);
+
             let starts_new_line = rotation_change
                 || (!in_extended_stack
                     && (line.upright_baseline() - prev.upright_baseline()).abs() > INLINE_STYLE_BASELINE_TOLERANCE
@@ -3710,6 +3711,7 @@ pub(crate) fn is_script_run_of(previous: &SegmentData, next: &SegmentData) -> bo
         return false;
     }
     if !previous.has_same_frame(next) {
+
         return false;
     }
     if !previous.font_size.is_finite()
