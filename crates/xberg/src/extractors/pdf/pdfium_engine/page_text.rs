@@ -80,6 +80,35 @@ fn page_quarter_turns(page: &PdfPage<'_>) -> u8 {
     }
 }
 
+/// Appends the UTF-16 code units `FPDFText_GetText` writes for one character, given its Unicode
+/// value. pdfium leaves NUL and a few control codes out of the page text, except where it marked
+/// the character as a line-end hyphen, which it writes as U+FFFE.
+fn push_text_units(units: &mut Vec<u16>, value: u32, is_hyphen: impl FnOnce() -> bool) {
+    match value {
+        0 => {}
+        0x2 | 0x3 | 0x93 | 0x94 | 0x96 | 0x97 | 0x98 | 0xfffe => {
+            if is_hyphen() {
+                units.push(0xfffe);
+            }
+        }
+        _ => match char::from_u32(value) {
+            Some(ch) => units.extend_from_slice(ch.encode_utf16(&mut [0; 2])),
+            // A lone surrogate half: paired with its neighbour or replaced when decoded.
+            None => units.push(value as u16),
+        },
+    }
+}
+
+/// The text of the whole page, rebuilt from its characters. `PdfPageText::all` is not equivalent:
+/// it clips to a rectangle at the origin, which loses text on pages with an offset crop box.
+pub(super) fn whole_page_text(text: &PdfPageText<'_>) -> String {
+    let mut units = Vec::new();
+    for ch in text.chars().iter() {
+        push_text_units(&mut units, ch.unicode_value(), || ch.is_hyphen().unwrap_or(false));
+    }
+    String::from_utf16_lossy(&units)
+}
+
 /// Text of the characters inside the content band, or `None` when the page box or its size is
 /// unavailable and the band cannot be placed.
 pub(super) fn page_text_within_margins(
@@ -184,6 +213,31 @@ mod tests {
             filter_chars_by_band(vec![('\n', None), ('a', Some(0.5))], margins(0.1, 0.1)),
             "a"
         );
+    }
+
+    fn decode(chars: &[(u32, bool)]) -> String {
+        let mut units = Vec::new();
+        for &(value, hyphen) in chars {
+            push_text_units(&mut units, value, || hyphen);
+        }
+        String::from_utf16_lossy(&units)
+    }
+
+    #[test]
+    fn should_encode_supplementary_plane_values_and_surrogate_halves() {
+        assert_eq!(decode(&[(0x20000, false), (0x42, false)]), "\u{20000}B");
+        assert_eq!(decode(&[(0xD840, false), (0xDC00, false)]), "\u{20000}");
+        assert_eq!(decode(&[(0xD840, false), (0x42, false)]), "\u{fffd}B");
+    }
+
+    #[test]
+    fn should_drop_nul_and_skipped_control_codes_unless_they_are_hyphens() {
+        for value in [0x2, 0x3, 0x93, 0x94, 0x96, 0x97, 0x98, 0xfffe] {
+            assert_eq!(decode(&[(value, false)]), "", "value={value:#x}");
+            assert_eq!(decode(&[(value, true)]), "\u{fffe}", "value={value:#x}");
+        }
+        assert_eq!(decode(&[(0, false), (0, true)]), "");
+        assert_eq!(decode(&[(0x1, false), (0x2d, true)]), "\u{1}-");
     }
 
     #[test]
