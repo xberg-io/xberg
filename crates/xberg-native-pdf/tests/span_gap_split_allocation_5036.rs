@@ -2,12 +2,10 @@
 //! to its square: every glyph of such a string becomes its own span (#5036). Own binary, so the
 //! counting allocator sees only this test.
 
-#[allow(dead_code)]
 mod common;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 use xberg_native_pdf::document::PdfDocument;
 
@@ -46,12 +44,9 @@ fn bytes_per_glyph(glyphs: usize) -> usize {
     let pdf = common::build_minimal_pdf_raw(content.as_bytes(), b"/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]");
     let document = PdfDocument::from_bytes(pdf).expect("open fixture");
     let before = BYTES.load(Ordering::Relaxed);
-    let started = Instant::now();
     let spans = document.extract_spans(0).expect("extract_spans");
-    let elapsed = started.elapsed();
     let used = BYTES.load(Ordering::Relaxed) - before;
     assert_eq!(spans.len(), glyphs, "every glyph is its own span");
-    println!("{glyphs} glyphs: {elapsed:?}, {used} bytes allocated");
     used / glyphs
 }
 
