@@ -616,6 +616,7 @@ pub(crate) mod read_counter {
         }
     }
 
+    #[cfg(auto_rotate)]
     pub(crate) fn recognitions(key: usize) -> usize {
         READS.lock().unwrap().get(&key).map_or(0, |counts| counts.recognitions)
     }

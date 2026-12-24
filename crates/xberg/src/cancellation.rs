@@ -533,7 +533,7 @@ impl CancellationToken {
     }
 
     /// The lowest page (1-based) that is known to hold a picture without any read.
-    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) fn first_page_with_an_unread_picture(&self) -> Option<u32> {
         match self.stop.first_page_with_an_unread_picture.load(Ordering::Relaxed) {
             NO_UNREAD_PAGE => None,

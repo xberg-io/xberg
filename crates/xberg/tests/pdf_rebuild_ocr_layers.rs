@@ -76,18 +76,6 @@ struct Page {
 }
 
 impl Page {
-    fn put(&mut self, x: f32, y: f32, text: &str, size: f32) {
-        self.ops.push(format!(
-            "BT /F1 {size} Tf 1 0 0 1 {x:.2} {y:.2} Tm ({}) Tj ET",
-            escaped(text)
-        ));
-    }
-
-    fn line(&mut self, x: f32, y: f32, text: &str, size: f32) {
-        self.lines.push(text.to_owned());
-        self.put(x, y, text, size);
-    }
-
     /// One invisible string, scaled to the box that the engine measured for it.
     fn hidden(&mut self, font: &str, x: f32, y: f32, text: &str, box_width: f32) {
         let scale = 100.0 * box_width / width(text, 9.0);
