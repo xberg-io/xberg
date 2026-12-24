@@ -426,7 +426,7 @@ fn test_key_length_bytes_default_v1() {
 fn test_key_length_bytes_default_v2() {
     let obj = make_encrypt_dict_obj("Standard", 2, 3, &[0u8; 32], &[0u8; 32], -1);
     let ed = EncryptDict::from_object(&obj).unwrap();
-    assert_eq!(ed.key_length_bytes(), 16);
+    assert_eq!(ed.key_length_bytes(), 5);
 }
 
 #[test]
@@ -444,8 +444,15 @@ fn test_key_length_bytes_default_v5() {
 }
 
 #[test]
-fn test_key_length_bytes_default_unknown_v() {
+fn test_key_length_bytes_default_v3() {
     let obj = make_encrypt_dict_obj("Standard", 3, 3, &[0u8; 32], &[0u8; 32], -1);
+    let ed = EncryptDict::from_object(&obj).unwrap();
+    assert_eq!(ed.key_length_bytes(), 5);
+}
+
+#[test]
+fn test_key_length_bytes_default_unknown_v() {
+    let obj = make_encrypt_dict_obj("Standard", 6, 3, &[0u8; 32], &[0u8; 32], -1);
     let ed = EncryptDict::from_object(&obj).unwrap();
     assert_eq!(ed.key_length_bytes(), 16);
 }
@@ -865,7 +872,11 @@ fn test_v4_cfm_v2_roundtrip() {
     assert_eq!(parsed.algorithm().unwrap(), Algorithm::Rc4_128);
 }
 
+#[path = "../../tests/common/rc4_encrypted_pdf.rs"]
+mod rc4_encrypted_pdf;
+
 mod crypt_filters {
+    use super::rc4_encrypted_pdf;
     use super::*;
     use crate::document::PdfDocument;
     use crate::object::ObjectRef;
@@ -1098,6 +1109,40 @@ mod crypt_filters {
             doc.decode_stream_with_encryption(&fresh, metadata_ref).unwrap(),
             ENCRYPTED_XMP
         );
+    }
+
+    #[test]
+    fn only_catalog_metadata_is_decoded_as_stored_when_metadata_is_clear() {
+        let metadata = |encrypted| rc4_encrypted_pdf::Stream {
+            dictionary: "/Type /Metadata /Subtype /XML",
+            data: PLAIN_METADATA,
+            encrypted,
+        };
+        let mut pdf = rc4_encrypted_pdf::build(
+            "/V 4 /Length 128 /CF << /StdCF << /CFM /V2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF \
+             /EncryptMetadata false",
+            4,
+            16,
+            false,
+            &[
+                "<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Metadata 5 0 R >>",
+            ],
+            &[metadata(false), metadata(true)],
+        );
+        // A wrong `/U` leaves the file locked, so the page's ciphertext is still stored at decode.
+        let user_entry = pdf.windows(4).position(|w| w == b"/U <").unwrap() + 4;
+        pdf[user_entry] = if pdf[user_entry] == b'0' { b'1' } else { b'0' };
+        let doc = PdfDocument::from_bytes(pdf).unwrap();
+        let decode = |id| {
+            let obj_ref = ObjectRef::new(id, 0);
+            let stream = doc.load_object(obj_ref).unwrap();
+            doc.decode_stream_with_encryption(&stream, obj_ref)
+        };
+
+        assert_eq!(decode(4).unwrap(), PLAIN_METADATA);
+        assert!(decode(5).is_err());
     }
 
     fn decode_plain_metadata(pdf: Vec<u8>) -> Result<Vec<u8>> {

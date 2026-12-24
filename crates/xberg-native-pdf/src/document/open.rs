@@ -804,8 +804,19 @@ impl PdfDocument {
 
         let is_unencrypted_stream_type = is_never_encrypted_stream(stream_obj);
 
+        let is_metadata_stream = matches!(stream_obj, Object::Stream { dict, .. }
+            if dict.get("Type").and_then(|t| t.as_name()) == Some("Metadata"));
+
         let crypt_names_identity = self.first_crypt_filter_is_identity(stream_obj)?;
         let is_identity_crypt_stream = crypt_names_identity == Some(true);
+
+        let metadata_is_clear = self
+            .encryption_handler
+            .lock_or_recover()
+            .as_ref()
+            .is_some_and(|handler| handler.metadata_is_clear());
+        // Resolved before `handler_ref` is taken: loading the catalog may lock the handler. ~keep
+        let clear_catalog_metadata = is_metadata_stream && metadata_is_clear && self.is_catalog_metadata(obj_ref);
 
         let handler_ref = self.encryption_handler.lock_or_recover();
         if handler_ref.is_some() && !is_unencrypted_stream_type && crypt_names_identity == Some(false) {
@@ -817,6 +828,7 @@ impl PdfDocument {
         if let Some(handler) = handler_ref.as_ref()
             && !is_unencrypted_stream_type
             && !is_identity_crypt_stream
+            && !clear_catalog_metadata
             && (!handler.is_authenticated() || self.undecrypted_streams.lock_or_recover().contains(&obj_ref))
         {
             let decrypt_fn = |data: &[u8]| -> Result<Vec<u8>> {

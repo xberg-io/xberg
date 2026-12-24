@@ -87,11 +87,14 @@ impl PdfDocument {
         let mut sizes = std::collections::HashMap::new();
         let budget = AtomicUsize::new(crate::annotations::REFERENCED_VALUE_BUDGET);
         for (index, annot_obj) in annots.iter().enumerate() {
-            let Object::Reference(annot_ref) = annot_obj else {
-                continue;
-            };
-            let Ok(object) = self.load_object_shared(*annot_ref) else {
-                continue;
+            // Table 30 asks for indirect references; producers also write the dictionary inline. ~keep
+            let object = match annot_obj {
+                Object::Reference(annot_ref) => match self.load_object_shared(*annot_ref) {
+                    Ok(object) => object,
+                    Err(_) => continue,
+                },
+                Object::Dictionary(_) => std::sync::Arc::new(annot_obj.clone()),
+                _ => continue,
             };
             if object.as_dict().is_none() {
                 continue;

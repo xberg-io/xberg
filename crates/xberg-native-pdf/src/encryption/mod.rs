@@ -345,9 +345,9 @@ impl EncryptDict {
         if let Some(length) = self.length {
             (length / 8) as usize
         } else {
+            // ISO 32000-1 Table 20: `/Length` applies to /V 2 and 3 and defaults to 40 bits. ~keep
             match self.version {
-                1 => 5,
-                2 => 16,
+                1..=3 => 5,
                 4 => 16,
                 5 => 32,
                 _ => 16,

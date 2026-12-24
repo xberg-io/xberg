@@ -42,6 +42,11 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): Direct annotation dictionaries in `/Annots` are read.**
+- **(pdf): Metadata streams are not decrypted when `/EncryptMetadata` is false (`/V` 4 and 5).**
+- **(pdf): `/Length` defaults to 40 bits for encryption version 2.**
+- **(pdf): All-digit glyph names resolve to the one-byte character code they spell.** Only a whole `/Differences` name, in a non-Type3 font, at a code its base encoding leaves without a character.
+- **(pdf): A `/Differences` name outranks the Symbol and ZapfDingbats tables.** The tables still apply to codes the array does not name.
 - **pdf:** in an encrypted PDF, streams are decrypted when their object is loaded, so Indexed palettes, ICC profiles, embedded CID CMaps, function and mesh shading streams and soft-mask transfer functions are no longer read encrypted (blank, gray or black images and fills, wrong glyph widths), and an output-intent profile looked up before `authenticate()` is read again afterwards; the document metadata stream that `/EncryptMetadata false` leaves in the clear is not decrypted.
 - **pdf:** breaking for callers of `xberg-native-pdf` that decrypted by hand: `load_object` and `resolve_object` now return stream data already decrypted.
 - **(pdf): Overprint removal respects text size and direction.** The position checks treat two copies as one only within half the text size across the line (at most 2 pt); every overprint check requires the same direction.

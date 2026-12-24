@@ -297,7 +297,8 @@
 /// Invalidate cached PDFs after ToUnicode and CID CMap parsing fixes. ~keep
 /// Invalidate cached PDFs whose encrypted resource streams (palettes, ICC profiles, functions, shadings, CID CMaps) were read without decryption. ~keep
 /// Invalidate cached PDFs that lost long show strings or repeated words, or gained an invented decimal point. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 194;
+/// Invalidate cached PDFs that skipped inline annotations, lost encrypted files' clear-text metadata or misread `/Differences` names. ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 195;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
