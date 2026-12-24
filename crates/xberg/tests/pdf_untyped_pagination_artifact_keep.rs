@@ -333,7 +333,7 @@ fn numbers(content: &str) -> Vec<u32> {
         .collect()
 }
 
-/// `first_row` 40 puts the numbers 1 and 2 in the top band; 100 puts 25 in the bottom band.
+/// `first_row` 40 puts the numbers 1 and 2 in the top band; 100 puts 25 in the bottom band, and 118 puts 24 and 25.
 #[test]
 fn layout_line_numbers_that_run_into_a_margin_band_are_kept_in_every_mode() {
     let all: Vec<u32> = (1..=25).collect();
@@ -343,7 +343,7 @@ fn layout_line_numbers_that_run_into_a_margin_band_are_kept_in_every_mode() {
         ([0, 0, 792, 612], 90),
         ([0, 0, 792, 612], 270),
     ] {
-        for first_row in [40, 100] {
+        for first_row in [40, 100, 118] {
             let bytes = pdf(&[transcript_page(media_box, rotate, first_row)]);
             for mode in MODES {
                 let content = extract(&bytes, mode);
@@ -404,8 +404,37 @@ fn layout_words_before_a_kept_line_number_on_the_right_stay_with_it() {
     assert_count(&[page], "Volume Nine", "words before line number 1", |_| 1);
 }
 
+/// A producer draws a line number twice, at one place or less than a point apart, to make it look bold.
+#[test]
+fn a_layout_line_number_drawn_twice_is_kept_in_every_mode() {
+    let all: Vec<u32> = (1..=25).collect();
+    for shift in ["", "1 0 0 1 0.3 0 cm", "1 0 0 1 0.3 0.3 cm", "1 0 0 1 0.8 0 cm"] {
+        let mut page = transcript_page([0, 0, 612, 792], 0, 60);
+        page.lines = page
+            .lines
+            .into_iter()
+            .flat_map(|line| {
+                let again = line.tag.map(|_| Line {
+                    text: line.text.clone(),
+                    state: shift,
+                    ..line
+                });
+                [Some(line), again].into_iter().flatten()
+            })
+            .collect();
+        let bytes = pdf(&[page]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            let mut read = numbers(&content);
+            read.dedup();
+            assert_eq!(read, all, "second copy moved by {shift:?}, mode {mode:?}: {content}");
+        }
+    }
+}
+
 /// The running lines of a transcript page follow the settings: a tagged running head, and a page number under the
-/// layout tag that stands in the middle or in the column of line numbers at another distance.
+/// layout tag that stands in the middle, one step below the last number or not, or in the column of line numbers at
+/// another distance.
 #[test]
 fn running_lines_beside_a_layout_number_column_still_follow_the_settings() {
     for tag in [TYPED_HEADER, UNTYPED, LAYOUT] {
@@ -414,7 +443,11 @@ fn running_lines_beside_a_layout_number_column_still_follow_the_settings() {
             .push(cell_at(page.media_box, 0, Some(tag), 20, 250, RUNNING_HEAD));
         assert_count(&[page], RUNNING_HEAD, tag, |(headers, _)| usize::from(headers));
     }
-    for (row, col) in [(740, 300), (760, 90 - 3 * DIGIT_WIDTH / 100)] {
+    for (row, col) in [
+        (740, 300),
+        (70 + 25 * TRANSCRIPT_STEP, 300),
+        (760, 90 - 3 * DIGIT_WIDTH / 100),
+    ] {
         let mut page = transcript_page([0, 0, 612, 792], 0, 70);
         page.lines
             .push(cell_at(page.media_box, 0, Some(LAYOUT), row, col, "731"));

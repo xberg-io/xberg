@@ -1415,7 +1415,7 @@ fn resolve_position_typed_artifacts(
             cols: display_cols(&bbox),
             rows,
         };
-        if is_layout && !span.text.trim().is_empty() {
+        if is_layout {
             match span.artifact_type {
                 None => layout_body.push(run),
                 Some(ArtifactType::Pagination(PaginationSubtype::Header | PaginationSubtype::PageNumber)) => {
@@ -1521,15 +1521,9 @@ impl BandRun {
                     .map(|other| (other.rows.0 - self.rows.0).abs())
                     .collect();
                 distances.sort_by(f32::total_cmp);
-                distances.dedup_by(|next, kept| same(*next, *kept));
-                let Some(&step) = distances.first() else {
-                    return false;
-                };
-                step > PROSE_LINE_Y_TOLERANCE_PTS
-                    && distances.len() >= LAYOUT_COLUMN_LINES
-                    && distances[..LAYOUT_COLUMN_LINES]
-                        .windows(2)
-                        .all(|pair| same(pair[1] - pair[0], step))
+                distances
+                    .get(..LAYOUT_COLUMN_LINES)
+                    .is_some_and(|near| near.windows(2).all(|pair| same(pair[1] - pair[0], near[0])))
             })
     }
 }
