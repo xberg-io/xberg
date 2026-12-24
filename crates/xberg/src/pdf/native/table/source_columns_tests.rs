@@ -413,6 +413,7 @@ fn should_admit_the_original_table_before_collecting_and_caching_rules() {
 
 fn segment(text: &str, rotation: f32, x: f32, y: f32) -> crate::pdf::hierarchy::SegmentData {
     crate::pdf::hierarchy::SegmentData {
+        vertical_writing: false,
         text: text.into(),
         x,
         y,
