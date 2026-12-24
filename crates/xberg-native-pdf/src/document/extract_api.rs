@@ -1465,11 +1465,13 @@ impl PdfDocument {
                     .get_page_media_box(page_index)
                     .map(|(left, _, right, _)| right - left)
                     .unwrap_or(f32::INFINITY);
-                crate::utils::sort_by_visual_rows(
+                crate::utils::sort_by_visual_rows_oriented(
                     &mut spans,
                     |span| Self::top_to_bottom_anchor(span, page_width),
-                    |span| span.bbox.x,
                     |span| span.font_size.max(span.reading_order_height()),
+                    |span| span.bbox.x,
+                    |span| span.wmode != 0,
+                    |span| !span.text.trim().is_empty(),
                 );
             }
             ReadingOrder::ColumnAware => {
@@ -2452,7 +2454,13 @@ impl PdfDocument {
                 use crate::pipeline::reading_order::xycut::XYCutStrategy;
                 let config = crate::extractors::TextExtractionConfig::new().with_profile(p);
                 let mut s = self.extract_spans_raw_with_extraction_config(page_index, config)?;
-                s.sort_by(|a, b| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x));
+                crate::layout::column_tail::sort_by_reading_order(
+                    &mut s,
+                    |span| span.reading_order_y(),
+                    |span| span.bbox.x,
+                    |span| span.wmode != 0,
+                    |span| !span.text.trim().is_empty(),
+                );
                 if !include_artifacts {
                     s.retain(|span| span.artifact_type.is_none());
                 }
@@ -2827,7 +2835,13 @@ impl PdfDocument {
                 use crate::pipeline::reading_order::xycut::XYCutStrategy;
                 let config = crate::extractors::TextExtractionConfig::new().with_profile(p);
                 let mut s = self.extract_spans_raw_with_extraction_config(page_index, config)?;
-                s.sort_by(|a, b| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x));
+                crate::layout::column_tail::sort_by_reading_order(
+                    &mut s,
+                    |span| span.reading_order_y(),
+                    |span| span.bbox.x,
+                    |span| span.wmode != 0,
+                    |span| !span.text.trim().is_empty(),
+                );
                 if !include_artifacts {
                     s.retain(|span| span.artifact_type.is_none());
                 }

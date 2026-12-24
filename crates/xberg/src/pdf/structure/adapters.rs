@@ -1987,6 +1987,7 @@ fn make_ocr_pdf_line(
 ) -> types::PdfLine {
     let segment_y = baseline_y.unwrap_or(0.0);
     let segment = crate::pdf::hierarchy::SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: segment_y,
