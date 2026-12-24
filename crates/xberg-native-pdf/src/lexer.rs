@@ -22,7 +22,7 @@ use nom::{
     bytes::complete::{take_till, take_while},
     character::complete::{char, digit1},
     combinator::{map, opt, value},
-    sequence::{delimited, preceded},
+    sequence::preceded,
 };
 
 /// Token types recognized by the PDF lexer.
@@ -309,12 +309,19 @@ fn parse_hex_string(input: &[u8]) -> IResult<&[u8], Token<'_>> {
         )));
     }
 
-    delimited(
-        char('<'),
-        map(take_while(|c: u8| c != b'>'), Token::HexString),
-        char('>'),
-    )
-    .parse(input)
+    let Some(rest) = input.strip_prefix(b"<") else {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Char,
+        )));
+    };
+    let Some(close) = memchr::memchr(b'>', rest) else {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Char,
+        )));
+    };
+    Ok((&rest[close + 1..], Token::HexString(&rest[..close])))
 }
 
 /// Decode #XX escape sequences in PDF names.

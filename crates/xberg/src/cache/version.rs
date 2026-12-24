@@ -282,8 +282,14 @@
 /// Invalidate cached LaTeX tables that dropped empty cells and shifted later values left (#5011). ~keep
 /// Invalidate cached Org tables whose row padding exceeded `security_limits.max_table_cells` (#5015). ~keep
 /// Invalidate cached PDFs that dropped an Invisible-flagged widget value, dropped visible text when two optional-content groups shared a name, or printed a form-field value on a default-off layer (#4998, #4999, #5007). ~keep
+/// Invalidate cached OCR results whose Markdown table cells misplaced or dropped inline marks beside a line break or script marker (#4992). ~keep
+/// Invalidate cached PDFs whose inline image dictionary longer than 4,096 bytes was parsed (#5017). ~keep
+/// Invalidate cached PDFs whose vertical-writing columns starting on one line were ordered left-to-right instead of right-to-left (#4944). ~keep
+/// Invalidate cached results whose large scanned JPEG page was refused by the default image budget instead of read from source strips (#4991). ~keep
+/// Invalidate cached RST results whose simple tables stopped at a blank line before their closing border and lost rows below it (#4823). ~keep
+/// Invalidate cached PDFs whose word-list panels merged or whose prose split at a column break when a capitalised line decided the join (#4499). ~keep
 /// Invalidate cached PDFs that ignored annotation entries given by reference. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 180;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 186;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

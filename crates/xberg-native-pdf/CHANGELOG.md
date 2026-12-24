@@ -42,6 +42,7 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf): Repeated broken inline image dictionaries no longer make the reader scan the rest of the stream for `>` once per image.** Each inline image dictionary is read from at most 4,096 bytes and unclosed dictionaries and hex strings share one scan record; a page of 60,000 `BI /X < EI` sequences extracts the text after them in bounded time (#5017).
 - **(pdf): A named OCMD is evaluated by its groups, and an indirect `/BaseState`, group `/Name`, or OCMD `/Type`, `/P` or `/OCGs` is read.**
 - **(pdf): Tagged table cells look up their text by MCID.**
 - **(pdf): `/RoleMap` chains are followed to a standard structure type**, stopping at a cycle.

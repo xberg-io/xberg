@@ -6241,6 +6241,7 @@ mod tests {
     /// module adds, so a `.lines`-populated paragraph is what exercises that check.
     fn bare_paragraph(text: &str) -> PdfParagraph {
         let segment = crate::pdf::hierarchy::SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 0.0,
             y: 0.0,

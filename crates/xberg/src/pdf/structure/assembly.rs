@@ -4318,6 +4318,7 @@ mod tests {
 
     fn plain_segment(text: &str) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 0.0,
             y: 0.0,
@@ -6633,6 +6634,7 @@ mod tests {
             .map(|(i, word)| PdfLine {
                 native_scripts: Vec::new(),
                 segments: vec![SegmentData {
+                    vertical_writing: false,
                     text: word.to_string(),
                     x: i as f32 * 50.0,
                     y: 700.0,
