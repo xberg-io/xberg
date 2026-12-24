@@ -835,7 +835,7 @@ struct NewLineMerge {
 
 enum NewLineWordPlacement {
     Suppress,
-    Replacement(usize, ReplacedWord),
+    Replacement(usize, Box<ReplacedWord>),
     Add,
 }
 
@@ -1333,7 +1333,7 @@ fn classify_new_line_word(
         if table_cells[*primary_index].is_some()
             && let Some(replacement) = replacement_candidate(line, candidate_word, mapped)
         {
-            return NewLineWordPlacement::Replacement(*primary_index, replacement);
+            return NewLineWordPlacement::Replacement(*primary_index, Box::new(replacement));
         }
         if word_coincides(&line.words, candidate_word, &mapped) {
             return NewLineWordPlacement::Suppress;
@@ -1393,7 +1393,7 @@ fn merge_new_line(
         match classify_new_line_word(candidate_word, mapped, &holding, table_cells) {
             NewLineWordPlacement::Suppress => {}
             NewLineWordPlacement::Replacement(primary_index, replacement) => {
-                replacements.push((primary_index, replacement));
+                replacements.push((primary_index, *replacement));
             }
             NewLineWordPlacement::Add => {
                 if let Some(word) = added_candidate(candidate_word, mapped) {
