@@ -13,7 +13,10 @@ informed: []
 Tesseract 5.5.6 reads some pages that 5.5.5 read correctly wrongly. Bisection
 names upstream `846d5542` (numbers changed in a shaded table, a Japanese page
 lost) and `e0734441` (dot-leader tables split into columns). Neither change has
-a configuration parameter. How does xberg get the 5.5.6 fixes without them?
+a configuration parameter. 5.5.6 also drops lines of normal text on a page
+where most of the text is large (upstream issue #4827, exposed by `215cbd6f`);
+the fix, tesseract-ocr/tesseract#4829, is not merged upstream. How does xberg
+get the 5.5.6 fixes without these three regressions?
 
 ## Decision Drivers
 
@@ -23,14 +26,18 @@ a configuration parameter. How does xberg get the 5.5.6 fixes without them?
 
 ## Considered Options
 
-* Build 5.5.6 with one shared patch that reverts both commits.
+* Build 5.5.6 with one shared patch that reverts both commits and adds #4829.
 * Build unmodified 5.5.6.
 * Stay on 5.5.5.
 
 ## Decision Outcome
 
-Chosen option: "Build 5.5.6 with one shared patch that reverts both commits",
-because it keeps the fixes and drops the two regressions.
+Chosen option: "Build 5.5.6 with one shared patch that reverts both commits
+and adds #4829", because it keeps the fixes and drops the regressions.
+
+The #4829 part is the source change of its commit `fd30cbb9`, without its unit
+test. `215cbd6f` is not reverted: it is correct, and #4829 handles the older
+fault it exposed.
 
 `crates/xberg-tesseract/patches/layout-regressions.diff` is applied by
 `build.rs`, `build-ocr-linux.sh` (Docker and Linux CI) and
@@ -38,7 +45,11 @@ because it keeps the fixes and drops the two regressions.
 
 ### Consequences
 
-* Good, because the two regressions are gone from source builds.
+* Good, because the two reverted regressions are gone from source builds.
+* Bad, because #4829 is unreviewed upstream: if upstream merges a different
+  fix, this part of the patch is replaced by it.
+* Bad, because #4829 keeps a row of noise as text if it has at least 5 blobs
+  with a median height of 10 pixels, which can change other pages.
 * Bad, because the patch must be checked, and dropped or redone, on every
   Tesseract release.
 * Bad, because the upstream fixes in the two commits are lost: faint text is
@@ -54,7 +65,7 @@ failure.
 
 ## Pros and Cons of the Options
 
-### Revert with a shared patch
+### Patch 5.5.6 with a shared file
 
 * Good, because one file holds the change.
 * Bad, because xberg ships a modified Tesseract.
