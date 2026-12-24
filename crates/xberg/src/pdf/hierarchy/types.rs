@@ -96,6 +96,12 @@ pub struct SegmentData {
     /// `height` for layout/table projection; consumers doing reading-order or
     /// spacing arithmetic must use the upright-frame helpers below.
     pub rotation_degrees: f32,
+    /// Whether the segment comes from vertical-writing (`wmode != 0`) text.
+    ///
+    /// A vertical-writing span projects to a column box with the same top
+    /// baseline as horizontal text, so this keeps line assembly and reading
+    /// order from sorting its columns left-to-right. ~keep
+    pub(crate) vertical_writing: bool,
     /// Pre-assigned heading level from the PDF structure tree (1-6), or `None`
     /// when the heading level is unknown and must be inferred via font-size clustering.
     pub assigned_role: Option<u8>,
@@ -243,6 +249,7 @@ mod tests {
 
     fn segment(rotation_degrees: f32) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: "x".to_string(),
             x: 100.0,
             y: 700.0,

@@ -6969,7 +6969,7 @@ async fn try_gray_jpeg_render_recovery(
         return Ok(None);
     };
     let Some((result, psm)) =
-        super::tall_source::recover_after_gray_jpeg_render_failure(&document, &backend, config, &ocr).await?
+        super::tall_source::recover_after_jpeg_render_failure(&document, &backend, config, &ocr).await?
     else {
         return Ok(None);
     };
@@ -11373,6 +11373,7 @@ mod mixed_fallback_furniture_tests {
 
     fn paragraph(text: &str, (left, bottom, right, top): (f32, f32, f32, f32)) -> PdfParagraph {
         let segment = SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: left,
             y: bottom,

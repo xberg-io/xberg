@@ -1062,6 +1062,51 @@ fn column_major_band_reorder_preserves_boxes_and_places_sideways_line_after_colu
     );
 }
 
+/// Vertical-writing columns read right-to-left in column-major band order too.
+#[test]
+fn column_major_band_reorder_reads_vertical_columns_right_to_left() {
+    let mut spans = Vec::new();
+    for i in 0..2 {
+        let y = 700.0 - 20.0 * i as f32;
+        let mut left = make_test_span(&format!("left vertical {i}"), 50.0, y, 20.0, 12.0);
+        left.wmode = 1;
+        let mut right = make_test_span(&format!("right vertical {i}"), 300.0, y, 20.0, 12.0);
+        right.wmode = 1;
+        spans.push(left);
+        spans.push(right);
+    }
+    PdfDocument::reorder_column_major_with_bands(&mut spans, 200.0);
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "right vertical 0",
+            "right vertical 1",
+            "left vertical 0",
+            "left vertical 1"
+        ]
+    );
+}
+
+#[test]
+fn snapped_row_sort_reads_vertical_columns_right_to_left_and_mixed_rows_left_to_right() {
+    let mut left = make_test_span("left", 50.0, 700.0, 20.0, 12.0);
+    left.wmode = 1;
+    let mut right = make_test_span("right", 300.0, 700.0, 20.0, 12.0);
+    right.wmode = 1;
+    let horizontal = make_test_span("horizontal", 150.0, 700.0, 60.0, 12.0);
+
+    let mut vertical = vec![left.clone(), right.clone()];
+    PdfDocument::sort_spans_by_snapped_rows(&mut vertical);
+    let texts: Vec<&str> = vertical.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["right", "left"]);
+
+    let mut mixed = vec![right, horizontal, left];
+    PdfDocument::sort_spans_by_snapped_rows(&mut mixed);
+    let texts: Vec<&str> = mixed.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["left", "horizontal", "right"]);
+}
+
 /// A page whose spans are predominantly turned keeps the stored run-local frame for geometry:
 /// the layout view is not built when rotated spans outnumber upright ones, and
 /// `reorder_column_major_with_bands` leaves both order and stored boxes untouched.

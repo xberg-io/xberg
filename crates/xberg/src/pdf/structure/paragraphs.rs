@@ -776,6 +776,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
     // ~keep One segment rather than one per word: zero-geometry word segments on a shared baseline
     // read as touching, so assembly welds them without spaces (GH#2115).
     let segments = vec![SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x: 0.0,
         y: 0.0,
@@ -836,6 +837,7 @@ mod tests {
         use crate::pdf::hierarchy::SegmentData;
 
         let segments = vec![SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 0.0,
             y: 700.0,
@@ -1404,6 +1406,7 @@ mod tests {
     fn wrapped_heading_paragraph(text: &str, x: f32, right_edge: f32, baseline_y: f32) -> PdfParagraph {
         use crate::pdf::hierarchy::SegmentData;
         let segments = vec![SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y: baseline_y,

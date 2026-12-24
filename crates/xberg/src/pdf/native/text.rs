@@ -667,7 +667,13 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
 
     let notes = numeric_notes(spans);
     let mut sorted: Vec<&xberg_native_pdf::layout::TextSpan> = spans.iter().collect();
-    sorted.sort_by(|a, b| b.reading_order_y().total_cmp(&a.reading_order_y()));
+    xberg_native_pdf::layout::column_tail::sort_by_exact_y_reading_order(
+        &mut sorted,
+        |span| span.reading_order_y(),
+        |span| span.bbox.x,
+        |span| span.wmode != 0,
+        |span| !span.text.trim().is_empty(),
+    );
 
     let mut groups: Vec<Vec<&xberg_native_pdf::layout::TextSpan>> = Vec::new();
     for span in sorted {
@@ -684,7 +690,13 @@ fn rebuild_text_from_fragmented_spans(spans: &[xberg_native_pdf::layout::TextSpa
 
     let mut result = String::new();
     for (gi, group) in groups.iter_mut().enumerate() {
-        group.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
+        xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+            group,
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
         if gi > 0 {
             result.push('\n');
         }
@@ -1459,8 +1471,27 @@ pub(crate) fn reorder_sparse_two_column_page(
         left_column
             .cmp(&right_column)
             .then_with(|| right.reading_order_y().total_cmp(&left.reading_order_y()))
-            .then_with(|| left.bbox.x.total_cmp(&right.bbox.x))
     });
+    let mut start = 0;
+    while start < spans.len() {
+        let column = usize::from(spans[start].bbox.x >= split_x);
+        let y = spans[start].reading_order_y();
+        let mut end = start + 1;
+        while end < spans.len()
+            && usize::from(spans[end].bbox.x >= split_x) == column
+            && spans[end].reading_order_y().total_cmp(&y) == std::cmp::Ordering::Equal
+        {
+            end += 1;
+        }
+        xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+            &mut spans[start..end],
+            |span| span.reading_order_y(),
+            |span| span.bbox.x,
+            |span| span.wmode != 0,
+            |span| !span.text.trim().is_empty(),
+        );
+        start = end;
+    }
     true
 }
 
@@ -3170,12 +3201,13 @@ fn reorder_band_columns(
 /// Group one region's spans into visual rows, top-to-bottom then left-to-right.
 fn region_rows(spans: &[xberg_native_pdf::layout::TextSpan], region: &[usize]) -> Vec<SpanLine> {
     let mut order = region.to_vec();
-    order.sort_by(|&a, &b| {
-        spans[b]
-            .reading_order_y()
-            .total_cmp(&spans[a].reading_order_y())
-            .then_with(|| spans[a].bbox.x.total_cmp(&spans[b].bbox.x))
-    });
+    xberg_native_pdf::layout::column_tail::sort_by_exact_y_reading_order(
+        &mut order,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
     group_into_lines(spans, &order)
 }
 
@@ -3578,8 +3610,26 @@ fn place_separate_rotated_spans(
         let (sa, sb) = (&spans[a], &spans[b]);
         xberg_native_pdf::layout::column_tail::page_vertical_anchor(sb)
             .total_cmp(&xberg_native_pdf::layout::column_tail::page_vertical_anchor(sa))
-            .then_with(|| sa.bbox.x.total_cmp(&sb.bbox.x))
     });
+    let mut start = 0;
+    while start < separate.len() {
+        let anchor = xberg_native_pdf::layout::column_tail::page_vertical_anchor(&spans[separate[start]]);
+        let mut end = start + 1;
+        while end < separate.len()
+            && xberg_native_pdf::layout::column_tail::page_vertical_anchor(&spans[separate[end]]).total_cmp(&anchor)
+                == std::cmp::Ordering::Equal
+        {
+            end += 1;
+        }
+        xberg_native_pdf::layout::column_tail::sort_row_reading_order(
+            &mut separate[start..end],
+            |&index| spans[index].reading_order_y(),
+            |&index| spans[index].bbox.x,
+            |&index| spans[index].wmode != 0,
+            |&index| !spans[index].text.trim().is_empty(),
+        );
+        start = end;
+    }
     let mut leading = Vec::new();
     let mut trailing = Vec::new();
     for index in separate {
@@ -4810,15 +4860,16 @@ mod tests {
         }
     }
 
-    /// #4945: short fragmented vertical CJK columns are separate word/block boundaries, not one
-    /// unspaced Chinese line, so the rebuild puts a space at the seam between them. ~keep
+    /// #4944/#4945: short fragmented vertical CJK columns read right-to-left and are separate
+    /// word/block boundaries, not one unspaced Chinese line, so the rebuild puts the rightmost
+    /// column first and a space at the seam between them. ~keep
     #[test]
     fn fragmented_rebuild_separates_short_vertical_cjk_columns() {
         let mut left = span_with_width("第", 100.0, 500.0, 10.0, 20.0, 10.0);
         left.wmode = 1;
         let mut right = span_with_width("回", 102.0, 500.0, 10.0, 20.0, 10.0);
         right.wmode = 1;
-        assert_eq!(rebuild_text_from_fragmented_spans(&[left, right]), "第 回");
+        assert_eq!(rebuild_text_from_fragmented_spans(&[left, right]), "回 第");
     }
 
     /// A span that holds only a space glyph already marks the gap on both of its sides: the rebuild
