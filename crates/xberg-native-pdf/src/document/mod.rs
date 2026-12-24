@@ -980,7 +980,7 @@ pub struct PdfDocument {
     /// table path does an O(1) lookup instead of walking the tree per page.
     /// Each table is stored once and shared by every page it has content on.
     /// `None` = not yet built.
-    table_elements_cache: Mutex<Option<Arc<HashMap<u32, Vec<Arc<crate::structure::StructElem>>>>>>,
+    table_elements_cache: Mutex<Option<Arc<crate::structure::table_extractor::DeclaredTablesByPage>>>,
     /// Page object cache keyed by page index to avoid re-traversing the page tree.
     /// The page tree structure is static (§7.7.3.2), so pages can be safely cached.
     /// Mutex provides interior mutability for `&self` read-path methods.
