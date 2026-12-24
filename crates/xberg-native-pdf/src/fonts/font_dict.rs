@@ -3417,7 +3417,7 @@ impl FontInfo {
     }
 
     /// [`Self::code_to_cid`], guarded for callers that read a raw
-    /// content-stream code (from `TextCharIter`/`char_codes`) without
+    /// content-stream code (from `TextCharIter`/`char_codes_with_len`) without
     /// already knowing whether this font is Type0.
     ///
     /// A non-Type0 (simple) font has no code→CID step at all — `code`
@@ -7046,10 +7046,11 @@ fn decode_cjk_raw_charcode(char_code: u32, enc_name: &str, cid_system_info: &Opt
 
     let enc = select_cjk_legacy_encoding(enc_name, ordering)?;
 
-    // Reconstruct the raw bytes from the 2-byte char_code (big-endian) ~keep
-    let bytes: [u8; 2] = [((char_code >> 8) & 0xFF) as u8, (char_code & 0xFF) as u8];
+    // The code's own bytes: a single-byte code must not gain a NUL lead byte. ~keep
+    let bytes = char_code.to_be_bytes();
+    let start = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len() - 1);
 
-    let (decoded, _, errors) = enc.decode(&bytes);
+    let (decoded, _, errors) = enc.decode(&bytes[start..]);
     if errors {
         return None;
     }

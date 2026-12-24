@@ -300,7 +300,8 @@
 /// Invalidate cached PDFs that skipped inline annotations, lost encrypted files' clear-text metadata or misread `/Differences` names. ~keep
 /// Invalidate cached PDFs whose inline images were truncated or whose LZW streams decoded short. ~keep
 /// Invalidate cached PDFs read before damaged trailers, xref offsets, page trees, dictionaries and string escapes were tolerated. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 197;
+/// Invalidate cached PDFs whose legacy CJK CMap text was split byte by byte, or whose page with a lost Type0 glyph was mixed with OCR text that recovered nothing. ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 198;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
