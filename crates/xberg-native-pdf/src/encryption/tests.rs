@@ -426,7 +426,7 @@ fn test_key_length_bytes_default_v1() {
 fn test_key_length_bytes_default_v2() {
     let obj = make_encrypt_dict_obj("Standard", 2, 3, &[0u8; 32], &[0u8; 32], -1);
     let ed = EncryptDict::from_object(&obj).unwrap();
-    assert_eq!(ed.key_length_bytes(), 16);
+    assert_eq!(ed.key_length_bytes(), 5);
 }
 
 #[test]
@@ -444,8 +444,15 @@ fn test_key_length_bytes_default_v5() {
 }
 
 #[test]
-fn test_key_length_bytes_default_unknown_v() {
+fn test_key_length_bytes_default_v3() {
     let obj = make_encrypt_dict_obj("Standard", 3, 3, &[0u8; 32], &[0u8; 32], -1);
+    let ed = EncryptDict::from_object(&obj).unwrap();
+    assert_eq!(ed.key_length_bytes(), 5);
+}
+
+#[test]
+fn test_key_length_bytes_default_unknown_v() {
+    let obj = make_encrypt_dict_obj("Standard", 6, 3, &[0u8; 32], &[0u8; 32], -1);
     let ed = EncryptDict::from_object(&obj).unwrap();
     assert_eq!(ed.key_length_bytes(), 16);
 }
@@ -865,7 +872,11 @@ fn test_v4_cfm_v2_roundtrip() {
     assert_eq!(parsed.algorithm().unwrap(), Algorithm::Rc4_128);
 }
 
+#[path = "../../tests/common/rc4_encrypted_pdf.rs"]
+mod rc4_encrypted_pdf;
+
 mod crypt_filters {
+    use super::rc4_encrypted_pdf;
     use super::*;
     use crate::document::PdfDocument;
     use crate::object::ObjectRef;
@@ -907,11 +918,20 @@ mod crypt_filters {
         encrypted_pdf_custom(Some(stm_f), xmp_dict, None)
     }
 
-    fn encrypted_pdf_custom(stm_f: Option<&str>, plain_xmp_dict: Option<&str>, extra_object: Option<&str>) -> Vec<u8> {
+    fn encrypted_pdf_custom(stm_f: Option<&str>, plain_xmp_dict: Option<&str>, extra_object: Option<&[u8]>) -> Vec<u8> {
+        encrypted_pdf_for_user(b"", stm_f, plain_xmp_dict, extra_object)
+    }
+
+    fn encrypted_pdf_for_user(
+        password: &[u8],
+        stm_f: Option<&str>,
+        plain_xmp_dict: Option<&str>,
+        extra_object: Option<&[u8]>,
+    ) -> Vec<u8> {
         let encrypt_xmp = plain_xmp_dict.is_none();
         let stm_f = stm_f.map(|name| format!("/StmF /{name} ")).unwrap_or_default();
-        let owner = algorithms::compute_owner_password_hash(b"owner", b"", 4, 16).unwrap();
-        let key = algorithms::compute_encryption_key(b"", &owner, PERMISSIONS, FILE_ID, 4, 16, true).unwrap();
+        let owner = algorithms::compute_owner_password_hash(b"owner", password, 4, 16).unwrap();
+        let key = algorithms::compute_encryption_key(password, &owner, PERMISSIONS, FILE_ID, 4, 16, true).unwrap();
         let user = algorithms::compute_user_password_hash(&key, FILE_ID, 4).unwrap();
         let title = aes128_string(&key, 5, SECRET_TITLE);
         let content = b"BT /F1 12 Tf 10 10 Td (Plain body) Tj ET";
@@ -960,7 +980,7 @@ mod crypt_filters {
             .into_bytes(),
         );
         if let Some(extra) = extra_object {
-            push(&mut pdf, extra.as_bytes().to_vec());
+            push(&mut pdf, extra.to_vec());
         }
 
         let xref = pdf.len();
@@ -1003,6 +1023,128 @@ mod crypt_filters {
         assert_eq!(decoded, PLAIN_METADATA);
     }
 
+    #[test]
+    fn loaded_stream_is_decrypted_once_under_its_own_object_key() {
+        let doc = PdfDocument::from_bytes(encrypted_pdf_with_metadata("StdCF", true)).unwrap();
+        let metadata_ref = ObjectRef::new(6, 0);
+        let metadata = doc.load_object(metadata_ref).unwrap();
+
+        assert_eq!(metadata.decode_stream_data().unwrap(), ENCRYPTED_XMP);
+        assert_eq!(
+            doc.decode_stream_with_encryption(&metadata, metadata_ref).unwrap(),
+            ENCRYPTED_XMP
+        );
+    }
+
+    /// A document whose object 8 is a stream with these dictionary entries and stored bytes.
+    fn pdf_with_stream(dict: &str, data: &[u8]) -> Vec<u8> {
+        let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\nendstream");
+        encrypted_pdf_custom(Some("StdCF"), Some(IDENTITY_CRYPT_XMP_DICT), Some(&body))
+    }
+
+    /// The bytes object 8 holds once loaded, when the file stores it as valid ciphertext.
+    fn loaded_ciphertext(dict: &str) -> (Vec<u8>, Vec<u8>) {
+        let owner = algorithms::compute_owner_password_hash(b"owner", b"", 4, 16).unwrap();
+        let key = algorithms::compute_encryption_key(b"", &owner, PERMISSIONS, FILE_ID, 4, 16, true).unwrap();
+        let stored = aes128_string(&key, 8, PLAIN_METADATA);
+        let doc = PdfDocument::from_bytes(pdf_with_stream(dict, &stored)).unwrap();
+        let Object::Stream { data, .. } = doc.load_object(ObjectRef::new(8, 0)).unwrap() else {
+            panic!("object 8 is a stream");
+        };
+        (data.to_vec(), stored)
+    }
+
+    #[test]
+    fn cross_reference_and_object_streams_are_not_decrypted_on_load() {
+        for kind in ["/Type /XRef", "/Type /ObjStm"] {
+            let (loaded, stored) = loaded_ciphertext(kind);
+            assert_eq!(loaded, stored, "{kind}");
+        }
+    }
+
+    #[test]
+    fn identity_crypt_stream_is_not_decrypted_on_load() {
+        let (loaded, stored) = loaded_ciphertext("/Filter [/Crypt] /DecodeParms [<< /Name /Identity >>]");
+        assert_eq!(loaded, stored);
+    }
+
+    #[test]
+    fn stream_that_cannot_be_decrypted_on_load_still_reports_the_error() {
+        let doc = PdfDocument::from_bytes(pdf_with_stream("", b"too short")).unwrap();
+        let stream_ref = ObjectRef::new(8, 0);
+        let stream = doc.load_object(stream_ref).unwrap();
+
+        assert!(doc.decode_stream_with_encryption(&stream, stream_ref).is_err());
+    }
+
+    #[test]
+    fn stream_read_without_the_password_is_not_returned_as_ciphertext() {
+        let mut pdf = encrypted_pdf_with_metadata("StdCF", true);
+        let user_entry = pdf.windows(4).position(|w| w == b"/U <").unwrap() + 4;
+        pdf[user_entry] = if pdf[user_entry] == b'0' { b'1' } else { b'0' };
+        let doc = PdfDocument::from_bytes(pdf).unwrap();
+        let metadata_ref = ObjectRef::new(6, 0);
+        let metadata = doc.load_object(metadata_ref).unwrap();
+
+        assert!(doc.decode_stream_with_encryption(&metadata, metadata_ref).is_err());
+    }
+
+    #[test]
+    fn stream_loaded_before_authentication_is_decrypted_when_read_after_it() {
+        // Stands for a load that races `authenticate()` and caches its bytes afterwards.
+        let pdf = encrypted_pdf_for_user(b"secret", Some("StdCF"), None, None);
+        let doc = PdfDocument::from_bytes(pdf).unwrap();
+        let metadata_ref = ObjectRef::new(6, 0);
+        let stale = doc.load_object(metadata_ref).unwrap();
+        assert!(doc.authenticate(b"secret").unwrap());
+
+        assert_eq!(
+            doc.decode_stream_with_encryption(&stale, metadata_ref).unwrap(),
+            ENCRYPTED_XMP
+        );
+        let fresh = doc.load_object(metadata_ref).unwrap();
+        assert_eq!(
+            doc.decode_stream_with_encryption(&fresh, metadata_ref).unwrap(),
+            ENCRYPTED_XMP
+        );
+    }
+
+    #[test]
+    fn only_catalog_metadata_is_decoded_as_stored_when_metadata_is_clear() {
+        let metadata = |encrypted| rc4_encrypted_pdf::Stream {
+            dictionary: "/Type /Metadata /Subtype /XML",
+            data: PLAIN_METADATA,
+            encrypted,
+        };
+        let mut pdf = rc4_encrypted_pdf::build(
+            "/V 4 /Length 128 /CF << /StdCF << /CFM /V2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF \
+             /EncryptMetadata false",
+            4,
+            16,
+            false,
+            &[
+                "<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Metadata 5 0 R >>",
+            ],
+            &[metadata(false), metadata(true)],
+        );
+        // A wrong `/U` leaves the file locked, so the page's ciphertext is still stored at decode.
+        let user_entry = pdf.windows(4).position(|w| w == b"/U <").unwrap() + 4;
+        pdf[user_entry] = if pdf[user_entry] == b'0' { b'1' } else { b'0' };
+        let doc = PdfDocument::from_bytes(pdf).unwrap();
+        let decode = |id| {
+            let obj_ref = ObjectRef::new(id, 0);
+            let stream = doc.load_object(obj_ref).unwrap();
+            doc.decode_stream_with_encryption(&stream, obj_ref)
+        };
+
+        assert_eq!(decode(4).unwrap(), PLAIN_METADATA);
+        assert!(decode(5).is_err());
+    }
+
     fn decode_plain_metadata(pdf: Vec<u8>) -> Result<Vec<u8>> {
         let doc = PdfDocument::from_bytes(pdf).unwrap();
         let metadata_ref = ObjectRef::new(6, 0);
@@ -1026,14 +1168,14 @@ mod crypt_filters {
         let named = encrypted_pdf_custom(
             Some("StdCF"),
             Some("/Type /Metadata /Subtype /XML /Filter [/Crypt] /DecodeParms [8 0 R]"),
-            Some("<< /Name /Other >>"),
+            Some(b"<< /Name /Other >>"),
         );
         assert!(matches!(decode_plain_metadata(named), Err(Error::UnsupportedFilter(_))));
 
         let identity = encrypted_pdf_custom(
             Some("StdCF"),
             Some("/Type /Metadata /Subtype /XML /Filter [/Crypt] /DecodeParms [8 0 R]"),
-            Some("<< /Name /Identity >>"),
+            Some(b"<< /Name /Identity >>"),
         );
         assert_eq!(decode_plain_metadata(identity).unwrap(), PLAIN_METADATA);
     }

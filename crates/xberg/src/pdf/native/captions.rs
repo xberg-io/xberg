@@ -4,9 +4,8 @@
 //! therefore the ones the page content alone gives. Nor do they change what OCR routing
 //! or annotation recovery concludes about a page: see [`page_takes_captions`]. ~keep
 
-use std::collections::HashSet;
-
 use xberg_native_pdf::layout::TextSpan;
+use xberg_native_pdf::optional_content::ExcludedLayers;
 
 use super::text::{PageMarginFractions, baseline_is_inside_page_margins};
 use crate::core::config::ExtractionConfig;
@@ -19,10 +18,10 @@ pub(crate) fn page_captions<P: AsRef<[TextSpan]>>(
     page_index: usize,
     (page_bottom, page_top): (f32, f32),
     margins: PageMarginFractions,
-    excluded_layers: &HashSet<String>,
+    excluded_layers: &ExcludedLayers,
     printed: impl FnOnce() -> P,
 ) -> Vec<TextSpan> {
-    let mut captions = doc.push_button_captions(page_index, excluded_layers, printed);
+    let mut captions = doc.push_button_captions_with_layers(page_index, excluded_layers, printed);
     captions.retain(|caption| {
         let middle = caption.bbox.y + caption.bbox.height / 2.0;
         baseline_is_inside_page_margins(middle, page_bottom, page_top, margins)
@@ -40,9 +39,14 @@ pub(crate) fn page_captions_of(
     printed: &[TextSpan],
 ) -> crate::pdf::error::Result<Vec<TextSpan>> {
     let bounds = super::text::page_vertical_bounds(doc, page_index)?;
-    Ok(page_captions(doc, page_index, bounds, margins, &HashSet::new(), || {
-        printed
-    }))
+    Ok(page_captions(
+        doc,
+        page_index,
+        bounds,
+        margins,
+        &ExcludedLayers::new(),
+        || printed,
+    ))
 }
 
 /// Whether a page that reads `content` may read `captioned`, the same text with its captions.

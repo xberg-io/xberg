@@ -9,7 +9,7 @@ use crate::pdf::native::hierarchy::script_evidence::{SegmentIdentity, SegmentKey
 
 use super::lines::{
     crosses_visual_line_break, needs_space_between, raised_numeric_prefix_has_word_gap, same_line_segments_abut,
-    same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space,
+    same_line_segments_are_adjacent, same_line_segments_need_space, segments_need_space_at_line_break,
 };
 use super::pipeline::{WrapHyphen, classify_wrap};
 use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, LineEnd, PdfLine, PdfParagraph};
@@ -2783,15 +2783,21 @@ fn annotated_segments_need_space(
     }
     let explicit_space = previous.text.ends_with(char::is_whitespace) || next.text.starts_with(char::is_whitespace);
     let script_boundary = previous_starts_line && raised_numeric_prefix_has_word_gap(previous, next);
+    let (_, previous_end) = previous.upright_advance_extent();
+    let (next_start, _) = next.upright_advance_extent();
+    let next_is_overlapping_word =
+        super::lines::is_overlapping_full_word(previous, next, next_word, next_start - previous_end);
     if !explicit_space
         && !script_boundary
+        && !next_is_overlapping_word
+        && previous.has_same_frame(next)
         && (super::pipeline::is_script_run_of(previous, next) || super::pipeline::is_edge_placed(previous, next))
     {
         return false;
     }
     match relation {
         SegmentRelation::SameLine => same_line_segments_need_space(previous, previous_word, next, next_word),
-        SegmentRelation::LineBreak => segments_need_space(previous, previous_word, next, next_word),
+        SegmentRelation::LineBreak => segments_need_space_at_line_break(previous, previous_word, next, next_word),
     }
 }
 
@@ -2921,7 +2927,8 @@ fn based_segment_script(
         .find_map(|(back, base)| {
             // A stack member can sit further from its base than a single run's lookback: the
             // later members of `H^{Z_2}_{<xy>,f}` are five runs behind `H`.
-            if script.font_size >= base.font_size
+            if !base.has_same_frame(script)
+                || script.font_size >= base.font_size
                 || !((back < super::pipeline::SCRIPT_RUN_BASE_LOOKBACK
                     && !super::pipeline::is_oversized_bracket_base(segments, index - 1 - back, index)
                     && (super::pipeline::is_script_run_of(base, script)
@@ -3716,7 +3723,7 @@ fn join_line_texts_plain(
             }
             WrapHyphen::KeepHyphen => {}
             WrapHyphen::NotApplicable => {
-                if segments_need_space(previous_segment, &previous_word.0, next_segment, &next_word.0) {
+                if segments_need_space_at_line_break(previous_segment, &previous_word.0, next_segment, &next_word.0) {
                     result.push(' ');
                 }
             }
@@ -4517,6 +4524,7 @@ mod tests {
 
     fn plain_segment(text: &str) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 0.0,
             y: 0.0,
@@ -4535,6 +4543,71 @@ mod tests {
             inferred_space_offsets: Vec::new(),
             text_style: None,
         }
+    }
+
+    #[test]
+    fn annotated_full_word_over_a_larger_label_gets_a_space() {
+        let label = SegmentData {
+            text: "6502".to_string(),
+            x: 101.88,
+            y: 545.87,
+            width: 19.17,
+            height: 9.59,
+            font_size: 9.59,
+            baseline_y: 545.87,
+            ..plain_segment("")
+        };
+        let word = SegmentData {
+            text: "SALLY".to_string(),
+            x: 113.38,
+            y: 543.32,
+            width: 8.14,
+            height: 2.53,
+            font_size: 2.53,
+            baseline_y: 543.32,
+            ..plain_segment("")
+        };
+        assert!(
+            annotated_segments_need_space(&label, "6502", &word, "SALLY", &[], false, SegmentRelation::SameLine),
+            "a full word over a larger label is not a script run and keeps its space"
+        );
+    }
+
+    #[test]
+    fn annotated_vertical_label_is_not_a_script_of_horizontal_text() {
+        let horizontal = SegmentData {
+            text: "OS-5 Session layer".to_string(),
+            x: 403.43,
+            y: 574.45,
+            width: 63.84,
+            height: 9.0,
+            font_size: 9.0,
+            baseline_y: 574.45,
+            ..plain_segment("")
+        };
+        let vertical = SegmentData {
+            text: "本中".to_string(),
+            x: 452.29,
+            y: 571.04,
+            width: 6.95,
+            height: 6.95,
+            font_size: 6.95,
+            baseline_y: 571.04,
+            vertical_writing: true,
+            ..plain_segment("")
+        };
+        assert!(
+            annotated_segments_need_space(
+                &horizontal,
+                "layer",
+                &vertical,
+                "本中",
+                &[],
+                false,
+                SegmentRelation::LineBreak,
+            ),
+            "a vertical-writing label is not a script of the horizontal line beside it"
+        );
     }
 
     #[test]
@@ -6842,6 +6915,7 @@ mod tests {
             .map(|(i, word)| PdfLine {
                 native_scripts: Vec::new(),
                 segments: vec![SegmentData {
+                    vertical_writing: false,
                     text: word.to_string(),
                     x: i as f32 * 50.0,
                     y: 700.0,
@@ -9236,6 +9310,7 @@ mod hard_end_join_tests {
 
     fn segment(text: &str, baseline_y: f32) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 40.0,
             y: baseline_y,

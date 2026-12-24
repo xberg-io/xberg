@@ -133,7 +133,7 @@
 //! the inherent behavior of real separation devices.
 #![allow(clippy::field_reassign_with_default, clippy::ptr_arg, clippy::only_used_in_recursion)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, Transform};
@@ -290,7 +290,7 @@ fn render_plates_for_inks(
         let content_data = doc.get_page_content_shared(page_num)?;
         let operators = parse_content_stream(&content_data)?;
 
-        let excluded_layers = crate::optional_content::compute_default_off_ocgs(doc);
+        let excluded_layers = crate::optional_content::compute_default_off_layers(doc);
 
         let mut ctx = SeparationContext {
             doc,
@@ -852,6 +852,9 @@ fn classify_resolved(
     resources: &Object,
     doc: &PdfDocument,
 ) -> ResolvedSpace {
+    let Some(_nesting) = crate::nesting::NestingGuard::enter() else {
+        return ResolvedSpace::Unknown;
+    };
     // Plain name (e.g. /DeviceCMYK as the array's tail target). ~keep
     if let Some(name) = cs_obj.as_name() {
         return match name {
@@ -1411,7 +1414,7 @@ struct SeparationContext<'a> {
     text_rasterizer: &'a TextRasterizer,
     /// The page's `/Font` resources, plus the fonts ExtGStates selected.
     fonts: HashMap<String, Arc<FontInfo>>,
-    excluded_layers: &'a HashSet<String>,
+    excluded_layers: &'a crate::optional_content::ExcludedLayers,
     form_depth: u32,
 }
 
@@ -1555,7 +1558,7 @@ fn execute_separation_operators(
 
     let mut excluded_layer_depth: u32 = 0;
     let mut marked_content_is_excluded: Vec<bool> = Vec::new();
-    let excluded_layers: &HashSet<String> = ctx.excluded_layers;
+    let excluded_layers: &crate::optional_content::ExcludedLayers = ctx.excluded_layers;
 
     for op in operators {
         // ISO 32000-1 8.11.3: hidden content is not drawn but state operators
@@ -1592,7 +1595,7 @@ fn execute_separation_operators(
             Operator::BeginMarkedContentDict { tag, properties } => {
                 let mut is_excluded = false;
                 if tag == "OC" {
-                    is_excluded = crate::optional_content::resolve_and_check_ocg_excluded(
+                    is_excluded = crate::optional_content::resolve_and_check_ocg_excluded_in(
                         properties,
                         Some(resources),
                         Some(ctx.doc),
@@ -2548,7 +2551,7 @@ fn stroke_separation(
     stroke.miter_limit = gs.miter_limit;
 
     if !gs.dash_pattern.0.is_empty() {
-        stroke.dash = tiny_skia::StrokeDash::new(gs.dash_pattern.0.clone(), gs.dash_pattern.1);
+        stroke.dash = crate::rendering::stroke_dash(&gs.dash_pattern);
     }
 
     guarded_stroke_path(pixmap, path, &paint, &stroke, transform, clip);

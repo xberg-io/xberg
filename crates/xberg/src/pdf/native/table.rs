@@ -18,6 +18,7 @@
 
 use super::NativeDocument;
 use crate::pdf::error::{PdfError, Result};
+use crate::pdf::structure::pipeline::{HyphenWitnesses, WrapHyphen, classify_wrap, record_hyphen_witnesses};
 use crate::pdf::table_reconstruct::table_to_markdown;
 use crate::types::{BoundingBox, ProcessingWarning, Table};
 use std::collections::{HashMap, HashSet};
@@ -1002,6 +1003,39 @@ pub(crate) struct HeuristicTableExtraction {
     pub(crate) hierarchy_segments: ExtractedHierarchySegments,
 }
 
+/// A page whose body text is predominantly vertical-writing text: its parallel columns are lines
+/// of text read right-to-left, not table columns (the native counterpart of the OCR vertical-script
+/// table decline, #3607). Upright running headers, folios and footers sit in the page's margin
+/// bands and do not make a vertical page a table again; upright body text that outweighs the
+/// vertical text keeps the normal table path. ~keep
+fn is_vertical_text_columns_page(segments: &[crate::pdf::hierarchy::SegmentData], page_height: f32) -> bool {
+    let margin_band = if page_height.is_finite() && page_height > 0.0 {
+        page_height * crate::pdf::structure::constants::RUNNING_MARGIN_BAND_FRACTION
+    } else {
+        0.0
+    };
+    let mut vertical_chars = 0usize;
+    let mut horizontal_chars = 0usize;
+    for segment in segments {
+        let chars = segment.text.chars().filter(|c| !c.is_whitespace()).count();
+        if chars == 0 {
+            continue;
+        }
+        if segment.vertical_writing {
+            vertical_chars += chars;
+            continue;
+        }
+        let top = segment.y + segment.height;
+        let in_margin = segment.y.is_finite()
+            && segment.height.is_finite()
+            && (segment.y <= margin_band || top >= page_height - margin_band);
+        if !in_margin {
+            horizontal_chars += chars;
+        }
+    }
+    vertical_chars > 0 && vertical_chars > horizontal_chars
+}
+
 /// Heuristic table reconstruction for text-layer PDFs without layout hints.
 ///
 /// Pulls per-page text segments via the same hierarchy extractor used by the
@@ -1083,12 +1117,18 @@ pub(crate) fn extract_tables_heuristic(
         if segments.is_empty() {
             continue;
         }
-
         let page_height = segments
             .iter()
             .map(|s| s.y + s.height)
             .fold(0.0_f32, f32::max)
             .max(792.0);
+        if is_vertical_text_columns_page(segments, page_height) {
+            tracing::debug!(
+                page = page_number,
+                "heuristic table extraction: vertical-writing page keeps its text columns"
+            );
+            continue;
+        }
 
         let source_frame = source_columns::supports_page_frame(segments);
         let mut sources = Vec::new();
@@ -4159,6 +4199,13 @@ fn admits_generic_reconstruction(
         );
         return false;
     }
+    if is_math_exercise_region(region) {
+        tracing::debug!(
+            words = region.len(),
+            "heuristic table region of math exercises rejected"
+        );
+        return false;
+    }
     let rows = crate::table_core::multi_cell_token_rows(region, REGION_ROW_THRESHOLD_RATIO);
     if has_multi_cell_rows(&rows) {
         return true;
@@ -4245,6 +4292,106 @@ pub(super) fn is_stacked_fraction_region(region: &[crate::pdf::table_reconstruct
         })
         .count();
     axis_rows >= STACKED_FRACTION_OPERATOR_ROWS && axis_rows.saturating_mul(STACKED_FRACTION_AXIS_SHARE) >= rows.len()
+}
+
+/// Fewest item labels and operator tokens a region needs to read as a numbered list of math
+/// exercises rather than a table. A complete two-column exercise list has many labels
+/// (Gutenberg 36670 p. 106 sets twenty); a partial band of a wider four-column table carries
+/// fewer (p. 251's seven).
+const MATH_EXERCISE_MIN_ITEMS: usize = 8;
+const MATH_EXERCISE_MIN_OPERATORS: usize = 3;
+
+/// Share of tokens that may read as prose words (in percent) before the region is not a pure
+/// exercise list. A heading such as `Exercise 34.` beside the block leaves a few; a paragraph
+/// or a data table of labels leaves many.
+const MATH_EXERCISE_MAX_PROSE_PERCENT: usize = 10;
+
+/// Whether `token` is an exercise label: a bare number followed by `.` or `)`, or wrapped in
+/// parentheses (`1.`, `10.`, `(4)`).
+fn is_exercise_label(token: &str) -> bool {
+    let core = token
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+        .or_else(|| token.strip_suffix('.'))
+        .or_else(|| token.strip_suffix(')'))
+        .unwrap_or("");
+    !core.is_empty() && core.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Whether `token` carries a math operator (`+`, `=`, `×`, `−`, ...).
+fn has_math_operator(token: &str) -> bool {
+    token
+        .chars()
+        .any(|character| crate::pdf::structure::is_math_operator(character) || matches!(character, '-' | '/' | '*'))
+}
+
+/// Whether `token` carries a run of two or more alphabetic characters, as an ordinary prose
+/// word or a named function does. A math variable (`x`, `2a`) does not.
+fn has_prose_word(token: &str) -> bool {
+    let mut run = 0usize;
+    for character in token.chars() {
+        if character.is_alphabetic() {
+            run += 1;
+            if run >= 2 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
+}
+
+/// Whether `region` is a numbered list of math exercises set in columns, such as
+/// `1. (x+y)^2 - z^2.` and `10. (2a+5c)^2 - 1.` side by side above each other.
+///
+/// Read as a table, the columns of exercises become cells with empty gaps between them and the
+/// math pass loses the formulas to the table (Gutenberg 36670 p. 106). The region is recognized
+/// by repeated exercise labels in two label columns, math operator tokens on the rows, and
+/// essentially no prose words; it is left to the math pass. A numbered data table has one
+/// label column, a wider grid of fractions carries more than two, and a prose list carries
+/// prose words, so none matches. ~keep
+pub(super) fn is_math_exercise_region(region: &[crate::pdf::table_reconstruct::HocrWord]) -> bool {
+    let mut items = 0usize;
+    let mut operators = 0usize;
+    let mut prose = 0usize;
+    let mut tokens = 0usize;
+    let mut label_lefts = Vec::new();
+    for word in region {
+        let mut labels_here = false;
+        for token in word.text.split_whitespace() {
+            tokens += 1;
+            // A label opens its own word at the start of its span; a trailing constant such as
+            // `1.` in `2a+5c) 2 −  1.` shares its span's leading space and is no item label.
+            if word.text == token && is_exercise_label(token) {
+                items += 1;
+                labels_here = true;
+            } else {
+                if has_math_operator(token) {
+                    operators += 1;
+                }
+                if has_prose_word(token) {
+                    prose += 1;
+                }
+            }
+        }
+        if labels_here {
+            label_lefts.push(word.left);
+        }
+    }
+    if items < MATH_EXERCISE_MIN_ITEMS
+        || operators < MATH_EXERCISE_MIN_OPERATORS
+        || prose * 100 > tokens * MATH_EXERCISE_MAX_PROSE_PERCENT
+    {
+        return false;
+    }
+    label_lefts.sort_unstable();
+    let tolerance = median_region_word_height(region).max(1).saturating_mul(2);
+    let label_columns = 1 + label_lefts
+        .windows(2)
+        .filter(|pair| pair[1].saturating_sub(pair[0]) > tolerance)
+        .count();
+    label_columns == 2
 }
 
 /// A vertical rule in image space (y grows down the page), the frame region words are in.
@@ -5035,15 +5182,73 @@ fn cell_text_in_reading_order(cell: &xberg_native_pdf::structure::table_extracto
         return cell.text.trim().replace('\n', " ").to_string();
     }
 
-    let sorted = sort_spans_in_reading_order(cell.spans.iter().collect());
+    let mut sorted = sort_spans_in_reading_order(cell.spans.iter().collect());
+    order_right_to_left_lines(&mut sorted);
+    join_cell_spans(&sorted)
+}
 
-    let joined: String = sorted
-        .iter()
-        .map(|span| span.text.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+/// In a right-to-left cell, read each line from the right, keeping every run of words without
+/// right-to-left letters (numbers, Latin phrases) in its own left-to-right order.
+fn order_right_to_left_lines(spans: &mut [&xberg_native_pdf::layout::TextSpan]) {
+    if !xberg_native_pdf::text::page_reads_right_to_left(spans.iter().map(|span| span.text.as_str())) {
+        return;
+    }
+    let holds_rtl = |span: &xberg_native_pdf::layout::TextSpan| {
+        span.text
+            .chars()
+            .any(|character| xberg_native_pdf::text::is_rtl_text(character as u32))
+    };
+    let same_line = |first: &&xberg_native_pdf::layout::TextSpan, second: &&xberg_native_pdf::layout::TextSpan| {
+        let drop = super::span_geometry::upright_origin(first).1 - super::span_geometry::upright_origin(second).1;
+        drop.abs() <= first.font_size.min(second.font_size) * 0.5
+    };
+    for line in spans.chunk_by_mut(same_line) {
+        // Sorted, not reversed: baselines a fraction apart leave a line out of advance order. ~keep
+        line.sort_by(|first, second| {
+            super::span_geometry::upright_origin(second)
+                .0
+                .total_cmp(&super::span_geometry::upright_origin(first).0)
+        });
+        for run in line.chunk_by_mut(|first, second| !holds_rtl(first) && !holds_rtl(second)) {
+            run.reverse();
+        }
+    }
+}
 
+/// Join a cell's spans, in reading order, with one space, except where a hyphen ends a line of the
+/// cell: there the shared line-wrap policy ([`classify_wrap`]) welds the word or keeps a
+/// compound's hyphen.
+fn join_cell_spans(spans: &[&xberg_native_pdf::layout::TextSpan]) -> String {
+    let mut witnesses = HyphenWitnesses::default();
+    for span in spans {
+        record_hyphen_witnesses(&span.text, &mut witnesses);
+    }
+
+    let mut joined = String::new();
+    let mut previous: Option<&xberg_native_pdf::layout::TextSpan> = None;
+    for &span in spans {
+        let text = span.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            continue;
+        }
+        if let Some(previous) = previous {
+            let drop = super::span_geometry::upright_origin(previous).1 - super::span_geometry::upright_origin(span).1;
+            let wrap = if drop > previous.font_size.min(span.font_size) * 0.5 {
+                classify_wrap(&joined, &text, &witnesses)
+            } else {
+                WrapHyphen::NotApplicable
+            };
+            match wrap {
+                WrapHyphen::NotApplicable => joined.push(' '),
+                WrapHyphen::Weld => {
+                    joined.pop();
+                }
+                WrapHyphen::KeepHyphen => {}
+            }
+        }
+        joined.push_str(&text);
+        previous = Some(span);
+    }
     joined
 }
 
@@ -5242,6 +5447,75 @@ mod header_metadata_tests;
 mod tests {
     use super::*;
     use xberg_native_pdf::layout::Color;
+
+    fn text_segment(text: &str, y: f32, vertical: bool) -> crate::pdf::hierarchy::SegmentData {
+        crate::pdf::hierarchy::SegmentData {
+            vertical_writing: vertical,
+            text: text.to_string(),
+            x: 72.0,
+            y,
+            width: 14.0,
+            height: 14.0,
+            font_size: 14.0,
+            is_bold: false,
+            is_italic: false,
+            is_monospace: false,
+            baseline_y: y,
+            rotation_degrees: 0.0,
+            assigned_role: None,
+            ocr_heading_spans: None,
+            heading_text: None,
+            ink_extent: None,
+            text_style: None,
+            inferred_space_offsets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn vertical_text_columns_page_needs_dominant_vertical_body_text() {
+        let vertical = vec![text_segment("vertical body", 600.0, true)];
+        let horizontal = vec![text_segment("horizontal body", 600.0, false)];
+        assert!(
+            is_vertical_text_columns_page(&vertical, 792.0),
+            "all vertical-writing text is a text-column page"
+        );
+        assert!(
+            !is_vertical_text_columns_page(&horizontal, 792.0),
+            "all horizontal text keeps the table path"
+        );
+        assert!(!is_vertical_text_columns_page(&[], 792.0));
+    }
+
+    #[test]
+    fn vertical_text_columns_page_ignores_margin_pagination() {
+        let segments = vec![
+            text_segment("竖向正文", 600.0, true),
+            text_segment("running head", 760.0, false),
+            text_segment("12", 28.0, false),
+        ];
+        assert!(
+            is_vertical_text_columns_page(&segments, 792.0),
+            "upright margin header and folio must not flip a vertical page to tables"
+        );
+    }
+
+    #[test]
+    fn vertical_text_columns_page_compares_inked_characters() {
+        let vertical_dominant = vec![
+            text_segment("vertical body", 600.0, true),
+            text_segment("note", 500.0, false),
+        ];
+        assert!(is_vertical_text_columns_page(&vertical_dominant, 792.0));
+
+        let horizontal_dominant = vec![
+            text_segment("vertical", 600.0, true),
+            text_segment("horizontal body text", 500.0, false),
+        ];
+        assert!(
+            !is_vertical_text_columns_page(&horizontal_dominant, 792.0),
+            "upright body text outweighing the vertical text must keep the table path"
+        );
+    }
 
     fn cluster_words_into_vertical_regions(
         words: &[crate::pdf::table_reconstruct::HocrWord],
@@ -5591,6 +5865,82 @@ mod tests {
             text, "left right",
             "same-row spans must be ordered left-to-right (X ascending); got: {text:?}"
         );
+    }
+
+    #[test]
+    fn a_word_hyphenated_across_cell_lines_is_rejoined() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: "sam-\nple size".to_string(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![
+                make_span("sam-", 10.0, 200.0),
+                make_span("ple", 10.0, 180.0),
+                make_span("size", 70.0, 180.0),
+            ],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "sample size");
+    }
+
+    #[test]
+    fn a_hyphen_within_one_cell_line_keeps_its_space() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: "sam- ple".to_string(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![make_span("sam-", 10.0, 200.0), make_span("ple", 80.0, 200.0)],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "sam- ple");
+    }
+
+    #[test]
+    fn a_right_to_left_cell_line_reads_from_the_right() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: String::new(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![
+                make_span("עולם", 10.0, 200.0),
+                make_span("2024", 70.0, 200.0),
+                make_span("שלום", 130.0, 200.0),
+            ],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "שלום 2024 עולם");
+    }
+
+    #[test]
+    fn a_right_to_left_line_with_uneven_baselines_reads_from_the_right() {
+        use xberg_native_pdf::structure::table_extractor::TableCell;
+
+        let cell = TableCell {
+            text: String::new(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: vec![],
+            spans: vec![make_span("עולם", 10.0, 200.0), make_span("שלום", 130.0, 200.2)],
+            bbox: None,
+            is_header: false,
+        };
+
+        assert_eq!(cell_text_in_reading_order(&cell), "שלום עולם");
     }
 
     /// Build a synthetic rotated TextSpan for the GH#1358 sideways-table
@@ -7678,6 +8028,7 @@ mod tests {
 
         fn rotated_seg(text: &str, x: f32, y: f32) -> SegmentData {
             SegmentData {
+                vertical_writing: false,
                 text: text.to_string(),
                 x,
                 y,
@@ -7735,6 +8086,7 @@ mod tests {
     /// emits (its snap set is `0 / 90 / 180 / -90`) — can be exercised too.
     fn sideways_table_segment(text: &str, x: f32, y: f32, rotation_degrees: f32) -> crate::pdf::hierarchy::SegmentData {
         crate::pdf::hierarchy::SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,
@@ -9933,6 +10285,9 @@ mod ruled_label_header_tests;
 
 #[cfg(test)]
 mod region_order_tests;
+
+#[cfg(test)]
+mod math_exercise_gate_tests;
 
 #[cfg(test)]
 mod region_gate_tests;

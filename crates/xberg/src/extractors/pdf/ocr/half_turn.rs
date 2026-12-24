@@ -191,6 +191,7 @@ mod tests {
 
     fn segment(text: &str, x: f32, y: f32, width: f32, height: f32) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.into(),
             x,
             y,

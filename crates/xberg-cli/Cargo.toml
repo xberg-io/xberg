@@ -77,7 +77,7 @@ pdf-surface = ["xberg/pdf"]
 # This feature only compiles the engine in. libpdfium itself is never linked
 # or bundled -- pdfium_engine::bind_once dlopen()s it at run time from
 # PDFIUM_DYNAMIC_LIB_PATH or the system library search path, so enabling this
-# adds the xberg-pdfium-render wrapper to the binary, not a ~10 MB shared
+# adds the pdfium-render wrapper to the binary, not a ~10 MB shared
 # object. Deployments must supply libpdfium out of band.
 pdf-pdfium-surface = ["pdf-surface", "xberg/pdf-pdfium"]
 pdf-heuristic = ["pdf-surface"]

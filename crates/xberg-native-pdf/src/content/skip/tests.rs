@@ -566,6 +566,16 @@ fn a_hex_string_with_no_end_is_read_once_and_one_before_it_still_closes() {
 }
 
 #[test]
+fn a_closed_hex_string_search_serves_later_openers_before_its_gt_once() {
+    let data = b"<41 x <42 y > z";
+    let mut ends = StringEnds::new(data);
+    let end = at(data, ">") + 1;
+    assert_eq!(ends.closing_hex_end(0), Some(end));
+    let steps = steps_of(|| assert_eq!(ends.closing_hex_end(6), Some(end)));
+    assert_eq!(steps, 0, "the second opener shares the first search");
+}
+
+#[test]
 fn a_crlf_before_the_stop_line_ends_a_dictionary_at_the_line_after_it() {
     let data = b"<< /K 1\r\n0.5 sc\r\n";
     assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "0.5 sc")));

@@ -17,7 +17,7 @@ fn build_pdf(content: &str) -> Vec<u8> {
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
-         /Resources << /Font << /F1 6 0 R >> >> >>"
+         /Resources << /Font << /F1 6 0 R /F2 8 0 R >> >> >>"
             .to_string(),
         format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
         format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()),
@@ -27,6 +27,7 @@ fn build_pdf(content: &str) -> Vec<u8> {
         "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Vert /DW 600 \
          /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>"
             .to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
     ];
     let mut data = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::with_capacity(objects.len());
@@ -50,7 +51,11 @@ fn build_pdf(content: &str) -> Vec<u8> {
 }
 
 fn column_content(x: f32, size: f32, letters: usize) -> String {
-    let codes: String = (0..letters).map(|i| format!("{:04X}", 0x41 + i)).collect();
+    column_content_from(x, size, 0, letters)
+}
+
+fn column_content_from(x: f32, size: f32, first: usize, letters: usize) -> String {
+    let codes: String = (0..letters).map(|i| format!("{:04X}", 0x41 + first + i)).collect();
     format!("BT /F1 {size} Tf {x} {START_Y} Td <{codes}> Tj ET\n")
 }
 
@@ -174,4 +179,84 @@ fn vertical_column_with_collapsed_text_x_axis_has_zero_width() {
 fn vertical_column_horizontal_scaling_widens_only_the_across_extent() {
     let content = format!("BT /F1 20 Tf 150 Tz 50 600 Td <{}> Tj ET\n", codes());
     assert_scaled_column(&content, Rect::new(50.0, 400.0, 30.0, 200.0), -20.0);
+}
+
+/// #4944: TopToBottom reading order starts a vertical column at its top/start, not at its lower
+/// edge, and reads columns starting on one line right-to-left: the column at x=500 (12 glyphs)
+/// first, then x=470 (6 glyphs), then x=440 (9 glyphs). ~keep
+fn vertical_columns_pdf() -> Vec<u8> {
+    build_pdf(
+        &[
+            column_content_from(500.0, 20.0, 0, 12),
+            column_content_from(470.0, 20.0, 12, 6),
+            column_content_from(440.0, 20.0, 0, 9),
+        ]
+        .concat(),
+    )
+}
+
+fn equal_height_vertical_columns_pdf() -> Vec<u8> {
+    build_pdf(
+        &[
+            column_content_from(500.0, 20.0, 8, 4),
+            column_content_from(470.0, 20.0, 4, 4),
+            column_content_from(440.0, 20.0, 0, 4),
+        ]
+        .concat(),
+    )
+}
+
+/// #4944: a mixed same-line row (vertical-writing content beside horizontal text) stays
+/// left-to-right; only a row with vertical content and no horizontal content reads right-to-left. ~keep
+fn mixed_row_pdf() -> Vec<u8> {
+    let content = format!(
+        "{}{}{}",
+        column_content_from(100.0, 20.0, 0, 4),
+        format_args!("BT /F2 20 Tf 150 {START_Y} Td (MID) Tj ET\n"),
+        column_content_from(200.0, 20.0, 8, 4)
+    );
+    build_pdf(&content)
+}
+
+#[test]
+fn top_to_bottom_orders_vertical_columns_by_start_and_reads_right_to_left() {
+    let doc = PdfDocument::from_bytes(vertical_columns_pdf()).expect("parse vertical columns PDF");
+    let spans = doc
+        .extract_spans_with_reading_order(0, xberg_native_pdf::document::ReadingOrder::TopToBottom)
+        .expect("ordered spans");
+    let order: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(order, ["αβγδεζηθικλμ", "νξοπρς", "αβγδεζηθι"]);
+}
+
+/// #4944: the XY-cut ordering (ColumnAware) also starts a vertical column at its top/start and
+/// reads columns starting on one line right-to-left. ~keep
+#[test]
+fn column_aware_orders_vertical_columns_by_start_and_reads_right_to_left() {
+    let doc = PdfDocument::from_bytes(vertical_columns_pdf()).expect("parse vertical columns PDF");
+    let spans = doc
+        .extract_spans_with_reading_order(0, xberg_native_pdf::document::ReadingOrder::ColumnAware)
+        .expect("ordered spans");
+    let order: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(order, ["αβγδεζηθικλμ", "νξοπρς", "αβγδεζηθι"]);
+}
+
+#[test]
+fn top_to_bottom_and_column_aware_keep_a_mixed_row_left_to_right() {
+    for reading_order in [
+        xberg_native_pdf::document::ReadingOrder::TopToBottom,
+        xberg_native_pdf::document::ReadingOrder::ColumnAware,
+    ] {
+        let doc = PdfDocument::from_bytes(mixed_row_pdf()).expect("parse mixed row PDF");
+        let spans = doc
+            .extract_spans_with_reading_order(0, reading_order)
+            .expect("ordered spans");
+        let order: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+        assert_eq!(order, ["αβγδ", "MID", "ικλμ"], "reading order {reading_order:?}");
+    }
+}
+
+#[test]
+fn extract_text_reads_equal_height_vertical_columns_right_to_left() {
+    let doc = PdfDocument::from_bytes(equal_height_vertical_columns_pdf()).expect("parse equal-height columns PDF");
+    assert_eq!(doc.extract_text(0).expect("extract text"), "ικλμεζηθαβγδ");
 }

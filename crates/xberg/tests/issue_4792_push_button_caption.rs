@@ -215,19 +215,22 @@ fn the_appearance_decides_the_caption_and_the_mk_dictionary_does_not() {
 
 #[test]
 fn a_button_the_viewer_does_not_show_adds_nothing() {
-    // Invisible, Hidden, NoView, NoView with Print, and a layer that is off.
-    for extra in ["/F 1", "/F 2", "/F 32", "/F 36", "/F 4 /OC 6 0 R"] {
+    // Hidden, NoView, NoView with Print, and a layer that is off.
+    for extra in ["/F 2", "/F 32", "/F 36", "/F 4 /OC 6 0 R"] {
         let button = Button {
             extra: extra.to_string(),
             ..Default::default()
         };
         assert_eq!(reads(&[button], CAPTION), 0, "{extra}");
     }
-    let screen_only = Button {
-        extra: "/F 0".to_string(),
-        ..Default::default()
-    };
-    assert_eq!(reads(&[screen_only], CAPTION), 1);
+    // Shown on the screen only, and Invisible, which hides no standard annotation type (#4998).
+    for extra in ["/F 0", "/F 1"] {
+        let button = Button {
+            extra: extra.to_string(),
+            ..Default::default()
+        };
+        assert_eq!(reads(&[button], CAPTION), 1, "{extra}");
+    }
 }
 
 #[test]

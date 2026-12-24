@@ -5,6 +5,7 @@
 //! `impl` is the same inherent impl and sees the parent's private items unchanged. ~keep
 
 use super::*;
+use crate::structure::spatial_table_detector::is_quarter_turned;
 
 mod body_paint;
 mod source_ownership;
@@ -14,6 +15,23 @@ mod source_ownership;
 /// two halves of one word apart by more than a normal inter-word space, while a
 /// genuine column jump is many ems wide. See `extract_table_word_spans`. ~keep
 const TABLE_WORD_FUSE_EM: f32 = 1.0;
+
+/// A horizontal-writing run turned a quarter turn by its text matrix, on a page whose `/Rotate`
+/// was not applied to it. ~keep
+fn is_turned_run(span: &crate::layout::TextSpan) -> bool {
+    is_quarter_turned(span.rotation_degrees)
+        && span.wmode == 0
+        && span.page_rotation_applied == 0
+        && !span.text.trim().is_empty()
+}
+
+/// Removes the quarter-turned words that a run of `turned` replaces. A word carries the
+/// content-stream sequence of its run, so the words of a turned run outside `turned`, one in
+/// vertical writing or already turned with the page, stay.
+fn drop_words_of_turned_runs(words: &mut Vec<crate::layout::Word>, turned: &[crate::layout::TextSpan]) {
+    let replaced: std::collections::HashSet<usize> = turned.iter().map(|span| span.sequence).collect();
+    words.retain(|word| !(is_quarter_turned(word.rotation_degrees) && replaced.contains(&word.sequence)));
+}
 
 fn preserve_source_space(text: &mut String, preceded_by_space: bool) {
     if preceded_by_space {
@@ -250,17 +268,21 @@ impl PdfDocument {
         out
     }
 
-    /// Sort spans top-to-bottom then left-to-right, keying each span to the row
+    /// Sort spans top-to-bottom then in row reading order, keying each span to the row
     /// it is printed on rather than to its own baseline, which on a row mixing
-    /// font sizes lands on either side of the 3 pt band grid.
+    /// font sizes lands on either side of the 3 pt band grid. A row written vertically
+    /// only reads right-to-left; horizontal and mixed rows read left-to-right.
     pub(crate) fn sort_spans_by_snapped_rows(spans: &mut [crate::layout::TextSpan]) {
         let all: Vec<usize> = (0..spans.len()).collect();
         let row_baseline = crate::utils::snap_baselines_to_rows(spans, &all);
         let mut order: Vec<usize> = all;
-        order.sort_by(|&a, &b| {
-            crate::utils::row_band_then_x(row_baseline[a], spans[a].bbox.x, row_baseline[b], spans[b].bbox.x)
-                .then_with(|| crate::utils::safe_float_cmp(spans[b].bbox.y, spans[a].bbox.y))
-        });
+        crate::layout::column_tail::sort_by_reading_order(
+            &mut order,
+            |&index| row_baseline[index],
+            |&index| spans[index].bbox.x,
+            |&index| spans[index].wmode != 0,
+            |&index| !spans[index].text.trim().is_empty(),
+        );
         gather_in_place(spans, order);
     }
 
@@ -581,6 +603,20 @@ impl PdfDocument {
                 _ => fused.push(word),
             }
         }
+        // A word's box lays a turned run out along x from the word's own origin, which puts the
+        // glyphs of a quarter-turned run in the neighbouring columns. Such a run is taken whole
+        // instead, where the page draws it. ~keep
+        let turned: Vec<crate::layout::TextSpan> = if fused.iter().any(|word| is_quarter_turned(word.rotation_degrees))
+        {
+            crate::pipeline::page_reading_order(self, page_index)?
+                .into_iter()
+                .map(|ordered| ordered.span)
+                .filter(is_turned_run)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        drop_words_of_turned_runs(&mut fused, &turned);
         let mut spans: Vec<_> = fused
             .into_iter()
             .map(|w| crate::layout::TextSpan {
@@ -623,6 +659,7 @@ impl PdfDocument {
                 inferred_space_offsets: Vec::new(),
             })
             .collect();
+        spans.extend(turned);
         self.stamp_table_decimal_glyph_positions(page_index, &mut spans);
         Ok(spans)
     }
@@ -1103,6 +1140,71 @@ mod source_space_tests {
         preserve_source_space(&mut text, true);
 
         assert_eq!(text, " fragment");
+    }
+}
+
+#[cfg(test)]
+mod turned_run_tests {
+    use super::{drop_words_of_turned_runs, is_turned_run};
+    use crate::layout::{TextChar, TextSpan, Word};
+
+    fn word(text: &str, rotation_degrees: f32, sequence: usize) -> Word {
+        let mut word = Word::from_chars(
+            text.chars()
+                .map(|character| TextChar {
+                    char: character,
+                    rotation_degrees,
+                    ..TextChar::default()
+                })
+                .collect(),
+        );
+        word.sequence = sequence;
+        word
+    }
+
+    fn run(text: &str, sequence: usize, wmode: u8, page_rotation_applied: i32) -> TextSpan {
+        TextSpan {
+            text: text.to_string(),
+            rotation_degrees: 90.0,
+            sequence,
+            wmode,
+            page_rotation_applied,
+            ..TextSpan::default()
+        }
+    }
+
+    #[test]
+    fn only_the_words_of_a_replacing_turned_run_are_dropped() {
+        let runs = [
+            run("Net sales", 1, 0, 0),
+            run("Vertical", 2, 1, 0),
+            run("Rotated page", 3, 0, 90),
+        ];
+        let turned: Vec<TextSpan> = runs.into_iter().filter(is_turned_run).collect();
+        let mut words = vec![
+            word("Region", 0.0, 0),
+            word("Net", 90.0, 1),
+            word("sales", 90.0, 1),
+            word("Vertical", 90.0, 2),
+            word("Rotated", 90.0, 3),
+            word("page", 90.0, 3),
+            word("Upright", 0.0, 1),
+        ];
+
+        drop_words_of_turned_runs(&mut words, &turned);
+
+        let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["Region", "Vertical", "Rotated", "page", "Upright"]);
+    }
+
+    #[test]
+    fn no_turned_run_keeps_every_word() {
+        let mut words = vec![word("Net", 90.0, 1), word("sales", 270.0, 2)];
+
+        drop_words_of_turned_runs(&mut words, &[]);
+
+        let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["Net", "sales"]);
     }
 }
 

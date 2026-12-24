@@ -359,7 +359,7 @@ impl PageOcrContext<'_> {
                 );
                 #[cfg(not(feature = "pdf"))]
                 let prefer_single_block = false;
-                let config_clone = ocr_config_with_page_rotation_hint(
+                let mut config_clone = ocr_config_with_page_rotation_hint(
                     &ocr_config_owned,
                     page_rotation_degrees,
                     source_dpi,
@@ -368,6 +368,10 @@ impl PageOcrContext<'_> {
                     has_layout_detections,
                 )
                 .into_owned();
+                crate::core::config::ocr::stamp_page_number_hint(
+                    &mut config_clone,
+                    u32::try_from(page_index_offset + *page_idx + 1).unwrap_or(u32::MAX),
+                );
                 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
                 let (config_clone, observe_number_frame) =
                     if get_ocr_backend_registry().read().is_builtin_tesseract(&backend) {
@@ -951,6 +955,10 @@ impl PageOcrContext<'_> {
                     whole_page_raster,
                     prefer_single_block,
                     has_layout_detections,
+                );
+                let config_for_page = crate::core::config::ocr::with_page_number_hint(
+                    &config_for_page,
+                    u32::try_from(page_index_offset + *page_idx + 1).unwrap_or(u32::MAX),
                 );
                 #[cfg(feature = "pdf")]
                 let (upright_data, upright_width, upright_height, correction_degrees) = upright_raster_for_backend(

@@ -7,6 +7,7 @@ use crate::pdf::hierarchy::SegmentData;
 
 fn segment(text: &str, x: f32, width: f32, leading: Option<(f32, f32)>) -> SegmentData {
     let mut segment = SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x,
         y: 0.0,

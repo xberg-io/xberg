@@ -278,7 +278,32 @@ impl PdfDocument {
         Ok(viewports)
     }
 
+    /// Annotation flags from the `/F` entry, resolved when it is an indirect reference.
+    pub(super) fn annotation_flags(&self, dict: &std::collections::HashMap<String, Object>) -> AnnotationFlags {
+        dict.get("F")
+            .and_then(|flags| self.resolve_borrowed(flags).ok())
+            .and_then(|flags| flags.as_integer())
+            .map_or_else(AnnotationFlags::default, |flags| AnnotationFlags::new(flags as u32))
+    }
+
+    /// Whether the annotation's flags suppress its display (`Invisible`, `Hidden`, or `NoView`).
+    pub(crate) fn annotation_is_suppressed(&self, dict: &std::collections::HashMap<String, Object>) -> bool {
+        let flags = self.annotation_flags(dict);
+        flags.is_invisible() || flags.is_hidden() || flags.contains(AnnotationFlags::NO_VIEW)
+    }
+
+    /// Whether a widget annotation's flags suppress its display.
+    ///
+    /// Per ISO 32000-1 Table 165 the `Invisible` flag applies only to annotation
+    /// types a viewer does not know; a Widget is standard, so only `Hidden` and
+    /// `NoView` suppress it.
+    pub(crate) fn widget_is_suppressed(&self, dict: &std::collections::HashMap<String, Object>) -> bool {
+        let flags = self.annotation_flags(dict);
+        flags.is_hidden() || flags.contains(AnnotationFlags::NO_VIEW)
+    }
+
     pub(super) fn parse_flat_annotation_fields(
+        &self,
         dict: &std::collections::HashMap<String, Object>,
     ) -> FlatAnnotationFields {
         let annotation_type = dict
@@ -310,13 +335,7 @@ impl PdfDocument {
         let creation_date = Self::pdf_string_field(dict, "CreationDate");
         let modification_date = Self::pdf_string_field(dict, "M");
         let subject = Self::pdf_string_field(dict, "Subj");
-        let flags = dict
-            .get("F")
-            .and_then(|f| match f {
-                Object::Integer(n) => Some(AnnotationFlags::new(*n as u32)),
-                _ => None,
-            })
-            .unwrap_or_default();
+        let flags = self.annotation_flags(dict);
         let color = Self::parse_number_array(dict.get("C"));
         let opacity = dict.get("CA").and_then(|o| match o {
             Object::Real(f) => Some(*f),

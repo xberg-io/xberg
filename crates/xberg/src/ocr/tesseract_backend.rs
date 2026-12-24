@@ -264,6 +264,9 @@ impl TesseractBackend {
         internal.tessdata_model = config.effective_tessdata_model();
         internal.source_dpi = Self::source_dpi_from_backend_options(config);
         internal.known_full_page_scan = Self::known_full_page_scan_from_backend_options(config);
+        if let Some(page_number) = Self::page_number_from_backend_options(config) {
+            internal.page_number = page_number;
+        }
         internal.automatic_segmentation_retry = config
             .backend_options
             .as_ref()
@@ -336,6 +339,19 @@ impl TesseractBackend {
             .and_then(|options| options.get(crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION))
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
+    }
+
+    /// Read the true document page number hint out of `backend_options`.
+    ///
+    /// An absent, non-integer, zero or out-of-range value is treated as unknown, so callers that
+    /// never stamp the hint (standalone image OCR, direct API callers) keep the default page 1.
+    fn page_number_from_backend_options(config: &OcrConfig) -> Option<u32> {
+        let page = config
+            .backend_options
+            .as_ref()
+            .and_then(|options| options.get(crate::core::config::ocr::PAGE_NUMBER_BACKEND_OPTION))
+            .and_then(serde_json::Value::as_u64)?;
+        u32::try_from(page).ok().filter(|page| *page >= 1)
     }
 
     /// Get cached available languages, lazily querying Tesseract if needed.
@@ -1360,6 +1376,20 @@ fn warnings_from_ocr_metadata(
         );
     }
 
+    if let Some(page) = metadata
+        .get(crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY)
+        .and_then(serde_json::Value::as_u64)
+    {
+        crate::core::diagnostics::push_warning(
+            &mut warnings,
+            "time_limit",
+            format!(
+                "OCR table detection on page {page} stopped after extraction_timeout_secs was reached; \
+                 the page's remaining tables were omitted"
+            ),
+        );
+    }
+
     warnings
 }
 
@@ -1425,6 +1455,7 @@ fn strip_ocr_scratch_metadata_keys(metadata: &mut std::collections::HashMap<Stri
     metadata.remove(AUTO_ROTATE_UNAVAILABLE_METADATA_KEY);
     metadata.remove(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
     metadata.remove(DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY);
+    metadata.remove(crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY);
 }
 
 fn compact_cjk_horizontal_spacing(text: &str) -> String {
@@ -2457,6 +2488,34 @@ mod tests {
         assert!(backend.config_to_tesseract(&ocr_config).known_full_page_scan);
     }
 
+    /// The PDF and multi-frame TIFF routes stamp the true page number per call; it must reach
+    /// the internal config so table-stop metadata and `time_limit` warnings name the real page.
+    #[test]
+    fn should_read_page_number_hint_from_backend_options() {
+        let backend = TesseractBackend::new();
+        for (options, expected) in [
+            (serde_json::json!({ "page_number": 2 }), Some(2)),
+            (serde_json::json!({ "page_number": 17 }), Some(17)),
+            (serde_json::json!({ "page_number": 0 }), None),
+            (serde_json::json!({ "page_number": -3 }), None),
+            (serde_json::json!({ "page_number": 4_294_967_296u64 }), None),
+            (serde_json::json!({ "page_number": 2.0 }), None),
+            (serde_json::json!({ "page_number": "2" }), None),
+            (serde_json::json!({}), None),
+        ] {
+            let ocr_config = OcrConfig {
+                backend: "tesseract".to_string(),
+                backend_options: Some(options.clone()),
+                ..Default::default()
+            };
+            assert_eq!(
+                backend.config_to_tesseract(&ocr_config).page_number,
+                expected.unwrap_or(1),
+                "options {options}"
+            );
+        }
+    }
+
     /// Callers that never stamp the hint — standalone image OCR, plugin callers, direct API
     /// callers — must keep the pre-GH#1894 behaviour of judging every image by pixel brightness.
     ///
@@ -2758,6 +2817,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn warnings_from_ocr_metadata_names_the_page_whose_table_detection_stopped() {
+        let metadata = std::collections::HashMap::from([(
+            crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY.to_string(),
+            serde_json::json!(7),
+        )]);
+
+        let warnings = warnings_from_ocr_metadata(&metadata);
+
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].source, "time_limit");
+        assert!(warnings[0].message.contains("page 7"), "{}", warnings[0].message);
+        assert!(
+            warnings[0].message.contains("extraction_timeout_secs"),
+            "{}",
+            warnings[0].message
+        );
+        assert!(
+            warnings[0].message.contains("remaining tables were omitted"),
+            "a partially detected page keeps its finished tables, so the warning names only the remaining ones: {}",
+            warnings[0].message
+        );
+    }
+
     /// A clean extraction (neither metadata key present) must produce no
     /// warnings at all -- the whole point of the deduped, source-scoped
     /// warning convention is silence on the happy path (#309).
@@ -2872,6 +2955,18 @@ mod tests {
         strip_ocr_scratch_metadata_keys(&mut metadata);
 
         assert!(!metadata.contains_key(WORD_ITERATOR_SKIPPED_COUNT_METADATA_KEY));
+    }
+
+    #[test]
+    fn strip_ocr_scratch_metadata_keys_removes_table_detection_stopped_page() {
+        let mut metadata = std::collections::HashMap::from([(
+            crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY.to_string(),
+            serde_json::json!(7),
+        )]);
+
+        strip_ocr_scratch_metadata_keys(&mut metadata);
+
+        assert!(metadata.is_empty(), "{metadata:?}");
     }
 
     /// #354: `auto_rotate_unavailable` is pipeline plumbing consumed by

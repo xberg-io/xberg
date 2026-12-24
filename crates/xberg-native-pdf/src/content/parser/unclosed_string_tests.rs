@@ -363,6 +363,14 @@ fn text_only_parser_keeps_the_operands_before_a_closed_string() {
 }
 
 #[test]
+fn paths_parser_skips_an_unclosed_hex_string_to_its_raw_gt() {
+    // The paths scanner skips a `<` to the next `>` byte and, when there is none, resumes one byte later, so the
+    // path operator on the same line is still emitted even though a later stop line ends the recovered hex string.
+    let ops = parse_content_stream_paths_only(b"<4142 0 0 m\nBT\n").expect("the stream parses");
+    assert!(ops.iter().any(|op| matches!(op, Operator::MoveTo { .. })), "{ops:?}");
+}
+
+#[test]
 fn paths_parser_drops_the_operands_before_a_recovered_string() {
     let ops = parse_content_stream_paths_only(b"1 (broken\n[3 1] 0 d\n0 0 m\n").expect("the stream parses");
     assert!(
@@ -879,7 +887,7 @@ fn assert_scan_is_bounded(label: &str, data: &[u8], scan: impl FnOnce(&[u8])) {
 #[test]
 fn every_scanner_reads_a_hostile_stream_of_unclosed_openers_in_bounded_time() {
     // 60,000 bytes, so the window of 32,767 bytes covers about half of the stream from its first opener.
-    for piece in [&b"<<("[..], b"<(", b"<<", b"<", b"<<(<", b"<< /K ("] {
+    for piece in [&b"<<("[..], b"<(", b"<<", b"<", b"<<(<", b"<< /K (", b"<< /K } "] {
         let reps = 60_000 / piece.len();
         let data = hostile_stream(piece, reps);
         let name = String::from_utf8_lossy(piece).into_owned();

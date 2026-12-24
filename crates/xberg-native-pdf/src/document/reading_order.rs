@@ -306,7 +306,13 @@ impl PdfDocument {
         let has_rtl = spans.iter().any(|s| s.text.chars().any(|c| is_rtl_text(c as u32)));
         let has_latin = spans.iter().any(|s| s.text.chars().any(|c| c.is_ascii_alphabetic()));
         if !has_rtl {
-            ordered.sort_by(|a, b| crate::utils::row_aware_span_cmp(a.bbox.y, a.bbox.x, b.bbox.y, b.bbox.x));
+            crate::layout::column_tail::sort_by_reading_order(
+                &mut ordered,
+                |span| span.reading_order_y(),
+                |span| span.bbox.x,
+                |span| span.wmode != 0,
+                |span| !span.text.trim().is_empty(),
+            );
         } else if !has_latin {
             // Pure-RTL MCID. The tagged struct-tree path never
             // reaches `reverse_rtl_visual_order_runs`, so without an explicit
