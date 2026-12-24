@@ -2604,7 +2604,6 @@ fn annotated_segments_need_space(
         && !script_boundary
         && !next_is_overlapping_word
         && previous.has_same_frame(next)
-
         && (super::pipeline::is_script_run_of(previous, next) || super::pipeline::is_edge_placed(previous, next))
     {
         return false;

@@ -3711,7 +3711,6 @@ pub(crate) fn is_script_run_of(previous: &SegmentData, next: &SegmentData) -> bo
         return false;
     }
     if !previous.has_same_frame(next) {
-
         return false;
     }
     if !previous.font_size.is_finite()
