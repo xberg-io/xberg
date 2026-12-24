@@ -427,6 +427,11 @@ pub struct OcrExtractionResult {
     #[cfg_attr(alef, alef(skip))]
     #[cfg_attr(not(feature = "ocr"), allow(dead_code))]
     pub(crate) retained_hocr_read: Option<RetainedHocrRead>,
+    /// The read behind each entry of `tables`, by index. Shorter than `tables` when no read was recorded.
+    #[serde(skip)]
+    #[cfg_attr(alef, alef(skip))]
+    #[cfg_attr(not(feature = "ocr"), allow(dead_code))]
+    pub(crate) table_reads: Vec<Option<super::tables::OcrTableRead>>,
 }
 
 impl OcrExtractionResult {
@@ -448,6 +453,7 @@ impl OcrExtractionResult {
             internal_document: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            table_reads: Vec::new(),
         }
     }
 }

@@ -5,7 +5,7 @@ use crate::core::config::OutputFormat;
 use crate::core::extractor::cacheability;
 use crate::telemetry::conventions;
 use crate::types::internal::{InternalDocument, OcrWordBox};
-use crate::types::{OcrExtractionResult, formats::RawOcrSourceFrame};
+use crate::types::{OcrExtractionResult, OcrTableRead, formats::RawOcrSourceFrame};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -36,6 +36,9 @@ struct CachedOcrResult {
     /// The document field of the same name, which its own `Serialize` impl skips.
     #[serde(default)]
     ocr_word_lines: Vec<Vec<OcrWordBox>>,
+    /// The result field of the same name, which its own `Serialize` impl skips.
+    #[serde(default)]
+    table_reads: Vec<Option<OcrTableRead>>,
 }
 
 /// Borrowing counterpart of [`CachedOcrResult`] used on the write path.
@@ -52,6 +55,7 @@ struct CachedOcrResultRef<'a> {
     raw_ocr_source_frame: Option<RawOcrSourceFrame>,
     ocr_text_claimed_by_tables: bool,
     ocr_word_lines: &'a [Vec<OcrWordBox>],
+    table_reads: &'a [Option<OcrTableRead>],
 }
 
 impl CachedOcrResult {
@@ -60,6 +64,7 @@ impl CachedOcrResult {
         let mut result = self.result;
         result.internal_document = self.internal_document;
         result.raw_ocr_source_frame = self.raw_ocr_source_frame;
+        result.table_reads = self.table_reads;
         if let Some(document) = result.internal_document.as_mut() {
             document.ocr_text_claimed_by_tables = self.ocr_text_claimed_by_tables;
             document.ocr_word_lines = self.ocr_word_lines;
@@ -185,6 +190,7 @@ impl OcrCache {
                 .internal_document
                 .as_ref()
                 .map_or(&[], |document| document.ocr_word_lines.as_slice()),
+            table_reads: &result.table_reads,
         };
         rmp_serde::to_vec_named(&envelope).map_err(|e| {
             tracing::warn!(
@@ -752,6 +758,29 @@ mod tests {
         assert_eq!(retrieved.unwrap().content, "");
     }
 
+    #[test]
+    fn a_cached_result_keeps_the_read_behind_each_table() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = OcrCache::new(Some(temp_dir.path().to_path_buf())).unwrap();
+        let read = OcrTableRead {
+            inside: vec!["Ada 38 early".to_string()],
+            outside: vec!["Posted at the door".to_string()],
+            strays: vec!["door".to_string()],
+        };
+        let result = OcrExtractionResult {
+            table_reads: vec![None, Some(read)],
+            ..Default::default()
+        };
+        cache
+            .set_cached_result("page", "tesseract", "eng", None, &result)
+            .unwrap();
+        let cached = cache
+            .get_cached_result("page", "tesseract", "eng", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cached.table_reads, result.table_reads);
+    }
+
     /// An OCR result carrying a structured hOCR document.
     fn result_with_internal_document() -> OcrExtractionResult {
         OcrExtractionResult {
@@ -762,6 +791,7 @@ mod tests {
             ocr_elements: None,
             raw_ocr_source_frame: None,
             retained_hocr_read: None,
+            table_reads: Vec::new(),
             internal_document: Some(InternalDocument {
                 source_format: "hocr".to_string(),
                 mime_type: "text/plain".to_string(),

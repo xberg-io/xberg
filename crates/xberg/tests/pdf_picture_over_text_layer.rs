@@ -318,6 +318,34 @@ fn a_picture_that_holds_only_layer_words_adds_nothing_in_any_text_format() {
     }
 }
 
+/// The layer lacks the sign of the second row. The sign of the first row does not stand for it.
+#[test]
+fn a_row_whose_sign_the_layer_lacks_keeps_its_sign_in_every_text_format() {
+    let above: Line = (760, "Willow Bridge drains + 22.1 tons");
+    let read: Line = (700, "Granite Bridge drains + 21.0 tons");
+    let in_layer: Line = (700, "Granite Bridge drains   21.0 tons");
+    for boxed in [true, false] {
+        let mut picture = upper_part(600, vec![above, read]);
+        picture.boxed = boxed;
+        let pages = [Page {
+            lines: [&[above, in_layer][..], &LOWER[..]].concat(),
+            pictures: vec![picture],
+            ..Default::default()
+        }];
+        for (backend, format) in [
+            ("over-layer-sign-plain", OutputFormat::Plain),
+            ("over-layer-sign-markdown", OutputFormat::Markdown),
+            ("over-layer-sign-djot", OutputFormat::Djot),
+            ("over-layer-sign-html", OutputFormat::Html),
+        ] {
+            let document = extract_as(backend, &pages, format);
+            assert_printed(&document, "+ 21.0", 1);
+            assert_printed(&document, "+ 22.1", 1);
+            assert_printed(&document, "Willow Bridge", 1);
+        }
+    }
+}
+
 #[test]
 fn a_picture_adds_only_the_words_that_the_layer_lacks_under_it() {
     let read = [&UPPER[..], &[(640, "Gate code 4711 for deliveries")]].concat();

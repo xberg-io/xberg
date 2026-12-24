@@ -15,6 +15,7 @@ use xberg_native_pdf::layout::{TextSpan, Word};
 
 use super::WordBoxes;
 use super::read_union::{Extent, applied_turn, extent, raster_size, takes_place, word_key};
+use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::rendering::common::is_body_element;
 use crate::types::internal::InternalDocument;
 use crate::types::{BoundingBox, ExtractedDocument, ExtractedImage, OcrElement, OcrElementLevel};
@@ -437,9 +438,10 @@ pub(crate) fn show_only_new_text(
 /// A word leaves when the page prints the same word of the layer at its place. A read without boxes
 /// loses a line only when the layer holds the same whole line. A line with a word of the layer of
 /// which the output is not known (`printed`) stays whole: a repeated line reads better than a torn
-/// one. A line that loses no word, and a line that `stays`, stay as they are, and a line that loses
-/// all its words leaves. Rows of a Markdown table leave together when the layer holds most of their
-/// words, and stay together when it does not. ~keep
+/// one. A line in which a sign of a value stands alone leaves whole or stays whole, so neither the
+/// sign nor its value prints without the other. A line that loses no word, and a line that `stays`,
+/// stay as they are, and a line that loses all its words leaves. Rows of a Markdown table leave
+/// together when the layer holds most of their words, and stay together when it does not. ~keep
 fn text_new_to_layer<'a>(
     text: &'a str,
     stays: impl Fn(&str) -> bool,
@@ -476,7 +478,8 @@ fn text_new_to_layer<'a>(
             continue;
         }
         changed = true;
-        kept.extend(new.iter().filter(|line| count_of_words(line) > 0).cloned());
+        let has_text = |line: &&Cow<'a, str>| count_of_words(line) > 0 || value_signs(line).next().is_some();
+        kept.extend(new.iter().filter(has_text).cloned());
     }
     if !changed {
         return Cow::Borrowed(text);
@@ -566,11 +569,25 @@ impl Held {
                 })
                 .collect(),
             Self::ByLine(lines) => {
-                let is_same = |line: &Vec<(String, Printed)>| line.iter().map(|(key, _)| key).eq(keys.iter().flatten());
-                let same = lines.iter().position(is_same);
-                let mut line = same.map(|index| lines.remove(index)).unwrap_or_default().into_iter();
-                let mut next = || line.next().map_or(Printed::No, |(_, printed)| printed);
-                let is_printed = |key: &Option<String>| key.as_ref().map_or(Printed::No, |_| next());
+                // The words alone make two lines the same. A sign that only the read has is new. ~keep
+                let words = || keys.iter().flatten().filter(|key| is_word(key));
+                let is_same = |line: &Vec<(String, Printed)>| {
+                    line.iter().map(|(key, _)| key).filter(|key| is_word(key)).eq(words())
+                };
+                let same = words().next().and_then(|_| lines.iter().position(is_same));
+                let line = same.map(|index| lines.remove(index)).unwrap_or_default();
+                let mut line = line.into_iter().peekable();
+                let mut take = |key: &String| {
+                    if is_word(key) {
+                        line.find(|(own, _)| is_word(own))
+                    } else {
+                        line.next_if(|(own, _)| own == key)
+                    }
+                };
+                let is_printed = |key: &Option<String>| {
+                    let taken = key.as_ref().and_then(&mut take);
+                    taken.map_or(Printed::No, |(_, printed)| printed)
+                };
                 keys.iter().map(is_printed).collect()
             }
         }
@@ -590,18 +607,31 @@ fn turned_back([left, top, right, bottom]: Extent, turn: Option<i64>) -> Extent 
 }
 
 /// `line` without the words that the page prints from the layer, or whole when that is not known of
-/// one of its words. What is left of a table row is no row any more, so its cell marks leave with the
-/// words. ~keep
+/// one of its words, or when a part of it would stay beside a sign of a value that stands alone.
+/// What is left of a table row is no row any more, so its cell marks leave with the words. ~keep
 fn without_printed_words<'a>(line: &'a str, held: &mut Held) -> Cow<'a, str> {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     let keys: Vec<Option<String>> = tokens.iter().map(|token| key_of(token)).collect();
-    let printed = held.take_line(&keys);
+    let mut printed = held.take_line(&keys);
+    let signs: Vec<usize> = value_signs(line).map(|(index, _)| index).collect();
+    let is_lone_sign = |token: &str| {
+        let start = token.as_ptr() as usize - line.as_ptr() as usize;
+        !is_word(token) && signs.iter().any(|sign| (start..start + token.len()).contains(sign))
+    };
+    // Another mark, such as the dash of a list, does not come from the layer. ~keep
+    for (token, printed) in tokens.iter().zip(&mut printed) {
+        if !is_word(token) && !is_lone_sign(token) {
+            *printed = Printed::No;
+        }
+    }
     if printed.contains(&Printed::Unknown) {
         return Cow::Borrowed(line);
     }
     let is_new = |(token, printed): (&&'a str, Printed)| (printed == Printed::No).then_some(*token);
     let mut new: Vec<&str> = tokens.iter().zip(printed).filter_map(is_new).collect();
-    if new.len() == tokens.len() {
+    let is_torn =
+        tokens.iter().any(|token| is_lone_sign(token)) && new.iter().any(|token| is_word(token) || is_lone_sign(token));
+    if new.len() == tokens.len() || is_torn {
         return Cow::Borrowed(line);
     }
     if is_table_row(line) {
@@ -631,8 +661,13 @@ fn is_table_row(line: &str) -> bool {
     line.trim_start().starts_with('|')
 }
 
+/// Whether a token or a key holds more than marks.
+fn is_word(token: &str) -> bool {
+    token.chars().any(char::is_alphanumeric)
+}
+
 fn count_of_words(line: &str) -> usize {
-    line.split_whitespace().filter(|token| key_of(token).is_some()).count()
+    line.split_whitespace().filter(|token| is_word(token)).count()
 }
 
 fn word_counts<'a>(texts: impl Iterator<Item = &'a str>) -> WordCounts {
@@ -645,11 +680,13 @@ fn word_counts<'a>(texts: impl Iterator<Item = &'a str>) -> WordCounts {
 
 /// What makes two tokens the same word. Punctuation and case do not make a word new, but in a
 /// token with a digit a sign, a separator or a pair of parentheses changes the value: neither
-/// `-100` nor `(100)` is `100`. ~keep
+/// `-100` nor `(100)` is `100`. A word without a digit keeps its signs too, except a dash or a
+/// tilde: `<LOD` is not `LOD`. A token of marks alone is its signs, and nothing without one. ~keep
 fn key_of(token: &str) -> Option<String> {
     let key = word_key(token);
+    let mut signs: String = token.chars().filter_map(sign_of).collect();
     if key.is_empty() {
-        return None;
+        return (!signs.is_empty()).then_some(signs);
     }
     if token.chars().any(|c| c.is_ascii_digit()) {
         let number = token.trim_matches(NUMBER_PUNCTUATION);
@@ -661,7 +698,8 @@ fn key_of(token: &str) -> Option<String> {
         };
         return Some(number.trim_matches(NUMBER_PUNCTUATION).to_lowercase());
     }
-    Some(key)
+    signs.retain(|sign| !matches!(sign, '-' | '~'));
+    Some(signs + &key)
 }
 
 #[cfg(test)]
@@ -912,6 +950,109 @@ mod tests {
             new_by_place("| Gate • open |\nLate shift", &["x Gate x open"]),
             "Late shift"
         );
+    }
+
+    /// The layer prints the row above with its sign, and this row without it.
+    #[test]
+    fn a_line_with_a_sign_that_the_layer_lacks_at_its_place_stays_whole() {
+        for sign in [
+            "+", "<", ">", "±", "≤", "≥", "%", "$", "€", "£", "¥", "¢", "-", "−", "–",
+        ] {
+            let (above, row) = (format!("Willow {sign} 22.1"), format!("Granite {sign} 21.0"));
+            let read = format!("{above}\n{row}");
+            assert_eq!(new_by_place(&read, &[&above, "Granite x 21.0"]), row);
+            assert_eq!(new_by_line(&read, &[&above, "Granite 21.0"]), row);
+            assert_eq!(new_by_place(&read, &[&above, &row]), "");
+            assert_eq!(new_by_line(&read, &[&above, &row]), "");
+        }
+    }
+
+    #[test]
+    fn a_sign_at_a_word_without_a_digit_is_part_of_the_word() {
+        for word in ["<LOD", ">LOQ", "≤LOD", "≥MDL"] {
+            let (read, bare) = (format!("Lead {word}"), format!("Lead {}", &word[word.len() - 3..]));
+            assert_eq!(new_by_place(&read, &[&bare]), word);
+            assert_eq!(new_by_line(&read, &[&bare]), read);
+            assert_eq!(new_by_place(&read, &[&read]), "");
+            assert_eq!(new_by_line(&read, &[&read]), "");
+        }
+        assert_eq!(new_by_place("Lead < LOD", &["Lead x LOD"]), "Lead < LOD");
+        assert_eq!(new_by_place("-Lead ~zinc", &["Lead zinc"]), "");
+    }
+
+    #[test]
+    fn a_currency_sign_at_a_country_code_is_not_lost() {
+        let read = "Pay US$ 5,000";
+        assert_eq!(new_by_place(read, &["Pay US 5,000"]), "US$");
+        assert_eq!(new_by_line(read, &["Pay US 5,000"]), read);
+        assert_eq!(new_by_place(read, &[read]), "");
+        assert_eq!(new_by_line(read, &[read]), "");
+    }
+
+    /// The layer has the sign in the same row, but beside another value.
+    #[test]
+    fn a_sign_that_the_layer_has_at_another_place_is_not_printed() {
+        let read = "Granite < 21.0 14.2";
+        for layer in [
+            "Granite x 21.0 14.2 <",
+            "< Granite 21.0 14.2",
+            "Granite x 21.0 x < 14.2",
+        ] {
+            assert_eq!(new_by_place(read, &[layer]), read, "{layer:?}");
+        }
+        for layer in ["Granite 21.0 14.2 <", "< Granite 21.0 14.2", "Granite 21.0 < 14.2"] {
+            assert_eq!(new_by_line(read, &[layer]), read, "{layer:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_value_keeps_the_sign_that_the_layer_prints() {
+        let read = "Granite < 21.0";
+        assert_eq!(new_by_place(read, &["Granite < 27.0"]), read);
+        assert_eq!(new_by_place("Granite • 21.0", &["Granite x 27.0"]), "• 21.0");
+    }
+
+    #[test]
+    fn a_sign_of_which_the_output_is_not_known_keeps_its_line_whole() {
+        let read = "Granite < 21.0\nWillow < 22.1";
+        let (layer, _) = layer(&["Granite < 21.0", "Willow < 22.1"]);
+        let printed = without_boxes(&layer.on_page, "Granite 21.0 Willow < 22.1");
+        assert_eq!(new_text(read, &boxes(read), &layer, &printed), read);
+        assert_eq!(new_text(read, &[], &layer, &printed), read);
+    }
+
+    #[test]
+    fn a_dash_that_is_no_minus_does_not_keep_a_line() {
+        for (read, layer) in [
+            ("- Gate open", "x Gate open"),
+            ("Gate - open", "Gate x open"),
+            ("Gate open -", "Gate open"),
+        ] {
+            assert_eq!(new_by_place(read, &[layer]), "", "{read:?}");
+            assert_eq!(new_by_line(read, &["Gate open"]), "", "{read:?}");
+        }
+    }
+
+    /// The output prints one of the two dashes, and which of them does not matter.
+    #[test]
+    fn a_list_dash_of_unknown_output_does_not_keep_a_line() {
+        let read = "- Gate open\n- Late shift";
+        let (layer, _) = layer(&["- Gate open", "- Late shift"]);
+        let printed = without_boxes(&layer.on_page, "- Gate open Late shift");
+        assert_eq!(new_text(read, &boxes(read), &layer, &printed), "");
+    }
+
+    #[test]
+    fn a_table_row_of_a_sign_alone_stays_when_its_table_leaves() {
+        let table = "| Item | Crates |\n|  | < |\n| Pears | 40 |";
+        let layer = ["x Item x Crates", "x", "x Pears x 40"];
+        assert_eq!(new_by_place(table, &layer), "|  | < |");
+    }
+
+    /// The layer of the first line is a sign alone, which is not the line of a read without words.
+    #[test]
+    fn a_line_without_words_takes_no_line_of_the_layer() {
+        assert_eq!(new_by_line("•\nGate open", &["<", "Gate open"]), "•");
     }
 
     const PANEL_READ: &str = "Records are ready\nMonday service desk";

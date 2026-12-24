@@ -15,6 +15,38 @@ fn test_derive_extraction_result_basic() {
     assert!(result.document.is_none());
 }
 
+/// The read behind a table serves the page assembly alone, so neither copy of the table in the
+/// result keeps it, and the two copies are still stored once. ~keep
+#[test]
+fn the_result_drops_the_read_behind_each_table() {
+    let table = Table {
+        cells: vec![vec!["Ada".to_string(), "38".to_string()]],
+        ocr_read: crate::types::TableOcrRead(Some(Arc::new(crate::types::OcrTableRead {
+            inside: vec!["Ada 38".to_string()],
+            ..Default::default()
+        }))),
+        ..Default::default()
+    };
+    let mut doc = make_doc("pdf");
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "Duty list", 0).with_page(1));
+    let mut pages = build_pages(&doc, true).expect("the document has a page");
+    pages[0].tables = vec![Arc::new(table.clone())];
+    doc.prebuilt_pages = Some(pages);
+    let on_no_page = Table {
+        cells: vec![vec!["Ben".to_string(), "40".to_string()]],
+        ..table.clone()
+    };
+    doc.tables = vec![table, on_no_page];
+
+    let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
+
+    let pages = result.pages.expect("the pages were prebuilt");
+    assert_eq!((result.tables.len(), pages[0].tables.len()), (2, 1));
+    assert!(result.tables.iter().all(|table| table.ocr_read.0.is_none()));
+    assert!(pages[0].tables[0].ocr_read.0.is_none());
+    assert!(Arc::ptr_eq(&result.tables[0], &pages[0].tables[0]));
+}
+
 #[test]
 fn issue_2128_should_locate_all_ten_ocr_pages_in_final_plain_content() {
     assert_final_ocr_page_boundaries("");

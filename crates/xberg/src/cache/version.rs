@@ -268,7 +268,9 @@
 /// Invalidate cached PDFs that printed the words of a picture over a text layer a second time (#4897). ~keep
 /// Invalidate cached PDFs whose scan text layer printed with glued words (#4803). ~keep
 /// Invalidate cached PDFs that lacked the text under a layout artifact tag (#4796). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 165;
+/// Invalidate cached PDFs that lost a sign of a picture, such as `<` or `$`, which the text layer lacks (#4897). ~keep
+/// Invalidate cached OCR results that printed the lines of a table beside the table (#4952). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 167;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
