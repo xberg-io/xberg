@@ -339,6 +339,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** the unbinarized retry of a scanned page no longer replaces a right first-read word with a slightly more confident misread of similar shape, and skips the retry on a film-grain raster or rejects a noise-dominated second read so a grainy scan keeps only its printed lines without fragments. The cache version moves to 190 (#5020, #5043).
 - **pdf:** table cells drawn in one text run with wide tracking (`Tc`) or compensating `TJ` offsets are split at the measured cell gaps, so neighbouring narrow numeric cells no longer join (`3` and `0` stay `3 0`) in plain text, Markdown or the structured table, and the cache version moves to 187 (#5036).
 - **ocr:** the unbinarized retry of a scanned page no longer drops repeated words from a split second-read line that also adds a word, and horizontal fragments of one second-read row keep their spacing; OCR line breaks no longer fuse words when their line boxes overlap in Markdown. The cache version moves to 186 (#4993).
 - **pdf:** vertical text whose ideographs are each drawn in their own text operation reads down each column, right to left, prints every character once and keeps the columns out of table reconstruction instead of printing the first columns twice above a split table. The cache version moves to 188 (#5046).
