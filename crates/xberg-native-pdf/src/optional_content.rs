@@ -291,7 +291,7 @@ pub fn check_ocg_excluded(props_dict: &HashMap<String, Object>, doc: &PdfDocumen
         .is_some_and(|name| ocg_name_is_excluded(&resolve_entry(name, doc), excluded))
 }
 
-/// Operands one `/VE` expression may evaluate before it counts as malformed.
+/// Evaluator calls one `/VE` expression may make before it counts as malformed.
 const VISIBILITY_EXPRESSION_BUDGET: u32 = 1024;
 
 /// Expressions of one document that may run out of budget. From then on every `/VE` counts as
@@ -311,11 +311,27 @@ const VISIBILITY_EXPRESSION_OVERRUN_LIMIT: u32 = 64;
 /// Bounded recursion depth prevents stack overflow on hostile/malformed input. References can
 /// make a small file describe an exponential tree, so the number of operands is bounded too.
 fn evaluate_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>) -> bool {
-    fn eval(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>, depth: u8, budget: &mut u32) -> bool {
-        if depth > 16 || *budget == 0 {
+    let overruns = &doc.visibility_expression_overruns;
+    if overruns.load(Ordering::Relaxed) >= VISIBILITY_EXPRESSION_OVERRUN_LIMIT {
+        return true;
+    }
+    let (visible, calls) = walk_visibility_expression(expr, doc, excluded);
+    if calls > VISIBILITY_EXPRESSION_BUDGET {
+        overruns.fetch_add(1, Ordering::Relaxed);
+        // A `/Not` above the cut-off would turn the permissive answer into "hidden". ~keep
+        return true;
+    }
+    visible
+}
+
+/// The value of a `/VE` expression and the number of evaluator calls it took.
+fn walk_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>) -> (bool, u32) {
+    fn eval(expr: &Object, doc: &PdfDocument, excluded: &HashSet<String>, depth: u8, calls: &mut u32) -> bool {
+        // Count before the depth test: a call that the depth limit cuts costs work too. ~keep
+        *calls += 1;
+        if depth > 16 || *calls > VISIBILITY_EXPRESSION_BUDGET {
             return true; // permissive: don't suppress on malformed/circular input ~keep
         }
-        *budget -= 1;
 
         let resolved = doc.resolve_borrowed(expr).unwrap_or(ResolvedObject::Direct(expr));
 
@@ -336,28 +352,22 @@ fn evaluate_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &H
         };
 
         match op {
-            "Not" => !arr.get(1).map(|o| eval(o, doc, excluded, depth + 1, budget)).unwrap_or(true),
+            "Not" => !arr
+                .get(1)
+                .map(|o| eval(o, doc, excluded, depth + 1, calls))
+                .unwrap_or(true),
             // A spent budget ends the loop; an `/Or` ends on the permissive `true` by itself. ~keep
             "And" => arr[1..]
                 .iter()
-                .all(|o| *budget > 0 && eval(o, doc, excluded, depth + 1, budget)),
-            "Or" => arr[1..].iter().any(|o| eval(o, doc, excluded, depth + 1, budget)),
+                .all(|o| *calls <= VISIBILITY_EXPRESSION_BUDGET && eval(o, doc, excluded, depth + 1, calls)),
+            "Or" => arr[1..].iter().any(|o| eval(o, doc, excluded, depth + 1, calls)),
             _ => true,
         }
     }
 
-    let overruns = &doc.visibility_expression_overruns;
-    if overruns.load(Ordering::Relaxed) >= VISIBILITY_EXPRESSION_OVERRUN_LIMIT {
-        return true;
-    }
-    let mut budget = VISIBILITY_EXPRESSION_BUDGET;
-    let visible = eval(expr, doc, excluded, 0, &mut budget);
-    if budget == 0 {
-        overruns.fetch_add(1, Ordering::Relaxed);
-        // A `/Not` above the cut-off would turn the permissive answer into "hidden". ~keep
-        return true;
-    }
-    visible
+    let mut calls = 0;
+    let visible = eval(expr, doc, excluded, 0, &mut calls);
+    (visible, calls)
 }
 
 /// Resolve BDC properties and decide if the resulting scope is excluded.
@@ -524,6 +534,8 @@ mod tests {
         bodies.push("[/Or 21 0 R]".to_string());
         bodies.push("<< /Type /OCG /Name (Off) >>".to_string());
         bodies.push("<< /Type /OCG /Name (On) >>".to_string());
+        // Object 23 names itself 10,000 times: most of its operands meet the depth limit. ~keep
+        bodies.push(format!("[/And{}]", " 23 0 R".repeat(10_000)));
         let document = document_with_objects(&bodies.iter().map(String::as_str).collect::<Vec<_>>());
         let excluded = HashSet::from(["Off".to_string()]);
         let reference = |number| Object::Reference(crate::object::ObjectRef::new(number, 0));
@@ -531,15 +543,31 @@ mod tests {
         let overruns = || document.visibility_expression_overruns.load(Ordering::Relaxed);
         let name = |name: &str| Object::Name(name.into());
 
-        let neither = Object::Array(vec![name("And"), reference(22), Object::Array(vec![name("Not"), reference(22)])]);
+        let neither = Object::Array(vec![
+            name("And"),
+            reference(22),
+            Object::Array(vec![name("Not"), reference(22)]),
+        ]);
         let either = Object::Array(vec![name("Or"), reference(21), reference(22)]);
         assert!(!visible(&neither));
         assert!(visible(&either));
         assert_eq!(overruns(), 0, "an ordinary expression stays inside its budget");
 
+        for root in [3, 4, 23] {
+            let (_, calls) = walk_visibility_expression(&reference(root), &document, &excluded);
+            // One call over the budget stops the walk; each enclosing `/Or` or `/Not` adds at most one. ~keep
+            assert!(
+                calls <= VISIBILITY_EXPRESSION_BUDGET + 17,
+                "object {root}: {calls} calls"
+            );
+        }
+
         for (expected, root) in [(1, 3), (2, 4)] {
             assert!(visible(&reference(root)), "object {root}");
-            assert!(visible(&Object::Array(vec![name("Not"), reference(root)])), "object {root}");
+            assert!(
+                visible(&Object::Array(vec![name("Not"), reference(root)])),
+                "object {root}"
+            );
             assert_eq!(overruns(), 2 * expected, "object {root}");
         }
 
