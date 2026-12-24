@@ -23,6 +23,7 @@ pub use hyphenation::HyphenationHandler;
 pub use justification::{JustificationDetector, JustificationMode};
 pub use rtl_detector::{
     RTLScript, detect_rtl_script, is_arabic_diacritic, is_hebrew_diacritic, is_rtl_text, page_reads_right_to_left,
+    region_reads_right_to_left,
 };
 pub use script_detector::{CJKScript, DocumentLanguage};
 pub use spacing_accents::{compose_onto_last_letter, spacing_accent_combining_mark, without_accents};

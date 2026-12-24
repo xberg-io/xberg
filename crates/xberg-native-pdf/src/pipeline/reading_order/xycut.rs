@@ -33,7 +33,7 @@ use crate::geometry::Rect;
 use crate::layout::TextSpan;
 use crate::layout::column_tail::{ColumnLine, closes_column_set, column_line_of};
 use crate::pipeline::{OrderedTextSpan, ReadingOrderInfo};
-use crate::text::page_reads_right_to_left;
+use crate::text::region_reads_right_to_left;
 
 /// Maximum density-array length for XY-cut projection profiles.
 ///
@@ -371,6 +371,15 @@ fn is_formula_operator(text: &str) -> bool {
         word.strip_prefix("lim")
             .is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
     }) || text.chars().any(|character| matches!(character, '∑' | '∏' | '∫' | '∮'))
+}
+
+/// Whether the columns cut from `indices` read right to left, by the letters of those spans; the
+/// page's letters decide for a region without any.
+fn columns_read_right_to_left(all_spans: &[TextSpan], indices: &[usize]) -> bool {
+    region_reads_right_to_left(
+        indices.iter().map(|&index| all_spans[index].text.as_str()),
+        all_spans.iter().map(|span| span.text.as_str()),
+    )
 }
 
 /// `true` at each span index listed in `members`.
@@ -1543,7 +1552,7 @@ impl XYCutStrategy {
                     parts_in_header: in_header && cut.header_is_leading_row,
                     read_as_is,
                     header,
-                    parts: if page_reads_right_to_left(all_spans.iter().map(|span| span.text.as_str())) {
+                    parts: if columns_read_right_to_left(all_spans, indices) {
                         vec![cut.right, cut.left]
                     } else {
                         vec![cut.left, cut.right]
@@ -1603,7 +1612,7 @@ impl XYCutStrategy {
             right.retain(|&i| !in_title[i]);
             result.push(title);
         }
-        if page_reads_right_to_left(all_spans.iter().map(|span| span.text.as_str())) {
+        if columns_read_right_to_left(all_spans, indices) {
             std::mem::swap(&mut left, &mut right);
         }
         result.extend(self.partition_indexed_in(all_spans, &left, depth + 1, in_header));
@@ -3790,6 +3799,55 @@ mod tests {
 
     fn make_span(x: f32, y: f32, width: f32, height: f32) -> TextSpan {
         make_span_text(x, y, width, height, "test", 12.0)
+    }
+
+    /// Ten rows of two columns, then `page_rows` full-width rows below them.
+    fn two_columns_over_page_rows(left: &str, right: &str, page_row: &str, page_rows: usize) -> Vec<TextSpan> {
+        let mut spans = Vec::new();
+        for row in 0..10 {
+            let y = 700.0 - row as f32 * 14.0;
+            spans.push(make_span_text(60.0, y, 200.0, 11.0, &format!("{left} {row}"), 11.0));
+            spans.push(make_span_text(320.0, y, 200.0, 11.0, &format!("{right} {row}"), 11.0));
+        }
+        for row in 0..page_rows {
+            let y = 500.0 - row as f32 * 14.0;
+            spans.push(make_span_text(60.0, y, 460.0, 11.0, &format!("{page_row} {row}"), 11.0));
+        }
+        spans
+    }
+
+    fn column_block_xs(spans: &[TextSpan]) -> Vec<f32> {
+        let block: Vec<usize> = (0..20).collect();
+        XYCutStrategy::new()
+            .partition_indexed(spans, &block)
+            .into_iter()
+            .flatten()
+            .map(|index| spans[index].bbox.x)
+            .collect()
+    }
+
+    #[test]
+    fn a_left_to_right_block_on_a_right_to_left_page_reads_its_left_column_first() {
+        let spans = two_columns_over_page_rows(
+            "a line in the left column of it",
+            "a line in the right column of it",
+            "שורה ברוחב מלא של המסמך הזה שנכתב כולו בעברית מימין לשמאל",
+            30,
+        );
+
+        assert_eq!(column_block_xs(&spans), [[60.0_f32; 10], [320.0_f32; 10]].concat());
+    }
+
+    #[test]
+    fn a_right_to_left_block_on_a_left_to_right_page_reads_its_right_column_first() {
+        let spans = two_columns_over_page_rows(
+            "שורה בטור השמאלי של המסמך הזה",
+            "שורה בטור הימני של המסמך הזה",
+            "a full width line of a page that is written left to right in English",
+            30,
+        );
+
+        assert_eq!(column_block_xs(&spans), [[320.0_f32; 10], [60.0_f32; 10]].concat());
     }
 
     #[test]

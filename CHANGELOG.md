@@ -348,7 +348,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** the `pdfium` backend no longer returns U+FFFE where a line ends in a hyphen. Line-end hyphens follow the same policy as the native backend: a word split over two lines is joined (`exam-` / `ple` reads `example`), a known compound or one the document writes mid-line keeps its hyphen, and in other cases the hyphen and line break stay. This also covers pages read under a top or bottom margin, where the hyphen was dropped. A compound that is not recognised and breaks at its hyphen between two lowercase parts is joined, as in the native backend (#4902).
 - **pdf:** a soft hyphen the page shows as a hyphen, such as in a part number or a date, is no longer deleted.
 - **pdf:** words in a right-to-left table cell are no longer joined in reverse order.
-- **pdf:** a right-to-left page set in two columns reads its right column first.
+- **pdf:** right-to-left text set in two columns reads its right column first; the letters of the columns decide, so a left-to-right block on a right-to-left page still reads its left column first.
 - **pdf:** text turned a quarter turn inside a ruled table stays in the cell it is drawn in and reads along its own baseline, so landscape tables and upright column headers are no longer scattered across columns.
 - **pdf:** a word hyphenated across the lines of a table cell is rejoined (`sample`, not `sam- ple`); a compound keeps its hyphen.
 - **pdf:** a small caption just under a ruled table stays out of its last row: a run centred outside the grid joins a cell only if a quarter of its box reaches inside.
