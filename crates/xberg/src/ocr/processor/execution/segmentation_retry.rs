@@ -39,6 +39,9 @@ const SPARSE_SEGMENTATION_PSM: u8 = 11;
 const AUTOMATIC_SEGMENTATION_PSM: u8 = 3;
 /// Two lines are aligned when the shared area is at least this share of the smaller line. ~keep
 const MIN_ALIGNED_SHARE: f64 = 0.5;
+/// Two words with the same letters are one word read twice when the shared area is at least this share
+/// of the smaller box. The two reads box one word up to half a word apart. ~keep
+const MIN_SAME_WORD_SHARE: f64 = 0.25;
 /// A first-read line taller than this multiple of the median first-read line is a display line: a
 /// heading or a title, whose place keeps the lines of the first read. ~keep
 const DISPLAY_LINE_HEIGHT_RATIO: f64 = 1.5;
@@ -200,7 +203,7 @@ fn read_and_merge(
 pub(super) fn rebuild_with_table(
     inputs: &MergeInputs,
     filter: &DictionaryLineFilter<'_>,
-    table: Option<(&BoundingBox, &[Vec<String>])>,
+    tables: &[(BoundingBox, &[Vec<String>])],
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<Merged> {
     let filter = inputs.markdown.then_some(filter);
@@ -210,7 +213,7 @@ pub(super) fn rebuild_with_table(
         filter,
         inputs.page_offset,
         &inputs.first_text,
-        table,
+        tables,
         protected,
     )
 }
@@ -414,8 +417,9 @@ fn skeleton_of(place: &Place, first: &[Line], second: &[Line]) -> Reading {
 struct ReadPlan {
     keep: HashSet<[u32; 4]>,
     words: HashMap<[u32; 4], Vec<WordReading>>,
-    /// Words that lost a box to a word of the first read, or that read as symbol noise in the line
-    /// they would join. The final check does not ask for them.
+    /// Words that lost a box to a word of the first read, parts of a word that the page holds whole,
+    /// and words that read as symbol noise in the line they would join. The final check does not ask
+    /// for them.
     given_up: Vec<String>,
 }
 
@@ -466,10 +470,25 @@ fn word_counts(text: &str) -> HashMap<String, usize> {
 enum Sharing {
     /// The boxes do not overlap enough.
     Apart,
-    /// The same letters in boxes that overlap by half of the smaller box: one word read twice.
+    /// The same text in boxes that overlap by [`MIN_SAME_WORD_SHARE`]: one word read twice.
     SameWord,
-    /// Other letters in boxes that overlap by half of each box: two readings of one word.
+    /// Boxes that overlap by half of each box, or by half of the smaller box with the same letters:
+    /// two readings of one word.
     SameBox,
+    /// The first word holds the letters and at least half of the box of the second: the second is a
+    /// part of it.
+    Within,
+    /// The second word holds the letters and at least half of the box of the first: the first is a
+    /// part of it.
+    Around,
+}
+
+/// The letters and digits of `text` in lower case.
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 fn sharing(a: &WordReading, b: &WordReading) -> Sharing {
@@ -481,12 +500,25 @@ fn sharing(a: &WordReading, b: &WordReading) -> Sharing {
     let area = |w: &WordReading| {
         (f64::from(w.bbox[2].saturating_sub(w.bbox[0])) * f64::from(w.bbox[3].saturating_sub(w.bbox[1]))).max(1.0)
     };
-    if shared < MIN_ALIGNED_SHARE * area(a).min(area(b)) {
+    let smaller = area(a).min(area(b));
+    if shared >= MIN_SAME_WORD_SHARE * smaller && a.text.eq_ignore_ascii_case(&b.text) {
+        return Sharing::SameWord;
+    }
+    if shared < MIN_ALIGNED_SHARE * smaller {
+        return Sharing::Apart;
+    }
+    if shared >= MIN_ALIGNED_SHARE * area(a).max(area(b)) {
+        return Sharing::SameBox;
+    }
+    let (first, second) = (letters(&a.text), letters(&b.text));
+    if first.is_empty() || second.is_empty() {
         Sharing::Apart
-    } else if a.text.eq_ignore_ascii_case(&b.text) {
-        Sharing::SameWord
-    } else if shared >= MIN_ALIGNED_SHARE * area(a).max(area(b)) {
+    } else if first == second {
         Sharing::SameBox
+    } else if shared >= MIN_ALIGNED_SHARE * area(b) && first.contains(&second) {
+        Sharing::Within
+    } else if shared >= MIN_ALIGNED_SHARE * area(a) && second.contains(&first) {
+        Sharing::Around
     } else {
         Sharing::Apart
     }
@@ -540,7 +572,7 @@ struct Row<'a> {
     words: Vec<WordReading>,
     /// The words that joined the row, or took the box of a skeleton word.
     joined: Vec<WordReading>,
-    /// The skeleton words that lost their box to a joined word.
+    /// The words that lost their box to a joined word.
     displaced: Vec<WordReading>,
 }
 
@@ -575,6 +607,25 @@ impl<'a> Row<'a> {
         self.words.insert(position, word.clone());
         self.joined.push(word.clone());
     }
+
+    /// Puts the word in the place of the word at `position` and of every other part of it in the row.
+    fn replace(&mut self, position: usize, word: &WordReading) {
+        self.displaced
+            .push(std::mem::replace(&mut self.words[position], word.clone()));
+        let (parts, words) = std::mem::take(&mut self.words)
+            .into_iter()
+            .partition(|held| sharing(held, word) == Sharing::Around);
+        self.words = words;
+        self.displaced.extend::<Vec<_>>(parts);
+        self.joined.push(word.clone());
+    }
+}
+
+/// Whether `word` is one of the readings in `words`.
+fn is_among(word: &WordReading, words: &[WordReading]) -> bool {
+    words
+        .iter()
+        .any(|held| held.bbox == word.bbox && held.text == word.text)
 }
 
 fn texts(words: &[WordReading]) -> Vec<String> {
@@ -598,8 +649,8 @@ fn held_word(rows: &[Row<'_>], word: &WordReading, wanted: Sharing) -> Option<(u
 }
 
 /// Puts one word of the other read into the rows of the `skeleton` read. Where the two reads differ at
-/// one box, the word of the first read stays: a word that the page holds without the merge is never
-/// lost to another reading of it.
+/// one box, the word of the first read stays. Where one read splits a word that the other holds whole,
+/// the whole word stays, so the page loses no letters.
 /// Returns whether a row or a word of the skeleton answers for it: `false` means that the word needs
 /// a row of its own.
 fn place_word(word: &WordReading, skeleton: Reading, rows: &mut [Row<'_>], given_up: &mut Vec<String>) -> bool {
@@ -610,12 +661,18 @@ fn place_word(word: &WordReading, skeleton: Reading, rows: &mut [Row<'_>], given
     if let Some((slot, position)) = held_word(rows, word, Sharing::SameBox) {
         let row = &mut rows[slot];
         if skeleton == Reading::Second {
-            let displaced = std::mem::replace(&mut row.words[position], word.clone());
-            row.displaced.push(displaced);
-            row.joined.push(word.clone());
+            row.replace(position, word);
         } else {
             given_up.push(word.text.clone());
         }
+        return true;
+    }
+    if held_word(rows, word, Sharing::Within).is_some() {
+        given_up.push(word.text.clone());
+        return true;
+    }
+    if let Some((slot, position)) = held_word(rows, word, Sharing::Around) {
+        rows[slot].replace(position, word);
         return true;
     }
     let Some(slot) = hosting_row(word, rows) else {
@@ -633,15 +690,21 @@ fn settle_row(row: &mut Row<'_>, host_given_up: &mut Vec<String>, guest_given_up
         guest_given_up.extend(texts(&row.joined));
         row.words.clone_from(&row.line.words);
     } else {
-        host_given_up.extend(texts(&row.displaced));
+        for word in &row.displaced {
+            if is_among(word, &row.line.words) {
+                host_given_up.push(word.text.clone());
+            } else {
+                guest_given_up.push(word.text.clone());
+            }
+        }
     }
 }
 
 /// Merges the lines of one place that both reads cover: the lines of the `skeleton` read stay, and
 /// every word of the other read joins them unless it sits on a skeleton word. Where two readings share
-/// a word, one stays. Where they read one box differently, the reading of the first read stays and
-/// the other is given up. A word that finds no skeleton line to join keeps a row of its own, in its
-/// own line of its read.
+/// a word, one stays. Where they read one box differently, the reading of the first read stays, and
+/// where they cut a word differently, the whole word stays. The other reading is given up. A word that
+/// finds no skeleton line to join keeps a row of its own, in its own line of its read.
 /// Returns whether the second read gives the page a word that the first read does not hold in this
 /// place.
 fn union_place(place: &Place, skeleton: Reading, first: &[Line], second: &[Line], plan: &mut Plan) -> bool {
@@ -682,7 +745,7 @@ fn merge_reads(
     page_offset: u32,
     first_text: &str,
 ) -> Option<Merged> {
-    let merged = merge_reads_claiming(first_hocr, second_hocr, filter, page_offset, first_text, None, None)?;
+    let merged = merge_reads_claiming(first_hocr, second_hocr, filter, page_offset, first_text, &[], None)?;
     let tips_page =
         !page_is_dominated_by_noise_lines(first_text.lines()) && page_is_dominated_by_noise_lines(merged.text.lines());
     (!tips_page).then_some(merged)
@@ -709,8 +772,10 @@ fn record_first_read_text(merged: &mut [InternalElement], unworded: &[InternalEl
 ///
 /// The cells pay for a line with their words, and each cell word pays once. A line whose centre lies
 /// in the table's box leaves when the cells still hold all of its words, as the page would print
-/// them. Every other line stays whole. The longest line goes first: a heading of one word would
-/// otherwise spend the word of a row, and the row would stay beside the table. ~keep
+/// them. A word of the other read that joined a line does not keep the line: when the cells hold the
+/// words that the line has in its own read, these words leave, and a joined word stays alone unless a
+/// cell still holds it. Every other line stays whole. The longest line goes first: a heading of one
+/// word would otherwise spend the word of a row, and the row would stay beside the table. ~keep
 ///
 /// Returns whether a line left.
 fn claim_lines_held_by_cells(
@@ -744,6 +809,31 @@ fn claim_lines_held_by_cells(
         if holds(&left, &words) {
             spend(&mut left, &words);
             claimed |= plans[read].keep.remove(&line.key);
+            continue;
+        }
+        let Some(printed) = plans[read].words.get(&line.key) else {
+            continue;
+        };
+        let (own, mut joined): (Vec<WordReading>, Vec<WordReading>) =
+            printed.iter().cloned().partition(|word| is_among(word, &line.words));
+        let own_words = word_counts_of(own.iter().map(|word| word.text.as_str()));
+        if own.is_empty() || !holds(&left, &own_words) {
+            continue;
+        }
+        spend(&mut left, &own_words);
+        joined.retain(|word| {
+            let one = word_counts_of(std::iter::once(word.text.as_str()));
+            let held = holds(&left, &one);
+            if held {
+                spend(&mut left, &one);
+            }
+            !held
+        });
+        claimed = true;
+        if joined.is_empty() {
+            plans[read].keep.remove(&line.key);
+        } else {
+            plans[read].words.insert(line.key, joined);
         }
     }
     claimed
@@ -755,7 +845,7 @@ fn merge_reads_claiming(
     filter: Option<&DictionaryLineFilter<'_>>,
     page_offset: u32,
     first_text: &str,
-    table: Option<(&BoundingBox, &[Vec<String>])>,
+    tables: &[(BoundingBox, &[Vec<String>])],
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<Merged> {
     let first: Vec<Line> = hocr_line_summaries(first_hocr, filter, protected)
@@ -784,7 +874,7 @@ fn merge_reads_claiming(
         }
     }
     // A page that is built again has taken the merge, so its tables still claim their lines. ~keep
-    let built_again = table.is_some() || protected.is_some();
+    let built_again = !tables.is_empty() || protected.is_some();
     if from_second == 0 && !built_again {
         return None;
     }
@@ -796,7 +886,10 @@ fn merge_reads_claiming(
         None => Vec::new(),
     };
     let lines = page_elements::merged_lines([&first, &second], &plan.reads, &unfiltered);
-    let claimed = table.is_some_and(|table| claim_lines_held_by_cells(table, [&first, &second], &mut plan.reads));
+    let mut claimed = false;
+    for (bbox, cells) in tables {
+        claimed |= claim_lines_held_by_cells((bbox, cells), [&first, &second], &mut plan.reads);
+    }
     let [first_plan, second_plan] = &plan.reads;
     let mut first_document = parse_hocr_merge_lines(
         first_hocr,
@@ -881,7 +974,7 @@ fn merge_reads_claiming(
         .join("\n");
     let holds_both_reads = text_holds_every_word(&text, first_text, &first_plan.given_up)
         && text_holds_every_word(&text, &second_text, &second_plan.given_up);
-    (table.is_some() || holds_both_reads).then_some(Merged { text, document, lines })
+    (!tables.is_empty() || holds_both_reads).then_some(Merged { text, document, lines })
 }
 
 #[cfg(test)]
@@ -1106,7 +1199,7 @@ mod tests {
             !page_is_dominated_by_noise_lines(first_text.lines()),
             "the first read is clean"
         );
-        let merged = merge_reads_claiming(&first, &second, None, 0, &first_text, None, None)
+        let merged = merge_reads_claiming(&first, &second, None, 0, &first_text, &[], None)
             .expect("the claiming merge has no page decision");
         assert!(
             page_is_dominated_by_noise_lines(merged.text.lines()),
@@ -1523,6 +1616,143 @@ mod tests {
         )]);
         let merged = merge_reads(&first, &second, None, 0, "councii").expect("the second read reads the row");
         assert_eq!(words_of(&merged.text), ["the", "councii", "voted"]);
+    }
+
+    /// The two parts of a word that one read splits, in the box of the whole word.
+    fn split_word<'a>(parts: [&'a str; 2], conf: u32) -> [BoxedWord<'a>; 2] {
+        [
+            (parts[0], [200, 100, 258, 130], conf),
+            (parts[1], [262, 100, 320, 130], conf),
+        ]
+    }
+
+    const SPLIT_WORDS: [(&str, [&str; 2]); 4] = [
+        ("council", ["coun", "cil"]),
+        ("60.000", ["60.", "000"]),
+        ("EAX,DWORD", ["EAX,", "DWORD"]),
+        ("thecouncil", ["the", "council"]),
+    ];
+
+    #[test]
+    fn a_word_that_the_second_read_splits_is_in_the_page_once_and_whole() {
+        for (whole, parts) in SPLIT_WORDS {
+            let [left, right] = split_word(parts, 90);
+            let row = [
+                ("alpha", [100, 100, 180, 130], 90),
+                left,
+                right,
+                ("voted", [340, 100, 440, 130], 90),
+            ];
+            let second = hocr_boxes(&[([100, 100, 700, 130], &row)]);
+            // The second read is the base: the first read has the word alone.
+            let first = hocr_boxes(&[([200, 100, 320, 130], &[(whole, [200, 100, 320, 130], 30)])]);
+            let merged = merge_reads(&first, &second, None, 0, whole).expect("the second read holds the row");
+            assert_eq!(words_of(&merged.text), ["alpha", whole, "voted"]);
+            // The first read is the base: it is as sure and holds a longer row.
+            let first = hocr_boxes(&[(
+                [200, 100, 900, 130],
+                &[
+                    (whole, [200, 100, 320, 130], 95),
+                    ("adjournment", [460, 100, 640, 130], 95),
+                    ("tomorrow", [660, 100, 900, 130], 95),
+                ],
+            )]);
+            let first_text = format!("{whole} adjournment tomorrow");
+            let merged = merge_reads(&first, &second, None, 0, &first_text).expect("the second read adds a word");
+            assert_eq!(
+                words_of(&merged.text),
+                ["alpha", whole, "voted", "adjournment", "tomorrow"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_that_the_first_read_splits_is_in_the_page_once_and_whole() {
+        for (whole, parts) in SPLIT_WORDS {
+            let second = hocr_boxes(&[(
+                [100, 100, 700, 130],
+                &[
+                    ("alpha", [100, 100, 180, 130], 90),
+                    (whole, [200, 100, 320, 130], 90),
+                    ("voted", [340, 100, 440, 130], 90),
+                ],
+            )]);
+            // The second read is the base.
+            let first = hocr_boxes(&[([200, 100, 320, 130], &split_word(parts, 30))]);
+            let merged =
+                merge_reads(&first, &second, None, 0, &parts.join(" ")).expect("the second read holds the row");
+            assert_eq!(words_of(&merged.text), ["alpha", whole, "voted"]);
+            // The first read is the base.
+            let [left, right] = split_word(parts, 95);
+            let row = [
+                left,
+                right,
+                ("adjournment", [460, 100, 640, 130], 95),
+                ("tomorrow", [660, 100, 900, 130], 95),
+            ];
+            let first = hocr_boxes(&[([200, 100, 900, 130], &row)]);
+            let first_text = format!("{} adjournment tomorrow", parts.join(" "));
+            let merged = merge_reads(&first, &second, None, 0, &first_text).expect("the second read adds a word");
+            assert_eq!(
+                words_of(&merged.text),
+                ["alpha", whole, "voted", "adjournment", "tomorrow"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_whole_word_takes_the_place_of_a_long_part_and_of_the_letter_beside_it() {
+        // The long part covers most of the box, so it is another reading of it, not a part. ~keep
+        let second = hocr_boxes(&[(
+            [100, 100, 700, 130],
+            &[
+                ("alpha", [100, 100, 180, 130], 90),
+                ("counci", [200, 100, 300, 130], 90),
+                ("l", [306, 100, 320, 130], 90),
+                ("voted", [340, 100, 440, 130], 90),
+            ],
+        )]);
+        let first = hocr_boxes(&[([200, 100, 320, 130], &[("council", [200, 100, 320, 130], 30)])]);
+        let merged = merge_reads(&first, &second, None, 0, "council").expect("the second read holds the row");
+        assert_eq!(words_of(&merged.text), ["alpha", "council", "voted"]);
+    }
+
+    #[test]
+    fn a_word_that_the_two_reads_box_a_little_apart_is_in_the_page_once() {
+        let second = hocr_boxes(&[(
+            [100, 100, 700, 130],
+            &[
+                ("the", [100, 100, 180, 130], 90),
+                ("council", [200, 100, 320, 130], 90),
+                ("voted", [440, 100, 540, 130], 90),
+            ],
+        )]);
+        // More than half of the word off, to the right or down.
+        for council in [[272, 100, 392, 130], [200, 118, 320, 148]] {
+            let first = hocr_boxes(&[(
+                [200, 100, 640, 148],
+                &[("council", council, 30), ("xq", [600, 100, 640, 125], 20)],
+            )]);
+            let merged = merge_reads(&first, &second, None, 0, "council xq").expect("the second read holds the row");
+            assert_eq!(words_of(&merged.text), ["the", "council", "voted", "xq"], "{council:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_the_page_prints_twice_in_a_row_stays_twice() {
+        let second = hocr_boxes(&[(
+            [100, 100, 700, 130],
+            &[
+                ("the", [100, 100, 180, 130], 90),
+                ("council", [200, 100, 320, 130], 90),
+                ("voted", [480, 100, 580, 130], 90),
+            ],
+        )]);
+        for text in ["council", "coun"] {
+            let first = hocr_boxes(&[([340, 100, 460, 130], &[(text, [340, 100, 460, 130], 30)])]);
+            let merged = merge_reads(&first, &second, None, 0, text).expect("the second read holds the row");
+            assert_eq!(words_of(&merged.text), ["the", "council", text, "voted"]);
+        }
     }
 
     #[test]
@@ -2174,6 +2404,50 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_word_does_not_keep_a_row_that_the_cells_hold() {
+        let first = [
+            ([10, 100, 277, 130], 95, "alpha 12"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        let second = [
+            ([10, 100, 410, 130], 20, "alpha 12 pending"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        assert_eq!(
+            lines_beside_table(&first, &second, ROWS),
+            (vec!["pending".to_owned()], false),
+            "the row leaves, and the word that no cell holds stays"
+        );
+    }
+
+    #[test]
+    fn of_two_joined_words_the_one_that_a_cell_holds_leaves_with_the_row() {
+        let first = [
+            ([10, 100, 210, 130], 95, "alpha 12"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        let second = [
+            ([10, 100, 410, 130], 20, "alpha 12 kilo pending"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        let rows: &[&[&str]] = &[&["alpha", "12"], &["bravo", "34"], &["kilo", ""]];
+        assert_eq!(lines_beside_table(&first, &second, rows).0, ["pending"]);
+    }
+
+    #[test]
+    fn a_row_with_a_word_of_its_own_that_the_cells_lack_stays_whole_with_its_joined_word() {
+        let first = [
+            ([10, 100, 277, 130], 95, "alpha 13"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        let second = [
+            ([10, 100, 410, 130], 20, "alpha 13 pending"),
+            ([10, 200, 410, 230], 60, "bravo 34"),
+        ];
+        assert_eq!(lines_beside_table(&first, &second, ROWS).0, ["alpha 13 pending"]);
+    }
+
+    #[test]
     fn a_line_that_only_the_second_read_has_is_judged_like_any_other() {
         let first = [([10, 100, 410, 130], 60, "alpha 12")];
         let second = [
@@ -2295,6 +2569,34 @@ mod tests {
     }
 
     #[test]
+    fn each_of_two_tables_takes_only_the_lines_that_its_own_cells_hold() {
+        let lines = |conf| {
+            hocr(&[
+                ([10, 10, 210, 40], conf, "CONTENTS"),
+                ([10, 100, 210, 130], conf, "alpha 12"),
+                ([10, 200, 210, 230], conf, "alpha 12"),
+                ([10, 300, 210, 330], conf, "bravo 34"),
+            ])
+        };
+        let tables = vec![
+            (vec![vec!["alpha".to_owned(), "12".to_owned()]], (0, 0, 300, 140)),
+            (vec![vec!["bravo".to_owned(), "34".to_owned()]], (0, 190, 300, 340)),
+        ];
+        let filter = DictionaryLineFilter {
+            is_valid_word: &|_| None,
+            max_invalid_ratio: 1.0,
+        };
+        let text = "CONTENTS\n\nalpha 12\n\nalpha 12\n\nbravo 34";
+        let inputs = merge_inputs(&lines(40), &lines(90), text, false);
+        let page = rebuilt_page_with_tables(&inputs, tables, &filter, &[]);
+        assert_eq!(
+            element_texts(&page),
+            ["CONTENTS", "alpha 12"],
+            "the heading and the row that the second table does not hold stay"
+        );
+    }
+
+    #[test]
     fn two_tables_still_claim_their_lines_from_the_rebuilt_page() {
         let first_lines = [
             ([10, 10, 210, 40], 40, "zzqx zzqy"),
@@ -2316,7 +2618,6 @@ mod tests {
             max_invalid_ratio: 0.5,
         };
         let rejected = heading_words();
-        // A page with two tables has no single table to judge, so each box claims its lines.
         let inputs = merge_inputs(&first, &second, &text_of(&first_lines[1..]), true);
         let page = rebuilt_page_with_tables(&inputs, tables, &filter, &rejected);
         let texts = element_texts(&page);

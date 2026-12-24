@@ -4144,8 +4144,8 @@ impl OcrRequest<'_> {
     }
 }
 
-/// Merges the two reads of a poor page again once its tables are known: a line that the cells of a
-/// single table hold leaves the lines of both reads, and the words of a rejected table region skip the
+/// Merges the two reads of a poor page again once its tables are known: a line that the cells of the
+/// table around it hold leaves the lines of both reads, and the words of a rejected table region skip the
 /// dictionary line filter, as they do on a single read. Returns whether the page took the rebuilt
 /// document.
 #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
@@ -4155,12 +4155,13 @@ fn rebuild_merged_page(
     dictionary_filter: &DictionaryLineFilter<'_>,
     rejected_regions: &[Vec<HocrWord>],
 ) -> bool {
-    let table = match page.tables.as_slice() {
-        [table] => ocr_table_bbox(table).map(|bbox| (bbox, &table.cells)),
-        _ => None,
-    };
+    let tables: Vec<(BoundingBox, &[Vec<String>])> = page
+        .tables
+        .iter()
+        .filter_map(|table| Some((ocr_table_bbox(table)?, table.cells.as_slice())))
+        .collect();
     let protected = crate::ocr::hocr_parser::protected_table_words(rejected_regions);
-    if table.is_none() && protected.is_empty() {
+    if tables.is_empty() && protected.is_empty() {
         return false;
     }
     let Some(segmentation_retry::Merged {
@@ -4170,15 +4171,15 @@ fn rebuild_merged_page(
     }) = segmentation_retry::rebuild_with_table(
         inputs,
         dictionary_filter,
-        table.as_ref().map(|(bbox, cells)| (bbox, cells.as_slice())),
+        &tables,
         (!protected.is_empty()).then_some(&protected),
     )
     else {
         return false;
     };
-    // A single table claimed its lines when the merge was parsed. A claim on its box here would take
+    // The tables claimed their lines when the merge was parsed. A claim on their boxes here would take
     // the lines that no cell holds. ~keep
-    if table.is_none() {
+    if tables.is_empty() {
         page.content = strip_control_characters(&text).into_owned();
         filter_elements_covered_by_tables(&mut document, &page.tables, false);
     }
