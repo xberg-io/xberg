@@ -3156,6 +3156,10 @@ pub(super) fn perform_ocr_source(
             dictionary_filtered_line_count,
             tsv_data_for_tables,
         );
+        #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+        if let Some(inputs) = merge_inputs.as_ref().filter(|_| !page.table_reads.is_empty()) {
+            page.table_reads = merged_table_reads(inputs, &page.tables);
+        }
     }
     request.adopt_inline_tables(&mut page, tsv_data_for_tables);
     #[cfg(feature = "pdf")]
@@ -4194,7 +4198,18 @@ fn rebuild_merged_page(
         filter_elements_covered_by_tables(&mut document, &page.tables, false);
     }
     page.hocr_document = Some(document);
+    page.table_reads = merged_table_reads(inputs, &page.tables);
     true
+}
+
+/// The record behind each table of a merged page: a line of the page can come from either read.
+/// There is none when the dictionary line filter dropped a line, as on a page of one read. ~keep
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+fn merged_table_reads(inputs: &segmentation_retry::MergeInputs, tables: &[OcrTable]) -> Vec<Option<OcrTableRead>> {
+    if inputs.first_filtered {
+        return Vec::new();
+    }
+    table_reads::of_both([&inputs.first_hocr, &inputs.second_hocr], tables)
 }
 
 /// The first read's output, with the second read of a poor whole-page scan merged into it.

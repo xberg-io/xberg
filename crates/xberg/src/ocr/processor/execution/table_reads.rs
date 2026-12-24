@@ -35,6 +35,32 @@ pub(super) fn of(hocr: Option<&str>, tables: &[OcrTable]) -> Vec<Option<OcrTable
         .collect()
 }
 
+/// The record behind each of `tables` on a page that is merged from two reads. A line that both reads
+/// have in a box prints once, so it counts once. ~keep
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+pub(super) fn of_both(reads: [&str; 2], tables: &[OcrTable]) -> Vec<Option<OcrTableRead>> {
+    let [first, second] = reads.map(|hocr| of(Some(hocr), tables));
+    first
+        .into_iter()
+        .zip(second)
+        .map(|(first, second)| {
+            let (mut read, second) = (first?, second?);
+            let mut in_first = read.inside.clone();
+            for line in second.inside {
+                match in_first.iter().position(|text| *text == line) {
+                    Some(at) => {
+                        in_first.swap_remove(at);
+                    }
+                    None => read.inside.push(line),
+                }
+            }
+            read.outside.extend(second.outside);
+            read.strays.extend(second.strays);
+            Some(read)
+        })
+        .collect()
+}
+
 /// Only the PDF page assembly asks for the record, and only that build can list the lines of a read.
 #[cfg(not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))))]
 pub(super) fn of(_hocr: Option<&str>, _tables: &[OcrTable]) -> Vec<Option<OcrTableRead>> {

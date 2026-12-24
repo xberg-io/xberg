@@ -58,8 +58,8 @@ pub(super) fn applies(config: &TesseractConfig) -> bool {
 /// What a later stage needs to merge the two reads again once the tables of the page are known.
 #[derive(Debug)]
 pub(super) struct MergeInputs {
-    first_hocr: String,
-    second_hocr: String,
+    pub(super) first_hocr: String,
+    pub(super) second_hocr: String,
     first_text: String,
     page_offset: u32,
     markdown: bool,
@@ -1199,6 +1199,37 @@ mod tests {
             "the rows the table carries are not on the page twice: {texts:?}"
         );
         assert_eq!(page.content, "", "with a table, the text of the page stays as it was");
+    }
+
+    #[test]
+    fn a_rebuilt_page_notes_the_lines_of_both_reads_at_its_table() {
+        let first_lines = [
+            ([10, 10, 210, 40], 60, "Hours"),
+            ([10, 100, 210, 130], 60, "alpha 12"),
+            ([600, 950, 700, 980], 20, "zulu"),
+        ];
+        let second = hocr(&[
+            ([12, 12, 212, 42], 60, "Hours"),
+            ([12, 102, 212, 132], 60, "alpha 12"),
+            ([10, 200, 210, 230], 95, "bravo 34"),
+            ([600, 950, 700, 980], 95, "zulu yankee"),
+        ]);
+        let mut inputs = merge_inputs(&hocr(&first_lines), &second, &text_of(&first_lines), false);
+        let filter = DictionaryLineFilter {
+            is_valid_word: &|_| None,
+            max_invalid_ratio: 1.0,
+        };
+        let cells = || vec![vec!["alpha".to_owned(), "12".to_owned()]];
+        let page = rebuilt_page_filtered(&inputs, cells(), (0, 0, 500, 900), &filter, &[]);
+        let expected = crate::types::OcrTableRead {
+            inside: ["Hours", "alpha 12", "bravo 34"].map(String::from).to_vec(),
+            outside: ["zulu", "zulu yankee"].map(String::from).to_vec(),
+            strays: Vec::new(),
+        };
+        assert_eq!(page.table_reads, [Some(expected)]);
+        inputs.first_filtered = true;
+        let page = rebuilt_page_filtered(&inputs, cells(), (0, 0, 500, 900), &filter, &[]);
+        assert_eq!(page.table_reads, []);
     }
 
     #[test]
