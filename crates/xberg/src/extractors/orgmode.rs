@@ -1662,6 +1662,33 @@ mod tests {
         );
     }
 
+    /// #5015: empty cells take the same place in the padded table as filled ones.
+    #[tokio::test]
+    async fn should_charge_empty_org_cells_to_max_table_cells() {
+        for (max_table_cells, tables, warnings) in [(4, 1, 0), (3, 0, 1)] {
+            let config = ExtractionConfig {
+                security_limits: Some(crate::extractors::security::SecurityLimits {
+                    max_table_cells,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let doc = OrgModeExtractor::new()
+                .extract_content(b"| a |  |  |  |\n", "text/x-org", &config)
+                .await
+                .expect("extraction should truncate the table instead of failing");
+
+            assert_eq!(doc.tables.len(), tables, "limit {max_table_cells}");
+            let found = orgmode_warnings(&doc);
+            assert_eq!(found.len(), warnings, "limit {max_table_cells}: {found:?}");
+            assert!(
+                found.iter().all(|w| w.contains("security_limits.max_table_cells")),
+                "{found:?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn should_preserve_a_normal_org_table_within_max_table_cells() {
         let org_text = b"| Name | Age |\n|------+-----|\n| Alice | 30 |\n";
