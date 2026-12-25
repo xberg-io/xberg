@@ -187,6 +187,8 @@ async fn extract_file_ungated(
 }
 
 /// [`stage_file_with_extractor`] that publishes its own entry.
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
 #[cfg(test)]
 pub(in crate::core::extractor) async fn extract_file_with_extractor(
     path: &Path,

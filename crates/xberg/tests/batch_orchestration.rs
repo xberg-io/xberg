@@ -10,7 +10,9 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
 mod helpers;
-use helpers::{BytesInput, UriBatchInput, batch_error, extract_bytes_documents, extract_uri_documents};
+use helpers::{BytesInput, batch_error, extract_bytes_documents};
+#[cfg(any(feature = "xml", feature = "pdf"))]
+use helpers::{UriBatchInput, extract_uri_documents};
 
 use std::time::Instant;
 use xberg::ExtractedDocument;

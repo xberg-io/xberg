@@ -170,5 +170,5 @@ pub mod markdown;
 #[cfg(feature = "html")]
 pub use html::convert_html_to_markdown;
 
-#[cfg(any(feature = "office", feature = "xml"))]
+#[cfg(feature = "office")]
 pub(crate) use markdown::cells_to_text;

@@ -52,7 +52,7 @@ use crate::types::internal::InternalDocument;
 /// # }
 /// ```
 #[cfg_attr(
-    not(any(feature = "office", feature = "archives", feature = "email", feature = "ocr", test)),
+    not(any(feature = "office", feature = "archives", feature = "email", test)),
     allow(
         dead_code,
         reason = "only embedded-document and archive extractors call the borrowed-slice entry"
@@ -92,7 +92,7 @@ pub(crate) async fn extract_shared_bytes_with_layout_pages(
 }
 
 #[cfg_attr(
-    not(any(feature = "office", feature = "archives", feature = "email", feature = "ocr", test)),
+    not(any(feature = "office", feature = "archives", feature = "email", test)),
     allow(dead_code, reason = "only called through extract_bytes")
 )]
 pub(crate) async fn extract_bytes_with_layout_pages(

@@ -226,6 +226,10 @@ pub(crate) mod onnx;
 
 /// Shared session pools and ORT initializer sharing, for every pooled ORT engine.
 #[cfg(any(feature = "onnx-runtime", feature = "transcription"))]
+#[cfg_attr(
+    not(any(onnx_retrieval, feature = "transcription")),
+    allow(dead_code, reason = "other ORT engines use only a part of it")
+)]
 pub(crate) mod ort_pool;
 
 #[cfg(all(

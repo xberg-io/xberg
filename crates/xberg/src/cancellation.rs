@@ -637,7 +637,7 @@ impl CancellationToken {
 
     /// Record that a table or structure pass stopped early. The text of its pages is already read,
     /// so no page is reported as unread.
-    #[cfg(any(test, feature = "pdf"))]
+    #[cfg(any(feature = "pdf", all(test, feature = "tokio-runtime")))]
     pub(crate) fn note_page_pass_cut(&self) {
         self.stop.page_pass_cut.store(true, Ordering::Relaxed);
     }

@@ -29,6 +29,7 @@ use crate::exit::{CliExit, ExitWith};
 /// - Explicit config file has unsupported extension (must be .toml, .yaml, .yml, or .json)
 /// - Config file cannot be read or parsed
 /// - Config file contains invalid extraction settings
+#[cfg(any(feature = "core-cli", test))]
 pub fn load_config(config_path: Option<PathBuf>, discover: bool) -> Result<ExtractionConfig> {
     Ok(load_config_with_runtime(config_path, discover)?.0)
 }

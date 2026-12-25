@@ -218,8 +218,6 @@ const MAX_MODEL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Stream `reader` into `writer`, failing once it yields more than `limit` bytes.
 fn copy_bounded(reader: impl std::io::Read, writer: &mut impl std::io::Write, limit: u64) -> std::io::Result<()> {
-    use std::io::Read;
-
     if std::io::copy(&mut reader.take(limit.saturating_add(1)), writer)? > limit {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,

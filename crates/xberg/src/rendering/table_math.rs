@@ -173,6 +173,8 @@ pub(crate) mod test_support {
     use crate::types::{Table, TableCellAnnotation};
 
     /// A one-cell table with one superscript record on `row`; only row 0 fits the cell grid.
+    // Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+    #[allow(dead_code)]
     pub(crate) fn superscript_table(row: u32) -> Table {
         Table {
             cells: vec![vec!["x2".to_string()]],

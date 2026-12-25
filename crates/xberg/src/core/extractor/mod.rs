@@ -23,9 +23,11 @@ pub(crate) mod time_limit;
 pub(crate) use bytes::{
     extract_bytes, extract_bytes_with_layout_pages, extract_bytes_with_source, extract_shared_bytes_with_layout_pages,
 };
-pub(crate) use file::{PendingEntry, extract_file_deferring_write};
 #[cfg(test)]
-pub(crate) use file::{extract_file, extract_file_cached};
+pub(crate) use file::extract_file;
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+pub(crate) use file::extract_file_cached;
+pub(crate) use file::{PendingEntry, extract_file_deferring_write};
 
 /// Whether any OCR feature is compiled into this build.
 ///

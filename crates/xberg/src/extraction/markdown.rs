@@ -19,6 +19,8 @@
 /// # Returns
 ///
 /// A `String` containing the plain text table representation
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
 pub(crate) fn cells_to_text(cells: &[Vec<String>]) -> String {
     if cells.is_empty() {
         return String::new();

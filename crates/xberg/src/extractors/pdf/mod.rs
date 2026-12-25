@@ -3043,7 +3043,9 @@ type FormulaAnswer = std::result::Result<Option<String>, String>;
 async fn recognize_formula_jobs(
     plans: &[FormulaPagePlan<'_>],
     context: &FormulaContext<'_>,
-    #[cfg_attr(not(feature = "liter-llm"), allow(unused_variables))] llm_usage: &mut Vec<crate::types::LlmUsage>,
+    #[cfg_attr(not(feature = "liter-llm"), allow(unused_variables, clippy::ptr_arg))] llm_usage: &mut Vec<
+        crate::types::LlmUsage,
+    >,
 ) -> Result<Vec<FormulaAnswer>> {
     // Without `liter-llm`, `validate_backend` refuses `formula_model: vlm`.
     #[cfg(feature = "liter-llm")]

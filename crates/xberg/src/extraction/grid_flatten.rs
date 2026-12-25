@@ -72,6 +72,8 @@ impl SpanCell {
 /// both the flattening helpers here and the `DocumentStructure` table grid
 /// builder route through it so the geometry can never drift between them
 /// (xberg-io/xberg#1223).
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
 pub(crate) fn resolve_span_grid<C>(
     rows: &[Vec<C>],
     col_span: impl Fn(&C) -> u32,

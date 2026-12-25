@@ -114,6 +114,8 @@ impl MarkdownExtractor {
     /// Kept as a 2-argument function for existing callers (e.g. the Jupyter notebook
     /// extractor's Markdown cell rendering) that have no JSX blocks to record. See
     /// [`Self::build_internal_document_with_jsx`] for the MDX entry point.
+    // Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+    #[allow(dead_code)]
     pub(crate) fn build_internal_document(events: &[Event], yaml: &Option<yaml_serde::Value>) -> InternalDocument {
         let mut doc = Self::build_internal_document_with_jsx(events, yaml, &[]);
         // Extractors with a configuration classify under its limits instead. ~keep
