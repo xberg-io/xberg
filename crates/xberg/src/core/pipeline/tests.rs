@@ -2483,9 +2483,9 @@ async fn page_ranges_index_the_markdown_content_after_nfc_shortens_it() {
     assert_eq!(
         ranged,
         [
-            Some("First page text"),
-            Some("Second r\u{00e9}sum\u{00e9} and \u{03a9} text"),
-            Some("Third page text"),
+            Some("First page text\n"),
+            Some("Second r\u{00e9}sum\u{00e9} and \u{03a9} text\n"),
+            Some("Third page text\n"),
         ]
     );
 }
