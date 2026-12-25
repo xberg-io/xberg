@@ -2441,9 +2441,9 @@ mod tests {
         let error = config
             .validate()
             .expect_err("top-level validation must reject an invalid redaction pattern");
-        assert!(
-            error.to_string().contains("broken"),
-            "validation error must identify the invalid custom pattern: {error}"
+        assert_eq!(
+            error.to_string(),
+            "Validation error: RedactionConfig.custom_patterns[0]: invalid regex"
         );
     }
 
