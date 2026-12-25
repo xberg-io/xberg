@@ -11048,8 +11048,13 @@ mod native_text_stop_tests {
     fn a_table_loop_cut_short_by_the_time_limit_returns_the_tables_read() {
         use crate::pdf::native::table::{STOP_AFTER_RULED_PAGE, ruled_table_pages_pdf};
 
+        // Plain output asks for no structure pass, so tables are what the limit cuts. ~keep
+        let plain_config = |token: &CancellationToken| ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            ..config_with(token)
+        };
         let finished = CancellationToken::new();
-        let control = extract_native_bytes(ruled_table_pages_pdf(3), config_with(&finished)).extraction;
+        let control = extract_native_bytes(ruled_table_pages_pdf(3), plain_config(&finished)).extraction;
         assert_eq!(control.2.len(), 3, "control: one table per page");
 
         let token = CancellationToken::new();
@@ -11057,7 +11062,7 @@ mod native_text_stop_tests {
         // Outline OCR depends on which backends the process has registered. ~keep
         let config = ExtractionConfig {
             ocr_near_empty_fallback: Some(false),
-            ..config_with(&token)
+            ..plain_config(&token)
         };
         let stopped = extract_native_bytes(ruled_table_pages_pdf(3), config).extraction;
         STOP_AFTER_RULED_PAGE.set(None);
