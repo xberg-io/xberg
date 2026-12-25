@@ -1386,6 +1386,24 @@ fn mark_corroborated_words(primary_lines: &[TextLine], candidate_lines: &mut [Te
     }
 }
 
+#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
+tokio::task_local! {
+    /// Set while a page is read whose turned copy is checked against its first read.
+    static KEEP_FIRST_READ: ();
+}
+
+/// Run `read` so that a merged second read keeps the page as its first read left it. Only the caller that
+/// checks a turned page asks for this: the copy is as large as the page, and nothing else uses it. ~keep
+#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
+pub(crate) async fn keeping_first_read<T>(read: impl std::future::Future<Output = T>) -> T {
+    KEEP_FIRST_READ.scope((), read).await
+}
+
+#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
+pub(crate) fn keeps_first_read() -> bool {
+    KEEP_FIRST_READ.try_with(|()| ()).is_ok()
+}
+
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
 /// word was added; when it returns false `primary` is unchanged.
 fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool {
@@ -1459,8 +1477,8 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
-    #[cfg(auto_rotate)]
-    {
+    #[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
+    if keeps_first_read() {
         primary.ocr_first_read = Some(Box::new(primary.clone()));
     }
     apply::apply_changes(primary, &primary_lines, &changes, &new_lines);

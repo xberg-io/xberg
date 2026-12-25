@@ -97,8 +97,12 @@ impl OrientationRetry {
             .map(|_| recognition::capture_words(config))
     }
 
+    /// The first read of a page that [`Self::after_ocr`] then checks. It keeps the copy that the check needs,
+    /// and `after_ocr` drops that copy.
     #[cfg(feature = "pdf")]
     pub(super) async fn read_primary<T>(&self, config: &OcrConfig, read: impl std::future::Future<Output = T>) -> T {
+        #[cfg(auto_rotate)]
+        let read = Box::pin(crate::extractors::image::keeping_first_read(read));
         #[cfg(auto_rotate)]
         if self.recognition_config.is_none() && config.element_config.is_none() {
             use crate::ocr::tesseract_backend::orientation_evidence::{CAPTURE, Capture};
@@ -2006,6 +2010,25 @@ mod tests {
         assert_eq!(rasters.len(), 1);
         assert!(result.tables.is_empty());
         assert_eq!(result.content, "zzq xkv");
+    }
+
+    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[tokio::test]
+    async fn the_first_read_of_a_page_to_check_keeps_its_copy_with_and_without_an_ocr_block() {
+        let explicit = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            ..Default::default()
+        };
+        for config in [ExtractionConfig::default(), explicit] {
+            let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
+            let read = async { crate::extractors::image::keeps_first_read() };
+            assert!(
+                retry.read_primary(&OcrConfig::default(), read).await,
+                "ocr block: {}",
+                config.ocr.is_some()
+            );
+        }
+        assert!(!crate::extractors::image::keeps_first_read());
     }
 
     #[tokio::test]
