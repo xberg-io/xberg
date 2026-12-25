@@ -2139,6 +2139,70 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
     }
 
     #[test]
+    fn should_read_a_literal_argument_after_an_option_or_comment_that_ends_its_line() {
+        for command in [
+            "\\lstinline[language=C,\nbreaklines]{a%b}",
+            "\\lstinline\n[language=C,\nbreaklines,\ncolumns=flexible]\n{a%b}",
+            "\\lstinline[language=C, % note\nbreaklines]|a%b|",
+            "\\Verb[fontsize=\\small,\nshowspaces]{a%b}",
+            "\\Verb*\n[fontsize=\\small,\nshowspaces]{a%b}",
+            "\\mintinline[fontsize=\\small,\nshowspaces]{c}{a%b}",
+            "\\mintinline{c}%\n{a%b}",
+            "\\href[pdfnewwindow,\nismap]{a%20b}{link}",
+            "\\url%\n{a%20b}",
+            "\\url % note \\end{figure}\n% note\n{a%20b}",
+        ] {
+            let source = format!(
+                "\\begin{{document}}\n\\begin{{figure}}\n\\includegraphics{{plot.png}}\nSee {command} \\end{{figure}}\n\nAfter.\n\\end{{document}}"
+            );
+            let document = LatexExtractor::build_internal_document(&source, false);
+            assert!(document.elements.iter().any(|e| e.text == "After."), "{command}");
+        }
+        assert_eq!(
+            tabular_cells("A & \\lstinline[language=C,\nbreaklines]{a%b} \\\\\nB & 2 \\\\"),
+            [["A", "\\lstinline[language=C, breaklines]{a%b}"], ["B", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_not_open_or_close_an_environment_in_literal_text() {
+        for (open, close) in [
+            ("\\verb|\\begin{tabular}|", "\\verb*|\\end{tabular}|"),
+            ("\\lstinline|\\begin{tabular}|", "\\Verb|\\end{tabular}|"),
+            ("\\lstinline{\\begin{tabular}}", "\\url{\\end{tabular}}"),
+        ] {
+            for rows in [
+                vec![[open, "opens"], ["B", "2"]],
+                vec![[close, "closes"], ["B", "2"]],
+                vec![[close, "closes"], [open, "opens"], ["B", "2"]],
+            ] {
+                let body: String = rows.iter().map(|[a, b]| format!("{a} & {b} \\\\\n")).collect();
+                let tabular = format!("\\begin{{tabular}}{{ll}}\n{body}\\end{{tabular}}");
+                for table in [
+                    tabular.clone(),
+                    format!("\\begin{{table}}\n\\caption{{Budget}}\n{tabular}\n\\end{{table}}"),
+                ] {
+                    let source = format!("\\begin{{document}}\n{table}\n\nAfter.\n\\end{{document}}");
+                    assert_eq!(table_cells_of(&source), rows, "{table}");
+                    let document = LatexExtractor::build_internal_document(&source, false);
+                    assert!(document.elements.iter().any(|e| e.text == "After."), "{table}");
+                }
+            }
+        }
+        let source = "\\begin{document}\nType \\verb|\\begin{center}| and \\verb|\\end{center}| here.\n\nAfter.\n\\end{document}";
+        let document = LatexExtractor::build_internal_document(source, false);
+        assert!(document.elements.iter().any(|e| e.text == "After."));
+    }
+
+    #[test]
+    fn should_keep_a_captioned_table_whose_nested_table_is_not_closed() {
+        let source = "\\begin{document}\n\\begin{table}\n\\caption{Budget}\n\\begin{tabular}{ll}\nA & \\begin{tabular}{l} x \\\\\nB & 2 \\\\\n\\end{tabular}\n\\end{table}\n\\end{document}";
+        assert_eq!(table_cells_of(source), [["A", "\\begin{tabular}{l} x B & 2"]]);
+        let document = LatexExtractor::build_internal_document(source, false);
+        assert!(document.elements.iter().any(|e| e.text == "Budget"));
+    }
+
+    #[test]
     fn should_keep_the_rows_after_a_nested_table() {
         let nested = "\\begin{tabular}{l} x \\\\ y \\end{tabular}";
         let cell = "\\begin{tabular}{l} x y \\end{tabular}";
