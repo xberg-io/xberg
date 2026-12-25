@@ -29,8 +29,8 @@ mod ccitt_params;
 use ccitt_params::{decode_is_inverted, supported_group4_params};
 mod layer_judgement;
 pub(super) use layer_judgement::{
-    confident_read_replaces_layer, layer_is_page_sized, layer_is_transcript_of_picture, layer_judged_plausible,
-    pages_to_probe,
+    confident_read_replaces_layer, layer_is_page_sized, layer_is_short, layer_is_transcript_of_picture,
+    layer_judged_plausible, pages_to_probe,
 };
 mod source_audit;
 use source_audit::audited_image_name;
@@ -1026,6 +1026,64 @@ pub(super) fn union_missing_native_lines(native: &str, candidate: &str) -> Optio
         merged.push_str(line.trim());
     }
     Some(merged)
+}
+
+/// Whether a read with typed tables holds each native word at least as often as the layer does, and adds one.
+/// The cells of a table are not in reading order, and a caption over a table can end up in its header cells,
+/// so the order is free for a line that the cells hold. Each other line must stand in the read as it is, after
+/// the line before it. ~keep
+pub(super) fn table_read_holds_native_words(native: &str, text: &str, tables: &[crate::types::Table]) -> bool {
+    let (false, Some(native_words), Some(read_words)) = (tables.is_empty(), bounded_words(native), bounded_words(text))
+    else {
+        return false;
+    };
+    let native_set: std::collections::HashSet<_> = native_words.iter().copied().collect();
+    if native_words.is_empty()
+        || !read_words
+            .iter()
+            .any(|word| !native_set.contains(word) && word.chars().any(char::is_alphanumeric))
+        || !take_words(&mut word_counts(read_words), &native_words)
+    {
+        return false;
+    }
+    let cells = tables.iter().flat_map(|table| table.cells.iter().flatten());
+    let mut cell_words = word_counts(cells.flat_map(|cell| cell.split_whitespace()));
+    let outside_cells: Vec<_> = native
+        .lines()
+        .filter(|line| !take_words(&mut cell_words, &line.split_whitespace().collect::<Vec<_>>()))
+        .collect();
+    keeps_native_lines_in_order(&outside_cells.join("\n"), text)
+}
+
+/// The typed-table rule for a probed page. It applies only to a short layer, so a page that already prints
+/// much of its text from the layer stays as it is.
+pub(super) fn short_layer_table_read(native: &str, text: &str, tables: &[crate::types::Table]) -> bool {
+    layer_is_short(native, text) && table_read_holds_native_words(native, text, tables)
+}
+
+fn word_counts<'a>(words: impl IntoIterator<Item = &'a str>) -> std::collections::HashMap<&'a str, usize> {
+    let mut counts = std::collections::HashMap::new();
+    for word in words {
+        *counts.entry(word).or_insert(0) += 1;
+    }
+    counts
+}
+
+/// Take `words` out of `pool`, each as often as it stands there. Takes nothing when one of them is short.
+fn take_words<'a>(pool: &mut std::collections::HashMap<&'a str, usize>, words: &[&'a str]) -> bool {
+    let wanted = word_counts(words.iter().copied());
+    if wanted
+        .iter()
+        .any(|(word, count)| pool.get(word).is_none_or(|held| held < count))
+    {
+        return false;
+    }
+    for (word, count) in wanted {
+        if let Some(held) = pool.get_mut(word) {
+            *held -= count;
+        }
+    }
+    true
 }
 
 pub(super) fn keeps_native_lines_in_order(native: &str, candidate: &str) -> bool {
