@@ -849,7 +849,10 @@ fn test_mcp_config_partial_updates() {
     let updated = update_config;
 
     assert_eq!(updated.ocr_mode.forces_all(), true);
-    assert_eq!(updated.use_cache, true);
+    assert_eq!(
+        updated.use_cache, false,
+        "a field the update leaves out has its default"
+    );
 }
 
 /// Test MCP API consistency for all formats
