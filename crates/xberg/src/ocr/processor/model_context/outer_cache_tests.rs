@@ -162,9 +162,9 @@ async fn assert_engine_skips_observed_mutation(batch: bool, mutation: Mutation) 
     for (expected, calls, puts) in [(UNCERTAIN, 1, 0), (STABLE, 2, 1), (STABLE, 2, 1)] {
         let input = ExtractInput::from_bytes(PDF.to_vec(), "application/pdf", None);
         let output = if batch {
-            engine.extract_batch(vec![input], &config).await
+            engine.extract_batch(vec![input], &config, &Default::default()).await
         } else {
-            engine.extract(input, &config).await
+            engine.extract(input, &config, &Default::default()).await
         }
         .unwrap();
         assert!(output.errors.is_empty(), "{:?}", output.errors);

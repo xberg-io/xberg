@@ -154,6 +154,7 @@ async fn detached_placement_is_identical_with_the_caches_cold_warm_and_off() {
             .extract(
                 ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None),
                 &detached_config(use_cache),
+                &Default::default(),
             )
             .await
             .expect("extract the pinned raster PDF");

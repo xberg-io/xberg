@@ -176,7 +176,7 @@ fn get_or_init_engine(
             "Initialising GLM-OCR engine (cold start)"
         );
         GlmOcrEngine::load(GlmOcrTask::default(), device, dtype, Some(&revision), &|request| {
-            crate::model_download::resolve_candle_artifact(&cache_dir, request)
+            crate::model_download::resolve_candle_artifact(&cache_dir, request).map_err(Into::into)
         })
         .map_err(|e| crate::XbergError::Ocr {
             message: format!("GLM-OCR engine initialisation failed: {e}"),

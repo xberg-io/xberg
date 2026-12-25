@@ -131,13 +131,8 @@ mod per_call {
     entry_point!(engine_extract_batch_streaming, |e, c, o| {
         e.extract_batch_streaming(vec![input()], c, |_| {}, o)
     });
-    entry_point!(engine_extract_with_options, |e, c, o| e.extract_with_options(
-        input(),
-        c,
-        o
-    ));
-    entry_point!(engine_extract_batch_with_options, |e, c, o| e
-        .extract_batch_with_options(vec![input()], c, o));
+    entry_point!(engine_extract, |e, c, o| e.extract(input(), c, o));
+    entry_point!(engine_extract_batch, |e, c, o| e.extract_batch(vec![input()], c, o));
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
     fn pdf() -> ExtractInput {
@@ -149,8 +144,8 @@ mod per_call {
         xberg::extract_with_layout_pages_with_options(pdf(), c, vec![1], o)
     });
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    entry_point!(engine_extract_with_layout_pages_with_options, |e, c, o| {
-        e.extract_with_layout_pages_with_options(pdf(), c, vec![1], o)
+    entry_point!(engine_extract_with_layout_pages, |e, c, o| {
+        e.extract_with_layout_pages(pdf(), c, vec![1], o)
     });
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
     entry_point!(engine_extract_with_layout_region_text, |e, c, o| {
@@ -162,8 +157,8 @@ mod per_call {
         xberg::extract_with_external_redaction_with_options(input(), c, "[]", None, None, o)
     });
     #[cfg(feature = "redaction")]
-    entry_point!(engine_extract_with_external_redaction_with_options, |e, c, o| {
-        e.extract_with_external_redaction_with_options(
+    entry_point!(engine_extract_with_external_redaction, |e, c, o| {
+        e.extract_with_external_redaction(
             input(),
             c,
             Vec::new(),
@@ -173,10 +168,10 @@ mod per_call {
         )
     });
     #[cfg(feature = "pdf")]
-    entry_point!(split_and_extract_with_options, |_e, _c, o| {
+    entry_point!(split_and_extract, |_e, _c, o| {
         async {
             let split = xberg::SplitConfig::default();
-            xberg::split_and_extract_with_options(b"%PDF-1.7", &split, o).await
+            xberg::split_and_extract(b"%PDF-1.7", &split, o).await
         }
     });
 }

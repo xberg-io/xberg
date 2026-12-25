@@ -677,7 +677,7 @@ pub(crate) fn hf_resolve_file(
 pub(crate) fn resolve_candle_artifact(
     cache_dir: &Path,
     request: &xberg_candle_ocr::artifacts::ArtifactRequest<'_>,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, ModelDownloadError> {
     hf_resolve_file(
         request.repo_id,
         request.filename,
@@ -685,7 +685,6 @@ pub(crate) fn resolve_candle_artifact(
         Some(cache_dir),
         Some(request.sha256),
     )
-    .map_err(String::from)
 }
 
 /// Resolve one model artifact through the Hugging Face cache.
@@ -2546,7 +2545,7 @@ mod hf_cache_tests {
             },
         );
 
-        assert_eq!(resolved, Ok(cached_file));
+        assert_eq!(resolved.expect("the cached file matches its pin"), cached_file);
     }
 
     #[test]

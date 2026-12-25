@@ -39,6 +39,7 @@ async fn engine_default_matches_free_function_for_bytes() {
         .extract(
             ExtractInput::from_bytes(b"hello engine equivalence".to_vec(), "text/plain", None),
             &config,
+            &Default::default(),
         )
         .await
         .expect("engine extract");
@@ -63,7 +64,11 @@ async fn engine_default_matches_free_function_for_file() {
         .expect("free-function extract");
 
     let engine_output = Engine::new_default()
-        .extract(ExtractInput::from_uri(path.to_string_lossy()), &config)
+        .extract(
+            ExtractInput::from_uri(path.to_string_lossy()),
+            &config,
+            &Default::default(),
+        )
         .await
         .expect("engine extract");
 
@@ -94,7 +99,7 @@ async fn engine_default_matches_free_function_for_batch() {
         .expect("free-function extract_batch");
 
     let engine_output = Engine::new_default()
-        .extract_batch(inputs(), &config)
+        .extract_batch(inputs(), &config, &Default::default())
         .await
         .expect("engine extract_batch");
 

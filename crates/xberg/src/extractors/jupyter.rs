@@ -330,7 +330,7 @@ impl JupyterExtractor {
                 kind_confidence: None,
                 cluster_id: None,
                 caption: None,
-                qr_codes: None,
+                qr_codes: Vec::new(),
             });
         }
         Ok(())
@@ -723,7 +723,7 @@ impl JupyterExtractor {
                             kind_confidence: None,
                             cluster_id: None,
                             caption: None,
-                            qr_codes: None,
+                            qr_codes: Vec::new(),
                         });
                         content.push_str(&format!("[Image: {}]\n", mime_type));
                     }
@@ -753,7 +753,7 @@ impl JupyterExtractor {
                         kind_confidence: None,
                         cluster_id: None,
                         caption: None,
-                        qr_codes: None,
+                        qr_codes: Vec::new(),
                     });
                     content.push_str("[Image: image/svg+xml]\n");
                 }

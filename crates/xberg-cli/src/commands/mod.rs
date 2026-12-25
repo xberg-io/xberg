@@ -39,7 +39,11 @@ pub mod tree_sitter;
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 mod warm_report;
 
@@ -51,7 +55,11 @@ mod warm_report;
         feature = "paddle-ocr",
         feature = "ner-onnx",
         feature = "classification-onnx",
-        feature = "captioning-onnx"
+        feature = "captioning-onnx",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "transcription"
     )
 ))]
 pub use cache::seal_model_store_command;
@@ -64,7 +72,11 @@ pub use cache::seed_classic_ocr_command;
     feature = "tree-sitter",
     feature = "ner-onnx",
     feature = "classification-onnx",
-    feature = "captioning-onnx"
+    feature = "captioning-onnx",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction",
+    feature = "transcription"
 ))]
 pub use cache::warm_command;
 pub use cache::{clear_command, manifest_command, stats_command};

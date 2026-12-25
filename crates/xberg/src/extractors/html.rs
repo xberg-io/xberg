@@ -1474,7 +1474,7 @@ impl SyncExtractor for HtmlExtractor {
                     kind_confidence: None,
                     cluster_id: None,
                     caption: None,
-                    qr_codes: None,
+                    qr_codes: Vec::new(),
                 };
                 let description = extracted.description.clone();
                 let image_index = doc.push_image(extracted);

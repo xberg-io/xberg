@@ -61,7 +61,7 @@ pub(super) fn lint_config(config: &ExtractionConfig) -> Vec<DoctorCheck> {
 
 fn config_with_registered_custom_backends_substituted(config: &ExtractionConfig) -> ExtractionConfig {
     let custom_names: std::collections::HashSet<String> = {
-        let registry = crate::plugins::registry::get_ocr_backend_registry();
+        let registry = config.plugins().ocr();
         let registry = registry.read();
         registry
             .registered_snapshot()
@@ -224,6 +224,26 @@ mod tests {
             report.checks
         );
         assert!(report.is_ok());
+    }
+
+    #[test]
+    fn a_custom_backend_of_the_configured_plugin_set_is_substituted_for_validation() {
+        let plugins = crate::plugins::set::PluginSet::isolated();
+        plugins
+            .register_ocr_backend(Arc::new(CustomDoctorBackend("set-only-backend")))
+            .unwrap();
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: "set-only-backend".to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .with_plugin_set(plugins);
+
+        let validation = config_with_registered_custom_backends_substituted(&config);
+
+        assert_eq!(validation.ocr.map(|ocr| ocr.backend), Some("tesseract".to_string()));
     }
 
     #[test]

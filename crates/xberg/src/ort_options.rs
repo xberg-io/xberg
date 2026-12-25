@@ -10,12 +10,17 @@ use serde::{Deserialize, Serialize};
 /// and GLiNER, but not the Sceptre OCR text models. The pure-Rust tract backends ignore them, and a build with no ONNX Runtime feature exposes these
 /// options without having a session to apply them to.
 ///
-/// `max_threads` sizes the one intra-op thread pool that every ONNX Runtime session in the
-/// process shares, including layout detection, SLANet, TATR, the inference backend, PaddleOCR,
-/// Whisper, GLiNER and local classification/captioning. The pool is created with the first model
-/// load; a later change only logs a warning and does not resize it. Layout, TATR, SLANet and
-/// table-classifier caches drop the per-session thread budget from their keys while the shared
-/// pool is active, so a changed budget reuses the resident session instead of rebuilding it.
+/// In a build without `sceptre-ocr-ort`, `max_threads` sizes the one intra-op thread pool that
+/// every ONNX Runtime session in the process shares, including layout detection, SLANet, TATR, the
+/// inference backend, PaddleOCR, Whisper, GLiNER and local classification/captioning. The pool is
+/// created with the first model load; a later change only logs a warning and does not resize it.
+/// Layout, TATR, SLANet and table-classifier caches drop the per-session thread budget from their
+/// keys while the shared pool is active, so a changed budget reuses the resident session instead
+/// of rebuilding it.
+///
+/// With `sceptre-ocr-ort` (part of `full`) there is no shared pool, and each session has its own
+/// intra-op threads. `max_threads` is then that count for embedding, reranking, sparse-embedding,
+/// late-interaction, Whisper and GLiNER sessions; other sessions take xberg's thread budget.
 ///
 /// The defaults reproduce the historical behaviour: ORT's memory-pattern planner and
 /// CPU arena stay enabled and the intra-op thread count follows the default thread
@@ -38,11 +43,13 @@ pub struct OrtSessionOptions {
     /// return to the system allocator instead of being retained. Applies to the CPU
     /// execution provider only; CUDA/TensorRT device arenas are unaffected. Default `true`.
     pub cpu_arena: bool,
-    /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares.
+    /// Size of the one intra-op thread pool every ONNX Runtime session in the process shares, or,
+    /// with `sceptre-ocr-ort`, which has no shared pool, the intra-op threads of each session
+    /// named in the type documentation.
     /// `None` (default) uses the standard thread budget (`min(cores, 8)` or the cgroup quota).
-    /// Values below 1, negative ones included, are raised to 1. The pool is created with the
-    /// first model load, so set this before then: a later change does not resize it (a warning
-    /// is logged). Only the ORT intra-op pool is changed; `EMBED_SEMAPHORE` and other
+    /// Values below 1, negative ones included, are raised to 1. The shared pool is created with
+    /// the first model load, so set this before then: a later change does not resize it (a warning
+    /// is logged). Only ORT intra-op threads are changed; `EMBED_SEMAPHORE` and other
     /// `resolve_thread_budget` callers are unaffected. ONNX Runtime builds that use OpenMP
     /// ignore this setting; configure `OMP_NUM_THREADS` for those builds.
     // ~keep Signed rather than `usize`: every language binding hands over a signed integer,
@@ -67,6 +74,18 @@ impl Default for OrtSessionOptions {
             cpu_arena: true,
             max_threads: None,
         }
+    }
+}
+
+/// The intra-op threads `options` asks for: `max_threads` raised to at least 1, else the standard
+/// thread budget. It sizes the shared pool, and each session that owns its threads.
+#[cfg(ort_session_providers)]
+// A build whose environment is Sceptre's and builds none of these sessions has no caller. ~keep
+#[allow(dead_code)]
+pub(crate) fn intra_thread_count(options: &OrtSessionOptions) -> usize {
+    match options.max_threads {
+        Some(n) => usize::try_from(n.max(1)).unwrap_or(1),
+        None => crate::core::config::concurrency::resolve_thread_budget(None),
     }
 }
 

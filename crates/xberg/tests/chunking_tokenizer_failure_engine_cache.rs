@@ -119,13 +119,18 @@ async fn heal_then_extract_again(batch: bool, backend: &'static str) {
     let run = || async {
         if batch {
             engine
-                .extract_batch(vec![input()], &config)
+                .extract_batch(vec![input()], &config, &Default::default())
                 .await
                 .unwrap()
                 .results
                 .remove(0)
         } else {
-            engine.extract(input(), &config).await.unwrap().results.remove(0)
+            engine
+                .extract(input(), &config, &Default::default())
+                .await
+                .unwrap()
+                .results
+                .remove(0)
         }
     };
 

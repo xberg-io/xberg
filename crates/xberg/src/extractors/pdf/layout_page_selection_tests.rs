@@ -166,6 +166,7 @@ async fn should_bypass_the_engine_cache_after_resolving_input_overrides_gh2255()
                 ..Default::default()
             }
             .with_plugin_set(plugins.clone()),
+            &Default::default(),
         )
         .await
         .unwrap();
@@ -182,7 +183,7 @@ async fn should_bypass_the_engine_cache_after_resolving_input_overrides_gh2255()
     }
     .with_plugin_set(plugins);
     let output = engine
-        .extract_with_layout_pages(request, &config, Vec::new())
+        .extract_with_layout_pages(request, &config, Vec::new(), &Default::default())
         .await
         .unwrap();
     assert_eq!(output.results.len(), 1);
@@ -197,8 +198,8 @@ async fn should_keep_concurrent_layout_selections_and_warnings_request_local_gh2
     let left_config = config();
     let right_config = config();
     let (left, right) = tokio::join!(
-        engine.extract_with_layout_pages(input(), &left_config, vec![0]),
-        engine.extract_with_layout_pages(input(), &right_config, vec![2]),
+        engine.extract_with_layout_pages(input(), &left_config, vec![0], &Default::default()),
+        engine.extract_with_layout_pages(input(), &right_config, vec![2], &Default::default()),
     );
     for (output, invalid_page) in [(left.unwrap(), 0), (right.unwrap(), 2)] {
         assert_eq!(output.results.len(), 1);
@@ -350,7 +351,7 @@ async fn region_text_opt_in_preserves_legacy_result_for_an_unselected_native_pag
     let mut config = config();
     config.pdf_options.get_or_insert_with(Default::default).reading_order = true;
     let ordinary = engine
-        .extract_with_layout_pages(input(), &config, vec![])
+        .extract_with_layout_pages(input(), &config, vec![], &Default::default())
         .await
         .unwrap();
     let opted_in = engine
@@ -491,7 +492,7 @@ async fn region_text_retains_exact_neighbors_when_one_region_cuts_a_native_span(
     let ordinary = TEST_SELECTED_PAGE_DETECTIONS
         .scope(
             detection.clone(),
-            engine.extract_with_layout_pages(request(), &config, vec![1]),
+            engine.extract_with_layout_pages(request(), &config, vec![1], &Default::default()),
         )
         .await
         .unwrap();

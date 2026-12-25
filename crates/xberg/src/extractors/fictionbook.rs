@@ -531,7 +531,7 @@ impl FictionBookExtractor {
                                 kind_confidence: None,
                                 cluster_id: None,
                                 caption: None,
-                                qr_codes: None,
+                                qr_codes: Vec::new(),
                             });
                             image_index += 1;
                         }

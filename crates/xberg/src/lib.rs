@@ -68,7 +68,7 @@
 //!   `CandleDeepseekOcrDtype`
 //! - `diff`: `compare`
 //! - `service::cache_admin`: `warm`, `WarmOptions`, `WarmReport`, `WarmedModel`, `WarmStatus`,
-//!   `WarmError`, `PaddleOcrDir`, `FormulaWarm`, `LayoutWarm`, `LayoutSet`
+//!   `WarmError`, `PaddleOcrDir`, `FormulaWarm`, `LayoutWarm`, `LayoutSet`, `WHISPER_MODELS`
 //! - `service::remote`: `is_remote_uri`
 //! - `ort_discovery`: `parse_execution_provider_override`
 //! - `plugins`: `PluginSet`
@@ -93,6 +93,10 @@
 // The PDF extractor's async-trait future embeds liter-llm's HTTP/2 client state; proving it `Send`
 // needs more than the default 128 levels (E0275 on the `liter-llm` feature leg). ~keep
 #![recursion_limit = "256"]
+
+// The tests in `builder_output_tests` name the crate as its users do.
+#[cfg(test)]
+extern crate self as xberg;
 
 /// Return the source build identifier embedded in this Xberg library.
 ///
@@ -479,7 +483,7 @@ pub use core::extract::{
     extract_with_options,
 };
 #[cfg(feature = "pdf")]
-pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract, split_and_extract_with_options};
+pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract};
 #[cfg(feature = "pdf")]
 pub use extraction::plan_geometry::write::{PolygonAnnotationInput, PolygonAnnotationPlacement};
 #[cfg(feature = "redaction")]
@@ -1059,6 +1063,11 @@ pub use enrich::CaptioningEnrichmentConfig;
 ))]
 #[path = "../tests/embedded_psm6_2327/cache.rs"]
 mod embedded_psm6_cache_tests;
+
+// Renderer tests that build their documents with `InternalDocumentBuilder`, which is crate-private.
+#[cfg(test)]
+#[path = "../tests/builder_output/mod.rs"]
+mod builder_output_tests;
 
 #[cfg(test)]
 mod public_api_compile_tests {

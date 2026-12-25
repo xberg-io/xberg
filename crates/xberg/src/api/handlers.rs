@@ -1234,13 +1234,21 @@ async fn run_blocking_warm<T: Send + 'static>(
 
 /// Download the models a validated warm request names. Blocking.
 fn warm_models(request: WarmRequest) -> Result<WarmResponse, ApiError> {
-    let options = cache_admin::WarmOptions::for_server_request(
-        request.all_embeddings,
-        request.embedding_model.as_deref(),
-        request.ner,
-        request.ner_model.as_deref(),
-        request.all_ner_models,
-    )
+    let options = cache_admin::WarmOptions::for_server_request(&cache_admin::ServerWarmRequest {
+        all_embeddings: request.all_embeddings,
+        embedding_model: request.embedding_model.as_deref(),
+        all_reranker_models: request.all_reranker_models,
+        reranker_model: request.reranker_model.as_deref(),
+        all_sparse_embedding_models: request.all_sparse_embedding_models,
+        sparse_embedding_model: request.sparse_embedding_model.as_deref(),
+        all_late_interaction_models: request.all_late_interaction_models,
+        late_interaction_model: request.late_interaction_model.as_deref(),
+        all_whisper_models: request.all_whisper_models,
+        whisper_model: request.whisper_model.as_deref(),
+        ner: request.ner,
+        ner_model: request.ner_model.as_deref(),
+        all_ner_models: request.all_ner_models,
+    })
     .map_err(ApiError::validation)?;
     let report = cache_admin::warm(&options).map_err(warm_failure)?;
 
@@ -1268,8 +1276,14 @@ fn warm_failure(error: cache_admin::WarmError) -> ApiError {
     match error {
         WarmError::PaddleOcr(source) => ApiError::bad_gateway(source),
         WarmError::FormulaRecognition(source) => opaque_download_error(&context, &source),
-        WarmError::Layout(source) | WarmError::LayoutModel { source, .. } => opaque_download_error(&context, &source),
-        WarmError::Embedding { source, .. } | WarmError::Ner { source, .. } => download_error(&context, &source),
+        WarmError::Layout(source) | WarmError::LayoutModel { source, .. } | WarmError::Whisper { source, .. } => {
+            opaque_download_error(&context, &source)
+        }
+        WarmError::Embedding { source, .. }
+        | WarmError::Reranker { source, .. }
+        | WarmError::SparseEmbedding { source, .. }
+        | WarmError::LateInteraction { source, .. }
+        | WarmError::Ner { source, .. } => download_error(&context, &source),
     }
 }
 

@@ -50,7 +50,7 @@ async fn a_cancelled_call_stops_following_urls() {
     let input = ExtractInput::from_bytes(body.into_bytes(), "text/plain", None);
 
     let engine = crate::engine::Engine::new_default();
-    let call = tokio::time::timeout(PATIENCE, engine.extract(input, &config));
+    let call = tokio::time::timeout(PATIENCE, engine.extract(input, &config, &Default::default()));
     let (outcome, ()) = tokio::join!(call, cancel_on_first_request(&server, token));
 
     let outcome = outcome.expect("the call ends when it is cancelled");
@@ -65,7 +65,7 @@ async fn a_cancelled_call_does_not_wait_for_its_url_input() {
     let input = ExtractInput::from_uri(format!("{}/a", server.uri()));
 
     let engine = crate::engine::Engine::new_default();
-    let call = tokio::time::timeout(PATIENCE, engine.extract(input, &config));
+    let call = tokio::time::timeout(PATIENCE, engine.extract(input, &config, &Default::default()));
     let (outcome, ()) = tokio::join!(call, cancel_on_first_request(&server, token));
 
     let outcome = outcome.expect("the call ends when it is cancelled");
@@ -82,7 +82,7 @@ async fn a_cancelled_batch_does_not_wait_for_its_url_inputs() {
     ];
 
     let engine = crate::engine::Engine::new_default();
-    let call = tokio::time::timeout(PATIENCE, engine.extract_batch(inputs, &config));
+    let call = tokio::time::timeout(PATIENCE, engine.extract_batch(inputs, &config, &Default::default()));
     let (outcome, ()) = tokio::join!(call, cancel_on_first_request(&server, token));
 
     let output = outcome.expect("the call ends when it is cancelled").unwrap();
@@ -98,7 +98,7 @@ async fn the_time_limit_covers_the_fetch_of_a_url_input() {
     let input = ExtractInput::from_uri(format!("{}/a", server.uri()));
 
     let engine = crate::engine::Engine::new_default();
-    let outcome = tokio::time::timeout(PATIENCE, engine.extract(input, &config))
+    let outcome = tokio::time::timeout(PATIENCE, engine.extract(input, &config, &Default::default()))
         .await
         .expect("the call ends at its time limit");
 

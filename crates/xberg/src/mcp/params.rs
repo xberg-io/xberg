@@ -102,6 +102,30 @@ pub struct CacheWarmParams {
     /// Specific embedding preset name to download (e.g. "balanced", "fast", "quality")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embedding_model: Option<String>,
+    /// Download every reranker model preset
+    #[serde(default)]
+    pub all_reranker_models: bool,
+    /// Specific reranker preset to download
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reranker_model: Option<String>,
+    /// Download every sparse embedding model preset
+    #[serde(default)]
+    pub all_sparse_embedding_models: bool,
+    /// Specific sparse embedding preset to download
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sparse_embedding_model: Option<String>,
+    /// Download every late-interaction model preset
+    #[serde(default)]
+    pub all_late_interaction_models: bool,
+    /// Specific late-interaction preset to download
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub late_interaction_model: Option<String>,
+    /// Download every Whisper transcription model
+    #[serde(default)]
+    pub all_whisper_models: bool,
+    /// Specific Whisper model to download: tiny, base, small, medium or large_v3
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whisper_model: Option<String>,
     /// Download the default GLiNER NER model into the standard Hugging Face cache
     #[serde(default)]
     pub ner: bool,
@@ -381,6 +405,14 @@ mod tests {
         assert!(!params.ner);
         assert!(!params.all_ner_models);
         assert!(params.ner_model.is_none());
+        assert!(!params.all_reranker_models);
+        assert!(params.reranker_model.is_none());
+        assert!(!params.all_sparse_embedding_models);
+        assert!(params.sparse_embedding_model.is_none());
+        assert!(!params.all_late_interaction_models);
+        assert!(params.late_interaction_model.is_none());
+        assert!(!params.all_whisper_models);
+        assert!(params.whisper_model.is_none());
     }
 
     #[test]
@@ -398,5 +430,28 @@ mod tests {
         assert!(params.ner);
         assert!(params.all_ner_models);
         assert_eq!(params.ner_model.as_deref(), Some("gliner_small-v2.5"));
+    }
+
+    #[test]
+    fn should_read_the_retrieval_and_whisper_selections_of_a_warm_request() {
+        let json = r#"{
+            "all_reranker_models": true,
+            "reranker_model": "balanced",
+            "all_sparse_embedding_models": true,
+            "sparse_embedding_model": "splade",
+            "all_late_interaction_models": true,
+            "late_interaction_model": "colbert",
+            "all_whisper_models": true,
+            "whisper_model": "tiny"
+        }"#;
+        let params: CacheWarmParams = serde_json::from_str(json).unwrap();
+        assert!(params.all_reranker_models);
+        assert_eq!(params.reranker_model.as_deref(), Some("balanced"));
+        assert!(params.all_sparse_embedding_models);
+        assert_eq!(params.sparse_embedding_model.as_deref(), Some("splade"));
+        assert!(params.all_late_interaction_models);
+        assert_eq!(params.late_interaction_model.as_deref(), Some("colbert"));
+        assert!(params.all_whisper_models);
+        assert_eq!(params.whisper_model.as_deref(), Some("tiny"));
     }
 }

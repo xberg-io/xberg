@@ -14,7 +14,7 @@ use xberg::{
 
 /// Load the JSON Schema once and return the parsed value.
 fn load_schema() -> serde_json::Value {
-    let raw = include_str!("../../../schemas/document-content.schema.json");
+    let raw = include_str!("../../../../schemas/document-content.schema.json");
     serde_json::from_str(raw).expect("schema is valid JSON")
 }
 
@@ -56,7 +56,7 @@ fn make_image(description: Option<String>, source_path: Option<String>, data: By
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     }
 }
 

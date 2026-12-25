@@ -409,7 +409,7 @@ impl GlineBackend {
     /// on first use. After this returns, inference is available without
     /// further network I/O.
     pub fn new(model_name: Option<&str>) -> Result<Self> {
-        let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
+        let thread_budget = crate::ort_options::intra_thread_count(&crate::ort_options::ort_session_options());
         Self::new_with_options(model_name, None, thread_budget, None)
     }
 
@@ -459,7 +459,7 @@ pub(crate) fn get_or_init_backend_blocking(
     cache_dir: Option<&Path>,
     acceleration: Option<&AccelerationConfig>,
 ) -> Result<Arc<GlineBackend>> {
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
+    let thread_budget = crate::ort_options::intra_thread_count(&crate::ort_options::ort_session_options());
     let key = backend_cache_key(model_name, cache_dir, thread_budget, acceleration)?;
     let model_id = key.model_id.clone();
 
@@ -492,7 +492,7 @@ pub async fn get_or_init_backend(
     if backend_requests::record(cache_dir, acceleration) {
         return Err(crate::XbergError::Other("GLiNER backend request recorded".to_string()));
     }
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
+    let thread_budget = crate::ort_options::intra_thread_count(&crate::ort_options::ort_session_options());
     let key = backend_cache_key(model_name, cache_dir, thread_budget, acceleration)?;
     if let Some(backend) = BACKEND_CACHE.get(&key) {
         return Ok(backend);

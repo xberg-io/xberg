@@ -2,13 +2,11 @@
 //!
 //! These tests extract representative documents to HTML and validate the
 //! output with local structural checks.
-//!
-//! Usage:
-//!   cargo test -p xberg --test html_output_quality -- --nocapture
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
-mod helpers;
+#[cfg(feature = "office")]
+use super::helpers;
 
 use xberg::core::config::OutputFormat;
 use xberg::extraction::derive::derive_extraction_result;
@@ -154,7 +152,7 @@ fn test_minimal_document_html_quality() {
 #[cfg(feature = "office")]
 #[test]
 fn test_file_extraction_html_quality() {
-    use helpers::{get_test_file_path, skip_if_missing, test_documents_available};
+    use super::helpers::{get_test_file_path, skip_if_missing, test_documents_available};
     use xberg::core::config::ExtractionConfig;
 
     if !test_documents_available() {

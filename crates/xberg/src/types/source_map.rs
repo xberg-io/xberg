@@ -1,5 +1,5 @@
-//! Where the elements of a document are in its plain-text `content`, and its pages in the
-//! formatted rendering.
+//! Where the elements of a document are in its plain-text `content`, and its pages and elements
+//! in the formatted rendering.
 
 use std::hash::{Hash, Hasher};
 
@@ -30,6 +30,8 @@ pub(crate) struct SourceMap {
     /// The fingerprint of the formatted rendering and the byte range of each of its pages, as
     /// its renderer recorded them.
     formatted_pages: Option<(u64, Vec<crate::types::PageBoundary>)>,
+    /// The fingerprint of the formatted rendering and the byte range of each of its elements.
+    formatted_elements: Option<(u64, Vec<SourceSpan>)>,
 }
 
 impl SourceMap {
@@ -39,6 +41,7 @@ impl SourceMap {
             body_end,
             spans,
             formatted_pages: None,
+            formatted_elements: None,
         }
     }
 
@@ -57,8 +60,35 @@ impl SourceMap {
         (*recorded == fingerprint(formatted)).then_some(boundaries.as_slice())
     }
 
+    /// Record the element ranges of `formatted`, in text order. Only `start`, `end` and
+    /// `element` are read; the rest comes from the plain span of the element. Nothing is
+    /// recorded when an element with a plain range has none here, since a neighbour's range
+    /// would then hold its text.
+    pub(crate) fn set_formatted_elements(&mut self, formatted: &str, ranges: &[(u32, usize, usize)]) {
+        let by_element: ahash::AHashMap<u32, &SourceSpan> =
+            self.spans.iter().map(|span| (span.element, span)).collect();
+        let spans: Vec<SourceSpan> = ranges
+            .iter()
+            .filter_map(|&(element, start, end)| {
+                by_element
+                    .get(&element)
+                    .map(|&&plain| SourceSpan { start, end, ..plain })
+            })
+            .collect();
+        if spans.len() == self.spans.len() {
+            self.formatted_elements = Some((fingerprint(formatted), spans));
+        }
+    }
+
+    /// The element ranges of `formatted`, when it is the exact rendering they were recorded in.
+    pub(crate) fn formatted_element_spans(&self, formatted: &str) -> Option<&[SourceSpan]> {
+        let (recorded, spans) = self.formatted_elements.as_ref()?;
+        (*recorded == fingerprint(formatted)).then_some(spans.as_slice())
+    }
+
     pub(crate) fn set_node_indices(&mut self, element_nodes: &[Option<NodeIndex>]) {
-        for span in &mut self.spans {
+        let formatted = self.formatted_elements.iter_mut().flat_map(|(_, spans)| spans);
+        for span in self.spans.iter_mut().chain(formatted) {
             span.node_index = element_nodes
                 .get(span.element as usize)
                 .copied()

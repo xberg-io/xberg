@@ -129,6 +129,34 @@ fn sessions_build_with_every_combination_of_memory_options() {
 }
 
 #[test]
+#[serial_test::serial]
+fn a_session_that_owns_its_threads_takes_max_threads() {
+    let name = "a_session_that_owns_its_threads_takes_max_threads";
+    if crate::ort_discovery::test_ort_environment(name).is_none() {
+        return;
+    }
+    let _restore = RestoreOptions(crate::ort_session_options());
+    let budget = crate::core::config::concurrency::resolve_thread_budget(None);
+    let requested: usize = if budget == 2 { 3 } else { 2 };
+    crate::set_ort_session_options(&crate::OrtSessionOptions {
+        max_threads: Some(i32::try_from(requested).expect("fits")),
+        ..Default::default()
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let paths = WhisperEngine::tiny_model_paths(directory.path()).expect("tiny model files");
+    crate::ort_discovery::SESSION_THREADS_APPLIED.with(|cell| cell.set(None));
+
+    let pool = build_session_pool(&paths.encoder, None).expect("a session must build");
+
+    assert!(!pool.acquire().inputs().is_empty());
+    let own_threads = (!crate::ort_discovery::shared_thread_pool_active()).then_some(requested);
+    assert_eq!(
+        crate::ort_discovery::SESSION_THREADS_APPLIED.with(|cell| cell.get()),
+        own_threads
+    );
+}
+
+#[test]
 fn greedy_argmax_last_picks_highest() {
     let data = Array3::from_shape_vec((1, 2, 4), vec![0.1_f32, 0.9, 0.2, 0.0, 0.1, 0.2, 0.3, 0.8]).unwrap();
     let val: Value = Value::from_array(data).unwrap().into();

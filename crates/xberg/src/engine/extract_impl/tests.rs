@@ -191,7 +191,11 @@ fn a_per_input_override_with_keep_native_content_needs_extract_pages() {
 async fn extract_bytes_input_returns_envelope() {
     let config = ExtractionConfig::default();
     let output = crate::engine::Engine::new_default()
-        .extract(ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None), &config)
+        .extract(
+            ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap();
 
@@ -209,7 +213,11 @@ async fn extract_local_uri_returns_envelope() {
 
     let config = ExtractionConfig::default();
     let output = crate::engine::Engine::new_default()
-        .extract(ExtractInput::from_uri(path.to_string_lossy()), &config)
+        .extract(
+            ExtractInput::from_uri(path.to_string_lossy()),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap();
 
@@ -225,7 +233,11 @@ async fn extract_file_uri_returns_envelope() {
 
     let config = ExtractionConfig::default();
     let output = crate::engine::Engine::new_default()
-        .extract(ExtractInput::from_uri(format!("file://{}", path.display())), &config)
+        .extract(
+            ExtractInput::from_uri(format!("file://{}", path.display())),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap();
 
@@ -242,7 +254,11 @@ async fn extract_rejects_local_path_when_policy_disallows_it() {
     let mut config = ExtractionConfig::default();
     config.url.allow_local_file_inputs = false;
     let error = crate::engine::Engine::new_default()
-        .extract(ExtractInput::from_uri(path.to_string_lossy()), &config)
+        .extract(
+            ExtractInput::from_uri(path.to_string_lossy()),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap_err();
 
@@ -253,7 +269,11 @@ async fn extract_rejects_local_path_when_policy_disallows_it() {
 async fn extract_rejects_non_local_file_uri_host() {
     let config = ExtractionConfig::default();
     let error = crate::engine::Engine::new_default()
-        .extract(ExtractInput::from_uri("file://evilhost/tmp/doc.txt"), &config)
+        .extract(
+            ExtractInput::from_uri("file://evilhost/tmp/doc.txt"),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap_err();
 
@@ -274,6 +294,7 @@ async fn extract_file_uri_accepts_localhost_host() {
         .extract(
             ExtractInput::from_uri(format!("file://localhost{}", path.display())),
             &config,
+            &Default::default(),
         )
         .await
         .unwrap();
@@ -286,7 +307,11 @@ async fn extract_file_uri_accepts_localhost_host() {
 async fn extract_rejects_unsupported_scheme() {
     let config = ExtractionConfig::default();
     let error = crate::engine::Engine::new_default()
-        .extract(ExtractInput::from_uri("s3://bucket/file.txt"), &config)
+        .extract(
+            ExtractInput::from_uri("s3://bucket/file.txt"),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap_err();
 
@@ -307,6 +332,7 @@ async fn extract_batch_collects_mixed_inputs() {
                 ExtractInput::from_uri(path.to_string_lossy()),
             ],
             &config,
+            &Default::default(),
         )
         .await
         .unwrap();
@@ -326,6 +352,7 @@ async fn extract_batch_collects_unsupported_scheme_error() {
                 ExtractInput::from_uri("s3://bucket/doc.txt"),
             ],
             &config,
+            &Default::default(),
         )
         .await
         .unwrap();
@@ -619,7 +646,7 @@ async fn batch_scheduler_restores_public_result_order_after_prioritizing() {
         ..Default::default()
     };
     let output = crate::engine::Engine::new_default()
-        .extract_batch(inputs, &config)
+        .extract_batch(inputs, &config, &Default::default())
         .await
         .unwrap();
 

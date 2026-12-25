@@ -7840,7 +7840,7 @@ pub(crate) fn build_page_raster_image(
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     }
 }
 /// Adapt batch size to available system memory.

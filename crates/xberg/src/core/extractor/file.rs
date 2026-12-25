@@ -1033,14 +1033,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: native_content.map(str::to_string),
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         };
         let expected = ExtractedDocument {
             content: "page 1 text\n\npage 2 text".to_string(),

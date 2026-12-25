@@ -4,9 +4,8 @@
 //! Activates when [`ExtractionConfig::qr_codes`](crate::core::config::ExtractionConfig::qr_codes)
 //! is `Some(true)`. Walks `result.images.iter_mut()`, runs the pure-Rust
 //! [`crate::extractors::qr::detect_qr_codes`] decoder on each image's bytes,
-//! and writes the result into [`crate::types::ExtractedImage::qr_codes`]. A `Some(vec![])`
-//! is written when detection ran but found nothing; `None` only when QR
-//! detection was not enabled.
+//! and writes the result into [`crate::types::ExtractedImage::qr_codes`], which stays
+//! empty when detection is disabled or finds nothing.
 //!
 //! The decoded payloads are then appended as a "QR Codes" section to the
 //! document text so that every downstream enrichment stage — chunking,
@@ -100,7 +99,7 @@ impl PostProcessor for QrCodeProcessor {
                 }
                 payloads.push(code.payload.clone());
             }
-            image.qr_codes = Some(codes);
+            image.qr_codes = codes;
         }
 
         for index in lossy_image_indices {
@@ -361,17 +360,17 @@ mod tests {
         };
         p.process(&mut result, &cfg).await.unwrap();
         let images = result.images.as_ref().expect("images should still be Some");
-        assert_eq!(images[0].qr_codes.as_deref(), Some(&[][..]));
+        assert!(images[0].qr_codes.is_empty());
     }
 
     #[tokio::test]
-    async fn disabled_config_leaves_field_none() {
+    async fn disabled_config_leaves_field_empty() {
         let p = QrCodeProcessor;
         let mut result = empty_result_with_image();
         let cfg = ExtractionConfig::default();
         p.process(&mut result, &cfg).await.unwrap();
         let images = result.images.as_ref().expect("images should still be Some");
-        assert!(images[0].qr_codes.is_none());
+        assert!(images[0].qr_codes.is_empty());
     }
 
     const REPLACED_RENDERER_CHILD: &str = "XBERG_QR_REPLACED_RENDERER_CHILD";

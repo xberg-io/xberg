@@ -309,7 +309,7 @@ fn make_image_doc(ocr_text_only: bool, append_ocr_text: bool) -> InternalDocumen
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     });
     doc.push_element(crate::types::internal::InternalElement::text(
         crate::types::internal::ElementKind::Image { image_index: idx },

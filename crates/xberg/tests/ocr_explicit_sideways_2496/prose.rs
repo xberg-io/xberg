@@ -318,6 +318,7 @@ fn read_with_ocr_progress(pdf: &[u8], config: &ExtractionConfig) -> (ExtractedDo
         .block_on(engine.extract(
             xberg::ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None),
             config,
+            &Default::default(),
         ))
         .unwrap();
     assert!(result.errors.is_empty(), "{:?}", result.errors);

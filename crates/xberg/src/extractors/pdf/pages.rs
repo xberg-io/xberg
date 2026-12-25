@@ -159,14 +159,14 @@ mod tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 
@@ -190,7 +190,7 @@ mod tests {
             blocks: vec![],
         });
         first.is_blank = Some(false);
-        first.layout_regions = Some(vec![crate::types::LayoutRegion::default()]);
+        first.layout_regions = vec![crate::types::LayoutRegion::default()];
         first.speaker_notes = Some("notes".into());
         first.section_name = Some("section".into());
         first.sheet_name = Some("sheet".into());

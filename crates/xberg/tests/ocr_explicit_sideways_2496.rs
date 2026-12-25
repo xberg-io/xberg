@@ -939,6 +939,7 @@ fn read_engine(
         .block_on(engine.extract(
             xberg::ExtractInput::from_bytes(PDF.to_vec(), "application/pdf", None),
             config,
+            &Default::default(),
         ))
         .unwrap();
     assert!(result.errors.is_empty());

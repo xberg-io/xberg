@@ -37,6 +37,7 @@ impl std::str::FromStr for FormulaModel {
 /// YAML).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum TableModel {
     /// TATR (Table Transformer) -- default, 30MB, DETR-based row/column detection.
     #[default]
@@ -172,6 +173,7 @@ impl fmt::Display for LayoutStrategy {
 /// Wire format is snake_case in all serializers (JSON, TOML, YAML).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum LayoutDetectionModel {
     /// RT-DETR v2 -- default, 17 classes. Runs on the ORT and pure-Rust tract engines.
     #[default]

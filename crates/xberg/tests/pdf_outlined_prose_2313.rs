@@ -573,6 +573,7 @@ async fn cached_auto_ocr_keeps_the_recovered_outline_text() {
         engine.extract(
             ExtractInput::from_bytes(OUTLINED.to_vec(), "application/pdf", None),
             &config,
+            &Default::default(),
         )
     };
     let cold = extract().await.unwrap();

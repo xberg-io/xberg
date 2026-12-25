@@ -418,6 +418,30 @@ pub struct WarmRequest {
     /// Specific embedding model preset to download
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embedding_model: Option<String>,
+    /// Download every reranker model preset
+    #[serde(default)]
+    pub all_reranker_models: bool,
+    /// Specific reranker preset to download
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reranker_model: Option<String>,
+    /// Download every sparse embedding model preset
+    #[serde(default)]
+    pub all_sparse_embedding_models: bool,
+    /// Specific sparse embedding preset to download
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sparse_embedding_model: Option<String>,
+    /// Download every late-interaction model preset
+    #[serde(default)]
+    pub all_late_interaction_models: bool,
+    /// Specific late-interaction preset to download
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub late_interaction_model: Option<String>,
+    /// Download every Whisper transcription model
+    #[serde(default)]
+    pub all_whisper_models: bool,
+    /// Specific Whisper model to download: tiny, base, small, medium or large_v3
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whisper_model: Option<String>,
     /// Download the default GLiNER NER model
     #[serde(default)]
     pub ner: bool,

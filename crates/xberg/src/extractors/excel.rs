@@ -382,14 +382,14 @@ impl ExcelExtractor {
                     image_preprocessing: None,
                     hierarchy: None,
                     is_blank: Some(false),
-                    layout_regions: None,
+                    layout_regions: Vec::new(),
                     speaker_notes: None,
                     section_name: None,
                     sheet_name: name_opt,
                     ocr_confidence: None,
                     native_content: None,
                     geometry: None,
-                    viewports: None,
+                    viewports: Vec::new(),
                 });
             } else {
                 let content = match name_opt.as_deref() {
@@ -405,14 +405,14 @@ impl ExcelExtractor {
                     image_preprocessing: None,
                     hierarchy: None,
                     is_blank: Some(true),
-                    layout_regions: None,
+                    layout_regions: Vec::new(),
                     speaker_notes: None,
                     section_name: None,
                     sheet_name: name_opt,
                     ocr_confidence: None,
                     native_content: None,
                     geometry: None,
-                    viewports: None,
+                    viewports: Vec::new(),
                 });
             }
         }

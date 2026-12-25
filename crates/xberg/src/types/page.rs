@@ -239,8 +239,8 @@ pub struct PageContent {
     ///
     /// Contains detected layout regions with class, confidence, bounding box,
     /// and area fraction. Only populated when layout detection is configured.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub layout_regions: Option<Vec<LayoutRegion>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layout_regions: Vec<LayoutRegion>,
 
     /// Speaker notes for this slide (PPTX only).
     ///
@@ -296,10 +296,9 @@ pub struct PageContent {
     /// Read for every PDF page regardless of `extract_vector_geometry`, because
     /// the entries are a page-level annotation aid rather than path output.
     /// `None` on every other format and on a page without `/VP`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "api", schema(nullable = false))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.5.0"))]
-    pub viewports: Option<Vec<super::annotations::PageViewport>>,
+    pub viewports: Vec<super::annotations::PageViewport>,
 }
 
 /// Aggregate OCR legibility score for a page, reported by the backend that produced its text.
@@ -652,14 +651,14 @@ mod binding_value_serde_tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 

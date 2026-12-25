@@ -11,15 +11,16 @@
 //! [`ChunkMetadata::node_ids`](crate::types::ChunkMetadata::node_ids).
 //!
 //! Node-to-chunk membership is the intersection of the chunk's byte range with the element
-//! ranges of the [`SourceMap`]. Without a map that is valid for the chunked text (a formatted or
-//! rewritten rendering), it is a textual containment check instead.
+//! ranges recorded in a [`SourceMap`](crate::types::source_map::SourceMap). Without ranges that
+//! are valid for the chunked text (an HTML, Djot or rewritten rendering), it is a textual
+//! containment check instead.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::node_text_trie::NodeTextTrie;
 use crate::types::document_structure::{ContentLayer, DocumentNode, DocumentStructure, NodeContent};
-use crate::types::source_map::SourceMap;
+use crate::types::source_map::SourceSpan;
 use crate::types::{BoundingBox, Chunk};
 
 /// Minimum trimmed node-text length considered for containment matching.
@@ -93,7 +94,7 @@ impl<'a> PageNodes<'a> {
 pub(crate) fn populate_page_span_bboxes_from_map(
     chunks: &mut [Chunk],
     structure: &DocumentStructure,
-    source_map: Option<&SourceMap>,
+    recorded: Option<RecordedRanges<'_>>,
 ) {
     let nodes_by_page = std::cell::OnceCell::new();
 
@@ -103,9 +104,16 @@ pub(crate) fn populate_page_span_bboxes_from_map(
         }
 
         // A chunk that reaches past the body holds definitions, which have no recorded range.
-        let mapped = source_map
-            .filter(|map| chunk.metadata.byte_end <= map.body_end)
-            .map(|map| nodes_in_range(structure, map, chunk.metadata.byte_start, chunk.metadata.byte_end));
+        let mapped = recorded
+            .filter(|ranges| chunk.metadata.byte_end <= ranges.end)
+            .map(|ranges| {
+                nodes_in_range(
+                    structure,
+                    ranges.spans,
+                    chunk.metadata.byte_start,
+                    chunk.metadata.byte_end,
+                )
+            });
 
         let mut matched_node_ids = Vec::new();
         for span in chunk.metadata.page_spans.iter_mut() {
@@ -129,17 +137,25 @@ pub(crate) fn populate_page_span_bboxes(chunks: &mut [Chunk], structure: &Docume
     populate_page_span_bboxes_from_map(chunks, structure, None);
 }
 
+/// The element ranges recorded in the chunked text.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RecordedRanges<'a> {
+    pub(crate) spans: &'a [SourceSpan],
+    /// A chunk that reaches past this offset holds text with no recorded range.
+    pub(crate) end: usize,
+}
+
 /// The body-layer nodes whose recorded text overlaps `start..end`, in text order. A heading's
 /// group and an admonition bring their first child, which carries the same element.
 fn nodes_in_range<'a>(
     structure: &'a DocumentStructure,
-    map: &SourceMap,
+    spans: &[SourceSpan],
     start: usize,
     end: usize,
 ) -> Vec<&'a DocumentNode> {
-    let first = map.spans.partition_point(|span| span.end <= start);
+    let first = spans.partition_point(|span| span.end <= start);
     let mut nodes = Vec::new();
-    for span in map.spans[first..].iter().take_while(|span| span.start < end) {
+    for span in spans[first..].iter().take_while(|span| span.start < end) {
         let Some(node) = span.node_index.and_then(|index| structure.nodes.get(index as usize)) else {
             continue;
         };

@@ -9,8 +9,7 @@ use std::time::Duration;
 use xberg::engine::Engine;
 use xberg::engine::seams::{CacheBackend, CacheKey};
 use xberg::plugins::{InternalDocumentExtractor, Plugin, register_document_extractor, unregister_document_extractor};
-use xberg::types::internal::InternalDocument;
-use xberg::types::internal_builder::InternalDocumentBuilder;
+use xberg::types::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::{ExtractInput, ExtractionConfig, FileExtractionConfig, OutputFormat};
 
 const PLUGIN: &str = "per-input-layout-2367";
@@ -69,9 +68,8 @@ impl InternalDocumentExtractor for Probe {
             batch_limit: config.max_concurrent_extractions,
         });
         self.observed.active.fetch_sub(1, Ordering::SeqCst);
-        let mut builder = InternalDocumentBuilder::new("test");
-        builder.push_paragraph(&identity, vec![], None, None);
-        let mut document = builder.build();
+        let mut document = InternalDocument::new("test");
+        document.push_element(InternalElement::text(ElementKind::Paragraph, identity.as_str(), 0));
         document.mime_type = mime.to_string();
         Ok(document)
     }
@@ -222,7 +220,7 @@ async fn omitted_options_inherit_default_false_without_affecting_legacy_inputs()
     let config = config(false);
     assert!(!ExtractionConfig::default().use_layout_for_markdown);
     let output = Engine::new_default()
-        .extract_batch(vec![item("inherit", None)], &config)
+        .extract_batch(vec![item("inherit", None)], &config, &Default::default())
         .await
         .unwrap();
     assert_output(&output, &["inherit"]);
@@ -244,7 +242,10 @@ async fn layout_override_preserves_existing_file_override_precedence() {
         strict_parse: Some(true),
         ..Default::default()
     });
-    let output = Engine::new_default().extract_batch(vec![input], &config).await.unwrap();
+    let output = Engine::new_default()
+        .extract_batch(vec![input], &config, &Default::default())
+        .await
+        .unwrap();
     assert_output(&output, &["precedence"]);
     let receipts = registered.receipts();
     assert_eq!(receipts.len(), 1);
@@ -272,6 +273,7 @@ async fn concurrent_mixed_options_remain_paired_with_the_original_input() {
                 item("b", Some(true)),
             ],
             &config,
+            &Default::default(),
         ),
     )
     .await
@@ -334,7 +336,7 @@ async fn batch_cache_distinguishes_effective_layout_options_before_lookup() {
     ));
     let run = async |setting: bool| {
         let output = engine
-            .extract_batch(vec![item("cache", Some(setting))], &config)
+            .extract_batch(vec![item("cache", Some(setting))], &config, &Default::default())
             .await
             .unwrap();
         assert!(output.errors.is_empty(), "{:?}", output.errors);

@@ -66,8 +66,40 @@ repositories are licensed BSD-3-Clause.
 | `cid_mappings/adobe_{cns1,gb1,japan1,korea1}.{rs,bin}` | `cid2code.txt`, <https://github.com/adobe-type-tools/cmap-resources> | `src/fonts/LICENSE-Adobe-CMap-Resources` |
 | `cns_euc/horizontal.rs`, `cns_euc/vertical.rs` | `CNS-EUC-H` and `CNS-EUC-V` CMaps, <https://github.com/adobe-type-tools/cmap-resources> | `src/fonts/LICENSE-Adobe-CMap-Resources` |
 
-No generator script for these tables is committed to this repository, and the
-upstream revision they were generated from is not recorded.
+### Matching upstream revisions
+
+No generator script for these tables is committed, and the revision they were
+originally generated from was not recorded. The revisions below were found by
+comparing the tables with upstream, so they say what the tables match, not what
+they were generated from.
+
+| Tables | Upstream file and revision | Result |
+|---|---|---|
+| `adobe_glyph_list/` | `agl-aglfn` `glyphlist.txt` at `4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6` | All 4281 names match |
+| `cid_mappings/adobe_gb1` | `cmap-resources` `Adobe-GB1-6/cid2code.txt` at `f5cf3bca7fdfeaceb77aa82847e974f2306c20b4` | Exact |
+| `cid_mappings/adobe_korea1` | `cmap-resources` `Adobe-Korea1-2/cid2code.txt` at the same revision | Exact |
+| `cid_mappings/adobe_cns1` | `cmap-resources` `Adobe-CNS1-7/cid2code.txt` at the same revision | No exact match: CID 551 differs |
+| `cid_mappings/adobe_japan1` | `cmap-resources` `Adobe-Japan1-7/cid2code.txt` at the same revision | No exact match: 30 CIDs differ |
+| `cns_euc/` | `cmap-resources` `Adobe-CNS1-7/CMap/CNS-EUC-H` and `-V` at the same revision | Exact, apart from the one-byte ASCII range, which `cns_euc/mod.rs` decodes itself |
+
+At every CID that differs in `adobe_cns1` and `adobe_japan1`, the table holds
+the first value of the UCS2 column, a radical, where the rule below takes the
+ideograph. Regenerating those two tables would therefore change extracted text.
+
+### Regenerating
+
+- `adobe_glyph_list/`: one `phf` entry per line of `glyphlist.txt`, mapping the
+  name to its first code point. The entries are split over `part01.rs` to
+  `part05.rs` to stay within the file size limit.
+- `cid_mappings/adobe_*.bin`: for each CID of `cid2code.txt`, take the values
+  of the `Uni*-UCS2` column, or the first value of the `Uni*-UTF32` column when
+  that is `*`. Drop the `v` suffix and values above U+FFFF. If a value outside
+  the radical blocks U+2E80 to U+2FDF remains, drop the radicals. Write the
+  first value left as a little-endian `u16` at index CID, with zero for a CID
+  that has none, up to the last mapped CID. Update the entry count and
+  fingerprint pinned by each table's test.
+- `cns_euc/`: the `cidrange` and `cidchar` entries of the CMap as sorted
+  `(first_code, last_code, first_cid)` tuples, without the one-byte range.
 
 The licence files are the upstream `LICENSE.md` of each repository, copied
 verbatim. The `agl-aglfn` `LICENSE.md` carries no copyright line, so

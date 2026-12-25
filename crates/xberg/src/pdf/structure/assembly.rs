@@ -6348,7 +6348,7 @@ mod tests {
             source_path: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
             image_kind: None,
             kind_confidence: None,
         }];
@@ -6397,7 +6397,7 @@ mod tests {
             source_path: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
             image_kind: None,
             kind_confidence: None,
         }

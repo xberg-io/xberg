@@ -655,7 +655,7 @@ fn output_format_name(format: &xberg::OutputFormat) -> &str {
         {
             name.as_str()
         }
-        xberg::OutputFormat::Custom(_) => "plain",
+        _ => "plain",
     }
 }
 

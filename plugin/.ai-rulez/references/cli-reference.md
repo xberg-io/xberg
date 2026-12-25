@@ -324,6 +324,10 @@ Which flags exist depends on the features in the build.
 - `--layout-model <name>` — Also download this layout model: `rt_detr` (always included), `pp_doc_layout_v3` or `pp_doc_layout_v4`
 - `--all-grammars`, `--grammar-groups <list>`, `--grammars <list>` — Tree-sitter grammars (comma-separated lists)
 - `--ner`, `--ner-model <model>`, `--all-ner-models` — GLiNER NER models
+- `--reranker-model <preset>`, `--all-reranker-models` — reranker models
+- `--sparse-embedding-model <preset>`, `--all-sparse-embedding-models` — sparse embedding models
+- `--late-interaction-model <preset>`, `--all-late-interaction-models` — late-interaction models
+- `--whisper-model <model>`, `--all-whisper-models` — Whisper transcription models
 - `--captioning-model <id>`, `--captioning-precision <precision>`, `--captioning-backend <backend>` — Local captioning candidate
 - `--classification-model <id>`, `--classification-precision <precision>`, `--classification-backend <backend>` — Local classification candidate
 - `--tessdata-model <fast,best>`, `--tessdata-languages <list>` — Tesseract model sets and languages (default: all pinned languages)

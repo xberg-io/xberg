@@ -6,7 +6,7 @@
 //! output even though every other renderer emits them.
 //!
 //! Run with:
-//!   cargo test -p xberg --features office --test issue_56_json_renderer_drops_element_kinds
+//!   cargo test -p xberg --lib builder_output_tests::issue_56_json_renderer_drops_element_kinds
 
 use serde_json::{Value, json};
 use xberg::rendering::render_json;

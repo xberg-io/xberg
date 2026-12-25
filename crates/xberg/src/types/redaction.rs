@@ -96,6 +96,7 @@ pub enum RedactionStrategy {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PiiCategory {
     /// Email address (e.g. `user@example.com`).
     Email,

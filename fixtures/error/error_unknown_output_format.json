@@ -1,0 +1,40 @@
+{
+  "id": "error_unknown_output_format",
+  "category": "error",
+  "description": "Error when the output format has no renderer",
+  "docs": {
+    "topic": "error",
+    "title": "Error when the output format has no renderer",
+    "description": "Error when the output format has no renderer",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "error",
+    "validation",
+    "output_format"
+  ],
+  "call": "extract",
+  "input": {
+    "kind": "bytes",
+    "bytes": [
+      81, 117, 97, 114, 116, 101, 114, 108, 121, 32, 114, 101, 112, 111, 114, 116, 46, 10
+    ],
+    "mime_type": "text/plain",
+    "filename": "report.txt"
+  },
+  "assertions": [
+    {
+      "type": "error",
+      "value": "unknown output format `markdwon`"
+    }
+  ],
+  "config": {
+    "output_format": "markdwon"
+  },
+  "skip": {
+    "languages": [
+      "kotlin_android"
+    ],
+    "reason": "The Kotlin OutputFormat deserializer rejects a custom name before extraction"
+  }
+}

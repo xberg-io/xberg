@@ -83,14 +83,14 @@ impl ContentBuilder {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes,
                 section_name,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             });
         }
     }

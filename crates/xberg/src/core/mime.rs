@@ -3065,7 +3065,8 @@ pub fn list_supported_formats() -> Vec<SupportedFormat> {
         tracing::warn!(%error, "failed to initialize document extractor registry before listing formats");
     }
 
-    let registry = crate::plugins::registry::get_document_extractor_registry();
+    // The catalogue takes no configuration, so it describes the default plugin set.
+    let registry = crate::plugins::set::default_plugin_set().extractors();
     let registry_guard = registry.read();
 
     let mut formats: Vec<SupportedFormat> = FORMATS

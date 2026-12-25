@@ -8864,14 +8864,14 @@ fn test_vlm_single_string_guard_clears_secondary_pages() {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         })
         .collect();
 
@@ -8899,14 +8899,14 @@ fn text_layer_page(page_number: u32, content: &str) -> crate::types::PageContent
         image_preprocessing: None,
         hierarchy: None,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }
 }
 
@@ -9230,14 +9230,14 @@ fn test_ocr_page_texts_update_is_blank_on_existing_pages() {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: Some(true),
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         })
         .collect();
 
@@ -9279,14 +9279,14 @@ fn test_ocr_scratch_pages_is_blank_set_from_content() {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             }
         })
         .collect();
@@ -10807,14 +10807,14 @@ fn should_attach_distinct_preprocessing_metadata_to_each_pdf_page() {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: Some(false),
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         },
         crate::types::PageContent {
             page_number: 2,
@@ -10824,14 +10824,14 @@ fn should_attach_distinct_preprocessing_metadata_to_each_pdf_page() {
             image_preprocessing: None,
             hierarchy: None,
             is_blank: Some(false),
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         },
     ]);
     let by_page = ahash::AHashMap::from([(1, preprocessing(150, 150)), (2, preprocessing(300, 300))]);
@@ -11926,14 +11926,14 @@ mod unread_page_blank_flag_tests {
             image_preprocessing: None,
             hierarchy: None,
             is_blank,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }
     }
 

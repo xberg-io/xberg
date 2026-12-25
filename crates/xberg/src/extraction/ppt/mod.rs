@@ -1262,7 +1262,7 @@ fn extract_blip_image(
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     })
 }
 

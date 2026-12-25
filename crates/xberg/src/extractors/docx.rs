@@ -1222,7 +1222,7 @@ fn drawing_image<R: std::io::Read + std::io::Seek>(
         kind_confidence: Some(kind_confidence),
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     }
 }
 
@@ -1739,14 +1739,14 @@ impl DocxExtractor {
                         image_preprocessing: None,
                         hierarchy: None,
                         is_blank: Some(is_blank),
-                        layout_regions: None,
+                        layout_regions: Vec::new(),
                         speaker_notes: None,
                         section_name: None,
                         sheet_name: None,
                         ocr_confidence: None,
                         native_content: None,
                         geometry: None,
-                        viewports: None,
+                        viewports: Vec::new(),
                     });
                 }
                 Some(pages)
@@ -1766,14 +1766,14 @@ impl DocxExtractor {
                     image_preprocessing: None,
                     hierarchy: None,
                     is_blank: Some(is_blank),
-                    layout_regions: None,
+                    layout_regions: Vec::new(),
                     speaker_notes: None,
                     section_name: None,
                     sheet_name: None,
                     ocr_confidence: None,
                     native_content: None,
                     geometry: None,
-                    viewports: None,
+                    viewports: Vec::new(),
                 }])
             }
         };
@@ -6871,6 +6871,37 @@ mod tests {
                 "word/media/bomb.png is larger than the configured max_content_size; the image was not read"
             )]
         );
+    }
+
+    #[tokio::test]
+    async fn test_docx_document_part_over_max_content_size_is_a_security_error() {
+        use crate::extraction::package::test_support::{pad_member, tight_limits};
+
+        let data = build_test_docx_with_files(FORGED_MEDIA_DOCUMENT_XML, &[]);
+        let config = ExtractionConfig {
+            security_limits: Some(tight_limits()),
+            ..Default::default()
+        };
+        let mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        let extractor = DocxExtractor::new();
+
+        extractor
+            .extract_content(&data, mime, &config)
+            .await
+            .expect("the unpadded package is within the limit");
+        let result = extractor
+            .extract_content(&pad_member(&data, "word/document.xml"), mime, &config)
+            .await;
+
+        match result {
+            Err(error @ crate::error::XbergError::Security { .. }) => assert!(
+                error
+                    .to_string()
+                    .contains("Content too large: 65537 bytes (max: 65536 bytes)"),
+                "unexpected message: {error}"
+            ),
+            other => panic!("expected a security error, got {:?}", other.map(|_| ())),
+        }
     }
 
     #[tokio::test]

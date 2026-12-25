@@ -295,6 +295,7 @@ pub enum ContentLayer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(tag = "node_type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum NodeContent {
     /// Document title.
     Title {
@@ -554,6 +555,7 @@ pub struct TextAnnotation {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(tag = "annotation_type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum AnnotationKind {
     /// Bold (strong) text formatting.
     #[default]

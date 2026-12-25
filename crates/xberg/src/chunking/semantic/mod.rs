@@ -767,8 +767,7 @@ mod tests {
     #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn semantic_chunks_are_source_spans_within_the_token_budget() {
-        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
-        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+        use crate::plugins::{Plugin, TokenizerBackend};
         use std::sync::Arc;
 
         struct WordTokenizer;
@@ -792,8 +791,8 @@ mod tests {
             }
         }
 
-        let _guard = TokenizerRegistryGuard::acquire();
-        register_tokenizer_backend(Arc::new(WordTokenizer)).unwrap();
+        let plugins = crate::plugins::set::PluginSet::isolated();
+        plugins.register_tokenizer_backend(Arc::new(WordTokenizer)).unwrap();
 
         let body = "Die Gr\u{fc}\u{df}e \u{65e5}\u{672c}\u{8a9e} \u{1f980} word. ".repeat(20);
         let text = format!("FIRST PART\n\n{body}\n\nSECOND PART\n\n{body}");
@@ -809,7 +808,16 @@ mod tests {
                 ..Default::default()
             };
 
-            let result = chunk_semantic(&text, &config, None).unwrap();
+            let result = chunk_semantic_until(
+                &plugins,
+                &text,
+                &config,
+                None,
+                crate::chunking::HeadingScope::Page.into(),
+                &|| false,
+                &Default::default(),
+            )
+            .unwrap();
 
             assert!(result.chunks.len() > 1, "{max_size}/{overlap}");
             for chunk in &result.chunks {

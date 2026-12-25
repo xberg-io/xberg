@@ -191,7 +191,7 @@ fn text_input() -> ExtractInput {
 
 async fn extract(engine: &Engine) -> String {
     let mut output = engine
-        .extract(text_input(), &caching_config())
+        .extract(text_input(), &caching_config(), &Default::default())
         .await
         .expect("extraction succeeds");
     assert!(output.errors.is_empty(), "{:?}", output.errors);
@@ -200,7 +200,7 @@ async fn extract(engine: &Engine) -> String {
 
 async fn extract_batch(engine: &Engine, input: ExtractInput) -> ExtractedDocument {
     let mut output = engine
-        .extract_batch(vec![input], &caching_config())
+        .extract_batch(vec![input], &caching_config(), &Default::default())
         .await
         .expect("batch succeeds");
     assert!(output.errors.is_empty(), "{:?}", output.errors);
@@ -456,7 +456,7 @@ mod tokenizer_registered_during_extraction {
         };
 
         let output = engine_with(&cache)
-            .extract(text_input(), &config)
+            .extract(text_input(), &config, &Default::default())
             .await
             .expect("extraction succeeds");
 

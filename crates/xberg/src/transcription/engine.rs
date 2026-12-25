@@ -361,7 +361,7 @@ fn build_session(
     shared_initializers: &[(String, std::sync::Arc<ort::value::DynValue>)],
 ) -> Result<Session, TranscriptionError> {
     crate::ort_discovery::ensure_ort_available();
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
+    let thread_budget = crate::ort_options::intra_thread_count(&crate::ort_options::ort_session_options());
 
     let mut builder = crate::ort_session::session_builder(acceleration, thread_budget, true)
         .map_err(TranscriptionError::from_ort_session)?

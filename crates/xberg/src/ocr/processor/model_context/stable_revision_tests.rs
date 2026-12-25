@@ -202,8 +202,8 @@ async fn read(
     }
     let input = ExtractInput::from_bytes(bytes.to_vec(), mime, None);
     let output = match route {
-        Route::Engine => engine.extract(input, config).await,
-        Route::Batch => engine.extract_batch(vec![input], config).await,
+        Route::Engine => engine.extract(input, config, &Default::default()).await,
+        Route::Batch => engine.extract_batch(vec![input], config, &Default::default()).await,
         Route::Uri => unreachable!(),
     }
     .unwrap();
@@ -260,9 +260,9 @@ async fn zero_mode_rejected_by_engine(batch: bool) {
     let engine = crate::engine::Engine::builder().build();
     let input = ExtractInput::from_bytes(PDF.to_vec(), "application/pdf", None);
     let result = if batch {
-        engine.extract_batch(vec![input], &config).await
+        engine.extract_batch(vec![input], &config, &Default::default()).await
     } else {
-        engine.extract(input, &config).await
+        engine.extract(input, &config, &Default::default()).await
     };
     let error = result.expect_err("OSD-only mode must not become a public text extraction mode");
     assert!(

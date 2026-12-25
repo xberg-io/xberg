@@ -520,6 +520,13 @@ mod tests {
     }
 
     #[test]
+    fn an_mrope_loop_that_reaches_its_token_limit_is_reported_truncated() {
+        let ids = run_mrope(3, &|_| false);
+        assert_eq!(ids.len(), 3);
+        assert!(crate::stopped_early(&ids, &[9]));
+    }
+
+    #[test]
     fn mrope_loop_stops_where_is_runaway_first_returns_true() {
         let ids = run_mrope(40, &|ids| ids.len() >= 16);
         assert_eq!(ids.len(), 16);

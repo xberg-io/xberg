@@ -13,7 +13,7 @@
 //! dangling marker with no way to resolve it.
 //!
 //! Run with:
-//!   cargo test -p xberg --test issue_288_footnote_definition_json
+//!   cargo test -p xberg --lib builder_output_tests::issue_288_footnote_definition_json
 
 use serde_json::{Value, json};
 use xberg::rendering::render_json;

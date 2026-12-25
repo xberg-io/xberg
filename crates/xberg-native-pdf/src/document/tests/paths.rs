@@ -649,6 +649,13 @@ fn bottom_pagination_query_requires_explicit_attachment_and_a_filled_rule() {
         (format!("{bottom} 0 g 70 90 144 0.5 re S EMC"), None, 1),
         (format!("{bottom} q 0 0 20 20 re W* n {rect} Q EMC"), None, 0),
         (format!("{bottom} {rect}"), None, 1),
+        (format!("{bottom} {rect} EMC Q"), None, 1),
+        (format!("q {bottom} {rect} EMC"), None, 1),
+        (
+            format!("q {bottom} q Q {rect} EMC Q"),
+            Some(Rect::new(70.0, 90.0, 144.0, 0.5)),
+            1,
+        ),
         (format!("/OC /Unresolved BDC {bottom} {rect} EMC EMC"), None, 1),
         (format!("/OC BMC {bottom} {rect} EMC EMC"), None, 1),
         (

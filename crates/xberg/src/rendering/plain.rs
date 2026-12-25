@@ -564,7 +564,7 @@ mod tests {
             kind_confidence: None,
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         };
         b.push_image(Some("A nice photo"), image, None, None);
         let doc = b.build();

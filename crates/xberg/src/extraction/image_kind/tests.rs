@@ -287,7 +287,7 @@ fn test_cluster_tiles_groups_adjacent_similar_tiles() {
             kind_confidence: Some(0.7),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
         ExtractedImage {
             data: bytes::Bytes::new(),
@@ -312,7 +312,7 @@ fn test_cluster_tiles_groups_adjacent_similar_tiles() {
             kind_confidence: Some(0.7),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
     ];
 
@@ -344,7 +344,7 @@ fn test_cluster_tiles_keeps_singletons_unclustered() {
         kind_confidence: Some(0.8),
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     }];
 
     cluster_tiles(&mut images);
@@ -379,7 +379,7 @@ fn test_cluster_tiles_separates_distant_tiles() {
             kind_confidence: Some(0.7),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
         ExtractedImage {
             data: bytes::Bytes::new(),
@@ -404,7 +404,7 @@ fn test_cluster_tiles_separates_distant_tiles() {
             kind_confidence: Some(0.7),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
     ];
 
@@ -435,7 +435,7 @@ fn test_cluster_tiles_separates_dissimilar_kinds() {
             kind_confidence: Some(0.8),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
         ExtractedImage {
             data: bytes::Bytes::new(),
@@ -455,7 +455,7 @@ fn test_cluster_tiles_separates_dissimilar_kinds() {
             kind_confidence: Some(0.8),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
     ];
 
@@ -486,7 +486,7 @@ fn test_cluster_tiles_falls_back_when_bounding_boxes_missing() {
             kind_confidence: Some(0.7),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
         ExtractedImage {
             data: bytes::Bytes::new(),
@@ -506,7 +506,7 @@ fn test_cluster_tiles_falls_back_when_bounding_boxes_missing() {
             kind_confidence: Some(0.7),
             cluster_id: None,
             caption: None,
-            qr_codes: None,
+            qr_codes: Vec::new(),
         },
     ];
 
@@ -618,7 +618,7 @@ fn test_cluster_tiles_is_deterministic() {
                 kind_confidence: Some(0.7),
                 cluster_id: None,
                 caption: None,
-                qr_codes: None,
+                qr_codes: Vec::new(),
             },
             ExtractedImage {
                 data: bytes::Bytes::new(),
@@ -638,7 +638,7 @@ fn test_cluster_tiles_is_deterministic() {
                 kind_confidence: Some(0.7),
                 cluster_id: None,
                 caption: None,
-                qr_codes: None,
+                qr_codes: Vec::new(),
             },
         ]
     };
@@ -697,7 +697,7 @@ fn test_cluster_tiles_isolates_clusters_per_page() {
                 kind_confidence: Some(0.7),
                 cluster_id: None,
                 caption: None,
-                qr_codes: None,
+                qr_codes: Vec::new(),
             });
         }
     }

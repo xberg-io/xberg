@@ -65,7 +65,7 @@ fn bench_cache_hit(criterion: &mut Criterion) {
     let input = ExtractInput::from_bytes(content.into_bytes(), "text/markdown", None);
     let extract = || -> ExtractionResult {
         runtime
-            .block_on(engine.extract(input.clone(), &config))
+            .block_on(engine.extract(input.clone(), &config, &Default::default()))
             .expect("benchmark extraction")
     };
 

@@ -330,14 +330,14 @@ fn page_content_for_test(
         image_preprocessing: None,
         hierarchy,
         is_blank: None,
-        layout_regions: None,
+        layout_regions: Vec::new(),
         speaker_notes: None,
         section_name: None,
         sheet_name: None,
         ocr_confidence: None,
         native_content: None,
         geometry: None,
-        viewports: None,
+        viewports: Vec::new(),
     }
 }
 
@@ -447,7 +447,7 @@ fn test_transform_with_tables_and_images() {
         kind_confidence: None,
         cluster_id: None,
         caption: None,
-        qr_codes: None,
+        qr_codes: Vec::new(),
     };
 
     let mut page = page_content_for_test(1, "Some text", None);
@@ -640,14 +640,14 @@ fn test_body_hierarchy_blocks_get_coordinates() {
                 ],
             }),
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }]),
         ..Default::default()
     };
@@ -710,14 +710,14 @@ fn test_body_hierarchy_without_bbox_emits_once_without_coordinates() {
                 }],
             }),
             is_blank: None,
-            layout_regions: None,
+            layout_regions: Vec::new(),
             speaker_notes: None,
             section_name: None,
             sheet_name: None,
             ocr_confidence: None,
             native_content: None,
             geometry: None,
-            viewports: None,
+            viewports: Vec::new(),
         }]),
         ..Default::default()
     };

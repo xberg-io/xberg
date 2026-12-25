@@ -189,9 +189,9 @@ pub(crate) mod model_stager;
 pub mod deepseek_ocr_backend;
 
 pub use config::{
-    CandleDeepseekOcrDtype, CandleDevicePreference, CandleModelId, CandleOcrConfig, CandleTrocrVariant,
-    DeepseekOcrBackendOptions, GlmOcrBackendOptions, GlmOcrLayoutMode, GlmOcrTaskKind, PaddleOcrVlBackendOptions,
-    PaddleOcrVlTaskKind, TrocrBackendOptions,
+    CandleDeepseekOcrDtype, CandleDevicePreference, CandleTrocrVariant, DeepseekOcrBackendOptions,
+    GlmOcrBackendOptions, GlmOcrLayoutMode, GlmOcrTaskKind, PaddleOcrVlBackendOptions, PaddleOcrVlTaskKind,
+    TrocrBackendOptions,
 };
 
 /// Bound the resident engines of every Candle OCR pool, or lift the bound with `None`.

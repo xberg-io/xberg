@@ -179,7 +179,7 @@ async fn a_failed_item_does_not_mark_the_next_item_of_its_batch_child() {
     };
     let batch = crate::engine::Engine::builder()
         .build()
-        .extract_batch(inputs, &config)
+        .extract_batch(inputs, &config, &Default::default())
         .await;
     crate::plugins::unregister_post_processor("stage-failure-first-batch-item").unwrap();
 

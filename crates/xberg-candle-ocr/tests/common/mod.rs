@@ -2,17 +2,15 @@
 
 use std::path::PathBuf;
 
-use xberg_candle_ocr::artifacts::ArtifactRequest;
+use xberg_candle_ocr::artifacts::{ArtifactRequest, ResolveError};
 
-pub(crate) fn resolve(request: &ArtifactRequest<'_>) -> Result<PathBuf, String> {
-    let api = hf_hub::HFClientBuilder::new()
-        .build_sync()
-        .map_err(|error| error.to_string())?;
+pub(crate) fn resolve(request: &ArtifactRequest<'_>) -> Result<PathBuf, ResolveError> {
+    let api = hf_hub::HFClientBuilder::new().build_sync()?;
     let (owner, name) = hf_hub::split_id(request.repo_id);
-    api.model(owner, name)
+    Ok(api
+        .model(owner, name)
         .download_file()
         .filename(request.filename)
         .revision(request.revision)
-        .send()
-        .map_err(|error| error.to_string())
+        .send()?)
 }

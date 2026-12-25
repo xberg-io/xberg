@@ -312,7 +312,7 @@ pub async fn classify_pages(result: &mut ExtractedDocument, config: &PageClassif
 
     warn_skipped_pages(result, classifications.len(), total_pages, config);
     if !classifications.is_empty() {
-        result.page_classifications = Some(classifications);
+        result.page_classifications = classifications;
     }
     if !usages.is_empty() {
         result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
@@ -788,7 +788,7 @@ mod tests {
         let usage = result.llm_usage.expect("the two answered pages were billed");
         assert_eq!(usage.len(), 2);
         assert!(usage.iter().all(|entry| entry.source == "page_classification"));
-        assert!(result.page_classifications.is_none());
+        assert!(result.page_classifications.is_empty());
     }
 
     fn three_page_document() -> ExtractedDocument {
@@ -839,7 +839,6 @@ mod tests {
         assert_eq!(client.sources().len(), 2);
         let pages: Vec<u32> = result
             .page_classifications
-            .expect("classifications")
             .iter()
             .map(|page| page.page_number)
             .collect();

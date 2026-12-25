@@ -1,11 +1,6 @@
-//! NER model download commands.
-//!
-//! Eagerly fetches GLiNER ONNX models into the standard Hugging Face Hub
-//! cache so air-gapped / container-pre-bake workflows do not need a network
-//! call at inference time.
+//! NER model selection for `cache warm`.
 
-use anyhow::{Context, Result};
-use std::path::PathBuf;
+use anyhow::Result;
 
 use crate::exit::{CliError, CliExit};
 
@@ -38,21 +33,6 @@ pub fn select_models(ner: bool, models: Vec<String>, all: bool) -> Result<Vec<St
     }
 
     Ok(to_download)
-}
-
-/// Download selected GLiNER NER models and return human-readable result labels.
-///
-/// `cache_dir`, when provided, is an explicit Hugging Face Hub cache root. A
-/// missing value preserves the standard `HF_HUB_CACHE` / `HF_HOME` behavior.
-pub fn download_models(models: &[String], cache_dir: Option<PathBuf>) -> Result<Vec<String>> {
-    let mut downloaded: Vec<String> = Vec::with_capacity(models.len());
-    for repo in models {
-        let path = xberg::text::ner::download_model(repo, cache_dir.clone())
-            .with_context(|| format!("Failed to download NER model '{repo}'"))?;
-        downloaded.push(format!("{repo} -> {} (Hugging Face cache)", path.display()));
-    }
-
-    Ok(downloaded)
 }
 
 #[cfg(test)]

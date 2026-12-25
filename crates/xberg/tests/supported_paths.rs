@@ -176,7 +176,7 @@ fn document_payloads_deserialize_in_every_build() {
     value["code_intelligence"] = serde_json::json!({ "language": "python" });
 
     let document: xberg::ExtractedDocument = serde_json::from_value(value.clone()).expect("a full document");
-    let keywords: &[xberg::Keyword] = document.extracted_keywords.as_deref().expect("keywords");
+    let keywords: &[xberg::Keyword] = &document.extracted_keywords;
     assert_eq!(keywords[0].algorithm, xberg::KeywordAlgorithm::Rake);
     let confidence: xberg::ExtractionConfidence = document.extraction_confidence.expect("confidence");
     assert_eq!(confidence.schema_compliance, xberg::SchemaCompliance::AllValid);
@@ -584,6 +584,14 @@ fn model_cache_warm_up() {
     let warm: fn(&WarmOptions) -> Result<WarmReport, WarmError> = warm;
     let report = warm(&WarmOptions::default()).expect("nothing to fetch");
     assert!(report.models.is_empty());
+}
+
+#[cfg(feature = "transcription")]
+#[test]
+fn whisper_warm_up_models() {
+    use xberg::service::cache_admin::WHISPER_MODELS;
+
+    assert_eq!(WHISPER_MODELS.len(), 5);
 }
 
 #[test]

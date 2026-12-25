@@ -1294,6 +1294,15 @@ fn derive(
     {
         map.set_formatted_pages(formatted, boundaries);
     }
+    // Node ids are the only reader, so a result without a document structure skips the render. ~keep
+    #[cfg(feature = "chunking")]
+    if include_document_structure
+        && output_format == crate::core::config::OutputFormat::Markdown
+        && let Some((map, formatted)) = plain_source_map.as_mut().zip(formatted_content.as_deref())
+        && let Some(ranges) = markdown_element_ranges(&doc, formatted)
+    {
+        map.set_formatted_elements(formatted, &ranges);
+    }
 
     // `content`, the plain rendering, is the output the caller gets exactly when the caller
     // gets this document and `formatted_content` is `None`: plain output, or a custom format
@@ -1366,8 +1375,6 @@ fn derive(
         &ocr_page_coordinate_frames,
         &pdf_page_coordinate_frames,
     );
-    let pdf_page_coordinate_frames = (!pdf_page_coordinate_frames.is_empty()).then_some(pdf_page_coordinate_frames);
-    let ocr_page_coordinate_frames = (!ocr_page_coordinate_frames.is_empty()).then_some(ocr_page_coordinate_frames);
 
     let metadata = doc.metadata;
 
@@ -1449,6 +1456,32 @@ fn build_source_map(
         })
         .collect();
     crate::types::source_map::SourceMap::new(content, spans.body_end, source_spans)
+}
+
+/// The byte range of each element in `formatted`, the Markdown rendering of `doc`, as
+/// `(element, start, end)` in text order. `None` when the renderer cannot mark every element
+/// without changing the text.
+#[cfg(feature = "chunking")]
+fn markdown_element_ranges(doc: &InternalDocument, formatted: &str) -> Option<Vec<(u32, usize, usize)>> {
+    // A page of its own for each element makes the page renderer mark every element. ~keep
+    let element_as_page: Vec<Option<u32>> = (0..doc.elements.len()).map(|index| u32::try_from(index).ok()).collect();
+    let (rendered, segments) = crate::rendering::render_markdown_paged(doc, &element_as_page);
+    if rendered != formatted {
+        return None;
+    }
+    let mut ranges: Vec<(u32, usize, usize)> = segments?
+        .ranges
+        .into_iter()
+        .flat_map(|(element, ranges)| ranges.into_iter().map(move |(start, end)| (element, start, end)))
+        .filter_map(|(element, start, end)| {
+            let text = formatted.get(start..end)?;
+            let start = start + (text.len() - text.trim_start().len());
+            let trimmed_len = text.trim().len();
+            (trimmed_len > 0).then_some((element, start, start + trimmed_len))
+        })
+        .collect();
+    ranges.sort_unstable_by_key(|&(_, start, _)| start);
+    Some(ranges)
 }
 
 /// Map source format identifiers to MIME types.

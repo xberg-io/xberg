@@ -248,6 +248,7 @@ fn shared_png(data: &Arc<Vec<u8>>) -> Bytes {
 
 /// OCR backend types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize, serde::Serialize)]
+#[non_exhaustive]
 pub enum OcrBackendType {
     /// Tesseract OCR (native Rust binding)
     #[default]
@@ -732,16 +733,14 @@ pub trait OcrBackend: Plugin {
     /// every field. Override it to set only the fields that differ, for example
     /// `OcrCapabilities { table_detection: true, ..Default::default() }`.
     ///
-    /// The default reads the per-capability hooks below, which exist only so a plugin written in
-    /// another language against the five-method API keeps working: the generated bridges bind the
-    /// old method names and inherit this default, which maps them. Rust backends override this
-    /// method instead, and Rust callers read it: the hooks of a built-in backend return the
-    /// defaults.
+    /// The default reads the per-capability hooks below, which are how a backend written in
+    /// another language declares its capabilities: the generated bridges bind those method
+    /// names and inherit this default. Rust backends override this method instead, and Rust
+    /// callers read it: the hooks of a built-in backend return the defaults.
     ///
     /// Excluded from the polyglot binding surface: a generated host interface would require it, so
     /// every existing plugin would stop compiling.
     #[cfg_attr(alef, alef(skip))]
-    #[allow(deprecated)]
     fn capabilities(&self) -> OcrCapabilities {
         OcrCapabilities {
             table_detection: self.supports_table_detection(),
@@ -753,72 +752,32 @@ pub trait OcrBackend: Plugin {
         }
     }
 
-    /// Host-language compatibility hook for [`OcrCapabilities::table_detection`]; Rust backends
-    /// override [`OcrBackend::capabilities`] instead.
-    #[cfg_attr(not(alef), doc(hidden))]
-    #[cfg_attr(
-        not(alef),
-        deprecated(
-            since = "2.0.0",
-            note = "read `capabilities()`, which every built-in backend overrides"
-        )
-    )]
+    /// The host-language hook for [`OcrCapabilities::table_detection`]: a backend written in another
+    /// language declares it here. Rust backends override [`OcrBackend::capabilities`] instead.
     fn supports_table_detection(&self) -> bool {
         OcrCapabilities::default().table_detection
     }
 
-    /// Host-language compatibility hook for [`OcrCapabilities::document_processing`]; Rust
-    /// backends override [`OcrBackend::capabilities`] instead.
-    #[cfg_attr(not(alef), doc(hidden))]
-    #[cfg_attr(
-        not(alef),
-        deprecated(
-            since = "2.0.0",
-            note = "read `capabilities()`, which every built-in backend overrides"
-        )
-    )]
+    /// The host-language hook for [`OcrCapabilities::document_processing`]: a backend written in another
+    /// language declares it here. Rust backends override [`OcrBackend::capabilities`] instead.
     fn supports_document_processing(&self) -> bool {
         OcrCapabilities::default().document_processing
     }
 
-    /// Host-language compatibility hook for [`OcrCapabilities::emits_structured_markdown`]; Rust
-    /// backends override [`OcrBackend::capabilities`] instead.
-    #[cfg_attr(not(alef), doc(hidden))]
-    #[cfg_attr(
-        not(alef),
-        deprecated(
-            since = "2.0.0",
-            note = "read `capabilities()`, which every built-in backend overrides"
-        )
-    )]
+    /// The host-language hook for [`OcrCapabilities::emits_structured_markdown`]: a backend written in another
+    /// language declares it here. Rust backends override [`OcrBackend::capabilities`] instead.
     fn emits_structured_markdown(&self) -> bool {
         OcrCapabilities::default().emits_structured_markdown
     }
 
-    /// Host-language compatibility hook for [`OcrCapabilities::confidence_semantics`]; Rust
-    /// backends override [`OcrBackend::capabilities`] instead.
-    #[cfg_attr(not(alef), doc(hidden))]
-    #[cfg_attr(
-        not(alef),
-        deprecated(
-            since = "2.0.0",
-            note = "read `capabilities()`, which every built-in backend overrides"
-        )
-    )]
+    /// The host-language hook for [`OcrCapabilities::confidence_semantics`]: a backend written in another
+    /// language declares it here. Rust backends override [`OcrBackend::capabilities`] instead.
     fn confidence_semantics(&self) -> ConfidenceSemantics {
         OcrCapabilities::default().confidence_semantics
     }
 
-    /// Host-language compatibility hook for [`OcrCapabilities::page_orientation_handling`]; Rust
-    /// backends override [`OcrBackend::capabilities`] instead.
-    #[cfg_attr(not(alef), doc(hidden))]
-    #[cfg_attr(
-        not(alef),
-        deprecated(
-            since = "2.0.0",
-            note = "read `capabilities()`, which every built-in backend overrides"
-        )
-    )]
+    /// The host-language hook for [`OcrCapabilities::page_orientation_handling`]: a backend written in another
+    /// language declares it here. Rust backends override [`OcrBackend::capabilities`] instead.
     fn page_orientation_handling(&self) -> PageOrientationHandling {
         OcrCapabilities::default().page_orientation_handling
     }

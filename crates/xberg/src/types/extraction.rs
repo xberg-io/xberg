@@ -153,7 +153,11 @@ pub struct ExtractedDocument {
     /// Tables extracted from the document, each with structured cell data.
     // Held as `Arc<Table>` so the same allocation is shared with `PageContent::tables`;
     // serializes as a plain array of tables. ~keep
-    #[serde(with = "super::serde_helpers::serde_vec_arc")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "super::serde_helpers::serde_vec_arc"
+    )]
     #[cfg_attr(feature = "api", schema(value_type = Vec<Table>))]
     pub tables: Vec<Arc<Table>>,
 
@@ -172,12 +176,12 @@ pub struct ExtractedDocument {
     /// Structured per-language detection results: confidence, document share, script,
     /// and reliability, alongside the ISO-code-only `detected_languages` (#261).
     ///
-    /// One entry per language in `detected_languages`, in the same order. `None` under
-    /// the same conditions as `detected_languages`: detection disabled, empty input
+    /// One entry per language in `detected_languages`, in the same order. Empty under
+    /// the same conditions that leave `detected_languages` unset: detection disabled, empty input
     /// text, or no language met the configured `min_confidence`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
-    pub detected_language_confidences: Option<Vec<LanguageConfidence>>,
+    pub detected_language_confidences: Vec<LanguageConfidence>,
 
     /// Text chunks when chunking is enabled.
     ///
@@ -207,22 +211,20 @@ pub struct ExtractedDocument {
     /// One record per page whose MediaBox yields a valid extent and whose `/Rotate` is absent
     /// or malformed-free. Each record carries the MediaBox lower-left origin, unswapped extent
     /// and clockwise rotation; the same records are dual-written to
-    /// `metadata.additional["pdf_page_coordinate_frames"]` through 2.0. `None` when the
+    /// `metadata.additional["pdf_page_coordinate_frames"]` through 2.0. Empty when the
     /// document has no PDF pages.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "api", schema(nullable = false))]
-    pub pdf_page_coordinate_frames: Option<Vec<super::PdfPageCoordinateFrame>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_page_coordinate_frames: Vec<super::PdfPageCoordinateFrame>,
 
     /// Typed per-page OCR processed-raster coordinate frames.
     ///
     /// One record per OCR page with public elements, sorted by page number. Each record names
     /// the pixel dimensions a consumer joins to `ocr_elements` through each element's
     /// `page_number`; the same records are dual-written to
-    /// `metadata.additional["ocr_page_coordinate_frames"]` through 2.0. `None` when no OCR
+    /// `metadata.additional["ocr_page_coordinate_frames"]` through 2.0. Empty when no OCR
     /// page exposes a frame.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "api", schema(nullable = false))]
-    pub ocr_page_coordinate_frames: Option<Vec<super::OcrPageCoordinateFrame>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ocr_page_coordinate_frames: Vec<super::OcrPageCoordinateFrame>,
 
     /// Semantic elements when element-based result format is enabled.
     ///
@@ -278,9 +280,8 @@ pub struct ExtractedDocument {
     /// When keyword extraction (RAKE or YAKE) is configured, this field contains
     /// the extracted keywords with scores, algorithm info, and position data.
     /// Previously stored in `metadata.additional["keywords"]`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub extracted_keywords: Option<Vec<super::keywords::Keyword>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extracted_keywords: Vec<super::keywords::Keyword>,
 
     /// Text cleanliness/readability score from quality analysis.
     ///
@@ -422,10 +423,9 @@ pub struct ExtractedDocument {
 
     /// Per-page classifications produced by the page-classification post-processor.
     ///
-    /// `None` when classification is not configured.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    pub page_classifications: Option<Vec<super::classification::PageClassification>>,
+    /// Empty when classification is not configured.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_classifications: Vec<super::classification::PageClassification>,
 
     /// Audit report of redactions applied by the redaction post-processor.
     ///
@@ -613,6 +613,7 @@ pub struct LlmUsage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ChunkType {
     /// Section heading or document title.
     Heading,
@@ -832,6 +833,7 @@ pub struct PageSpan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ImageKind {
     /// Photographic image (natural scene, photograph)
     Photograph,
@@ -960,10 +962,9 @@ pub struct ExtractedImage {
     /// QR codes decoded from this image, when QR detection is enabled.
     ///
     /// Populated by the QR post-processor (`crates/xberg/src/extractors/qr.rs`) via
-    /// the pure-Rust `rqrr` decoder. `None` when QR detection is disabled; an empty
-    /// `Some(vec![])` when detection ran but found nothing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub qr_codes: Option<Vec<super::qr::QrCode>>,
+    /// the pure-Rust `rqrr` decoder. Empty when QR detection is disabled or found nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qr_codes: Vec<super::qr::QrCode>,
 }
 
 /// Result-shape selection for extraction results.
@@ -988,6 +989,7 @@ pub enum ResultFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ElementType {
     /// Document title
     Title,
@@ -1033,14 +1035,19 @@ pub struct BoundingBox {
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct ElementMetadata {
     /// Page number (1-indexed)
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub page_number: Option<u32>,
     /// Source filename. Element transformation leaves this unset; the document title is in `metadata.title`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub filename: Option<String>,
     /// Bounding box coordinates if available
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub coordinates: Option<BoundingBox>,
     /// Position index in the element sequence
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub element_index: Option<usize>,
     /// Additional custom metadata
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub additional: HashMap<String, String>,
 }
 
@@ -1102,6 +1109,42 @@ impl super::tables::Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_collections_are_omitted_from_the_result_model() {
+        let document = serde_json::to_value(ExtractedDocument::default()).expect("serialize");
+        for field in [
+            "tables",
+            "detected_language_confidences",
+            "pdf_page_coordinate_frames",
+            "ocr_page_coordinate_frames",
+            "extracted_keywords",
+            "page_classifications",
+        ] {
+            assert_eq!(document.get(field), None, "{field}");
+        }
+        let read: ExtractedDocument = serde_json::from_value(document).expect("deserialize");
+        assert_eq!(read.tables.len(), 0);
+
+        let page: PageContent =
+            serde_json::from_value(serde_json::json!({ "page_number": 1, "content": "" })).expect("deserialize");
+        assert_eq!(
+            serde_json::to_value(&page).expect("serialize"),
+            serde_json::json!({ "page_number": 1, "content": "" })
+        );
+
+        let metadata = ElementMetadata {
+            page_number: None,
+            filename: None,
+            coordinates: None,
+            element_index: None,
+            additional: Default::default(),
+        };
+        let empty = serde_json::to_value(metadata).expect("serialize");
+        assert_eq!(empty, serde_json::json!({}));
+        let read: ElementMetadata = serde_json::from_value(empty).expect("deserialize");
+        assert_eq!(read.additional.len(), 0);
+    }
 
     #[test]
     fn element_identifier_round_trips_on_the_public_wire() {

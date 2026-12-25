@@ -60,7 +60,7 @@ async fn fetched_batch_inputs_are_converted_together_and_kept_in_order() {
     ];
 
     let output = crate::engine::Engine::new_default()
-        .extract_batch(inputs, &config)
+        .extract_batch(inputs, &config, &Default::default())
         .await
         .unwrap();
 

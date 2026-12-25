@@ -1168,6 +1168,25 @@ mod tests {
     }
 
     #[test]
+    fn a_part_is_found_by_any_case_and_separator_and_left_out_over_the_limit() {
+        use std::io::Write as _;
+
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        writer
+            .start_file("XL\\Workbook.xml", zip::write::SimpleFileOptions::default())
+            .expect("start member");
+        writer.write_all(b"abcd").expect("write member");
+        let data = writer.finish().expect("finish archive").into_inner();
+        let mut archive = zip::ZipArchive::new(Cursor::new(data)).expect("open archive");
+
+        assert_eq!(
+            read_zip_member(&mut archive, "xl/workbook.xml", 4),
+            Some(b"abcd".to_vec())
+        );
+        assert_eq!(read_zip_member(&mut archive, "xl/workbook.xml", 3), None);
+    }
+
+    #[test]
     fn should_drop_hidden_rows_and_columns() {
         let mut visibility = SheetVisibilityHints::default();
         visibility.hidden_rows.insert(0);

@@ -414,7 +414,11 @@ async fn extract_py_local_uri_returns_source_code_mime() {
     };
 
     let output = crate::engine::Engine::new_default()
-        .extract(ExtractInput::from_uri(path.to_string_lossy()), &config)
+        .extract(
+            ExtractInput::from_uri(path.to_string_lossy()),
+            &config,
+            &Default::default(),
+        )
         .await
         .unwrap();
 

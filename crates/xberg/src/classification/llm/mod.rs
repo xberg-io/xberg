@@ -159,7 +159,7 @@ pub(crate) async fn classify_document_onto(
 
     page_classifier::warn_skipped_pages(result, classifications.len(), total_pages, config);
     if !classifications.is_empty() {
-        result.page_classifications = Some(classifications);
+        result.page_classifications = classifications;
     }
     if !usages.is_empty() {
         result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
@@ -302,14 +302,14 @@ mod tests {
                 image_preprocessing: None,
                 hierarchy: None,
                 is_blank: None,
-                layout_regions: None,
+                layout_regions: Vec::new(),
                 speaker_notes: None,
                 section_name: None,
                 sheet_name: None,
                 ocr_confidence: None,
                 native_content: None,
                 geometry: None,
-                viewports: None,
+                viewports: Vec::new(),
             })
             .collect();
         crate::types::ExtractedDocument {
@@ -356,7 +356,6 @@ mod tests {
         assert_eq!(borrowed.sources().len(), 2);
         let pages: Vec<u32> = result
             .page_classifications
-            .expect("classifications")
             .iter()
             .map(|page| page.page_number)
             .collect();
