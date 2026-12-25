@@ -220,8 +220,9 @@ pub(super) fn tatr_unavailable_warning(
     layout_detections: Option<&[crate::layout::DetectionResult]>,
     model_held: bool,
 ) -> Option<crate::types::ProcessingWarning> {
-    (!model_held && pdf_ocr_needs_table_model(config, layout_detections))
-        .then(|| crate::layout::table_model_unavailable_warning("pdf_tables", "TATR"))
+    (!model_held && pdf_ocr_needs_table_model(config, layout_detections)).then(|| {
+        crate::layout::table_model_unavailable_warning("pdf_tables", "TATR", config.resolved_layout_acceleration())
+    })
 }
 
 /// GH#1789's numeric-token repair, applied to every string representation of an OCR'd page that
@@ -2118,7 +2119,7 @@ async fn select_mixed_ocr_pages(
     if probing_hidden_layer {
         let byte_limit = super::hidden_layer::preview_byte_limit(config);
         let probe_doc = std::sync::Arc::clone(&render_doc);
-        let cancel = config.cancel_token.clone();
+        let cancel = config.runtime.cancel_token.clone();
         let page_limit = super::hidden_layer::preview_page_limit(config);
         let work_budget = super::hidden_layer::PreviewWorkBudget::new(config);
         // An audited page whose invisible layer covers its picture is read only when the
@@ -2196,84 +2197,83 @@ async fn resolve_mixed_ocr_layout(
     let mut layout_raster_dpis = crate::pdf::render::OcrRasterDpis::new();
     #[cfg(feature = "formula-recognition")]
     let mut layout_acceleration = None;
-    let (inputs, warning, glyph_drop_warnings): MixedLayoutOutcome = if let MixedLayoutInputs::Prepared(_) =
-        layout_inputs
-    {
-        (None, None, Vec::new())
-    } else if let Some(layout_config) = config.resolved_layout_config() {
-        let layout_thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
-        let default_security_limits = crate::extractors::security::SecurityLimits::default();
-        let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-        let selected_layout_pages = match layout_inputs {
-            MixedLayoutInputs::Resolve(pages) => pages,
-            MixedLayoutInputs::Prepared(_) => None,
-        };
-        match super::super::layout_runner::run_layout_for_ocr_with_pages(
-            content,
-            layout_config.as_ref(),
-            layout_thread_budget,
-            security_limits,
-            config.images.as_ref(),
-            selected_layout_pages,
-            pdf_reopen(config),
-            config.cancel_token.as_ref(),
-        )
-        .await
-        {
-            Ok((
-                super::super::layout_runner::LayoutAttempt {
-                    output:
-                        super::super::layout_runner::LayoutRunOutput {
-                            data: Some((images, _, _, detections)),
-                            raster_dpis,
-                            ..
-                        },
-                    #[cfg(feature = "formula-recognition")]
-                    acceleration_override,
-                    warning,
-                    ..
-                },
-                glyph_drop_warnings,
-            )) => {
-                layout_raster_dpis = raster_dpis;
-                #[cfg(feature = "formula-recognition")]
-                {
-                    layout_acceleration = acceleration_override;
-                }
-                (
-                    Some(super::super::prepare_ocr_layout_inputs(images, detections)),
-                    warning,
+    let (inputs, warning, glyph_drop_warnings): MixedLayoutOutcome =
+        if let MixedLayoutInputs::Prepared(_) = layout_inputs {
+            (None, None, Vec::new())
+        } else if let Some(layout_config) = config.resolved_layout_config() {
+            let layout_thread_budget = config.thread_budget();
+            let default_security_limits = crate::extractors::security::SecurityLimits::default();
+            let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
+            let selected_layout_pages = match layout_inputs {
+                MixedLayoutInputs::Resolve(pages) => pages,
+                MixedLayoutInputs::Prepared(_) => None,
+            };
+            match super::super::layout_runner::run_layout_for_ocr_with_pages(
+                content,
+                layout_config.as_ref(),
+                layout_thread_budget,
+                security_limits,
+                config.images.as_ref(),
+                selected_layout_pages,
+                pdf_reopen(config),
+                config.runtime.cancel_token.as_ref(),
+            )
+            .await
+            {
+                Ok((
+                    super::super::layout_runner::LayoutAttempt {
+                        output:
+                            super::super::layout_runner::LayoutRunOutput {
+                                data: Some((images, _, _, detections)),
+                                raster_dpis,
+                                ..
+                            },
+                        #[cfg(feature = "formula-recognition")]
+                        acceleration_override,
+                        warning,
+                        ..
+                    },
                     glyph_drop_warnings,
-                )
+                )) => {
+                    layout_raster_dpis = raster_dpis;
+                    #[cfg(feature = "formula-recognition")]
+                    {
+                        layout_acceleration = acceleration_override;
+                    }
+                    (
+                        Some(super::super::prepare_ocr_layout_inputs(images, detections)),
+                        warning,
+                        glyph_drop_warnings,
+                    )
+                }
+                Ok((
+                    super::super::layout_runner::LayoutAttempt {
+                        output: super::super::layout_runner::LayoutRunOutput { data: None, .. },
+                        warning,
+                        ..
+                    },
+                    glyph_drop_warnings,
+                )) => {
+                    tracing::info!(
+                        "OCR layout (mixed route): layout gate skipped every page, continuing without layout assembly"
+                    );
+                    (None, warning, glyph_drop_warnings)
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        error = %error,
+                        "OCR layout detection failed for mixed OCR route; continuing without layout assembly"
+                    );
+                    (
+                        None,
+                        Some(super::super::layout_runner::layout_failure_warning(&error)),
+                        Vec::new(),
+                    )
+                }
             }
-            Ok((
-                super::super::layout_runner::LayoutAttempt {
-                    output: super::super::layout_runner::LayoutRunOutput { data: None, .. },
-                    warning,
-                    ..
-                },
-                glyph_drop_warnings,
-            )) => {
-                tracing::info!(
-                    "OCR layout (mixed route): layout gate skipped every page, continuing without layout assembly"
-                );
-                (None, warning, glyph_drop_warnings)
-            }
-            Err(error) => {
-                tracing::warn!(
-                    error = %error,
-                    "OCR layout detection failed for mixed OCR route; continuing without layout assembly"
-                );
-                (
-                    None,
-                    Some(super::super::layout_runner::layout_failure_warning(&error)),
-                    Vec::new(),
-                )
-            }
-        }
-    } else {
-        (None, None, Vec::new())
-    };
+        } else {
+            (None, None, Vec::new())
+        };
     ResolvedMixedLayout {
         raster_dpis: layout_raster_dpis,
         inputs,
@@ -2308,7 +2308,7 @@ fn resolve_mixed_ocr_routing(
             ..Default::default()
         };
         if !mixed_route_layout_active && !structured {
-            tesseract.output_format = "text".to_owned();
+            tesseract.output_format = crate::types::TesseractOutputFormat::Text;
         }
         ocr_config_resolved.tesseract_config = Some(tesseract);
     }
@@ -2489,7 +2489,7 @@ async fn resolve_mixed_batch_size(
     preprocessing_render_dpi: Option<i32>,
     recognition_sessions: Option<usize>,
 ) -> usize {
-    let configured_batch_size = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let configured_batch_size = config.thread_budget();
     let render_page_cap = config
         .security_limits
         .as_ref()
@@ -2646,6 +2646,7 @@ impl MixedOcrContext<'_> {
     async fn run_page_batches(&mut self) -> OcrRunResult<()> {
         let page_loop = self
             .config
+            .runtime
             .cancel_token
             .as_ref()
             .map(crate::cancellation::CancellationToken::enter_page_loop);
@@ -2675,7 +2676,7 @@ impl MixedOcrContext<'_> {
     /// unread, and a warning says how many.
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn stop_before_batch(&mut self, batch_start: usize, longest_batch: std::time::Duration) -> bool {
-        let Some(token) = self.config.cancel_token.clone() else {
+        let Some(token) = self.config.runtime.cancel_token.clone() else {
             return false;
         };
         let Some((deadline, end_work)) = token.page_read_pace() else {
@@ -2703,6 +2704,7 @@ impl MixedOcrContext<'_> {
 
     fn stop_token(&self) -> Option<crate::cancellation::CancellationToken> {
         self.config
+            .runtime
             .cancel_token
             .as_ref()
             .filter(|token| token.stop_requested())
@@ -2721,6 +2723,7 @@ impl MixedOcrContext<'_> {
     #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
     fn time_limit_token(&self) -> Option<crate::cancellation::CancellationToken> {
         self.config
+            .runtime
             .cancel_token
             .as_ref()
             .filter(|token| token.time_limit_reached())
@@ -2773,12 +2776,12 @@ impl MixedOcrContext<'_> {
             let pages = render_pages.to_vec();
             let limits = security_limits.clone();
             let preprocessing_render_dpi = self.preprocessing_render_dpi;
-            let admission_hook = self.config.render_admission_hook.clone();
+            let admission_hook = self.config.runtime.render_admission_hook.clone();
             let images_configs: ahash::AHashMap<usize, Option<crate::core::config::ImageExtractionConfig>> = pages
                 .iter()
                 .map(|&idx| (idx, self.images_for_page(idx).cloned()))
                 .collect();
-            let token = self.config.cancel_token.clone();
+            let token = self.config.runtime.cancel_token.clone();
             let wait_token = token.clone();
             let (rendered, warnings) =
                 crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {
@@ -2817,7 +2820,7 @@ impl MixedOcrContext<'_> {
                 security_limits,
                 |idx| self.images_for_page(idx),
                 self.preprocessing_render_dpi,
-                self.config.render_admission_hook.as_ref(),
+                self.config.runtime.render_admission_hook.as_ref(),
             );
             Ok(render_selected_pages_with_image_config(
                 &self.render_doc,
@@ -2902,6 +2905,7 @@ impl MixedOcrContext<'_> {
             Err(error) => {
                 let time_limit = self
                     .config
+                    .runtime
                     .cancel_token
                     .as_ref()
                     .filter(|token| token.time_limit_reached())
@@ -3005,7 +3009,7 @@ impl MixedOcrContext<'_> {
                             blank_raster_warnings: Some(&mut self.accumulated_warnings),
                             no_admitted_images: None,
                             stored_jpegs: None,
-                            cancel_token: self.config.cancel_token.as_ref(),
+                            cancel_token: self.config.runtime.cancel_token.as_ref(),
                             use_proven_source_dpi: true,
                             proven_read: Some(ProvenReadPolicy {
                                 thresholds: &self.ocr_output_thresholds,
@@ -3191,7 +3195,12 @@ impl MixedOcrContext<'_> {
             let task = crate::engine::seams::inherit_progress(async move {
                 #[cfg(all(test, feature = "bundle-tessdata-eng", paddle_ocr, feature = "ocr"))]
                 sparse_glyph_read::parallel_tests::test_page_started(&config_clone, idx);
-                if config_clone.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+                if config_clone
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .is_some_and(|t| t.is_cancelled())
+                {
                     return PageTaskOutput::Read(idx, Box::new((Err(crate::XbergError::Cancelled), None)));
                 }
                 #[cfg(feature = "layout-detection")]
@@ -3235,7 +3244,7 @@ impl MixedOcrContext<'_> {
                     idx,
                     Box::new(capture_ocr_completion(
                         result.map_err(crate::XbergError::from),
-                        config_clone.cancel_token.as_ref(),
+                        config_clone.runtime.cancel_token.as_ref(),
                     )),
                 )
             });
@@ -3271,7 +3280,7 @@ impl MixedOcrContext<'_> {
             }
 
             for (page_idx, image_arc) in page_images {
-                if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+                if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
                     break;
                 }
                 pending_pages.insert(page_idx);
@@ -3333,16 +3342,17 @@ impl MixedOcrContext<'_> {
         );
         let mut abandon_at = None;
         loop {
-            let join_result = match next_page_task(join_set, config.cancel_token.as_ref(), &mut abandon_at).await {
-                NextPageTask::Finished(join_result) => join_result,
-                NextPageTask::Drained => break,
-                NextPageTask::Cancelled => return Err(crate::XbergError::Cancelled.into()),
-                NextPageTask::Abandoned => {
-                    let pending: Vec<usize> = pending_pages.drain().collect();
-                    self.mark_pages_unread(config.cancel_token.clone(), pending.into_iter());
-                    break;
-                }
-            };
+            let join_result =
+                match next_page_task(join_set, config.runtime.cancel_token.as_ref(), &mut abandon_at).await {
+                    NextPageTask::Finished(join_result) => join_result,
+                    NextPageTask::Drained => break,
+                    NextPageTask::Cancelled => return Err(crate::XbergError::Cancelled.into()),
+                    NextPageTask::Abandoned => {
+                        let pending: Vec<usize> = pending_pages.drain().collect();
+                        self.mark_pages_unread(config.runtime.cancel_token.clone(), pending.into_iter());
+                        break;
+                    }
+                };
             let output = match join_result {
                 Ok(output) => output,
                 Err(error) => {
@@ -3356,10 +3366,10 @@ impl MixedOcrContext<'_> {
                     match panicked_trial {
                         Some(output) => output,
                         None => {
-                            return Err(crate::XbergError::Plugin {
-                                message: format!("OCR pipeline task panicked: {}", error),
-                                plugin_name: "ocr".to_string(),
-                            }
+                            return Err(crate::XbergError::runtime_with_source(
+                                format!("OCR pipeline task panicked: {}", error),
+                                error,
+                            )
                             .into());
                         }
                     }
@@ -3397,8 +3407,8 @@ impl MixedOcrContext<'_> {
                             limits: security_limits.clone(),
                             images_config: self.images_for_page(idx).cloned(),
                             preprocessing_dpi: preprocessing_render_dpi,
-                            admission_hook: self.config.render_admission_hook.clone(),
-                            cancel_token: config.cancel_token.clone(),
+                            admission_hook: self.config.runtime.render_admission_hook.clone(),
+                            cancel_token: config.runtime.cancel_token.clone(),
                         },
                     );
                     continue;
@@ -3430,7 +3440,12 @@ impl MixedOcrContext<'_> {
                         pending_pages.remove(&failed_idx);
                         self.record_page_failure(failed_idx, error);
                     }
-                    if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+                    if config
+                        .runtime
+                        .cancel_token
+                        .as_ref()
+                        .is_some_and(|token| token.is_cancelled())
+                    {
                         return Err(crate::XbergError::Cancelled.into());
                     }
                     if let Some(token) = self.time_limit_token() {
@@ -3457,7 +3472,11 @@ impl MixedOcrContext<'_> {
                 }
             };
             pending_pages.remove(&page_idx);
-            if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+            if config
+                .runtime
+                .cancel_token
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled())
                 || matches!(&result, Err(crate::XbergError::Cancelled))
             {
                 return Err(crate::XbergError::Cancelled.into());
@@ -3487,7 +3506,13 @@ impl MixedOcrContext<'_> {
         pipeline: crate::core::config::OcrPipelineConfig,
     ) -> OcrRunResult<()> {
         for (page_idx, image) in page_images {
-            if self.config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+            if self
+                .config
+                .runtime
+                .cancel_token
+                .as_ref()
+                .is_some_and(|t| t.is_cancelled())
+            {
                 break;
             }
             // See the matching comments on the sibling `JoinSet` branch above (#651,
@@ -3842,7 +3867,7 @@ impl MixedOcrContext<'_> {
         let mut join_set = tokio::task::JoinSet::new();
         let mut pending_pages: ahash::AHashSet<usize> = ahash::AHashSet::new();
         for (page_idx, data, width, height) in encoded {
-            if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+            if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
                 break;
             }
             let backend_clone = std::sync::Arc::clone(backend);
@@ -3897,7 +3922,7 @@ impl MixedOcrContext<'_> {
                 }
             };
             let idx = *page_idx;
-            let cancel_token = config.cancel_token.clone();
+            let cancel_token = config.runtime.cancel_token.clone();
             #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
             let prose_retry = self
                 .direct_prose_retry
@@ -4117,17 +4142,18 @@ impl MixedOcrContext<'_> {
         let config = self.config;
         let mut abandon_at = None;
         loop {
-            let join_result = match next_page_task(join_set, config.cancel_token.as_ref(), &mut abandon_at).await {
-                NextPageTask::Finished(join_result) => join_result,
-                NextPageTask::Drained => break,
-                NextPageTask::Cancelled => return Err(crate::XbergError::Cancelled.into()),
-                NextPageTask::Abandoned => {
-                    let abandoned: Vec<usize> = pending_pages.drain().collect();
-                    self.mark_pages_unread(config.cancel_token.clone(), abandoned.iter().copied());
-                    abandoned_pages.extend(abandoned);
-                    break;
-                }
-            };
+            let join_result =
+                match next_page_task(join_set, config.runtime.cancel_token.as_ref(), &mut abandon_at).await {
+                    NextPageTask::Finished(join_result) => join_result,
+                    NextPageTask::Drained => break,
+                    NextPageTask::Cancelled => return Err(crate::XbergError::Cancelled.into()),
+                    NextPageTask::Abandoned => {
+                        let abandoned: Vec<usize> = pending_pages.drain().collect();
+                        self.mark_pages_unread(config.runtime.cancel_token.clone(), abandoned.iter().copied());
+                        abandoned_pages.extend(abandoned);
+                        break;
+                    }
+                };
             let (
                 page_idx,
                 correction_degrees,
@@ -4136,15 +4162,17 @@ impl MixedOcrContext<'_> {
                 (result, expired),
                 observed_scale_only,
                 retry_dpi,
-            ) = join_result.map_err(|e| crate::XbergError::Plugin {
-                message: format!("OCR task panicked: {}", e),
-                plugin_name: "ocr".to_string(),
-            })?;
+            ) = join_result
+                .map_err(|e| crate::XbergError::runtime_with_source(format!("OCR task panicked: {}", e), e))?;
             if let Some(dpi) = retry_dpi {
                 self.raster_dpis.insert(page_idx, dpi);
             }
             pending_pages.remove(&page_idx);
-            if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+            if config
+                .runtime
+                .cancel_token
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled())
                 || matches!(&result, Err(crate::XbergError::Cancelled))
             {
                 return Err(crate::XbergError::Cancelled.into());
@@ -4184,7 +4212,7 @@ impl MixedOcrContext<'_> {
         let orientation_handling = backend.capabilities().page_orientation_handling;
         let config = self.config;
         for (page_idx, data, width, height) in encoded {
-            if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+            if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
                 break;
             }
             let page_rotation_degrees = self.page_rotations.get(*page_idx).copied().unwrap_or(0);
@@ -4242,7 +4270,7 @@ impl MixedOcrContext<'_> {
                         whole_page_raster,
                         allow_standard_retry: false,
                     },
-                    config.cancel_token.as_ref(),
+                    config.runtime.cancel_token.as_ref(),
                 )
                 .await
             }
@@ -4565,6 +4593,7 @@ impl MixedOcrContext<'_> {
             super::hidden_layer::preview_byte_limit(self.config),
             &|| {
                 self.config
+                    .runtime
                     .cancel_token
                     .as_ref()
                     .is_some_and(|token| token.is_cancelled())
@@ -4647,6 +4676,7 @@ impl MixedOcrContext<'_> {
                     max_working_bytes: super::hidden_layer::preview_byte_limit(self.config),
                     cancelled: &|| {
                         self.config
+                            .runtime
                             .cancel_token
                             .as_ref()
                             .is_some_and(|token| token.is_cancelled())
@@ -4719,6 +4749,7 @@ impl MixedOcrContext<'_> {
                 max_working_bytes: super::hidden_layer::preview_byte_limit(self.config),
                 cancelled: &|| {
                     self.config
+                        .runtime
                         .cancel_token
                         .as_ref()
                         .is_some_and(|token| token.is_cancelled())
@@ -4851,7 +4882,7 @@ impl MixedOcrContext<'_> {
                         blank_raster_warnings: trigger.draw_failed.then_some(&mut self.accumulated_warnings),
                         no_admitted_images: None,
                         stored_jpegs: None,
-                        cancel_token: self.config.cancel_token.as_ref(),
+                        cancel_token: self.config.runtime.cancel_token.as_ref(),
                         use_proven_source_dpi: true,
                         proven_read: Some(ProvenReadPolicy {
                             thresholds: &self.ocr_output_thresholds,
@@ -5430,6 +5461,7 @@ impl MixedOcrContext<'_> {
             if !self.alternative_raster_pages.contains(page)
                 && !self
                     .config
+                    .runtime
                     .cancel_token
                     .as_ref()
                     .is_some_and(|token| token.is_cancelled())
@@ -5851,8 +5883,7 @@ impl MixedOcrContext<'_> {
                     }
                     // The heuristic's elements keep the raster frame; publish them in page points, as the
                     // rebuild below does. Tables were restored in points above. (#4347) ~keep
-                    if !detached_mixed_frame::read_sideways(&existing.metadata)
-                        && let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
+                    if let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
                         && width_px > 0
                         && height_px > 0
                     {
@@ -5906,18 +5937,21 @@ impl MixedOcrContext<'_> {
                     // ~keep This rebuild publishes paragraph boxes in page points. Convert
                     // after the list passes, which measure marker geometry in raster pixels.
                     // The raster map only contains pages whose paragraphs still need scaling.
-                    // Keep the sideways reading-order exception for heading/table placement.
-                    if !detached_mixed_frame::read_sideways(&existing.metadata)
-                        && let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
-                        && width_px > 0
-                        && height_px > 0
-                    {
-                        let (width_pt, height_pt) =
-                            page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
-                        detached_mixed_frame::scale_paragraph_geometry(
-                            &mut paragraphs,
-                            (width_pt / width_px as f32, height_pt / height_px as f32),
-                        );
+                    // A page read sideways is assembled in the raster frame and only its finished boxes are
+                    // scaled: in points its heading would sort after its tables. The column pass below compares
+                    // boxes in points, so it does not reorder such a page.
+                    let sideways = detached_mixed_frame::read_sideways(&existing.metadata);
+                    let to_points = self
+                        .ocr_raster_by_page
+                        .get(page_number)
+                        .filter(|&&(width_px, height_px)| width_px > 0 && height_px > 0)
+                        .map(|&(width_px, height_px)| {
+                            let (width_pt, height_pt) =
+                                page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
+                            (width_pt / width_px as f32, height_pt / height_px as f32)
+                        });
+                    if !sideways && let Some(scale) = to_points {
+                        detached_mixed_frame::scale_paragraph_geometry(&mut paragraphs, scale);
                     }
                     let mut new_page_doc = crate::pdf::structure::assemble_single_page_document(
                         paragraphs,
@@ -5939,8 +5973,13 @@ impl MixedOcrContext<'_> {
                             &mut new_page_doc,
                             lanes,
                             page_size,
-                            self.config.cancel_token.as_ref(),
+                            self.config.runtime.cancel_token.as_ref(),
                         )?;
+                    }
+                    if sideways && let Some((scale_x, scale_y)) = to_points {
+                        super::document::scale_assembled_ocr_bboxes(&mut new_page_doc, |_| {
+                            Some((f64::from(scale_x), f64::from(scale_y)))
+                        });
                     }
                     new_page_doc
                 }
@@ -6164,6 +6203,7 @@ impl MixedOcrContext<'_> {
     fn emit_empty_text_warnings(&mut self) {
         if self
             .config
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(|token| token.is_cancelled())
@@ -6598,7 +6638,12 @@ async fn extract_pages_with_per_page_pipeline(
     page_ocr_hints: Option<PageOcrHints>,
     #[cfg(feature = "layout-detection")] prepared_layout_inputs: Option<&PreparedLayoutInputs>,
 ) -> OcrRunResult<PerPageOcrOutput> {
-    if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+    if config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(|token| token.is_cancelled())
+    {
         return Err(crate::XbergError::Cancelled.into());
     }
     let (_, page_count, _) = open_pdf_for_page_ocr_limited(content, &pdf_reopen(config))?;
@@ -6662,7 +6707,12 @@ async fn extract_pages_with_per_page_pipeline(
         MixedLayoutInputs::Prepared(prepared_layout_inputs),
     ))
     .await?;
-    if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+    if config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(|token| token.is_cancelled())
+    {
         return Err(crate::XbergError::Cancelled.into());
     }
 
@@ -8394,13 +8444,18 @@ pub(super) async fn recover_pipeline_document_from_image_xobjects(
     ocr_config: &crate::core::config::OcrConfig,
     backend_name: &str,
 ) -> crate::Result<Option<PipelineXObjectRecoveryOutcome>> {
-    if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+    if config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(|token| token.is_cancelled())
+    {
         return Err(crate::XbergError::Cancelled);
     }
     let Some(content) = content else {
         return Ok(None);
     };
-    let cancel_token = config.cancel_token.as_ref();
+    let cancel_token = config.runtime.cancel_token.as_ref();
     if cancel_token.is_some_and(|token| token.is_cancelled()) {
         return Err(crate::XbergError::Cancelled);
     }
@@ -8470,7 +8525,12 @@ async fn recover_pipeline_page_from_image_xobjects(
     ocr_config: &crate::core::config::OcrConfig,
     backend_name: &str,
 ) -> crate::Result<Option<PipelineXObjectRecoveryOutcome>> {
-    if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+    if config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(|token| token.is_cancelled())
+    {
         return Err(crate::XbergError::Cancelled);
     }
     let backend = {
@@ -8495,10 +8555,15 @@ async fn recover_pipeline_page_from_image_xobjects(
         page_idx,
         page_count,
         &recovery_ocr_config,
-        XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref()),
+        XObjectRecoveryContext::with_budget(&mut budget, config.runtime.cancel_token.as_ref()),
     )
     .await?;
-    if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+    if config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(|token| token.is_cancelled())
+    {
         return Err(crate::XbergError::Cancelled);
     }
     let Some(mut recovery) = recovery else {
@@ -8818,7 +8883,12 @@ fn run_merge_geometry(
     let mut geometry = run.content.map(|content| MergeGeometrySession::new(content, config));
     let thresholds = route_noise_thresholds(config);
     for (&page_number, layer) in layers {
-        if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+        if config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+        {
             break;
         }
         if run
@@ -8993,7 +9063,12 @@ fn open_merge_geometry_document(
     content: &bytes::Bytes,
     config: &ExtractionConfig,
 ) -> crate::Result<Option<crate::pdf::native::NativeDocument>> {
-    if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+    if config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(|token| token.is_cancelled())
+    {
         return Ok(None);
     }
     let passwords = config
@@ -9003,9 +9078,11 @@ fn open_merge_geometry_document(
         .unwrap_or(&[]);
     #[cfg(test)]
     geometry_session_tests::record_open();
-    let Ok(mut document) =
-        crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content.clone(), passwords)
-    else {
+    let Ok(mut document) = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(
+        content.clone(),
+        passwords,
+        crate::pdf::native::limits::config_native_limits(config),
+    ) else {
         return Ok(None);
     };
     super::super::limit_native_pages(&mut document.doc, pdf_page_limit(config))?;
@@ -9026,6 +9103,7 @@ impl<'a> MergeGeometrySession<'a> {
 
     fn cancelled(&self) -> bool {
         self.config
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(|token| token.is_cancelled())
@@ -9057,7 +9135,12 @@ impl<'a> MergeGeometrySession<'a> {
             let Some(document) = self.document.as_mut().and_then(Option::as_mut) else {
                 return Ok(None);
             };
-            if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+            if config
+                .runtime
+                .cancel_token
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled())
+            {
                 return Ok(None);
             }
             let artifacts =
@@ -9114,7 +9197,8 @@ fn stage_run_pages(inputs: &PipelineStageInputs<'_>, config: &ExtractionConfig) 
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn pdf_page_count(content: &[u8], config: &ExtractionConfig) -> Option<usize> {
-    let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()).ok()?;
+    let limits = crate::pdf::native::limits::config_native_limits(config);
+    let document = xberg_native_pdf::PdfDocument::from_bytes_with_limits(content.to_vec(), limits).ok()?;
     let _ = crate::pdf::native::authenticate_with_passwords(&document, super::super::configured_passwords(config));
     document.page_count().ok()
 }
@@ -9212,8 +9296,8 @@ async fn diagnose_djot_budget_refusal(
         return Ok(error);
     }
     let thresholds = route_noise_thresholds(config);
-    let mut context =
-        XObjectRecoveryContext::with_budget(budget, config.cancel_token.as_ref()).with_proven_reads(&thresholds);
+    let mut context = XObjectRecoveryContext::with_budget(budget, config.runtime.cancel_token.as_ref())
+        .with_proven_reads(&thresholds);
     context.emit_progress = false;
     let probe = recover_page_text_from_image_xobjects(backend, doc, 0, 1, ocr, context).await;
     super::super::ensure_pdf_not_cancelled(config)?;
@@ -9485,7 +9569,7 @@ async fn run_ocr_pipeline_stages(
             first_requested_backend.as_deref(),
         );
         if let Err(skip) = super::vlm_escalation::admit_stage(
-            config.vlm_escalation_budget.as_deref(),
+            config.runtime.vlm_escalation_budget.as_deref(),
             first_requested,
             &stage.backend,
             || stage_run_pages(&inputs, config),
@@ -9630,7 +9714,13 @@ async fn run_ocr_pipeline_stages(
                     && stage_formulas.is_empty()
                     && stage_doc.as_ref().is_none_or(|doc| doc.ocr_page_failures.is_empty())
                     && can_skip_blank_automatic_paddle_raster(inputs.images);
-                if skip_automatic_paddle && config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+                if skip_automatic_paddle
+                    && config
+                        .runtime
+                        .cancel_token
+                        .as_ref()
+                        .is_some_and(|token| token.is_cancelled())
+                {
                     return Err(crate::XbergError::Cancelled.into());
                 }
 
@@ -10031,7 +10121,13 @@ fn recover_automatic_latin_rows(
         &super::native_word_coverage::InkProofLimits {
             thresholds,
             max_working_bytes: super::hidden_layer::preview_byte_limit(config),
-            cancelled: &|| config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()),
+            cancelled: &|| {
+                config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .is_some_and(|token| token.is_cancelled())
+            },
         },
     );
 }
@@ -10267,7 +10363,6 @@ pub(super) fn ocr_config_with_page_rotation_hint(
     let segmentation_retry = apply_whole_image_psm
         && crate::extractors::image::is_implicit_horizontal_tesseract(config)
         && config.pipeline.is_none()
-        && config.auto_rotate != Some(true)
         && config
             .tesseract_config
             .as_ref()
@@ -11014,6 +11109,10 @@ fn layout_orientation_retry_uses_each_siblings_frame() {
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "pipeline/mixed_fallback_furniture_tests.rs"]
 mod mixed_fallback_furniture_tests;
+
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pipeline/sideways_box_tests.rs"]
+mod sideways_box_tests;
 
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod matched_layer_evidence_tests {

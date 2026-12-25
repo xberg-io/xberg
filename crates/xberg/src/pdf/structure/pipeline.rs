@@ -1,10 +1,5 @@
 //! Main PDF-to-Markdown pipeline orchestrator (native backend).
 
-// TODO(xberg-io/xberg#1567): 4 cyclomatic-complexity and 25 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -6021,9 +6016,8 @@ pub(crate) fn extract_document_structure_from_native_pages(
     schemas: &[crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
     config: SegmentStructureConfig<'_>,
 ) -> Result<crate::types::internal::InternalDocument> {
-    let _span =
-        tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::structure_pipeline", pages = native_pages.len())
-            .entered();
+    let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.structure_pipeline", pages = native_pages.len())
+        .entered();
     // The pages keep only their script owners, prose rows and math glyphs from here on: every
     // later pass is handed the segments that survived paragraph assembly instead. ~keep
     let segments = native_pages
@@ -6370,8 +6364,11 @@ fn build_document_structure_with_native(
                 let available = (loaders.available)(table_model, acceleration, table_thread_budget);
 
                 if !available {
-                    table_model_warning =
-                        Some(crate::layout::table_model_unavailable_warning("pdf_tables", model_name));
+                    table_model_warning = Some(crate::layout::table_model_unavailable_warning(
+                        "pdf_tables",
+                        model_name,
+                        acceleration,
+                    ));
                 }
                 available
             } else {

@@ -14,7 +14,7 @@
 //! any CLI flag name or `--help` text (clap flattens nested `#[command(flatten)]` structs
 //! into the same flag namespace either way), but roughly 95 unit tests below construct
 //! this struct with flat field-name struct-literal syntax (`ExtractionOverrides { ocr:
-//! Some(true), .. }`); decomposing the struct would require rewriting every one of them
+//! Some(true).into(), .. }`); decomposing the struct would require rewriting every one of them
 //! to route through the right sub-struct, a large, purely mechanical, and error-prone
 //! diff for a lint-only benefit that is not worth the risk. ~keep
 
@@ -26,6 +26,8 @@ pub use self::analysis::ReductionLevelArg;
 pub use self::general::AccelerationArg;
 #[cfg(feature = "ocr-surface")]
 pub use self::general::TessdataModelArg;
+#[cfg(feature = "ocr-surface")]
+pub use self::ocr::OcrModeArg;
 pub use self::output::JupyterCellRenderingArg;
 use crate::ContentOutputFormatArg;
 
@@ -40,23 +42,24 @@ mod output;
 mod pdf;
 #[cfg(feature = "redaction")]
 mod redaction;
+mod switches;
 #[cfg(test)]
 mod tests;
 
-use llm::{apply_llm_api_key, resolve_llm_api_key};
+use llm::{apply_llm_api_key, remember_llm_api_key};
+pub(crate) use llm::{apply_llm_api_key_to_file_config, read_api_key_file, resolve_llm_api_key, shared_llm_api_key};
+use switches::*;
 
 /// Optional CLI flags that override fields in `ExtractionConfig`.
 ///
-/// Every field is `Option<T>` (or `Vec<T>` for repeatable flags) so that
-/// only explicitly-provided flags take effect. Flatten this struct into any
+/// Every field is `Option<T>`, a `--x`/`--no-x` pair or a `Vec<T>` for repeatable flags, so
+/// that only explicitly-provided flags take effect. Flatten this struct into any
 /// clap command with `#[command(flatten)]`.
 #[derive(Debug, Default, clap::Args)]
 pub struct ExtractionOverrides {
-    /// Enable or disable OCR. When true, configures an OCR backend
-    /// (default: tesseract). When false, hard-disables OCR and removes its configuration.
     #[cfg(feature = "ocr-surface")]
-    #[arg(long)]
-    pub ocr: Option<bool>,
+    #[command(flatten)]
+    pub ocr: OcrSwitch,
 
     /// OCR backend to use when --ocr is enabled (tesseract, paddle-ocr, sceptre, vlm, or candle-*).
     #[cfg(feature = "ocr-surface")]
@@ -69,10 +72,26 @@ pub struct ExtractionOverrides {
     #[arg(long)]
     pub ocr_language: Option<String>,
 
-    /// Force OCR even if text extraction succeeds.
     #[cfg(feature = "ocr-surface")]
-    #[arg(long)]
-    pub force_ocr: Option<bool>,
+    #[command(flatten)]
+    pub force_ocr: ForceOcrSwitch,
+
+    /// When OCR runs, as one choice: auto (only where native text fails a quality check),
+    /// scanned-pages, force or disabled. Replaces the config's OCR selection.
+    #[cfg(feature = "ocr-surface")]
+    #[arg(
+        long,
+        value_enum,
+        value_name = "MODE",
+        conflicts_with_all = [
+            "force_ocr",
+            "no_force_ocr",
+            "disable_ocr",
+            "no_disable_ocr",
+            "ocr_scanned_pages",
+        ]
+    )]
+    pub ocr_mode: Option<OcrModeArg>,
 
     /// OCR pages that look like scans, keeping native text elsewhere.
     ///
@@ -82,27 +101,25 @@ pub struct ExtractionOverrides {
     #[arg(long)]
     pub ocr_scanned_pages: bool,
 
-    /// Minimum scan confidence (0.0-1.0) for --ocr-scanned-pages. Default: 0.7.
+    /// Minimum scan confidence (0.0-1.0) for --ocr-scanned-pages or --ocr-mode scanned-pages.
+    /// Default: 0.7.
     ///
     /// A threshold of 0.50 or lower also OCRs born-digital slides that use a
     /// full-bleed background image.
     #[cfg(feature = "ocr-surface")]
-    #[arg(long, requires = "ocr_scanned_pages")]
+    #[arg(long)]
     pub scanned_min_confidence: Option<f64>,
 
-    /// Disable OCR entirely (even for images)
     #[cfg(feature = "ocr-surface")]
-    #[arg(long)]
-    pub disable_ocr: Option<bool>,
+    #[command(flatten)]
+    pub disable_ocr: DisableOcrSwitch,
 
-    /// Disable extraction result caching.
-    #[arg(long)]
-    pub no_cache: Option<bool>,
+    #[command(flatten)]
+    pub no_cache: NoCacheSwitch,
 
-    /// Enable automatic image rotation before OCR based on detected orientation.
     #[cfg(feature = "ocr-surface")]
-    #[arg(long)]
-    pub ocr_auto_rotate: Option<bool>,
+    #[command(flatten)]
+    pub ocr_auto_rotate: OcrAutoRotateSwitch,
 
     /// Bypass the on-disk OCR result cache for this run: neither read nor write it.
     ///
@@ -125,8 +142,8 @@ pub struct ExtractionOverrides {
     /// `TesseractConfig` here would silently disarm all of that and change what Tesseract
     /// actually recognises, which this flag's contract forbids (issue #693).
     #[cfg(feature = "ocr-surface")]
-    #[arg(long)]
-    pub ocr_no_cache: Option<bool>,
+    #[command(flatten)]
+    pub ocr_no_cache: OcrNoCacheSwitch,
 
     /// Tesseract model set to resolve and download: fast or best.
     ///
@@ -148,28 +165,26 @@ pub struct ExtractionOverrides {
     #[arg(long)]
     pub vlm_model: Option<String>,
 
-    /// VLM API key for OCR
-    #[cfg(feature = "ocr-surface")]
-    #[arg(long)]
-    pub vlm_api_key: Option<String>,
-
-    /// Default LLM API key shared across every LLM-backed feature
+    /// File holding the default LLM API key shared across every LLM-backed feature
     /// (VLM OCR, structured extraction, translation, classification, captioning,
-    /// summarisation, NER). Lower precedence than `--vlm-api-key` and any
-    /// `api_key` set in the loaded config file, higher precedence than the
-    /// `XBERG_LLM_API_KEY` environment variable.
-    #[arg(long, value_name = "KEY")]
-    pub api_key: Option<String>,
+    /// summarisation, NER). Lower precedence than any `api_key` set in the loaded
+    /// config file, higher precedence than the `XBERG_LLM_API_KEY` environment
+    /// variable.
+    #[arg(long, value_name = "PATH")]
+    pub api_key_file: Option<std::path::PathBuf>,
+
+    /// Key read from `api_key_file` by `load_api_key_file`.
+    #[arg(skip)]
+    pub(crate) api_key_from_file: Option<String>,
 
     /// Custom VLM OCR prompt template (Jinja2)
     #[cfg(feature = "ocr-surface")]
     #[arg(long)]
     pub vlm_prompt: Option<String>,
 
-    /// Enable or disable text chunking.
     #[cfg(any(feature = "core-cli", feature = "analysis"))]
-    #[arg(long)]
-    pub chunk: Option<bool>,
+    #[command(flatten)]
+    pub chunk: ChunkSwitch,
 
     /// Maximum chunk size in characters.
     #[cfg(any(feature = "core-cli", feature = "analysis"))]
@@ -192,47 +207,31 @@ pub struct ExtractionOverrides {
     #[arg(long, value_enum)]
     pub content_format: Option<ContentOutputFormatArg>,
 
-    /// Content rendering format (DEPRECATED: use --content-format instead).
-    #[arg(long, value_enum, hide = true)]
-    pub output_format: Option<ContentOutputFormatArg>,
+    #[command(flatten)]
+    pub include_structure: IncludeStructureSwitch,
 
-    /// Include hierarchical document structure in results.
-    #[arg(long)]
-    pub include_structure: Option<bool>,
-
-    /// Fail on unparseable YAML/JSON/TOML/XML and on table-cell or XML-entity limit hits instead of
-    /// falling back to plain text with a warning.
-    #[arg(long)]
-    pub strict_parse: Option<bool>,
+    #[command(flatten)]
+    pub strict_parse: StrictParseSwitch,
 
     /// For Jupyter notebooks: render code cells as source, outputs, or both (default: both).
     /// Cells are never executed — outputs come only from those saved in the notebook.
     #[arg(long, value_enum)]
     pub jupyter_cell_rendering: Option<JupyterCellRenderingArg>,
 
-    /// For XLS/XLSX: extract what a reader sees in the saved workbook — visible
-    /// sheets, rows and columns, merged ranges, and saved number formats —
-    /// instead of the raw saved cells (default: false).
-    ///
-    /// A bare flag enables it; use `--spreadsheet-final-view=false` to disable it.
-    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
-    pub spreadsheet_final_view: Option<bool>,
+    #[command(flatten)]
+    pub spreadsheet_final_view: SpreadsheetFinalViewSwitch,
 
-    /// Enable quality post-processing.
     #[cfg(feature = "analysis")]
-    #[arg(long)]
-    pub quality: Option<bool>,
+    #[command(flatten)]
+    pub quality: QualitySwitch,
 
-    /// Enable language detection on extracted text.
     #[cfg(feature = "analysis")]
-    #[arg(long)]
-    pub detect_language: Option<bool>,
+    #[command(flatten)]
+    pub detect_language: DetectLanguageSwitch,
 
-    /// Enable layout detection with default model settings (RT-DETR v2).
-    /// Use `--layout` to enable or `--layout false` to explicitly disable.
     #[cfg(feature = "layout-detection")]
-    #[arg(long, default_missing_value = "true", num_args = 0..=1)]
-    pub layout: Option<bool>,
+    #[command(flatten)]
+    pub layout: LayoutSwitch,
 
     /// Layout detection confidence threshold (0.0 - 1.0).
     #[cfg(feature = "layout-detection")]
@@ -299,17 +298,14 @@ pub struct ExtractionOverrides {
     )]
     pub max_concurrent_ocr: Option<usize>,
 
-    /// Extract pages as a separate array in results.
-    #[arg(long)]
-    pub extract_pages: Option<bool>,
+    #[command(flatten)]
+    pub extract_pages: ExtractPagesSwitch,
 
-    /// Insert page marker comments into the main content string.
-    #[arg(long)]
-    pub page_markers: Option<bool>,
+    #[command(flatten)]
+    pub page_markers: PageMarkersSwitch,
 
-    /// Enable image extraction from documents.
-    #[arg(long)]
-    pub extract_images: Option<bool>,
+    #[command(flatten)]
+    pub extract_images: ExtractImagesSwitch,
 
     /// Target DPI for image normalisation (e.g. 150, 300, 600).
     #[arg(long)]
@@ -320,26 +316,21 @@ pub struct ExtractionOverrides {
     #[arg(long)]
     pub pdf_password: Vec<String>,
 
-    /// Extract images embedded in PDF pages.
     #[cfg(feature = "pdf-surface")]
-    #[arg(long)]
-    pub pdf_extract_images: Option<bool>,
+    #[command(flatten)]
+    pub pdf_extract_images: PdfExtractImagesSwitch,
 
-    /// Extract tables from PDF (native engine grid + heuristic text-layer fallback).
-    /// Default: true.
     #[cfg(feature = "pdf-surface")]
-    #[arg(long)]
-    pub pdf_extract_tables: Option<bool>,
+    #[command(flatten)]
+    pub pdf_extract_tables: PdfExtractTablesSwitch,
 
-    /// OCR extracted inline images and inject results into the document.
     #[cfg(all(feature = "pdf-surface", feature = "ocr-surface"))]
-    #[arg(long)]
-    pub pdf_ocr_inline_images: Option<bool>,
+    #[command(flatten)]
+    pub pdf_ocr_inline_images: PdfOcrInlineImagesSwitch,
 
-    /// Extract PDF metadata (title, author, etc.).
     #[cfg(feature = "pdf-surface")]
-    #[arg(long)]
-    pub pdf_extract_metadata: Option<bool>,
+    #[command(flatten)]
+    pub pdf_extract_metadata: PdfExtractMetadataSwitch,
 
     /// PDF extraction backend to use: "native" (default) or "pdfium".
     ///
@@ -452,12 +443,18 @@ impl ExtractionOverrides {
         Ok(())
     }
 
+    /// Read the file named by `--api-key-file`. Call this before `apply()`.
+    pub fn load_api_key_file(mut self) -> Result<Self> {
+        self.api_key_from_file = self.api_key_file.as_deref().map(read_api_key_file).transpose()?;
+        Ok(self)
+    }
+
     /// Apply these overrides onto an existing `ExtractionConfig`.
     ///
     /// Only fields that were explicitly provided on the command line take
     /// effect; everything else is left untouched.
     pub fn apply(self, config: &mut ExtractionConfig) {
-        let resolved_api_key = resolve_llm_api_key(self.api_key.as_deref());
+        let resolved_api_key = resolve_llm_api_key(self.api_key_from_file.as_deref());
         #[cfg(feature = "ocr-surface")]
         self.apply_ocr(config);
         #[cfg(feature = "ocr-surface")]
@@ -488,6 +485,7 @@ impl ExtractionOverrides {
         self.apply_redaction(config);
         if let Some(key) = resolved_api_key {
             apply_llm_api_key(config, &key);
+            remember_llm_api_key(key);
         }
         // Last: every prior `apply_*` that can touch `config.layout` (`apply_layout`) or
         // `config.output_format` (`apply_output_format`, `apply_html_styled`) has already run,

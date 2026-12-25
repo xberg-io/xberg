@@ -22,7 +22,7 @@ pub(super) fn is_trailing_note_mark(members: &[&Piece<'_>]) -> bool {
 /// formula is missing, and how many of them it lends: (span, count).
 pub(super) fn missing_closers(
     members: &[&Piece<'_>],
-    prose: &[&Piece<'_>],
+    prose: &Neighbours<'_, '_>,
     x1: f32,
     base: f32,
     size: f32,
@@ -40,9 +40,15 @@ pub(super) fn missing_closers(
         return None;
     }
     let reach = size * STRUCTURE_OFFSET_EM;
-    let next = prose_near(prose, base - reach, base + reach)
-        .iter()
-        .filter(|piece| piece.x0 >= x1 - size * AXIS_OVERLAP_EM && piece.x0 - x1 <= size * CLUSTER_GAP_EM)
+    let probe = (
+        x1 - size * AXIS_OVERLAP_EM - PROBE_SLACK,
+        x1 + size * CLUSTER_GAP_EM + PROBE_SLACK,
+    );
+    let next = prose
+        .matching((base - reach, base + reach), probe, |_, piece| {
+            piece.x0 >= x1 - size * AXIS_OVERLAP_EM && piece.x0 - x1 <= size * CLUSTER_GAP_EM
+        })
+        .into_iter()
         .min_by(|a, b| a.x0.total_cmp(&b.x0))?;
     let mut count = 0;
     for c in next.text.chars() {
@@ -61,7 +67,7 @@ pub(super) fn missing_closers(
 /// `x+3y)^{2}` lends its `(`.
 pub(super) fn missing_openers(
     members: &[&Piece<'_>],
-    prose: &[&Piece<'_>],
+    prose: &Neighbours<'_, '_>,
     x0: f32,
     base: f32,
     size: f32,
@@ -79,9 +85,15 @@ pub(super) fn missing_openers(
         return None;
     }
     let reach = size * STRUCTURE_OFFSET_EM;
-    let previous = prose_near(prose, base - reach, base + reach)
-        .iter()
-        .filter(|piece| piece.x1 <= x0 + size * AXIS_OVERLAP_EM && x0 - piece.x1 <= size * CLUSTER_GAP_EM)
+    let probe = (
+        x0 - size * CLUSTER_GAP_EM - PROBE_SLACK,
+        x0 + size * AXIS_OVERLAP_EM + PROBE_SLACK,
+    );
+    let previous = prose
+        .matching((base - reach, base + reach), probe, |_, piece| {
+            piece.x1 <= x0 + size * AXIS_OVERLAP_EM && x0 - piece.x1 <= size * CLUSTER_GAP_EM
+        })
+        .into_iter()
         .max_by(|a, b| a.x1.total_cmp(&b.x1))?;
     let mut count = 0;
     for c in previous.text.trim_end().chars().rev() {

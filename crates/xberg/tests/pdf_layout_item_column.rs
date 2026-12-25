@@ -10,12 +10,16 @@ const PAGE: &[u8] = include_bytes!("../../../fixtures/repros/layout-item-column-
 
 #[test]
 fn layout_table_suppression_keeps_item_numbers_the_table_does_not_hold() {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
         "use_cache": false, "disable_ocr": true, "enable_quality_processing": false,
         "output_format": "markdown", "use_layout_for_markdown": true,
         "pages": {"extract_pages": true, "insert_page_markers": false},
-        "layout": {"table_model": "tatr", "table_overlap_preference": "layout"},
-        "concurrency": {"max_threads": 1}
+        "layout": {"table_model": "tatr", "table_overlap_preference": "layout"}
     }))
     .unwrap();
     let result = extract_bytes_document_blocking(PAGE, "application/pdf", &config).unwrap();

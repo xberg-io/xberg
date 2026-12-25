@@ -283,7 +283,7 @@ mod tests {
         std::fs::write(source.path().join("eng.traineddata"), english).unwrap();
         let recognize = |api: &TesseractAPI, mode| {
             api.set_page_seg_mode(mode).unwrap();
-            api.set_image_2(pixels.as_ptr()).unwrap();
+            api.set_image_2(&pixels).unwrap();
             api.set_source_resolution(300).unwrap();
             // Force the native OSD branch to emit its diagnostic regardless of fixture confidence. ~keep
             api.set_min_orientation_margin(f64::from(i32::MAX)).unwrap();

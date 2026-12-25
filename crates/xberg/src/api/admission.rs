@@ -1,4 +1,4 @@
-//! Request admission: the slot a request holds under `XBERG_MAX_CONCURRENT_REQUESTS`.
+//! Request admission: the slot a request holds under `ServerConfig::max_concurrent_requests`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,11 +6,11 @@ use std::time::Duration;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 
-/// Deadline, in seconds, for one extraction request, including its wait for a slot.
-const REQUEST_TIMEOUT_ENV: &str = "XBERG_REQUEST_TIMEOUT_SECS";
-/// Byte budget for the inputs of pending and running async jobs.
-const MAX_QUEUED_JOB_BYTES_ENV: &str = "XBERG_MAX_QUEUED_JOB_BYTES";
-const DEFAULT_MAX_QUEUED_JOB_BYTES: usize = 1024 * 1024 * 1024;
+use super::types::ErrorCode;
+use crate::core::ServerConfig;
+
+/// How long a route without a request deadline waits for the whole request body.
+const BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Operator limits on what one request, or the async queue, may hold. `None` is unlimited.
 #[derive(Debug, Clone, Copy)]
@@ -22,36 +22,19 @@ pub(crate) struct RequestBounds {
 
 impl Default for RequestBounds {
     fn default() -> Self {
-        Self {
-            request_timeout: None,
-            max_inputs: None,
-            max_queued_job_bytes: Some(DEFAULT_MAX_QUEUED_JOB_BYTES),
-        }
+        Self::from_server(&ServerConfig::default())
     }
 }
 
 impl RequestBounds {
-    pub(crate) fn from_env() -> Self {
-        Self::from_lookup(|name| std::env::var(name).ok())
-    }
-
-    /// An unset or unparsable variable keeps the default; `0` removes the limit.
-    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
-        let read = |name: &str, default: Option<usize>| match lookup(name) {
-            Some(value) => match value.trim().parse::<usize>() {
-                Ok(limit) => (limit > 0).then_some(limit),
-                Err(_) => {
-                    tracing::warn!("{name}={value:?} is not a valid usize; using the default");
-                    default
-                }
-            },
-            None => default,
-        };
-        let defaults = Self::default();
+    /// The limits of `server`; `0` removes one.
+    pub(crate) fn from_server(server: &ServerConfig) -> Self {
+        let limit = |value: usize| (value > 0).then_some(value);
         Self {
-            request_timeout: read(REQUEST_TIMEOUT_ENV, None).map(|secs| Duration::from_secs(secs as u64)),
-            max_inputs: crate::core::config::request_limits::max_inputs_from_lookup(&lookup),
-            max_queued_job_bytes: read(MAX_QUEUED_JOB_BYTES_ENV, defaults.max_queued_job_bytes),
+            request_timeout: (server.request_timeout_secs > 0)
+                .then(|| Duration::from_secs(server.request_timeout_secs)),
+            max_inputs: limit(server.max_inputs_per_request),
+            max_queued_job_bytes: limit(server.max_queued_job_bytes),
         }
     }
 }
@@ -68,7 +51,7 @@ pub(super) struct Admission {
     pub(super) max_inputs: Option<usize>,
 }
 
-/// A request's slot under `XBERG_MAX_CONCURRENT_REQUESTS`, shared through the request extensions
+/// A request's slot under `ServerConfig::max_concurrent_requests`, shared through the request extensions
 /// so a handler can keep it past its own future.
 #[derive(Clone)]
 pub(crate) struct AdmissionPermit(
@@ -120,25 +103,143 @@ pub(super) async fn admit(
     mut request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let deadline = admission
-        .timeout
-        .and_then(|timeout| tokio::time::Instant::now().checked_add(timeout));
-    if let Some(slots) = admission.slots {
-        let Ok(acquired) = before(deadline, slots.acquire_owned()).await else {
-            return rejection(StatusCode::SERVICE_UNAVAILABLE, "server is busy; try again later");
-        };
-        // The router never closes the semaphore; a closed one means no limit applies.
-        if let Ok(permit) = acquired {
-            request.extensions_mut().insert(AdmissionPermit(Arc::new(permit)));
-        }
+    let deadline = deadline_after(admission.timeout);
+    let Ok(permit) = slot(admission.slots, deadline).await else {
+        return busy();
+    };
+    if let Some(permit) = permit {
+        request.extensions_mut().insert(AdmissionPermit(Arc::new(permit)));
     }
     if let Some(max_inputs) = admission.max_inputs {
         request.extensions_mut().insert(MaxInputs(max_inputs));
     }
     match before(deadline, next.run(request)).await {
         Ok(response) => response,
-        Err(_elapsed) => rejection(StatusCode::GATEWAY_TIMEOUT, "request exceeded its deadline"),
+        Err(_elapsed) => timed_out(),
     }
+}
+
+/// Read the whole body within [`BODY_READ_TIMEOUT`] before the handler runs, for a route whose
+/// handler takes no deadline.
+pub(super) async fn read_body_in_time(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    match tokio::time::timeout(BODY_READ_TIMEOUT, buffered(request)).await {
+        Ok(Ok((parts, body))) => {
+            next.run(axum::extract::Request::from_parts(parts, axum::body::Body::from(body)))
+                .await
+        }
+        Ok(Err(refused)) => refused,
+        Err(_elapsed) => rejection(
+            StatusCode::REQUEST_TIMEOUT,
+            ErrorCode::RequestTimeout,
+            "request body did not arrive in time",
+        ),
+    }
+}
+
+/// The request's head and its whole body, read under the router's body limit; the error is the
+/// response to answer with.
+async fn buffered(
+    request: axum::extract::Request,
+) -> Result<(axum::http::request::Parts, axum::body::Bytes), axum::response::Response> {
+    use axum::extract::{FromRequest, Request};
+
+    let (parts, body) = request.into_parts();
+    let read = axum::body::Bytes::from_request(Request::from_parts(parts.clone(), body), &()).await;
+    match read {
+        Ok(body) => Ok((parts, body)),
+        Err(refused) if refused.status() == StatusCode::PAYLOAD_TOO_LARGE => Err(refused.into_response()),
+        Err(_) => Err(super::error::ApiError::new(
+            StatusCode::BAD_REQUEST,
+            crate::error::XbergError::Other("Failed to read request body".to_string()),
+        )
+        .into_response()),
+    }
+}
+
+/// [`admit`] for the MCP transport, which reads the body itself: a `tools/call` of one of the
+/// given tools is held to the slot and deadline only while its body is read.
+///
+/// The MCP server bounds those tools. The response to such a call can start only when the tool
+/// ends, so a deadline on the response would replace the tool's own outcome, and a held slot
+/// would make other requests wait for the tool.
+#[cfg(feature = "mcp-http")]
+pub(super) async fn admit_mcp(
+    axum::extract::State((admission, self_bounded_tools)): axum::extract::State<(Admission, &'static [&'static str])>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::extract::Request;
+
+    let deadline = deadline_after(admission.timeout);
+    let Ok(permit) = slot(admission.slots, deadline).await else {
+        return busy();
+    };
+    let (parts, body) = match before(deadline, buffered(request)).await {
+        Ok(Ok(read)) => read,
+        Ok(Err(refused)) => return refused,
+        Err(_elapsed) => return timed_out(),
+    };
+    let self_bounded = calls_tool(&body, self_bounded_tools);
+    let request = Request::from_parts(parts, axum::body::Body::from(body));
+    if self_bounded {
+        drop(permit);
+        return next.run(request).await;
+    }
+    match before(deadline, next.run(request)).await {
+        Ok(response) => response,
+        Err(_elapsed) => timed_out(),
+    }
+}
+
+/// Whether `body` is a `tools/call` of one of `tools`.
+#[cfg(feature = "mcp-http")]
+fn calls_tool(body: &[u8], tools: &[&str]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Message {
+        method: String,
+        params: Params,
+    }
+    #[derive(serde::Deserialize)]
+    struct Params {
+        name: String,
+    }
+    serde_json::from_slice::<Message>(body)
+        .is_ok_and(|message| message.method == "tools/call" && tools.contains(&message.params.name.as_str()))
+}
+
+fn deadline_after(timeout: Option<Duration>) -> Option<tokio::time::Instant> {
+    timeout.and_then(|timeout| tokio::time::Instant::now().checked_add(timeout))
+}
+
+/// A slot from `slots`, waiting until the deadline; `None` when unlimited.
+async fn slot(
+    slots: Option<Arc<tokio::sync::Semaphore>>,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, tokio::time::error::Elapsed> {
+    let Some(slots) = slots else {
+        return Ok(None);
+    };
+    // The router never closes the semaphore; a closed one means no limit applies.
+    before(deadline, slots.acquire_owned()).await.map(Result::ok)
+}
+
+fn busy() -> axum::response::Response {
+    rejection(
+        StatusCode::SERVICE_UNAVAILABLE,
+        ErrorCode::ServiceUnavailable,
+        "server is busy; try again later",
+    )
+}
+
+fn timed_out() -> axum::response::Response {
+    rejection(
+        StatusCode::GATEWAY_TIMEOUT,
+        ErrorCode::RequestTimeout,
+        "request exceeded its deadline",
+    )
 }
 
 async fn before<F: std::future::Future>(
@@ -151,8 +252,9 @@ async fn before<F: std::future::Future>(
     }
 }
 
-fn rejection(status: StatusCode, message: &str) -> axum::response::Response {
-    super::error::ApiError::new(status, crate::error::XbergError::Other(message.into())).into_response()
+fn rejection(status: StatusCode, code: ErrorCode, message: &str) -> axum::response::Response {
+    tracing::error!(status = status.as_u16(), error = message, "API request failed");
+    super::error::ApiError::with_message(status, code, message).into_response()
 }
 
 #[cfg(test)]
@@ -306,25 +408,123 @@ mod tests {
         .expect("the dropped request must cancel its extraction");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn should_answer_504_only_past_the_default_deadline() {
+        use tower::ServiceExt;
+
+        for (seconds, expected) in [(299, StatusCode::OK), (301, StatusCode::GATEWAY_TIMEOUT)] {
+            let handler = axum::routing::get(move || tokio::time::sleep(Duration::from_secs(seconds)));
+            let admission = Admission {
+                slots: None,
+                timeout: RequestBounds::default().request_timeout,
+                max_inputs: None,
+            };
+            let request = axum::http::Request::builder()
+                .uri("/p")
+                .body(axum::body::Body::empty())
+                .unwrap();
+
+            let response = admission_router(admission, handler).oneshot(request).await.unwrap();
+
+            assert_eq!(response.status(), expected, "handler running for {seconds} s");
+        }
+    }
+
+    fn body_read_router(handler: axum::routing::MethodRouter) -> axum::Router {
+        axum::Router::new().route("/p", handler.layer(axum::middleware::from_fn(read_body_in_time)))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_answer_408_when_a_body_does_not_arrive_in_time() {
+        use tower::ServiceExt;
+
+        let body =
+            axum::body::Body::from_stream(futures::stream::pending::<Result<Vec<u8>, std::convert::Infallible>>());
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/p")
+            .body(body)
+            .unwrap();
+        let started = tokio::time::Instant::now();
+
+        let response = body_read_router(axum::routing::post(|| async {}))
+            .oneshot(request)
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(started.elapsed().as_secs(), 30);
+    }
+
+    #[tokio::test]
+    async fn should_answer_a_failed_body_read_with_a_json_error() {
+        use tower::ServiceExt;
+
+        let body = axum::body::Body::from_stream(futures::stream::iter([Err::<Vec<u8>, _>(std::io::Error::other(
+            "connection lost",
+        ))]));
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/p")
+            .body(body)
+            .unwrap();
+
+        let response = body_read_router(axum::routing::post(|| async {}))
+            .oneshot(request)
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.headers()["content-type"], "application/json");
+        let body = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["message"], "Failed to read request body");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_leave_the_handler_unbounded_once_the_body_is_read() {
+        use tower::ServiceExt;
+
+        let handler = axum::routing::post(|body: String| async move {
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            body
+        });
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/p")
+            .body(axum::body::Body::from("payload"))
+            .unwrap();
+
+        let response = body_read_router(handler).oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 64).await.unwrap();
+        assert_eq!(&body[..], b"payload");
+    }
+
     #[test]
-    fn should_read_request_bounds_with_zero_removing_a_limit() {
-        let unset = RequestBounds::from_lookup(|_| None);
-        assert_eq!(unset.request_timeout, None);
-        assert_eq!(unset.max_inputs, None);
+    fn should_take_request_bounds_from_the_server_config_with_zero_removing_a_limit() {
+        let unset = RequestBounds::default();
+        assert_eq!(unset.request_timeout, Some(Duration::from_secs(300)));
+        assert_eq!(unset.max_inputs, Some(64));
         assert_eq!(unset.max_queued_job_bytes, Some(1024 * 1024 * 1024));
 
-        let set = RequestBounds::from_lookup(|name| {
-            Some(match name {
-                "XBERG_REQUEST_TIMEOUT_SECS" => "30".into(),
-                "XBERG_MAX_INPUTS_PER_REQUEST" => "16".into(),
-                _ => "0".into(),
-            })
+        let set = RequestBounds::from_server(&ServerConfig {
+            request_timeout_secs: 30,
+            max_inputs_per_request: 16,
+            max_queued_job_bytes: 0,
+            ..ServerConfig::default()
         });
         assert_eq!(set.request_timeout, Some(Duration::from_secs(30)));
         assert_eq!(set.max_inputs, Some(16));
         assert_eq!(set.max_queued_job_bytes, None);
 
-        let invalid = RequestBounds::from_lookup(|_| Some("many".into()));
-        assert_eq!(invalid.max_queued_job_bytes, Some(1024 * 1024 * 1024));
+        let removed = RequestBounds::from_server(&ServerConfig {
+            request_timeout_secs: 0,
+            max_inputs_per_request: 0,
+            ..ServerConfig::default()
+        });
+        assert_eq!(removed.request_timeout, None);
+        assert_eq!(removed.max_inputs, None);
     }
 }

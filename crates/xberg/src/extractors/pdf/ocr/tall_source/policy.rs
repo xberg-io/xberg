@@ -27,9 +27,8 @@ pub(in super::super) fn unsupported_reason(config: &ExtractionConfig, ocr: &OcrC
             .pdf_options
             .as_ref()
             .is_some_and(|pdf| !annotation_only_options(pdf))
-        || config.content_filter.is_some()
     {
-        return Some("image, PDF or content-filter options are set");
+        return Some("image or PDF options are set");
     }
     unsupported_ocr_options(ocr)
 }
@@ -54,9 +53,6 @@ pub(in super::super) fn standalone_unsupported_reason(
     }
     if config.result_format != crate::types::ResultFormat::Unified || config.include_document_structure {
         return Some("per-element results or document structure were requested");
-    }
-    if config.content_filter.is_some() {
-        return Some("content-filter options are set");
     }
     unsupported_ocr_options(ocr).or_else(|| unsupported_language(ocr, backend))
 }
@@ -592,6 +588,21 @@ mod tests {
             standalone_unsupported_reason(&ExtractionConfig::default(), &german, &bilingual),
             None
         );
+    }
+
+    #[test]
+    fn a_content_filter_does_not_keep_strip_recovery_from_running() {
+        let ocr = OcrConfig {
+            language: vec!["eng".into()],
+            ..Default::default()
+        };
+        let backend = Languages(&["eng"]);
+        let config = ExtractionConfig {
+            content_filter: Some(Default::default()),
+            ..Default::default()
+        };
+        assert_eq!(unsupported_reason_for(&config, &ocr, &backend), None);
+        assert_eq!(standalone_unsupported_reason(&config, &ocr, &backend), None);
     }
 
     #[test]

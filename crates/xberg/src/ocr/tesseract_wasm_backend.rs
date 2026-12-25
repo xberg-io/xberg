@@ -288,7 +288,7 @@ fn run_tesseract_recognition(
         source: Some(Box::new(e)),
     })?;
 
-    api.init_5(tessdata, tessdata.len() as i32, language, OEM_LSTM_ONLY, &[])
+    api.init_5(tessdata, language, OEM_LSTM_ONLY, &[])
         .map_err(|e| crate::XbergError::Ocr {
             message: format!("Failed to init Tesseract with bundled tessdata: {e}"),
             source: Some(Box::new(e)),
@@ -299,12 +299,15 @@ fn run_tesseract_recognition(
         source: Some(Box::new(e)),
     })?;
 
-    api.set_image_2(pix.as_ptr()).map_err(|e| crate::XbergError::Ocr {
+    api.set_image_2(pix).map_err(|e| crate::XbergError::Ocr {
         message: format!("Failed to set image on Tesseract API: {e}"),
         source: Some(Box::new(e)),
     })?;
 
-    let monitor = TessMonitor::new();
+    let monitor = TessMonitor::new().map_err(|e| crate::XbergError::Ocr {
+        message: format!("Failed to create Tesseract recognition monitor: {e}"),
+        source: Some(Box::new(e)),
+    })?;
     monitor
         .set_deadline(RECOGNITION_DEADLINE_MS)
         .map_err(|e| crate::XbergError::Ocr {

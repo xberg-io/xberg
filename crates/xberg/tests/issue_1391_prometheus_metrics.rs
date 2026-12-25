@@ -1,15 +1,15 @@
-//! Issue #1391 — opt-in Prometheus `/metrics` endpoint.
+//! Issue #1391 — opt-in Prometheus `/admin/metrics` endpoint.
 //!
 //! xberg never installs an OTel `MeterProvider` in production code:
 //! `telemetry::metrics::get_metrics()` binds its instruments to whichever meter provider
 //! is global the *first* time anything calls it, via a process-global `OnceLock`, and then
 //! never looks again (see that module's doc comment, and `issue_332_telemetry_metrics.rs`
-//! for the same hazard). Left alone, that resolves to the OTel no-op meter, and `/metrics`
+//! for the same hazard). Left alone, that resolves to the OTel no-op meter, and `/admin/metrics`
 //! would scrape an empty registry forever.
 //!
 //! This test calls `xberg::telemetry::init_prometheus()` explicitly, before building the
 //! router or driving any extraction, to prove the documented call order actually wires a
-//! real, populated registry into `GET /metrics`. It is `#[serial]` because the installed
+//! real, populated registry into `GET /admin/metrics`. It is `#[serial]` because the installed
 //! meter provider — and the counters it feeds — are process-global and cumulative;
 //! concurrent extractions from another test in this binary could otherwise land inside this
 //! test's before/after window.
@@ -19,10 +19,9 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use serial_test::serial;
 use tower::ServiceExt;
-use xberg::api::ApiSizeLimits;
 
 /// Body text that has never been extracted on this machine before, so this test's
-/// `/extract` call is never served from a warm cache entry left by a previous run.
+/// `/v2/extract` call is never served from a warm cache entry left by a previous run.
 fn unique_body() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -31,7 +30,7 @@ fn unique_body() -> String {
     format!("issue 1391 prometheus metrics fixture, run {nanos}")
 }
 
-/// Build a single-file multipart `/extract` request body, matching the shape used by
+/// Build a single-file multipart `/v2/extract` request body, matching the shape used by
 /// `api_extract_multipart.rs`.
 fn multipart_extract_request(body_text: &str) -> Request<Body> {
     let boundary = "X-BOUNDARY";
@@ -47,11 +46,11 @@ Content-Type: text/plain\r\n\
 
     Request::builder()
         .method("POST")
-        .uri("/extract")
+        .uri("/v2/extract")
         .header("content-type", format!("multipart/form-data; boundary={boundary}"))
         .header("content-length", body_bytes.len())
         .body(Body::from(body_bytes))
-        .expect("failed to build /extract request")
+        .expect("failed to build /v2/extract request")
 }
 
 /// The exact Prometheus name that `opentelemetry-prometheus` 0.32.0 (pinned exactly in
@@ -84,7 +83,7 @@ fn sum_exact_counter(metrics_body: &str, metric_name: &str) -> f64 {
     let expected_type_line = format!("# TYPE {metric_name} counter");
     assert!(
         metrics_body.lines().any(|line| line == expected_type_line),
-        "no `{expected_type_line}` line was found in the /metrics body; full body follows:\n{metrics_body}"
+        "no `{expected_type_line}` line was found in the /admin/metrics body; full body follows:\n{metrics_body}"
     );
 
     let samples: Vec<f64> = metrics_body
@@ -114,13 +113,17 @@ async fn metrics_endpoint_reports_extraction_total_after_a_real_extraction() {
     // latches onto the OTel no-op meter and this test can never pass — see the module doc. ~keep
     let _registry = xberg::telemetry::init_prometheus();
 
-    let router = create_router_with_limits(xberg::ExtractionConfig::default(), ApiSizeLimits::default());
+    let server = xberg::ServerConfig {
+        admin_token: Some("adm1n-token".to_string()),
+        ..Default::default()
+    };
+    let router = xberg::api::router(xberg::ExtractionConfig::default(), server).expect("valid server configuration");
 
     let extract_response = router
         .clone()
         .oneshot(multipart_extract_request(&unique_body()))
         .await
-        .expect("/extract request must succeed at the transport level");
+        .expect("/v2/extract request must succeed at the transport level");
     assert_eq!(
         extract_response.status(),
         StatusCode::OK,
@@ -131,39 +134,39 @@ async fn metrics_endpoint_reports_extraction_total_after_a_real_extraction() {
         .oneshot(
             Request::builder()
                 .method("GET")
-                .uri("/metrics")
+                .uri("/admin/metrics")
+                .header(axum::http::header::AUTHORIZATION, "Bearer adm1n-token")
                 .body(Body::empty())
-                .expect("failed to build /metrics request"),
+                .expect("failed to build /admin/metrics request"),
         )
         .await
-        .expect("/metrics request must succeed at the transport level");
+        .expect("/admin/metrics request must succeed at the transport level");
 
-    assert_eq!(metrics_response.status(), StatusCode::OK, "/metrics must return 200");
+    assert_eq!(
+        metrics_response.status(),
+        StatusCode::OK,
+        "/admin/metrics must return 200"
+    );
     let content_type = metrics_response
         .headers()
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .expect("/metrics must set a Content-Type header")
+        .expect("/admin/metrics must set a Content-Type header")
         .to_string();
     assert_eq!(
         content_type, "text/plain; version=0.0.4",
-        "/metrics must use the Prometheus text exposition format, not JSON"
+        "/admin/metrics must use the Prometheus text exposition format, not JSON"
     );
 
     let body_bytes = to_bytes(metrics_response.into_body(), 10 * 1024 * 1024)
         .await
-        .expect("failed to read /metrics response body");
-    let metrics_body = String::from_utf8(body_bytes.to_vec()).expect("/metrics body must be valid UTF-8");
+        .expect("failed to read /admin/metrics response body");
+    let metrics_body = String::from_utf8(body_bytes.to_vec()).expect("/admin/metrics body must be valid UTF-8");
 
     let extraction_total = sum_exact_counter(&metrics_body, EXPECTED_EXTRACTION_TOTAL_METRIC_NAME);
     assert!(
         extraction_total > 0.0,
         "expected metric {EXPECTED_EXTRACTION_TOTAL_METRIC_NAME} to be non-zero after a real \
-         extraction; full /metrics body follows:\n{metrics_body}"
+         extraction; full /admin/metrics body follows:\n{metrics_body}"
     );
-}
-
-/// Router with authentication pinned off, so the test does not depend on `XBERG_API_TOKEN`.
-fn create_router_with_limits(config: xberg::ExtractionConfig, limits: ApiSizeLimits) -> axum::Router {
-    xberg::api::create_router_with_auth(config, limits, xberg::api::ApiAuth::new(None, false))
 }

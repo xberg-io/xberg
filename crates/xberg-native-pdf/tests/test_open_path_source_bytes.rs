@@ -10,12 +10,16 @@ use xberg_native_pdf::document::PdfDocument;
 fn open_path_populates_source_bytes() {
     let doc = PdfDocument::open("tests/fixtures/simple.pdf").expect("simple fixture opens");
     assert!(
-        !doc.source_bytes.is_empty(),
+        !doc.source_bytes().is_empty(),
         "source_bytes must be populated after `open(path)` so byte-consuming \
          APIs (convert_to_pdf_a, FFI pdf_document_get_source_bytes, etc.) \
          see the document content"
     );
-    assert_eq!(&doc.source_bytes[..5], b"%PDF-", "source_bytes should start with %PDF-");
+    assert_eq!(
+        &doc.source_bytes()[..5],
+        b"%PDF-",
+        "source_bytes should start with %PDF-"
+    );
 }
 
 #[test]
@@ -25,8 +29,9 @@ fn open_path_and_from_bytes_produce_equal_source_bytes() {
     let from_path = PdfDocument::open(path).expect("open path");
     let from_bytes = PdfDocument::from_bytes(bytes.clone()).expect("from_bytes");
     assert_eq!(
-        from_path.source_bytes, from_bytes.source_bytes,
+        from_path.source_bytes(),
+        from_bytes.source_bytes(),
         "open(path) should now hold the same bytes as from_bytes(read(path))"
     );
-    assert_eq!(from_path.source_bytes, bytes);
+    assert_eq!(*from_path.source_bytes(), bytes);
 }

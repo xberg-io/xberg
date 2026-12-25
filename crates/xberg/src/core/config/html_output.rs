@@ -19,9 +19,8 @@ fn default_true() -> bool {
 /// Configuration for styled HTML output.
 ///
 /// When set on [`crate::core::config::ExtractionConfig::html_output`] alongside
-/// `output_format = OutputFormat::Html`, the pipeline builds a
-/// [`StyledHtmlRenderer`](crate::rendering::StyledHtmlRenderer) instead of
-/// the plain comrak-based renderer.
+/// `output_format = OutputFormat::Html`, the pipeline adds classes, a wrapper
+/// and CSS to the HTML body.
 ///
 /// # Example
 ///

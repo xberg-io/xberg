@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use benchmark_harness::Result;
 use benchmark_harness::batch_diagnostic::{
-    BatchDiagnosticConfig, BatchDiagnosticLane, run_batch_diagnostic, run_batch_lane_diagnostic,
+    BatchDiagnosticConfig, BatchDiagnosticLane, configure_process_runtime, run_batch_diagnostic,
+    run_batch_lane_diagnostic,
 };
 use clap::{Parser, ValueEnum};
 
@@ -63,6 +64,7 @@ async fn main() -> Result<()> {
         max_threads: args.max_threads,
         max_concurrent_extractions: args.max_concurrent,
     };
+    configure_process_runtime(&config)?;
 
     match args.lane {
         Lane::Compare => {

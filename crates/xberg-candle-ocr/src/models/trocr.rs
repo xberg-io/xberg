@@ -15,10 +15,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::artifacts::{ArtifactRequest, ResolveArtifact};
 use crate::error::Result;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::models::image_processor::{DEFAULT_IMAGE_DECODE_BUDGET, ImageProcessor};
-use crate::{CandleOcrError, CandleOcrOutput, ModelKind};
+use crate::{CandleOcrError, CandleOcrOutput};
 
 #[cfg(not(target_arch = "wasm32"))]
 use candle_core::{DType, Device, Tensor};
@@ -32,6 +33,41 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use tokenizers::Tokenizer;
+
+/// The one tokenizer every variant loads; see `load_shared_tokenizer`.
+const SHARED_TOKENIZER: ArtifactRequest<'static> = ArtifactRequest {
+    repo_id: "ToluClassics/candle-trocr-tokenizer",
+    filename: "tokenizer.json",
+    revision: "7253d6cb8df4b0beed072ff65092a90f22f98a89",
+    sha256: "2f1a555a1ee93656b4e6f67aa75d492a843c225e5ef754bae24c36bd85851cd7",
+};
+
+/// Every checksum-pinned file the TrOCR variants load.
+#[doc(hidden)]
+pub fn pinned_artifacts() -> Vec<ArtifactRequest<'static>> {
+    [
+        TrocrVariant::BasePrinted,
+        TrocrVariant::LargePrinted,
+        TrocrVariant::BaseHandwritten,
+        TrocrVariant::LargeHandwritten,
+        TrocrVariant::LargeHandwrittenGerman,
+    ]
+    .into_iter()
+    .flat_map(|variant| {
+        [
+            ("model.safetensors", variant.model_sha256()),
+            ("config.json", variant.config_sha256()),
+        ]
+        .map(|(filename, sha256)| ArtifactRequest {
+            repo_id: variant.repo_id(),
+            filename,
+            revision: variant.revision(),
+            sha256,
+        })
+    })
+    .chain([SHARED_TOKENIZER])
+    .collect()
+}
 
 /// TrOCR model variant selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +111,19 @@ impl TrocrVariant {
             TrocrVariant::LargeHandwritten => "f07eb3a73a9b06a73141dba2ae1f1671c5c346af",
             TrocrVariant::LargeHandwrittenGerman => "f43d8831af99105e9dbb718fcfc8373c0010174d",
         }
+    }
+
+    /// The `(repository, revision, file)` of every Hub file a load of this variant reads.
+    pub fn hub_files(&self) -> [(&'static str, &'static str, &'static str); 3] {
+        [
+            (self.repo_id(), self.revision(), "model.safetensors"),
+            (self.repo_id(), self.revision(), "config.json"),
+            (
+                SHARED_TOKENIZER.repo_id,
+                SHARED_TOKENIZER.revision,
+                SHARED_TOKENIZER.filename,
+            ),
+        ]
     }
 
     /// Backward-compatible alias for [`Self::revision`].
@@ -152,35 +201,28 @@ pub struct TrocrEngine {
 }
 
 impl TrocrEngine {
-    /// Create a new TrOCR engine for the given variant and device.
+    /// Load a pinned TrOCR variant, taking its files from `resolve`.
     ///
     /// # Arguments
     ///
     /// * `variant` - Which TrOCR variant to load
     /// * `device` - Candle compute device (CPU, CUDA, Metal)
-    ///
-    /// # Returns
-    ///
-    /// A ready-to-use TrOCR engine with tokenizer.
+    /// * `revision` - `None` or the variant's pinned revision
+    /// * `resolve` - Returns the local path of each pinned model file
     ///
     /// # Errors
     ///
-    /// - Model weight download or loading fails
+    /// - `revision` is not the pinned one
+    /// - `resolve` fails, or weight loading fails
     /// - Config parsing fails
     /// - Tokenizer loading fails
-    /// - Device initialization fails
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn new(variant: TrocrVariant, device: Device) -> Result<Self> {
-        Self::new_with_hf(variant, device, None, None)
-    }
-
-    /// Load a pinned TrOCR variant with optional Hugging Face cache settings.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn new_with_hf(
+    #[doc(hidden)]
+    pub fn load(
         variant: TrocrVariant,
         device: Device,
-        cache_dir: Option<&std::path::Path>,
         revision: Option<&str>,
+        resolve: &ResolveArtifact<'_>,
     ) -> Result<Self> {
         tracing::info!("Loading TrOCR variant: {}", variant);
 
@@ -192,13 +234,12 @@ impl TrocrEngine {
                 "{variant} is checksum-pinned to revision {pinned_revision}; requested {revision}"
             )));
         }
-        let model_file = crate::download_guard::hf_download(
-            &repo_id,
-            "model.safetensors",
+        let model_file = resolve(&ArtifactRequest {
+            repo_id: &repo_id,
+            filename: "model.safetensors",
             revision,
-            cache_dir,
-            variant.model_sha256(),
-        )
+            sha256: variant.model_sha256(),
+        })
         .map_err(|e| {
             CandleOcrError::ModelLoadFailed(format!(
                 "Failed to download model weights for {} (revision {}): {}",
@@ -208,11 +249,15 @@ impl TrocrEngine {
 
         tracing::info!("Downloaded model weights to: {}", model_file.display());
 
-        let config_file =
-            crate::download_guard::hf_download(&repo_id, "config.json", revision, cache_dir, variant.config_sha256())
-                .map_err(|e| {
-                CandleOcrError::ModelLoadFailed(format!("Failed to download config.json for {}: {}", variant, e))
-            })?;
+        let config_file = resolve(&ArtifactRequest {
+            repo_id: &repo_id,
+            filename: "config.json",
+            revision,
+            sha256: variant.config_sha256(),
+        })
+        .map_err(|e| {
+            CandleOcrError::ModelLoadFailed(format!("Failed to download config.json for {}: {}", variant, e))
+        })?;
 
         let config_str = std::fs::read_to_string(&config_file)
             .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to read config.json: {}", e)))?;
@@ -233,7 +278,7 @@ impl TrocrEngine {
         let model = trocr::TrOCRModel::new(&full_config.encoder, &full_config.decoder, vb)
             .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to build TrOCR model: {}", e)))?;
 
-        let tokenizer = load_shared_tokenizer(cache_dir)?;
+        let tokenizer = load_shared_tokenizer(resolve)?;
 
         tracing::info!("TrOCR {} initialized successfully", variant);
 
@@ -248,7 +293,13 @@ impl TrocrEngine {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn new(variant: TrocrVariant, _device: candle_core::Device) -> Result<Self> {
+    #[doc(hidden)]
+    pub fn load(
+        _variant: TrocrVariant,
+        _device: candle_core::Device,
+        _revision: Option<&str>,
+        _resolve: &ResolveArtifact<'_>,
+    ) -> Result<Self> {
         Err(CandleOcrError::UnsupportedConfig(
             "TrOCR not available on WASM: requires HF Hub API and native compute".to_string(),
         ))
@@ -423,17 +474,13 @@ impl TrocrEngine {
             is_structured_markdown: false,
             confidence: None,
             output_repaired: false,
+            truncated: crate::stopped_early(&token_ids, &[self.eos_token_id]),
         })
     }
 
     /// Get the variant this engine was initialized with.
     pub fn variant(&self) -> TrocrVariant {
         self.variant
-    }
-
-    /// Get model kind identifier for telemetry.
-    pub fn model_kind(&self) -> ModelKind {
-        ModelKind::Trocr
     }
 }
 
@@ -442,15 +489,9 @@ impl TrocrEngine {
 /// The German fine-tune's `tokenizer.json` has identical vocabulary and merges to the
 /// pinned repository here, so one checksum-pinned copy serves all variants. ~keep
 #[cfg(not(target_arch = "wasm32"))]
-fn load_shared_tokenizer(cache_dir: Option<&std::path::Path>) -> Result<Tokenizer> {
-    let tokenizer_file = crate::download_guard::hf_download(
-        "ToluClassics/candle-trocr-tokenizer",
-        "tokenizer.json",
-        "7253d6cb8df4b0beed072ff65092a90f22f98a89",
-        cache_dir,
-        "2f1a555a1ee93656b4e6f67aa75d492a843c225e5ef754bae24c36bd85851cd7",
-    )
-    .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to download tokenizer: {}", e)))?;
+fn load_shared_tokenizer(resolve: &ResolveArtifact<'_>) -> Result<Tokenizer> {
+    let tokenizer_file = resolve(&SHARED_TOKENIZER)
+        .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to download tokenizer: {}", e)))?;
 
     Tokenizer::from_file(&tokenizer_file)
         .map_err(|e| CandleOcrError::ModelLoadFailed(format!("Failed to load tokenizer: {}", e)))
@@ -532,48 +573,5 @@ mod tests {
             assert_eq!(revision.len(), 40);
             assert!(revision.bytes().all(|byte| byte.is_ascii_hexdigit()));
         }
-    }
-
-    #[test]
-    #[ignore]
-    fn test_engine_creation() {
-        let device = Device::Cpu;
-        let engine = TrocrEngine::new(TrocrVariant::BasePrinted, device).expect("Engine creation failed");
-        assert_eq!(engine.variant(), TrocrVariant::BasePrinted);
-        assert_eq!(engine.model_kind(), ModelKind::Trocr);
-    }
-
-    #[test]
-    #[ignore]
-    fn test_inference_on_real_image() {
-        use std::fs;
-        use std::path::Path;
-
-        let image_path = Path::new("../../test_documents/images/ocr_image.jpg");
-        if !image_path.exists() {
-            tracing::warn!(
-                "Test image not found at {}; skipping real inference test",
-                image_path.display()
-            );
-            return;
-        }
-
-        let image_bytes = fs::read(image_path).expect("Failed to read test image");
-
-        let device = Device::Cpu;
-        let engine = TrocrEngine::new(TrocrVariant::BasePrinted, device).expect("Failed to create TrOCR engine");
-
-        let result = engine.process_image(&image_bytes).expect("OCR inference failed");
-
-        assert!(!result.content.is_empty(), "OCR returned empty text");
-
-        let has_letter = result.content.chars().any(|c| c.is_ascii_alphabetic());
-        assert!(
-            has_letter,
-            "OCR output contains no ASCII letters. Got: {}",
-            result.content
-        );
-
-        println!("OCR Result:\n{}", result.content);
     }
 }

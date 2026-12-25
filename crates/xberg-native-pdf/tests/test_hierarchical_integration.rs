@@ -200,28 +200,6 @@ mod hierarchical_integration_tests {
         assert_eq!(depth, 6);
     }
 
-    /// Test synthetic structure generation configuration.
-    #[test]
-    fn test_synthetic_structure_config() {
-        use xberg_native_pdf::extractors::SyntheticStructureConfig;
-
-        let config = SyntheticStructureConfig::default();
-
-        assert_eq!(config.paragraph_gap_threshold, 4.0);
-        assert_eq!(config.heading_size_multiplier, 1.3);
-        assert_eq!(config.section_break_threshold, 50.0);
-
-        let custom_config = SyntheticStructureConfig {
-            paragraph_gap_threshold: 6.0,
-            heading_size_multiplier: 1.5,
-            section_break_threshold: 75.0,
-        };
-
-        assert_eq!(custom_config.paragraph_gap_threshold, 6.0);
-        assert_eq!(custom_config.heading_size_multiplier, 1.5);
-        assert_eq!(custom_config.section_break_threshold, 75.0);
-    }
-
     /// Test structure type formatting.
     #[test]
     fn test_structure_type_formatting() {

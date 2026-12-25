@@ -420,6 +420,19 @@ mod tests {
     }
 
     #[test]
+    fn should_resolve_the_stopwords_of_a_detected_iso_639_3_code() {
+        let detected = resolve_stopwords(Some("spa")).expect("stopwords");
+        assert!(std::ptr::eq(
+            detected,
+            resolve_stopwords(Some("es")).expect("stopwords")
+        ));
+        assert!(!std::ptr::eq(
+            detected,
+            resolve_stopwords(Some("en")).expect("stopwords")
+        ));
+    }
+
+    #[test]
     fn select_top_sentences_breaks_near_ties_by_source_position() {
         let sentences = ["a b", "c d", "e f"];
         let scores = [0.5f32, 0.5, 0.5];

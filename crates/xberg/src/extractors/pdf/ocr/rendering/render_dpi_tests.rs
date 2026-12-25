@@ -352,15 +352,15 @@ fn ocr_render_refuses_native_budget_overrun_at_safeguard_floor() {
     let (doc, _, rotations) =
         open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture PDF must open");
     let limits = crate::extractors::security::SecurityLimits {
-        max_content_size: 2 << 20,
+        max_content_size: 1 << 20,
         ..Default::default()
     };
     let error = render_full_pdf_ocr_batch(&doc, &rotations, 0..1, &limits, None)
-        .expect_err("the 72 DPI floor must exceed the native limit");
+        .expect_err("the safeguard DPI must exceed the native limit");
     assert!(
         error
             .to_string()
-            .contains("PDF raster 20000x8 exceeds security_limits.max_content_size"),
+            .contains("PDF raster 16112x7 exceeds security_limits.max_content_size"),
         "{error}"
     );
 }

@@ -1,6 +1,6 @@
 # Supported Formats Reference
 
-Xberg supports 116 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+Xberg supports 127 formats across 158 unique file extensions and accepts 66 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -136,6 +136,10 @@ Xberg supports 116 formats across 140 unique file extensions and accepts 53 comp
 | Plain Text       | `.txt`             | `text/plain`      | Raw text extraction, encoding detection           |
 | AsciiDoc         | `.adoc`, `.asciidoc` | `text/asciidoc` | AsciiDoc structure and text extraction             |
 | WebVTT           | `.vtt`             | `text/vtt`        | Timed cue and transcript extraction                |
+| SubRip           | `.srt`             | `application/x-subrip` | Timed cue and transcript extraction           |
+| iCalendar        | `.ics`             | `text/calendar`        | Calendar components and their properties      |
+| vCard            | `.vcf`             | `text/vcard`           | Contact properties; binary values omitted     |
+| MHTML            | `.mht`, `.mhtml`   | `multipart/related`    | Text of the saved web page                    |
 | Markdown         | `.md`, `.markdown` | `text/markdown`   | CommonMark parsing, GFM extensions, front matter  |
 | CommonMark       | `.commonmark`      | `text/x-commonmark` | Standard CommonMark parsing                      |
 | Quarto           | `.qmd`             | `text/x-quarto`   | Quarto Markdown extraction                          |
@@ -151,9 +155,9 @@ Xberg supports 116 formats across 140 unique file extensions and accepts 53 comp
 
 | Category | Extensions | Capabilities |
 | -------- | ---------- | ------------ |
-| Audio | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.webm` | Whisper transcription |
+| Audio | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription |
 | MP4 audio track | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | Audio-track transcription |
-| MPEG audio track | `.mpeg`, `.mpg`, `.mpe`, `.m1v`, `.m2v` | Audio-track transcription |
+| MPEG audio track | `.mpeg`, `.mpg`, `.mpe` | Audio-track transcription |
 | WebM audio track | `.webm` | Audio-track transcription |
 
 ## Email & Archives

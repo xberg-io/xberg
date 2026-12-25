@@ -8,8 +8,10 @@
 //! and recursively processes them through the extraction pipeline.
 
 use crate::core::config::ExtractionConfig;
+use crate::extractors::security::{charge_child_output, is_cancelled};
 use crate::types::{ArchiveEntry, ProcessingWarning};
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::io::{Cursor, Read, Seek};
 
 /// Build a `ProcessingWarning` tagged with this module's conventional `<source_label>_embedded_objects` source.
@@ -106,14 +108,23 @@ pub(crate) async fn extract_ooxml_embedded_objects(
     source_label: &str,
     config: &ExtractionConfig,
 ) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {
-    extract_ooxml_embedded_objects_from_reader(Cursor::new(zip_bytes), embeddings_prefix, source_label, config).await
+    let reader = Cursor::new(zip_bytes);
+    extract_ooxml_embedded_objects_excluding(reader, embeddings_prefix, source_label, config, &HashSet::new()).await
 }
 
-pub(crate) async fn extract_ooxml_embedded_objects_from_reader<R: Read + Seek + Send>(
+/// Whether the package holds any part under `embeddings_prefix`.
+pub(crate) fn has_embedded_objects<R: Read + Seek>(reader: R, embeddings_prefix: &str) -> bool {
+    zip::ZipArchive::new(reader).is_ok_and(|archive| !collect_embedding_names(&archive, embeddings_prefix).is_empty())
+}
+
+/// [`extract_ooxml_embedded_objects`] without the parts named in `excluded` (lowercase, `/`
+/// separators). Those are never read, reported or counted against a limit.
+pub(crate) async fn extract_ooxml_embedded_objects_excluding<R: Read + Seek + Send>(
     reader: R,
     embeddings_prefix: &str,
     source_label: &str,
     config: &ExtractionConfig,
+    excluded: &HashSet<String>,
 ) -> (Vec<ArchiveEntry>, Vec<ProcessingWarning>) {
     let mut children = Vec::new();
     let mut warnings = Vec::new();
@@ -124,6 +135,7 @@ pub(crate) async fn extract_ooxml_embedded_objects_from_reader<R: Read + Seek + 
     };
 
     let mut embedding_names = collect_embedding_names(&archive, embeddings_prefix);
+    embedding_names.retain(|name| !excluded.contains(&name.replace('\\', "/").to_ascii_lowercase()));
     if embedding_names.is_empty() {
         return (children, warnings);
     }
@@ -149,12 +161,19 @@ pub(crate) async fn extract_ooxml_embedded_objects_from_reader<R: Read + Seek + 
         return (children, warnings);
     }
 
-    let mut child_config = config.clone();
-    child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
+    let child_config = config.child_for_container();
 
     let embedded_capacity_cap = embedded_file_capacity_cap(config, &security_limits);
 
     for entry_name in &embedding_names {
+        if is_cancelled(config) {
+            warnings.push(embedded_objects_warning(
+                source_label,
+                "Extraction cancelled; remaining embedded objects were not processed".to_string(),
+            ));
+            break;
+        }
+
         let (child, mut entry_warnings) = process_embedded_entry(
             &mut archive,
             entry_name,
@@ -166,6 +185,17 @@ pub(crate) async fn extract_ooxml_embedded_objects_from_reader<R: Read + Seek + 
         .await;
         warnings.append(&mut entry_warnings);
         if let Some(child) = child {
+            if let Err(error) = charge_child_output(&child_config, child.result.content.len()) {
+                warnings.push(embedded_objects_warning(
+                    source_label,
+                    format!(
+                        "Skipped '{}' and the remaining embedded objects: extracted output across the \
+                         container exceeds the max_content_size budget ({error})",
+                        child.path
+                    ),
+                ));
+                break;
+            }
             children.push(child);
         }
     }
@@ -279,7 +309,7 @@ async fn extract_ole_entry(
     source_label: &str,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Option<ArchiveEntry> {
-    match extract_ole_embedded_object(data) {
+    match extract_ole_embedded_object(data, child_config) {
         Some((inner_bytes, inner_mime)) => {
             match crate::core::extractor::extract_bytes(&inner_bytes, &inner_mime, child_config).await {
                 Ok(result) => Some(ArchiveEntry {
@@ -309,6 +339,21 @@ async fn extract_ole_entry(
     }
 }
 
+/// A non-OLE embedded entry's MIME type from its bytes, then its file extension.
+fn embedded_entry_mime(data: &[u8], filename: &str, config: &ExtractionConfig) -> Option<String> {
+    let limits = config.security_limits.clone().unwrap_or_default();
+    crate::core::mime::detect_mime_type_from_bytes_with_limits(data, &limits)
+        .ok()
+        .or_else(|| {
+            std::path::Path::new(filename)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .and_then(|ext| mime_guess::from_ext(ext).first())
+                .map(|m| m.to_string())
+        })
+        .filter(|m| m != "application/octet-stream")
+}
+
 /// Detect a non-OLE embedded entry's MIME type and recursively extract it.
 async fn extract_regular_entry(
     data: &[u8],
@@ -317,26 +362,15 @@ async fn extract_regular_entry(
     source_label: &str,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Option<ArchiveEntry> {
-    let detected_mime = crate::core::mime::detect_mime_type_from_bytes(data).ok().or_else(|| {
-        std::path::Path::new(&filename)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .and_then(|ext| mime_guess::from_ext(ext).first())
-            .map(|m| m.to_string())
-    });
-
-    let file_mime = match detected_mime {
-        Some(m) if m != "application/octet-stream" => m,
-        _ => {
-            warnings.push(embedded_objects_warning(
-                source_label,
-                format!(
-                    "Skipped embedded file '{}': MIME type could not be determined",
-                    filename
-                ),
-            ));
-            return None;
-        }
+    let Some(file_mime) = embedded_entry_mime(data, &filename, child_config) else {
+        warnings.push(embedded_objects_warning(
+            source_label,
+            format!(
+                "Skipped embedded file '{}': MIME type could not be determined",
+                filename
+            ),
+        ));
+        return None;
     };
 
     match crate::core::extractor::extract_bytes(data, &file_mime, child_config).await {
@@ -374,17 +408,21 @@ async fn extract_regular_entry(
 /// `email`); other feature combinations (e.g. `excel` alone, which also calls this
 /// module) keep the pre-existing warn-and-skip behavior.
 #[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
-pub(crate) fn extract_ole_embedded_object(data: &[u8]) -> Option<(Cow<'_, [u8]>, String)> {
+pub(crate) fn extract_ole_embedded_object<'a>(
+    data: &'a [u8],
+    config: &ExtractionConfig,
+) -> Option<(Cow<'a, [u8]>, String)> {
     let mut compound_file = cfb::CompoundFile::open(Cursor::new(data)).ok()?;
 
     if compound_file.exists("Package") {
-        let mut stream = compound_file.open_stream("Package").ok()?;
-        let mut buf = Vec::new();
-        stream.read_to_end(&mut buf).ok()?;
+        let buf = crate::extraction::ole::OleReader::new(data.len())
+            .read_stream(&mut compound_file, "Package")
+            .ok()?;
         if buf.is_empty() {
             return None;
         }
-        let mime = crate::core::mime::detect_mime_type_from_bytes(&buf).ok()?;
+        let limits = config.security_limits.clone().unwrap_or_default();
+        let mime = crate::core::mime::detect_mime_type_from_bytes_with_limits(&buf, &limits).ok()?;
         return Some((Cow::Owned(buf), mime));
     }
 
@@ -405,7 +443,10 @@ pub(crate) fn extract_ole_embedded_object(data: &[u8]) -> Option<(Cow<'_, [u8]>,
 /// (e.g. `excel` without `office`/`hwp`/`email`): OLE objects are always reported as
 /// unidentifiable rather than attempting extraction.
 #[cfg(not(any(feature = "office", feature = "hwp", feature = "email")))]
-pub(crate) fn extract_ole_embedded_object(_data: &[u8]) -> Option<(Cow<'_, [u8]>, String)> {
+pub(crate) fn extract_ole_embedded_object<'a>(
+    _data: &'a [u8],
+    _config: &ExtractionConfig,
+) -> Option<(Cow<'a, [u8]>, String)> {
     None
 }
 

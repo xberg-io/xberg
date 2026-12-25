@@ -1,6 +1,6 @@
 use super::ModelContext;
 use crate::core::config::{ExtractInput, ExtractionConfig, OcrConfig};
-use crate::engine::seams::CacheBackend;
+use crate::engine::seams::{CacheBackend, CacheKey};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use std::collections::HashMap;
@@ -99,11 +99,17 @@ struct CountingCache {
 
 #[async_trait::async_trait]
 impl CacheBackend for CountingCache {
-    async fn get(&self, key: &str) -> crate::Result<Option<bytes::Bytes>> {
-        Ok(self.entries.lock().unwrap().get(key).cloned().map(bytes::Bytes::from))
+    async fn get(&self, key: &CacheKey<'_>) -> crate::Result<Option<bytes::Bytes>> {
+        Ok(self
+            .entries
+            .lock()
+            .unwrap()
+            .get(key.digest)
+            .cloned()
+            .map(bytes::Bytes::from))
     }
-    async fn put(&self, key: &str, value: Vec<u8>, _: Option<std::time::Duration>) {
-        self.entries.lock().unwrap().insert(key.into(), value);
+    async fn put(&self, key: &CacheKey<'_>, value: Vec<u8>, _: Option<std::time::Duration>) {
+        self.entries.lock().unwrap().insert(key.digest.into(), value);
         self.puts.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -198,16 +204,24 @@ async fn assert_uri_skips_observed_mutation(mutation: Mutation) {
     let (root, backend, config) = setup(mutation);
     let path = root.path().join("source.pdf");
     std::fs::write(&path, PDF).unwrap();
+    let recording = Arc::new(CountingCache::default());
+    let cache: Arc<dyn CacheBackend> = recording.clone();
     crate::plugins::registry::with_test_ocr_backend(backend.clone(), async {
-        for (expected, calls) in [(UNCERTAIN, 1), (STABLE, 2), (STABLE, 2)] {
-            let output = crate::core::extractor::extract_file(&path, Some("application/pdf"), &config)
-                .await
-                .unwrap();
+        for (expected, calls, puts) in [(UNCERTAIN, 1, 0), (STABLE, 2, 1), (STABLE, 2, 1)] {
+            let output =
+                crate::core::extractor::extract_file_cached(&path, Some("application/pdf"), &config, Some(&cache))
+                    .await
+                    .unwrap();
             assert!(output.content.contains(expected), "{}", output.content);
             assert_eq!(
                 backend.calls.load(Ordering::SeqCst),
                 calls,
                 "backend calls after {expected}"
+            );
+            assert_eq!(
+                recording.puts.load(Ordering::SeqCst),
+                puts,
+                "cache writes after {expected}"
             );
         }
     })

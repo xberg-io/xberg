@@ -4,7 +4,7 @@
 //! The existing caps bound *size* — the offscreen cell raster and the tile
 //! count. Neither bounds *depth*, which is a different hazard: a content
 //! stream that names the very resource painting it recurses until the stack
-//! goes. `MAX_FORM_DEPTH` and `MAX_PATTERN_DEPTH`
+//! goes. `ResourceLimits::max_form_depth` and `MAX_PATTERN_DEPTH`
 //! (`src/rendering/page_renderer.rs`) close that, the same way the Type 3
 //! glyph and soft-mask chains already were.
 //!

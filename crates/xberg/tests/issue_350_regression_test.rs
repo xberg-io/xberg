@@ -1,20 +1,16 @@
 //! Regression test for https://github.com/xberg-io/xberg/issues/350
 //!
 //! Tests with real DOCX files that were reported to be detected as ZIP.
-//! If the test files don't exist, the test is skipped.
+//! The files are supplied by the operator, so the tests are ignored by default.
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
 use std::path::Path;
 
 #[test]
+#[ignore = "requires the operator-supplied #350 fixtures in /tmp/docx-test"]
 fn test_issue_350_libreoffice_docx() {
     let path = Path::new("/tmp/docx-test/minimal_libreoffice.docx");
-    if !path.exists() {
-        eprintln!("Skipping test: {} not found", path.display());
-        return;
-    }
-
     let content = std::fs::read(path).unwrap();
     let mime = xberg::core::mime::detect_mime_type_from_bytes(&content).unwrap();
 
@@ -26,13 +22,9 @@ fn test_issue_350_libreoffice_docx() {
 }
 
 #[test]
+#[ignore = "requires the operator-supplied #350 fixtures in /tmp/docx-test"]
 fn test_issue_350_chatgpt_docx() {
     let path = Path::new("/tmp/docx-test/Acme_Inc_Organizational_Data.docx");
-    if !path.exists() {
-        eprintln!("Skipping test: {} not found", path.display());
-        return;
-    }
-
     let content = std::fs::read(path).unwrap();
     let mime = xberg::core::mime::detect_mime_type_from_bytes(&content).unwrap();
 

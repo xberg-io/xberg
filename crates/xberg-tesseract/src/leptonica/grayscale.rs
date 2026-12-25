@@ -217,7 +217,8 @@ impl Pix {
     ///
     /// Returns `TesseractError::OcrError` if no pixels could be sampled
     /// (zero-sized image) or if `pixGetPixel` fails.
-    pub fn mean_gray_value(&self, sample_stride: i32) -> Result<f64> {
+    #[cfg(test)]
+    pub(crate) fn mean_gray_value(&self, sample_stride: i32) -> Result<f64> {
         self.grayscale_stats(255, sample_stride).map(|(mean, _)| mean)
     }
 

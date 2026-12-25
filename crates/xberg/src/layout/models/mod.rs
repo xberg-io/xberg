@@ -1,3 +1,8 @@
+#[cfg(any(
+    feature = "pdf",
+    all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+mod normalize;
 #[cfg(feature = "layout-detection")]
 /// PP-DocLayout-V3 layout detection model. ORT-only: engine-neutral on the seam, but a
 /// tract 0.23.4 `LayerNormalization` op-translation bug leaves it unrunnable under tract

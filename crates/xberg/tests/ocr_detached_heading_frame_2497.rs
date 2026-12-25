@@ -5,10 +5,10 @@ use xberg::{BoundingBox, ExtractInput, ExtractedDocument, ExtractionConfig, Outp
 
 const HEADING: &str = "Cedar Company Ledger Summary For The March Quarter Report 2026";
 
-async fn extract(pdf: &[u8]) -> ExtractedDocument {
-    let config = ExtractionConfig {
+fn detached_config(use_cache: bool) -> ExtractionConfig {
+    ExtractionConfig {
         ocr_mode: xberg::OcrMode::Force,
-        use_cache: false,
+        use_cache,
         output_format: OutputFormat::Plain,
         include_document_structure: true,
         pages: Some(xberg::core::config::PageConfig {
@@ -16,7 +16,11 @@ async fn extract(pdf: &[u8]) -> ExtractedDocument {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+}
+
+async fn extract(pdf: &[u8]) -> ExtractedDocument {
+    let config = detached_config(false);
     let output = xberg::extract(ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None), &config)
         .await
         .expect("extract the pinned raster PDF");
@@ -128,4 +132,28 @@ async fn detached_table_only_page_preserves_both_ordered_grids_and_point_bounds(
         assert_eq!(node["content"]["node_type"], "table");
         assert_eq!(node["bbox"], serde_json::to_value(bbox).unwrap());
     }
+}
+
+#[tokio::test]
+async fn detached_placement_is_identical_with_the_caches_cold_warm_and_off() {
+    let pdf = include_bytes!("fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf");
+    // No extraction cache backend, so the second cached run reaches the warm OCR cache. ~keep
+    let engine = xberg::engine::Engine::builder()
+        .with_cache_backend(std::sync::Arc::new(xberg::engine::seams::NoopCache))
+        .build();
+    let read = async |use_cache: bool| {
+        let output = engine
+            .extract(
+                ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None),
+                &detached_config(use_cache),
+            )
+            .await
+            .expect("extract the pinned raster PDF");
+        assert!(output.errors.is_empty(), "{:?}", output.errors);
+        let [document] = <[_; 1]>::try_from(output.results).unwrap();
+        serde_json::to_value((&document.content, &document.tables, &document.pages, &document.document)).unwrap()
+    };
+    let uncached = read(false).await;
+    assert_eq!(read(true).await, uncached, "cold");
+    assert_eq!(read(true).await, uncached, "warm");
 }

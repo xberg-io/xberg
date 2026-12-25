@@ -38,10 +38,10 @@ struct ActiveJob {
     token: CancellationToken,
 }
 
-/// A job's status as `GET /jobs/{id}` reports it, with a completed job's result held as
+/// A job's status as `GET /v2/jobs/{id}` reports it, with a completed job's result held as
 /// serialised JSON so a poll clones a pointer instead of a value tree.
 ///
-/// Dereferences to the [`JobStatus`] without its `result`; use [`JobSnapshot::result_json`].
+/// Dereferences to the [`JobStatus`] without its `result`, which [`JobSnapshot::to_json`] includes.
 #[derive(Debug, Clone)]
 pub struct JobSnapshot {
     status: JobStatus,
@@ -54,6 +54,7 @@ impl JobSnapshot {
     }
 
     /// The completed job's extraction result as a JSON document.
+    #[cfg(any(feature = "api-compat", test))]
     pub fn result_json(&self) -> Option<&str> {
         self.result.as_deref().map(RawValue::get)
     }
@@ -63,7 +64,7 @@ impl JobSnapshot {
         u32::try_from(bytes).unwrap_or(u32::MAX).max(MIN_ENTRY_WEIGHT)
     }
 
-    /// Serialise the status as `GET /jobs/{id}` returns it: the [`JobStatus`] wire shape with
+    /// Serialise the status as `GET /v2/jobs/{id}` returns it: the [`JobStatus`] wire shape with
     /// the stored result spliced in verbatim.
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         #[derive(serde::Serialize)]

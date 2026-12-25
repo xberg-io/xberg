@@ -19,7 +19,6 @@ use xberg::{SplitConfig, SplitStrategy, split_and_extract};
 #[tokio::test]
 async fn auto_split_covers_all_pages_contiguously() {
     if skip_if_missing("pdf/multi_page.pdf") {
-        eprintln!("skipping: fixture pdf/multi_page.pdf not found");
         return;
     }
     let bytes = std::fs::read(get_test_file_path("pdf/multi_page.pdf")).expect("read multi_page.pdf");
@@ -54,7 +53,6 @@ async fn auto_split_covers_all_pages_contiguously() {
 #[tokio::test]
 async fn page_ranges_split_slices_requested_pages() {
     if skip_if_missing("pdf/multi_page.pdf") {
-        eprintln!("skipping: fixture pdf/multi_page.pdf not found");
         return;
     }
     let bytes = std::fs::read(get_test_file_path("pdf/multi_page.pdf")).expect("read multi_page.pdf");
@@ -84,7 +82,6 @@ async fn page_ranges_split_slices_requested_pages() {
 #[tokio::test]
 async fn page_ranges_out_of_bounds_is_rejected() {
     if skip_if_missing("pdf/multi_page.pdf") {
-        eprintln!("skipping: fixture pdf/multi_page.pdf not found");
         return;
     }
     let bytes = std::fs::read(get_test_file_path("pdf/multi_page.pdf")).expect("read multi_page.pdf");

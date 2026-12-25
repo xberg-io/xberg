@@ -9,7 +9,7 @@ mod helpers;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use xberg::core::config::PageConfig;
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
 
@@ -155,7 +155,7 @@ fn read(backend_text: &'static str, disable_ocr: bool) -> ExtractedDocument {
 
 fn read_with(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: bool) -> ExtractedDocument {
     let _guard = Guard;
-    register_ocr_backend(backend).unwrap();
+    replace_ocr_backend(backend).unwrap();
     let pipeline = serde_json::json!({"stages": [
         {"backend": "tesseract", "priority": 100, "language": ["khm"]},
     ]});
@@ -376,7 +376,7 @@ fn a_healthy_khmer_read_replaces_the_marked_page_beside_a_scan() {
 /// script rule alone would keep the page native. `backend` stands in for Tesseract.
 fn read_default_route(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: bool) -> ExtractedDocument {
     let _guard = Guard;
-    register_ocr_backend(backend).unwrap();
+    replace_ocr_backend(backend).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Plain,

@@ -19,7 +19,7 @@ pub(super) async fn whole(
         doc,
         doc.page_count().unwrap(),
         &ocr,
-        XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref()),
+        XObjectRecoveryContext::with_budget(&mut budget, config.runtime.cancel_token.as_ref()),
         XObjectProjection::RawPayloads,
     )
     .await?;
@@ -47,7 +47,7 @@ pub(super) async fn detached(
         0,
         doc.page_count().unwrap(),
         &ocr,
-        XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref()),
+        XObjectRecoveryContext::with_budget(&mut budget, config.runtime.cancel_token.as_ref()),
     )
     .await?;
     let mut result = PipelineXObjectRecoveryOutcome::new(1);

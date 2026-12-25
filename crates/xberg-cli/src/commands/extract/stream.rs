@@ -1,17 +1,20 @@
 //! `xberg batch --stream`: write each input's output as soon as it finishes, so peak memory is
 //! the inputs in flight rather than the whole batch. Output arrives in completion order;
-//! `source_index` on each result and `index` on each error name the input.
+//! `metadata.source.index` on each result and `index` on each error name the input.
 
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use xberg::{ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, ExtractionResult};
+use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, ExtractionResult};
 
+use crate::exit::{CliError, CliExit};
 use crate::{WireFormat, output::write_processing_warnings, style};
 
-use super::batch::{ContentFiles, check_output_destinations, refuse_binary_text_output, write_batch_errors};
+use super::batch::{
+    ContentFiles, check_output_destinations, fail_batch_errors, refuse_binary_text_output, write_batch_errors,
+};
 use super::images::write_extracted_images;
 use super::manifest::build_batch_inputs;
 use super::runtime::{BatchStream, block_on_extract_batch_streaming};
@@ -57,13 +60,11 @@ impl TimingRecorder {
             }
         }
         for result in &item.results {
-            let Some(source_index) = result.metadata.additional.get("source_index") else {
+            let Some(source) = result.metadata.source.as_ref() else {
                 continue;
             };
-            let source_index = source_index
-                .as_u64()
-                .and_then(|index| usize::try_from(index).ok())
-                .context("Batch extraction result has an invalid source_index")?;
+            let source_index =
+                usize::try_from(source.index).context("Batch extraction result has an invalid source_index")?;
             let Some(slot) = self.timings.get_mut(source_index) else {
                 continue;
             };
@@ -106,30 +107,33 @@ pub(super) fn stream_batch(
     file_configs_map: Option<&std::collections::HashMap<String, serde_json::Value>>,
     config: &ExtractionConfig,
     format: WireFormat,
+    image_dir: Option<&Path>,
     output_dir: Option<&Path>,
-    content_output_dir: Option<&Path>,
 ) -> Result<()> {
-    let inputs = build_batch_inputs(uris, file_configs_map)?;
+    let inputs = build_batch_inputs(uris, file_configs_map, config)?;
     match format {
-        WireFormat::Json => stream_json(uris, inputs, config, content_output_dir),
+        WireFormat::Json => stream_json(uris, inputs, config, output_dir),
         WireFormat::Text => {
-            refuse_binary_text_output(config, &inputs, content_output_dir.is_some())?;
-            stream_text(uris, inputs, config, output_dir, content_output_dir, false)
+            refuse_binary_text_output(config, &inputs, output_dir.is_some())?;
+            stream_text(uris, inputs, config, image_dir, output_dir, false)
         }
-        WireFormat::Toon => anyhow::bail!(
-            "--stream supports --format json (one JSON object per line) and --format text; \
-             TOON is a single document and cannot be emitted incrementally"
-        ),
+        WireFormat::Toon => Err(CliError::tagged(
+            CliExit::Usage,
+            anyhow::anyhow!(
+                "--stream supports --format json (one JSON object per line) and --format text; \
+                 TOON is a single document and cannot be emitted incrementally"
+            ),
+        )),
     }
 }
 
 fn stream_json(
     uris: &[String],
-    inputs: Vec<ExtractInputWithOptions>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
-    content_output_dir: Option<&Path>,
+    output_dir: Option<&Path>,
 ) -> Result<()> {
-    if let Some(dir) = content_output_dir {
+    if let Some(dir) = output_dir {
         check_output_destinations(uris, &inputs, config, dir)?;
     }
     let total_t0 = Instant::now();
@@ -143,7 +147,7 @@ fn stream_json(
 
     block_on_extract_batch_streaming(inputs, config, |item| {
         timings.record(&item)?;
-        if let Some(dir) = content_output_dir {
+        if let Some(dir) = output_dir {
             content_files.write(uris, &item.results, config, dir)?;
         }
         for result in &item.results {
@@ -170,7 +174,7 @@ fn stream_json(
     write_line(&mut out, &StreamLine::Summary(summary))?;
     out.flush()
         .context("Failed to write batch extraction results to stdout")?;
-    fail_error_count(error_count)
+    fail_batch_errors(error_count, result_count)
 }
 
 fn write_line<W: Write>(out: &mut W, line: &StreamLine<'_>) -> Result<()> {
@@ -184,16 +188,16 @@ fn write_line<W: Write>(out: &mut W, line: &StreamLine<'_>) -> Result<()> {
 )]
 pub(super) fn stream_text(
     uris: &[String],
-    inputs: Vec<ExtractInputWithOptions>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
+    image_dir: Option<&Path>,
     output_dir: Option<&Path>,
-    content_output_dir: Option<&Path>,
     in_input_order: bool,
 ) -> Result<()> {
-    if let Some(content_dir) = content_output_dir {
+    if let Some(content_dir) = output_dir {
         check_output_destinations(uris, &inputs, config, content_dir)?;
     }
-    let dir: PathBuf = output_dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let dir: PathBuf = image_dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     // Not locked for the whole run: extraction workers log to stderr, and a lock held here would block them. ~keep
     let mut diagnostics = std::io::stderr();
     // A batch printed in input order is also committed as a unit: its content files are staged and
@@ -205,20 +209,20 @@ pub(super) fn stream_text(
     let input_count = inputs.len();
     let mut ordering = in_input_order.then(|| InputOrder::new(input_count));
     let mut emit = |item: ExtractionResult| -> Result<()> {
-        if let Some(content_dir) = content_output_dir {
+        if let Some(content_dir) = output_dir {
             content_files.write(uris, &item.results, config, content_dir)?;
         }
         for result in &item.results {
             document_number += 1;
             if let Some(images) = &result.images {
                 // With content files the batch commits as a unit, so images are staged with them.
-                if content_output_dir.is_some() {
+                if output_dir.is_some() {
                     content_files.write_images(images, &dir)?;
                 } else {
                     write_extracted_images(images, &dir)?;
                 }
             }
-            if content_output_dir.is_none() {
+            if output_dir.is_none() {
                 println!("{}", style::header(&format!("=== Document {document_number} ===")));
                 println!("{} {}", style::label("MIME Type:"), style::success(&result.mime_type));
                 println!("{}\n{}", style::label("Content:"), result.content);
@@ -240,7 +244,7 @@ pub(super) fn stream_text(
         order.finish().into_iter().try_for_each(&mut emit)?;
     }
     content_files.commit()?;
-    fail_error_count(error_count)
+    fail_batch_errors(error_count, document_number)
 }
 
 /// Releases streamed items in input order while the batch is live.
@@ -258,7 +262,7 @@ pub(super) fn stream_text(
 /// on the input would print later results first. An input that yields no item at all, which the
 /// extraction layer reports as an error item, therefore only matters at `finish`. Items whose
 /// every input was already released are emitted at once; items naming no input (no
-/// `source_index`) cannot be placed and are released after the originals, before discovered URLs.
+/// `metadata.source`) cannot be placed and are released after the originals, before discovered URLs.
 struct InputOrder {
     input_count: usize,
     /// Lowest input not yet released or covered.
@@ -283,8 +287,7 @@ impl InputOrder {
     }
 
     fn source_index(result: &ExtractedDocument) -> Option<usize> {
-        let index = result.metadata.additional.get("source_index")?.as_u64()?;
-        usize::try_from(index).ok()
+        usize::try_from(result.metadata.source.as_ref()?.index).ok()
     }
 
     /// Move the documents and errors of discovered URLs out of `item` into their own item.
@@ -388,15 +391,15 @@ impl InputOrder {
 pub(super) fn write_json_envelope<W: Write>(
     out: W,
     uris: &[String],
-    inputs: Vec<ExtractInputWithOptions>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
-    content_output_dir: Option<&Path>,
+    output_dir: Option<&Path>,
 ) -> Result<()> {
     let total_t0 = Instant::now();
     let live = LiveEnvelope {
         uris,
         config,
-        content_output_dir,
+        output_dir,
         total_t0,
         state: std::cell::RefCell::new(LiveState {
             order: InputOrder::new(inputs.len()),
@@ -405,6 +408,7 @@ pub(super) fn write_json_envelope<W: Write>(
             released: std::collections::VecDeque::new(),
             documents: std::collections::VecDeque::new(),
             errors: Vec::new(),
+            succeeded: 0,
             content_files: ContentFiles::new(true),
             failure: None,
             driver_failure: None,
@@ -415,6 +419,7 @@ pub(super) fn write_json_envelope<W: Write>(
     let written = serde_json::to_writer_pretty(&mut out, &live);
     let LiveState {
         errors,
+        succeeded,
         failure,
         mut content_files,
         ..
@@ -439,7 +444,7 @@ pub(super) fn write_json_envelope<W: Write>(
     drop(out);
     let mut diagnostics = std::io::stderr().lock();
     write_batch_errors(&errors, &mut diagnostics).context("Failed to write batch errors")?;
-    super::batch::fail_batch_errors(&errors)
+    fail_batch_errors(errors.len(), succeeded)
 }
 
 struct LiveState {
@@ -451,6 +456,8 @@ struct LiveState {
     /// Documents of the current item, not yet serialised.
     documents: std::collections::VecDeque<ExtractedDocument>,
     errors: Vec<ExtractionErrorItem>,
+    /// Documents extracted so far.
+    succeeded: usize,
     content_files: ContentFiles,
     failure: Option<anyhow::Error>,
     /// The driver's own failure, kept apart so the results it did deliver are still released.
@@ -461,7 +468,7 @@ struct LiveState {
 struct LiveEnvelope<'a> {
     uris: &'a [String],
     config: &'a ExtractionConfig,
-    content_output_dir: Option<&'a Path>,
+    output_dir: Option<&'a Path>,
     total_t0: Instant,
     state: std::cell::RefCell<LiveState>,
 }
@@ -495,10 +502,11 @@ impl LiveEnvelope<'_> {
         if let Some(timings) = state.timings.as_mut() {
             timings.record(&item)?;
         }
-        if let Some(dir) = self.content_output_dir {
+        if let Some(dir) = self.output_dir {
             state.content_files.write(self.uris, &item.results, self.config, dir)?;
         }
         state.errors.extend(item.errors);
+        state.succeeded += item.results.len();
         state.documents.extend(item.results);
         Ok(())
     }
@@ -586,19 +594,12 @@ impl Serialize for LiveEnvelope<'_> {
     }
 }
 
-fn fail_error_count(error_count: usize) -> Result<()> {
-    if error_count == 0 {
-        return Ok(());
-    }
-    anyhow::bail!("Batch extraction completed with {error_count} error(s).")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    fn text_inputs(dir: &Path, count: usize) -> (Vec<String>, Vec<ExtractInputWithOptions>) {
+    fn text_inputs(dir: &Path, count: usize) -> (Vec<String>, Vec<ExtractInput>) {
         let uris: Vec<String> = (0..count)
             .map(|index| {
                 let path = dir.join(format!("doc{index:02}.txt"));
@@ -606,7 +607,7 @@ mod tests {
                 path.display().to_string()
             })
             .collect();
-        let inputs = build_batch_inputs(&uris, None).unwrap();
+        let inputs = build_batch_inputs(&uris, None, &ExtractionConfig::default()).unwrap();
         (uris, inputs)
     }
 
@@ -622,7 +623,7 @@ mod tests {
         block_on_extract_batch_streaming(inputs, &ExtractionConfig::default(), |item| {
             timings.record(&item)?;
             for result in &item.results {
-                let index = result.metadata.additional["source_index"].as_u64().unwrap() as usize;
+                let index = result.metadata.source.as_ref().unwrap().index as usize;
                 seen.push((index, result.content.clone()));
             }
             Ok(())
@@ -639,9 +640,7 @@ mod tests {
     fn a_failed_input_arrives_as_an_error_with_its_global_index() {
         let dir = tempdir().unwrap();
         let (_, mut inputs) = text_inputs(dir.path(), BATCH);
-        inputs[BATCH - 1] = ExtractInputWithOptions::new(xberg::ExtractInput::from_uri(
-            "/definitely/missing/xberg-stream-input.txt",
-        ));
+        inputs[BATCH - 1] = xberg::ExtractInput::from_uri("/definitely/missing/xberg-stream-input.txt");
         let mut timings = TimingRecorder::new(BATCH);
         let mut error_indices = Vec::new();
         let mut results = 0;
@@ -665,7 +664,10 @@ mod tests {
     fn input_order_releases_items_as_the_gap_closes() {
         let item = |index: usize| {
             let mut document = ExtractedDocument::default();
-            document.metadata.additional.insert("source_index".into(), index.into());
+            document.metadata.source = Some(xberg::SourceInfo {
+                index: index as u64,
+                ..Default::default()
+            });
             ExtractionResult {
                 results: vec![document],
                 ..Default::default()
@@ -674,7 +676,7 @@ mod tests {
         let indices = |items: &[ExtractionResult]| -> Vec<u64> {
             items
                 .iter()
-                .map(|item| item.results[0].metadata.additional["source_index"].as_u64().unwrap())
+                .map(|item| item.results[0].metadata.source.as_ref().unwrap().index)
                 .collect()
         };
         let mut order = InputOrder::new(4);
@@ -696,10 +698,10 @@ mod tests {
                 .iter()
                 .map(|index| {
                     let mut document = ExtractedDocument::default();
-                    document
-                        .metadata
-                        .additional
-                        .insert("source_index".into(), (*index).into());
+                    document.metadata.source = Some(xberg::SourceInfo {
+                        index: *index as u64,
+                        ..Default::default()
+                    });
                     document
                 })
                 .collect(),
@@ -765,7 +767,9 @@ mod tests {
         let clash = sub.join("doc00.txt");
         std::fs::write(&clash, "clash").unwrap();
         uris[BATCH - 1] = clash.display().to_string();
-        inputs[BATCH - 1] = build_batch_inputs(&uris[BATCH - 1..], None).unwrap().remove(0);
+        inputs[BATCH - 1] = build_batch_inputs(&uris[BATCH - 1..], None, &ExtractionConfig::default())
+            .unwrap()
+            .remove(0);
 
         let error = stream_json(&uris, inputs, &ExtractionConfig::default(), Some(out.path())).unwrap_err();
 
@@ -782,7 +786,9 @@ mod tests {
         let clash = sub.join("doc00.txt");
         std::fs::write(&clash, "clash").unwrap();
         uris[BATCH - 1] = clash.display().to_string();
-        inputs[BATCH - 1] = build_batch_inputs(&uris[BATCH - 1..], None).unwrap().remove(0);
+        inputs[BATCH - 1] = build_batch_inputs(&uris[BATCH - 1..], None, &ExtractionConfig::default())
+            .unwrap()
+            .remove(0);
 
         let mut written = Vec::new();
         let error = write_json_envelope(
@@ -871,11 +877,8 @@ mod tests {
     fn a_driver_failure_is_reported_instead_of_a_timing_gap() {
         let dir = tempdir().unwrap();
         let (uris, inputs) = text_inputs(dir.path(), 3);
-        let token = xberg::cancellation::CancellationToken::new();
-        token.cancel();
-        #[allow(deprecated)]
         let config = ExtractionConfig {
-            cancel_token: Some(token),
+            extraction_timeout_secs: u64::MAX,
             ..Default::default()
         };
 
@@ -901,10 +904,10 @@ mod tests {
                 .iter()
                 .map(|index| {
                     let mut document = ExtractedDocument::default();
-                    document
-                        .metadata
-                        .additional
-                        .insert("source_index".into(), (*index).into());
+                    document.metadata.source = Some(xberg::SourceInfo {
+                        index: *index as u64,
+                        ..Default::default()
+                    });
                     document
                 })
                 .collect(),
@@ -918,7 +921,7 @@ mod tests {
             .map(|item| {
                 item.results
                     .iter()
-                    .map(|result| result.metadata.additional["source_index"].as_u64().unwrap())
+                    .map(|result| result.metadata.source.as_ref().unwrap().index)
                     .collect()
             })
             .collect()

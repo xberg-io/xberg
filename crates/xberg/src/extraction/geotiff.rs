@@ -5,7 +5,7 @@
 //! malformed, oversized or of the wrong type is skipped: a damaged GeoTIFF yields less or no
 //! georeferencing, never an error.
 
-use serde_json::{Map, Value, json};
+use crate::types::metadata::{GeoTiffBounds, GeoTiffMetadata};
 
 const TAG_IMAGE_WIDTH: u16 = 256;
 const TAG_IMAGE_LENGTH: u16 = 257;
@@ -309,7 +309,12 @@ fn raster_type_name(value: u16) -> Option<&'static str> {
 }
 
 /// Model-space extent of the raster's outer pixel edges under the affine `to_model` map.
-fn bounds(width: u64, height: u64, pixel_is_point: bool, to_model: impl Fn(f64, f64) -> (f64, f64)) -> Option<Value> {
+fn bounds(
+    width: u64,
+    height: u64,
+    pixel_is_point: bool,
+    to_model: impl Fn(f64, f64) -> (f64, f64),
+) -> Option<GeoTiffBounds> {
     if width == 0 || height == 0 {
         return None;
     }
@@ -325,12 +330,12 @@ fn bounds(width: u64, height: u64, pixel_is_point: bool, to_model: impl Fn(f64, 
     }
     let min = |values: [f64; 4]| values.into_iter().fold(f64::INFINITY, f64::min);
     let max = |values: [f64; 4]| values.into_iter().fold(f64::NEG_INFINITY, f64::max);
-    Some(json!({
-        "min_x": min(xs),
-        "min_y": min(ys),
-        "max_x": max(xs),
-        "max_y": max(ys),
-    }))
+    Some(GeoTiffBounds {
+        min_x: min(xs),
+        min_y: min(ys),
+        max_x: max(xs),
+        max_y: max(ys),
+    })
 }
 
 /// The declared tiepoint count and the first [`MAX_LISTED_TIEPOINTS`] tiepoints.
@@ -352,7 +357,7 @@ fn model_extent(
     pixel_is_point: bool,
     scale_and_tiepoint: Option<(&[f64], &[f64])>,
     transformation: Option<&[f64]>,
-) -> Option<Value> {
+) -> Option<GeoTiffBounds> {
     if let Some((scale, tiepoint)) = scale_and_tiepoint {
         let (sx, sy) = (scale[0], scale[1]);
         let (i0, j0, x0, y0) = (tiepoint[0], tiepoint[1], tiepoint[3], tiepoint[4]);
@@ -368,7 +373,7 @@ fn model_extent(
 
 /// GeoTIFF georeferencing of a TIFF's first image, or `None` for a file that is not a TIFF or
 /// carries no readable GeoTIFF tag.
-pub(crate) fn georeferencing(bytes: &[u8]) -> Option<Value> {
+pub(crate) fn georeferencing(bytes: &[u8]) -> Option<GeoTiffMetadata> {
     let ifd = Ifd::first(bytes)?;
     let keys = read_geo_keys(&ifd);
     let pixel_scale = ifd.doubles_exact(TAG_MODEL_PIXEL_SCALE, PIXEL_SCALE_LEN);
@@ -380,50 +385,42 @@ pub(crate) fn georeferencing(bytes: &[u8]) -> Option<Value> {
         return None;
     }
 
-    let mut summary = Map::new();
     let keys = keys.unwrap_or_default();
-    if let Some(name) = keys.model_type.and_then(model_type_name) {
-        summary.insert("model_type".into(), name.into());
-    }
-    if let Some(name) = keys.raster_type.and_then(raster_type_name) {
-        summary.insert("raster_type".into(), name.into());
-    }
     let projected = epsg(keys.projected_crs);
     let geographic = epsg(keys.geographic_crs);
-    if let Some(code) = projected.or(geographic) {
-        summary.insert("crs_epsg".into(), code.into());
-    }
-    for (name, code) in [
-        ("projected_crs_epsg", projected),
-        ("geographic_crs_epsg", geographic),
-        ("vertical_crs_epsg", epsg(keys.vertical_crs)),
-    ] {
-        if let Some(code) = code {
-            summary.insert(name.into(), code.into());
-        }
-    }
-    if let Some(citation) = keys.citation {
-        summary.insert("citation".into(), citation.into());
-    }
-    if let Some(scale) = &pixel_scale {
-        summary.insert("pixel_scale".into(), json!(scale));
-    }
+    let mut summary = GeoTiffMetadata {
+        model_type: keys.model_type.and_then(model_type_name).map(str::to_string),
+        raster_type: keys.raster_type.and_then(raster_type_name).map(str::to_string),
+        crs_epsg: projected.or(geographic).map(u32::from),
+        projected_crs_epsg: projected.map(u32::from),
+        geographic_crs_epsg: geographic.map(u32::from),
+        vertical_crs_epsg: epsg(keys.vertical_crs).map(u32::from),
+        citation: keys.citation,
+        pixel_scale: pixel_scale
+            .as_deref()
+            .filter(|scale| scale.iter().all(|value| value.is_finite()))
+            .map(<[f64]>::to_vec),
+        ..Default::default()
+    };
 
     let mut first_tiepoint = None;
     if let Some((count, listed)) = tiepoints.and_then(|entry| read_tiepoints(&ifd, entry)) {
-        summary.insert("tiepoint_count".into(), count.into());
+        summary.tiepoint_count = Some(count as u64);
         if count == 1 {
             first_tiepoint = listed.first().cloned();
         }
-        summary.insert("tiepoints".into(), json!(listed));
+        if listed.iter().flatten().all(|value| value.is_finite()) {
+            summary.tiepoints = Some(listed);
+        }
     }
-    if let Some(matrix) = &transformation {
-        summary.insert("transformation".into(), json!(matrix));
-    }
+    summary.transformation = transformation
+        .as_deref()
+        .filter(|matrix| matrix.iter().all(|value| value.is_finite()))
+        .map(<[f64]>::to_vec);
 
     let size = ifd.scalar(TAG_IMAGE_WIDTH).zip(ifd.scalar(TAG_IMAGE_LENGTH));
     let pixel_is_point = keys.raster_type == Some(RASTER_PIXEL_IS_POINT);
-    let extent = size.and_then(|(width, height)| {
+    summary.bounds = size.and_then(|(width, height)| {
         model_extent(
             (width, height),
             pixel_is_point,
@@ -431,11 +428,8 @@ pub(crate) fn georeferencing(bytes: &[u8]) -> Option<Value> {
             transformation.as_deref(),
         )
     });
-    if let Some(extent) = extent {
-        summary.insert("bounds".into(), extent);
-    }
 
-    (!summary.is_empty()).then_some(Value::Object(summary))
+    (summary != GeoTiffMetadata::default()).then_some(summary)
 }
 
 #[cfg(test)]

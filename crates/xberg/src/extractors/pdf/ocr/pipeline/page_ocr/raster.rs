@@ -269,7 +269,7 @@ impl<'a> PageOcrContext<'a> {
                 let page_rotations = page_rotations.clone();
                 let limits = security_limits.clone();
                 let images_config = config.images.clone();
-                let cancel_token = config.cancel_token.clone();
+                let cancel_token = config.runtime.cancel_token.clone();
                 let wait_token = cancel_token.clone();
                 let rendered =
                     crate::extractors::pdf::spawn_pdf_blocking_until_stopped(wait_token.as_ref(), move || {

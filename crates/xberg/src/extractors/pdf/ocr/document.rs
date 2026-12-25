@@ -1306,7 +1306,11 @@ fn automatic_tesseract_page_settings(config: &ExtractionConfig, ocr: &OcrConfig,
     }
     !config.ocr_mode.forces_all()
         && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
-        && !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+        && !config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
         && !config.images.as_ref().is_some_and(|images| images.include_page_rasters)
         && ocr.enabled
         && ocr.backend == "tesseract"
@@ -5394,7 +5398,7 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
             inject_placeholders: false,
             layout_hints: None,
             allow_single_column: true,
-            cancel_token: config.cancel_token.as_ref(),
+            cancel_token: config.runtime.cancel_token.as_ref(),
             #[cfg(feature = "layout-detection")]
             layout_images: None,
             #[cfg(feature = "layout-detection")]

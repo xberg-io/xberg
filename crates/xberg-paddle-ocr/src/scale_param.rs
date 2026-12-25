@@ -42,14 +42,8 @@ impl ScaleParam {
         dst_width = (src_width as f32 * ratio) as u32;
         dst_height = (src_height as f32 * ratio) as u32;
 
-        if dst_width % 32 != 0 {
-            dst_width = (dst_width / 32) * 32;
-            dst_width = dst_width.max(32);
-        }
-        if dst_height % 32 != 0 {
-            dst_height = (dst_height / 32) * 32;
-            dst_height = dst_height.max(32);
-        }
+        dst_width = (dst_width / 32 * 32).max(32);
+        dst_height = (dst_height / 32 * 32).max(32);
 
         let scale_width = dst_width as f32 / src_width as f32;
         let scale_height = dst_height as f32 / src_height as f32;
@@ -65,5 +59,19 @@ impl std::fmt::Display for ScaleParam {
             "src_width:{},src_height:{},dst_width:{},dst_height:{},scale_width:{},scale_height:{}",
             self.src_width, self.src_height, self.dst_width, self.dst_height, self.scale_width, self.scale_height
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thin_page_keeps_both_detection_sides_at_32_or_more() {
+        let wide = ScaleParam::get_scale_param(&image::RgbImage::new(5000, 1), 960);
+        let tall = ScaleParam::get_scale_param(&image::RgbImage::new(1, 5000), 960);
+
+        assert_eq!(wide.dst_height, 32);
+        assert_eq!(tall.dst_width, 32);
     }
 }

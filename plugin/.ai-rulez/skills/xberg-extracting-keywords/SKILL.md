@@ -78,7 +78,7 @@ Language detection is a real CLI flag: `--detect-language`. Detected
 languages appear on `result.detected_languages`:
 
 ```bash
-xberg extract multilingual.pdf --detect-language true --format json \
+xberg extract multilingual.pdf --detect-language --format json \
   | jq '.result.detected_languages'
 ```
 
@@ -117,13 +117,12 @@ Presets for the local provider: `fast`, `balanced` (default), `quality`,
 | Provider | Flag                                  | Notes                                         |
 | -------- | ------------------------------------- | --------------------------------------------- |
 | `local`  | `--preset <fast\|balanced\|quality\|multilingual>` | **Default.** ONNX model, no API key. |
-| `llm`    | `--model <id>` `--api-key <key>`      | liter-llm routing, e.g. `openai/text-embedding-3-small`. |
-| `plugin` | `--plugin <name>`                     | A backend pre-registered in-process via the plugin API. |
+| `llm`    | `--model <id>` `--api-key-file <path>` `--timeout-secs <n>` | liter-llm routing, e.g. `openai/text-embedding-3-small`. The key may come from `XBERG_LLM_API_KEY`. |
 
 ```bash
 # Provider-hosted embeddings via an LLM
 xberg embed --text "query text" \
-  --provider llm --model openai/text-embedding-3-small --api-key "$OPENAI_API_KEY"
+  --provider llm --model openai/text-embedding-3-small --api-key-file openai.key
 ```
 
 Local embedding presets must be downloaded first if not cached. Pre-warm

@@ -84,7 +84,7 @@ impl ObjectGraph for NativeObjectGraph<'_> {
     }
 
     fn xref_start(&self) -> usize {
-        lopdf_xref_start(&self.document.source_bytes)
+        lopdf_xref_start(self.document.source_bytes())
     }
 }
 
@@ -443,11 +443,12 @@ mod tests {
         let native = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(
             bytes::Bytes::copy_from_slice(bytes),
             &[],
+            Default::default(),
         )
         .ok()?;
         Some((
             read_outline_and_revisions(bytes, &lopdf_document),
-            read_outline_and_revisions(&native.doc.source_bytes, &NativeObjectGraph::new(&native.doc)),
+            read_outline_and_revisions(native.doc.source_bytes(), &NativeObjectGraph::new(&native.doc)),
         ))
     }
 

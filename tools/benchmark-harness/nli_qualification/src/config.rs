@@ -1,5 +1,5 @@
 use crate::{FrozenPlan, Result, require};
-use xberg::local_classification::{LocalClassificationConfig, LocalClassificationLimits};
+use xberg::classification::local::{LocalClassificationConfig, LocalClassificationLimits};
 
 const MAX_TEMPLATE_BYTES: usize = 4096;
 const MAX_DESCRIPTOR_PATH_BYTES: usize = 1024;

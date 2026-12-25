@@ -760,7 +760,7 @@ pub(crate) fn pinned_packs(model: TessdataModel) -> &'static [PinnedPack] {
     PINNED.packs(model)
 }
 
-fn pinned_revision(model: TessdataModel) -> &'static str {
+pub(super) fn pinned_revision(model: TessdataModel) -> &'static str {
     match model {
         TessdataModel::Fast => TESSDATA_FAST_REVISION,
         TessdataModel::Best => TESSDATA_BEST_REVISION,
@@ -771,7 +771,7 @@ fn pinned_pack(lang: &str, model: TessdataModel) -> Option<&'static PinnedPack> 
     PINNED.pin(lang, model)
 }
 
-fn source_language(lang: &str) -> &str {
+pub(super) fn source_language(lang: &str) -> &str {
     // ~keep Upstream frk.traineddata is a Git symlink in tessdata_fast and absent from
     // tessdata_best; both publish the same Fraktur model as deu_latf.
     if lang == "frk" { "deu_latf" } else { lang }
@@ -1003,6 +1003,14 @@ fn download_missing_language_pack(lang: &str, model: TessdataModel, output_dir: 
     let output_path = output_dir.join(format!("{lang}.traineddata"));
     if output_path.is_file() {
         return Ok(false);
+    }
+    // ~keep Ahead of the failure memo: a refusal is not a failed download.
+    if crate::cache_dir::offline_mode() {
+        return Err(OcrError::TesseractInitializationFailed(format!(
+            "{}: tessdata pack '{lang}' is not cached at {}",
+            crate::cache_dir::OFFLINE_MODE_MESSAGE,
+            output_path.display()
+        )));
     }
 
     let urls = [
@@ -1411,6 +1419,46 @@ mod tests {
         assert!(!PINNED.adopt("eng", TessdataModel::Fast, target.path(), &sources));
         assert!(!PINNED.adopt("eng", TessdataModel::Best, target.path(), &sources));
         assert_eq!(target.path().read_dir().unwrap().count(), 0);
+    }
+
+    const OFFLINE_ROOT: &str = "XBERG_TESSDATA_OFFLINE_TEST_ROOT";
+
+    #[test]
+    fn offline_mode_refuses_a_missing_language_pack() {
+        let directory = tempfile::tempdir().unwrap();
+
+        crate::utils::test_support::run_child_test(
+            "ocr::tessdata_download::tests::offline_missing_language_pack_child",
+            OFFLINE_ROOT,
+            directory.path(),
+            |command| {
+                // An unreachable proxy turns any request into a transport error.
+                command
+                    .env("XBERG_OFFLINE", "1")
+                    .env_remove("HF_HUB_OFFLINE")
+                    .env_remove("HUGGINGFACE_HUB_OFFLINE")
+                    .env("HTTPS_PROXY", "http://127.0.0.1:1");
+            },
+        );
+
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by offline_mode_refuses_a_missing_language_pack"]
+    fn offline_missing_language_pack_child() {
+        let Some(directory) = crate::utils::test_support::child_test_root(OFFLINE_ROOT) else {
+            return;
+        };
+
+        let error = super::ensure_language_pack("eng", super::TessdataModel::Fast, &directory, &[])
+            .expect_err("offline mode must not download");
+
+        let expected = format!(
+            "offline mode is enabled (XBERG_OFFLINE or HF_HUB_OFFLINE): tessdata pack 'eng' is not cached at {}",
+            directory.join("eng.traineddata").display()
+        );
+        assert!(error.to_string().contains(&expected), "{error}");
     }
 
     #[test]

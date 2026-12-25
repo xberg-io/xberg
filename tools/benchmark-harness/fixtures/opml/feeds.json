@@ -6,7 +6,8 @@
 	"metadata": {
 		"description": "opml test: feeds",
 		"source": "pandoc-generated",
-		"size_category": "small"
+		"size_category": "small",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"markdown_file": "../../../../test_documents/ground_truth/opml/feeds.md",

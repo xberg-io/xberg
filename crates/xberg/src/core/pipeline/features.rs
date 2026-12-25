@@ -7,6 +7,8 @@ use crate::Result;
 #[cfg(feature = "chunking")]
 use crate::chunking::vectors::EmbeddingMemo;
 use crate::core::config::ExtractionConfig;
+#[cfg(feature = "quality")]
+use crate::core::config::OutputFormat;
 #[cfg(feature = "chunking")]
 use crate::types::PageBoundary;
 use crate::types::{ExtractedDocument, ProcessingWarning};
@@ -210,7 +212,14 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
         // An exact match beyond the window beats a first-line anchor inside it: the line may be
         // repeated text that belongs to no page.
         let remaining = content.len().saturating_sub(search_offset);
-        let first_line = page.content.lines().find(|l| !l.trim().is_empty()).map(str::trim);
+        // A line without a letter or digit, such as a bare list marker, also matches inside an
+        // earlier page, so it is an anchor only when the page has nothing better.
+        let first_line = page
+            .content
+            .lines()
+            .find(|line| line.contains(char::is_alphanumeric))
+            .or_else(|| page.content.lines().find(|line| !line.trim().is_empty()))
+            .map(str::trim);
         let anchor_in_window = first_line.and_then(|line| window[search_offset..].find(line));
         let budget = if anchor_in_window.is_some() {
             &mut anchored_retry_budget
@@ -417,12 +426,9 @@ pub(crate) fn clamp_boundaries_to_text(boundaries: &[PageBoundary], text: &str) 
 /// A DOCX page break, rendered or explicit, falls inside one document, so headings reach past it.
 #[cfg(feature = "chunking")]
 fn heading_scope(result: &ExtractedDocument) -> crate::chunking::HeadingScope {
-    #[cfg(feature = "office")]
     if matches!(result.metadata.format, Some(crate::types::FormatMetadata::Docx(_))) {
         return crate::chunking::HeadingScope::Document;
     }
-    #[cfg(not(feature = "office"))]
-    let _ = result;
     crate::chunking::HeadingScope::Page
 }
 
@@ -432,7 +438,7 @@ fn heading_scope(result: &ExtractedDocument) -> crate::chunking::HeadingScope {
 /// them onto the closest [`ChunkType`](crate::types::extraction::ChunkType) variant.
 /// Falls back to [`ChunkType::CodeBlock`](crate::types::extraction::ChunkType::CodeBlock)
 /// when no node type matches a known structural category.
-#[cfg(all(feature = "tree-sitter", feature = "chunking"))]
+#[cfg(feature = "chunking")]
 fn classify_code_chunk(node_types: &[String]) -> crate::types::extraction::ChunkType {
     use crate::types::extraction::ChunkType;
 
@@ -490,7 +496,7 @@ fn classify_code_chunk(node_types: &[String]) -> crate::types::extraction::Chunk
 /// the caller never touched chunking config and is relying on defaults. That's
 /// noise, not signal (#260): only settings the caller actually moved away from
 /// their default are worth surfacing.
-#[cfg(all(feature = "tree-sitter", feature = "chunking"))]
+#[cfg(feature = "chunking")]
 fn overridden_code_chunk_settings(config: &crate::core::config::ChunkingConfig) -> Vec<&'static str> {
     let default = crate::core::config::ChunkingConfig::default();
     let mut overridden = Vec::new();
@@ -515,12 +521,11 @@ fn overridden_code_chunk_settings(config: &crate::core::config::ChunkingConfig) 
 /// When the extraction result contains code intelligence with non-empty chunks,
 /// those chunks already represent semantically meaningful code boundaries produced
 /// by tree-sitter. Using text-splitter would break these boundaries.
-#[cfg(all(feature = "tree-sitter", feature = "chunking"))]
+#[cfg(feature = "chunking")]
 fn try_code_chunks(
     result: &ExtractedDocument,
     sizing: &crate::core::config::ChunkSizing,
 ) -> Option<Vec<crate::types::extraction::Chunk>> {
-    use crate::types::extraction::{Chunk, ChunkMetadata};
     use crate::types::metadata::{CodeMetadata, FormatMetadata};
 
     let FormatMetadata::Code(CodeMetadata {
@@ -535,36 +540,18 @@ fn try_code_chunks(
     }
 
     let token_counter = crate::chunking::resolve_token_counter(sizing);
-    let total_chunks = code_chunks.len();
-    let chunks = code_chunks
+    let mut chunks: Vec<_> = code_chunks
         .iter()
-        .enumerate()
-        .map(|(chunk_index, chunk)| {
-            let token_count = token_counter.as_ref().and_then(|counter| counter(&chunk.text));
-            Chunk {
-                content: chunk.text.clone(),
-                chunk_type: classify_code_chunk(&chunk.node_types),
-                embedding: None,
-                sparse_embedding: None,
-                late_interaction: None,
-                metadata: ChunkMetadata {
-                    byte_start: chunk.byte_start,
-                    byte_end: chunk.byte_end,
-                    token_count,
-                    chunk_index,
-                    total_chunks,
-                    first_page: None,
-                    last_page: None,
-                    heading_context: None,
-                    heading_path: chunk.context_path.clone(),
-                    image_indices: Vec::new(),
-                    node_ids: Vec::new(),
-                    page_spans: Vec::new(),
-                    classifications: Vec::new(),
-                },
-            }
+        .map(|code_chunk| {
+            let mut chunk =
+                crate::chunking::new_chunk(code_chunk.text.clone(), code_chunk.byte_start, code_chunk.byte_end);
+            chunk.chunk_type = classify_code_chunk(&code_chunk.node_types);
+            chunk.metadata.token_count = token_counter.as_ref().and_then(|counter| counter(&code_chunk.text));
+            chunk.metadata.heading_path = code_chunk.context_path.clone();
+            chunk
         })
         .collect();
+    crate::chunking::number_chunks(&mut chunks);
 
     Some(chunks)
 }
@@ -573,6 +560,7 @@ fn try_code_chunks(
 #[cfg(feature = "chunking")]
 fn time_limit_reached(config: &ExtractionConfig) -> bool {
     config
+        .runtime
         .cancel_token
         .as_ref()
         .is_some_and(crate::cancellation::CancellationToken::time_limit_reached)
@@ -581,7 +569,7 @@ fn time_limit_reached(config: &ExtractionConfig) -> bool {
 /// Record that the time limit ended `stage` early: the stage's output is missing and the
 /// document must not be cached.
 pub(super) fn report_stage_cut(warnings: &mut Vec<ProcessingWarning>, config: &ExtractionConfig, stage: &str) {
-    if let Some(token) = config.cancel_token.as_ref() {
+    if let Some(token) = config.runtime.cancel_token.as_ref() {
         token.note_stage_cut();
     }
     crate::core::diagnostics::push_warning(
@@ -592,6 +580,20 @@ pub(super) fn report_stage_cut(warnings: &mut Vec<ProcessingWarning>, config: &E
              is missing; the text and chunks produced so far are kept."
         ),
     );
+}
+
+/// Move the usage of the hosted embedding requests recorded in `memo` to the document.
+#[cfg(feature = "chunking")]
+fn take_embedding_usage(result: &mut ExtractedDocument, memo: &EmbeddingMemo) {
+    #[cfg(feature = "embeddings")]
+    {
+        let usages = memo.take_usage();
+        if !usages.is_empty() {
+            result.llm_usage.get_or_insert_with(Vec::new).extend(usages);
+        }
+    }
+    #[cfg(not(feature = "embeddings"))]
+    let _ = (result, memo);
 }
 
 /// Attach the configured chunk vectors (dense, sparse, late-interaction) to `result.chunks`.
@@ -628,6 +630,7 @@ fn attach_chunk_vectors(
                 });
             }
         }
+        take_embedding_usage(result, memo);
     }
 
     #[cfg(not(feature = "embeddings"))]
@@ -756,7 +759,6 @@ fn execute_chunking_with_memo(
 
         let failure_mark = crate::chunking::tokenizer_failure_mark();
 
-        #[cfg(feature = "tree-sitter")]
         if let Some(mut code_chunks) = try_code_chunks(result, &chunking_config.sizing) {
             // A failing backend leaves no chunk with a count, as in the text chunkers.
             if crate::chunking::tokenizer_failure_since(failure_mark).is_some() {
@@ -945,6 +947,9 @@ fn execute_chunking_with_memo(
             }
         }
     }
+
+    // Topic detection embeds before chunking can fail, so its usage is taken on every outcome.
+    take_embedding_usage(result, memo);
 
     Ok(())
 }
@@ -1158,9 +1163,12 @@ pub(super) fn execute_language_detection(result: &mut ExtractedDocument, config:
             crate::telemetry::spans::pipeline_stage_span(crate::telemetry::conventions::stages::LANGUAGE_DETECTION)
                 .entered();
 
-        match crate::language_detection::detect_languages(&result.content, lang_config) {
-            Ok(detected) => {
-                result.detected_languages = detected;
+        match crate::language_detection::detect_language_details(&result.content, lang_config) {
+            Ok(details) => {
+                result.detected_languages = details
+                    .as_ref()
+                    .map(|details| details.iter().map(|detail| detail.language.clone()).collect());
+                result.detected_language_confidences = details;
             }
             Err(e) => {
                 result.processing_warnings.push(ProcessingWarning {
@@ -1183,12 +1191,33 @@ pub(super) fn execute_language_detection(result: &mut ExtractedDocument, config:
 }
 
 /// Execute token reduction if configured.
-pub(super) fn execute_token_reduction(result: &mut ExtractedDocument, config: &ExtractionConfig) -> Result<()> {
+///
+/// `content_is_rendering` says that `content` holds the requested rendering, not plain text.
+#[cfg_attr(not(feature = "quality"), allow(unused_variables))]
+pub(super) fn execute_token_reduction(
+    result: &mut ExtractedDocument,
+    config: &ExtractionConfig,
+    content_is_rendering: bool,
+) -> Result<()> {
     #[cfg(feature = "quality")]
     if let Some(ref tr_config) = config.token_reduction {
-        let level = crate::text::token_reduction::ReductionLevel::from(tr_config.mode.as_str());
+        let level = tr_config.mode;
 
         if !matches!(level, crate::text::token_reduction::ReductionLevel::Off) {
+            // Only line-oriented markup survives word removal; reducing tags, JSON or an
+            // encoded custom rendering would corrupt it. ~keep
+            let line_oriented = matches!(config.output_format, OutputFormat::Markdown | OutputFormat::Djot);
+            if content_is_rendering && !line_oriented {
+                result.processing_warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("token_reduction"),
+                    message: Cow::Borrowed(
+                        "Token reduction applies to plain text, Markdown and Djot only, and no plain \
+                         text is left beside the requested rendering, so nothing was reduced",
+                    ),
+                });
+                return Ok(());
+            }
+
             // Synchronous stage — `entered()` is safe here because no `.await` follows.
             #[cfg(feature = "otel")]
             let _stage_span =
@@ -1197,6 +1226,7 @@ pub(super) fn execute_token_reduction(result: &mut ExtractedDocument, config: &E
 
             let impl_config = crate::text::token_reduction::TokenReductionConfig {
                 level,
+                preserve_important_words: tr_config.preserve_important_words,
                 ..Default::default()
             };
 
@@ -1213,9 +1243,23 @@ pub(super) fn execute_token_reduction(result: &mut ExtractedDocument, config: &E
                 Err(e) => warnings.push(e.to_string()),
             }
             if let Some(formatted) = result.formatted_content.as_deref() {
-                match crate::text::token_reduction::reduce_tokens(formatted, &impl_config, lang_hint) {
-                    Ok(reduced) => result.formatted_content = Some(reduced),
-                    Err(e) => warnings.push(e.to_string()),
+                if line_oriented {
+                    let formatted_config = crate::text::token_reduction::TokenReductionConfig {
+                        preserve_markdown: true,
+                        ..impl_config.clone()
+                    };
+                    match crate::text::token_reduction::reduce_tokens(formatted, &formatted_config, lang_hint) {
+                        Ok(reduced) => result.formatted_content = Some(reduced),
+                        Err(e) => warnings.push(e.to_string()),
+                    }
+                } else {
+                    result.formatted_content = None;
+                    crate::core::diagnostics::push_warning(
+                        &mut result.processing_warnings,
+                        super::OUTPUT_FORMAT_WARNING_SOURCE,
+                        "Token reduction applies to plain text, Markdown and Djot only, so the requested \
+                         rendering was discarded and the reduced plain text is returned instead",
+                    );
                 }
             }
 
@@ -1460,6 +1504,16 @@ mod tests {
         assert_eq!(opening.metadata.heading_path, ["Organisation"], "{chunks:#?}");
     }
 
+    #[test]
+    fn docx_format_metadata_scopes_headings_to_the_document_in_every_build() {
+        let mut result = ExtractedDocument::default();
+        result.metadata.format = Some(crate::types::FormatMetadata::Docx(Box::default()));
+        assert!(matches!(
+            heading_scope(&result),
+            crate::chunking::HeadingScope::Document
+        ));
+    }
+
     /// Only a DOCX keeps headings across pages; a non-DOCX result with format metadata still
     /// scopes headings to each page (#4396).
     #[test]
@@ -1629,6 +1683,25 @@ mod tests {
             boundaries[1].byte_end <= p3_start,
             "page 2 must stay before page 3, got {:?}",
             boundaries[1]
+        );
+    }
+
+    #[test]
+    fn recompute_boundaries_does_not_anchor_a_page_on_a_bare_list_marker() {
+        let first = "Tools\n\n-\n\nAlpha writes one-off letters";
+        let second = "-\n\nAccess: writers need no press";
+        let content = "Tools\n\n- \n\nAlpha writes one-off letters\n\n- \n\nAccess: writers need no press";
+        let pages = vec![make_page(1, first), make_page(2, second)];
+
+        let boundaries = recompute_boundaries_from_pages(content, &pages);
+
+        let second_start = content.find("Access").unwrap();
+        assert_eq!(
+            boundaries
+                .iter()
+                .map(|boundary| (boundary.page_number, boundary.byte_start, boundary.byte_end))
+                .collect::<Vec<_>>(),
+            [(1, 0, first.len()), (2, second_start, content.len())]
         );
     }
 
@@ -2888,7 +2961,6 @@ mod tests {
 
     /// Builds an `ExtractedDocument` carrying a single tree-sitter code chunk, so
     /// `try_code_chunks` takes the code-aware path in `execute_chunking`.
-    #[cfg(feature = "tree-sitter")]
     fn make_code_result() -> ExtractedDocument {
         use crate::types::metadata::{CodeChunkInfo, CodeMetadata, FormatMetadata};
 
@@ -2914,7 +2986,6 @@ mod tests {
     /// user's `max_size`/`overlap`/`chunker_type`/`trim`
     /// with no indication anything was overridden. When the caller has actually moved
     /// settings away from their defaults, the exact overridden names must be surfaced.
-    #[cfg(feature = "tree-sitter")]
     #[test]
     fn code_chunking_override_pushes_processing_warning_naming_overridden_settings() {
         let config = crate::core::config::ExtractionConfig {
@@ -2956,7 +3027,6 @@ mod tests {
     /// defaults, tree-sitter code-aware chunking must NOT push an override warning — every
     /// code-chunked document would otherwise get a warning that is never actionable, which
     /// is noise rather than signal.
-    #[cfg(feature = "tree-sitter")]
     #[test]
     fn code_chunking_with_default_settings_pushes_no_override_warning() {
         let config = crate::core::config::ExtractionConfig {
@@ -2978,7 +3048,7 @@ mod tests {
 
     /// Regression test for #255: the code-chunk path (`try_code_chunks`) always set
     /// `token_count: None`, even with `ChunkSizing::Tokenizer` configured.
-    #[cfg(all(feature = "tree-sitter", feature = "chunking-tokenizers"))]
+    #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn code_chunk_token_count_populated_from_registered_tokenizer_backend() {
         use crate::plugins::registry::test_support::TokenizerRegistryGuard;
@@ -3082,7 +3152,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "tree-sitter", feature = "chunking-tokenizers"))]
+    #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn failing_tokenizer_backend_is_reported_for_code_chunks() {
         use crate::plugins::registry::test_support::TokenizerRegistryGuard;
@@ -3113,7 +3183,7 @@ mod tests {
         assert!(result.processing_warnings[0].message.contains("failing-code-tokenizer"));
     }
 
-    #[cfg(all(feature = "tree-sitter", feature = "chunking-tokenizers"))]
+    #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn partially_failing_tokenizer_backend_leaves_every_code_chunk_count_unset() {
         use crate::plugins::registry::test_support::TokenizerRegistryGuard;
@@ -3345,15 +3415,15 @@ mod tests {
         assert!(!failed, "a zero-token backend must block cache publication");
     }
 
-    /// A file chunked while a backend reports zero tokens writes no cache entry: once the backend
-    /// is healthy again the same file is chunked afresh, not served from the cache (#4571).
+    /// A file sized by a registered tokenizer backend has no cache key, so a result chunked while
+    /// the backend reports zero tokens is not served once the backend is healthy again (#4571).
     #[cfg(all(
         feature = "chunking-tokenizers",
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
     #[tokio::test]
-    async fn a_zero_token_backend_writes_no_extraction_cache_entry() {
+    async fn a_registered_tokenizer_backend_leaves_a_file_without_a_cache_key() {
         use crate::plugins::registry::test_support::TokenizerRegistryGuard;
         use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -3374,6 +3444,7 @@ mod tests {
             }),
             ..Default::default()
         };
+        assert!(crate::core::extractor::cache_key::config_fingerprint(&config, Some("text/plain")).is_none());
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("zero-token-cache.txt");
         let unique = std::time::SystemTime::now()
@@ -3469,5 +3540,235 @@ mod tests {
                 .map(|chunk| &chunk.metadata.heading_path)
                 .collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(all(test, feature = "quality"))]
+mod token_reduction_tests {
+    use super::*;
+    use crate::core::config::{OutputFormat, ReductionLevel, TokenReductionOptions};
+
+    fn config(mode: ReductionLevel, preserve_important_words: bool, output_format: OutputFormat) -> ExtractionConfig {
+        ExtractionConfig {
+            output_format,
+            token_reduction: Some(TokenReductionOptions {
+                mode,
+                preserve_important_words,
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn should_pass_preserve_important_words_to_the_reducer() {
+        let content = "documentation implementation specification organization architecture \
+             infrastructure optimization configuration authentication authorization synchronization \
+             virtualization containerization orchestration serialization CEO CEO CEO";
+        let reduce = |preserve: bool| {
+            let mut result = ExtractedDocument {
+                content: content.to_string(),
+                ..Default::default()
+            };
+            let config = config(ReductionLevel::Aggressive, preserve, OutputFormat::Plain);
+            execute_token_reduction(&mut result, &config, false).unwrap();
+            result.content
+        };
+
+        assert!(reduce(true).contains("CEO"), "{}", reduce(true));
+        assert!(!reduce(false).contains("CEO"), "{}", reduce(false));
+    }
+
+    #[test]
+    fn should_keep_the_line_structure_of_formatted_markdown() {
+        let paragraph = "The report is a summary of the results for the company. ".repeat(30);
+        let markdown = format!(
+            "# The Results\n\n{paragraph}\n\n- the first item\n- the second item\n\n| the name | the value |\n| --- | --- |\n| a | b |"
+        );
+        let structural = |text: &str| -> Vec<String> {
+            text.lines()
+                .filter(|line| line.starts_with(['#', '-', '|']))
+                .map(str::to_string)
+                .collect()
+        };
+
+        for mode in [
+            ReductionLevel::Light,
+            ReductionLevel::Moderate,
+            ReductionLevel::Aggressive,
+        ] {
+            let mut result = ExtractedDocument {
+                content: paragraph.clone(),
+                formatted_content: Some(markdown.clone()),
+                ..Default::default()
+            };
+            execute_token_reduction(&mut result, &config(mode, true, OutputFormat::Markdown), false).unwrap();
+
+            let reduced = result.formatted_content.expect("the rendering is kept");
+            assert_eq!(structural(&reduced), structural(&markdown), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn should_discard_a_rendering_that_token_reduction_cannot_rewrite() {
+        let mut result = ExtractedDocument {
+            content: "The report is a summary of the results.".to_string(),
+            formatted_content: Some("<p>The report is a summary of the results.</p>".to_string()),
+            ..Default::default()
+        };
+
+        execute_token_reduction(
+            &mut result,
+            &config(ReductionLevel::Moderate, true, OutputFormat::Html),
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(result.formatted_content, None);
+        assert_eq!(result.processing_warnings.len(), 1);
+        assert_eq!(result.processing_warnings[0].source, "output_format");
+    }
+
+    #[test]
+    fn should_report_plain_output_for_every_rendering_that_token_reduction_discards() {
+        for output_format in [
+            OutputFormat::Html,
+            OutputFormat::Json,
+            OutputFormat::DocTags,
+            OutputFormat::Custom("my-xml".to_string()),
+        ] {
+            let mut result = ExtractedDocument {
+                content: "The report is a summary of the results.".to_string(),
+                formatted_content: Some("<rendering/>".to_string()),
+                ..Default::default()
+            };
+            let config = config(ReductionLevel::Moderate, true, output_format.clone());
+            execute_token_reduction(&mut result, &config, false).unwrap();
+            let reduced = result.content.clone();
+
+            assert!(!reduced.is_empty(), "{output_format:?}");
+            assert_eq!(result.formatted_content, None, "{output_format:?}");
+            assert_eq!(
+                result
+                    .processing_warnings
+                    .iter()
+                    .filter(|warning| warning.source == "output_format")
+                    .count(),
+                1,
+                "{output_format:?}"
+            );
+
+            let result = crate::core::pipeline::apply_output_format(result, output_format.clone());
+
+            assert_eq!(
+                result.metadata.output_format.as_deref(),
+                Some("plain"),
+                "{output_format:?}"
+            );
+            assert_eq!(result.content, reduced, "{output_format:?}");
+        }
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "chunking",
+    feature = "embeddings",
+    feature = "liter-llm",
+    not(target_arch = "wasm32")
+))]
+mod hosted_embedding_usage_tests {
+    use super::*;
+    use crate::core::config::{ChunkingConfig, EmbeddingConfig, EmbeddingModelType};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    /// One vector per input, each request billed 5 tokens.
+    fn billed_embeddings(request: &Request) -> ResponseTemplate {
+        let body: serde_json::Value = request.body_json().expect("JSON request");
+        let inputs = body["input"].as_array().expect("a list of inputs").len();
+        let data: Vec<serde_json::Value> = (0..inputs)
+            .map(|index| serde_json::json!({"object": "embedding", "index": index, "embedding": [1.0, 0.0]}))
+            .collect();
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "object": "list", "model": "text-embedding-3-small", "data": data,
+            "usage": {"prompt_tokens": 5, "total_tokens": 5}
+        }))
+    }
+
+    async fn hosted_chunking(chunker_type: crate::chunking::ChunkerType) -> (MockServer, ExtractionConfig) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/embeddings"))
+            .respond_with(billed_embeddings)
+            .mount(&server)
+            .await;
+        let config = ExtractionConfig {
+            chunking: Some(ChunkingConfig {
+                max_size: 40,
+                overlap: 0,
+                chunker_type,
+                embedding: Some(EmbeddingConfig {
+                    model: EmbeddingModelType::Llm {
+                        llm: Box::new(crate::llm::usage::test_support::config_for(&server)),
+                    },
+                    batch_size: 100,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        (server, config)
+    }
+
+    fn two_topics() -> ExtractedDocument {
+        ExtractedDocument {
+            content: "Solar panels turn light into power.\n\nQubits hold a superposition.".to_string(),
+            mime_type: Cow::Borrowed("text/plain"),
+            ..Default::default()
+        }
+    }
+
+    /// The usage entries, and how many requests the provider answered.
+    async fn billed_and_sent(server: &MockServer, result: &ExtractedDocument) -> (Vec<Option<u64>>, usize) {
+        let usage = result.llm_usage.as_deref().unwrap_or_default();
+        let requests = server.received_requests().await.expect("wire requests available");
+        (usage.iter().map(|entry| entry.total_tokens).collect(), requests.len())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn llm_usage_of_hosted_chunk_embeddings_is_recorded_once_per_request() {
+        let (server, config) = hosted_chunking(crate::chunking::ChunkerType::Text).await;
+        let mut result = two_topics();
+
+        execute_chunking(&mut result, &config, None).expect("chunking succeeds");
+
+        assert_eq!(billed_and_sent(&server, &result).await, (vec![Some(5)], 1));
+    }
+
+    /// Each paragraph fits one semantic segment and both together do not, so topic detection has
+    /// two segments to embed.
+    fn two_segments() -> ExtractedDocument {
+        ExtractedDocument {
+            content: "Solar panels turn sunlight into electric power through cells made of silicon. \
+                      Their output follows the weather and the season, so a home array is often paired \
+                      with a battery.\n\n\
+                      Qubits hold a superposition of two states until a measurement forces one of them. \
+                      Keeping them coherent needs very low temperatures and careful shielding from any \
+                      stray noise."
+                .to_string(),
+            mime_type: Cow::Borrowed("text/plain"),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn llm_usage_of_semantic_topic_detection_is_recorded() {
+        let (server, config) = hosted_chunking(crate::chunking::ChunkerType::Semantic).await;
+        let mut result = two_segments();
+
+        execute_chunking(&mut result, &config, None).expect("chunking succeeds");
+
+        assert_eq!(billed_and_sent(&server, &result).await, (vec![Some(5), Some(5)], 2));
     }
 }

@@ -3,10 +3,10 @@
 use crate::encryption::EncryptionHandler;
 use crate::error::{Error, Result};
 use crate::layout::TextSpan;
+use crate::limits::ResourceLimits;
 use crate::object::{Object, ObjectRef};
 use crate::parser::parse_object;
-use crate::parser_config::ParserOptions;
-use crate::xref::{CrossRefTable, find_xref_offset, parse_xref};
+use crate::xref::{CrossRefTable, find_xref_offset, parse_xref_with_limits};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -824,7 +824,7 @@ pub struct PdfDocument {
     /// by absolute offset (see `bytes_at`), so the document carries no shared
     /// read cursor and a page read never depends on what another page read
     /// first. ~keep
-    pub source_bytes: bytes::Bytes,
+    pub(crate) source_bytes: bytes::Bytes,
     /// PDF version (major, minor)
     version: (u8, u8),
     /// Cross-reference table mapping object IDs to byte offsets
@@ -856,9 +856,8 @@ pub struct PdfDocument {
     /// to derive the encryption key, not ciphertext, and must never be
     /// passed through `decrypt_string`.
     encrypt_dict_ref: Mutex<Option<ObjectRef>>,
-    /// Parser configuration options for error handling and recovery
-    #[allow(dead_code)]
-    options: ParserOptions,
+    /// Bounds applied to every stream this document decodes.
+    limits: ResourceLimits,
     /// Byte offset where PDF header was found (may not be 0 for malformed PDFs)
     #[allow(dead_code)]
     header_offset: u64,
@@ -1099,14 +1098,6 @@ pub struct PdfDocument {
     dropped_white_text: Mutex<HashMap<usize, usize>>,
     /// Small-text density evidence for a single-page document.
     small_painted_text: std::sync::OnceLock<bool>,
-    /// Per-page lightweight search index (page text + span bounding boxes,
-    /// no fonts/glyph widths) built lazily by `search()`/`search_page()` and
-    /// reused across repeated calls on the same document. Unlike
-    /// `page_spans_cache` this is never size-bounded/evicted — search never
-    /// reads font/glyph data, so retaining every page's projection is far
-    /// cheaper than retaining every page's full `TextSpan`s would be.
-    /// Cleared alongside `page_spans_cache` wherever spans are invalidated.
-    search_index: Mutex<HashMap<usize, std::sync::Arc<crate::search::SearchPageIndex>>>,
     /// Per-page character cache for the unfiltered (`extract_chars`) result.
     /// `postprocess_spans` needs the same char sequence the public API returns,
     /// so without this every span extraction re-parses the content stream a
@@ -1177,6 +1168,11 @@ pub struct PdfDocument {
 pub(super) const LOG_TARGET: &str = module_path!();
 
 impl PdfDocument {
+    /// The bytes the document was opened from. Cloning shares the buffer.
+    pub fn source_bytes(&self) -> &bytes::Bytes {
+        &self.source_bytes
+    }
+
     /// The document's recovery counters, so extraction paths outside this module
     /// can install a [`RecoveryScope`](crate::extractors::recovery_tally) and let
     /// the free functions in `fonts::` charge their recoveries here. ~keep

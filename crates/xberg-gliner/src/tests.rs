@@ -3,23 +3,14 @@ use ndarray::Array4;
 use super::*;
 
 #[test]
-fn v2_prompt_encoding_constructs_and_errors_cleanly() {
-    let splitter = crate::v2::splitter::V2Splitter::new().expect("valid regex");
-    let tokenizer_path = std::path::Path::new("nonexistent.json");
-    let result = crate::v2::tokenizer::V2Tokenizer::from_file(tokenizer_path);
-    assert!(result.is_err(), "missing file must error, not panic");
-    let _ = splitter; // keep both symbols referenced ~keep
-}
-
-#[test]
-fn span_new_and_greedy_search_are_public() {
+fn a_single_span_survives_greedy_search() {
     let span = crate::Span::new(0, 0, 5, "hello".to_string(), "greeting".to_string(), 0.9).expect("valid span");
     let merged = crate::decode::greedy_search(&[span], true, false, false);
     assert_eq!(merged.len(), 1);
 }
 use crate::decode::{decode_logits, greedy_search};
 use crate::preprocess::{EncodedInput, PromptInput, TokenizedInput};
-use crate::session::validate_schema_names;
+use crate::session::{INPUT_NAMES, OUTPUT_NAMES, validate_schema_names};
 use crate::splitter::{DEFAULT_SPLITTER_REGEX, RegexSplitter, Splitter};
 use crate::tensor::make_span_tensors;
 use crate::tokenizer::Tokenizer;
@@ -223,6 +214,72 @@ fn greedy_search_keeps_adjacent_spans_and_filters_overlaps() {
     assert_eq!(selected.len(), 2);
     assert_eq!(selected[0].text(), "Ada");
     assert_eq!(selected[1].text(), "Xberg");
+}
+
+fn scored_span(start: usize, end: usize, class: &str, probability: f32) -> Span {
+    Span::new(0, start, end, "x".to_string(), class.to_string(), probability).expect("span")
+}
+
+fn selected(spans: &[Span], flat_ner: bool, dup_label: bool, multi_label: bool) -> Vec<(usize, usize, String)> {
+    greedy_search(spans, flat_ner, dup_label, multi_label)
+        .iter()
+        .map(|span| {
+            let (start, end) = span.offsets();
+            (start, end, span.class().to_string())
+        })
+        .collect()
+}
+
+fn expected(spans: &[(usize, usize, &str)]) -> Vec<(usize, usize, String)> {
+    spans
+        .iter()
+        .map(|&(start, end, class)| (start, end, class.to_string()))
+        .collect()
+}
+
+#[test]
+fn greedy_search_keeps_a_span_that_only_overlaps_a_rejected_one() {
+    let spans = [
+        scored_span(0, 3, "a", 0.6),
+        scored_span(2, 5, "b", 0.7),
+        scored_span(4, 7, "c", 0.8),
+    ];
+
+    assert_eq!(
+        selected(&spans, true, false, false),
+        expected(&[(0, 3, "a"), (4, 7, "c")])
+    );
+}
+
+#[test]
+fn greedy_search_keeps_both_inner_spans_of_a_weaker_outer_span() {
+    let spans = [
+        scored_span(0, 3, "inner", 0.7),
+        scored_span(0, 10, "outer", 0.6),
+        scored_span(4, 7, "inner", 0.9),
+    ];
+
+    assert_eq!(
+        selected(&spans, true, false, false),
+        expected(&[(0, 3, "inner"), (4, 7, "inner")])
+    );
+}
+
+#[test]
+fn greedy_search_applies_the_label_policy_to_nested_spans() {
+    let same_label = [scored_span(0, 5, "person", 0.9), scored_span(3, 8, "person", 0.8)];
+    assert_eq!(
+        selected(&same_label, false, true, false),
+        expected(&[(0, 5, "person"), (3, 8, "person")])
+    );
+    assert_eq!(selected(&same_label, false, false, true), expected(&[(0, 5, "person")]));
+
+    let two_labels = [scored_span(0, 5, "person", 0.9), scored_span(0, 5, "org", 0.8)];
+    assert_eq!(
+        selected(&two_labels, false, false, true),
+        expected(&[(0, 5, "person"), (0, 5, "org")])
+    );
+    assert_eq!(selected(&two_labels, false, true, false), expected(&[(0, 5, "person")]));
 }
 
 #[test]

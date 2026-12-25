@@ -315,9 +315,16 @@ impl PdfDocument {
     /// # Ok::<(), xberg_native_pdf::error::Error>(())
     /// ```
     pub fn page_image_handles(&self, page_index: usize) -> Result<Vec<crate::extractors::images::PdfImageHandle<'_>>> {
+        let handles = self.read_page_image_handles(page_index);
+        // A read that was cancelled part way leaves images out. ~keep
+        self.limits().check_interrupt()?;
+        handles
+    }
+
+    fn read_page_image_handles(&self, page_index: usize) -> Result<Vec<crate::extractors::images::PdfImageHandle<'_>>> {
         let _warnings = self.warning_scope();
         use crate::content::Operator;
-        use crate::content::parse_content_stream_images_only;
+        use crate::content::parser::parse_content_stream_images_only_with_limit;
         use crate::extractors::images::image_handle_from_inline;
 
         self.require_authenticated()?;
@@ -341,7 +348,7 @@ impl PdfDocument {
             None => None,
         };
 
-        let operators = match parse_content_stream_images_only(&content_data) {
+        let operators = match parse_content_stream_images_only_with_limit(&content_data, self.limits()) {
             Ok(ops) => ops,
             Err(_) => return Ok(Vec::new()),
         };
@@ -561,11 +568,11 @@ impl PdfDocument {
         xobject_stack: &mut Vec<crate::object::ObjectRef>,
     ) -> Result<Vec<crate::extractors::images::PdfImageHandle<'s>>> {
         use crate::content::Operator;
-        use crate::content::parse_content_stream_images_only;
+        use crate::content::parser::parse_content_stream_images_only_with_limit;
         use crate::extractors::images::image_handle_from_inline;
 
         // Cycle detection — identical policy to the materialised extraction path. ~keep
-        if xobject_stack.contains(&xobject_ref) || xobject_stack.len() >= 100 {
+        if xobject_stack.contains(&xobject_ref) || xobject_stack.len() >= self.limits().max_form_depth as usize {
             return Ok(Vec::new());
         }
 
@@ -638,7 +645,7 @@ impl PdfDocument {
             }
         };
 
-        let operators = match parse_content_stream_images_only(&stream_data) {
+        let operators = match parse_content_stream_images_only_with_limit(&stream_data, self.limits()) {
             Ok(ops) => ops,
             Err(_) => {
                 xobject_stack.pop();
@@ -756,10 +763,21 @@ impl PdfDocument {
         page_index: usize,
         filter: &ImageExtractFilter,
     ) -> Result<Vec<crate::extractors::PdfImage>> {
+        let images = self.read_images_filtered(page_index, filter);
+        // A read that was cancelled part way leaves images out. ~keep
+        self.limits().check_interrupt()?;
+        images
+    }
+
+    fn read_images_filtered(
+        &self,
+        page_index: usize,
+        filter: &ImageExtractFilter,
+    ) -> Result<Vec<crate::extractors::PdfImage>> {
         let _warnings = self.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_index);
         use crate::content::Operator;
-        use crate::content::parse_content_stream_images_only;
+        use crate::content::parser::parse_content_stream_images_only_with_limit;
 
         let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
@@ -781,7 +799,7 @@ impl PdfDocument {
         };
 
         // Parse content stream with image-only fast path (skips BT/ET text blocks) ~keep
-        let operators = match parse_content_stream_images_only(&content_data) {
+        let operators = match parse_content_stream_images_only_with_limit(&content_data, self.limits()) {
             Ok(ops) => ops,
             Err(_) => {
                 return Ok(Vec::new());
@@ -1015,9 +1033,9 @@ impl PdfDocument {
         filter: &ImageExtractFilter,
     ) -> Result<Vec<crate::extractors::PdfImage>> {
         use crate::content::Operator;
-        use crate::content::parse_content_stream_images_only;
+        use crate::content::parser::parse_content_stream_images_only_with_limit;
 
-        if xobject_stack.contains(&xobject_ref) || xobject_stack.len() >= 100 {
+        if xobject_stack.contains(&xobject_ref) || xobject_stack.len() >= self.limits().max_form_depth as usize {
             return Ok(Vec::new());
         }
 
@@ -1106,7 +1124,7 @@ impl PdfDocument {
         };
 
         // Parse operators using fast image-only path (skips text operators) ~keep
-        let operators = match parse_content_stream_images_only(&stream_data) {
+        let operators = match parse_content_stream_images_only_with_limit(&stream_data, self.limits()) {
             Ok(ops) => ops,
             Err(_) => {
                 xobject_stack.pop();

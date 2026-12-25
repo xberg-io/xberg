@@ -8,13 +8,10 @@
 //!
 //! This module is only available with the `deepseek-ocr` feature enabled.
 
-pub mod config;
-pub mod engine;
-pub mod model;
-pub mod processor;
-pub mod utils;
+mod config;
+mod engine;
+mod model;
+mod processor;
+mod utils;
 
-pub use config::DeepseekOCRConfig;
 pub use engine::DeepseekOCREngine;
-pub use model::DeepseekOCRModel;
-pub use processor::DeepseekOCRProcessor;

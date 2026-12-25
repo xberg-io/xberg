@@ -36,7 +36,7 @@ run_configuration() {
 }
 
 # ~keep Separate no-default and Tower graphs exercise fallback code hidden by native full builds.
-run_configuration minimal '' 4
+run_configuration minimal '' 6
 run_configuration tower 'tokio-runtime,tower-service' 6
-[ "$configurations" -eq 2 ] && [ "$passed" -eq 32 ] || exit 1
-echo "MIME configurations expected 2, observed $configurations; tests expected 32, passed $passed"
+[ "$configurations" -eq 2 ] && [ "$passed" -eq 34 ] || exit 1
+echo "MIME configurations expected 2, observed $configurations; tests expected 34, passed $passed"

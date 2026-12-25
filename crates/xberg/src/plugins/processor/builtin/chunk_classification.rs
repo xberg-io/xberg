@@ -4,7 +4,7 @@
 //! Activates when
 //! [`ExtractionConfig::chunk_classification`](crate::core::config::ExtractionConfig::chunk_classification)
 //! is `Some`. Delegates the heavy lifting to
-//! [`crate::text::classification::classify_chunks`]. Runs at the Middle stage,
+//! [`crate::classification::llm::classify_chunks`]. Runs at the Middle stage,
 //! after chunking has populated `ExtractedDocument::chunks`
 //! (see [`crate::core::pipeline::run_pipeline`]).
 
@@ -14,7 +14,8 @@ use async_trait::async_trait;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+use crate::plugins::processor::replace_builtin_post_processor;
+use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::types::ExtractedDocument;
 
 /// Post-processor that asks an LLM to assign multi-label classifications to
@@ -53,7 +54,7 @@ impl PostProcessor for ChunkClassificationProcessor {
                 model = %cc_config.llm.model,
                 "running per-chunk classification"
             );
-            crate::text::classification::classify_chunks(result, cc_config).await?;
+            crate::classification::llm::classify_chunks(result, cc_config).await?;
         }
         Ok(())
     }
@@ -72,9 +73,11 @@ impl PostProcessor for ChunkClassificationProcessor {
 }
 
 /// Register the default chunk-classification post-processor with the global registry.
+///
+/// Replaces any post-processor registered under the same name.
 #[cfg_attr(alef, alef(skip))]
 pub fn register() -> Result<()> {
-    register_post_processor(Arc::new(ChunkClassificationProcessor))
+    replace_builtin_post_processor(Arc::new(ChunkClassificationProcessor))
 }
 
 #[cfg(test)]

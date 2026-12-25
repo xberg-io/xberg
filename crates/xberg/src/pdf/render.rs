@@ -639,24 +639,33 @@ fn absorb_render_warnings(warnings: Vec<ProcessingWarning>) {
 /// test in this module for the exact repro input that previously failed.
 const MAX_RENDER_DIMENSION_PX: f32 = 16384.0;
 
+/// Most pixels of one rendered page; the native engine's default canvas bound.
+const MAX_RENDER_PIXELS: f32 = 200_000_000.0;
+
+/// Highest DPI a page is rendered at, whatever was asked for.
+const MAX_RENDER_DPI: u32 = 2_400;
+
 /// Compute a safe DPI for the given page MediaBox so that the rendered pixel
-/// size stays within practical limits for the underlying rasterizer (tiny-skia
-/// Pixmap + path/text rasterization in xberg_native_pdf).
+/// size stays within the native engine's canvas bounds, on both the longer edge
+/// and the area.
 ///
-/// Falls back to 72 DPI minimum. Returns the (possibly reduced) DPI to use.
+/// Returns the (possibly reduced) DPI to use: at most [`MAX_RENDER_DPI`], and below 72
+/// only for a page that would not fit at 72.
 fn choose_safe_dpi(w_pt: f32, h_pt: f32, base_dpi: u32) -> u32 {
     if w_pt <= 0.0 || h_pt <= 0.0 {
         return base_dpi.max(72);
     }
+    let base_dpi = base_dpi.min(MAX_RENDER_DPI);
     let scale = base_dpi as f32 / 72.0;
     let w_px = w_pt * scale;
     let h_px = h_pt * scale;
-    let max_dim = w_px.max(h_px);
-    if max_dim <= MAX_RENDER_DIMENSION_PX {
+    let edge_factor = MAX_RENDER_DIMENSION_PX / w_px.max(h_px);
+    let area_factor = (MAX_RENDER_PIXELS / (w_px * h_px)).sqrt();
+    let factor = edge_factor.min(area_factor);
+    if factor >= 1.0 {
         return base_dpi;
     }
-    let factor = MAX_RENDER_DIMENSION_PX / max_dim;
-    (base_dpi as f32 * factor).max(72.0) as u32
+    (base_dpi as f32 * factor).max(1.0) as u32
 }
 
 /// Fetch page MediaBox (in points) with a sane Letter fallback.
@@ -1032,7 +1041,7 @@ fn guard_render_panic<T>(
 ///
 /// Uses the opened document (so callers that batch multiple pages only parse once).
 /// When a byte limit is supplied, native rendering checks the actual raster at the final DPI
-/// before allocating the canvas, including when the 72 DPI floor applies.
+/// before allocating the canvas, including when the safeguard DPI floor applies.
 pub(crate) fn render_page_with_safeguards(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
@@ -1359,8 +1368,11 @@ fn render_pdf_ocr_page_through<T>(
     };
     let media = doc.get_page_info(page_index)?.media_box;
     let options = safeguarded_render_options(page_index, planned.max(1) as u32, (media.width, media.height));
-    let floor = if options.dpi == 72 && media.width.max(media.height) > MAX_RENDER_DIMENSION_PX {
-        72
+    // An oversized page already at its highest safe DPI is not shrunk further to fit the budget.
+    let floor = if media.width.max(media.height) > MAX_RENDER_DIMENSION_PX
+        && options.dpi == choose_safe_dpi(media.width, media.height, MAX_RENDER_DPI)
+    {
+        options.dpi
     } else {
         1
     };
@@ -1464,10 +1476,24 @@ fn render_page_with_options(
 ///
 /// Returns `XbergError::Parsing` if the PDF cannot be opened or authenticated.
 pub(crate) fn open_pdf_document(pdf_bytes: &[u8], password: Option<&str>) -> Result<xberg_native_pdf::PdfDocument> {
-    let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_bytes.to_vec()).map_err(|e| XbergError::Parsing {
-        message: format!("Failed to open PDF: {e}"),
-        source: None,
-    })?;
+    open_pdf_document_with_limits(
+        pdf_bytes,
+        password,
+        crate::pdf::native::limits::native_limits(None, None),
+    )
+}
+
+/// [`open_pdf_document`] under the caller's engine limits.
+///
+/// # Errors
+///
+/// As [`open_pdf_document`].
+pub(crate) fn open_pdf_document_with_limits(
+    pdf_bytes: &[u8],
+    password: Option<&str>,
+    limits: xberg_native_pdf::ResourceLimits,
+) -> Result<xberg_native_pdf::PdfDocument> {
+    let doc = parse_pdf_document(bytes::Bytes::copy_from_slice(pdf_bytes), limits)?;
 
     if let Some(pwd) = password {
         // `authenticate` reports a rejected password as `Ok(false)`, not as an `Err`, so the
@@ -1486,6 +1512,17 @@ pub(crate) fn open_pdf_document(pdf_bytes: &[u8], password: Option<&str>) -> Res
     }
 
     Ok(doc)
+}
+
+/// Parse a PDF from a shared buffer, which the document keeps without copying it.
+fn parse_pdf_document(
+    pdf_bytes: bytes::Bytes,
+    limits: xberg_native_pdf::ResourceLimits,
+) -> Result<xberg_native_pdf::PdfDocument> {
+    xberg_native_pdf::PdfDocument::from_bytes_with_limits(pdf_bytes, limits).map_err(|e| XbergError::Parsing {
+        message: format!("Failed to open PDF: {e}"),
+        source: None,
+    })
 }
 
 /// Read the page count from an already-open document.
@@ -1736,6 +1773,25 @@ impl BoundedPdfRenderSession {
             session: PdfRenderSession { document, page_count },
             limits,
         })
+    }
+
+    /// [`Self::open`] for a caller that also renders damaged documents. Pages are counted by the
+    /// recovering walk, which accepts a page tree that [`Self::open`] refuses, and a document
+    /// without pages is admitted. The inner `Err` is the page count of a document over the limit.
+    #[cfg(feature = "heuristics")]
+    pub(crate) fn open_recovering_page_tree(
+        pdf_bytes: bytes::Bytes,
+        limits: PdfRenderSessionLimits,
+        engine_limits: xberg_native_pdf::ResourceLimits,
+    ) -> Result<std::result::Result<Self, usize>> {
+        validate_bounded_render_input(&pdf_bytes, limits.page.max_input_bytes)?;
+        let document = parse_pdf_document(pdf_bytes, engine_limits)?;
+        let page_count = document_page_count(&document)?;
+        if page_count > limits.max_pages.get() {
+            return Ok(Err(page_count));
+        }
+        let session = PdfRenderSession { document, page_count };
+        Ok(Ok(Self { session, limits }))
     }
 
     /// Return the admitted physical page count.
@@ -2074,7 +2130,29 @@ mod tests {
     #[test]
     fn test_choose_safe_dpi_extreme_wide_reduced() {
         let dpi = choose_safe_dpi(20000.0, 200.0, 150);
-        assert_eq!(dpi, 72);
+        assert_eq!(dpi, 58);
+    }
+
+    #[test]
+    fn choose_safe_dpi_bounds_the_page_area_as_well_as_the_edge() {
+        let dpi = choose_safe_dpi(14400.0, 14400.0, 300);
+        assert_eq!(dpi, 70);
+        let side = 14_400 * u64::from(dpi) / 72;
+        assert!(side * side <= 200_000_000, "{side}");
+        assert_eq!(choose_safe_dpi(612.0, 792.0, 300), 300);
+    }
+
+    #[test]
+    fn choose_safe_dpi_clamps_the_requested_dpi() {
+        assert_eq!(choose_safe_dpi(72.0, 72.0, 10_000), 2_400);
+    }
+
+    #[test]
+    fn a_page_too_large_at_72_dpi_renders_within_the_canvas_edge() {
+        let pdf = build_minimal_pdf_with_mediabox(20000.0, 300.0);
+        let png = render_pdf_page_to_png(&pdf, 0, None, None).expect("the page renders at a reduced DPI");
+        let decoded = image::load_from_memory(&png).expect("a PNG");
+        assert_eq!(decoded.width(), 16_112);
     }
 
     /// The raster's own pixel width is the only honest record of the resolution a page was
@@ -2089,14 +2167,12 @@ mod tests {
         assert_eq!(rendered_page_dpi(1275, 612.0), Some(150.0));
     }
 
-    /// The same derivation on a page `choose_safe_dpi` reduced: a 20000pt-wide sheet asked for
-    /// at 150 DPI comes back at 72 (see `test_choose_safe_dpi_extreme_wide_reduced`), i.e.
-    /// 20000px, and must read back as the 72 it really is rather than the 150 that was asked
-    /// for.
+    /// The same derivation on a reduced render: a 20000pt-wide sheet 10000px wide was rendered
+    /// at 36 DPI, whatever DPI was asked for.
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     #[test]
     fn should_derive_reduced_render_dpi_when_safe_dpi_clamped_the_page() {
-        assert_eq!(rendered_page_dpi(20000, 20000.0), Some(72.0));
+        assert_eq!(rendered_page_dpi(10_000, 20000.0), Some(36.0));
     }
 
     /// A degenerate MediaBox or an empty raster yields no resolution at all, so the caller
@@ -2447,21 +2523,27 @@ mod tests {
         let malformed = BoundedPdfRenderSession::open(b"not a PDF", None, limits);
         assert!(matches!(malformed, Err(XbergError::Parsing { .. })));
 
-        for strict in [
-            PdfRenderSessionLimits {
-                max_raster_edge: NonZeroU32::new(99).unwrap(),
-                ..limits
-            },
-            PdfRenderSessionLimits {
-                max_raster_pixels: NonZeroU64::new(3_999).unwrap(),
-                ..limits
-            },
+        for (strict, bound) in [
+            (
+                PdfRenderSessionLimits {
+                    max_raster_edge: NonZeroU32::new(99).unwrap(),
+                    ..limits
+                },
+                "canvas_edge",
+            ),
+            (
+                PdfRenderSessionLimits {
+                    max_raster_pixels: NonZeroU64::new(3_999).unwrap(),
+                    ..limits
+                },
+                "canvas_pixels",
+            ),
         ] {
             let session = BoundedPdfRenderSession::open(&pdf, None, strict).expect("parse before geometry admission");
             let refused = session
                 .render_page_to_png(0, Some(72))
                 .expect_err("actual canvas exceeds a limit");
-            assert!(refused.to_string().contains("canvas geometry limits"));
+            assert!(refused.to_string().contains(bound), "{refused}");
             assert!(session.render_page_to_png(1, Some(72)).is_ok());
         }
     }

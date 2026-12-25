@@ -19,7 +19,7 @@ fn config(mib: usize, model: &std::path::Path) -> ExtractionConfig {
     let mut config: ExtractionConfig = serde_json::from_value(serde_json::json!({
         "use_cache":false, "force_ocr":true, "enable_quality_processing":false,
         "ocr": {"backend":"tesseract", "language":["eng"],
-            "backend_options":{"source_dpi":600,"use_cache":false},
+            "backend_options":{"source_dpi":600},
             "tesseract_config":{"psm":6,"preprocessing":{
                 "target_dpi":300,"binarization_method":"none","contrast_enhance":true,
                 "auto_rotate":false,"deskew":false,"denoise":false,"invert_colors":false,

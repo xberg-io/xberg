@@ -1,20 +1,51 @@
 use super::*;
 
-#[test]
-fn should_keep_operator_concurrency_when_request_uses_defaults() {
-    let operator = super::super::ExtractionConfig {
-        concurrency: Some(super::super::ConcurrencyConfig {
-            max_threads: Some(2),
-            max_concurrent_ocr: Some(1),
-        }),
-        ..Default::default()
-    };
+// The assertions below pin the message each refusal carries; `policy` tests pin the pointer. ~keep
+fn validate_caller_extraction_config(config: &Value) -> Result<(), String> {
+    super::validate_caller_extraction_config(config).map_err(|error| error.reason)
+}
 
+fn resolve_caller_extraction_config(
+    operator: &crate::ExtractionConfig,
+    caller: Option<&Value>,
+) -> Result<crate::ExtractionConfig, String> {
+    super::resolve_caller_extraction_config(operator, caller).map_err(|error| error.reason)
+}
+
+fn resolve_remote_caller_extraction_config(
+    operator: &crate::ExtractionConfig,
+    caller: Option<&Value>,
+    allow_env_credentials: bool,
+) -> Result<crate::ExtractionConfig, String> {
+    super::resolve_remote_caller_extraction_config(operator, caller, allow_env_credentials)
+        .map_err(|error| error.reason)
+}
+
+fn check_caller_tessdata_model(operator: &crate::ExtractionConfig, caller: &Value) -> Result<(), String> {
+    super::check_caller_tessdata_model(operator, caller).map_err(|error| error.reason)
+}
+
+fn strip_per_input_tessdata_model(effective: &crate::ExtractionConfig, input: &mut Value) -> Result<(), String> {
+    super::strip_per_input_tessdata_model(effective, input).map_err(|error| error.reason)
+}
+
+fn check_caller_llm_stages(operator: &Value, run: &Value, allow_env_credentials: bool) -> Result<(), String> {
+    super::check_caller_llm_stages(operator, run, allow_env_credentials).map_err(|error| error.reason)
+}
+
+fn reject_caller_input_llm_stages(
+    effective: &crate::ExtractionConfig,
+    input: &crate::FileExtractionConfig,
+    allow_env_credentials: bool,
+) -> Result<(), String> {
+    super::reject_caller_input_llm_stages(effective, input, allow_env_credentials).map_err(|error| error.reason)
+}
+
+#[test]
+fn should_reject_a_concurrency_section_from_a_caller() {
     let caller = serde_json::json!({"concurrency": {}});
-    let resolved = resolve_caller_extraction_config(&operator, Some(&caller)).unwrap();
-    let concurrency = resolved.concurrency.unwrap();
-    assert_eq!(concurrency.max_threads, Some(2));
-    assert_eq!(concurrency.max_concurrent_ocr, Some(1));
+    let error = resolve_caller_extraction_config(&Default::default(), Some(&caller)).unwrap_err();
+    assert!(error.contains("unknown field `concurrency`"), "{error}");
 }
 
 #[test]
@@ -71,6 +102,76 @@ const FORBIDDEN_FIELDS: &[&str] = &[
     "providers",
     "bedrock",
     "credential_provider",
+];
+
+const OPERATOR_OWNED_FIELDS: &[&str] = &[
+    "/html_output/css_file",
+    "/tree_sitter/cache_dir",
+    "/ocr/tessdata_path",
+    "/chunking/embedding/cache_dir",
+    "/chunking/embedding/model/model_id",
+    "/chunking/embedding/model/dimensions",
+    "/chunking/embedding/acceleration/provider",
+    "/chunking/embedding/acceleration/device_id",
+    "/chunking/sparse_embedding/cache_dir",
+    "/chunking/sparse_embedding/model/model_id",
+    "/chunking/sparse_embedding/model/model_file",
+    "/chunking/sparse_embedding/model/additional_files",
+    "/chunking/sparse_embedding/acceleration/provider",
+    "/chunking/sparse_embedding/acceleration/device_id",
+    "/chunking/late_interaction/cache_dir",
+    "/chunking/late_interaction/model/model_id",
+    "/chunking/late_interaction/model/model_file",
+    "/chunking/late_interaction/model/additional_files",
+    "/chunking/late_interaction/acceleration/provider",
+    "/chunking/late_interaction/acceleration/device_id",
+    #[cfg(feature = "chunking-tokenizers")]
+    "/chunking/sizing/cache_dir",
+    #[cfg(feature = "chunking-tokenizers")]
+    "/chunking/sizing/model",
+    "/transcription/model_cache_dir",
+    "/redaction/findings_path",
+    "/redaction/ner/model",
+    "/ner/model",
+    "/acceleration/provider",
+    "/acceleration/device_id",
+    "/layout/acceleration/provider",
+    "/layout/acceleration/device_id",
+    "/cache_namespace",
+    "/concurrency/max_threads",
+    "/concurrency/max_concurrent_ocr",
+];
+
+/// LLM settings, besides the credential and transport ones, that only the operator sets.
+const OPERATOR_OWNED_LLM_FIELDS: &[&str] = &[
+    "cache",
+    "budget",
+    "rate_limit",
+    "tracing",
+    "cost_tracking",
+    "cooldown_secs",
+    "health_check_secs",
+];
+
+const OPERATOR_OWNED_OCR_ENGINE_FIELDS: &[&str] = &[
+    "/tesseract_config/tessdata_path",
+    "/paddle_ocr_settings/cache_dir",
+    "/backend_options/cache_dir",
+    "/backend_options/cache-dir",
+    "/backend_options/model_path",
+    "/backend_options/model-path",
+    "/backend_options/model_id",
+    "/backend_options/model-id",
+    "/backend_options/hf_revision",
+    "/backend_options/hf-revision",
+    "/backend_options/revision",
+    "/backend_options/security_limits",
+    "/backend_options/device",
+    "/backend_options/model/detector_path",
+    "/backend_options/model/recognizer_path",
+    "/backend_options/model/cache_dir",
+    "/backend_options/model/registry_owner",
+    "/backend_options/model/accelerator",
 ];
 
 #[cfg(feature = "url-config-types")]
@@ -141,6 +242,22 @@ fn should_reject_transport_fields_in_each_ocr_pipeline_stage() {
         error,
         "Caller extraction config may not set ocr.pipeline.stages[1].vlm_config.base_url"
     );
+}
+
+#[test]
+fn should_reject_operator_owned_llm_settings_at_every_llm_path() {
+    for path in LLM_PATHS {
+        for field in OPERATOR_OWNED_LLM_FIELDS {
+            let config = nested_config(path, field, serde_json::json!(1));
+            assert_eq!(
+                validate_caller_extraction_config(&config),
+                Err(format!(
+                    "Caller extraction config may not set {}.{field}",
+                    path.join(".")
+                ))
+            );
+        }
+    }
 }
 
 #[test]
@@ -556,6 +673,7 @@ fn should_accept_operator_llm_stage_resent_unchanged() {
 }
 
 #[test]
+#[cfg(all(feature = "redaction", feature = "ner"))]
 fn should_accept_operator_redaction_llm_stage_resent_unchanged() {
     use super::super::{ExtractionConfig, LlmConfig, NerBackendKind, NerConfig, RedactionConfig};
     use crate::types::redaction::PiiCategory;
@@ -597,7 +715,7 @@ fn should_accept_operator_redaction_llm_stage_resent_unchanged() {
 }
 
 #[test]
-fn should_reject_request_config_that_wakes_a_dormant_operator_redaction_llm_stage() {
+fn should_refuse_a_request_that_changes_a_redaction_holding_a_dormant_llm_stage() {
     use super::super::{ExtractionConfig, LlmConfig, NerBackendKind, NerConfig, RedactionConfig};
     use crate::types::redaction::PiiCategory;
 
@@ -630,7 +748,7 @@ fn should_reject_request_config_that_wakes_a_dormant_operator_redaction_llm_stag
     ] {
         assert_eq!(
             resolve_remote_caller_extraction_config(&operator, Some(&caller), false).map(drop),
-            Err(env_credentials_error("redaction.ner.llm"))
+            Err(CHANGED_REDACTION.to_string())
         );
     }
 }
@@ -773,6 +891,24 @@ fn should_compare_per_input_llm_stage_with_the_request_stage() {
         ),
         Err(env_credentials_error("ocr.vlm_config"))
     );
+}
+
+#[test]
+fn should_reserve_raw_html_output_to_the_operator() {
+    let config = serde_json::json!({"allow_raw_html": true});
+    assert_eq!(
+        validate_caller_extraction_config(&config),
+        Err("Caller extraction config may not set allow_raw_html".to_string())
+    );
+
+    let operator = super::super::ExtractionConfig {
+        allow_raw_html: true,
+        ..Default::default()
+    };
+    let caller = serde_json::json!({"use_cache": false});
+    let resolved = resolve_caller_extraction_config(&operator, Some(&caller)).unwrap();
+    assert!(resolved.allow_raw_html);
+    assert!(!super::super::ExtractionConfig::default().allow_raw_html);
 }
 
 #[test]
@@ -931,6 +1067,24 @@ fn should_explain_a_per_input_top_level_tessdata_model() {
 }
 
 #[test]
+fn should_hold_a_per_input_override_to_the_redaction_the_request_set() {
+    let caller = serde_json::json!({"redaction": {"categories": ["email"]}});
+    let effective =
+        resolve_caller_extraction_config(&crate::ExtractionConfig::default(), Some(&caller)).expect("accepted");
+
+    let mut extended = serde_json::json!({"redaction": {"categories": ["email", "phone"]}});
+    assert_eq!(
+        super::merge_caller_input_override(&effective, &mut extended).map_err(|error| error.reason),
+        Err(CHANGED_REDACTION.to_string())
+    );
+    let mut restated = serde_json::json!({"redaction": {"categories": ["email"]}});
+    assert_eq!(
+        super::merge_caller_input_override(&effective, &mut restated).map_err(|error| error.reason),
+        Ok(())
+    );
+}
+
+#[test]
 fn should_keep_operator_tessdata_model_when_caller_sends_an_ocr_object() {
     use super::super::{OcrConfig, TessdataModel};
 
@@ -990,6 +1144,68 @@ fn should_reject_each_operator_owned_field_without_leaking_its_value() {
         let path = pointer.trim_start_matches('/').replace('/', ".");
         assert_eq!(error, format!("Caller extraction config may not set {path}"));
         assert!(!error.contains(&secret), "rejection must not expose the field value");
+    }
+}
+
+#[test]
+fn should_reserve_model_file_selection_for_the_operator() {
+    let cases = [
+        (
+            "/chunking/embedding/model/model_file",
+            serde_json::json!("weights/model.onnx"),
+            "Caller extraction config may not set chunking.embedding.model.model_file",
+        ),
+        (
+            "/chunking/sparse_embedding/model/model_file",
+            serde_json::json!("weights/model.onnx"),
+            "Caller extraction config may not set chunking.sparse_embedding.model.model_file",
+        ),
+        (
+            "/chunking/sparse_embedding/model/additional_files",
+            serde_json::json!(["weights/model.onnx.data"]),
+            "Caller extraction config may not set chunking.sparse_embedding.model.additional_files",
+        ),
+        (
+            "/chunking/late_interaction/model/model_file",
+            serde_json::json!("weights/model.onnx"),
+            "Caller extraction config may not set chunking.late_interaction.model.model_file",
+        ),
+        (
+            "/chunking/late_interaction/model/additional_files",
+            serde_json::json!(["weights/model.onnx.data"]),
+            "Caller extraction config may not set chunking.late_interaction.model.additional_files",
+        ),
+    ];
+    for (pointer, value, message) in cases {
+        let config = value_with_pointer(pointer, value);
+        assert_eq!(validate_caller_extraction_config(&config), Err(message.to_string()));
+    }
+}
+
+#[test]
+fn should_reserve_model_revisions_and_ner_cache_dirs_for_the_operator() {
+    let cases = [
+        (
+            "/chunking/embedding/model/revision",
+            "Caller extraction config may not set chunking.embedding.model.revision",
+        ),
+        (
+            "/chunking/sparse_embedding/model/revision",
+            "Caller extraction config may not set chunking.sparse_embedding.model.revision",
+        ),
+        (
+            "/chunking/late_interaction/model/revision",
+            "Caller extraction config may not set chunking.late_interaction.model.revision",
+        ),
+        ("/ner/cache_dir", "Caller extraction config may not set ner.cache_dir"),
+        (
+            "/redaction/ner/cache_dir",
+            "Caller extraction config may not set redaction.ner.cache_dir",
+        ),
+    ];
+    for (pointer, message) in cases {
+        let config = value_with_pointer(pointer, serde_json::json!("value"));
+        assert_eq!(validate_caller_extraction_config(&config), Err(message.to_string()));
     }
 }
 
@@ -1176,4 +1392,449 @@ fn should_preserve_operator_tls_verification_policy_for_both_config_surfaces() {
             enabled
         );
     }
+}
+
+#[test]
+fn should_list_the_same_llm_locations_as_the_merge() {
+    let locations: Vec<&str> = LLM_LOCATIONS.iter().map(|(pointer, _)| *pointer).collect();
+    assert_eq!(locations, super::super::merge::LLM_POINTERS);
+}
+
+#[test]
+fn should_not_carry_configured_llm_fields_into_a_caller_llm_object() {
+    let operator = operator_with_vlm(super::super::LlmConfig {
+        api_key: Some("operator-key".to_string()),
+        base_url: Some("http://llm.internal".to_string()),
+        ..operator_vlm()
+    });
+    let caller = serde_json::json!({"ocr": {"vlm_config": {"model": "openai/gpt-4o"}}});
+
+    let resolved = resolve_caller_extraction_config(&operator, Some(&caller)).unwrap();
+
+    assert_eq!(
+        resolved.ocr.and_then(|ocr| ocr.vlm_config),
+        Some(super::super::LlmConfig {
+            model: "openai/gpt-4o".to_string(),
+            ..Default::default()
+        })
+    );
+}
+
+#[test]
+fn should_gate_a_backend_change_that_keeps_the_configured_vlm_stage() {
+    let operator = super::super::ExtractionConfig {
+        ocr: Some(super::super::OcrConfig {
+            backend: "vlm".to_string(),
+            vlm_config: Some(operator_vlm()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    assert_eq!(
+        resolve_remote_caller_extraction_config(
+            &operator,
+            Some(&serde_json::json!({"ocr": {"backend": "tesseract"}})),
+            false
+        )
+        .map(drop),
+        Err(env_credentials_error("ocr.vlm_config"))
+    );
+    let dropped = resolve_remote_caller_extraction_config(
+        &operator,
+        Some(&serde_json::json!({"ocr": {"backend": "tesseract", "vlm_config": null}})),
+        false,
+    )
+    .expect("dropping the VLM stage is allowed");
+    let ocr = dropped.ocr.expect("ocr section");
+    assert_eq!(ocr.backend, "tesseract");
+    assert_eq!(ocr.vlm_config, None);
+}
+
+#[test]
+fn should_reject_a_changed_sibling_of_an_inherited_llm_config() {
+    let llm = serde_json::json!({"model": "openai/gpt-4o-mini", "api_key": "operator-key"});
+    let operator: super::super::ExtractionConfig = serde_json::from_value(serde_json::json!({
+        "ocr": {"backend": "vlm", "vlm_config": llm},
+        "structured_extraction": {"schema": {"type": "object"}, "llm": llm},
+        "translation": {"target_lang": "de", "llm": llm},
+        "chunking": {"embedding": {"model": {"type": "llm", "llm": llm}}}
+    }))
+    .unwrap();
+
+    for (caller, path) in [
+        (
+            serde_json::json!({"ocr": {"vlm_prompt": "caller prompt"}}),
+            "ocr.vlm_config",
+        ),
+        (serde_json::json!({"ocr": {"language": ["deu"]}}), "ocr.vlm_config"),
+        (
+            serde_json::json!({"structured_extraction": {"prompt": "caller prompt {{ content }}"}}),
+            "structured_extraction.llm",
+        ),
+        (
+            serde_json::json!({"translation": {"target_lang": "fr"}}),
+            "translation.llm",
+        ),
+        (
+            serde_json::json!({"chunking": {"max_size": 50, "overlap": 0}}),
+            "chunking.embedding.model.llm",
+        ),
+    ] {
+        assert_eq!(
+            resolve_remote_caller_extraction_config(&operator, Some(&caller), false).map(drop),
+            Err(env_credentials_error(path)),
+            "{caller}"
+        );
+        assert_eq!(
+            resolve_remote_caller_extraction_config(&operator, Some(&caller), true).map(drop),
+            Ok(()),
+            "{caller}"
+        );
+    }
+    assert_eq!(
+        resolve_remote_caller_extraction_config(&operator, Some(&serde_json::json!({"use_cache": false})), false)
+            .map(drop),
+        Ok(())
+    );
+}
+
+/// Settings outside `ocr.vlm_config` that decide whether, how often or with what prompt it runs.
+fn vlm_run_setting_overrides() -> Vec<Value> {
+    let mut overrides = vec![
+        serde_json::json!({"ocr": {"quality_thresholds": {"min_total_non_whitespace": 100000}}}),
+        serde_json::json!({"ocr": {"tesseract_config": {"psm": 13}}}),
+        serde_json::json!({"ocr": {"backend_options": {"mode": "fast"}}}),
+    ];
+    if cfg!(feature = "layout-types") {
+        overrides.extend([
+            serde_json::json!({"layout": {}}),
+            serde_json::json!({"layout": {"vlm_regions": {"table_prompt": "caller prompt"}}}),
+        ]);
+    }
+    // `LayoutDetectionConfig::validate_backend` rejects this value in any other build.
+    if cfg!(all(
+        feature = "formula-recognition",
+        feature = "layout-detection",
+        feature = "liter-llm"
+    )) {
+        overrides.push(serde_json::json!({"layout": {"formula_model": "vlm"}}));
+    }
+    overrides
+}
+
+fn operator_with_vlm_fallback() -> super::super::ExtractionConfig {
+    serde_json::from_value(serde_json::json!({
+        "output_format": "markdown",
+        "ocr": {
+            "vlm_config": {"model": "openai/gpt-4o-mini"},
+            "vlm_fallback": {"mode": "on_low_quality", "quality_threshold": 0.5}
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn should_gate_a_request_setting_that_drives_the_inherited_vlm_config() {
+    let operator = operator_with_vlm_fallback();
+
+    for caller in vlm_run_setting_overrides() {
+        assert_eq!(
+            resolve_remote_caller_extraction_config(&operator, Some(&caller), false).map(drop),
+            Err(env_credentials_error("ocr.vlm_config")),
+            "{caller}"
+        );
+        assert_eq!(
+            resolve_remote_caller_extraction_config(&operator, Some(&caller), true).map(drop),
+            Ok(()),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn should_gate_a_per_input_setting_that_drives_the_inherited_vlm_config() {
+    let effective = operator_with_vlm_fallback();
+    let ocr = config_json(&effective).unwrap()["ocr"].clone();
+    let input = |json: Value| serde_json::from_value::<super::super::FileExtractionConfig>(json).unwrap();
+
+    assert_eq!(
+        reject_caller_input_llm_stages(&effective, &input(serde_json::json!({"ocr": ocr.clone()})), false),
+        Ok(())
+    );
+    for mut overrides in vlm_run_setting_overrides() {
+        // A per-input section replaces the request's, so resend the `ocr` section with the change.
+        if let Some(changes) = overrides.get("ocr").and_then(Value::as_object).cloned() {
+            let mut section = ocr.clone();
+            section.as_object_mut().unwrap().extend(changes);
+            overrides["ocr"] = section;
+        }
+        assert_eq!(
+            reject_caller_input_llm_stages(&effective, &input(overrides.clone()), false),
+            Err(env_credentials_error("ocr.vlm_config")),
+            "{overrides}"
+        );
+    }
+}
+
+#[test]
+fn should_accept_a_per_input_ocr_section_that_omits_the_operator_model_set() {
+    let mut effective = operator_with_vlm(operator_vlm());
+    effective.ocr.as_mut().unwrap().tessdata_model = Some(super::super::TessdataModel::Best);
+    let input = super::super::FileExtractionConfig {
+        ocr: Some(super::super::OcrConfig {
+            vlm_config: Some(operator_vlm()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    assert_eq!(reject_caller_input_llm_stages(&effective, &input, false), Ok(()));
+}
+
+#[test]
+fn should_reject_a_per_input_override_that_wakes_a_dormant_stage_by_merging() {
+    let effective: super::super::ExtractionConfig = serde_json::from_value(serde_json::json!({
+        "summarization": {"strategy": "extractive", "llm": {"model": "openai/gpt-4o-mini"}}
+    }))
+    .unwrap();
+    let mut caller = serde_json::json!({"summarization": {"strategy": "abstractive"}});
+    merge_caller_input_override(&effective, &mut caller).unwrap();
+    let input: super::super::FileExtractionConfig = serde_json::from_value(caller).unwrap();
+
+    assert_eq!(
+        reject_caller_input_llm_stages(&effective, &input, false),
+        Err(env_credentials_error("summarization.llm"))
+    );
+}
+
+#[test]
+fn should_replace_a_configured_llm_object_with_the_per_input_one() {
+    let effective: super::super::ExtractionConfig = serde_json::from_value(serde_json::json!({
+        "summarization": {
+            "max_tokens": 64,
+            "llm": {"model": "openai/gpt-4o-mini", "api_key": "operator-key", "temperature": 0.2}
+        }
+    }))
+    .unwrap();
+    let mut caller = serde_json::json!({"summarization": {"llm": {"model": "openai/gpt-4o"}}});
+
+    merge_caller_input_override(&effective, &mut caller).unwrap();
+
+    assert_eq!(caller["summarization"]["max_tokens"], 64);
+    assert_eq!(
+        caller["summarization"]["llm"],
+        serde_json::json!({"model": "openai/gpt-4o"})
+    );
+}
+
+#[test]
+fn should_report_a_wrong_type_override_without_an_error_prefix() {
+    let operator = crate::ExtractionConfig::default();
+    let caller = serde_json::json!({"use_cache": "no"});
+
+    assert_eq!(
+        resolve_caller_extraction_config(&operator, Some(&caller)).map(drop),
+        Err("Failed to deserialize merged config: invalid type: string \"no\", expected a boolean".to_string())
+    );
+}
+
+#[test]
+fn should_treat_a_zero_time_limit_as_the_loosest_one() {
+    assert_eq!(stricter_timeout(0, 30), 30);
+    assert_eq!(stricter_timeout(30, 0), 30);
+    assert_eq!(stricter_timeout(0, 0), 0);
+    assert_eq!(stricter_timeout(5, 30), 5);
+    assert_eq!(stricter_timeout(30, 5), 5);
+}
+
+#[test]
+fn should_keep_the_operator_time_limit_when_the_caller_asks_for_none() {
+    let operator = super::super::ExtractionConfig {
+        extraction_timeout_secs: 30,
+        ..Default::default()
+    };
+    let caller = serde_json::json!({"extraction_timeout_secs": 0});
+    let resolved = resolve_caller_extraction_config(&operator, Some(&caller)).unwrap();
+    assert_eq!(resolved.extraction_timeout_secs, 30);
+
+    let mut file = super::super::FileExtractionConfig {
+        extraction_timeout_secs: Some(0),
+        ..Default::default()
+    };
+    adopt_file_operator_policy(&mut file, &operator);
+    assert_eq!(file.extraction_timeout_secs, Some(30));
+}
+
+#[test]
+fn should_preserve_operator_owned_values_through_the_merge() {
+    let operator: super::super::ExtractionConfig = serde_json::from_value(serde_json::json!({
+        "chunking": {"embedding": {"model": {
+            "type": "custom", "model_id": "org/model", "dimensions": 8, "revision": "v2"
+        }}},
+        "ner": {"cache_dir": "/srv/models"}
+    }))
+    .unwrap();
+    let configured = config_json(&operator).unwrap();
+    let caller = serde_json::json!({
+        "chunking": {"embedding": {"model": {"type": "custom", "revision": null}}},
+        "ner": {"cache_dir": null}
+    });
+
+    let resolved = config_json(&resolve_caller_extraction_config(&operator, Some(&caller)).unwrap()).unwrap();
+    let mut input = caller.clone();
+    merge_caller_input_override(&operator, &mut input).unwrap();
+
+    for merged in [&resolved, &input] {
+        assert_eq!(
+            merged.pointer("/chunking/embedding/model/revision"),
+            Some(&serde_json::json!("v2"))
+        );
+        assert_eq!(
+            merged.pointer("/ner/cache_dir"),
+            Some(&serde_json::json!("/srv/models"))
+        );
+    }
+    assert_eq!(resolved["ner"], configured["ner"]);
+}
+
+#[test]
+fn should_drop_only_the_null_operator_owned_fields() {
+    let mut caller = serde_json::json!({
+        "ner": {"cache_dir": null, "model": null, "categories": null},
+        "ocr": {
+            "paddle_ocr_settings": {"cache_dir": null},
+            "paddle_ocr_config": {"cacheDir": null, "use_angle_cls": null}
+        }
+    });
+
+    strip_null_operator_owned_fields(&mut caller);
+
+    assert_eq!(
+        caller,
+        serde_json::json!({
+            "ner": {"categories": null},
+            "ocr": {"paddle_ocr_settings": {}, "paddle_ocr_config": {"use_angle_cls": null}}
+        })
+    );
+}
+const CHANGED_REDACTION: &str = "Caller extraction config may not change the configured redaction";
+
+fn redacting_operator() -> crate::ExtractionConfig {
+    crate::ExtractionConfig {
+        redaction: Some(crate::core::config::RedactionConfig {
+            categories: [crate::types::redaction::PiiCategory::Email].into_iter().collect(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn should_refuse_a_request_that_changes_the_configured_redaction() {
+    let operator = redacting_operator();
+    for redaction in [
+        serde_json::json!({"categories": ["phone"]}),
+        serde_json::json!({"categories": ["email", "phone"]}),
+        serde_json::json!({"strategy": "hash"}),
+        serde_json::json!({"custom_terms": [{"label": "code", "value": "orchid"}]}),
+        serde_json::json!({"countries": ["DE"]}),
+    ] {
+        let caller = serde_json::json!({"redaction": redaction});
+        for refused in [
+            resolve_caller_extraction_config(&operator, Some(&caller)).map(drop),
+            resolve_remote_caller_extraction_config(&operator, Some(&caller), true).map(drop),
+        ] {
+            assert_eq!(refused, Err(CHANGED_REDACTION.to_string()), "{caller}");
+        }
+    }
+}
+
+#[test]
+fn should_keep_the_configured_redaction_when_a_request_omits_clears_or_restates_it() {
+    let operator = redacting_operator();
+    for caller in [
+        serde_json::json!({}),
+        serde_json::json!({"redaction": null}),
+        serde_json::json!({"redaction": {}}),
+        serde_json::json!({"redaction": {"categories": ["email"], "strategy": "mask"}}),
+    ] {
+        let resolved = resolve_caller_extraction_config(&operator, Some(&caller)).expect("accepted");
+        assert_eq!(resolved.redaction, operator.redaction, "{caller}");
+    }
+}
+
+#[test]
+fn should_let_a_request_set_redaction_when_the_server_configures_none() {
+    let caller = serde_json::json!({"redaction": {"categories": ["phone"]}});
+    let resolved =
+        resolve_caller_extraction_config(&crate::ExtractionConfig::default(), Some(&caller)).expect("accepted");
+    assert_eq!(
+        resolved.redaction.map(|redaction| redaction.categories),
+        Some([crate::types::redaction::PiiCategory::Phone].into_iter().collect())
+    );
+}
+
+/// The `postprocessor` of the resolved config, serialized.
+fn resolved_postprocessor(operator: &crate::ExtractionConfig, postprocessor: &Value) -> Value {
+    let caller = serde_json::json!({"postprocessor": postprocessor});
+    let resolved = resolve_caller_extraction_config(operator, Some(&caller)).expect("accepted");
+    serde_json::to_value(resolved.postprocessor).expect("serializes")
+}
+
+#[test]
+fn should_keep_the_configured_redaction_running_whatever_postprocessor_says() {
+    let operator = redacting_operator();
+    for postprocessor in [
+        serde_json::json!({"enabled": false}),
+        serde_json::json!({"disabled_processors": ["redaction"]}),
+        serde_json::json!({"enabled_processors": []}),
+    ] {
+        assert_eq!(
+            resolved_postprocessor(&operator, &postprocessor),
+            Value::Null,
+            "{postprocessor}"
+        );
+    }
+
+    let other = serde_json::json!({"disabled_processors": ["summarization"]});
+    assert_eq!(
+        resolved_postprocessor(&operator, &other),
+        serde_json::json!({"enabled": true, "enabled_processors": null, "disabled_processors": ["summarization"]})
+    );
+    assert_eq!(
+        resolved_postprocessor(
+            &crate::ExtractionConfig::default(),
+            &serde_json::json!({"enabled": false})
+        ),
+        serde_json::json!({"enabled": false, "enabled_processors": null, "disabled_processors": null})
+    );
+}
+
+#[test]
+fn should_hold_a_per_input_override_to_the_configured_redaction() {
+    let effective = redacting_operator();
+
+    let mut changed = serde_json::json!({"redaction": {"categories": ["phone"]}});
+    assert_eq!(
+        super::merge_caller_input_override(&effective, &mut changed).map_err(|error| error.reason),
+        Err(CHANGED_REDACTION.to_string())
+    );
+    let mut restated = serde_json::json!({"redaction": {"categories": ["email"]}});
+    assert_eq!(
+        super::merge_caller_input_override(&effective, &mut restated).map_err(|error| error.reason),
+        Ok(())
+    );
+
+    let mut input = crate::FileExtractionConfig {
+        redaction: Some(Default::default()),
+        postprocessor: Some(crate::core::config::PostProcessorConfig {
+            enabled: false,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    super::adopt_file_operator_policy(&mut input, &effective);
+    assert_eq!(input.redaction, effective.redaction);
+    assert!(input.postprocessor.is_none());
 }

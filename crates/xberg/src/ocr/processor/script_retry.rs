@@ -939,8 +939,7 @@ fn osd_script(image: &xberg_tesseract::Pix, pass: &Pass<'_>, models: &ModelSet) 
     pass.pool.with_engine(RetryStage::Osd, models, 3, |osd| {
         osd.set_page_seg_mode(TessPageSegMode::PSM_OSD_ONLY)
             .map_err(|e| engine_error("OSD mode", e))?;
-        osd.set_image_2(image.as_ptr())
-            .map_err(|e| engine_error("OSD image", e))?;
+        osd.set_image_2(image).map_err(|e| engine_error("OSD image", e))?;
         osd.set_source_resolution(pass.source_dpi)
             .map_err(|e| engine_error("OSD resolution", e))?;
         retry_stage(|| {
@@ -1179,9 +1178,7 @@ fn read_retry_words(
             .set_page_seg_mode(TessPageSegMode::from_int(i32::from(psm)))
             .map_err(|e| engine_error("retry mode", e))?;
         super::config::apply_tesseract_variables(retry, pass.config)?;
-        retry
-            .set_image_2(image.as_ptr())
-            .map_err(|e| engine_error("retry image", e))?;
+        retry.set_image_2(image).map_err(|e| engine_error("retry image", e))?;
         retry
             .set_source_resolution(pass.source_dpi)
             .map_err(|e| engine_error("retry resolution", e))?;

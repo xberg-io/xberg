@@ -10,6 +10,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Error types that can occur during PDF processing.
 #[derive(Debug, thiserror::Error)]
 #[allow(clippy::enum_variant_names)]
+#[non_exhaustive]
 pub enum Error {
     /// Invalid PDF header (expected '%PDF-')
     #[error("Invalid PDF header: expected '%PDF-', found '{0}'")]
@@ -134,6 +135,25 @@ pub enum Error {
     /// rather than failing the entire page.
     #[error("Type 4 runtime error: {0}")]
     Type4Runtime(String),
+
+    /// The input asks for more of a resource than the reader allows.
+    #[error("{limit} limit exceeded: {value} > {max}")]
+    LimitExceeded {
+        /// Name of the limit, such as `decoded_bytes`.
+        limit: &'static str,
+        /// Amount that was asked for or produced.
+        value: u64,
+        /// Largest amount allowed.
+        max: u64,
+    },
+
+    /// The document does not carry the requested feature, such as an XFA form.
+    #[error("{0}")]
+    NotPresent(&'static str),
+
+    /// The caller's [`ResourceLimits::interrupt`](crate::ResourceLimits::interrupt) asked to stop.
+    #[error("Operation cancelled")]
+    Cancelled,
 }
 
 impl Error {
@@ -163,6 +183,9 @@ impl Error {
             Self::LayoutAnalysis(_) => "layout_analysis_error",
             Self::EncryptedPdf => "encrypted_pdf",
             Self::Type4Runtime(_) => "type4_runtime_error",
+            Self::LimitExceeded { .. } => "limit_exceeded",
+            Self::NotPresent(_) => "not_present",
+            Self::Cancelled => "cancelled",
         }
     }
 
@@ -257,6 +280,24 @@ mod tests {
     fn test_error_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<Error>();
+    }
+
+    #[test]
+    fn limit_and_absence_errors_carry_their_own_text_and_code() {
+        let limit = Error::LimitExceeded {
+            limit: "decoded_bytes",
+            value: 65,
+            max: 64,
+        };
+        assert_eq!(limit.to_string(), "decoded_bytes limit exceeded: 65 > 64");
+        assert_eq!(limit.telemetry_code(), "limit_exceeded");
+
+        let absent = Error::NotPresent("No AcroForm in document");
+        assert_eq!(absent.to_string(), "No AcroForm in document");
+        assert_eq!(absent.telemetry_code(), "not_present");
+
+        assert_eq!(Error::Cancelled.to_string(), "Operation cancelled");
+        assert_eq!(Error::Cancelled.telemetry_code(), "cancelled");
     }
 
     #[test]

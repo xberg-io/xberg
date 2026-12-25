@@ -183,7 +183,7 @@ async fn pre_cancelled_whole_document_retry_does_not_call_a_backend() {
     let (mut cfg, ocr) = config(16_384, 16_384);
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
-    cfg.cancel_token = Some(token);
+    cfg.runtime.cancel_token = Some(token);
     assert!(matches!(
         recover_pipeline_page_from_image_xobjects(&f.doc, 0, &cfg, &ocr, BACKEND).await,
         Err(crate::XbergError::Cancelled)

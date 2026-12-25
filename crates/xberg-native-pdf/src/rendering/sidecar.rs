@@ -1347,7 +1347,7 @@ fn embedded_process_profile(
         .filter(|n| *n == 4)
         .map(|n| n as u8)?;
     let parse = || {
-        let bytes = resolved_stream.decode_stream_data().ok()?;
+        let bytes = doc.decode_stream(resolved_stream).ok()?;
         crate::color::IccProfile::parse(bytes, declared_n)
     };
     match stream_obj.as_reference() {

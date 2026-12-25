@@ -341,8 +341,8 @@ fn deltas_vs_baseline_use_the_segment_baseline_of_their_own_entry() {
     let seg1_delta = &deltas[&seg1_low_key];
     assert_eq!(seg1_delta.throughput_delta_mbs, -5.0);
     assert_eq!(seg1_delta.throughput_delta_percent, -50.0);
-    assert_eq!(seg1_delta.memory_delta_mb, 3.0);
-    assert_eq!(seg1_delta.memory_delta_percent, 60.0);
+    assert_eq!(seg1_delta.memory_delta_mb, Some(3.0));
+    assert_eq!(seg1_delta.memory_delta_percent, Some(60.0));
 
     let seg2_low_key = deltas
         .keys()
@@ -352,8 +352,8 @@ fn deltas_vs_baseline_use_the_segment_baseline_of_their_own_entry() {
     let seg2_delta = &deltas[&seg2_low_key];
     assert_eq!(seg2_delta.throughput_delta_mbs, -50.0);
     assert_eq!(seg2_delta.throughput_delta_percent, -50.0);
-    assert_eq!(seg2_delta.memory_delta_mb, 1.0);
-    assert_eq!(seg2_delta.memory_delta_percent, 50.0);
+    assert_eq!(seg2_delta.memory_delta_mb, Some(1.0));
+    assert_eq!(seg2_delta.memory_delta_percent, Some(50.0));
 
     assert!(
         !deltas.keys().any(|k| k.contains("seg1-high")),
@@ -654,4 +654,293 @@ fn per_fixture_row_carries_every_measured_field_losslessly() {
     assert_eq!(system_load.logical_cores, 8);
     assert_eq!(row.iterations.len(), 1);
     assert_eq!(row.statistics.as_ref().expect("statistics present").sample_count, 3);
+}
+
+#[test]
+fn performance_rankings_compare_frameworks_on_shared_file_types_only() {
+    let results = [
+        create_test_result("framework-a", "pdf", OcrStatus::NotUsed, 1_000, 1_000_000.0, 10_000_000),
+        create_test_result("framework-a", "txt", OcrStatus::NotUsed, 10, 100_000_000.0, 1_000_000),
+        create_test_result("framework-b", "pdf", OcrStatus::NotUsed, 500, 2_000_000.0, 20_000_000),
+    ];
+
+    let comparison = aggregate_new_format(&results).comparison;
+
+    let throughput: Vec<(&str, f64, usize, f64)> = comparison
+        .throughput_ranking
+        .iter()
+        .map(|entry| {
+            (
+                entry.framework_mode.as_str(),
+                entry.value,
+                entry.sample_count,
+                entry.success_rate_percent,
+            )
+        })
+        .collect();
+    assert_eq!(
+        throughput,
+        vec![
+            ("framework-b:markdown:single", 2.0, 1, 100.0),
+            ("framework-a:markdown:single", 1.0, 1, 100.0),
+        ]
+    );
+    assert_eq!(
+        comparison.memory_ranking[0].framework_mode,
+        "framework-a:markdown:single"
+    );
+    assert_eq!(comparison.memory_ranking[0].value, 10.0);
+}
+
+#[test]
+fn a_framework_succeeding_on_one_of_ten_documents_is_unranked_for_performance() {
+    let mut results = vec![create_test_result(
+        "framework-complete",
+        "pdf",
+        OcrStatus::NotUsed,
+        1_000,
+        1_000_000.0,
+        10_000_000,
+    )];
+    for index in 0..10 {
+        let mut result = create_test_result(
+            "framework-survivor",
+            "pdf",
+            OcrStatus::NotUsed,
+            10,
+            100_000_000.0,
+            1_000_000,
+        );
+        if index > 0 {
+            result.success = false;
+            result.error_kind = crate::types::ErrorKind::FrameworkError;
+        }
+        results.push(result);
+    }
+
+    let comparison = aggregate_new_format(&results).comparison;
+
+    for ranking in [
+        &comparison.throughput_ranking,
+        &comparison.memory_ranking,
+        &comparison.cpu_seconds_ranking,
+    ] {
+        assert_eq!(ranking_keys(ranking), vec!["framework-complete:markdown:single"]);
+    }
+    assert!(comparison.deltas_vs_baseline.is_empty());
+    assert_eq!(comparison.unranked_frameworks.len(), 1);
+    assert_eq!(
+        comparison.unranked_frameworks[0].framework_mode,
+        "framework-survivor:markdown:single"
+    );
+    assert_eq!(
+        comparison.unranked_frameworks[0].reason,
+        "succeeded on 1 of 10 accountable sample(s) of the shared corpus [pdf] (10.0%), below the 80% minimum; \
+         excluded from throughput_ranking, memory_ranking, cpu_seconds_ranking, pages_per_sec_ranking, and \
+         pareto_frontier"
+    );
+}
+
+const EXCLUDED_FROM_PERFORMANCE: &str = "excluded from throughput_ranking, memory_ranking, cpu_seconds_ranking, \
+     pages_per_sec_ranking, and pareto_frontier";
+
+/// One row of a native batch: only the anchor owns the process sample, which describes every row.
+fn batch_row(file_ext: &str, anchor: bool) -> BenchmarkResult {
+    let mut result = create_test_result(
+        "framework-a-batch",
+        file_ext,
+        OcrStatus::NotUsed,
+        1_000,
+        4_000_000.0,
+        10_000_000,
+    );
+    result.framework_capabilities.batch_sample_id = Some("batch-1".to_string());
+    result.framework_capabilities.batch_performance_sample = Some(anchor);
+    result
+}
+
+fn ranked_values(ranking: &[RankedFramework]) -> Vec<(&str, f64)> {
+    ranking
+        .iter()
+        .map(|entry| (entry.framework_mode.as_str(), entry.value))
+        .collect()
+}
+
+fn unranked_reasons(comparison: &ComparisonData) -> Vec<(&str, &str)> {
+    comparison
+        .unranked_frameworks
+        .iter()
+        .map(|entry| (entry.framework_mode.as_str(), entry.reason.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_batch_that_attempted_more_than_the_shared_corpus_is_unranked_for_performance() {
+    let results = [
+        batch_row("docx", true),
+        batch_row("pdf", false),
+        create_test_result(
+            "framework-b-batch",
+            "pdf",
+            OcrStatus::NotUsed,
+            500,
+            2_000_000.0,
+            20_000_000,
+        ),
+    ];
+
+    let comparison = aggregate_new_format(&results).comparison;
+
+    for ranking in [
+        &comparison.throughput_ranking,
+        &comparison.memory_ranking,
+        &comparison.cpu_seconds_ranking,
+    ] {
+        assert_eq!(ranking_keys(ranking), vec!["framework-b:markdown:batch"]);
+    }
+    let expected = format!(
+        "batch measurements cover the whole run and cannot be split by file type: attempted [docx, pdf], \
+         shared corpus [pdf]; {EXCLUDED_FROM_PERFORMANCE}"
+    );
+    assert_eq!(
+        unranked_reasons(&comparison),
+        vec![("framework-a:markdown:batch", expected.as_str())]
+    );
+}
+
+/// The anchor is the `txt` row, so the `pdf` bucket has no process sample of its own.
+#[test]
+fn a_batch_over_exactly_the_shared_corpus_is_ranked_on_its_overall_figures() {
+    let results = [
+        batch_row("txt", true),
+        batch_row("pdf", false),
+        create_test_result("framework-b", "pdf", OcrStatus::NotUsed, 500, 2_000_000.0, 20_000_000),
+        create_test_result("framework-b", "txt", OcrStatus::NotUsed, 500, 2_000_000.0, 20_000_000),
+    ];
+
+    let comparison = aggregate_new_format(&results).comparison;
+
+    assert_eq!(
+        ranked_values(&comparison.throughput_ranking),
+        vec![
+            ("framework-a:markdown:batch", 4.0),
+            ("framework-b:markdown:single", 2.0),
+        ]
+    );
+    assert_eq!(
+        ranked_values(&comparison.memory_ranking),
+        vec![
+            ("framework-a:markdown:batch", 10.0),
+            ("framework-b:markdown:single", 20.0),
+        ]
+    );
+    assert!(comparison.unranked_frameworks.is_empty());
+}
+
+#[test]
+fn a_narrower_single_file_framework_does_not_remove_a_batch_from_its_segment() {
+    let results = [
+        batch_row("docx", true),
+        batch_row("pdf", false),
+        create_test_result("framework-b", "pdf", OcrStatus::NotUsed, 500, 2_000_000.0, 20_000_000),
+    ];
+
+    let comparison = aggregate_new_format(&results).comparison;
+
+    assert_eq!(
+        ranked_values(&comparison.throughput_ranking),
+        vec![
+            ("framework-a:markdown:batch", 4.0),
+            ("framework-b:markdown:single", 2.0),
+        ]
+    );
+    assert!(comparison.unranked_frameworks.is_empty());
+}
+
+#[test]
+fn deltas_omit_memory_that_was_not_measured() {
+    let baseline = create_test_result("framework-a", "pdf", OcrStatus::NotUsed, 1_000, 10_000_000.0, 5_000_000);
+    let mut unmeasured = create_test_result("framework-b", "pdf", OcrStatus::NotUsed, 1_000, 5_000_000.0, 0);
+    unmeasured.framework_capabilities.resource_measurement_scope =
+        crate::types::ResourceMeasurementScope::HarnessProcessLatencyOnly;
+
+    let comparison = aggregate_new_format(&[baseline, unmeasured]).comparison;
+
+    let delta = &comparison.deltas_vs_baseline["framework-b:markdown:single"];
+    assert_eq!(delta.throughput_delta_percent, -50.0);
+    assert_eq!(delta.memory_delta_mb, None);
+    assert_eq!(delta.memory_delta_percent, None);
+}
+
+#[test]
+fn a_framework_that_fails_a_whole_shared_file_type_is_unranked_for_performance() {
+    let row = |framework: &str, file_ext: &str| {
+        create_test_result(framework, file_ext, OcrStatus::NotUsed, 1_000, 1_000_000.0, 10_000_000)
+    };
+    let mut results: Vec<BenchmarkResult> = (0..9).map(|_| row("framework-a", "pdf")).collect();
+    let mut failure = row("framework-a", "txt");
+    failure.success = false;
+    failure.error_kind = crate::types::ErrorKind::FrameworkError;
+    results.push(failure);
+    results.push(row("framework-b", "pdf"));
+    results.push(row("framework-b", "txt"));
+
+    let comparison = aggregate_new_format(&results).comparison;
+
+    for ranking in [
+        &comparison.throughput_ranking,
+        &comparison.memory_ranking,
+        &comparison.cpu_seconds_ranking,
+    ] {
+        assert_eq!(ranking_keys(ranking), vec!["framework-b:markdown:single"]);
+    }
+    let expected = format!("no successful sample in shared file type(s) [txt]; {EXCLUDED_FROM_PERFORMANCE}");
+    assert_eq!(
+        unranked_reasons(&comparison),
+        vec![("framework-a:markdown:single", expected.as_str())]
+    );
+}
+
+#[test]
+fn a_metric_missing_from_a_shared_file_type_omits_that_ranking_row() {
+    let row = |framework: &str, file_ext: &str| {
+        create_test_result(framework, file_ext, OcrStatus::NotUsed, 1_000, 1_000_000.0, 10_000_000)
+    };
+    let mut unmeasured = row("framework-a", "txt");
+    unmeasured.metrics.throughput_bytes_per_sec = 0.0;
+    unmeasured.metrics.cpu_seconds = 0.0;
+    let results = [
+        row("framework-a", "pdf"),
+        unmeasured,
+        row("framework-b", "pdf"),
+        row("framework-b", "txt"),
+    ];
+
+    let comparison = aggregate_new_format(&results).comparison;
+
+    assert_eq!(
+        ranked_values(&comparison.throughput_ranking),
+        vec![("framework-b:markdown:single", 1.0)]
+    );
+    assert_eq!(
+        ranked_values(&comparison.cpu_seconds_ranking),
+        vec![("framework-b:markdown:single", 50.0)]
+    );
+    assert_eq!(comparison.memory_ranking.len(), 2);
+    assert!(comparison.deltas_vs_baseline.is_empty());
+    assert_eq!(
+        unranked_reasons(&comparison),
+        vec![
+            (
+                "framework-a:markdown:single",
+                "at least one shared file type has no CPU-seconds sample above 0.0 (below monitoring resolution, \
+                 not a real measurement); excluded from cpu_seconds_ranking"
+            ),
+            (
+                "framework-a:markdown:single",
+                "no measured throughput in at least one shared file type; excluded from throughput_ranking and \
+                 deltas_vs_baseline"
+            ),
+        ]
+    );
 }

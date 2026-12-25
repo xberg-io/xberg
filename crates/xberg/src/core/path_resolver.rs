@@ -168,9 +168,12 @@ pub(crate) fn resolve_image_uris(doc: &mut InternalDocument, base_dir: &Path, co
         .collect();
 
     for idx in image_uri_indices {
-        if let Some(resolved) = resolve_image_path(base_dir, &doc.uris[idx].url)
-            && let Some(img) = read_image_file(&resolved, base_dir, image_index)
-        {
+        let Some(resolved) = resolve_image_path(base_dir, &doc.uris[idx].url) else {
+            continue;
+        };
+        // The cache key describes the document, not the files it names, present or not. ~keep
+        crate::core::extractor::cacheability::block_outer_result_publication();
+        if let Some(img) = read_image_file(&resolved, base_dir, image_index) {
             doc.images.push(img);
             image_index += 1;
         }
@@ -388,5 +391,41 @@ mod tests {
         assert_eq!(image.data.as_ref(), b"inside".as_slice());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn a_changed_referenced_image_is_read_again_with_caching_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = dir.path().join("page.md");
+        std::fs::write(&document, "![figure](img.png)\n").unwrap();
+        let config = ExtractionConfig {
+            use_cache: true,
+            cache_namespace: Some(format!(
+                "markup-image-{}",
+                dir.path().file_name().unwrap().to_str().unwrap()
+            )),
+            images: Some(crate::core::config::ImageExtractionConfig {
+                extract_images: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        for image in [None, Some("first image"), Some("second image")] {
+            if let Some(bytes) = image {
+                std::fs::write(dir.path().join("img.png"), bytes).unwrap();
+            }
+            let input = crate::core::config::ExtractInput::from_uri(document.to_string_lossy());
+            let output = crate::extract(input, &config).await.unwrap();
+
+            let images: Vec<&[u8]> = output.results[0]
+                .images
+                .iter()
+                .flatten()
+                .map(|extracted| extracted.data.as_ref())
+                .collect();
+            assert_eq!(images, image.map(str::as_bytes).into_iter().collect::<Vec<_>>());
+        }
     }
 }

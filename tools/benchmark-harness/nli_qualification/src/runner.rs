@@ -1,6 +1,6 @@
 use crate::{Candidate, FrozenPlan, Prediction, Result, RunReport, RuntimeIdentity, digest, require};
 use std::time::Instant;
-use xberg::local_classification::{LocalClassificationOptions, LocalTextClassifier};
+use xberg::classification::local::{LocalClassificationOptions, LocalTextClassifier};
 
 pub fn identity(deadline_ms: u64) -> Result<RuntimeIdentity> {
     let ort_build_info = std::panic::catch_unwind(ort::info)

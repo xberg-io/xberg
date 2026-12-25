@@ -24,14 +24,19 @@ use std::sync::LazyLock;
 
 /// A supported document format entry.
 ///
-/// Represents a file extension and its corresponding MIME type that Xberg can process.
+/// Represents a file extension, its corresponding MIME type that Xberg can process and the
+/// aliases that are accepted for that type.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct SupportedFormat {
-    /// File extension (without leading dot), e.g., "pdf", "docx"
+    /// File extension (without leading dot), e.g., "pdf", "docx". Empty for a type that has
+    /// no file extension, such as `text/x-source-code`.
     pub extension: String,
     /// MIME type string, e.g., "application/pdf"
     pub mime_type: String,
+    /// Other MIME types accepted for this format; each one is returned as `mime_type`.
+    #[serde(default)]
+    pub aliases: Vec<String>,
 }
 
 pub(crate) const OCTET_STREAM_MIME_TYPE: &str = "application/octet-stream";
@@ -405,6 +410,21 @@ static FORMATS: &[FormatEntry] = &[
         mime_type: "text/vtt",
         aliases: &[],
     },
+    FormatEntry {
+        extensions: &["srt"],
+        mime_type: "application/x-subrip",
+        aliases: &["text/srt", "text/x-subrip"],
+    },
+    FormatEntry {
+        extensions: &["ics"],
+        mime_type: "text/calendar",
+        aliases: &["text/x-vcalendar"],
+    },
+    FormatEntry {
+        extensions: &["vcf"],
+        mime_type: "text/vcard",
+        aliases: &["text/x-vcard"],
+    },
     // text/troff, text/x-mdoc, text/x-pod and text/x-dokuwiki were removed here (#228). They
     // carried no extensions, so they were unreachable except via a caller-supplied MIME, and
     // the only "extractor" behind them was the plain-text one — which BOM-stripped and split
@@ -574,7 +594,13 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["xlam"],
         mime_type: "application/vnd.ms-excel.addin.macroEnabled.12",
-        aliases: &["application/vnd.ms-excel.addin.macroEnabled"],
+        aliases: &[],
+    },
+    // Not an alias of the `.12` type above: the Excel extractor reads it with the legacy `.xla` reader. ~keep
+    FormatEntry {
+        extensions: &[],
+        mime_type: "application/vnd.ms-excel.addin.macroEnabled",
+        aliases: &[],
     },
     FormatEntry {
         extensions: &["xltm"],
@@ -822,6 +848,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &[],
     },
     FormatEntry {
+        extensions: &["mht", "mhtml"],
+        mime_type: "multipart/related",
+        aliases: &["application/x-mimearchive"],
+    },
+    FormatEntry {
         extensions: &["msg"],
         mime_type: "application/vnd.ms-outlook",
         aliases: &[],
@@ -957,6 +988,11 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &["audio/x-wav"],
     },
     FormatEntry {
+        extensions: &["ogg", "oga", "opus"],
+        mime_type: "audio/ogg",
+        aliases: &["audio/opus", "application/ogg"],
+    },
+    FormatEntry {
         extensions: &["webm"],
         mime_type: "audio/webm",
         aliases: &["video/webm"],
@@ -967,23 +1003,41 @@ static FORMATS: &[FormatEntry] = &[
         aliases: &[],
     },
     FormatEntry {
-        extensions: &["mpeg", "mpg", "mpe", "m1v", "m2v"],
+        extensions: &["mpeg", "mpg", "mpe"],
         mime_type: "video/mpeg",
         aliases: &[],
     },
     FormatEntry {
         extensions: &[],
         mime_type: "text/x-source-code",
-        aliases: &[
-            "application/x-sh",
-            "text/x-sh",
-            "text/x-shellscript",
-            "text/x-python",
-            "text/x-r-source",
-            "text/x-julia",
-            "text/vnd.graphviz",
-            "text/x-plantuml",
-        ],
+        aliases: &["application/x-sh", "text/x-sh", "text/x-shellscript"],
+    },
+    // Source languages are types of their own: the canonical type is how the code extractor
+    // knows the language of bytes that come without a path. ~keep
+    FormatEntry {
+        extensions: &[],
+        mime_type: "text/x-python",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &[],
+        mime_type: "text/x-r-source",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &[],
+        mime_type: "text/x-julia",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &[],
+        mime_type: "text/vnd.graphviz",
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &[],
+        mime_type: "text/x-plantuml",
+        aliases: &[],
     },
 ];
 
@@ -1056,6 +1110,50 @@ static EXT_TO_MIME: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::ne
     m
 });
 
+/// Lowercased MIME type or alias to the registered spelling of its canonical type.
+static CANONICAL_MIME_TYPES: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| {
+    FORMATS
+        .iter()
+        .flat_map(|entry| {
+            std::iter::once(&entry.mime_type)
+                .chain(entry.aliases)
+                .map(|name| (name.to_ascii_lowercase(), entry.mime_type))
+        })
+        .collect()
+});
+
+/// Every `(alias, canonical type)` pair, in catalogue order.
+static MIME_ALIASES: LazyLock<Vec<(&'static str, &'static str)>> = LazyLock::new(|| {
+    FORMATS
+        .iter()
+        .flat_map(|entry| entry.aliases.iter().map(|alias| (*alias, entry.mime_type)))
+        .collect()
+});
+
+/// Every MIME type alias Xberg accepts, as `(alias, canonical type)` pairs.
+#[cfg_attr(alef, alef(skip))]
+pub fn mime_aliases() -> &'static [(&'static str, &'static str)] {
+    &MIME_ALIASES
+}
+
+/// The canonical type of a registered MIME type or alias, or `None` for a type the format
+/// catalogue does not know. Parameters, letter case and surrounding whitespace are ignored.
+///
+/// # Example
+///
+/// ```
+/// use xberg::core::mime::canonical_mime_type;
+///
+/// assert_eq!(canonical_mime_type("text/xml"), Some("application/xml"));
+/// assert_eq!(canonical_mime_type("application/x-unknown"), None);
+/// ```
+pub fn canonical_mime_type(mime_type: &str) -> Option<&'static str> {
+    let parsed = mime_type.trim().parse::<mime::Mime>().ok()?;
+    CANONICAL_MIME_TYPES
+        .get(&parsed.essence_str().to_ascii_lowercase())
+        .copied()
+}
+
 /// All supported MIME types (primary + aliases), derived from [`FORMATS`].
 static SUPPORTED_MIME_TYPES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     let mut set = HashSet::new();
@@ -1106,6 +1204,11 @@ pub fn detect_mime_type(path: impl AsRef<Path>, check_exists: bool) -> Result<St
         return Ok(mime_type.to_string());
     }
 
+    // `mime_guess` below types these video-only streams as `video/mpeg`, which is read for audio.
+    if let Some(ext @ ("m1v" | "m2v")) = extension.as_deref() {
+        return Err(XbergError::UnsupportedFormat(format!("Video-only stream: .{ext}")));
+    }
+
     #[cfg(feature = "tree-sitter")]
     {
         if let Some(ext) = &extension {
@@ -1141,57 +1244,29 @@ pub fn detect_mime_type(path: impl AsRef<Path>, check_exists: bool) -> Result<St
 ///
 /// # Returns
 ///
-/// The registered MIME spelling, without parameters. Matching ignores letter case and
-/// surrounding whitespace. Existing aliases retain their registered spelling for
-/// backward compatibility: for example, `text/x-tex`, `audio/mp3`, `text/x-python`,
-/// `image/jpg`, and `text/yaml` are returned as those aliases, not their canonical types.
-/// Extraction results may therefore retain the declared alias in `mime_type`.
-///
-/// Seven newer client spellings instead return their canonical routing types:
-/// `application/x-tex` becomes `application/x-latex`; `application/x-sh`, `text/x-sh`,
-/// and `text/x-shellscript` become `text/x-source-code`; and `application/vnd.apple.pages`,
-/// `application/vnd.apple.numbers`, and `application/vnd.apple.keynote` become
-/// `application/x-iwork-pages-sffpages`, `application/x-iwork-numbers-sffnumbers`, and
-/// `application/x-iwork-keynote-sffkey`, respectively.
+/// The canonical MIME type, without parameters. Matching ignores letter case and surrounding
+/// whitespace, and every alias returns its canonical type: for example, `text/x-tex` becomes
+/// `application/x-latex`, `audio/mp3` becomes `audio/mpeg` and `text/yaml` becomes
+/// `application/yaml`. Extraction results report the canonical type in `mime_type`.
 ///
 /// Validation checks the format catalogue, not whether this build has an extractor.
-/// Without `tree-sitter`, canonical `text/x-source-code` and the three shell spellings
-/// mapped to it above use plain-text extraction. With that feature, the code extractor
-/// handles them. Legacy aliases retain their extractor feature requirements: for example,
-/// `text/x-python` still requires `tree-sitter`.
+/// Without `tree-sitter`, `text/x-source-code` and its shell aliases use plain-text
+/// extraction; with that feature, the code extractor handles them. The source language types
+/// (`text/x-python`, `text/x-r-source`, `text/x-julia`, `text/vnd.graphviz`,
+/// `text/x-plantuml`) require `tree-sitter`.
 ///
 /// # Errors
 ///
 /// Returns `XbergError::UnsupportedFormat` if not supported.
 #[cfg_attr(alef, alef(skip))]
 pub fn validate_mime_type(mime_type: &str) -> Result<String> {
-    let parsed = mime_type.trim().parse::<mime::Mime>().map_err(|_| {
-        tracing::debug!(mime_type = %mime_type, "MIME type has invalid syntax");
-        XbergError::UnsupportedFormat(mime_type.to_string())
-    })?;
-    let essence = parsed.essence_str();
-    if let Some(supported) = SUPPORTED_MIME_TYPES
-        .iter()
-        .find(|supported| supported.eq_ignore_ascii_case(essence))
-    {
-        tracing::trace!(mime_type = %mime_type, matched = %supported, "MIME type validated by essence");
-        return Ok(normalize_registered_mime_type(supported).to_string());
+    if let Some(canonical) = canonical_mime_type(mime_type) {
+        tracing::trace!(mime_type = %mime_type, canonical = %canonical, "MIME type validated");
+        return Ok(canonical.to_string());
     }
 
-    tracing::debug!(mime_type = %mime_type, essence, "MIME type not in supported set");
+    tracing::debug!(mime_type = %mime_type, "MIME type has invalid syntax or is not in the supported set");
     Err(XbergError::UnsupportedFormat(mime_type.to_string()))
-}
-
-fn normalize_registered_mime_type(mime_type: &str) -> &str {
-    // ~keep Preserve existing alias return values; added client spellings use canonical routing.
-    match mime_type {
-        "application/x-tex" => "application/x-latex",
-        "application/x-sh" | "text/x-sh" | "text/x-shellscript" => SOURCE_CODE_MIME_TYPE,
-        "application/vnd.apple.pages" => IWORK_PAGES_MIME_TYPE,
-        "application/vnd.apple.numbers" => IWORK_NUMBERS_MIME_TYPE,
-        "application/vnd.apple.keynote" => IWORK_KEYNOTE_MIME_TYPE,
-        _ => mime_type,
-    }
 }
 
 pub(crate) fn is_generic_mime_type(mime_type: &str) -> bool {
@@ -1221,7 +1296,7 @@ pub(crate) fn detect_or_validate(path: Option<&str>, mime_type: Option<&str>) ->
     } else if let Some(p) = path.map(Path::new) {
         let detected = detect_mime_type(p, true);
         let mut file = std::fs::File::open(p).ok();
-        resolve_file_mime(p, detected, file.as_mut())
+        resolve_file_mime(p, detected, file.as_mut(), &SecurityLimits::default())
     } else {
         Err(XbergError::validation(
             "Must provide either path or mime_type".to_string(),
@@ -1234,6 +1309,7 @@ pub(crate) fn detect_or_validate_file(
     file: &mut std::fs::File,
     mime_type: Option<&str>,
     policy: crate::core::config::MimeDetectionPolicy,
+    limits: &SecurityLimits,
 ) -> Result<String> {
     if let Some(mime) = mime_type.filter(|mime| !is_generic_mime_type(mime)) {
         tracing::debug!(mime_type = %mime, "validating caller-provided MIME type");
@@ -1243,7 +1319,9 @@ pub(crate) fn detect_or_validate_file(
     use crate::core::config::MimeDetectionPolicy;
 
     match policy {
-        MimeDetectionPolicy::PreferContent => resolve_file_mime(path, detect_mime_type(path, false), Some(file)),
+        MimeDetectionPolicy::PreferContent => {
+            resolve_file_mime(path, detect_mime_type(path, false), Some(file), limits)
+        }
         MimeDetectionPolicy::TrustExtension => {
             let extension = detect_mime_type(path, false);
             if let Ok(ref detected) = extension
@@ -1251,11 +1329,13 @@ pub(crate) fn detect_or_validate_file(
             {
                 return Ok(validated);
             }
-            resolve_file_mime(path, extension, Some(file))
+            resolve_file_mime(path, extension, Some(file), limits)
         }
-        MimeDetectionPolicy::ContentOnly => detect_mime_type_from_file_content(file, PackageInspection::FullArchive)
-            .ok_or_else(|| XbergError::validation("Could not detect MIME type from file content".to_string()))
-            .and_then(|detected| validate_mime_type(&detected)),
+        MimeDetectionPolicy::ContentOnly => {
+            detect_mime_type_from_file_content(file, PackageInspection::FullArchive, limits)
+                .ok_or_else(|| XbergError::validation("Could not detect MIME type from file content".to_string()))
+                .and_then(|detected| validate_mime_type(&detected))
+        }
     }
 }
 
@@ -1264,6 +1344,7 @@ pub(crate) fn detect_or_validate_bytes(
     filename: Option<&str>,
     mime_type: Option<&str>,
     policy: crate::core::config::MimeDetectionPolicy,
+    limits: &SecurityLimits,
 ) -> Result<String> {
     if let Some(mime) = mime_type.filter(|mime| !is_generic_mime_type(mime)) {
         tracing::debug!(mime_type = %mime, "validating caller-provided MIME type");
@@ -1279,14 +1360,14 @@ pub(crate) fn detect_or_validate_bytes(
             {
                 return Ok(validated);
             }
-            detect_mime_type_from_bytes(content).and_then(|detected| validate_mime_type(&detected))
+            detect_mime_type_from_bytes_with_limits(content, limits).and_then(|detected| validate_mime_type(&detected))
         }
         MimeDetectionPolicy::ContentOnly => {
-            detect_mime_type_from_bytes(content).and_then(|detected| validate_mime_type(&detected))
+            detect_mime_type_from_bytes_with_limits(content, limits).and_then(|detected| validate_mime_type(&detected))
         }
         MimeDetectionPolicy::PreferContent => {
             let extension = filename.and_then(|name| detect_mime_type(name, false).ok());
-            let from_content = detect_mime_type_from_bytes(content);
+            let from_content = detect_mime_type_from_bytes_with_limits(content, limits);
             match (extension, from_content) {
                 (Some(extension), Ok(content_mime)) => {
                     prefer_content_mime(&extension, &content_mime, filename.map(Path::new))
@@ -1299,12 +1380,28 @@ pub(crate) fn detect_or_validate_bytes(
     }
 }
 
+/// [`detect_or_validate_bytes`], reporting an encrypted OOXML package whose type cannot be
+/// detected as encrypted rather than as undetectable.
+fn detect_bytes_mime_or_encryption(
+    content: &[u8],
+    filename: Option<&str>,
+    mime_type: Option<&str>,
+    policy: crate::core::config::MimeDetectionPolicy,
+    limits: &SecurityLimits,
+) -> Result<String> {
+    detect_or_validate_bytes(content, filename, mime_type, policy, limits).or_else(|error| {
+        reject_encrypted_ooxml(std::io::Cursor::new(content), mime_type.unwrap_or_default(), limits)?;
+        Err(error)
+    })
+}
+
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) async fn resolve_owned_bytes_mime(
     content: impl Into<bytes::Bytes>,
     filename: Option<String>,
     mime_type: Option<String>,
     policy: crate::core::config::MimeDetectionPolicy,
+    limits: SecurityLimits,
 ) -> Result<(bytes::Bytes, String)> {
     let content = content.into();
     if let Some(explicit) = mime_type.as_deref().filter(|mime| !is_generic_mime_type(mime)) {
@@ -1319,7 +1416,8 @@ pub(crate) async fn resolve_owned_bytes_mime(
     }
 
     tokio::task::spawn_blocking(move || {
-        let detected = detect_or_validate_bytes(&content, filename.as_deref(), mime_type.as_deref(), policy)?;
+        let detected =
+            detect_bytes_mime_or_encryption(&content, filename.as_deref(), mime_type.as_deref(), policy, &limits)?;
         Ok((content, detected))
     })
     .await
@@ -1335,9 +1433,11 @@ pub(crate) async fn resolve_owned_bytes_mime(
     filename: Option<String>,
     mime_type: Option<String>,
     policy: crate::core::config::MimeDetectionPolicy,
+    limits: SecurityLimits,
 ) -> Result<(bytes::Bytes, String)> {
     let content = content.into();
-    let detected = detect_or_validate_bytes(&content, filename.as_deref(), mime_type.as_deref(), policy)?;
+    let detected =
+        detect_bytes_mime_or_encryption(&content, filename.as_deref(), mime_type.as_deref(), policy, &limits)?;
     Ok((content, detected))
 }
 
@@ -1367,12 +1467,17 @@ fn prefer_content_mime(extension_mime: &str, content_mime: &str, _path: Option<&
     validate_mime_type(content_mime).or_else(|_| validate_mime_type(extension_mime))
 }
 
-fn resolve_file_mime(path: &Path, path_detection: Result<String>, file: Option<&mut std::fs::File>) -> Result<String> {
+fn resolve_file_mime(
+    path: &Path,
+    path_detection: Result<String>,
+    file: Option<&mut std::fs::File>,
+    limits: &SecurityLimits,
+) -> Result<String> {
     let detected = match path_detection {
         Ok(detected) => detected,
         Err(path_error) => {
             if let Some(from_content) =
-                file.and_then(|file| detect_mime_type_from_file_content(file, PackageInspection::HeaderOnly))
+                file.and_then(|file| detect_mime_type_from_file_content(file, PackageInspection::HeaderOnly, limits))
                 && let Ok(validated) = validate_mime_type(&from_content)
             {
                 tracing::debug!(path = %path.display(), mime_type = %validated,
@@ -1382,7 +1487,7 @@ fn resolve_file_mime(path: &Path, path_detection: Result<String>, file: Option<&
             return Err(path_error);
         }
     };
-    let resolved = match file.and_then(|file| magic_override(file, &detected, path)) {
+    let resolved = match file.and_then(|file| magic_override(file, &detected, path, limits)) {
         Some(from_magic) => {
             tracing::debug!(path = %path.display(), extension_mime = %detected, magic_mime = %from_magic,
                     "extension/content MIME disagree; preferring content");
@@ -1396,8 +1501,13 @@ fn resolve_file_mime(path: &Path, path_detection: Result<String>, file: Option<&
 /// If the file's magic bytes confidently indicate a different supported MIME
 /// type than the extension did, return it. Returns `None` when the content has
 /// no signature, the read fails, or content and extension agree.
-fn magic_override(file: &mut std::fs::File, extension_mime: &str, _path: &Path) -> Option<String> {
-    let from_magic = detect_mime_type_from_file_content(file, PackageInspection::FullArchive)?;
+fn magic_override(
+    file: &mut std::fs::File,
+    extension_mime: &str,
+    _path: &Path,
+    limits: &SecurityLimits,
+) -> Option<String> {
+    let from_magic = detect_mime_type_from_file_content(file, PackageInspection::FullArchive, limits)?;
 
     #[cfg(feature = "tree-sitter")]
     if is_plain_graphviz_dot(Some(_path), &from_magic) {
@@ -1431,6 +1541,7 @@ fn magic_override(file: &mut std::fs::File, extension_mime: &str, _path: &Path) 
 fn detect_mime_type_from_file_content(
     file: &mut std::fs::File,
     package_inspection: PackageInspection,
+    limits: &SecurityLimits,
 ) -> Option<String> {
     file.seek(SeekFrom::Start(0)).ok()?;
     let mut header = [0_u8; MIME_SNIFF_LENGTH];
@@ -1447,7 +1558,7 @@ fn detect_mime_type_from_file_content(
             .is_some_and(|metadata| metadata.len() > bytes_read as u64);
     let json_candidate = bounded_content_may_be_json(file, header, content_continues);
     let iges_head = content_continues && looks_like_iges_head(header);
-    let mut from_magic = match detect_mime_type_from_bytes_with_inspection(header, package_inspection) {
+    let mut from_magic = match detect_mime_type_from_bytes_with_inspection(header, package_inspection, limits) {
         _ if iges_head => IGES_MIME_TYPE.to_string(),
         Ok(detected) => detected,
         Err(_) if json_candidate => JSON_MIME_TYPE.to_string(),
@@ -1460,7 +1571,7 @@ fn detect_mime_type_from_file_content(
             // escapes to `detect_zip_package` for an inconclusive archive header. ~keep
             #[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
             if package_inspection == PackageInspection::FullArchive && header.starts_with(&OLE2_MAGIC[..]) {
-                return detect_ole2_package(&mut *file, &SecurityLimits::default());
+                return detect_ole2_package(&mut *file, limits);
             }
             return None;
         }
@@ -1471,7 +1582,7 @@ fn detect_mime_type_from_file_content(
     #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
     if package_inspection == PackageInspection::FullArchive
         && (from_magic == ZIP_MIME_TYPE || from_magic.starts_with("application/vnd.oasis.opendocument."))
-        && let Some(package_mime) = detect_zip_package(&mut *file)
+        && let Some(package_mime) = detect_zip_package(&mut *file, limits)
     {
         return Some(package_mime.to_string());
     }
@@ -1571,13 +1682,20 @@ fn is_compatible_ooxml_mime(extension_mime: &str, content_mime: &str) -> bool {
 ///
 /// # Returns
 ///
-/// The detected MIME type string.
+/// The detected MIME type string. A registered type is returned in its canonical form, the one
+/// [`canonical_mime_type`] gives: for example, XML content is `application/xml`.
 ///
 /// # Errors
 ///
 /// Returns `XbergError::UnsupportedFormat` if MIME type cannot be determined.
 pub fn detect_mime_type_from_bytes(content: &[u8]) -> Result<String> {
-    detect_mime_type_from_bytes_with_inspection(content, PackageInspection::FullArchive)
+    detect_mime_type_from_bytes_with_limits(content, &SecurityLimits::default())
+}
+
+/// [`detect_mime_type_from_bytes`] with the caller's limits on what package inspection may open.
+pub(crate) fn detect_mime_type_from_bytes_with_limits(content: &[u8], limits: &SecurityLimits) -> Result<String> {
+    let detected = detect_mime_type_from_bytes_with_inspection(content, PackageInspection::FullArchive, limits)?;
+    Ok(canonical_mime_type(&detected).map_or(detected, str::to_string))
 }
 
 /// The lines of an ASCII DXF head. Leading blank lines are skipped; a blank line after that is a
@@ -1778,9 +1896,82 @@ pub(crate) fn sniff_step_family(content: &[u8]) -> Option<&'static str> {
     })
 }
 
+const EBML_MAGIC: &[u8; 4] = b"\x1A\x45\xDF\xA3";
+const EBML_DOC_TYPE_ID: u64 = 0x4282;
+const OGG_PAGE_HEADER_LEN: usize = 27;
+const OGG_BEGINNING_OF_STREAM: u8 = 0x02;
+
+/// The media types of the Ogg, WebM and MPEG program-stream containers, `Some(Err)` for a video
+/// stream that nothing here reads, and `None` for any other content.
+fn sniff_media_container(content: &[u8]) -> Option<Result<&'static str>> {
+    let unsupported = |name: &str| Some(Err(XbergError::UnsupportedFormat(name.to_string())));
+    match content {
+        [0x00, 0x00, 0x01, 0xBA, ..] => Some(Ok("video/mpeg")),
+        [0x00, 0x00, 0x01, 0xB0..=0xBF, ..] => unsupported("MPEG video elementary stream"),
+        [b'O', b'g', b'g', b'S', 0x00, ..] if ogg_has_theora_stream(content) => unsupported("Ogg Theora video"),
+        [b'O', b'g', b'g', b'S', 0x00, ..] => Some(Ok("audio/ogg")),
+        _ if content.starts_with(EBML_MAGIC) && ebml_doc_type(content) == Some(b"webm") => Some(Ok("audio/webm")),
+        _ => None,
+    }
+}
+
+/// Whether one of the streams that begin the Ogg file is Theora video. Their first pages precede
+/// all others.
+fn ogg_has_theora_stream(content: &[u8]) -> bool {
+    let mut rest = content;
+    while rest.starts_with(b"OggS") && rest.get(5).is_some_and(|flags| flags & OGG_BEGINNING_OF_STREAM != 0) {
+        let Some(&segment_count) = rest.get(OGG_PAGE_HEADER_LEN - 1) else {
+            break;
+        };
+        let body_start = OGG_PAGE_HEADER_LEN + usize::from(segment_count);
+        let Some(segment_table) = rest.get(OGG_PAGE_HEADER_LEN..body_start) else {
+            break;
+        };
+        let body_len: usize = segment_table.iter().map(|&len| usize::from(len)).sum();
+        if rest[body_start..].starts_with(b"\x80theora") {
+            return true;
+        }
+        rest = rest.get(body_start + body_len..).unwrap_or_default();
+    }
+    false
+}
+
+/// An EBML variable-length integer and the bytes after it. An element id keeps its length marker.
+fn ebml_vint(data: &[u8], keep_marker: bool) -> Option<(u64, &[u8])> {
+    let &first = data.first()?;
+    let len = first.leading_zeros() as usize + 1;
+    if len > 8 {
+        return None;
+    }
+    let (bytes, rest) = data.split_at_checked(len)?;
+    let mask = if keep_marker { 0xFF } else { 0xFF_u64 >> len };
+    let mut value = u64::from(first) & mask;
+    for &byte in &bytes[1..] {
+        value = value << 8 | u64::from(byte);
+    }
+    Some((value, rest))
+}
+
+/// The `DocType` of an EBML file, such as `webm` or `matroska`.
+fn ebml_doc_type(content: &[u8]) -> Option<&[u8]> {
+    let (header_len, rest) = ebml_vint(content.get(EBML_MAGIC.len()..)?, false)?;
+    let mut header = &rest[..rest.len().min(usize::try_from(header_len).unwrap_or(usize::MAX))];
+    while !header.is_empty() {
+        let (id, after_id) = ebml_vint(header, true)?;
+        let (len, after_len) = ebml_vint(after_id, false)?;
+        let (data, next) = after_len.split_at_checked(usize::try_from(len).ok()?)?;
+        if id == EBML_DOC_TYPE_ID {
+            return data.split(|&byte| byte == 0).next();
+        }
+        header = next;
+    }
+    None
+}
+
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
     package_inspection: PackageInspection,
+    limits: &SecurityLimits,
 ) -> Result<String> {
     if content.starts_with(b"SQLite format 3\0") {
         let application_id =
@@ -1803,6 +1994,12 @@ fn detect_mime_type_from_bytes_with_inspection(
         return Ok(IGES_MIME_TYPE.to_string());
     }
 
+    // Before `infer`, which takes every Ogg file for audio and a video elementary stream for
+    // `video/mpeg`, and needs more than 256 bytes to recognise WebM.
+    if let Some(sniffed) = sniff_media_container(content) {
+        return sniffed.map(str::to_string);
+    }
+
     if let Some(kind) = infer::get(content) {
         let mime_type = kind.mime_type();
 
@@ -1811,13 +2008,13 @@ fn detect_mime_type_from_bytes_with_inspection(
             if package_inspection == PackageInspection::HeaderOnly {
                 return Ok(ZIP_MIME_TYPE.to_string());
             }
-            return Ok(detect_zip_package(std::io::Cursor::new(content))
+            return Ok(detect_zip_package(std::io::Cursor::new(content), limits)
                 .unwrap_or(ZIP_MIME_TYPE)
                 .to_string());
         }
 
         if mime_type == "application/zip"
-            && let Some(office_mime) = detect_office_format_from_zip(content, package_inspection)
+            && let Some(office_mime) = detect_office_format_from_zip(content, package_inspection, limits)
         {
             return Ok(office_mime.to_string());
         }
@@ -1994,7 +2191,11 @@ fn is_geojson(value: &serde_json::Value) -> bool {
 ///
 /// This function scans the ZIP's local file headers without fully parsing the archive,
 /// making it efficient for MIME type detection.
-fn detect_office_format_from_zip(content: &[u8], _package_inspection: PackageInspection) -> Option<&'static str> {
+fn detect_office_format_from_zip(
+    content: &[u8],
+    _package_inspection: PackageInspection,
+    _limits: &SecurityLimits,
+) -> Option<&'static str> {
     const DOCX_MARKER: &[u8] = b"word/document.xml";
     const XLSX_MARKER: &[u8] = b"xl/workbook.xml";
     const PPTX_MARKER: &[u8] = b"ppt/presentation.xml";
@@ -2007,7 +2208,7 @@ fn detect_office_format_from_zip(content: &[u8], _package_inspection: PackageIns
     const HWPX_MARKER: &[u8] = b"Contents/content.hpf";
     #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
     if _package_inspection == PackageInspection::FullArchive {
-        return detect_zip_package(std::io::Cursor::new(content));
+        return detect_zip_package(std::io::Cursor::new(content), _limits);
     }
 
     #[cfg(feature = "hwpx")]
@@ -2133,6 +2334,114 @@ fn detect_office_format_from_archive<R: Read + Seek>(archive: &mut zip::ZipArchi
     None
 }
 
+/// Whether the input is an encrypted OOXML package: an MS-CFB compound file that holds the
+/// `EncryptionInfo` and `EncryptedPackage` streams of MS-OFFCRYPTO.
+///
+/// `limits.max_archive_size` bounds the input this is attempted against.
+#[cfg(any(
+    feature = "office",
+    feature = "excel",
+    feature = "excel-wasm",
+    feature = "hwp",
+    feature = "email"
+))]
+fn is_encrypted_ooxml<R: Read + Seek>(mut reader: R, limits: &crate::extractors::security::SecurityLimits) -> bool {
+    const OLE_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+    let Ok(length) = reader.seek(SeekFrom::End(0)) else {
+        return false;
+    };
+    let mut signature = [0u8; OLE_SIGNATURE.len()];
+    if length > limits.max_archive_size as u64
+        || reader.seek(SeekFrom::Start(0)).is_err()
+        || reader.read_exact(&mut signature).is_err()
+        || signature != OLE_SIGNATURE
+        || reader.seek(SeekFrom::Start(0)).is_err()
+    {
+        return false;
+    }
+    cfb::CompoundFile::open(reader)
+        .is_ok_and(|file| file.is_stream("/EncryptionInfo") && file.is_stream("/EncryptedPackage"))
+}
+
+/// Fail with [`XbergError::Encrypted`] when the input is an encrypted OOXML package.
+///
+/// `mime_type` only names the format in the error. Builds without a compound-file reader accept
+/// every input.
+pub(crate) fn reject_encrypted_ooxml<R: Read + Seek>(
+    reader: R,
+    mime_type: &str,
+    limits: &crate::extractors::security::SecurityLimits,
+) -> Result<()> {
+    #[cfg(any(
+        feature = "office",
+        feature = "excel",
+        feature = "excel-wasm",
+        feature = "hwp",
+        feature = "email"
+    ))]
+    {
+        if is_encrypted_ooxml(reader, limits) {
+            let is_any = |names: [&str; 2]| names.iter().any(|name| mime_type.contains(name));
+            let format = if is_any(["wordprocessingml", "ms-word"]) {
+                "docx"
+            } else if is_any(["spreadsheetml", "ms-excel"]) {
+                "xlsx"
+            } else if is_any(["presentationml", "ms-powerpoint"]) {
+                "pptx"
+            } else {
+                "ooxml"
+            };
+            return Err(XbergError::encrypted(
+                format,
+                format!("encrypted {format} documents are not supported"),
+            ));
+        }
+    }
+    #[cfg(not(any(
+        feature = "office",
+        feature = "excel",
+        feature = "excel-wasm",
+        feature = "hwp",
+        feature = "email"
+    )))]
+    let _ = (reader, mime_type, limits);
+    Ok(())
+}
+
+/// Whether an OpenDocument package's manifest declares `content.xml` encrypted. At most
+/// `max_manifest_size` bytes of the manifest are read.
+#[cfg(any(feature = "office", feature = "excel", feature = "excel-wasm"))]
+pub(crate) fn odf_content_is_encrypted<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    max_manifest_size: u64,
+) -> bool {
+    let Ok(file) = archive.by_name("META-INF/manifest.xml") else {
+        return false;
+    };
+    let mut bytes = Vec::new();
+    if file.take(max_manifest_size).read_to_end(&mut bytes).is_err() {
+        return false;
+    }
+    let Ok(manifest_xml) = String::from_utf8(crate::utils::xml_utils::package_xml_to_utf8(bytes)) else {
+        return false;
+    };
+    let Ok(manifest) = roxmltree::Document::parse(&manifest_xml) else {
+        return false;
+    };
+
+    manifest.descendants().any(|entry| {
+        entry.tag_name().name() == "file-entry"
+            && entry
+                .attribute(("urn:oasis:names:tc:opendocument:xmlns:manifest:1.0", "full-path"))
+                .or_else(|| entry.attribute("manifest:full-path"))
+                .is_some_and(|path| path.trim_start_matches('/') == "content.xml")
+            && entry
+                .descendants()
+                .any(|child| child.tag_name().name() == "encryption-data")
+    })
+}
+
 /// Identify a legacy MS-CFB compound document (.doc/.xls/.ppt) from its root
 /// storage CLSID.
 ///
@@ -2165,9 +2474,8 @@ fn detect_ole2_package<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) -
 }
 
 #[cfg(any(feature = "office", feature = "hwpx", feature = "iwork", feature = "archives"))]
-fn detect_zip_package<R: Read + Seek>(mut reader: R) -> Option<&'static str> {
-    let limits = SecurityLimits::default();
-    if !zip_central_directory_within_limits(&mut reader, &limits) {
+fn detect_zip_package<R: Read + Seek>(mut reader: R, limits: &SecurityLimits) -> Option<&'static str> {
+    if !zip_central_directory_within_limits(&mut reader, limits) {
         return None;
     }
     reader.seek(SeekFrom::Start(0)).ok()?;
@@ -2490,21 +2798,21 @@ pub fn get_extensions_for_mime(mime_type: &str) -> Result<Vec<String>> {
 
 /// List all supported document formats.
 ///
-/// Returns every file extension Xberg recognizes together with its
-/// corresponding MIME type, derived from the central format registry.
-/// Formats that have no registered file extension (such as source code,
-/// which is detected dynamically) are not included.
+/// Returns every file extension Xberg recognizes together with its corresponding MIME type and
+/// that type's aliases, derived from the central format registry. A type without a file
+/// extension (such as source code, which is detected dynamically) has one entry with an empty
+/// `extension`.
 ///
-/// The static `EXT_TO_MIME` table lists every format the *codebase* knows how
+/// The static format registry lists every format the *codebase* knows how
 /// to describe, regardless of which Cargo features were compiled in. Advertising
-/// that table directly would claim support for extractors that may not exist in
-/// this build (see GH#1387). To keep the advertised catalogue honest, the table
-/// is intersected with the document extractor registry: an extension is only
+/// that registry directly would claim support for extractors that may not exist in
+/// this build (see GH#1387). To keep the advertised catalogue honest, it
+/// is intersected with the document extractor registry: a format is only
 /// included if some registered extractor actually claims its MIME type in this
 /// build. This can never drift from reality and automatically covers
 /// third-party extractors registered at runtime.
 ///
-/// The list is sorted alphabetically by file extension.
+/// The list is sorted by file extension, then MIME type.
 ///
 /// # Returns
 ///
@@ -2527,16 +2835,45 @@ pub fn list_supported_formats() -> Vec<SupportedFormat> {
     let registry = crate::plugins::registry::get_document_extractor_registry();
     let registry_guard = registry.read();
 
-    let mut formats: Vec<SupportedFormat> = EXT_TO_MIME
+    let mut formats: Vec<SupportedFormat> = FORMATS
         .iter()
-        .filter(|(_ext, mime)| registry_guard.get(mime).is_ok())
-        .map(|(ext, mime)| SupportedFormat {
-            extension: ext.to_string(),
-            mime_type: mime.to_string(),
+        .filter(|entry| registry_guard.get(entry.mime_type).is_ok())
+        .flat_map(|entry| {
+            let extensions: &[&str] = if entry.extensions.is_empty() {
+                &[""]
+            } else {
+                entry.extensions
+            };
+            extensions.iter().map(|extension| SupportedFormat {
+                extension: (*extension).to_string(),
+                mime_type: entry.mime_type.to_string(),
+                aliases: entry.aliases.iter().map(|alias| (*alias).to_string()).collect(),
+            })
         })
         .collect();
-    formats.sort_by(|a, b| a.extension.cmp(&b.extension));
+    formats.sort_by(|a, b| (&a.extension, &a.mime_type).cmp(&(&b.extension, &b.mime_type)));
     formats
+}
+
+/// A DOCX whose first member is not one the magic-number matcher knows, so only package
+/// inspection can tell it from a plain ZIP.
+#[cfg(all(test, feature = "office"))]
+pub(crate) fn docx_only_package_inspection_recognises() -> Vec<u8> {
+    use std::io::Write;
+
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, body) in [
+        ("custom.txt", "first member"),
+        (
+            "word/document.xml",
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>"#,
+        ),
+    ] {
+        writer.start_file(name, options).unwrap();
+        writer.write_all(body.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
 }
 
 #[cfg(test)]
@@ -2546,6 +2883,72 @@ mod tests {
     use std::io::{Cursor, Write};
     use tempfile::tempdir;
     use zip::write::SimpleFileOptions;
+
+    #[cfg(all(
+        any(feature = "office", feature = "excel"),
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[tokio::test]
+    async fn an_encrypted_ooxml_package_is_encrypted_by_path_and_by_bytes() {
+        let mut compound = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+        for stream in ["/EncryptionInfo", "/EncryptedPackage"] {
+            compound.create_stream(stream).unwrap().write_all(&[0; 16]).unwrap();
+        }
+        compound.flush().unwrap();
+        let content = compound.into_inner().into_inner();
+        let directory = tempdir().unwrap();
+        let config = crate::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+
+        for (extension, mime_type) in [
+            (
+                "docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            ),
+            (
+                "xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
+            (
+                "pptx",
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ),
+        ] {
+            let path = directory.path().join(format!("locked.{extension}"));
+            std::fs::write(&path, &content).unwrap();
+            let inputs = [
+                crate::ExtractInput::from_uri(path.to_string_lossy().into_owned()),
+                crate::ExtractInput::from_bytes(content.clone(), mime_type, None),
+                crate::ExtractInput::from_bytes(
+                    content.clone(),
+                    "application/octet-stream",
+                    Some(format!("locked.{extension}")),
+                ),
+            ];
+            for input in inputs {
+                let error = match crate::extract(input, &config).await {
+                    Err(error) => error,
+                    Ok(_) => panic!("{extension}: an encrypted package was read"),
+                };
+
+                assert_eq!(error.code(), 1019, "{extension}: {error}");
+                assert!(
+                    matches!(&error, XbergError::Encrypted { format, .. } if format == extension),
+                    "{extension}: {error:?}"
+                );
+            }
+        }
+
+        let nameless = crate::ExtractInput::from_bytes(content, "application/octet-stream", None);
+        let error = match crate::extract(nameless, &config).await {
+            Err(error) => error,
+            Ok(_) => panic!("an encrypted package without a name or type was read"),
+        };
+        assert_eq!(error.code(), 1019, "{error}");
+    }
 
     fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
         let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -2714,7 +3117,7 @@ mod tests {
   <xsl:template match="d:para"><p><xsl:apply-templates/></p></xsl:template>
 </xsl:stylesheet>"#;
 
-        assert_eq!(detect_mime_type_from_bytes(content).unwrap(), "text/xml");
+        assert_eq!(detect_mime_type_from_bytes(content).unwrap(), "application/xml");
     }
 
     #[test]
@@ -2728,7 +3131,7 @@ mod tests {
   <note>index a[0] and b[1]</note>
 </catalog>"#;
 
-        assert_eq!(detect_mime_type_from_bytes(content).unwrap(), "text/xml");
+        assert_eq!(detect_mime_type_from_bytes(content).unwrap(), "application/xml");
     }
 
     #[test]
@@ -2750,7 +3153,7 @@ mod tests {
   <public publicId="-//OASIS//DTD DocBook XML V4.5//EN" uri="docbookx.dtd"/>
 </catalog>"#;
 
-        assert_eq!(detect_mime_type_from_bytes(content).unwrap(), "text/xml");
+        assert_eq!(detect_mime_type_from_bytes(content).unwrap(), "application/xml");
     }
 
     #[test]
@@ -2785,8 +3188,8 @@ mod tests {
     fn should_keep_generic_xml_without_a_vocabulary_declaration() {
         let content = br#"<?xml version="1.0"?><catalog><item>Text.</item></catalog>"#;
 
-        // `text/xml` is the registered alias `infer` returns for a declaration.
-        assert_eq!(detect_mime_type_from_bytes(content).unwrap(), "text/xml");
+        // `infer` returns the alias `text/xml` for a declaration.
+        assert_eq!(detect_mime_type_from_bytes(content).unwrap(), "application/xml");
     }
 
     #[cfg(all(feature = "office", feature = "xml", feature = "tokio-runtime"))]
@@ -3290,7 +3693,8 @@ mod tests {
                 &path,
                 &mut file,
                 None,
-                crate::core::config::MimeDetectionPolicy::ContentOnly
+                crate::core::config::MimeDetectionPolicy::ContentOnly,
+                &SecurityLimits::default(),
             )
             .unwrap(),
             IGES_MIME_TYPE
@@ -3308,7 +3712,12 @@ mod tests {
 
             let mut file = File::open(&path).unwrap();
             assert_eq!(
-                detect_mime_type_from_file_content(&mut file, PackageInspection::FullArchive).as_deref(),
+                detect_mime_type_from_file_content(
+                    &mut file,
+                    PackageInspection::FullArchive,
+                    &SecurityLimits::default()
+                )
+                .as_deref(),
                 Some(IGES_MIME_TYPE),
                 "{newline:?}"
             );
@@ -3318,7 +3727,8 @@ mod tests {
                     &path,
                     &mut file,
                     None,
-                    crate::core::config::MimeDetectionPolicy::ContentOnly
+                    crate::core::config::MimeDetectionPolicy::ContentOnly,
+                    &SecurityLimits::default(),
                 )
                 .unwrap(),
                 IGES_MIME_TYPE,
@@ -3367,7 +3777,12 @@ mod tests {
             std::fs::write(&path, &content).unwrap();
             let mut file = File::open(&path).unwrap();
             assert_ne!(
-                detect_mime_type_from_file_content(&mut file, PackageInspection::FullArchive).as_deref(),
+                detect_mime_type_from_file_content(
+                    &mut file,
+                    PackageInspection::FullArchive,
+                    &SecurityLimits::default()
+                )
+                .as_deref(),
                 Some(IGES_MIME_TYPE),
                 "{name}"
             );
@@ -3758,9 +4173,95 @@ mod tests {
         assert!(validate_mime_type("audio/mpeg").is_ok());
         assert!(validate_mime_type("audio/mp4").is_ok());
         assert!(validate_mime_type("audio/wav").is_ok());
-        assert!(validate_mime_type("audio/webm").is_ok());
         assert!(validate_mime_type("video/mp4").is_ok());
-        assert!(validate_mime_type("video/webm").is_ok());
+        for (mime_type, canonical) in [
+            ("audio/ogg", "audio/ogg"),
+            ("audio/opus", "audio/ogg"),
+            ("application/ogg", "audio/ogg"),
+            ("audio/webm", "audio/webm"),
+            ("video/webm", "audio/webm"),
+            ("video/mpeg", "video/mpeg"),
+        ] {
+            assert_eq!(validate_mime_type(mime_type).unwrap(), canonical, "{mime_type}");
+        }
+    }
+
+    #[test]
+    fn video_only_stream_extensions_are_unsupported() {
+        for path in ["file.m1v", "file.M2V"] {
+            assert!(
+                matches!(detect_mime_type(path, false), Err(XbergError::UnsupportedFormat(_))),
+                "{path} must be rejected"
+            );
+        }
+    }
+
+    fn ebml_file(doc_type: &str) -> Vec<u8> {
+        let doc_type_len = u8::try_from(doc_type.len()).unwrap();
+        let mut file = EBML_MAGIC.to_vec();
+        file.push(0x80 | (7 + doc_type_len));
+        // EBMLVersion 1, then DocType.
+        file.extend_from_slice(&[0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x80 | doc_type_len]);
+        file.extend_from_slice(doc_type.as_bytes());
+        file.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x80]);
+        file
+    }
+
+    fn ogg_first_page(packet: &[u8]) -> Vec<u8> {
+        let mut page = b"OggS\x00\x02".to_vec();
+        page.extend_from_slice(&[0; 20]);
+        page.push(1);
+        page.push(u8::try_from(packet.len()).unwrap());
+        page.extend_from_slice(packet);
+        page
+    }
+
+    #[test]
+    fn media_containers_are_detected_from_bytes() {
+        assert_eq!(detect_mime_type_from_bytes(&ebml_file("webm")).unwrap(), "audio/webm");
+        assert_eq!(
+            detect_mime_type_from_bytes(&ogg_first_page(b"OpusHead")).unwrap(),
+            "audio/ogg"
+        );
+        assert_eq!(
+            detect_mime_type_from_bytes(&ogg_first_page(b"\x01vorbis")).unwrap(),
+            "audio/ogg"
+        );
+        assert_eq!(
+            detect_mime_type_from_bytes(&[0x00, 0x00, 0x01, 0xBA, 0x44, 0x00]).unwrap(),
+            "video/mpeg"
+        );
+    }
+
+    #[test]
+    fn other_containers_are_not_claimed_as_audio() {
+        let claimed = ["audio/ogg", "audio/opus", "audio/webm", "video/webm", "video/mpeg"];
+        let theora_and_vorbis = [ogg_first_page(b"\x01vorbis"), ogg_first_page(b"\x80theora")].concat();
+        let mut transport_stream = vec![0x47, 0x40, 0x00, 0x10];
+        transport_stream.resize(188, 0xFF);
+        let video_elementary_stream = [0x00, 0x00, 0x01, 0xB3, 0x20, 0x02, 0x00, 0xFF];
+
+        for content in [
+            ebml_file("matroska"),
+            theora_and_vorbis,
+            transport_stream,
+            video_elementary_stream.to_vec(),
+        ] {
+            let detected = detect_mime_type_from_bytes(&content).ok();
+            assert!(
+                !detected.as_deref().is_some_and(|mime| claimed.contains(&mime)),
+                "{content:02X?} detected as {detected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_truncated_container_header_is_not_a_panic() {
+        for content in [ebml_file("webm"), ogg_first_page(b"\x80theora")] {
+            for end in 0..content.len() {
+                let _ = sniff_media_container(&content[..end]);
+            }
+        }
     }
 
     #[test]
@@ -3781,11 +4282,13 @@ mod tests {
             ("file.jpc", "image/j2c"),
             ("file.jpg2", "image/jp2"),
             ("file.hif", "image/heif"),
+            ("file.ogg", "audio/ogg"),
+            ("file.oga", "audio/ogg"),
+            ("file.opus", "audio/ogg"),
+            ("file.webm", "audio/webm"),
             ("file.mpeg", "video/mpeg"),
             ("file.mpg", "video/mpeg"),
             ("file.mpe", "video/mpeg"),
-            ("file.m1v", "video/mpeg"),
-            ("file.m2v", "video/mpeg"),
             ("file.mpg4", "video/mp4"),
             ("file.mp4v", "video/mp4"),
             ("file.m4v", "video/mp4"),
@@ -3807,11 +4310,15 @@ mod tests {
             "text/prs.fallenstein.rst",
             "text/org",
             "text/vnd.typst",
-            "application/vnd.geo+json",
-            "application/hwp+zip",
         ];
         for mime_type in expected {
             assert_eq!(validate_mime_type(mime_type).unwrap(), mime_type);
+        }
+        for (alias, canonical) in [
+            ("application/vnd.geo+json", "application/geo+json"),
+            ("application/hwp+zip", "application/haansofthwpx"),
+        ] {
+            assert_eq!(validate_mime_type(alias).unwrap(), canonical);
         }
         assert!(validate_mime_type("application/geopackage+vnd.sqlite3").is_err());
     }
@@ -3958,7 +4465,7 @@ mod tests {
         let path = dir.path().join("feed.atom");
         std::fs::write(&path, br#"<?xml version="1.0"?><feed/>"#).unwrap();
 
-        assert_eq!(detect_or_validate(path.to_str(), None).unwrap(), "text/xml");
+        assert_eq!(detect_or_validate(path.to_str(), None).unwrap(), "application/xml");
     }
 
     #[test]
@@ -3977,6 +4484,7 @@ mod tests {
             Some("feed.atom"),
             None,
             crate::core::config::MimeDetectionPolicy::PreferContent,
+            &SecurityLimits::default(),
         )
         .unwrap();
 
@@ -3995,6 +4503,7 @@ mod tests {
             &mut file,
             None,
             crate::core::config::MimeDetectionPolicy::PreferContent,
+            &SecurityLimits::default(),
         )
         .unwrap();
 
@@ -4008,6 +4517,7 @@ mod tests {
             Some("document.txt"),
             None,
             crate::core::config::MimeDetectionPolicy::ContentOnly,
+            &SecurityLimits::default(),
         )
         .unwrap();
 
@@ -4026,6 +4536,7 @@ mod tests {
             &mut file,
             None,
             crate::core::config::MimeDetectionPolicy::ContentOnly,
+            &SecurityLimits::default(),
         )
         .unwrap();
 
@@ -4077,16 +4588,28 @@ mod tests {
                 "fixture for {clsid} must exceed the sniff window to exercise #1590"
             );
 
-            let from_bytes = detect_or_validate_bytes(&content, None, None, MimeDetectionPolicy::ContentOnly)
-                .unwrap_or_else(|error| panic!("bytes API failed to detect {clsid}: {error}"));
+            let from_bytes = detect_or_validate_bytes(
+                &content,
+                None,
+                None,
+                MimeDetectionPolicy::ContentOnly,
+                &SecurityLimits::default(),
+            )
+            .unwrap_or_else(|error| panic!("bytes API failed to detect {clsid}: {error}"));
             assert_eq!(from_bytes, expected_mime, "bytes API mismatch for {clsid}");
 
             let dir = tempdir().unwrap();
             let path = dir.path().join("legacy.bin");
             std::fs::write(&path, &content).unwrap();
             let mut file = File::open(&path).unwrap();
-            let from_file = detect_or_validate_file(&path, &mut file, None, MimeDetectionPolicy::ContentOnly)
-                .unwrap_or_else(|error| panic!("path API failed to detect {clsid}: {error}"));
+            let from_file = detect_or_validate_file(
+                &path,
+                &mut file,
+                None,
+                MimeDetectionPolicy::ContentOnly,
+                &SecurityLimits::default(),
+            )
+            .unwrap_or_else(|error| panic!("path API failed to detect {clsid}: {error}"));
             assert_eq!(from_file, expected_mime, "path API mismatch for {clsid}");
 
             assert_eq!(
@@ -4110,7 +4633,14 @@ mod tests {
             (MimeDetectionPolicy::ContentOnly, JSON_MIME_TYPE),
         ] {
             let mut file = File::open(&path).unwrap();
-            let detected = detect_or_validate_file(&path, &mut file, Some(OCTET_STREAM_MIME_TYPE), policy).unwrap();
+            let detected = detect_or_validate_file(
+                &path,
+                &mut file,
+                Some(OCTET_STREAM_MIME_TYPE),
+                policy,
+                &SecurityLimits::default(),
+            )
+            .unwrap();
             assert_eq!(detected, expected, "unexpected MIME for {policy:?}");
         }
     }
@@ -4134,7 +4664,8 @@ mod tests {
             std::fs::write(&path, content).unwrap();
             for policy in [MimeDetectionPolicy::PreferContent, MimeDetectionPolicy::ContentOnly] {
                 let mut file = File::open(&path).unwrap();
-                let detected = detect_or_validate_file(&path, &mut file, None, policy).unwrap();
+                let detected =
+                    detect_or_validate_file(&path, &mut file, None, policy, &SecurityLimits::default()).unwrap();
                 assert_eq!(
                     detected, JSON_MIME_TYPE,
                     "unexpected MIME for case {index} with {policy:?}"
@@ -4160,7 +4691,8 @@ mod tests {
 
             for policy in [MimeDetectionPolicy::PreferContent, MimeDetectionPolicy::ContentOnly] {
                 let mut file = File::open(&path).unwrap();
-                let detected = detect_or_validate_file(&path, &mut file, None, policy).unwrap();
+                let detected =
+                    detect_or_validate_file(&path, &mut file, None, policy, &SecurityLimits::default()).unwrap();
                 assert_ne!(
                     detected, JSON_MIME_TYPE,
                     "unexpected JSON MIME for {filename} with {policy:?}"
@@ -4180,7 +4712,7 @@ mod tests {
 
         for policy in [MimeDetectionPolicy::PreferContent, MimeDetectionPolicy::ContentOnly] {
             let mut file = File::open(&path).unwrap();
-            let detected = detect_or_validate_file(&path, &mut file, None, policy).unwrap();
+            let detected = detect_or_validate_file(&path, &mut file, None, policy, &SecurityLimits::default()).unwrap();
             assert_eq!(detected, PLAIN_TEXT_MIME_TYPE, "unexpected MIME for {policy:?}");
         }
     }
@@ -4204,6 +4736,57 @@ mod tests {
         File::create(&file_path2).unwrap();
         let mime2 = detect_mime_type(&file_path2, true).unwrap();
         assert_eq!(mime2, EXCEL_MIME_TYPE);
+    }
+
+    #[cfg(feature = "office")]
+    #[test]
+    fn package_sniffing_follows_the_configured_limits() {
+        use crate::core::config::MimeDetectionPolicy;
+
+        let docx = docx_only_package_inspection_recognises();
+        let one_file = SecurityLimits {
+            max_files_in_archive: 1,
+            ..Default::default()
+        };
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("package.bin");
+        std::fs::write(&path, &docx).unwrap();
+
+        for (limits, expected) in [(SecurityLimits::default(), DOCX_MIME_TYPE), (one_file, ZIP_MIME_TYPE)] {
+            let policy = MimeDetectionPolicy::ContentOnly;
+            let from_bytes = detect_or_validate_bytes(&docx, None, None, policy, &limits).unwrap();
+            let mut file = File::open(&path).unwrap();
+            let from_file = detect_or_validate_file(&path, &mut file, None, policy, &limits).unwrap();
+
+            assert_eq!((from_bytes.as_str(), from_file.as_str()), (expected, expected));
+        }
+    }
+
+    #[cfg(all(feature = "office", feature = "archives", feature = "tokio-runtime"))]
+    #[tokio::test]
+    async fn extraction_rejects_a_package_over_the_configured_file_limit() {
+        use crate::core::config::{ExtractInput, ExtractionConfig, MimeDetectionPolicy};
+
+        let docx = docx_only_package_inspection_recognises();
+        let input = || ExtractInput::from_bytes(docx.clone(), OCTET_STREAM_MIME_TYPE, None);
+        let config = ExtractionConfig {
+            use_cache: false,
+            mime_detection_policy: MimeDetectionPolicy::ContentOnly,
+            ..Default::default()
+        };
+
+        let output = crate::extract(input(), &config).await.unwrap();
+        assert_eq!(output.results[0].mime_type, DOCX_MIME_TYPE);
+
+        let lowered = ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_files_in_archive: 1,
+                ..Default::default()
+            }),
+            ..config
+        };
+        let result = crate::extract(input(), &lowered).await;
+        assert!(result.is_err(), "the package is over its file limit: {result:?}");
     }
 
     #[test]
@@ -4266,7 +4849,7 @@ mod tests {
         let xhtml = br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body/></html>"#;
         assert_eq!(detect_mime_type_from_bytes(xhtml).unwrap(), "application/xhtml+xml");
         let decoy_xhtml = br#"<?xml version="1.0"?><html notxmlns="http://www.w3.org/1999/xhtml"><body/></html>"#;
-        assert_eq!(detect_mime_type_from_bytes(decoy_xhtml).unwrap(), "text/xml");
+        assert_eq!(detect_mime_type_from_bytes(decoy_xhtml).unwrap(), "application/xml");
 
         let geojson = br#"{"type":"Point","coordinates":[13.4,52.5]}"#;
         assert_eq!(detect_mime_type_from_bytes(geojson).unwrap(), GEOJSON_MIME_TYPE);
@@ -4355,6 +4938,7 @@ mod tests {
                 Some("report.docm"),
                 None,
                 crate::core::config::MimeDetectionPolicy::PreferContent,
+                &SecurityLimits::default(),
             )
             .unwrap(),
             "application/vnd.ms-word.document.macroEnabled.12"
@@ -4500,10 +5084,58 @@ mod tests {
     fn test_list_supported_formats_has_valid_mime_types() {
         let formats = list_supported_formats();
         for format in &formats {
-            assert!(!format.extension.is_empty(), "Extension should not be empty");
             assert!(!format.mime_type.is_empty(), "MIME type should not be empty");
             assert!(format.mime_type.contains('/'), "MIME type should contain '/'");
         }
+    }
+
+    #[test]
+    fn should_list_types_without_an_extension_and_the_aliases_of_each_type() {
+        let formats = list_supported_formats();
+        let source = formats
+            .iter()
+            .find(|format| format.mime_type == SOURCE_CODE_MIME_TYPE)
+            .expect("text/x-source-code must be listed");
+        assert_eq!(source.extension, "");
+        assert_eq!(source.aliases, ["application/x-sh", "text/x-sh", "text/x-shellscript"]);
+
+        let markdown = formats
+            .iter()
+            .find(|format| format.extension == "md")
+            .expect("md must be listed");
+        assert_eq!(markdown.aliases, ["text/x-markdown"]);
+    }
+
+    #[test]
+    fn should_publish_each_alias_with_its_canonical_type() {
+        let aliases = mime_aliases();
+        assert_eq!(
+            aliases.len(),
+            FORMATS.iter().map(|entry| entry.aliases.len()).sum::<usize>()
+        );
+        assert!(aliases.contains(&("text/xml", "application/xml")));
+        for (alias, canonical) in aliases {
+            assert_eq!(canonical_mime_type(alias), Some(*canonical), "{alias}");
+        }
+        assert_eq!(
+            canonical_mime_type(" Text/XML; charset=utf-8 "),
+            Some("application/xml")
+        );
+        assert_eq!(canonical_mime_type("application/x-unknown"), None);
+        assert_eq!(canonical_mime_type("image/*"), None);
+    }
+
+    #[test]
+    fn should_keep_the_web_archive_type_of_a_file_that_reads_as_mail() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("page.mht");
+        std::fs::write(
+            &path,
+            "From: <Saved>\r\nSubject: Saved page\r\nMIME-Version: 1.0\r\n\
+             Content-Type: multipart/related; boundary=\"page\"\r\n\r\n--page--\r\n",
+        )
+        .unwrap();
+        assert_eq!(detect_mime_type(&path, true).unwrap(), "multipart/related");
     }
 
     #[test]
@@ -4556,8 +5188,7 @@ mod tests {
         assert!(SUPPORTED_MIME_TYPES.contains("text/x-julia"), "Julia source alias");
     }
 
-    #[cfg(not(feature = "tree-sitter"))]
-    const LEGACY_SOURCE_MIME_ALIASES: [&str; 5] = [
+    const SOURCE_LANGUAGE_MIME_TYPES: [&str; 5] = [
         "text/x-python",
         "text/x-r-source",
         "text/x-julia",
@@ -4565,63 +5196,45 @@ mod tests {
         "text/x-plantuml",
     ];
 
-    /// Aliases route to the canonical extractor except legacy source aliases without
-    /// `tree-sitter`, which retain their feature requirement (#2208). ~keep
+    /// An alias validates to its canonical type and reaches the same extractor, whether the
+    /// registry is asked for the alias or the canonical type (#229, #289).
     ///
-    /// `validate_mime_type` accepts an alias verbatim — it does not normalize it to the
-    /// canonical form — and `DocumentExtractorRegistry::get` resolves by exact string with
-    /// no alias awareness. So an alias that no extractor lists in `supported_mime_types()`
-    /// is advertised as supported by `list_supported_formats()` and then rejected as
-    /// `UnsupportedFormat` at extraction time (#229, and #289 for the same shape).
-    ///
-    /// Formats without a canonical extractor are skipped; legacy source aliases are
-    /// checked for deliberate unavailability instead of same-extractor routing. ~keep
+    /// Formats without an extractor in this build are skipped. ~keep
     #[test]
     fn every_declared_alias_resolves_to_the_same_extractor_as_its_canonical_mime() {
         crate::extractors::ensure_initialized().expect("failed to initialize default extractors");
         let registry = crate::plugins::registry::get_document_extractor_registry();
         let registry = registry.read();
-        #[cfg(not(feature = "tree-sitter"))]
-        let mut checked_legacy_aliases = 0;
-        let mut unclaimed = Vec::new();
+        let mut checked = 0;
         for format in FORMATS {
-            let Ok(canonical) = registry.get(format.mime_type) else {
-                continue;
-            };
             for alias in format.aliases {
-                #[cfg(not(feature = "tree-sitter"))]
-                if format.mime_type == SOURCE_CODE_MIME_TYPE && LEGACY_SOURCE_MIME_ALIASES.contains(alias) {
-                    assert_eq!(validate_mime_type(alias).unwrap(), *alias);
-                    assert!(
-                        registry.get(alias).is_err(),
-                        "legacy alias {alias} must require tree-sitter"
-                    );
-                    checked_legacy_aliases += 1;
+                assert_eq!(validate_mime_type(alias).unwrap(), format.mime_type, "{alias}");
+                let Ok(canonical) = registry.get(format.mime_type) else {
                     continue;
-                }
-                match validate_mime_type(alias).and_then(|mime| registry.get(&mime)) {
-                    Ok(aliased) if aliased.name() == canonical.name() => {}
-                    Ok(aliased) => unclaimed.push(format!(
-                        "{alias} (alias of {}) resolves to {}, not {}",
-                        format.mime_type,
-                        aliased.name(),
-                        canonical.name()
-                    )),
-                    Err(_) => unclaimed.push(format!(
-                        "{alias} (alias of {}) resolves to no extractor, but {} does",
-                        format.mime_type, format.mime_type
-                    )),
-                }
+                };
+                let aliased = registry
+                    .get(alias)
+                    .unwrap_or_else(|error| panic!("{alias} resolves to no extractor: {error}"));
+                assert_eq!(aliased.name(), canonical.name(), "{alias}");
+                checked += 1;
             }
         }
+        assert!(checked > 0, "the alias matrix must not pass vacuously");
+    }
 
-        #[cfg(not(feature = "tree-sitter"))]
-        assert_eq!(checked_legacy_aliases, LEGACY_SOURCE_MIME_ALIASES.len());
-        assert!(
-            unclaimed.is_empty(),
-            "declared alias MIME types are advertised as supported but unroutable:\n  {}",
-            unclaimed.join("\n  ")
-        );
+    #[test]
+    fn source_language_types_stay_their_own_canonical_type() {
+        crate::extractors::ensure_initialized().expect("failed to initialize default extractors");
+        let registry = crate::plugins::registry::get_document_extractor_registry();
+        let registry = registry.read();
+        for mime_type in SOURCE_LANGUAGE_MIME_TYPES {
+            assert_eq!(validate_mime_type(mime_type).unwrap(), mime_type);
+            assert_eq!(
+                registry.get(mime_type).is_ok(),
+                cfg!(feature = "tree-sitter"),
+                "{mime_type} requires tree-sitter"
+            );
+        }
     }
 
     // #1625: a caller with no MIME type who sends legacy-encoded (non-UTF-8) text, such as a

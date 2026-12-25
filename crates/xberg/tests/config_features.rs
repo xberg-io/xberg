@@ -344,7 +344,7 @@ async fn test_cache_disabled() {
 async fn test_token_reduction_aggressive() {
     let config = ExtractionConfig {
         token_reduction: Some(TokenReductionOptions {
-            mode: "aggressive".to_string(),
+            mode: xberg::ReductionLevel::Aggressive,
             preserve_important_words: true,
         }),
         ..Default::default()
@@ -365,7 +365,7 @@ async fn test_token_reduction_aggressive() {
 async fn test_token_reduction_conservative() {
     let config = ExtractionConfig {
         token_reduction: Some(TokenReductionOptions {
-            mode: "light".to_string(),
+            mode: xberg::ReductionLevel::Light,
             preserve_important_words: true,
         }),
         ..Default::default()
@@ -386,7 +386,7 @@ async fn test_token_reduction_conservative() {
 async fn test_token_reduction_disabled() {
     let config = ExtractionConfig {
         token_reduction: Some(TokenReductionOptions {
-            mode: "off".to_string(),
+            mode: xberg::ReductionLevel::Off,
             preserve_important_words: false,
         }),
         ..Default::default()

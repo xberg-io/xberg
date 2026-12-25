@@ -99,7 +99,13 @@ pub(crate) async fn try_replace_standalone(
         certify_rows: true,
         reread_split_row: false,
     };
-    let cancelled = || config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled());
+    let cancelled = || {
+        config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+    };
     let Some((rows, ink_rows)) = plan_source_strips(&source, available, config, ocr, cancelled) else {
         skip(original, StandaloneSkip::NoCertifiedRows);
         return Ok(false);

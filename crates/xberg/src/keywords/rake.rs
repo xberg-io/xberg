@@ -3,7 +3,7 @@
 use super::config::{KeywordConfig, RakeParams};
 use super::types::{Keyword, KeywordAlgorithm};
 use crate::Result;
-use crate::stopwords::{get_stopwords, language_stopwords};
+use crate::stopwords::{get_stopwords, language_stopwords, normalize_language};
 use rake::*;
 use std::collections::HashSet;
 
@@ -29,11 +29,10 @@ use std::collections::HashSet;
 pub(crate) fn extract_keywords_rake(text: &str, config: &KeywordConfig) -> Result<Vec<Keyword>> {
     let params = config.rake_params.as_ref().cloned().unwrap_or_default();
     let lang = config.language.as_deref().unwrap_or("en");
-    let normalized_lang = normalize_language_code(lang);
 
     let mut keywords = run_rake_with_stopwords(text, config, &params, stopwords_for_language(lang));
 
-    if keywords.is_empty() && normalized_lang != "en" {
+    if keywords.is_empty() && normalize_language(lang) != Some("en") {
         keywords = run_rake_with_stopwords(text, config, &params, stopwords_for_language("en"));
     }
 
@@ -141,17 +140,6 @@ fn finalize_rake_keywords(
     super::types::locate_all(&mut keywords, source_text);
 
     keywords
-}
-
-fn normalize_language_code(lang: &str) -> String {
-    let lower = lang.to_lowercase();
-    if let Some(pos) = lower.find(['-', '_']) {
-        lower[..pos].to_string()
-    } else if lower.len() >= 2 {
-        lower[..2].to_string()
-    } else {
-        lower
-    }
 }
 
 #[cfg(test)]
@@ -346,6 +334,24 @@ mod tests {
             !keywords.is_empty(),
             "Should fall back to English stopwords and extract keywords"
         );
+    }
+
+    #[test]
+    fn should_give_iso_639_3_and_iso_639_1_codes_the_same_keywords() {
+        let text = "El idioma español es una lengua romance que se habla en muchos países.";
+        // Sorted because RAKE orders equal scores arbitrarily. ~keep
+        let extract = |language: &str| -> Vec<String> {
+            let mut keywords: Vec<String> = extract_keywords_rake(text, &KeywordConfig::rake().with_language(language))
+                .unwrap()
+                .into_iter()
+                .map(|keyword| keyword.text)
+                .collect();
+            keywords.sort();
+            keywords
+        };
+
+        assert_eq!(extract("spa"), extract("es"));
+        assert_ne!(extract("spa"), extract("en"));
     }
 
     #[test]

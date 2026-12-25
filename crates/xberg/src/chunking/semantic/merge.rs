@@ -1,9 +1,11 @@
 //! Segment merging for semantic chunking.
 //!
-//! Groups segments by topic boundaries, merges within groups, and falls back
-//! to `text_splitter::TextSplitter` when a merged group exceeds the budget.
+//! Groups segments by topic boundaries, merges within groups, and splits a merged
+//! group again when it exceeds the budget. Every chunk is a span of the source.
 
-use crate::chunking::text_splitter::TextSplitter;
+use crate::chunking::config::{ChunkerType, ChunkingConfig};
+use crate::chunking::core::split_text_by_sizing;
+use crate::error::Result;
 
 /// A text segment with its byte offset in the original document.
 #[derive(Debug, Clone, Copy)]
@@ -18,48 +20,67 @@ pub struct Segment<'a> {
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedChunk {
-    /// Merged text content (may include overlap from the previous chunk).
+    /// The source text from `byte_start` to `byte_end`.
     pub text: String,
     /// Byte offset of the first character in the original document.
     pub byte_start: usize,
     /// Byte offset one past the last character in the original document.
     pub byte_end: usize,
+    /// Byte offset where the chunk's own text begins, after any overlap with the previous group.
+    pub own_start: usize,
 }
 
-/// Extract up to `n` characters from the end of `s`, respecting UTF-8 boundaries.
-fn tail_chars(s: &str, n: usize) -> &str {
-    if n == 0 {
-        return "";
-    }
-    let total = s.chars().count();
-    if n >= total {
-        return s;
-    }
-    let skip = total - n;
-    let byte_offset = s.char_indices().nth(skip).map(|(i, _)| i).unwrap_or(0);
-    &s[byte_offset..]
+/// Where the chunk `source_text[own_start..byte_end]` starts once it reaches back into the
+/// preceding chunk, which spans `previous`.
+///
+/// The reach stays within `overlap` of that chunk's text and keeps the whole chunk within
+/// `max_size`. It never passes the preceding chunk's start, so chunk starts stay ordered.
+fn overlap_start(
+    source_text: &str,
+    previous: (usize, usize),
+    own_start: usize,
+    byte_end: usize,
+    config: &ChunkingConfig,
+    measure: &dyn Fn(&str) -> usize,
+) -> usize {
+    let (previous_start, previous_end) = previous;
+    let tail = &source_text[previous_start..previous_end];
+    let candidates: Vec<usize> = tail
+        .char_indices()
+        .filter(|(_, c)| !c.is_whitespace())
+        .map(|(offset, _)| previous_start + offset)
+        .collect();
+    let too_long = |start: &usize| {
+        measure(&source_text[*start..previous_end]) > config.overlap
+            || measure(&source_text[*start..byte_end]) > config.max_size
+    };
+    let first_fitting = candidates.partition_point(too_long);
+    candidates.get(first_fitting).copied().unwrap_or(own_start)
 }
 
-/// Prepend overlap text from the previous group, staying within the ceiling.
-fn prepend_overlap(group_text: &str, prev_tail: &str, overlap: usize, ceiling: usize) -> String {
-    let tail = tail_chars(prev_tail, overlap);
-    if tail.is_empty() {
-        return group_text.to_string();
+/// The spans one topic group is chunked into: the whole group, or its pieces when it exceeds the
+/// budget.
+fn group_spans(
+    source_text: &str,
+    group: (usize, usize),
+    config: &ChunkingConfig,
+    measure: &dyn Fn(&str) -> usize,
+) -> Result<Vec<(usize, usize)>> {
+    let group_text = &source_text[group.0..group.1];
+    if measure(group_text) <= config.max_size {
+        return Ok(vec![group]);
     }
-
-    let candidate = format!("{tail}\n\n{group_text}");
-    if candidate.chars().count() <= ceiling {
-        return candidate;
-    }
-
-    let group_chars = group_text.chars().count();
-    let available = ceiling.saturating_sub(group_chars + 2);
-    if available > 0 {
-        let truncated = tail_chars(prev_tail, available);
-        format!("{truncated}\n\n{group_text}")
-    } else {
-        group_text.to_string()
-    }
+    let (pieces, _) = split_text_by_sizing(group_text, config)?;
+    let group_origin = group_text.as_ptr() as usize;
+    Ok(pieces
+        .into_iter()
+        .map(|piece| {
+            // The splitter yields subslices of `group_text`, so pointer distance is the exact
+            // byte offset.
+            let start = group.0 + (piece.as_ptr() as usize - group_origin);
+            (start, start + piece.len())
+        })
+        .collect())
 }
 
 /// Merge segments into chunks guided by topic boundaries.
@@ -70,9 +91,9 @@ fn prepend_overlap(group_text: &str, prev_tail: &str, overlap: usize, ceiling: u
 /// * `segments` – ordered text segments (subslices of `source_text`).
 /// * `boundaries` – parallel bool slice; `true` at index `i` means segment `i`
 ///   starts a new topic group.
-/// * `max_size` – maximum characters per output chunk.
-/// * `overlap` – number of characters from the tail of the previous group to
-///   prepend to the next group's first chunk.
+/// * `config` – `max_size` caps each chunk, in the unit of `config.sizing`; `overlap` is how far
+///   a group's first chunk reaches back into the chunk before it.
+/// * `measure` – the size function for `config.sizing`.
 ///
 /// # Panics (debug)
 ///
@@ -81,11 +102,11 @@ pub(crate) fn merge_segments(
     source_text: &str,
     segments: &[Segment<'_>],
     boundaries: &[bool],
-    max_size: usize,
-    overlap: usize,
-) -> Vec<MergedChunk> {
+    config: &ChunkingConfig,
+    measure: &dyn Fn(&str) -> usize,
+) -> Result<Vec<MergedChunk>> {
     if segments.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     debug_assert_eq!(
         segments.len(),
@@ -103,55 +124,62 @@ pub(crate) fn merge_segments(
     }
     groups.push(group_start..segments.len());
 
+    let split_config = ChunkingConfig {
+        chunker_type: ChunkerType::Text,
+        overlap: 0,
+        trim: true,
+        ..config.clone()
+    };
     let mut result: Vec<MergedChunk> = Vec::new();
-    let mut prev_group_tail: Option<String> = None;
 
     for group in &groups {
         let group_segments = &segments[group.clone()];
+        let (Some(first), Some(last)) = (group_segments.first(), group_segments.last()) else {
+            continue;
+        };
+        let group_byte_start = first.byte_start;
+        let group_byte_end = last.byte_start + last.text.len();
 
-        let group_byte_start = group_segments.first().unwrap().byte_start;
-        let last_seg = group_segments.last().unwrap();
-        let group_byte_end = last_seg.byte_start + last_seg.text.len();
+        let spans = group_spans(source_text, (group_byte_start, group_byte_end), &split_config, measure)?;
 
-        let group_text = &source_text[group_byte_start..group_byte_end];
-
-        if group_text.chars().count() <= max_size {
-            let text = match (overlap > 0, &prev_group_tail) {
-                (true, Some(prev_tail)) => prepend_overlap(group_text, prev_tail, overlap, max_size),
-                _ => group_text.to_string(),
+        for (index, (own_start, byte_end)) in spans.into_iter().enumerate() {
+            let previous = result.last().map(|chunk| (chunk.byte_start, chunk.byte_end));
+            let byte_start = match previous {
+                Some(previous) if index == 0 && config.overlap > 0 => {
+                    overlap_start(source_text, previous, own_start, byte_end, config, measure)
+                }
+                _ => own_start,
             };
-
             result.push(MergedChunk {
-                text,
-                byte_start: group_byte_start,
-                byte_end: group_byte_end,
+                text: source_text[byte_start..byte_end].to_string(),
+                byte_start,
+                byte_end,
+                own_start,
             });
-        } else {
-            let splitter = TextSplitter::new(max_size);
-            let group_origin = group_text.as_ptr() as usize;
-
-            for chunk_text in splitter.chunks(group_text) {
-                // The splitter yields subslices of `group_text`, so pointer distance is the exact
-                // byte offset; the trimmed chunk's own span is what the offsets must describe.
-                let byte_start = group_byte_start + (chunk_text.as_ptr() as usize - group_origin);
-
-                result.push(MergedChunk {
-                    text: chunk_text.to_string(),
-                    byte_start,
-                    byte_end: byte_start + chunk_text.len(),
-                });
-            }
         }
-
-        prev_group_tail = Some(group_text.to_string());
     }
 
-    result
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn merge(
+        source: &str,
+        segments: &[Segment<'_>],
+        boundaries: &[bool],
+        max: usize,
+        overlap: usize,
+    ) -> Vec<MergedChunk> {
+        let config = ChunkingConfig {
+            max_size: max,
+            overlap,
+            ..Default::default()
+        };
+        merge_segments(source, segments, boundaries, &config, &|text| text.chars().count()).unwrap()
+    }
 
     #[test]
     fn single_segment_under_budget() {
@@ -161,7 +189,7 @@ mod tests {
             byte_start: 0,
         }];
         let boundaries = [true];
-        let chunks = merge_segments(source, &segments, &boundaries, 100, 0);
+        let chunks = merge(source, &segments, &boundaries, 100, 0);
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].text, "hello world");
         assert_eq!(chunks[0].byte_start, 0);
@@ -182,7 +210,7 @@ mod tests {
             },
         ];
         let boundaries = [true, false];
-        let chunks = merge_segments(source, &segments, &boundaries, 200, 0);
+        let chunks = merge(source, &segments, &boundaries, 200, 0);
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].text, "first     second");
         assert_eq!(chunks[0].byte_start, 0);
@@ -203,7 +231,7 @@ mod tests {
             },
         ];
         let boundaries = [true, true];
-        let chunks = merge_segments(source, &segments, &boundaries, 200, 0);
+        let chunks = merge(source, &segments, &boundaries, 200, 0);
         assert_eq!(chunks.len(), 2);
         assert_eq!(chunks[0].text, "topic one");
         assert_eq!(chunks[1].text, "topic two");
@@ -219,7 +247,7 @@ mod tests {
         }];
         let boundaries = [true];
         let max_chars = 50;
-        let chunks = merge_segments(trimmed, &segments, &boundaries, max_chars, 0);
+        let chunks = merge(trimmed, &segments, &boundaries, max_chars, 0);
         assert!(chunks.len() > 1, "should split into multiple chunks");
         for chunk in &chunks {
             assert!(
@@ -245,7 +273,7 @@ mod tests {
             },
         ];
         let boundaries = [true, true];
-        let chunks = merge_segments(source, &segments, &boundaries, 200, 5);
+        let chunks = merge(source, &segments, &boundaries, 200, 5);
         assert_eq!(chunks.len(), 2);
         assert_eq!(chunks[0].text, "abcdefghij");
         assert!(
@@ -258,7 +286,7 @@ mod tests {
 
     #[test]
     fn empty_segments() {
-        let chunks = merge_segments("", &[], &[], 100, 0);
+        let chunks = merge("", &[], &[], 100, 0);
         assert!(chunks.is_empty());
     }
 
@@ -288,42 +316,11 @@ mod tests {
             },
         ];
         let boundaries = [true, false, true, false, true];
-        let chunks = merge_segments(source, &segments, &boundaries, 200, 0);
+        let chunks = merge(source, &segments, &boundaries, 200, 0);
         assert_eq!(chunks.len(), 3);
         assert_eq!(chunks[0].text, "a1   a2");
         assert_eq!(chunks[1].text, "b1   b2");
         assert_eq!(chunks[2].text, "c1");
-    }
-
-    #[test]
-    fn tail_chars_basic() {
-        assert_eq!(tail_chars("hello", 3), "llo");
-        assert_eq!(tail_chars("hello", 10), "hello");
-        assert_eq!(tail_chars("hello", 0), "");
-    }
-
-    #[test]
-    fn tail_chars_unicode() {
-        let s = "abc🦀🐍";
-        assert_eq!(tail_chars(s, 2), "🦀🐍");
-        assert_eq!(tail_chars(s, 5), s);
-    }
-
-    #[test]
-    fn tail_chars_utf8_multibyte() {
-        assert_eq!(tail_chars("café", 2), "fé");
-    }
-
-    #[test]
-    fn tail_chars_zero() {
-        assert_eq!(tail_chars("hello", 0), "");
-        assert_eq!(tail_chars("café", 0), "");
-    }
-
-    #[test]
-    fn tail_chars_exceeds_length() {
-        assert_eq!(tail_chars("hi", 10), "hi");
-        assert_eq!(tail_chars("café", 100), "café");
     }
 
     #[test]
@@ -334,7 +331,7 @@ mod tests {
             text: &body[10..],
             byte_start: 10,
         }];
-        let chunks = merge_segments(body, &segments, &[true], 30, 0);
+        let chunks = merge(body, &segments, &[true], 30, 0);
         assert!(chunks.len() > 2, "oversized group must be re-split");
         for chunk in &chunks {
             assert_eq!(
@@ -355,7 +352,7 @@ mod tests {
         }];
         let boundaries = [true];
         let max = 80;
-        let chunks = merge_segments(trimmed, &segments, &boundaries, max, 0);
+        let chunks = merge(trimmed, &segments, &boundaries, max, 0);
         assert!(chunks.len() > 1, "oversized single segment must be split");
         for chunk in &chunks {
             assert!(
@@ -398,7 +395,7 @@ mod tests {
         ];
         let boundaries = [true, true, true];
         let max = 80;
-        let chunks = merge_segments(&source, &segments, &boundaries, max, 0);
+        let chunks = merge(&source, &segments, &boundaries, max, 0);
 
         assert_eq!(chunks[0].text, small_a);
         assert_eq!(chunks.last().unwrap().text, small_c);
@@ -444,7 +441,7 @@ mod tests {
         let boundaries = [true, true, true];
         let max = 60;
         let overlap = 5;
-        let chunks = merge_segments(&source, &segments, &boundaries, max, overlap);
+        let chunks = merge(&source, &segments, &boundaries, max, overlap);
 
         assert_eq!(chunks[0].text, small_a);
 
@@ -462,15 +459,26 @@ mod tests {
     }
 
     #[test]
-    fn tail_chars_cjk_characters() {
-        let s = "hello\u{4e16}\u{754c}";
-        assert_eq!(tail_chars(s, 2), "\u{4e16}\u{754c}");
-        assert_eq!(tail_chars(s, 7), s);
-    }
+    fn overlap_is_a_source_span_within_both_limits() {
+        let source = "alpha bravo\n\ncharlie";
+        let segments = [
+            Segment {
+                text: &source[0..11],
+                byte_start: 0,
+            },
+            Segment {
+                text: &source[13..20],
+                byte_start: 13,
+            },
+        ];
+        let chunks = merge(source, &segments, &[true, true], 200, 5);
+        assert_eq!(chunks[1].text, "bravo\n\ncharlie");
+        assert_eq!(
+            (chunks[1].byte_start, chunks[1].byte_end, chunks[1].own_start),
+            (6, 20, 13)
+        );
 
-    #[test]
-    fn tail_chars_cafe_accent() {
-        let s = "cafe\u{0301}";
-        assert_eq!(tail_chars(s, 3), "fe\u{0301}");
+        let capped = merge(source, &segments, &[true, true], 12, 5);
+        assert_eq!(capped[1].text, "avo\n\ncharlie");
     }
 }

@@ -86,18 +86,13 @@ fn test_djot_extractor_creation() {
 #[test]
 fn test_can_extract_djot_mime_types() {
     let extractor = DjotExtractor::new();
-    let mime_types = extractor.supported_mime_types();
-
-    assert!(mime_types.contains(&"text/djot"));
-    assert!(mime_types.contains(&"text/x-djot"));
+    assert_eq!(extractor.supported_mime_types(), &["text/x-djot"]);
 }
 
 #[test]
 fn test_plugin_interface() {
     let extractor = DjotExtractor::new();
-    assert_eq!(extractor.author(), "Xberg Team");
     assert!(!extractor.version().is_empty());
-    assert!(!extractor.description().is_empty());
 }
 
 #[tokio::test]

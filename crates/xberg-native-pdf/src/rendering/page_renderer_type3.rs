@@ -215,7 +215,7 @@ impl PageRenderer {
         if self.type3_glyphs_left == 0 {
             tracing::warn!("Type 3 glyph limit of {MAX_TYPE3_GLYPHS_PER_PAGE} reached; later glyphs are not drawn");
         }
-        let operators = match parse_content_stream(data) {
+        let operators = match parse_content_stream_for(data, doc.limits()) {
             Ok(ops) => ops,
             Err(_) => return Ok(()), // malformed glyph — skip, width already applied ~keep
         };

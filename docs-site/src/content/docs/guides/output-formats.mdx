@@ -27,7 +27,7 @@ Choose the format that matches your downstream processing. See the [Configuratio
 
 No configuration required. The result contains:
 
-- `content` — Full document text with minimal formatting
+- `content` — Full document text, as Markdown by default
 - `pages` — Per-page breakdown for PDFs, DOCX, and PPTX
 - `tables` — Extracted tables in structured format
 - `images` — Image metadata and paths
@@ -112,6 +112,10 @@ forcing a non-`Plain` output.
 | `pdf`             | A PDF file, base64-encoded in `content`. See [PDF Output](/guides/pdf-output/) |
 | `Custom(name)`    | Output from a renderer registered in the `RendererRegistry` (e.g. `latex`) |
 
+Extraction fails with a validation error when no renderer is registered under the given name. A renderer that you
+register under a built-in name (`markdown`, `djot`, `html`, `json`, `doctags`, `dot`, `docx` or `pdf`) replaces the
+built-in one for that format. `plain` is the exception: the `Plain` format never goes through a renderer.
+
 ```python
 config = ExtractionConfig(output_format="markdown")
 result = extract("document.pdf", config=config)
@@ -179,7 +183,8 @@ const config: ExtractionConfig = {
 <TabItem label="Rust">
 
 ```rust
-use xberg::{ExtractionConfig, ImageExtractionConfig, ImageOutputFormat};
+use xberg::core::config::extraction::ImageOutputFormat;
+use xberg::{ExtractionConfig, ImageExtractionConfig};
 
 let config = ExtractionConfig {
     images: Some(ImageExtractionConfig {
@@ -216,12 +221,13 @@ config = ExtractionConfig(
 <TabItem label="Rust">
 
 ```rust
-use xberg::{ExtractionConfig, ImageExtractionConfig, ImageOutputFormat, SvgOptions};
+use xberg::core::config::extraction::{ImageOutputFormat, SvgOptions};
+use xberg::{ExtractionConfig, ImageExtractionConfig};
 
 let config = ExtractionConfig {
     images: Some(ImageExtractionConfig {
         output_format: ImageOutputFormat::Svg,
-        svg: Some(SvgOptions { sanitize: false, render_dpi: 96.0 }),
+        svg: SvgOptions { sanitize: false, render_dpi: 96.0 },
         ..Default::default()
     }),
     ..Default::default()

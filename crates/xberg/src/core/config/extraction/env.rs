@@ -8,11 +8,22 @@ use crate::core::config_validation::{
 };
 use crate::{Result, XbergError};
 
-use super::super::csv::CsvConfig;
-use super::super::ocr::OcrConfig;
-use super::super::processing::ChunkingConfig;
+use super::super::formats::{OutputFormat, parse_serde_name};
+use super::super::llm::LlmConfig;
+#[cfg(feature = "chunking-tokenizers")]
+use super::super::processing::ChunkSizing;
+use super::super::processing::EmbeddingModelType;
 use super::core::ExtractionConfig;
-use super::types::TokenReductionOptions;
+
+/// Report a variable that names a section the configuration does not have. The value is left
+/// out because it may be a credential.
+fn warn_missing_section(variable: &str, section: &str) {
+    tracing::warn!(
+        variable,
+        section,
+        "environment variable ignored: the configuration has no such section"
+    );
+}
 
 impl ExtractionConfig {
     /// Apply environment variable overrides to configuration.
@@ -27,8 +38,8 @@ impl ExtractionConfig {
     /// - `XBERG_OCR_TESSDATA_MODEL`: Tesseract model set ("fast" or "best"), applied to the
     ///   top-level `tessdata_model` so it never creates an `ocr` section; also applied on its own
     ///   by [`Self::apply_env_tessdata_model`]
-    /// - `XBERG_CHUNKING_MAX_CHARS`: Maximum characters per chunk (positive integer)
-    /// - `XBERG_CHUNKING_MAX_OVERLAP`: Maximum overlap between chunks (non-negative integer)
+    /// - `XBERG_CHUNKING_MAX_SIZE`: Maximum chunk size, `chunking.max_size` (positive integer)
+    /// - `XBERG_CHUNKING_OVERLAP`: Overlap between chunks, `chunking.overlap` (non-negative integer)
     /// - `XBERG_CACHE_ENABLED`: Cache enabled flag ("true" or "false")
     /// - `XBERG_TOKEN_REDUCTION_MODE`: Token reduction mode ("off", "light", "moderate", "aggressive", or "maximum")
     /// - `XBERG_CHUNKING_TOKENIZER`: HuggingFace tokenizer model ID for token-based chunk sizing (requires `chunking-tokenizers` feature)
@@ -50,12 +61,13 @@ impl ExtractionConfig {
     ///
     /// # Behavior
     ///
-    /// - If an environment variable is set and valid, it overrides the current configuration value
-    /// - If a required parent config is `None` (e.g., `self.ocr` is None), it's created with
-    ///   defaults before applying the override. The exception is credentials and endpoints —
-    ///   `XBERG_LLM_API_KEY` and `XBERG_LLM_BASE_URL` — which are applied to an existing config
-    ///   or ignored, and never enable a feature that was not asked for (issue #1421)
-    /// - Invalid values return a `XbergError::Validation` with helpful error messages
+    /// - A variable never creates a section. When the section it sets a value in is absent (`ocr`,
+    ///   `chunking`, `chunking.embedding`, `token_reduction`, `structured_extraction`, `csv`, and
+    ///   for credentials `ocr.vlm_config`), it is ignored with one warning naming both
+    /// - `XBERG_OCR_TESSDATA_MODEL`, `XBERG_CACHE_ENABLED`, `XBERG_OUTPUT_FORMAT`,
+    ///   `XBERG_DISABLE_OCR` and `XBERG_STRICT_PARSE` set top-level values and always apply
+    /// - Invalid values are errors whether or not their section exists, and the resulting
+    ///   configuration is validated as a whole
     /// - Missing or unset environment variables are silently ignored
     ///
     /// # Example
@@ -76,6 +88,7 @@ impl ExtractionConfig {
     /// - An environment variable contains an invalid value
     /// - A number cannot be parsed as the expected type
     /// - A boolean is not "true" or "false"
+    /// - The configuration fails [`Self::validate`] once the overrides are applied
     pub fn apply_env_overrides(&mut self) -> Result<()> {
         self.apply_env_ocr_overrides()?;
         self.apply_env_paddle_ocr_overrides()?;
@@ -84,37 +97,30 @@ impl ExtractionConfig {
         self.apply_env_output_overrides()?;
         #[cfg(feature = "chunking-tokenizers")]
         self.apply_env_tokenizer_overrides()?;
-        #[cfg(feature = "layout-detection")]
-        self.apply_env_layout_overrides()?;
         self.apply_env_parse_flags_overrides()?;
         self.apply_env_structured_model_overrides()?;
-        self.apply_env_structured_credentials_overrides()?;
         self.apply_env_vlm_ocr_model_overrides()?;
-        self.apply_env_vlm_ocr_credentials_overrides();
+        self.apply_env_llm_credentials_overrides()?;
         self.apply_env_vlm_embedding_overrides()?;
         self.apply_env_embedding_plugin_overrides()?;
         self.apply_env_csv_overrides()?;
-        Ok(())
+        self.validate()
     }
 
     fn apply_env_ocr_overrides(&mut self) -> Result<()> {
         if let Ok(lang) = std::env::var("XBERG_OCR_LANGUAGE") {
             validate_language_code(&lang)?;
-            if self.ocr.is_none() {
-                self.ocr = Some(OcrConfig::default());
-            }
-            if let Some(ref mut ocr) = self.ocr {
-                ocr.language = vec![lang];
+            match self.ocr.as_mut() {
+                Some(ocr) => ocr.language = vec![lang],
+                None => warn_missing_section("XBERG_OCR_LANGUAGE", "ocr"),
             }
         }
 
         if let Ok(backend) = std::env::var("XBERG_OCR_BACKEND") {
             validate_ocr_backend(&backend)?;
-            if self.ocr.is_none() {
-                self.ocr = Some(OcrConfig::default());
-            }
-            if let Some(ref mut ocr) = self.ocr {
-                ocr.backend = backend;
+            match self.ocr.as_mut() {
+                Some(ocr) => ocr.backend = backend,
+                None => warn_missing_section("XBERG_OCR_BACKEND", "ocr"),
             }
         }
 
@@ -134,11 +140,11 @@ impl ExtractionConfig {
     /// Returns `XbergError::Validation` when the value is not `fast` or `best`.
     #[cfg_attr(alef, alef(skip))]
     pub fn apply_env_tessdata_model(&mut self) -> Result<()> {
-        let Ok(model) = std::env::var("XBERG_OCR_TESSDATA_MODEL") else {
+        let Ok(value) = std::env::var("XBERG_OCR_TESSDATA_MODEL") else {
             return Ok(());
         };
-        let model = model.parse().map_err(|message: String| XbergError::Validation {
-            message: format!("Invalid value for XBERG_OCR_TESSDATA_MODEL: {message}"),
+        let model = value.parse().map_err(|_| XbergError::Validation {
+            message: format!("Invalid value for XBERG_OCR_TESSDATA_MODEL: '{value}'. Must be 'fast' or 'best'."),
             source: None,
         })?;
         self.tessdata_model = Some(model);
@@ -149,72 +155,74 @@ impl ExtractionConfig {
     }
 
     fn apply_env_paddle_ocr_overrides(&mut self) -> Result<()> {
-        let paddle_model_version = std::env::var("XBERG_OCR_MODEL_VERSION").ok();
-        let paddle_model_tier = std::env::var("XBERG_OCR_MODEL_TIER").ok();
-        if paddle_model_version.is_some() || paddle_model_tier.is_some() {
-            if self.ocr.is_none() {
-                self.ocr = Some(OcrConfig::default());
+        let version = std::env::var("XBERG_OCR_MODEL_VERSION").ok();
+        let tier = std::env::var("XBERG_OCR_MODEL_TIER").ok();
+        if version.is_none() && tier.is_none() {
+            return Ok(());
+        }
+        let Some(ocr) = self.ocr.as_mut() else {
+            if version.is_some() {
+                warn_missing_section("XBERG_OCR_MODEL_VERSION", "ocr");
             }
-            if let Some(ref mut ocr) = self.ocr {
-                let mut paddle = ocr.paddle_ocr_settings.take().unwrap_or_default();
-                if let Some(version) = paddle_model_version {
-                    paddle.model_version = version;
-                }
-                if let Some(tier) = paddle_model_tier {
-                    paddle.model_tier = tier;
-                }
-                ocr.paddle_ocr_settings = Some(paddle);
+            if tier.is_some() {
+                warn_missing_section("XBERG_OCR_MODEL_TIER", "ocr");
             }
+            return Ok(());
+        };
+        let paddle = ocr.paddle_ocr_settings.get_or_insert_default();
+        if let Some(version) = version {
+            paddle.model_version = version;
+        }
+        if let Some(tier) = tier {
+            paddle.model_tier = tier;
         }
         Ok(())
     }
 
     fn apply_env_chunk_size_overrides(&mut self) -> Result<()> {
-        if let Ok(max_chars_str) = std::env::var("XBERG_CHUNKING_MAX_CHARS") {
-            let max_chars: usize = max_chars_str.parse().map_err(|_| XbergError::Validation {
+        if let Ok(max_size_str) = std::env::var("XBERG_CHUNKING_MAX_SIZE") {
+            let max_size: usize = max_size_str.parse().map_err(|_| XbergError::Validation {
                 message: format!(
-                    "Invalid value for XBERG_CHUNKING_MAX_CHARS: '{}'. Must be a positive integer.",
-                    max_chars_str
+                    "Invalid value for XBERG_CHUNKING_MAX_SIZE: '{}'. Must be a positive integer.",
+                    max_size_str
                 ),
                 source: None,
             })?;
 
-            if max_chars == 0 {
+            if max_size == 0 {
                 return Err(XbergError::Validation {
-                    message: "XBERG_CHUNKING_MAX_CHARS must be greater than 0".to_string(),
+                    message: "XBERG_CHUNKING_MAX_SIZE must be greater than 0".to_string(),
                     source: None,
                 });
             }
 
-            if self.chunking.is_none() {
-                self.chunking = Some(ChunkingConfig::default());
-            }
-
-            if let Some(ref mut chunking) = self.chunking {
-                validate_chunking_params(max_chars, chunking.overlap)?;
-                chunking.max_size = max_chars;
+            match self.chunking.as_mut() {
+                Some(chunking) => {
+                    validate_chunking_params(max_size, chunking.overlap)?;
+                    chunking.max_size = max_size;
+                }
+                None => warn_missing_section("XBERG_CHUNKING_MAX_SIZE", "chunking"),
             }
         }
         Ok(())
     }
 
     fn apply_env_chunk_overlap_overrides(&mut self) -> Result<()> {
-        if let Ok(max_overlap_str) = std::env::var("XBERG_CHUNKING_MAX_OVERLAP") {
-            let max_overlap: usize = max_overlap_str.parse().map_err(|_| XbergError::Validation {
+        if let Ok(overlap_str) = std::env::var("XBERG_CHUNKING_OVERLAP") {
+            let overlap: usize = overlap_str.parse().map_err(|_| XbergError::Validation {
                 message: format!(
-                    "Invalid value for XBERG_CHUNKING_MAX_OVERLAP: '{}'. Must be a non-negative integer.",
-                    max_overlap_str
+                    "Invalid value for XBERG_CHUNKING_OVERLAP: '{}'. Must be a non-negative integer.",
+                    overlap_str
                 ),
                 source: None,
             })?;
 
-            if self.chunking.is_none() {
-                self.chunking = Some(ChunkingConfig::default());
-            }
-
-            if let Some(ref mut chunking) = self.chunking {
-                validate_chunking_params(chunking.max_size, max_overlap)?;
-                chunking.overlap = max_overlap;
+            match self.chunking.as_mut() {
+                Some(chunking) => {
+                    validate_chunking_params(chunking.max_size, overlap)?;
+                    chunking.overlap = overlap;
+                }
+                None => warn_missing_section("XBERG_CHUNKING_OVERLAP", "chunking"),
             }
         }
         Ok(())
@@ -240,22 +248,28 @@ impl ExtractionConfig {
 
         if let Ok(mode) = std::env::var("XBERG_TOKEN_REDUCTION_MODE") {
             validate_token_reduction_level(&mode)?;
-            if self.token_reduction.is_none() {
-                self.token_reduction = Some(TokenReductionOptions {
-                    mode: "off".to_string(),
-                    preserve_important_words: true,
-                });
-            }
-            if let Some(ref mut token_reduction) = self.token_reduction {
-                token_reduction.mode = mode;
+            match self.token_reduction.as_mut() {
+                Some(token_reduction) => token_reduction.mode = mode.as_str().into(),
+                None => warn_missing_section("XBERG_TOKEN_REDUCTION_MODE", "token_reduction"),
             }
         }
 
         if let Ok(val) = std::env::var("XBERG_OUTPUT_FORMAT") {
-            self.output_format = val.parse().map_err(|e: String| XbergError::Validation {
-                message: format!("Invalid value for XBERG_OUTPUT_FORMAT: {}", e),
-                source: None,
-            })?;
+            let format: OutputFormat = val.parse()?;
+            // A miscased built-in name parses as a custom renderer and would yield plain output. ~keep
+            if matches!(format, OutputFormat::Custom(_)) {
+                let lower = val.to_lowercase();
+                let builtin: OutputFormat = parse_serde_name(&lower, || format!("invalid output format `{lower}`"))?;
+                if !matches!(builtin, OutputFormat::Custom(_)) {
+                    return Err(XbergError::Validation {
+                        message: format!(
+                            "Invalid value for XBERG_OUTPUT_FORMAT: '{val}'. Format names are case-sensitive; use '{lower}'."
+                        ),
+                        source: None,
+                    });
+                }
+            }
+            self.output_format = format;
         }
         Ok(())
     }
@@ -270,34 +284,10 @@ impl ExtractionConfig {
                 });
             }
 
-            if self.chunking.is_none() {
-                self.chunking = Some(ChunkingConfig::default());
+            match self.chunking.as_mut() {
+                Some(chunking) => chunking.sizing = ChunkSizing::Tokenizer { model, cache_dir: None },
+                None => warn_missing_section("XBERG_CHUNKING_TOKENIZER", "chunking"),
             }
-
-            if let Some(ref mut chunking) = self.chunking {
-                chunking.sizing = crate::core::config::processing::ChunkSizing::Tokenizer { model, cache_dir: None };
-            }
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "layout-detection")]
-    fn apply_env_layout_overrides(&mut self) -> Result<()> {
-        if let Ok(preset) = std::env::var("XBERG_LAYOUT_PRESET") {
-            let lower = preset.to_lowercase();
-            if !["fast", "accurate", "yolo", "rtdetr", "rt-detr"].contains(&lower.as_str()) {
-                return Err(XbergError::Validation {
-                    message: format!(
-                        "Invalid value for XBERG_LAYOUT_PRESET: '{}'. Valid presets: fast, accurate",
-                        preset
-                    ),
-                    source: None,
-                });
-            }
-            if self.layout.is_none() {
-                self.layout = Some(super::super::layout::LayoutDetectionConfig::default());
-            }
-            let _ = lower;
         }
         Ok(())
     }
@@ -348,50 +338,9 @@ impl ExtractionConfig {
                     source: None,
                 });
             }
-            if self.structured_extraction.is_none() {
-                self.structured_extraction = Some(super::super::llm::StructuredExtractionConfig {
-                    schema: serde_json::Value::Object(Default::default()),
-                    schema_name: "extraction".to_string(),
-                    schema_description: None,
-                    strict: false,
-                    prompt: None,
-                    llm: super::super::llm::LlmConfig {
-                        model: value,
-                        api_key: None,
-                        base_url: None,
-                        ..Default::default()
-                    },
-                });
-            } else if let Some(ref mut config) = self.structured_extraction {
-                config.llm.model = value;
-            }
-        }
-        Ok(())
-    }
-
-    fn apply_env_structured_credentials_overrides(&mut self) -> Result<()> {
-        // Credentials configure an existing feature and never enable it (#1421). ~keep
-        if let Ok(value) = std::env::var("XBERG_LLM_API_KEY") {
-            if value.is_empty() {
-                return Err(XbergError::Validation {
-                    message: "XBERG_LLM_API_KEY must not be empty".to_string(),
-                    source: None,
-                });
-            }
-            if let Some(ref mut config) = self.structured_extraction {
-                config.llm.api_key = Some(value);
-            }
-        }
-
-        if let Ok(value) = std::env::var("XBERG_LLM_BASE_URL") {
-            if value.is_empty() {
-                return Err(XbergError::Validation {
-                    message: "XBERG_LLM_BASE_URL must not be empty".to_string(),
-                    source: None,
-                });
-            }
-            if let Some(ref mut config) = self.structured_extraction {
-                config.llm.base_url = Some(value);
+            match self.structured_extraction.as_mut() {
+                Some(config) => config.llm.model = value,
+                None => warn_missing_section("XBERG_LLM_MODEL", "structured_extraction"),
             }
         }
         Ok(())
@@ -405,39 +354,56 @@ impl ExtractionConfig {
                     source: None,
                 });
             }
-            if self.ocr.is_none() {
-                self.ocr = Some(OcrConfig::default());
-            }
-            if let Some(ref mut ocr) = self.ocr {
-                if ocr.vlm_config.is_none() {
-                    ocr.vlm_config = Some(super::super::llm::LlmConfig {
+            let Some(ocr) = self.ocr.as_mut() else {
+                warn_missing_section("XBERG_VLM_OCR_MODEL", "ocr");
+                return Ok(());
+            };
+            match ocr.vlm_config.as_mut() {
+                Some(vlm) => vlm.model = value,
+                None => {
+                    ocr.vlm_config = Some(LlmConfig {
                         model: value,
                         ..Default::default()
                     });
-                } else if let Some(ref mut vlm) = ocr.vlm_config {
-                    vlm.model = value;
                 }
             }
         }
         Ok(())
     }
 
-    fn apply_env_vlm_ocr_credentials_overrides(&mut self) {
-        // Run after the VLM model override so newly created configs receive credentials (#1339). ~keep
-        if let Some(ref mut ocr) = self.ocr
-            && let Some(ref mut vlm) = ocr.vlm_config
-        {
-            if let Ok(value) = std::env::var("XBERG_LLM_API_KEY")
-                && !value.is_empty()
-            {
-                vlm.api_key = Some(value);
-            }
-            if let Ok(value) = std::env::var("XBERG_LLM_BASE_URL")
-                && !value.is_empty()
-            {
-                vlm.base_url = Some(value);
-            }
+    // Runs after the VLM model override so a newly created VLM config receives credentials (#1339). ~keep
+    fn apply_env_llm_credentials_overrides(&mut self) -> Result<()> {
+        if let Ok(value) = std::env::var("XBERG_LLM_API_KEY") {
+            self.apply_env_llm_credential("XBERG_LLM_API_KEY", value, |llm, value| llm.api_key = Some(value))?;
         }
+        if let Ok(value) = std::env::var("XBERG_LLM_BASE_URL") {
+            self.apply_env_llm_credential("XBERG_LLM_BASE_URL", value, |llm, value| llm.base_url = Some(value))?;
+        }
+        Ok(())
+    }
+
+    // Credentials configure an existing LLM stage and never enable one (#1421). ~keep
+    fn apply_env_llm_credential(
+        &mut self,
+        variable: &str,
+        value: String,
+        set: fn(&mut LlmConfig, String),
+    ) -> Result<()> {
+        if value.is_empty() {
+            return Err(XbergError::Validation {
+                message: format!("{variable} must not be empty"),
+                source: None,
+            });
+        }
+        let structured = self.structured_extraction.as_mut().map(|config| &mut config.llm);
+        let vlm = self.ocr.as_mut().and_then(|ocr| ocr.vlm_config.as_mut());
+        if structured.is_none() && vlm.is_none() {
+            warn_missing_section(variable, "structured_extraction or ocr.vlm_config");
+        }
+        for llm in structured.into_iter().chain(vlm) {
+            set(llm, value.clone());
+        }
+        Ok(())
     }
 
     fn apply_env_vlm_embedding_overrides(&mut self) -> Result<()> {
@@ -448,21 +414,20 @@ impl ExtractionConfig {
                     source: None,
                 });
             }
-            if self.chunking.is_none() {
-                self.chunking = Some(ChunkingConfig::default());
-            }
-            if let Some(ref mut chunking) = self.chunking {
-                chunking.embedding = Some(super::super::processing::EmbeddingConfig {
-                    model: super::super::processing::EmbeddingModelType::Llm {
-                        llm: Box::new(super::super::llm::LlmConfig {
+            let Some(embedding) = self.chunking.as_mut().and_then(|chunking| chunking.embedding.as_mut()) else {
+                warn_missing_section("XBERG_VLM_EMBEDDING_MODEL", "chunking.embedding");
+                return Ok(());
+            };
+            match &mut embedding.model {
+                EmbeddingModelType::Llm { llm } => llm.model = value,
+                model => {
+                    *model = EmbeddingModelType::Llm {
+                        llm: Box::new(LlmConfig {
                             model: value,
-                            api_key: None,
-                            base_url: None,
                             ..Default::default()
                         }),
-                    },
-                    ..super::super::processing::EmbeddingConfig::default()
-                });
+                    };
+                }
             }
         }
         Ok(())
@@ -485,14 +450,9 @@ impl ExtractionConfig {
                     source: None,
                 });
             }
-            if self.chunking.is_none() {
-                self.chunking = Some(ChunkingConfig::default());
-            }
-            if let Some(ref mut chunking) = self.chunking {
-                chunking.embedding = Some(super::super::processing::EmbeddingConfig {
-                    model: super::super::processing::EmbeddingModelType::Plugin { name: value },
-                    ..super::super::processing::EmbeddingConfig::default()
-                });
+            match self.chunking.as_mut().and_then(|chunking| chunking.embedding.as_mut()) {
+                Some(embedding) => embedding.model = EmbeddingModelType::Plugin { name: value },
+                None => warn_missing_section("XBERG_EMBEDDING_PLUGIN_NAME", "chunking.embedding"),
             }
         }
         Ok(())
@@ -501,11 +461,9 @@ impl ExtractionConfig {
     fn apply_env_csv_overrides(&mut self) -> Result<()> {
         if let Ok(value) = std::env::var("XBERG_CSV_DELIMITER") {
             crate::core::config_validation::validate_csv_delimiter(&value)?;
-            if self.csv.is_none() {
-                self.csv = Some(CsvConfig::default());
-            }
-            if let Some(ref mut csv) = self.csv {
-                csv.delimiter = Some(value);
+            match self.csv.as_mut() {
+                Some(csv) => csv.delimiter = Some(value),
+                None => warn_missing_section("XBERG_CSV_DELIMITER", "csv"),
             }
         }
 
@@ -522,11 +480,9 @@ impl ExtractionConfig {
                     source: None,
                 });
             }
-            if self.csv.is_none() {
-                self.csv = Some(CsvConfig::default());
-            }
-            if let Some(ref mut csv) = self.csv {
-                csv.comment_prefixes = prefixes;
+            match self.csv.as_mut() {
+                Some(csv) => csv.comment_prefixes = prefixes,
+                None => warn_missing_section("XBERG_CSV_COMMENT_PREFIXES", "csv"),
             }
         }
         Ok(())

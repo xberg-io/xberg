@@ -310,7 +310,12 @@ fn test_coalesced_content_is_coherent() {
 #[test]
 fn test_two_line_pdf_stays_two_lines() {
     let pdf = make_two_line_pdf();
-    let config = ExtractionConfig::default();
+    // Markdown, the default, reflows nearby lines into one paragraph; the line breaks of the
+    // page are what plain text keeps. ~keep
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Plain,
+        ..Default::default()
+    };
     let result = extract_bytes_document_blocking(&pdf, "application/pdf", &config)
         .expect("two-line PDF should extract without error");
 
@@ -419,7 +424,12 @@ fn test_genuine_single_char_lines_not_collapsed() {
                   BT /F1 12 Tf 1 0 0 1 72.00 640.00 Tm (D) Tj ET\n\
                   BT /F1 12 Tf 1 0 0 1 72.00 620.00 Tm (E) Tj ET\n";
     let pdf = assemble_single_page_pdf(stream);
-    let config = ExtractionConfig::default();
+    // Markdown, the default, reflows nearby lines into one paragraph; the line breaks of the
+    // page are what plain text keeps. ~keep
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Plain,
+        ..Default::default()
+    };
     let result = extract_bytes_document_blocking(&pdf, "application/pdf", &config)
         .expect("single-char-per-line PDF should extract without error");
 

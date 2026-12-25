@@ -498,10 +498,7 @@ fn plain_text_structured_read(_: &[u8]) -> ExtractedDocument {
     let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
     builder.push_heading(1, "A", None, None);
     let mut page_document = builder.build();
-    page_document.metadata.additional.insert(
-        std::borrow::Cow::Borrowed(crate::extraction::derive::ADOPTED_OCR_DOCUMENT_KEY),
-        serde_json::json!(true),
-    );
+    page_document.adopted_ocr_document = true;
     ExtractedDocument {
         content: "A".to_string(),
         document: Some(public_heading_structure("A")),

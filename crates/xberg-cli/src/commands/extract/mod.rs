@@ -92,7 +92,7 @@ fn write_json_envelope<W: Write, T: serde::Serialize>(out: W, envelope: &T) -> R
 #[derive(Debug, Clone, Default)]
 pub struct ExtractDestinations {
     /// Directory the extracted images are written to; the current directory when `None`.
-    pub output_dir: Option<PathBuf>,
+    pub image_dir: Option<PathBuf>,
     /// File the extracted document is written to instead of stdout.
     pub output: Option<PathBuf>,
 }
@@ -116,7 +116,7 @@ pub fn extract_command(
     pdf_page_limit: Option<NonZeroUsize>,
     process_start: Option<Instant>,
 ) -> Result<()> {
-    let ExtractDestinations { output_dir, output } = destinations;
+    let ExtractDestinations { image_dir, output } = destinations;
     let emit_stage_timing = stage_timing_requested();
 
     refuse_binary_output_to_terminal(&config, &format, output.is_some())?;
@@ -126,7 +126,7 @@ pub fn extract_command(
     let elapsed = t0.elapsed();
     let extraction_time_ms = elapsed.as_secs_f64() * 1000.0;
 
-    let stage_timings = emit_stage_timing.then(|| build_stage_timings(process_start, t0, extraction_time_ms, &config));
+    let stage_timings = emit_stage_timing.then(|| build_stage_timings(process_start, t0, extraction_time_ms));
 
     if let Some(path) = &output {
         write_document_file(&result, requested_binary_format(&config), path)?;
@@ -134,7 +134,7 @@ pub fn extract_command(
 
     match format {
         WireFormat::Text => {
-            write_result_images(&result, output_dir.as_deref())?;
+            write_result_images(&result, image_dir.as_deref())?;
             let written = if output.is_some() {
                 Ok(())
             } else if let Some(binary_format) = requested_binary_format(&config) {
@@ -163,7 +163,7 @@ pub fn extract_command(
             write_json_envelope(std::io::stdout().lock(), &envelope)?;
         }
         WireFormat::Toon => {
-            write_result_images(&result, output_dir.as_deref())?;
+            write_result_images(&result, image_dir.as_deref())?;
             // Serialize the same envelope the JSON path emits. Previously this serialized the
             // bare `ExtractedDocument`, so TOON consumers lost the timing/peak-memory fields
             // that JSON consumers get.
@@ -184,9 +184,9 @@ pub fn extract_command(
     Ok(())
 }
 
-fn write_result_images(result: &ExtractedDocument, output_dir: Option<&Path>) -> Result<()> {
+fn write_result_images(result: &ExtractedDocument, image_dir: Option<&Path>) -> Result<()> {
     if let Some(images) = &result.images {
-        write_extracted_images(images, output_dir.unwrap_or(Path::new(".")))?;
+        write_extracted_images(images, image_dir.unwrap_or(Path::new(".")))?;
     }
     Ok(())
 }
@@ -290,7 +290,7 @@ fn extract_input_sync(
 }
 
 pub fn uri_to_local_path(uri: &str) -> Result<PathBuf> {
-    if uri.starts_with("http://") || uri.starts_with("https://") {
+    if xberg::service::remote::is_remote_uri(uri) {
         anyhow::bail!("Cannot convert HTTP(S) URL '{uri}' to a local filesystem path.");
     }
 

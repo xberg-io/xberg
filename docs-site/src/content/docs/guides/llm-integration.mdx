@@ -63,7 +63,7 @@ let result = extract(ExtractInput::from_uri("scan.pdf"), &config).await?;
 <TabItem label="CLI">
 
 ```bash title="Terminal"
-xberg extract scan.pdf --force-ocr true \
+xberg extract scan.pdf --force-ocr \
   --vlm-model openai/gpt-4o-mini
 ```
 
@@ -87,6 +87,8 @@ model = "openai/gpt-4o-mini"
 export XBERG_VLM_OCR_MODEL=openai/gpt-4o-mini
 export OPENAI_API_KEY=sk-...
 ```
+
+`xberg serve` and `xberg mcp` read `XBERG_VLM_OCR_MODEL`; `xberg extract` does not. It sets the model only in a config file that has an `[ocr]` table, which must also set `backend = "vlm"` to use it. Without the table the variable is ignored with a warning.
 
 </TabItem>
 </Tabs>
@@ -192,6 +194,8 @@ Available template variables:
 | `{{ schema_name }}`        | The schema name (default: `"extraction"`) |
 | `{{ schema_description }}` | The schema description (may be empty)     |
 
+A custom template must use `{{ content }}`; a template without it is a validation error.
+
 ### Cross-Provider Compatibility
 
 Structured extraction handles provider differences automatically:
@@ -240,7 +244,7 @@ const config: EmbeddingConfig = {
 <TabItem label="Rust">
 
 ```rust title="Rust"
-use xberg::{embed_texts, EmbeddingConfig, EmbeddingModelType, LlmConfig};
+use xberg::{embed_texts, EmbedRole, EmbeddingConfig, EmbeddingModelType, LlmConfig};
 
 let config = EmbeddingConfig {
     model: EmbeddingModelType::Llm {
@@ -252,7 +256,7 @@ let config = EmbeddingConfig {
     normalize: true,
     ..Default::default()
 };
-let embeddings = embed_texts(vec!["Hello world".to_string()], &config)?;
+let embeddings = embed_texts(&["Hello world".to_string()], &config, EmbedRole::Document)?;
 ```
 
 </TabItem>
@@ -307,7 +311,7 @@ provider routing; point to your local server without needing an API key.
 ollama pull llama3.2-vision
 
 # Use it for VLM OCR (no API key needed)
-xberg extract scan.pdf --force-ocr true \
+xberg extract scan.pdf --force-ocr \
   --vlm-model ollama/llama3.2-vision
 
 # Use it for structured extraction
@@ -420,7 +424,7 @@ When Xberg builds an LLM client, the key is resolved in this order (highest prio
 1. `api_key` field on the feature's `LlmConfig` (VLM OCR `vlm_config`, `structured_extraction.llm`, or the embedding `LlmConfig`). If set, it is used verbatim.
 2. Provider standard env var (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, etc.), resolved by liter-llm when `api_key` is unset.
 
-The `XBERG_LLM_API_KEY` env var is not a general per-provider fallback. It is read only during CLI/server config loading and populates `structured_extraction.llm.api_key`. Because it fills the `api_key` field, it overrides a config-file value and takes precedence over the provider standard env var for structured extraction. The same env var (along with `XBERG_LLM_BASE_URL`) is also forwarded onto `ocr.vlm_config.api_key` / `ocr.vlm_config.base_url` when a VLM OCR backend is already configured (issue #1339) — it never enables the VLM path on its own. Embeddings have no Xberg-specific key env var; set `api_key` directly on the embedding `LlmConfig` or rely on the provider standard env var.
+The `XBERG_LLM_API_KEY` env var is an Xberg-wide key. Which LLM stages receive it, and whether it replaces a configured key, depends on the command: see [`XBERG_LLM_API_KEY`](/reference/environment-variables/#xberg_llm_api_key).
 
 :::note[Local providers skip API key lookup]
 Local inference engines (Ollama, LM Studio, vLLM, llama.cpp, LocalAI, llamafile) do not require an API key. If you use a local provider prefix (for example, `ollama/`), the API key fields are ignored.
@@ -522,7 +526,7 @@ For a single custom or self-hosted endpoint that needs no prefix routing, set `b
 
 ## REST API And MCP
 
-Use the unified `/extract` endpoint or `extract` MCP tool with a `structured_extraction` config object. LLM-hosted embeddings are Rust-only for now and can be wired into extraction through `EmbeddingConfig`.
+Use the unified `/v2/extract` endpoint or `extract` MCP tool with a `structured_extraction` config object. LLM-hosted embeddings are Rust-only for now and can be wired into extraction through `EmbeddingConfig`.
 
 ## Related
 

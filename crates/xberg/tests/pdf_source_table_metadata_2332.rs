@@ -2,9 +2,9 @@
 
 mod helpers;
 
-use helpers::extract_bytes_document_blocking;
+use helpers::one_thread::extract_bytes_document_blocking;
 #[cfg(feature = "tokio-runtime")]
-use helpers::extract_uri_document_blocking;
+use helpers::one_thread::extract_uri_document_blocking;
 use sha2::{Digest, Sha256};
 use xberg::types::document_structure::NodeContent;
 use xberg::{ExtractedDocument, ExtractionConfig, OutputFormat, PdfConfig};
@@ -49,8 +49,7 @@ fn identical_ruled_tables_with_disjoint_source_bounds_reach_public_html() {
             "backend": "tesseract",
             "language": ["eng"],
             "tesseract_config": {"language": ["eng"], "use_cache": false}
-        },
-        "concurrency": {"max_threads": 1}
+        }
     }))
     .expect("frozen native HTML extraction config");
     #[cfg(feature = "tokio-runtime")]
@@ -344,7 +343,6 @@ fn forced_ocr_tatr_owns_words_without_exposing_ocr_elements() {
             "language": ["eng"],
             "tesseract_config": {"language": ["eng"], "use_cache": false}
         },
-        "concurrency": {"max_threads": 1},
         "layout": {"strategy": "always", "table_model": "tatr", "acceleration": {"provider": "cpu"}}
     }))
     .unwrap();
@@ -436,7 +434,7 @@ fn assert_insurance_tables(result: &ExtractedDocument) {
 fn insurance_layout_retains_caption_text_before_three_source_tables() {
     let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
         "output_format": "html", "use_cache": false, "disable_ocr": true,
-        "enable_quality_processing": false, "concurrency": {"max_threads": 1},
+        "enable_quality_processing": false,
         "layout": {"strategy": "always", "table_model": "tatr", "acceleration": {"provider": "cpu"}}
     }))
     .unwrap();

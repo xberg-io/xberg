@@ -701,7 +701,10 @@ async fn test_rst_content_extraction_volume() {
         content_length
     );
 
-    assert_eq!(result.mime_type, "text/x-rst", "MIME type should be preserved");
+    assert_eq!(
+        result.mime_type, "text/prs.fallenstein.rst",
+        "an alias returns the canonical type"
+    );
 
     println!("✅ RST content extraction volume test passed!");
     println!("   Extracted {} bytes from RST file", content_length);
@@ -767,7 +770,7 @@ async fn test_rst_mime_type_detection() {
         .await
         .expect("Should extract with text/x-rst MIME type");
 
-    assert_eq!(result.mime_type, "text/x-rst");
+    assert_eq!(result.mime_type, "text/prs.fallenstein.rst");
 
     println!("✅ RST MIME type detection test passed!");
 }

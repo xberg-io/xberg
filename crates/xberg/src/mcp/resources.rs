@@ -89,35 +89,9 @@ fn json_resource(json: String, uri: &str) -> ReadResourceResult {
     ])
 }
 
-/// Serialise the model manifest, merging the manifests of whichever model-backed features are
-/// compiled in. Feature-gated blocks append in a fixed order so the output is stable. ~keep
+/// Serialise the model manifest of every compiled model family.
 fn models_manifest_json() -> String {
-    #[allow(unused_mut)]
-    let mut entries: Vec<serde_json::Value> = Vec::new();
-
-    #[cfg(paddle_ocr)]
-    {
-        let manifest = crate::paddle_ocr::ModelManager::manifest();
-        for entry in manifest {
-            entries.push(serde_json::to_value(&entry).unwrap_or_default());
-        }
-    }
-
-    #[cfg(feature = "layout-detection")]
-    {
-        let manifest = crate::layout::LayoutModelManager::manifest();
-        for entry in manifest {
-            entries.push(serde_json::to_value(&entry).unwrap_or_default());
-        }
-    }
-
-    #[cfg(feature = "ner-onnx")]
-    {
-        let manifest = crate::text::ner::manifest();
-        for entry in manifest {
-            entries.push(serde_json::to_value(&entry).unwrap_or_default());
-        }
-    }
+    let entries = crate::models::manifest();
 
     let payload = serde_json::json!({
         "xberg_version": env!("CARGO_PKG_VERSION"),
@@ -149,6 +123,16 @@ const OCR_LANGUAGE_CODES: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn models_resource_lists_the_model_registry() {
+        let payload: serde_json::Value = serde_json::from_str(&models_manifest_json()).expect("resource is JSON");
+
+        assert_eq!(
+            payload["models"],
+            serde_json::to_value(crate::models::manifest()).expect("registry serializes")
+        );
+    }
 
     #[test]
     fn test_list_resources_uris() {

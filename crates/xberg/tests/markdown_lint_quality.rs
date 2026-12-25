@@ -137,7 +137,7 @@ fn build_minimal_document() -> xberg::types::internal::InternalDocument {
 #[test]
 fn test_rich_document_markdown_passes_rumdl() {
     if !rumdl_available() {
-        eprintln!("rumdl not found on PATH, skipping markdown lint test");
+        helpers::require_or_skip("XBERG_REQUIRE_RUMDL", "rumdl on PATH");
         return;
     }
 
@@ -150,7 +150,7 @@ fn test_rich_document_markdown_passes_rumdl() {
 #[test]
 fn test_heading_hierarchy_markdown_passes_rumdl() {
     if !rumdl_available() {
-        eprintln!("rumdl not found on PATH, skipping markdown lint test");
+        helpers::require_or_skip("XBERG_REQUIRE_RUMDL", "rumdl on PATH");
         return;
     }
 
@@ -163,7 +163,7 @@ fn test_heading_hierarchy_markdown_passes_rumdl() {
 #[test]
 fn test_list_document_markdown_passes_rumdl() {
     if !rumdl_available() {
-        eprintln!("rumdl not found on PATH, skipping markdown lint test");
+        helpers::require_or_skip("XBERG_REQUIRE_RUMDL", "rumdl on PATH");
         return;
     }
 
@@ -176,7 +176,7 @@ fn test_list_document_markdown_passes_rumdl() {
 #[test]
 fn test_minimal_document_markdown_passes_rumdl() {
     if !rumdl_available() {
-        eprintln!("rumdl not found on PATH, skipping markdown lint test");
+        helpers::require_or_skip("XBERG_REQUIRE_RUMDL", "rumdl on PATH");
         return;
     }
 
@@ -191,15 +191,14 @@ fn test_minimal_document_markdown_passes_rumdl() {
 #[cfg(feature = "office")]
 #[test]
 fn test_file_extraction_markdown_passes_rumdl() {
-    use helpers::{get_test_file_path, test_documents_available};
+    use helpers::{get_test_file_path, skip_if_missing, test_documents_available};
     use xberg::core::config::ExtractionConfig;
 
     if !rumdl_available() {
-        eprintln!("rumdl not found on PATH, skipping markdown lint test");
+        helpers::require_or_skip("XBERG_REQUIRE_RUMDL", "rumdl on PATH");
         return;
     }
     if !test_documents_available() {
-        eprintln!("test_documents not available, skipping file extraction lint test");
         return;
     }
 
@@ -211,11 +210,10 @@ fn test_file_extraction_markdown_passes_rumdl() {
     };
 
     for &rel_path in test_files {
-        let path = get_test_file_path(rel_path);
-        if !path.exists() {
-            eprintln!("Skipping {rel_path}: file not found");
+        if skip_if_missing(rel_path) {
             continue;
         }
+        let path = get_test_file_path(rel_path);
 
         let result = helpers::extract_uri_document_blocking(&path, None, &config).expect("extraction should succeed");
         let md = result.formatted_content.as_deref().unwrap_or(&result.content);

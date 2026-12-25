@@ -417,3 +417,28 @@ fn jpeg_reencode_composites_alpha_onto_a_contrasting_background() {
         assert!(decoded.get_pixel(13, 4)[0].abs_diff(background) < 8);
     }
 }
+
+#[cfg(feature = "svg")]
+#[test]
+fn should_refuse_svg_that_is_compressed_or_nested_past_the_limit() {
+    let nested = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\">{}{}</svg>",
+        "<g>".repeat(200),
+        "</g>".repeat(200)
+    );
+    let cases = [
+        (nested.into_bytes(), "SVG elements are nested too deeply"),
+        (vec![0x1f, 0x8b, 0x08, 0x00], "compressed SVG input is not supported"),
+    ];
+    for (data, expected) in cases {
+        for target in [ImageOutputFormat::Svg, ImageOutputFormat::Png] {
+            let mut image = make_image(Bytes::from(data.clone()), "svg");
+            let result = re_encode_default(&mut image, target);
+            assert!(
+                matches!(result, Err(EncodeWarning::DecodeFailed { ref message, .. }) if message == expected),
+                "expected {expected:?}; got {result:?}"
+            );
+            assert_eq!(image.data.as_ref(), data.as_slice());
+        }
+    }
+}

@@ -13,6 +13,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(all(feature = "summarization-llm", not(target_os = "windows")))]
 
+mod helpers;
+
 use std::borrow::Cow;
 
 use xberg::core::config::{ExtractionConfig, LlmConfig, SummarizationConfig};
@@ -32,7 +34,7 @@ macro_rules! require_env {
         match std::env::var($var) {
             Ok(val) if !val.is_empty() => val,
             _ => {
-                eprintln!("SKIP: {} not set, skipping live abstractive summarisation test", $var);
+                helpers::require_or_skip("XBERG_REQUIRE_LLM", $var);
                 return;
             }
         }

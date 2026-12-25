@@ -916,6 +916,14 @@ struct NewLine {
 struct NewLineMerge {
     new_line: Option<NewLine>,
     replacements: Vec<(usize, ReplacedWord)>,
+    second_readings: Vec<SecondReading>,
+}
+
+/// A number of the second read at the place of a word of `line_index` that reads another number.
+struct SecondReading {
+    line_index: usize,
+    candidate_index: usize,
+    word: AddedWord,
 }
 
 enum NewLineWordPlacement {
@@ -925,6 +933,7 @@ enum NewLineWordPlacement {
     /// carries words the primary read lacks, so a partial second reading is not truncated.
     SuppressDuplicate,
     Replacement(usize, Box<ReplacedWord>),
+    SecondReading(Box<SecondReading>),
     Add,
 }
 
@@ -1040,6 +1049,13 @@ fn table_cell_locations(tables: &[Arc<crate::types::Table>], lines: &[TextLine])
         .collect()
 }
 
+/// Whether the two words read two different numbers. A wrong digit does not show in the confidence or
+/// in the shape of a number, so neither reading may take the place of the other.
+fn numbers_disagree(known: &Word, candidate: &Word) -> bool {
+    let is_number = |key: &str| key.chars().any(char::is_numeric) && !key.chars().any(char::is_alphabetic);
+    is_number(&known.key) && is_number(&candidate.key) && known.key != candidate.key
+}
+
 /// Whether `known` already occupies the place `candidate` maps to, whatever either reads there.
 ///
 /// Two reads of one printed word may disagree on its text; adding the second reading beside the
@@ -1047,14 +1063,15 @@ fn table_cell_locations(tables: &[Arc<crate::types::Table>], lines: &[TextLine])
 /// the candidate word is skipped, while a candidate word at a place the default read left empty
 /// is still added. Same-text boxes shifted within a word height also coincide. A distinct word at
 /// a shared place is kept when the retry reads it more confidently or completes a fragment of the
-/// word the default read cut short, so a weak first reading does not hide the right word.
+/// word the default read cut short, so a weak first reading does not hide the right word. Two
+/// different numbers at one place are always both kept.
 fn word_shares_place(known: &Word, candidate: &Word, mapped: &BoxBounds) -> bool {
     if candidate.key.is_empty() {
         return known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE;
     }
     let same_word = known.key == candidate.key;
     if known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE {
-        return same_word || !candidate_beats_primary(known, candidate);
+        return same_word || !(numbers_disagree(known, candidate) || candidate_beats_primary(known, candidate));
     }
     if !same_word {
         return false;
@@ -1151,12 +1168,35 @@ fn better_word_at_place<'a>(existing: &'a [Word], candidate: &Word, mapped: &Box
     existing.iter().enumerate().find(|(_, known)| {
         known.key != candidate.key
             && known.bounds.same_place_share(mapped) >= MIN_OVERLAP_SHARE
+            && !numbers_disagree(known, candidate)
             && candidate_beats_primary(known, candidate)
     })
 }
 
 fn word_coincides(existing: &[Word], candidate: &Word, mapped: &BoxBounds) -> bool {
     existing.iter().any(|known| word_shares_place(known, candidate, mapped))
+}
+
+/// The candidate number as another reading of a number of `line`. It takes the box of the first
+/// reading, so that the two sort and print side by side, the first read's number first.
+fn second_reading(
+    line_index: usize,
+    line: &TextLine,
+    candidate_index: usize,
+    candidate_word: &Word,
+    mapped: BoxBounds,
+) -> Option<SecondReading> {
+    if word_coincides(&line.words, candidate_word, &mapped) {
+        return None;
+    }
+    let known = line.words.iter().find(|known| {
+        numbers_disagree(known, candidate_word) && known.bounds.same_place_share(&mapped) >= MIN_OVERLAP_SHARE
+    })?;
+    Some(SecondReading {
+        line_index,
+        candidate_index,
+        word: added_candidate(candidate_word, known.bounds)?,
+    })
 }
 
 /// Whether `candidate_line` sits inside `primary_line`, in the default read's pixel frame.
@@ -1386,6 +1426,21 @@ fn mark_corroborated_words(primary_lines: &[TextLine], candidate_lines: &mut [Te
     }
 }
 
+/// The second read's lines without its recognition noise: none when noise dominates the read.
+fn usable_candidate_lines(primary_lines: &[TextLine], mut candidate_lines: Vec<TextLine>) -> Vec<TextLine> {
+    mark_corroborated_words(primary_lines, &mut candidate_lines);
+    if candidate_read_is_noise_dominated(primary_lines, &candidate_lines) {
+        tracing::debug!(
+            primary_lines = primary_lines.len(),
+            candidate_lines = candidate_lines.len(),
+            "ignored unbinarized OCR re-read dominated by recognition noise"
+        );
+        return Vec::new();
+    }
+    candidate_lines.retain(|line| !line_is_noise_fragment(line));
+    candidate_lines
+}
+
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
 /// word was added; when it returns false `primary` is unchanged.
 fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool {
@@ -1396,23 +1451,11 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         return false;
     };
     let primary_lines = build_lines(primary_elements, false);
-    let mut candidate_lines = build_lines(candidate_elements, true);
+    let candidate_lines = build_lines(candidate_elements, true);
     if primary_lines.is_empty() || candidate_lines.is_empty() {
         return false;
     }
-    mark_corroborated_words(&primary_lines, &mut candidate_lines);
-    if candidate_read_is_noise_dominated(&primary_lines, &candidate_lines) {
-        tracing::debug!(
-            primary_lines = primary_lines.len(),
-            candidate_lines = candidate_lines.len(),
-            "ignored unbinarized OCR re-read dominated by recognition noise"
-        );
-        return false;
-    }
-    let candidate_lines: Vec<TextLine> = candidate_lines
-        .into_iter()
-        .filter(|line| !line_is_noise_fragment(line))
-        .collect();
+    let candidate_lines = usable_candidate_lines(&primary_lines, candidate_lines);
     if candidate_lines.is_empty() {
         return false;
     }
@@ -1423,15 +1466,16 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
     let mut changes = Vec::new();
     let mut new_lines = Vec::new();
     let mut replacements: BTreeMap<(usize, usize), ReplacedWord> = BTreeMap::new();
+    let mut second_readings = Vec::new();
     for (candidate_index, candidate_line) in candidate_lines.iter().enumerate() {
         match matches[candidate_index] {
             Some(primary_index) => {
                 if let Some(change) = merge_line(
-                    primary_index,
-                    &primary_lines[primary_index],
-                    candidate_line,
+                    (primary_index, &primary_lines[primary_index]),
+                    (candidate_index, candidate_line),
                     fit,
                     table_cells[primary_index].clone(),
+                    &mut second_readings,
                 ) {
                     changes.push(change);
                 }
@@ -1441,6 +1485,7 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
                 if let Some(new_line) = merged.new_line {
                     new_lines.push(new_line);
                 }
+                second_readings.extend(merged.second_readings);
                 for (primary_index, replacement) in merged.replacements {
                     let key = (primary_index, replacement.primary_word_index);
                     let replace = replacements
@@ -1454,6 +1499,14 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         }
     }
     merge_replacements(&primary_lines, &table_cells, &mut changes, replacements);
+    place_second_readings(
+        &primary_lines,
+        &table_cells,
+        &primary.tables,
+        &mut changes,
+        &mut new_lines,
+        second_readings,
+    );
     merge_same_row_new_lines(&mut new_lines);
     if changes.is_empty() && new_lines.is_empty() {
         return false;
@@ -1525,12 +1578,59 @@ fn merge_replacements(
     changes.sort_by_key(|change| change.line_index);
 }
 
+/// Print each second reading behind the first one, in its line and table cell. A table takes the
+/// other lines inside it out of the text, so there the second reading is a line of its own.
+fn place_second_readings(
+    primary_lines: &[TextLine],
+    table_cells: &[Option<TableCellLocation>],
+    tables: &[Arc<crate::types::Table>],
+    changes: &mut Vec<LineChange>,
+    new_lines: &mut Vec<NewLine>,
+    readings: Vec<SecondReading>,
+) {
+    let mut by_line: BTreeMap<usize, Vec<AddedWord>> = BTreeMap::new();
+    for reading in readings {
+        let line_index = reading.line_index;
+        if table_cells[line_index].is_none() && apply::in_a_table(&reading.word.bounds, tables) {
+            new_lines.extend(new_line_from_words(reading.candidate_index, vec![reading.word]));
+            continue;
+        }
+        let words = by_line.entry(line_index).or_default();
+        if !coincides_with_added(words, &added_as_word(&reading.word), &reading.word.bounds) {
+            words.push(reading.word);
+        }
+    }
+    for (line_index, words) in by_line {
+        let existing = changes.iter().position(|change| change.line_index == line_index);
+        let (mut added, replaced) = existing.map_or_else(Default::default, |index| {
+            let change = changes.remove(index);
+            let replaced = change
+                .replaced_words
+                .into_iter()
+                .map(|replacement| (replacement.primary_word_index, replacement))
+                .collect();
+            (change.added_words, replaced)
+        });
+        added.extend(words);
+        let table_cell = table_cells[line_index].clone();
+        changes.extend(build_line_change(
+            line_index,
+            &primary_lines[line_index],
+            added,
+            replaced,
+            table_cell,
+        ));
+    }
+    changes.sort_by_key(|change| change.line_index);
+    new_lines.sort_by_key(|line| line.candidate_index);
+}
+
 fn merge_line(
-    primary_index: usize,
-    primary_line: &TextLine,
-    candidate_line: &TextLine,
+    (primary_index, primary_line): (usize, &TextLine),
+    (candidate_index, candidate_line): (usize, &TextLine),
     fit: WordFit,
     table_cell: Option<TableCellLocation>,
+    second_readings: &mut Vec<SecondReading>,
 ) -> Option<LineChange> {
     let replaces_conflicts = table_cell.is_some();
     let mut added = Vec::new();
@@ -1545,6 +1645,10 @@ fn merge_line(
             && !replaced.contains_key(&replacement.primary_word_index)
         {
             replaced.insert(replacement.primary_word_index, replacement);
+            continue;
+        }
+        if let Some(reading) = second_reading(primary_index, primary_line, candidate_index, candidate_word, mapped) {
+            second_readings.push(reading);
             continue;
         }
         let already_present = word_coincides(&primary_line.words, candidate_word, &mapped)
@@ -1563,6 +1667,7 @@ fn merge_line(
 }
 
 fn classify_new_line_word(
+    candidate_index: usize,
     candidate_word: &Word,
     mapped: BoxBounds,
     holding: &[(usize, &TextLine)],
@@ -1574,6 +1679,9 @@ fn classify_new_line_word(
             && let Some(replacement) = replacement_candidate(line, candidate_word, mapped)
         {
             return NewLineWordPlacement::Replacement(*primary_index, Box::new(replacement));
+        }
+        if let Some(reading) = second_reading(*primary_index, line, candidate_index, candidate_word, mapped) {
+            return NewLineWordPlacement::SecondReading(Box::new(reading));
         }
         if word_coincides(&line.words, candidate_word, &mapped) {
             let repeats_primary_word = keeps_partial_duplicates
@@ -1640,12 +1748,20 @@ fn merge_new_line(
     let mut suppressed_duplicates = Vec::new();
     let mut has_added = false;
     let mut replacements = Vec::new();
+    let mut second_readings = Vec::new();
     for candidate_word in &candidate_line.words {
         if candidate_word.key.is_empty() {
             continue;
         }
         let mapped = fit.map_word(candidate_word);
-        match classify_new_line_word(candidate_word, mapped, &holding, table_cells, keeps_partial_duplicates) {
+        match classify_new_line_word(
+            candidate_index,
+            candidate_word,
+            mapped,
+            &holding,
+            table_cells,
+            keeps_partial_duplicates,
+        ) {
             NewLineWordPlacement::Suppress => {}
             NewLineWordPlacement::SuppressDuplicate => {
                 if let Some(word) = added_candidate(candidate_word, mapped) {
@@ -1655,6 +1771,7 @@ fn merge_new_line(
             NewLineWordPlacement::Replacement(primary_index, replacement) => {
                 replacements.push((primary_index, *replacement));
             }
+            NewLineWordPlacement::SecondReading(reading) => second_readings.push(*reading),
             NewLineWordPlacement::Add => {
                 if let Some(word) = added_candidate(candidate_word, mapped) {
                     has_added = true;
@@ -1669,6 +1786,7 @@ fn merge_new_line(
     NewLineMerge {
         new_line: new_line_from_words(candidate_index, words),
         replacements,
+        second_readings,
     }
 }
 

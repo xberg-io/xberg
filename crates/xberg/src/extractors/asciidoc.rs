@@ -161,9 +161,10 @@ impl<'a> AsciiDocParser<'a> {
             ..Default::default()
         };
         for (key, value) in &self.attributes {
-            metadata
-                .additional
-                .insert(Cow::Owned(format!("asciidoc_{key}")), serde_json::json!(value));
+            metadata.additional.insert(
+                Cow::Owned([crate::types::metadata_keys::ASCIIDOC_PREFIX, &key].concat()),
+                serde_json::json!(value),
+            );
         }
         self.builder.set_metadata(metadata);
         for warning in std::mem::take(&mut self.warnings) {
@@ -416,8 +417,12 @@ impl<'a> AsciiDocParser<'a> {
             // than dropping the mathematics.
             #[cfg(feature = "office")]
             MathNotation::AsciiMath => {
-                let mut budget = SecurityBudget::with_defaults();
-                crate::extraction::asciimath::convert_asciimath_to_latex(source, &mut budget)
+                let mut budget = self.budget.clone();
+                let latex = crate::extraction::asciimath::convert_asciimath_to_latex(source, &mut budget);
+                if latex.is_none() {
+                    self.warn("an AsciiMath equation could not be converted; its source is kept");
+                }
+                latex.or_else(|| Some(source.to_string()))
             }
             #[cfg(not(feature = "office"))]
             MathNotation::AsciiMath => Some(source.to_string()),
@@ -502,11 +507,35 @@ impl<'a> AsciiDocParser<'a> {
     }
 
     /// Parse a `|===` delimited table into a structured table element.
+    /// Whether the table opening at the current line has a header row: a `header` option, or a
+    /// first row on the line after `|===` with a blank line under it.
+    fn table_declares_header(&self) -> bool {
+        let has_option = |name: &str| {
+            self.pending_attrs.iter().any(|attr| {
+                attr.split('%').skip(1).any(|option| option == name)
+                    || attr
+                        .strip_prefix("options=")
+                        .or_else(|| attr.strip_prefix("opts="))
+                        .is_some_and(|options| options.split(',').any(|option| option.trim() == name))
+            })
+        };
+        let blank_under_first_row = self
+            .lines
+            .get(self.index)
+            .is_some_and(|line| starts_table_row(line.trim()))
+            && self
+                .lines
+                .get(self.index + 1)
+                .is_some_and(|line| line.trim().is_empty());
+        has_option("header") || (blank_under_first_row && !has_option("noheader"))
+    }
+
     fn parse_table(&mut self) {
         self.close_lists();
         let expected_columns = self.pending_column_count();
         let title = self.pending_title.take();
         self.index += 1;
+        let has_header = self.table_declares_header();
 
         let mut cells: Vec<TableCell> = Vec::new();
         let mut first_row_len = 0usize;
@@ -574,7 +603,9 @@ impl<'a> AsciiDocParser<'a> {
             self.pending_attrs.clear();
             return;
         }
-        let idx = self.builder.push_table_from_cells(&grid, None, None);
+        let idx = self
+            .builder
+            .push_table_from_cells_with_header(&grid, has_header, None, None, None);
         if let Some(title) = title {
             self.builder.set_attributes(idx, single_attribute("title", &title));
         }
@@ -1046,19 +1077,18 @@ impl Plugin for AsciiDocExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts structured content from AsciiDoc documents"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for AsciiDocExtractor {
+    // The parser charges every cell it emits and cuts the table with a warning. The finished
+    // check also counts the positions a short last row leaves empty, which would turn a table
+    // within the limit, or a cut one, into an error.
+    fn enforces_table_cell_limit(&self) -> bool {
+        false
+    }
+
     async fn extract_content(
         &self,
         content: &[u8],
@@ -1106,12 +1136,12 @@ impl InternalDocumentExtractor for AsciiDocExtractor {
         Ok(document)
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        // `text/x-asciidoc` is declared as an alias of `text/asciidoc` in core/mime.rs.
-        // The registry resolves extractors by exact string with no alias awareness, so an
-        // unclaimed alias would be advertised as supported and then fail as
-        // UnsupportedFormat (#229).
-        &["text/asciidoc", "text/x-asciidoc"]
+        &["text/asciidoc"]
     }
 
     fn priority(&self) -> i32 {

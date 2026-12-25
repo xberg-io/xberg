@@ -59,14 +59,14 @@ fn test_parse_content_type() {
 
 #[test]
 fn test_extract_email_content_empty_data() {
-    let result = extract_email_content(b"", "message/rfc822", None, &SecurityLimits::default());
+    let result = extract_email_content(b"", "message/rfc822", None, &SecurityLimits::default(), None);
     assert!(result.is_err());
     assert!(matches!(result.err().expect("an error"), XbergError::Validation { .. }));
 }
 
 #[test]
 fn test_extract_email_content_invalid_mime_type() {
-    let result = extract_email_content(b"test", "application/pdf", None, &SecurityLimits::default());
+    let result = extract_email_content(b"test", "application/pdf", None, &SecurityLimits::default(), None);
     assert!(result.is_err());
     assert!(matches!(result.err().expect("an error"), XbergError::Validation { .. }));
 }
@@ -114,7 +114,7 @@ fn test_parse_msg_truncated_header_respects_content_limit() {
         max_content_size: 1024 * 1024,
         ..SecurityLimits::default()
     };
-    let err = parse_msg_content_with_nested(&data, None, &limits).unwrap_err();
+    let err = parse_msg_content_with_nested(&data, None, &limits, None).unwrap_err();
     assert!(matches!(err, XbergError::Parsing { .. }));
 }
 
@@ -341,8 +341,8 @@ fn test_parse_content_type_case_insensitive() {
 fn test_extract_email_content_mime_variants() {
     let eml_content = b"From: test@example.com\r\n\r\nBody";
 
-    assert!(extract_email_content(eml_content, "message/rfc822", None, &SecurityLimits::default()).is_ok());
-    assert!(extract_email_content(eml_content, "text/plain", None, &SecurityLimits::default()).is_ok());
+    assert!(extract_email_content(eml_content, "message/rfc822", None, &SecurityLimits::default(), None).is_ok());
+    assert!(extract_email_content(eml_content, "text/plain", None, &SecurityLimits::default(), None).is_ok());
 }
 
 #[test]
@@ -589,7 +589,7 @@ fn test_parse_msg_content_invalid_with_fallback() {
 #[test]
 fn test_extract_email_content_invalid_codepage_is_silent() {
     let eml = b"From: a@b.com\r\nSubject: Test\r\n\r\nBody";
-    let result = extract_email_content(eml, "message/rfc822", Some(99999), &SecurityLimits::default());
+    let result = extract_email_content(eml, "message/rfc822", Some(99999), &SecurityLimits::default(), None);
     assert!(result.is_ok());
 }
 
@@ -1129,8 +1129,9 @@ fn should_apply_the_configured_element_cap_to_an_eml_html_body() {
         ..SecurityLimits::default()
     };
     for parsed in [
-        extract_email_content_with_nested(eml, "message/rfc822", None, None, &limits).expect("parse EML with nesting"),
-        extract_email_content(eml, "message/rfc822", None, &limits).expect("parse EML"),
+        extract_email_content_with_nested(eml, "message/rfc822", None, None, &limits, None)
+            .expect("parse EML with nesting"),
+        extract_email_content(eml, "message/rfc822", None, &limits, None).expect("parse EML"),
     ] {
         assert_eq!(parsed.result.content, "one two");
         assert!(
@@ -1141,5 +1142,59 @@ fn should_apply_the_configured_element_cap_to_an_eml_html_body() {
             "{:?}",
             parsed.warnings
         );
+    }
+}
+
+#[test]
+fn should_skip_msg_streams_beyond_the_archive_size_limit_with_a_warning() {
+    use std::io::Write;
+
+    let mut comp = cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).expect("create");
+    comp.create_stream("/__substg1.0_0037001E")
+        .expect("subject")
+        .write_all(b"kept")
+        .expect("write");
+    comp.create_storage("/__attach_version1.0_#00000000").expect("storage");
+    comp.create_stream("/__attach_version1.0_#00000000/__substg1.0_37010102")
+        .expect("data")
+        .write_all(&[1u8; 100])
+        .expect("write");
+    comp.flush().expect("flush");
+    let data = comp.into_inner().into_inner();
+    let limits = SecurityLimits {
+        max_archive_size: 50,
+        ..SecurityLimits::default()
+    };
+
+    let (result, _, warnings) = parse_msg_content_with_nested(&data, None, &limits, None).expect("parse");
+
+    assert_eq!(result.subject.as_deref(), Some("kept"));
+    assert_eq!(result.attachments.len(), 1);
+    assert!(result.attachments[0].data.is_none());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].source, "msg_extraction");
+}
+
+#[test]
+fn should_write_the_msg_submit_time_as_rfc3339_or_nothing() {
+    use std::io::Write;
+
+    let cases = [(133_549_776_009_999_999_u64, Some("2024-03-15T12:00:00Z")), (0, None)];
+    for (filetime, expected) in cases {
+        let mut properties = vec![0u8; 32];
+        properties.extend_from_slice(&0x0040_u16.to_le_bytes());
+        properties.extend_from_slice(&0x0039_u16.to_le_bytes());
+        properties.extend_from_slice(&[0u8; 4]);
+        properties.extend_from_slice(&filetime.to_le_bytes());
+        let mut comp = cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).expect("create");
+        comp.create_stream("/__properties_version1.0")
+            .expect("properties")
+            .write_all(&properties)
+            .expect("write");
+        comp.flush().expect("flush");
+
+        let result = parse_msg_content(&comp.into_inner().into_inner(), None).expect("parse");
+
+        assert_eq!(result.date.as_deref(), expected, "{filetime}");
     }
 }

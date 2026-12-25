@@ -11,6 +11,31 @@ use crate::types::{Metadata, ProcessingWarning};
 use std::borrow::Cow;
 use yaml_serde::Value as YamlValue;
 
+/// Set `created_at` from a date as a document writes it. Text that names no date is kept under
+/// `source_date` instead.
+pub(crate) fn set_created_date(metadata: &mut Metadata, raw: &str) {
+    match crate::utils::datetime::normalize_document_date(raw) {
+        Some(date) => metadata.created_at = Some(date),
+        None => keep_source_date(metadata, crate::types::metadata_keys::SOURCE_DATE, raw),
+    }
+}
+
+/// [`set_created_date`] for `modified_at` and `source_modified_date`.
+#[cfg(any(feature = "office", test))]
+pub(crate) fn set_modified_date(metadata: &mut Metadata, raw: &str) {
+    match crate::utils::datetime::normalize_document_date(raw) {
+        Some(date) => metadata.modified_at = Some(date),
+        None => keep_source_date(metadata, crate::types::metadata_keys::SOURCE_MODIFIED_DATE, raw),
+    }
+}
+
+fn keep_source_date(metadata: &mut Metadata, key: &'static str, raw: &str) {
+    let raw = raw.trim();
+    if !raw.is_empty() {
+        metadata.additional.insert(Cow::Borrowed(key), serde_json::json!(raw));
+    }
+}
+
 /// Frontmatter keys with a dedicated, typed home on [`Metadata`].
 ///
 /// Any other top-level key found in a frontmatter mapping is preserved verbatim
@@ -296,7 +321,7 @@ fn apply_author_fields(yaml: &YamlValue, metadata: &mut Metadata) {
 
 fn apply_date_field(yaml: &YamlValue, metadata: &mut Metadata) {
     if let Some(date) = yaml.get("date").and_then(|v| v.as_str()) {
-        metadata.created_at = Some(date.to_string());
+        set_created_date(metadata, date);
     }
 }
 
@@ -376,7 +401,7 @@ fn preserve_unknown_frontmatter_keys(yaml: &YamlValue, metadata: &mut Metadata) 
     };
     for (key, value) in map {
         let Some(key_str) = key.as_str() else { continue };
-        if KNOWN_FRONTMATTER_KEYS.contains(&key_str) {
+        if KNOWN_FRONTMATTER_KEYS.contains(&key_str) || crate::types::metadata_keys::is_reserved_metadata_key(key_str) {
             continue;
         }
         if let Ok(json_value) = serde_json::to_value(value) {
@@ -427,41 +452,6 @@ pub(crate) fn extract_title_from_content(content: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// Convert table cells to markdown format.
-///
-/// Takes a 2D array of cell values and formats them as a markdown table
-/// with header row, separator row, and data rows.
-///
-/// Delegates to the crate's single table renderer
-/// ([`crate::rendering::common::render_table_markdown`]) so markdown/MDX and
-/// PDF-structure tables serialise identically to every other source
-/// (xberg-io/xberg#220). That renderer escapes `|` and line breaks in cell
-/// content, which this copy did not — an unescaped pipe used to split one cell
-/// into two columns (xberg-io/xberg#163).
-///
-/// # Arguments
-///
-/// * `cells` - A 2D array where cells[0] is the header row
-///
-/// # Returns
-///
-/// A string containing the markdown-formatted table
-///
-/// # Examples
-///
-/// ```rust,ignore
-/// let cells = vec![
-///     vec!["Name".to_string(), "Age".to_string()],
-///     vec!["Alice".to_string(), "30".to_string()],
-/// ];
-/// let markdown = cells_to_markdown(&cells);
-/// assert!(markdown.contains("| Name | Age |"));
-/// ```
-#[cfg(test)]
-pub(crate) fn cells_to_markdown(cells: &[Vec<String>]) -> String {
-    crate::rendering::common::render_table_markdown(cells)
 }
 
 #[cfg(test)]
@@ -562,6 +552,26 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_a_date_that_names_no_day_as_written() {
+        for (raw, created_at, source_date) in [
+            ("March 15, 2024", Some("2024-03-15T00:00:00Z"), None),
+            ("Spring 2024", None, Some("Spring 2024")),
+        ] {
+            let mut metadata = Metadata::default();
+
+            set_created_date(&mut metadata, raw);
+            set_modified_date(&mut metadata, raw);
+
+            assert_eq!(metadata.created_at.as_deref(), created_at, "{raw}");
+            assert_eq!(metadata.modified_at.as_deref(), created_at, "{raw}");
+            for key in ["source_date", "source_modified_date"] {
+                let kept = metadata.additional.get(&Cow::Borrowed(key)).and_then(|v| v.as_str());
+                assert_eq!(kept, source_date, "{raw}");
+            }
+        }
+    }
+
+    #[test]
     fn test_cells_to_markdown() {
         let cells = vec![
             vec!["Name".to_string(), "Age".to_string()],
@@ -569,7 +579,7 @@ mod tests {
             vec!["Bob".to_string(), "25".to_string()],
         ];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = crate::rendering::common::render_table_markdown(&cells);
         assert!(markdown.contains("| Name | Age |"));
         assert!(markdown.contains("| Alice | 30 |"));
         assert!(markdown.contains("| Bob | 25 |"));
@@ -579,7 +589,7 @@ mod tests {
     #[test]
     fn test_cells_to_markdown_empty() {
         let cells: Vec<Vec<String>> = vec![];
-        let markdown = cells_to_markdown(&cells);
+        let markdown = crate::rendering::common::render_table_markdown(&cells);
         assert_eq!(markdown, "");
     }
 
@@ -608,7 +618,7 @@ version: 1.0
 
         assert_eq!(metadata.title.as_deref(), Some("Test Document"));
         assert_eq!(metadata.created_by.as_deref(), Some("John Doe"));
-        assert_eq!(metadata.created_at, Some("2024-01-15".to_string()));
+        assert_eq!(metadata.created_at, Some("2024-01-15T00:00:00Z".to_string()));
         assert!(metadata.keywords.is_some());
         assert_eq!(metadata.subject, Some("Test Subject".to_string()));
         assert!(metadata.tags.is_some());
@@ -655,6 +665,16 @@ tags: "tag1, tag2"
                 "/old-url".to_string()
             )]))
         );
+    }
+
+    #[test]
+    fn should_not_copy_a_reserved_key_from_front_matter() {
+        let yaml_str = "extraction_method: ocr\n\"xberg:internal:adopted-ocr-document\": true\nslug: my-post\n";
+        let yaml: YamlValue = yaml_serde::from_str(yaml_str).unwrap();
+        let metadata = extract_metadata_from_yaml(&yaml);
+
+        let keys: Vec<&str> = metadata.additional.keys().map(|key| key.as_ref()).collect();
+        assert_eq!(keys, ["slug"]);
     }
 
     #[test]

@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 _BATCH_CHUNK_SIZE = 32
 
 # Metadata fields (from xberg.Metadata) that carry JSON-friendly scalar/list values.
-# Complex nested fields (pages, format, image_preprocessing, json_schema, error) are
+# Complex nested fields (pages, format, image_preprocessing) are
 # skipped because they are opaque native objects, not plain data. ~keep
 _METADATA_FIELDS: tuple[str, ...] = (
     "title",
@@ -271,7 +271,7 @@ class XbergLoader(BaseLoader):
 
         Chunking for retrieval (one Document per chunk):
             >>> from xberg import ExtractionConfig, ChunkingConfig
-            >>> config = ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200))
+            >>> config = ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200))
             >>> loader = XbergLoader(file_path="document.pdf", config=config)
             >>> docs = loader.load()  # One Document per chunk, ready to embed
 

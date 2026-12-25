@@ -42,25 +42,23 @@ mod comments;
 mod container;
 mod content_builder;
 mod elements;
+mod embeddings;
 mod image_handling;
 mod metadata;
 mod parser;
-
-use ahash::AHashMap;
-use bytes::Bytes;
+mod slide_order;
 
 use crate::core::diagnostics::push_warning;
 use crate::error::Result;
-use crate::types::builder::{self, DocumentStructureBuilder};
-use crate::types::document_structure::TextAnnotation;
 use crate::types::extraction::BoundingBox;
+use crate::types::revisions::RevisionAnchor;
 use crate::types::{ExtractedImage, PptxExtractionResult, ProcessingWarning};
 
 use container::{PptxContainer, SlideIterator};
 use content_builder::ContentBuilder;
 use elements::{ParserConfig, Run, SlideElement, reading_order};
 use image_handling::detect_image_format;
-use metadata::{extract_all_notes, extract_metadata, extract_section_names};
+use metadata::{drop_skipped_slide_titles, extract_all_notes, extract_metadata, extract_section_names};
 
 /// Options for PPTX content extraction.
 #[cfg_attr(alef, alef(skip))]
@@ -72,8 +70,6 @@ pub struct PptxExtractionOptions {
     pub page_config: Option<crate::core::config::PageConfig>,
     /// Whether to output plain text (no markdown).
     pub plain: bool,
-    /// Whether to build the `DocumentStructure` tree.
-    pub include_structure: bool,
     /// Whether to emit `![alt](target)` references in markdown output.
     pub inject_placeholders: bool,
     /// Security limits applied at container open: entry count
@@ -86,6 +82,11 @@ pub struct PptxExtractionOptions {
     /// `ExtractionConfig.security_limits.max_pages` (#1451). `None` (the
     /// default) means unlimited.
     pub max_pages: Option<usize>,
+    /// Whether to read slides the slide show skips. A skipped slide's text, notes,
+    /// images and comments are all left out.
+    pub include_hidden_text: bool,
+    /// Whether to read slide comments.
+    pub include_comments: bool,
 }
 
 /// Crate-internal PPTX extraction output.
@@ -104,6 +105,11 @@ pub(crate) struct PptxInternalExtraction {
     /// Whether the text is plain. Plain text holds the bare LaTeX of a math
     /// run; markdown text holds `$$latex$$` or `$latex$`.
     pub(crate) plain_output: bool,
+    /// Numbers of the hidden slides left out of the extraction, ascending.
+    pub(crate) skipped_slides: Vec<u32>,
+    /// The embedding parts only the skipped slides reach, lowercased. `None` when a skipped
+    /// slide's relationships cannot be followed.
+    pub(crate) skipped_embeddings: Option<std::collections::HashSet<String>>,
 }
 
 pub(crate) struct PptxInternalSlide {
@@ -136,10 +142,11 @@ impl Default for PptxExtractionOptions {
             extract_images: true,
             page_config: None,
             plain: false,
-            include_structure: false,
             inject_placeholders: true,
             security_limits: crate::extractors::security::SecurityLimits::default(),
             max_pages: crate::extractors::security::SecurityLimits::default().max_pages,
+            include_hidden_text: true,
+            include_comments: true,
         }
     }
 }
@@ -151,10 +158,10 @@ impl Default for PptxExtractionOptions {
 /// Unlike PDF, where the page count needs a fallback parser because some
 /// documents defeat the primary one (see `extractors::pdf::enforce_page_limit`),
 /// a PPTX's slide count has no such failure mode here: `PptxContainer::open`/
-/// `from_bytes` already resolve `slide_paths` (via
-/// `ppt/_rels/presentation.xml.rels`, falling back to scanning
-/// `ppt/slides/slideN.xml` names) before this function ever runs, so the count is
-/// exact by the time it is checked.
+/// `from_bytes` already resolve `slide_paths` (the slide list of
+/// `ppt/presentation.xml`, falling back to the file numbers of the slide parts, see
+/// [`slide_order`]) before this function ever runs, so the count is exact by the
+/// time it is checked.
 fn enforce_slide_limit(slide_count: usize, max_pages: Option<usize>) -> Result<()> {
     Ok(crate::extractors::security::enforce_page_count(slide_count, max_pages)?)
 }
@@ -296,11 +303,10 @@ fn extract_slide_images<R: std::io::Read + std::io::Seek>(
     slide: &elements::Slide,
     iterator: &mut SlideIterator<R>,
     extracted_images: &mut Vec<ExtractedImage>,
+    limits: &crate::extractors::security::SecurityLimits,
     warnings: &mut Vec<ProcessingWarning>,
-) -> Vec<Option<u32>> {
-    let Ok(image_data) = iterator.get_slide_images(slide) else {
-        return Vec::new();
-    };
+) -> Result<Vec<Option<u32>>> {
+    let image_data = iterator.get_slide_images(slide)?;
 
     let image_elements = ordered_slide_images(slide);
     let mut image_indices = Vec::with_capacity(image_elements.len());
@@ -330,18 +336,10 @@ fn extract_slide_images<R: std::io::Read + std::io::Seek>(
         let bbox = position_to_bbox(pos);
 
         let (image_kind, kind_confidence) =
-            crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                bytes: data,
-                format: format.as_ref(),
-                width,
-                height,
-                colorspace: None,
-                bits_per_component: None,
-                is_mask: false,
-            });
+            crate::extraction::image_kind::classify_extracted(data, format.as_ref(), width, height, limits);
 
         extracted_images.push(ExtractedImage {
-            data: Bytes::from(data.clone()),
+            data: data.clone(),
             format,
             image_index: image_index as u32,
             page_number: Some(slide.slide_number),
@@ -362,7 +360,7 @@ fn extract_slide_images<R: std::io::Read + std::io::Seek>(
         });
     }
 
-    image_indices
+    Ok(image_indices)
 }
 
 /// Mark each tracked page as non-blank when an extracted image landed on it,
@@ -423,17 +421,16 @@ struct SlideProcessingContext<'a> {
     page_config: Option<&'a crate::core::config::PageConfig>,
     render_content: bool,
     content_builder: &'a mut ContentBuilder,
-    doc_builder: &'a mut Option<DocumentStructureBuilder>,
-    image_index_counter: &'a mut u32,
     slide_contents: &'a mut Vec<PptxInternalSlide>,
     collected_hyperlinks: &'a mut Vec<(String, Option<String>)>,
     collected_formulas: &'a mut Vec<(String, bool)>,
     extracted_images: &'a mut Vec<ExtractedImage>,
+    security_limits: &'a crate::extractors::security::SecurityLimits,
     total_image_count: &'a mut usize,
     total_table_count: &'a mut usize,
 }
 
-/// Render, record, and structure-build a single slide, exactly as
+/// Render and record a single slide, exactly as
 /// `extract_pptx_from_container`'s loop body did inline before this was
 /// split out.
 fn process_one_slide<R: std::io::Read + std::io::Seek>(
@@ -441,7 +438,7 @@ fn process_one_slide<R: std::io::Read + std::io::Seek>(
     iterator: &mut SlideIterator<R>,
     ctx: &mut SlideProcessingContext,
     warnings: &mut Vec<ProcessingWarning>,
-) {
+) -> Result<()> {
     let byte_start = if ctx.page_config.is_some() {
         ctx.content_builder.start_slide(slide.slide_number)
     } else {
@@ -464,7 +461,7 @@ fn process_one_slide<R: std::io::Read + std::io::Seek>(
     }
 
     let image_indices = if ctx.config.extract_images {
-        extract_slide_images(&slide, iterator, ctx.extracted_images, warnings)
+        extract_slide_images(&slide, iterator, ctx.extracted_images, ctx.security_limits, warnings)?
     } else {
         Vec::new()
     };
@@ -488,15 +485,12 @@ fn process_one_slide<R: std::io::Read + std::io::Seek>(
         );
     }
 
-    if let Some(builder) = ctx.doc_builder.as_mut() {
-        build_slide_structure(&slide, builder, ctx.image_index_counter);
-    }
-
     collect_slide_hyperlinks(&slide, ctx.collected_hyperlinks);
     collect_slide_formulas(&slide, ctx.collected_formulas);
 
     *ctx.total_image_count += slide.image_count();
     *ctx.total_table_count += slide.table_count();
+    Ok(())
 }
 
 /// Parser config plus every non-slide part read from a PPTX container: core/app/custom
@@ -524,12 +518,16 @@ fn gather_pptx_container_metadata<R: std::io::Read + std::io::Seek>(
         ..Default::default()
     };
 
-    let (metadata, office_metadata) = extract_metadata(&mut container.archive, warnings);
+    let (metadata, office_metadata) = extract_metadata(&mut container.package, warnings)?;
     let notes = extract_all_notes(container, warnings)?;
     let section_names = extract_section_names(container)?;
 
-    let slide_paths_for_comments = container.slide_paths().to_vec();
-    let revisions = comments::extract_comments(container, &slide_paths_for_comments, warnings);
+    let revisions = if options.include_comments {
+        let slide_paths_for_comments = container.slide_paths().to_vec();
+        comments::extract_comments(container, &slide_paths_for_comments, warnings)?
+    } else {
+        None
+    };
 
     Ok((config, metadata, office_metadata, notes, section_names, revisions))
 }
@@ -542,11 +540,13 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<PptxInternalExtraction> {
     enforce_slide_limit(container.slide_paths().len(), options.max_pages)?;
+    for message in container.take_slide_order_warnings() {
+        push_warning(warnings, "pptx", message);
+    }
 
     let page_config = options.page_config.as_ref();
-    let include_structure = options.include_structure;
 
-    let (config, metadata, office_metadata, notes, section_names, revisions) =
+    let (config, mut metadata, mut office_metadata, notes, section_names, mut revisions) =
         gather_pptx_container_metadata(&mut container, options, warnings)?;
 
     let mut iterator = SlideIterator::new(container);
@@ -565,12 +565,6 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
     let mut extracted_images = Vec::new();
     let mut collected_hyperlinks: Vec<(String, Option<String>)> = Vec::new();
     let mut collected_formulas: Vec<(String, bool)> = Vec::new();
-    let mut doc_builder = if include_structure {
-        Some(DocumentStructureBuilder::new().source_format("pptx"))
-    } else {
-        None
-    };
-    let mut image_index_counter: u32 = 0;
 
     let mut ctx = SlideProcessingContext {
         notes: &notes,
@@ -579,25 +573,44 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
         page_config,
         render_content: render_content || page_config.is_some(),
         content_builder: &mut content_builder,
-        doc_builder: &mut doc_builder,
-        image_index_counter: &mut image_index_counter,
         slide_contents: &mut slide_contents,
         collected_hyperlinks: &mut collected_hyperlinks,
         collected_formulas: &mut collected_formulas,
         extracted_images: &mut extracted_images,
+        security_limits: &options.security_limits,
         total_image_count: &mut total_image_count,
         total_table_count: &mut total_table_count,
     };
+    let mut skipped_slides = Vec::new();
     while let Some(slide) = iterator.next_slide(warnings)? {
         crate::cancellation::check_stopped(cancel)?;
-        process_one_slide(slide, &mut iterator, &mut ctx, warnings);
+        if slide.hidden && !options.include_hidden_text {
+            skipped_slides.push(slide.slide_number);
+            continue;
+        }
+        process_one_slide(slide, &mut iterator, &mut ctx, warnings)?;
     }
 
     let (content, boundaries, page_contents) = content_builder.build();
     let (page_contents, page_structure) =
         build_page_structure(slide_count, boundaries, page_contents, &extracted_images);
 
-    let document = doc_builder.map(|b| b.build()).filter(|d| !d.is_empty());
+    let skipped_embeddings = if skipped_slides.is_empty() {
+        Some(Default::default())
+    } else {
+        drop_skipped_slide_titles(&mut metadata, &mut office_metadata, &skipped_slides, slide_count);
+        embeddings::skipped_slide_embeddings(iterator.container_mut(), &skipped_slides)
+    };
+
+    // Comments are read before the slides say which of them are hidden.
+    if let Some(revisions) = revisions.as_mut() {
+        revisions.retain(|revision| {
+            !matches!(
+                revision.anchor,
+                Some(RevisionAnchor::Slide { index }) if skipped_slides.binary_search(&(index as u32 + 1)).is_ok()
+            )
+        });
+    }
 
     Ok(PptxInternalExtraction {
         result: PptxExtractionResult {
@@ -609,7 +622,6 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
             images: extracted_images,
             page_structure,
             page_contents,
-            document,
             hyperlinks: collected_hyperlinks.into_iter().map(Into::into).collect(),
             office_metadata,
             revisions,
@@ -617,65 +629,9 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
         slide_contents,
         formulas: collected_formulas,
         plain_output: options.plain,
+        skipped_slides,
+        skipped_embeddings,
     })
-}
-
-/// Build annotations from a sequence of text runs, tracking byte offsets.
-///
-/// Returns the concatenated plain text, the corresponding annotations, and the
-/// LaTeX of the math runs. Math leaves the text so the caller can emit it as a
-/// formula node, the shape DOCX uses for math runs inside a paragraph.
-fn runs_to_text_and_annotations(runs: &[Run]) -> (String, Vec<TextAnnotation>, Vec<String>) {
-    let mut text = String::new();
-    let mut annotations = Vec::new();
-    let formulas = runs_math(runs).map(|(latex, _)| latex.clone()).collect();
-
-    for run in runs {
-        if run.math_latex.is_some() {
-            continue;
-        }
-
-        let run_text = run.extract();
-        if run_text.is_empty() {
-            continue;
-        }
-
-        if !text.is_empty() {
-            let ends_ws = text.ends_with(|c: char| c.is_whitespace());
-            let starts_ws = run_text.starts_with(|c: char| c.is_whitespace());
-            if !ends_ws && !starts_ws {
-                text.push(' ');
-            }
-        }
-
-        let start = text.len() as u32;
-        text.push_str(&run_text);
-        let end = text.len() as u32;
-
-        if run.formatting.bold {
-            annotations.push(builder::bold(start, end));
-        }
-        if run.formatting.italic {
-            annotations.push(builder::italic(start, end));
-        }
-        if run.formatting.underlined {
-            annotations.push(builder::underline(start, end));
-        }
-        if run.formatting.strikethrough {
-            annotations.push(builder::strikethrough(start, end));
-        }
-        if let Some(sz) = run.formatting.font_size {
-            let pts = sz as f64 / 100.0;
-            let value = if pts.fract() == 0.0 {
-                format!("{}pt", pts as u32)
-            } else {
-                format!("{:.1}pt", pts)
-            };
-            annotations.push(builder::font_size(start, end, &value));
-        }
-    }
-
-    (text, annotations, formulas)
 }
 
 /// Convert an `ElementPosition` with dimensions to a `BoundingBox`.
@@ -692,166 +648,6 @@ fn position_to_bbox(pos: &elements::ElementPosition) -> Option<BoundingBox> {
         x1: (pos.x + pos.cx) as f64 / EMU_PER_PT,
         y1: (pos.y + pos.cy) as f64 / EMU_PER_PT,
     })
-}
-
-/// Push a text element as either the slide's first heading (title-like text,
-/// only the first one wins) or a paragraph, with its formula runs pushed
-/// separately and its dominant language recorded as a paragraph attribute.
-fn push_text_element(
-    doc_builder: &mut DocumentStructureBuilder,
-    text: &elements::TextElement,
-    bbox: Option<BoundingBox>,
-    first_title_seen: &mut bool,
-) {
-    let (plain_text, annotations, formulas) = runs_to_text_and_annotations(&text.runs);
-    for formula in &formulas {
-        doc_builder.push_formula(formula, None);
-    }
-    let normalized = plain_text.replace('\n', " ");
-    let is_title_elem = text.is_title || (normalized.len() < 100 && !normalized.trim().is_empty());
-
-    if is_title_elem && !*first_title_seen {
-        *first_title_seen = true;
-        doc_builder.push_heading(1, normalized.trim(), None, bbox);
-    } else if !plain_text.trim().is_empty() {
-        let node_idx = doc_builder.push_paragraph(&plain_text, annotations, None, bbox);
-
-        if let Some(lang) = text.runs.iter().find_map(|r| {
-            let l = &r.formatting.lang;
-            if l.is_empty() { None } else { Some(l.clone()) }
-        }) {
-            let mut attrs = AHashMap::new();
-            attrs.insert("lang".to_string(), lang);
-            doc_builder.set_attributes(node_idx, attrs);
-        }
-    }
-}
-
-fn push_table_element(doc_builder: &mut DocumentStructureBuilder, table: &elements::TableElement) {
-    let cells: Vec<Vec<String>> = table
-        .rows
-        .iter()
-        .map(|row| {
-            row.cells
-                .iter()
-                .map(|cell| join_runs_with_spacing(&cell.runs, Run::extract))
-                .collect()
-        })
-        .collect();
-    if !cells.is_empty() {
-        doc_builder.push_table_from_cells(&cells, None, table.first_row_is_header);
-    }
-}
-
-fn push_list_element(doc_builder: &mut DocumentStructureBuilder, list: &elements::ListElement) {
-    if list.items.is_empty() {
-        return;
-    }
-    let is_ordered = list.items.first().is_some_and(|item| item.is_ordered);
-    let list_node = doc_builder.push_list(is_ordered, None);
-    for item in &list.items {
-        let (item_text, formulas) = runs_to_text_and_math(&item.runs);
-        for formula in &formulas {
-            doc_builder.push_formula(formula, None);
-        }
-        if !item_text.trim().is_empty() {
-            doc_builder.push_list_item(list_node, item_text.trim(), Vec::new(), None);
-        }
-    }
-}
-
-fn push_image_element(
-    doc_builder: &mut DocumentStructureBuilder,
-    img_ref: &elements::ImageReference,
-    bbox: Option<BoundingBox>,
-    image_index_counter: &mut u32,
-) {
-    let desc = img_ref.description.as_deref().or({
-        if img_ref.target.is_empty() {
-            None
-        } else {
-            Some(img_ref.target.as_str())
-        }
-    });
-    doc_builder.push_image(desc, Some(*image_index_counter), None, bbox);
-    *image_index_counter += 1;
-}
-
-/// Populate the document structure builder for a single slide.
-fn build_slide_structure(
-    slide: &elements::Slide,
-    doc_builder: &mut DocumentStructureBuilder,
-    image_index_counter: &mut u32,
-) {
-    let sorted_indices = reading_order(&slide.elements);
-
-    let slide_title = sorted_indices
-        .iter()
-        .find_map(|&idx| {
-            if let SlideElement::Text(text, _) = &slide.elements[idx]
-                && text.is_title
-            {
-                let plain = join_runs_with_spacing(&text.runs, Run::extract);
-                if !plain.trim().is_empty() {
-                    return Some(plain.trim().to_string());
-                }
-            }
-            None
-        })
-        .or_else(|| {
-            sorted_indices.iter().find_map(|&idx| {
-                if let SlideElement::Text(text, _) = &slide.elements[idx] {
-                    let plain = join_runs_with_spacing(&text.runs, Run::extract);
-                    let normalized = plain.replace('\n', " ");
-                    if normalized.len() < 100 && !normalized.trim().is_empty() {
-                        return Some(normalized.trim().to_string());
-                    }
-                }
-                None
-            })
-        });
-
-    doc_builder.push_slide(slide.slide_number, slide_title.as_deref());
-
-    let mut first_title_seen = false;
-
-    for &idx in &sorted_indices {
-        let elem = &slide.elements[idx];
-        let pos = elem.position();
-        let bbox = position_to_bbox(&pos);
-
-        match elem {
-            SlideElement::Text(text, _) => {
-                push_text_element(doc_builder, text, bbox, &mut first_title_seen);
-            }
-            SlideElement::Table(table, _) => {
-                push_table_element(doc_builder, table);
-            }
-            SlideElement::List(list, _) => {
-                push_list_element(doc_builder, list);
-            }
-            SlideElement::Image(img_ref, _) => {
-                push_image_element(doc_builder, img_ref, bbox, image_index_counter);
-            }
-            SlideElement::Chart(chart_ref, _) => {
-                if let Some(text) = chart_ref.resolved_text.as_deref()
-                    && !text.trim().is_empty()
-                {
-                    doc_builder.push_paragraph(text, vec![], None, bbox);
-                }
-            }
-            SlideElement::SmartArt(diagram_ref, _) => {
-                if let Some(text) = diagram_ref.resolved_text.as_deref()
-                    && !text.trim().is_empty()
-                {
-                    doc_builder.push_paragraph(text, vec![], None, bbox);
-                }
-            }
-            SlideElement::Unknown => {}
-        }
-    }
-
-    doc_builder.exit_container();
 }
 
 /// Collect hyperlinks from all runs in a slide by resolving `hlinkClick` rIds
@@ -922,19 +718,6 @@ fn collect_slide_formulas(slide: &elements::Slide, out: &mut Vec<(String, bool)>
             _ => {}
         }
     }
-}
-
-/// Split a run sequence into its text and the LaTeX of its math runs.
-fn runs_to_text_and_math(runs: &[Run]) -> (String, Vec<String>) {
-    let text = join_runs_with_spacing(runs, |run| {
-        if run.math_latex.is_some() {
-            String::new()
-        } else {
-            run.extract()
-        }
-    });
-    let formulas = runs_math(runs).map(|(latex, _)| latex.clone()).collect();
-    (text, formulas)
 }
 
 #[cfg(test)]

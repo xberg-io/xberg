@@ -235,7 +235,12 @@ impl PageOcrContext<'_> {
             }
         }
 
-        if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+        if config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+        {
             return Err(crate::XbergError::Cancelled.into());
         }
 
@@ -310,7 +315,11 @@ impl PageOcrContext<'_> {
                 #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
                 let retained = None;
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                if !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+                if !config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .is_some_and(|token| token.is_cancelled())
                     && public_ocr_pages.get(&page_number).is_none_or(|doc| {
                         doc.tables.is_empty() && super::symbol_noise_lines::elements_are_prunable(doc)
                     })

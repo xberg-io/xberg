@@ -60,7 +60,9 @@ pub use config::{PaddleInferenceBackend, PaddleLanguage, PaddleOcrConfig};
 pub use model_manager::{ModelPaths, RecModelPaths, ResolvedRecModel, SharedModelPaths};
 
 #[cfg(paddle_ocr)]
-pub use model_manager::{ModelCacheStats, ModelManager, ModelManifestEntry};
+pub use crate::models::ModelManifestEntry;
+#[cfg(paddle_ocr)]
+pub use model_manager::{ModelCacheStats, ModelManager};
 
 /// Supported languages for PaddleOCR.
 ///

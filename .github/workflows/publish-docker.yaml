@@ -766,6 +766,118 @@ jobs:
         if: ${{ steps.check.outputs.push == 'true' }}
         run: docker buildx imagetools inspect ${{ matrix.image }}:${{ needs.prepare.outputs.version }}${{ matrix.tag_suffix }}
 
+      - name: Record manifest digest
+        if: ${{ steps.check.outputs.push == 'true' }}
+        env:
+          REFERENCE: ${{ matrix.image }}:${{ needs.prepare.outputs.version }}${{ matrix.tag_suffix }}
+        run: |
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect "$REFERENCE" --format '{{.Manifest.Digest}}')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no manifest digest for $REFERENCE: '$digest'"; exit 1; }
+          mkdir -p /tmp/manifest-digest
+          printf '%s\n' "$digest" > /tmp/manifest-digest/digest
+
+      # `overwrite` lets a re-run of this job replace the file its earlier attempt uploaded. ~keep
+      - name: Upload manifest digest
+        if: ${{ steps.check.outputs.push == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: manifest-digest-${{ matrix.variant }}
+          path: /tmp/manifest-digest/digest
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  # Keyless (Sigstore OIDC) signatures over each pushed multi-arch manifest, keyed on its digest.
+  # Both tags of a family share that digest, so one signature covers both. Only this job and the
+  # chart publish may mint an OIDC token. Not gated on merge-docker's aggregate result, for the
+  # reason given above chart-images: a variant that is due but was not pushed fails its own leg.
+  # Recovery from a failed signature is "Re-run failed jobs" while the digest artifact is retained, or a dispatch with
+  # force_republish. A plain redispatch finds the tags, skips every leg and stays green without signing: only a
+  # manifest pushed by the same run is signed, never whatever a tag happens to point at. ~keep
+  sign-docker:
+    name: Sign ${{ matrix.variant }} manifest
+    needs:
+      - prepare
+      - check-docker
+      - merge-docker
+    if: ${{ !cancelled() && needs.prepare.outputs.release_docker == 'true' && needs.prepare.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: core, image: ghcr.io/xberg-io/xberg, tag_suffix: "-core" }
+          - { variant: full, image: ghcr.io/xberg-io/xberg, tag_suffix: "" }
+          - { variant: core-best, image: ghcr.io/xberg-io/xberg, tag_suffix: "-core-best" }
+          - { variant: full-best, image: ghcr.io/xberg-io/xberg, tag_suffix: "-best" }
+          - { variant: cli, image: ghcr.io/xberg-io/xberg-cli, tag_suffix: "" }
+    steps:
+      - name: Decide whether to sign
+        id: gate
+        env:
+          FORCE: ${{ needs.prepare.outputs.force_republish }}
+          VARIANT: ${{ matrix.variant }}
+          CORE_EXISTS: ${{ needs.check-docker.outputs.core_exists }}
+          FULL_EXISTS: ${{ needs.check-docker.outputs.full_exists }}
+          CORE_BEST_EXISTS: ${{ needs.check-docker.outputs.core_best_exists }}
+          FULL_BEST_EXISTS: ${{ needs.check-docker.outputs.full_best_exists }}
+          CLI_EXISTS: ${{ needs.check-docker.outputs.cli_exists }}
+        run: |
+          go=false
+          if [ "$FORCE" = "true" ]; then
+            go=true
+          else
+            case "$VARIANT" in
+              core) if [ "$CORE_EXISTS" != "true" ]; then go=true; fi ;;
+              full) if [ "$FULL_EXISTS" != "true" ]; then go=true; fi ;;
+              core-best) if [ "$CORE_BEST_EXISTS" != "true" ]; then go=true; fi ;;
+              full-best) if [ "$FULL_BEST_EXISTS" != "true" ]; then go=true; fi ;;
+              cli)  if [ "$CLI_EXISTS"  != "true" ]; then go=true; fi ;;
+            esac
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
+      # Fails when the artifact is missing: a variant that was due must not go unsigned silently. ~keep
+      - name: Download manifest digest
+        if: ${{ steps.gate.outputs.go == 'true' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: manifest-digest-${{ matrix.variant }}
+          path: /tmp/manifest-digest
+
+      - name: Log in to GitHub Container Registry
+        if: ${{ steps.gate.outputs.go == 'true' }}
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        if: ${{ steps.gate.outputs.go == 'true' }}
+        # cosign-installer has no v4 major tag. v4 defaults to cosign 3, whose bundle-format signatures the Artifact Hub
+        # "Signed" label has not been verified against, so stay on cosign 2 (legacy .sig format). ~keep
+        uses: sigstore/cosign-installer@v4.1.4
+        with:
+          cosign-release: v2.6.5
+
+      - name: Sign image (cosign keyless)
+        if: ${{ steps.gate.outputs.go == 'true' }}
+        env:
+          COSIGN_YES: "true"
+          IMAGE: ${{ matrix.image }}
+          TAG: ${{ needs.prepare.outputs.version }}${{ matrix.tag_suffix }}
+        run: |
+          set -euo pipefail
+          digest="$(cat /tmp/manifest-digest/digest)"
+          echo "Signing ${IMAGE}@${digest}, published as ${TAG}"
+          cosign sign "${IMAGE}@${digest}"
+
   # merge-docker is a single matrix job, so one failed leg fails its aggregate result. The cli
   # leg routinely does (cli/amd64 hits the 120 min build timeout, "Verify digests present"
   # then rejects the lone arm64 digest), which skipped the chart for v1.3.6-v1.3.8 while the

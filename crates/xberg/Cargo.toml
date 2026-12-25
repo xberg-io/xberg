@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 116 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
+description = "High-performance document intelligence library for Rust. Extract text, metadata, and structured data from PDFs, Office documents, images, and 127 formats and 426 programming languages via tree-sitter code intelligence with async/sync APIs."
 license.workspace = true
 repository = "https://github.com/xberg-io/xberg"
 homepage = "https://xberg.io"
@@ -61,6 +61,7 @@ include = [
   "!/src/extractors/security/tests.rs",
   "!/src/extractors/security_tests.rs",
   "!/src/extractors/structured/tests.rs",
+  "!/src/extractors/wordperfect/list_tests.rs",
   "!/src/extractors/wordperfect/tests.rs",
   "!/src/language_detection/tests.rs",
   "!/src/layout/models/tatr/tests.rs",
@@ -86,6 +87,10 @@ include = [
   "!/src/pdf/testdata/**",
   "!/src/text/testdata/**",
 ]
+
+[package.metadata.docs.rs]
+features = ["full", "prometheus"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [package.metadata.cargo-machete]
 # Only crates that are genuinely never named in Rust source belong here. Deps that are
@@ -171,7 +176,6 @@ office = [
     "dep:biblatex",
     "dep:biblib",
     "dep:unicode-normalization",
-    "dep:org",
     "dep:dbase",
     "dep:typst-syntax",
     "dep:mathemascii",
@@ -199,7 +203,7 @@ email = [
     "dep:codepage",
     "html",
 ]
-html = ["dep:html-to-markdown-rs", "dep:v_htmlescape"]
+html = ["dep:html-to-markdown-rs"]
 xml = ["dep:quick-xml", "dep:roxmltree"]
 archives = ["dep:zip", "dep:tar", "dep:sevenz-rust2", "dep:flate2"]
 sqlite = ["dep:rusqlite", "tokio-runtime"]
@@ -567,6 +571,7 @@ transcription = [
     "dep:sha2",
     "dep:fs2",
     "dep:symphonia",
+    "dep:symphonia-opus",
     "dep:lofty",
     "dep:tokenizers",
     "ort-bundled",
@@ -659,8 +664,7 @@ stopwords = []
 quality = ["dep:unicode-normalization", "dep:chardetng", "stopwords", "heuristics"]
 
 # Cloud-upstreamed infrastructure (pure-Rust; see gap-closing plan). Generic overridable
-# defaults only — no domain knowledge. `heuristics` text-layer detection is gated separately
-# under `heuristics-pdf`.
+# defaults only — no domain knowledge.
 enrichment = []
 heuristics = []
 
@@ -703,10 +707,8 @@ ner-onnx = [
 ]
 
 presets = [
-    "dep:include_dir",
     "dep:jsonschema",
-    "dep:sha2",
-] # Preset format + registry + loader + resolver; pure-Rust.
+] # JSON-schema validation and finalization for structured extraction; pure-Rust.
 
 # Compatibility feature for public LLM structured extraction through
 # `ExtractionConfig::structured_extraction`.
@@ -744,7 +746,7 @@ qr-codes = ["dep:rqrr", "dep:image"] # Pure-Rust QR decoding via rqrr.
 # and rasterize SVG → PNG/JPEG/WebP via resvg + tiny-skia. Pure-Rust, WASM-safe.
 # Text is rendered as paths (no font lookup) because `text` / `system-fonts` features
 # are intentionally excluded to avoid native font-scanning deps.
-svg = ["dep:resvg", "dep:usvg", "image-encode"]
+svg = ["dep:resvg", "dep:usvg", "image-encode", "xml"]
 
 tower-service = ["dep:tower", "tokio-runtime"]
 url-config-types = ["dep:crawlberg"]
@@ -756,6 +758,8 @@ api = [
     "api-types",
     "tower-service",
     "dep:axum",
+    "dep:hyper",
+    "dep:hyper-util",
     "dep:jiff",
     "dep:moka",
     "dep:serde_toon_format",
@@ -768,7 +772,10 @@ api = [
     "tokio?/signal",
     "chunking",
 ]
-mcp = ["tower-service", "dep:rmcp", "dep:serde_toon_format", "tokio-runtime"]
+# The OpenWebUI and docling-serve compatible routes (`/process`, `/v1/*`). Left out of `full` and
+# `server`: the bindings do not serve. The CLI `all` feature and the published CLI builds enable it. ~keep
+api-compat = ["api"]
+mcp = ["api-types", "tower-service", "dep:rmcp", "dep:serde_toon_format", "tokio-runtime"]
 mcp-http = ["mcp", "api"]
 
 # ~keep Forward otel to optional sibling libs that expose it (weak `?` so enabling otel
@@ -1380,7 +1387,9 @@ hayro-jpeg2000 = { version = "0.6.0", default-features = false, features = ["std
 heifer = { version = "1.7.0", default-features = false, features = ["avif", "encoder"], optional = true }
 hex = { workspace = true }
 html-escape = { version = "0.3.1", optional = true }
-html-to-markdown-rs = { workspace = true, features = ["inline-images", "metadata"], optional = true }
+html-to-markdown-rs = { workspace = true, features = ["inline-images", "metadata", "visitor"], optional = true }
+hyper = { version = "1", features = ["server", "http1"], optional = true }
+hyper-util = { version = "0.1", features = ["tokio", "service", "server-graceful", "http1"], optional = true }
 icu_provider = { version = "2", features = ["sync"], optional = true }
 icu_segmenter = { version = "2", optional = true }
 image = { workspace = true, default-features = false, features = [
@@ -1393,7 +1402,6 @@ image = { workspace = true, default-features = false, features = [
     "pnm",
     "rayon",
 ], optional = true }
-include_dir = { version = "0.7", optional = true }
 indexmap = "2.15.0"
 infer = "0.22.0"
 itertools = { workspace = true, optional = true }
@@ -1440,7 +1448,6 @@ opentelemetry-prometheus = { version = "0.33", optional = true }
 # declaring it as a dev-dependency instead would compile the whole SDK for every test
 # build, including the ones with `otel` off.
 opentelemetry_sdk = { version = "0.33", features = ["rt-tokio", "testing"], optional = true }
-org = { version = "0.3", optional = true }
 # ort 2.0.0-rc.13 gates ort::ep::CoreML/CUDA/TensorRT behind same-named Cargo features
 # (previously ungated in rc.12). Do NOT blanket-enable coreml/cuda/tensorrt here: ort's
 # `download-binaries` (`ort-bundled`) branches on
@@ -1501,17 +1508,23 @@ snap = { version = "1.1", optional = true }
 # The character similarity that tells an OCR row that misreads a native row from another row. ~keep
 strsim = { version = "0.11.1", optional = true }
 strum = { version = "0.28", features = ["derive"], optional = true }
-# Symphonia: pure-Rust audio decoder for mp3, wav, m4a/mp4, webm etc.
+# Symphonia: pure-Rust audio decoder for mp3, wav, m4a/mp4, webm, ogg etc.
 # MPL-2.0 (file-scoped copyleft, safe for our use). Exception granted in deny.toml.
 symphonia = { version = "0.6", optional = true, default-features = false, features = [
     "aac",
     "adpcm",
     "isomp4",
     "mkv",
+    "mp1",
+    "mp2",
     "mp3",
+    "ogg",
     "pcm",
+    "vorbis",
     "wav",
 ] }
+# Opus decoder for Symphonia, which ships none. MPL-2.0, exception granted in deny.toml.
+symphonia-opus = { version = "0.1.3", optional = true }
 tar = { version = "^0.4", optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror = { workspace = true }
@@ -1553,7 +1566,6 @@ urlencoding = { version = "2", optional = true }
 usvg = { workspace = true, optional = true }
 utoipa = { version = "6.0", features = ["axum_extras"], optional = true }
 uuid = { version = "1", features = ["v4"], optional = true }
-v_htmlescape = { version = "1.1", optional = true }
 web-time = "1.1"
 whatlang = { version = "0.18.0", optional = true }
 xberg-gliner = { workspace = true, optional = true }
@@ -1794,6 +1806,10 @@ xberg-child-test = { workspace = true }
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2"] }
 
 [[test]]
+name = "api_compat_metrics"
+required-features = ["api", "otel", "tokio-runtime"]
+
+[[test]]
 name = "table_markdown_corpus_golden"
 required-features = ["formats"]
 
@@ -1832,6 +1848,10 @@ required-features = ["structured", "pdf"]
 [[test]]
 name = "llm_response_byte_cap"
 required-features = ["structured"]
+
+[[test]]
+name = "llm_client_seam"
+required-features = ["liter-llm", "tokio-runtime"]
 
 # Each test in this target needs one stage feature. Naming them here makes `--test` fail instead of
 # running zero tests when a feature set loses one. ~keep
@@ -1910,6 +1930,26 @@ required-features = ["heic"]
 name = "redaction_literals"
 harness = false
 required-features = ["redaction", "tokio-runtime"]
+
+[[bench]]
+name = "render_formats"
+harness = false
+required-features = ["tokio-runtime"]
+
+[[bench]]
+name = "extraction_formats"
+harness = false
+required-features = ["office", "xml", "archives", "tokio-runtime"]
+
+[[bench]]
+name = "cache_hit"
+harness = false
+required-features = ["tokio-runtime"]
+
+[[bench]]
+name = "embedding_batch"
+harness = false
+required-features = ["static-embeddings", "tokio-runtime"]
 
 [lints]
 workspace = true

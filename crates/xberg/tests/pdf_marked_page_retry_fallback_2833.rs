@@ -24,8 +24,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use xberg::core::config::{ConcurrencyConfig, PageConfig};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::cancellation::ExtractOptions;
+use xberg::core::config::PageConfig;
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
 
@@ -238,7 +239,7 @@ fn script(pages: &[(ScriptKey, &[Read])]) -> HashMap<ScriptKey, Vec<Read>> {
 
 /// Runs the whole-document read and the marked-page retry of `source` with a Latin-only first
 /// stage whose backend is `backend`, through the public API. `max_threads` pins the extraction's
-/// concurrency (`ConcurrencyConfig::max_threads`); `None` leaves the automatic budget.
+/// concurrency (`ExtractOptions::max_threads`); `None` leaves the automatic budget.
 fn read(source: &[u8], backend: Arc<ByRaster>) -> ExtractedDocument {
     read_pinned(source, backend, None)
 }
@@ -253,7 +254,7 @@ fn try_read_pinned(
     max_threads: Option<usize>,
 ) -> xberg::Result<ExtractedDocument> {
     let _guard = Guard;
-    register_ocr_backend(backend).unwrap();
+    replace_ocr_backend(backend).unwrap();
     let pipeline = serde_json::json!({"stages": [
         {"backend": "tesseract", "priority": 100, "language": ["khm"]},
     ]});
@@ -268,13 +269,13 @@ fn try_read_pinned(
             pipeline: Some(serde_json::from_value(pipeline).unwrap()),
             ..Default::default()
         }),
-        concurrency: max_threads.map(|threads| ConcurrencyConfig {
-            max_threads: Some(threads),
-            max_concurrent_ocr: None,
-        }),
         ..Default::default()
     };
-    helpers::extract_bytes_document_blocking(source, "application/pdf", &config)
+    let options = match max_threads {
+        Some(threads) => ExtractOptions::new().with_max_threads(threads),
+        None => ExtractOptions::new(),
+    };
+    helpers::extract_bytes_document_with_options_blocking(source, "application/pdf", &config, &options)
 }
 
 fn warnings_containing<'a>(document: &'a ExtractedDocument, needle: &str) -> Vec<&'a str> {

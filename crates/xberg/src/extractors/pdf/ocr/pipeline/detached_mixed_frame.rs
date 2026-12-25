@@ -11,7 +11,6 @@ pub(super) fn supports(config: &crate::core::config::ExtractionConfig, page_coun
     }
     page_count == Some(1)
         && config.ocr.as_ref().is_none_or(|ocr| ocr.auto_rotate.is_none())
-        && !config.use_cache
         && config.output_format == crate::core::config::OutputFormat::Plain
         && config.content_filter.is_none()
         && !crate::image::dpi::images_block_is_set(config.images.as_ref())
@@ -287,7 +286,7 @@ mod tests {
     };
 
     #[test]
-    fn only_uncached_single_page_plain_structure_is_supported() {
+    fn only_single_page_plain_structure_is_supported() {
         let mut config = ExtractionConfig {
             use_cache: false,
             include_document_structure: true,
@@ -298,8 +297,7 @@ mod tests {
         assert!(!supports(&config, Some(2)));
         assert!(!supports(&config, None));
         config.use_cache = true;
-        assert!(!supports(&config, Some(1)));
-        config.use_cache = false;
+        assert!(supports(&config, Some(1)), "caching must not change the route");
         config.output_format = OutputFormat::Markdown;
         assert!(!supports(&config, Some(1)));
     }

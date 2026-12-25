@@ -206,7 +206,7 @@ fn pipeline_accept_score_is_not_the_same_quantity_as_page_ocr_confidence() {
 #[tokio::test]
 #[serial_test::serial]
 async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
-    use crate::core::config::{ConcurrencyConfig, OcrConfig};
+    use crate::core::config::OcrConfig;
     use crate::extractors::security::SecurityLimits;
     use crate::pdf::render::{record_render_warning, take_xberg_native_pdf_render_warnings};
     use std::sync::Arc;
@@ -221,10 +221,10 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
             backend: "cancel-counting-backend".to_string(),
             ..Default::default()
         }),
-        concurrency: Some(ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(1),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         security_limits: Some(SecurityLimits {
             max_content_size: 256 * 1024 + 6 * 12,
             ..Default::default()
@@ -274,7 +274,7 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     );
 }
 
-/// GH: `extraction_timeout_secs` firing calls `config.cancel_token.cancel()`, but the
+/// GH: `extraction_timeout_secs` firing calls `config.runtime.cancel_token.cancel()`, but the
 /// PDF OCR page fan-out in `pipeline.rs` never checked it, so already-spawned per-page
 /// OCR work kept running after the caller had already received a `Timeout` error --
 /// burning CPU and holding the shared Tesseract concurrency permits, degrading
@@ -302,7 +302,7 @@ async fn extract_with_ocr_skips_backend_calls_when_cancel_token_is_already_cance
             backend: "cancel-counting-backend".to_string(),
             ..Default::default()
         }),
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
 
@@ -357,7 +357,6 @@ async fn extract_with_ocr_calls_backend_for_every_page_when_not_cancelled() {
             backend: "cancel-counting-backend".to_string(),
             ..Default::default()
         }),
-        cancel_token: None,
         ..Default::default()
     };
 

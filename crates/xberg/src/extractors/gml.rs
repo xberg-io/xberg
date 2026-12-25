@@ -18,7 +18,7 @@ use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
-use crate::types::metadata::Metadata;
+use crate::types::metadata::{FormatMetadata, GmlMetadata, Metadata, finite_numbers};
 use async_trait::async_trait;
 use roxmltree::Node;
 use std::borrow::Cow;
@@ -297,7 +297,7 @@ fn build_document(content: &[u8], config: &ExtractionConfig) -> Result<InternalD
         )));
     }
 
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = SecurityBudget::from_limits(limits).with_cancel(config.runtime.cancel_token.as_ref());
     let mut builder = InternalDocumentBuilder::new("gml");
     builder.set_mime_type(GML_MIME_TYPE);
     let mut warnings = Vec::new();
@@ -366,24 +366,25 @@ fn build_document(content: &[u8], config: &ExtractionConfig) -> Result<InternalD
         crate::core::diagnostics::push_lossy_decode_warning(&mut warnings, WARNING_SOURCE, "GML source");
     }
 
-    let mut metadata = Metadata {
+    let counts =
+        |counts: BTreeMap<String, usize>| counts.into_iter().map(|(kind, count)| (kind, count as u64)).collect();
+    builder.set_metadata(Metadata {
         title: name,
         subject: description,
+        format: Some(FormatMetadata::Gml(GmlMetadata {
+            root_element: root.tag_name().name().to_string(),
+            reference_systems: reference_systems.into_iter().collect(),
+            envelope_reference_system: envelope.as_ref().and_then(|envelope| envelope.reference_system.clone()),
+            bounds: envelope
+                .as_ref()
+                .and_then(|envelope| envelope.bounds)
+                .and_then(finite_numbers),
+            feature_count: nodes.len() as u64,
+            feature_types: counts(type_counts),
+            geometry_types: counts(geometry_counts),
+        })),
         ..Default::default()
-    };
-    metadata.additional.insert(
-        Cow::Borrowed("gml_summary"),
-        serde_json::json!({
-            "root_element": root.tag_name().name(),
-            "reference_systems": reference_systems,
-            "envelope_reference_system": envelope.as_ref().and_then(|envelope| envelope.reference_system.clone()),
-            "bounds": envelope.as_ref().and_then(|envelope| envelope.bounds),
-            "feature_count": nodes.len(),
-            "feature_types": type_counts,
-            "geometry_types": geometry_counts,
-        }),
-    );
-    builder.set_metadata(metadata);
+    });
     for warning in warnings {
         builder.add_warning(warning);
     }
@@ -415,14 +416,6 @@ impl Plugin for GmlExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts reference systems, envelope, feature types and properties from GML files"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -437,6 +430,10 @@ impl InternalDocumentExtractor for GmlExtractor {
         let mut doc = build_document(content, config)?;
         doc.mime_type = mime_type.to_string();
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {

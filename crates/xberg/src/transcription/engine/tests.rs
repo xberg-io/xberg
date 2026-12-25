@@ -29,7 +29,7 @@ fn transcription_sessions_pool_with_shared_weights_and_initializers() {
         crate::ort_pool::test_support::tiny_initializer_model_bytes(8, 2.0),
     )
     .unwrap();
-    let pool = build_session_pool(&model_path).expect("a two-session pool must build");
+    let pool = build_session_pool(&model_path, None).expect("a two-session pool must build");
     assert_eq!(pool.len(), 2);
     assert!(pool.prepacked_weights().is_some());
     assert_eq!(pool.shared_initializer_count(), 1);
@@ -39,6 +39,63 @@ fn transcription_sessions_pool_with_shared_weights_and_initializers() {
         !std::ptr::eq(&*first, &*second),
         "two concurrent callers must get two pooled sessions"
     );
+}
+
+#[cfg(not(feature = "cuda"))]
+#[test]
+fn an_explicit_provider_this_build_lacks_fails_the_engine_load() {
+    let name = "an_explicit_provider_this_build_lacks_fails_the_engine_load";
+    if crate::ort_discovery::test_ort_environment(name).is_none() {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let paths = WhisperEngine::tiny_model_paths(directory.path()).expect("tiny model files");
+    let cuda = AccelerationConfig {
+        provider: crate::ExecutionProviderType::Cuda,
+        device_id: 0,
+    };
+
+    let Err(error) = WhisperEngine::load(&paths, Some(&cuda)) else {
+        panic!("a CUDA request loaded on a build without CUDA");
+    };
+
+    assert_eq!(
+        error.to_string(),
+        "ONNX Runtime error: CUDA execution provider requested but this build was compiled without CUDA \
+         support; rebuild with the `cuda` feature."
+    );
+}
+
+struct RestoreOptions(crate::OrtSessionOptions);
+impl Drop for RestoreOptions {
+    fn drop(&mut self) {
+        crate::set_ort_session_options(&self.0);
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn sessions_build_with_every_combination_of_memory_options() {
+    let name = "sessions_build_with_every_combination_of_memory_options";
+    if crate::ort_discovery::test_ort_environment(name).is_none() {
+        return;
+    }
+    let _restore = RestoreOptions(crate::ort_session_options());
+    let directory = tempfile::tempdir().unwrap();
+    let paths = WhisperEngine::tiny_model_paths(directory.path()).expect("tiny model files");
+
+    for (memory_pattern, cpu_arena) in [(true, true), (true, false), (false, true), (false, false)] {
+        crate::set_ort_session_options(&crate::OrtSessionOptions {
+            memory_pattern,
+            cpu_arena,
+            max_threads: None,
+        });
+        crate::ort_options::APPLIED_MEMORY_OPTIONS.with(|applied| applied.borrow_mut().clear());
+        let pool = build_session_pool(&paths.encoder, None).expect("a session must build");
+        assert!(!pool.acquire().inputs().is_empty());
+        let applied = crate::ort_options::APPLIED_MEMORY_OPTIONS.with(|applied| applied.take());
+        assert_eq!(applied, vec![(memory_pattern, cpu_arena)]);
+    }
 }
 
 #[test]
@@ -73,16 +130,46 @@ fn greedy_argmax_last_preserves_last_tie_and_rank_errors() {
 }
 
 #[test]
-fn cloned_decoder_state_preserves_tensor_shape_and_values() {
-    let values = vec![1.0_f32, -2.0, 3.0, 4.0];
-    let tensor = Array3::from_shape_vec((1, 2, 2), values.clone()).unwrap();
-    let original: Value = Value::from_array(tensor).unwrap().into();
-    let cloned = clone_value_f32(&original).unwrap();
+fn a_cached_step_keeps_only_the_self_attention_cache_outputs() {
+    let names = [
+        "logits",
+        "present.0.decoder.key",
+        "present.0.decoder.value",
+        "present.0.encoder.key",
+        "present.0.encoder.value",
+    ];
+    let outputs = names
+        .iter()
+        .map(|name| (name.to_string(), cache_branch_flag(true).unwrap()))
+        .collect();
 
-    let observed = cloned.try_extract_array::<f32>().unwrap();
-    assert_eq!(observed.shape(), &[1, 2, 2]);
-    assert_eq!(observed.iter().copied().collect::<Vec<_>>(), values);
-    assert_eq!(original.try_extract_array::<f32>().unwrap(), observed);
+    let kept: Vec<String> = updated_decoder_cache(outputs, "logits")
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+
+    assert_eq!(
+        kept,
+        vec!["past_key_values.0.decoder.key", "past_key_values.0.decoder.value"]
+    );
+}
+
+#[test]
+fn an_empty_past_takes_heads_and_head_size_from_the_declared_shape() {
+    let value = empty_past("past_key_values.0.decoder.key", &[-1, 12, -1, 64]).unwrap();
+
+    let observed = value.try_extract_array::<f32>().unwrap();
+    assert_eq!(observed.shape(), &[1, 12, 0, 64]);
+}
+
+#[test]
+fn an_empty_past_rejects_a_symbolic_head_size() {
+    let error = empty_past("past_key_values.0.decoder.key", &[-1, 12, -1, -1]).unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "tensor shape error: Unsupported shape [-1, 12, -1, -1] for decoder input past_key_values.0.decoder.key"
+    );
 }
 
 #[test]
@@ -226,8 +313,12 @@ fn tiny_whisper_engine(owner_pid: Option<u32>) -> Option<WhisperEngine> {
         LogMelFrontend::new(WHISPER_SAMPLE_RATE, WHISPER_N_FFT, WHISPER_HOP_LENGTH, 80).expect("mel frontend");
     Some(WhisperEngine {
         encoder: crate::ort_pool::SessionPool::with_pid_sessions(vec![session(owner_pid)?]),
-        decoder: crate::ort_pool::SessionPool::with_pid_sessions(vec![session(owner_pid)?]),
-        decoder_with_past: crate::ort_pool::SessionPool::with_pid_sessions(vec![session(owner_pid)?]),
+        decoder: Arc::new(crate::ort_pool::SessionPool::with_pid_sessions(vec![session(
+            owner_pid,
+        )?])),
+        decoder_with_past: Arc::new(crate::ort_pool::SessionPool::with_pid_sessions(vec![session(
+            owner_pid,
+        )?])),
         tokenizer,
         special_tokens,
         mel_frontend,
@@ -251,4 +342,41 @@ fn dropping_a_foreign_pid_whisper_engine_leaks_all_inherited_sessions() {
     let before = crate::fork_safety::leaked_drop_count();
     drop(own);
     assert_eq!(crate::fork_safety::leaked_drop_count(), before);
+}
+
+/// The pools built for a layout, each holding the file it was built from.
+fn built_pools(decoder: &str, decoder_with_past: &str) -> (Vec<String>, bool) {
+    let paths = WhisperModelPaths {
+        encoder: "encoder.onnx".into(),
+        decoder: decoder.into(),
+        decoder_with_past: decoder_with_past.into(),
+        tokenizer: "tokenizer.json".into(),
+        config: "config.json".into(),
+        n_mels: 80,
+    };
+    let mut built = Vec::new();
+    let (_, prompt_pool, cached_pool) = load_pools(&paths, |path| {
+        built.push(path.display().to_string());
+        Ok(path.to_path_buf())
+    })
+    .expect("pools");
+    assert_eq!(*prompt_pool, std::path::Path::new(decoder));
+    assert_eq!(*cached_pool, std::path::Path::new(decoder_with_past));
+    (built, Arc::ptr_eq(&prompt_pool, &cached_pool))
+}
+
+#[test]
+fn a_merged_decoder_is_built_once_and_shared() {
+    let (built, shared) = built_pools("decoder_merged.onnx", "decoder_merged.onnx");
+
+    assert_eq!(built, ["encoder.onnx", "decoder_merged.onnx"]);
+    assert!(shared);
+}
+
+#[test]
+fn split_decoders_are_built_separately() {
+    let (built, shared) = built_pools("decoder.onnx", "decoder_with_past.onnx");
+
+    assert_eq!(built, ["encoder.onnx", "decoder.onnx", "decoder_with_past.onnx"]);
+    assert!(!shared);
 }

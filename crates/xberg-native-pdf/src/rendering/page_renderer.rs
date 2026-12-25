@@ -13,16 +13,12 @@
     clippy::ptr_arg
 )]
 
-// TODO(xberg-io/xberg#1567): 4 cyclomatic-complexity and 108 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
 use crate::content::graphics_state::{GraphicsState, GraphicsStateStack, Matrix};
 use crate::content::operators::Operator;
-use crate::content::parser::parse_content_stream;
+use crate::content::parser::parse_content_stream_for;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
+use crate::limits::ResourceLimits;
 use crate::object::{Object, ObjectRef};
 use crate::rendering::ext_gstate::{ExtGStateFont, ParsedExtGState, parse_ext_g_state_inner};
 use crate::rendering::path_rasterizer::PathRasterizer;
@@ -170,6 +166,17 @@ pub enum ImageFormat {
     RawRgba8,
 }
 
+/// Where the renderer looks for a face when a font has no embedded program.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FontSource {
+    /// The installed system fonts, then the faces bundled with this crate.
+    #[default]
+    SystemThenBundled,
+    /// Only the faces bundled with this crate; the installed fonts are never read.
+    BundledOnly,
+}
+
 /// Options for page rendering.
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
@@ -196,6 +203,8 @@ pub struct RenderOptions {
     /// Render the page's `/CropBox` (clipped to the `/MediaBox`) instead of the whole `/MediaBox`
     /// (default: false).
     pub honor_crop_box: bool,
+    /// Where faces for non-embedded fonts come from (default: [`FontSource::SystemThenBundled`]).
+    pub font_source: FontSource,
 }
 
 impl Default for RenderOptions {
@@ -209,6 +218,7 @@ impl Default for RenderOptions {
             excluded_layers: HashSet::new(),
             scale_override: None,
             honor_crop_box: false,
+            font_source: FontSource::default(),
         }
     }
 }
@@ -459,11 +469,6 @@ pub(crate) const MAX_TYPE3_DEPTH: u32 = 8;
 /// Type 3 glyph procedures one page may run. The depth cap does not bound a glyph that shows its own
 /// font several times, which multiplies at every level.
 pub(crate) const MAX_TYPE3_GLYPHS_PER_PAGE: u32 = 50_000;
-
-/// Maximum Form XObject nesting depth. A form's own `/Resources /XObject` may
-/// name the form itself, directly or through a cycle, which would otherwise
-/// overflow the stack.
-pub(crate) const MAX_FORM_DEPTH: u32 = 16;
 
 /// Maximum tiling-pattern nesting depth: a `/PatternType 1` content stream may
 /// set the very pattern it is painting.
@@ -850,16 +855,9 @@ impl PageRenderer {
         *admitted_dpi = dpi;
         let scale = scale_at_dpi(dpi);
         let (width, height) = dimensions_at_dpi(dpi);
-        if let Some((max_edge, max_pixels)) = self.canvas_limits
-            && (width == 0
-                || height == 0
-                || width.max(height) > max_edge
-                || u64::from(width) * u64::from(height) > max_pixels)
-        {
-            return Err(Error::InvalidPdf(
-                "PDF raster exceeds the canvas geometry limits".into(),
-            ));
-        }
+        let canvas_limits = self.canvas_limits.unwrap_or_else(|| doc.limits().canvas());
+        crate::limits::check_canvas(width, height, canvas_limits)?;
+        doc.limits().check_interrupt()?;
 
         let mut pixmap =
             Pixmap::new(width, height).ok_or_else(|| Error::InvalidPdf("Failed to create pixmap".to_string()))?;
@@ -893,7 +891,7 @@ impl PageRenderer {
 
         let content_data = doc.get_page_content_shared(page_num)?;
 
-        let operators = match parse_content_stream(&content_data) {
+        let operators = match parse_content_stream_for(&content_data, doc.limits()) {
             Ok(ops) => ops,
             Err(e) => {
                 return Err(e);
@@ -923,6 +921,8 @@ impl PageRenderer {
             annotations?;
         }
         self.check_source_image_budget()?;
+        // Recovery along the way may have skipped content that was only cancelled. ~keep
+        doc.limits().check_interrupt()?;
 
         if self.masked_fallback_draws > 0 {
             tracing::warn!(
@@ -1322,7 +1322,9 @@ impl PageRenderer {
         if let Some(clip) = entry.and_then(|e| e.clip) {
             st.clip_stack[0] = Some(clip);
         }
-        for op in operators {
+        let interrupt = doc.limits().interrupt();
+        for (index, op) in operators.iter().enumerate() {
+            crate::limits::check_interrupt_at(interrupt, index)?;
             if self.image_selection.is_some_and(|(_, include)| include) {
                 if knockout::is_path_paint(op) {
                     apply_pending_clip(
@@ -2423,8 +2425,10 @@ impl PageRenderer {
         invocation: Option<FormInvocation<'_>>,
         clip_to_bbox: bool,
     ) -> Result<()> {
-        if self.form_depth >= MAX_FORM_DEPTH {
-            tracing::warn!("Form XObject nesting reached MAX_FORM_DEPTH={MAX_FORM_DEPTH}; skipping this form");
+        // A form may name itself, directly or through a cycle; the depth bound ends the recursion. ~keep
+        let max_form_depth = doc.limits().max_form_depth;
+        if self.form_depth >= max_form_depth {
+            tracing::warn!("Form XObject nesting reached max_form_depth={max_form_depth}; skipping this form");
             return Ok(());
         }
         self.form_depth += 1;
@@ -2483,7 +2487,7 @@ impl PageRenderer {
             None => parent_resources,
         };
 
-        let operators = match parse_content_stream(data) {
+        let operators = match parse_content_stream_for(data, doc.limits()) {
             Ok(ops) => ops,
             Err(e) => {
                 return Err(e);
@@ -3052,9 +3056,9 @@ impl PageRenderer {
         let stream_data = if let Some(r) = pattern_ref {
             doc.decode_stream_with_encryption(&pattern_obj, r)?
         } else {
-            pattern_obj.decode_stream_data()?
+            doc.decode_stream(&pattern_obj)?
         };
-        let cell_ops = match parse_content_stream(&stream_data) {
+        let cell_ops = match parse_content_stream_for(&stream_data, doc.limits()) {
             Ok(ops) => ops,
             Err(_) => return Ok(false),
         };
@@ -3741,7 +3745,7 @@ impl PageRenderer {
                             let decoded = if let Some(r) = n_entry.as_reference() {
                                 doc.decode_stream_with_encryption(&n_stream_obj, r)
                             } else {
-                                n_stream_obj.decode_stream_data()
+                                doc.decode_stream(&n_stream_obj)
                             };
                             let ap_data = match decoded {
                                 Ok(data) => data,
@@ -4264,7 +4268,7 @@ impl SMaskTransfer {
                 // use the subfunction's `encode_lo` directly, which is
                 // the only well-defined point in the remap. ~keep
                 let (x0, x1) = *domain;
-                let x_clipped = x.clamp(x0, x1);
+                let x_clipped = x.clamp(x0.min(x1), x0.max(x1));
                 let k = subfunctions.len();
                 if k == 0 {
                     return x_clipped;
@@ -4308,7 +4312,7 @@ fn parse_transfer_function(doc: &PdfDocument, obj: &Object) -> Option<SMaskTrans
     let dict = obj.as_dict()?;
     let ft = dict.get("FunctionType").and_then(Object::as_integer)?;
     match ft {
-        0 => parse_type0_transfer_function(obj, dict).or(Some(SMaskTransfer::Identity)),
+        0 => parse_type0_transfer_function(doc, obj, dict).or(Some(SMaskTransfer::Identity)),
         2 => {
             let c0 = dict
                 .get("C0")
@@ -4341,7 +4345,7 @@ fn parse_transfer_function(doc: &PdfDocument, obj: &Object) -> Option<SMaskTrans
             Some(SMaskTransfer::Type2 { c0, c1, n })
         }
         3 => parse_type3_transfer_function(doc, dict).or(Some(SMaskTransfer::Identity)),
-        4 => parse_type4_transfer_function(obj).or(Some(SMaskTransfer::Identity)),
+        4 => parse_type4_transfer_function(doc, obj).or(Some(SMaskTransfer::Identity)),
         _ => Some(SMaskTransfer::Identity),
     }
 }
@@ -4363,6 +4367,7 @@ fn parse_transfer_function(doc: &PdfDocument, obj: &Object) -> Option<SMaskTrans
 ///    `/Range`. We honour the defaults; explicit overrides for /TR
 ///    are rare but supported via the standard linear remap.
 fn parse_type0_transfer_function(
+    doc: &PdfDocument,
     obj: &Object,
     dict: &std::collections::HashMap<String, Object>,
 ) -> Option<SMaskTransfer> {
@@ -4398,7 +4403,7 @@ fn parse_type0_transfer_function(
         return None;
     }
     let stream_bytes = match obj {
-        Object::Stream { .. } => obj.decode_stream_data().ok()?,
+        Object::Stream { .. } => doc.decode_stream(obj).ok()?,
         _ => return None,
     };
     if stream_bytes.len() < size {
@@ -4438,7 +4443,7 @@ fn parse_type0_transfer_function(
 /// the parse fails (orphan procedure body, unknown operator), or the
 /// program advertises a multi-input/multi-output shape that doesn't
 /// match a transfer function.
-fn parse_type4_transfer_function(obj: &Object) -> Option<SMaskTransfer> {
+fn parse_type4_transfer_function(doc: &PdfDocument, obj: &Object) -> Option<SMaskTransfer> {
     let dict = obj.as_dict()?;
     let domain_len = dict
         .get("Domain")
@@ -4455,7 +4460,7 @@ fn parse_type4_transfer_function(obj: &Object) -> Option<SMaskTransfer> {
         return None;
     }
     let stream_bytes = match obj {
-        Object::Stream { .. } => obj.decode_stream_data().ok()?,
+        Object::Stream { .. } => doc.decode_stream(obj).ok()?,
         _ => return None,
     };
     let program = crate::functions::Program::compile(&stream_bytes).ok()?;
@@ -4626,12 +4631,12 @@ fn evaluate_bc_tint_function(
     let _nesting = crate::nesting::NestingGuard::enter()?;
     let func_type = func_dict.get("FunctionType").and_then(Object::as_integer)?;
     match func_type {
-        0 => evaluate_type0_multi(func_resolved, func_dict, bc),
+        0 => evaluate_type0_multi(func_resolved, func_dict, bc, doc.limits()),
         2 => Some(evaluate_type2_multi(func_dict, bc.first().copied().unwrap_or(0.0))),
         3 => evaluate_type3_multi(doc, func_dict, bc.first().copied().unwrap_or(0.0)),
         4 => {
             let bytes = match func_resolved {
-                Object::Stream { .. } => func_resolved.decode_stream_data().ok()?,
+                Object::Stream { .. } => doc.decode_stream(func_resolved).ok()?,
                 _ => return None,
             };
             let program = crate::functions::Program::compile(&bytes).ok()?;
@@ -4702,7 +4707,7 @@ fn evaluate_type3_multi(
         return None;
     }
 
-    let x_clipped = x.clamp(x0, x1);
+    let x_clipped = x.clamp(x0.min(x1), x0.max(x1));
     let i = bounds.iter().copied().filter(|b| x_clipped >= *b).count().min(k - 1);
     let lo_i = if i == 0 { x0 } else { bounds[i - 1] };
     let hi_i = if i == k - 1 { x1 } else { bounds[i] };
@@ -4752,7 +4757,7 @@ fn evaluate_pdf_function_at(doc: &PdfDocument, func: &Object, t: f32, depth: u8)
     let t = t.clamp(d0.min(d1), d0.max(d1));
 
     match function_type {
-        0 => evaluate_type0_multi(func, dict, &[t]),
+        0 => evaluate_type0_multi(func, dict, &[t], doc.limits()),
         // Table 40: y_j = C0_j + x^N (C1_j - C0_j) with x the input itself, not its position
         // within /Domain.
         2 => {
@@ -4853,6 +4858,7 @@ fn evaluate_type0_multi(
     obj: &Object,
     dict: &std::collections::HashMap<String, Object>,
     bc: &[f32],
+    limits: &ResourceLimits,
 ) -> Option<Vec<f32>> {
     let domain_arr = dict.get("Domain").and_then(|o| o.as_array())?;
     let range_arr = dict.get("Range").and_then(|o| o.as_array())?;
@@ -4901,7 +4907,7 @@ fn evaluate_type0_multi(
     let max_sample = 255.0_f32;
 
     let bytes = match obj {
-        Object::Stream { .. } => obj.decode_stream_data().ok()?,
+        Object::Stream { .. } => obj.decode_stream_data_with_limits(limits).ok()?,
         _ => return None,
     };
     if bytes.len() < total_samples {
@@ -5215,7 +5221,7 @@ fn project_iccbased_to_rgb(
     let n = dict.get("N").and_then(|o| o.as_integer()).unwrap_or(3);
 
     let build = || {
-        let bytes = stream_resolved.decode_stream_data().ok()?;
+        let bytes = doc.decode_stream(stream_resolved).ok()?;
         let profile = crate::color::IccProfile::parse(bytes, n.clamp(0, 255) as u8)?;
         Some(crate::color::Transform::new_srgb_target(
             std::sync::Arc::new(profile),
@@ -5414,7 +5420,7 @@ fn decode_type3_charproc(doc: &PdfDocument, obj: &Object) -> Option<Vec<u8>> {
         return None;
     }
     if matches!(obj, Object::Stream { .. }) {
-        return obj.decode_stream_data().ok();
+        return doc.decode_stream(obj).ok();
     }
     None
 }
@@ -5638,7 +5644,7 @@ fn degenerate_clip_path(builder: &PathBuilder) -> Option<tiny_skia::Path> {
 }
 
 /// The most memory the widened RGBA rasters of one page's masked images may take together.
-const MAX_MASKED_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_MASKED_IMAGE_BYTES: u64 = crate::limits::DEFAULT_MAX_BYTES as u64;
 
 /// What one widening to a mask may take: the device size the image spans, the bytes its raster
 /// may hold, and whether the page's own cap is the tighter limit. ~keep
@@ -6467,7 +6473,7 @@ impl SpotImagePlan {
                 Object::String(bytes) => bytes,
                 stream @ Object::Stream { .. } => match array.get(3)?.as_reference() {
                     Some(reference) => doc.decode_stream_with_encryption(&stream, reference).ok()?,
-                    None => stream.decode_stream_data().ok()?,
+                    None => doc.decode_stream(&stream).ok()?,
                 },
                 _ => return None,
             };
@@ -6551,20 +6557,23 @@ impl SpotImagePlan {
         };
         let samples = match image_ref {
             Some(reference) => doc.decode_stream_with_encryption(image, reference).ok()?,
-            None => image.decode_stream_data().ok()?,
+            None => doc.decode_stream(image).ok()?,
         };
         let key: Option<Vec<i64>> = match dict.get("Mask") {
             Some(Object::Array(bounds)) if bounds.len() == count * 2 => bounds.iter().map(Object::as_integer).collect(),
             _ => None,
         };
-        // The document's geometry is untrusted: bound the planes before decoding (the 256 MiB cap
-        // of the image decoders) and skip the replay when they do not fit. ~keep
-        const MAX_PLANE_BYTES: usize = 256 * 1024 * 1024;
-        let pixels = width.checked_mul(height).filter(|&pixels| pixels <= MAX_PLANE_BYTES)?;
+        // The document's geometry is untrusted: bound the planes before decoding and skip the
+        // replay when they do not fit. ~keep
+        let max_plane_bytes = match doc.limits().max_image_bytes {
+            0 => usize::MAX,
+            bytes => bytes,
+        };
+        let pixels = width.checked_mul(height).filter(|&pixels| pixels <= max_plane_bytes)?;
         let row_bytes = width.checked_mul(count)?.checked_mul(bits)?.div_ceil(8);
         row_bytes
             .checked_mul(height)
-            .filter(|&bytes| bytes <= MAX_PLANE_BYTES)?;
+            .filter(|&bytes| bytes <= max_plane_bytes)?;
         let max = (1u32 << bits.min(16)) - 1;
         let read = |row: &[u8], sample: usize| -> u32 {
             let bit = sample * bits;

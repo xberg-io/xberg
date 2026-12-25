@@ -311,6 +311,75 @@ impl Table {
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
+
+    /// Whether any cell covers more than one column or row.
+    pub(crate) fn has_spans(&self) -> bool {
+        self.rows
+            .iter()
+            .flat_map(|row| &row.cells)
+            .any(|cell| cell.colspan > 1 || cell.rowspan > 1)
+    }
+
+    /// Keeps the declared spans of a tagged table only if they lay out a full rectangle, and then
+    /// counts the columns of that rectangle. Otherwise every cell covers one column and one row.
+    fn settle_spans(&mut self) {
+        if !self.has_spans() {
+            return;
+        }
+        match spanned_width(&self.rows) {
+            Some(width) => self.col_count = width,
+            None => {
+                for cell in self.rows.iter_mut().flat_map(|row| &mut row.cells) {
+                    cell.colspan = 1;
+                    cell.rowspan = 1;
+                }
+            }
+        }
+    }
+}
+
+/// The most positions a grid with spanned cells may hold. Declared spans size the grid, so they
+/// are not followed past this.
+const MAX_SPANNED_GRID_SLOTS: usize = 1 << 16;
+
+/// The column count of `rows` when their spans fill every position of a rectangle exactly once
+/// and a cell starts in every column, so the columns never outnumber the cells. A rowspan may
+/// reach past the last row.
+fn spanned_width(rows: &[TableRow]) -> Option<usize> {
+    let max_width = MAX_SPANNED_GRID_SLOTS / rows.len().max(1);
+    // For each column, the first row that the cells above leave free. ~keep
+    let mut taken_until: Vec<usize> = Vec::new();
+    let mut starts: Vec<bool> = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let mut column = 0;
+        for cell in &row.cells {
+            while taken_until.get(column).is_some_and(|&until| until > index) {
+                column += 1;
+            }
+            let end = column.checked_add(cell.colspan as usize)?;
+            if end > max_width || (index > 0 && end > taken_until.len()) {
+                return None;
+            }
+            if end > taken_until.len() {
+                taken_until.resize(end, 0);
+                starts.resize(end, false);
+            }
+            if let Some(start) = starts.get_mut(column) {
+                *start = true;
+            }
+            for until in &mut taken_until[column..end] {
+                if *until > index {
+                    return None;
+                }
+                *until = index.saturating_add(cell.rowspan as usize);
+            }
+            column = end;
+        }
+        if taken_until.iter().any(|&until| until <= index) {
+            return None;
+        }
+    }
+    starts.iter().all(|&start| start).then_some(taken_until.len())
 }
 
 impl TableRow {
@@ -748,6 +817,7 @@ pub fn extract_table_on_page(
         }
     }
 
+    table.settle_spans();
     Ok(table)
 }
 
@@ -1031,8 +1101,21 @@ fn extract_cell(
     let mut cell = TableCell::new(cell_text.trim().to_string(), is_header);
     cell.mcids = mcids;
     cell.spans = cell_spans;
+    cell.colspan = declared_span(cell_elem, "ColSpan");
+    cell.rowspan = declared_span(cell_elem, "RowSpan");
 
     Ok(cell)
+}
+
+/// The span a cell element declares under `name`; 1 when it declares none or no positive integer.
+fn declared_span(cell_elem: &StructElem, name: &str) -> u32 {
+    cell_elem
+        .attributes
+        .get(name)
+        .and_then(crate::object::Object::as_integer)
+        .and_then(|span| u32::try_from(span).ok())
+        .filter(|&span| span > 0)
+        .unwrap_or(1)
 }
 
 /// Whether a numeral keeps left-to-right order inside right-to-left text —
@@ -1171,6 +1254,27 @@ thread_local! {
 mod tests {
     use super::*;
     use crate::structure::types::StructTreeRoot;
+
+    /// One row of cells for each entry, with the given column spans.
+    fn rows_of(spans: &[&[u32]]) -> Vec<TableRow> {
+        spans
+            .iter()
+            .map(|row| {
+                let mut built = TableRow::new(false);
+                for &span in *row {
+                    built.add_cell(TableCell::new("x".to_string(), false).with_colspan(span));
+                }
+                built
+            })
+            .collect()
+    }
+
+    #[test]
+    fn spans_are_not_followed_into_a_column_where_no_cell_starts() {
+        assert_eq!(spanned_width(&rows_of(&[&[1, 1, 1], &[1, 2]])), Some(3));
+        assert_eq!(spanned_width(&rows_of(&[&[1, 2], &[1, 2]])), None);
+        assert_eq!(spanned_width(&rows_of(&[&[1, 1000], &[1, 1000]])), None);
+    }
 
     /// A block whose bbox carries a non-finite coordinate, which a malformed
     /// file can produce. `perp()` multiplies x by a sine that is exactly 0.0 at

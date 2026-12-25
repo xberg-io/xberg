@@ -110,7 +110,7 @@ class SafeguardsTest(unittest.TestCase):
     def test_individual_flags_cannot_override_frozen_arm(self):
         """Individual extraction flags take precedence over the frozen configuration."""
         invocation = _invocation()
-        invocation["argv"].extend(["--force-ocr", "true"])
+        invocation["argv"].extend(["--force-ocr"])
         with self.assertRaisesRegex(ValueError, "frozen PDF/config"):
             _safeguards().validate_invocation(invocation)
 

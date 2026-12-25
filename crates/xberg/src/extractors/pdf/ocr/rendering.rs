@@ -1477,7 +1477,7 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
 /// across the configured thread budget -- the same mechanism
 /// `render_selected_pages_from_document` uses for the sibling `force_ocr_pages` route (#1666).
 /// Before this fix, `force_ocr` rendered each batch with a plain sequential loop regardless of
-/// `concurrency.max_threads`, leaving rasterization a floor no thread count could lower on this
+/// the thread budget, leaving rasterization a floor no thread count could lower on this
 /// route even after #1666 fixed the sibling (#1796). `.par_iter().map(...).collect()` preserves
 /// `page_range`'s order, matching the previous sequential loop's output order exactly. ~keep
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -1645,7 +1645,7 @@ fn upright_rgb8_page(
 /// is documented `Send + Sync` for exactly this reason (its own doc comment: "warm cache hits
 /// stay fully parallel"). Rendering used to run in a plain sequential loop regardless of the
 /// thread budget, while the sibling PNG-encode step a few lines away in `pipeline.rs` already
-/// used `.par_iter()` -- so widening `concurrency.max_threads` only ever widened the OCR
+/// used `.par_iter()` -- so widening the thread budget only ever widened the OCR
 /// recognition and encode stages, leaving rasterization as a floor no thread count could lower
 /// (issue #1666). `.par_iter().map(...).collect()` preserves `page_indices`' order, matching
 /// the previous sequential loop's output order exactly.
@@ -1722,6 +1722,7 @@ pub(super) fn admit_render_pages<'a>(
                     planned_height,
                     "OCR render admission skipped page before rasterization"
                 );
+                crate::core::extractor::cacheability::block_outer_result_publication();
                 false
             } else {
                 true

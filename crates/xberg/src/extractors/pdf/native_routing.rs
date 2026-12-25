@@ -175,7 +175,7 @@ async fn read_symbol_layer_pages(
     };
     let config = route.config;
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    if let Some(token) = config.cancel_token.as_ref() {
+    if let Some(token) = config.runtime.cancel_token.as_ref() {
         token.pace_page_reads();
     }
     let fabricated = route.pdf_metadata.pdf_specific.fabricated_text_pages.as_deref();
@@ -191,6 +191,7 @@ async fn read_symbol_layer_pages(
     // The page loop paces itself. This bound is for a read that does not come back. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let run = match config
+        .runtime
         .cancel_token
         .as_ref()
         .and_then(|token| Some((token, token.page_read_pace()?)))
@@ -526,7 +527,7 @@ pub(super) fn adopt_mixed_run(
         mixed_page_failures,
     ) = mixed_run.output;
     let extraction_method = extraction_method_after_mixed_ocr(&results_map);
-    routing.llm_usage = mixed_llm_usage;
+    routing.llm_usage.extend(mixed_llm_usage);
     routing.results_map = Some(results_map);
     routing.structured_pages = Some(mixed_structured_pages);
     routing.page_rasters = mixed_rstrs;

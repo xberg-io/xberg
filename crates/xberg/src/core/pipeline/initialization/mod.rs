@@ -4,32 +4,36 @@
 //! required for pipeline execution.
 
 use crate::Result;
+use crate::plugins::set::{PluginSet, default_plugin_set};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
-use super::cache::{PROCESSOR_CACHE, ProcessorCache};
+use super::cache::ProcessorCache;
 
-/// Records the outcome of the latest built-in post-processor registration pass
-/// so callers can learn when registration was incomplete.
-static BUILTIN_REGISTRATION_ERROR: RwLock<Option<String>> = RwLock::new(None);
 #[cfg(test)]
 static FORCED_BUILTIN_REGISTRATION_ERROR: RwLock<Option<String>> = RwLock::new(None);
-static BUILTIN_REGISTRATION_REQUIRED: AtomicBool = AtomicBool::new(true);
-/// ~keep Odd epochs bracket registry mutation; cache snapshots publish only across one unchanged
-/// even epoch, so public clear cannot expose its intentionally empty intermediate registry.
-static BUILTIN_REGISTRATION_EPOCH: AtomicU64 = AtomicU64::new(0);
-static BUILTIN_REGISTRATION_LOCK: Mutex<()> = Mutex::new(());
-/// ~keep A validated snapshot holds a lease through processor execution; lifecycle mutations
-/// fail as retryable while a lease is active, so shutdown never overlaps processing or blocks an async worker.
-/// Wrapped in an `Arc` (rather than a bare `AtomicUsize`) so [`ProcessorSnapshotLease`] can hold
-/// the same counter type whether it is leasing the global registry or an isolated, per-test
-/// [`ProcessorRegistryState`] (`#[cfg(test)]`), instead of every snapshot path being hard-wired to
-/// this one static. ~keep
-static ACTIVE_PROCESSOR_SNAPSHOTS: LazyLock<std::sync::Arc<AtomicUsize>> =
-    LazyLock::new(|| std::sync::Arc::new(AtomicUsize::new(0)));
-static AUTOMATIC_REGISTRATION_SUPPRESSIONS: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// The post-processor registration gate and snapshot cache of one [`PluginSet`].
+pub(crate) struct ProcessorLifecycle {
+    /// Whether the pipeline registers the built-ins lazily into this set. They register through the
+    /// free functions, which act on the default set, so only that set may run the pass.
+    registers_built_ins: bool,
+    required: AtomicBool,
+    /// ~keep Odd epochs bracket registry mutation; cache snapshots publish only across one unchanged
+    /// even epoch, so public clear cannot expose its intentionally empty intermediate registry.
+    epoch: AtomicU64,
+    lock: Mutex<()>,
+    /// ~keep A validated snapshot holds a lease through processor execution; lifecycle mutations
+    /// fail as retryable while a lease is active, so shutdown never overlaps processing or blocks
+    /// an async worker.
+    active_snapshots: Arc<AtomicUsize>,
+    suppressions: Mutex<HashSet<String>>,
+    /// The outcome of the latest built-in post-processor registration pass, so callers can learn
+    /// when registration was incomplete.
+    error: RwLock<Option<String>>,
+    pub(super) cache: parking_lot::RwLock<Option<ProcessorCache>>,
+}
 
 #[cfg(test)]
 type InitializationHook = Box<dyn FnOnce() + Send>;
@@ -67,8 +71,8 @@ const AUTOMATIC_POST_PROCESSOR_NAMES: &[&str] = &[
     "keyword-extraction",
 ];
 
-struct RegistrationUpdate;
-struct ProcessorSnapshotLease(std::sync::Arc<AtomicUsize>);
+struct RegistrationUpdate<'a>(&'a AtomicU64);
+struct ProcessorSnapshotLease(Arc<AtomicUsize>);
 
 pub(super) struct ProcessorSnapshot {
     pub(super) early: std::sync::Arc<Vec<std::sync::Arc<dyn crate::plugins::PostProcessor>>>,
@@ -92,23 +96,23 @@ impl ProcessorSnapshot {
     }
 }
 
-impl RegistrationUpdate {
-    fn begin() -> Self {
-        BUILTIN_REGISTRATION_EPOCH.fetch_add(1, Ordering::SeqCst);
-        Self
+impl<'a> RegistrationUpdate<'a> {
+    fn begin(epoch: &'a AtomicU64) -> Self {
+        epoch.fetch_add(1, Ordering::SeqCst);
+        Self(epoch)
     }
 }
 
-impl Drop for RegistrationUpdate {
+impl Drop for RegistrationUpdate<'_> {
     fn drop(&mut self) {
-        BUILTIN_REGISTRATION_EPOCH.fetch_add(1, Ordering::SeqCst);
+        self.0.fetch_add(1, Ordering::SeqCst);
     }
 }
 
 impl ProcessorSnapshotLease {
-    fn acquire(active_snapshots: &std::sync::Arc<AtomicUsize>) -> Self {
+    fn acquire(active_snapshots: &Arc<AtomicUsize>) -> Self {
         active_snapshots.fetch_add(1, Ordering::SeqCst);
-        Self(std::sync::Arc::clone(active_snapshots))
+        Self(Arc::clone(active_snapshots))
     }
 }
 
@@ -120,35 +124,6 @@ impl Drop for ProcessorSnapshotLease {
 
 fn registration_update_in_progress(epoch: u64) -> bool {
     epoch & REGISTRATION_UPDATE_BIT != 0
-}
-
-fn wait_for_registration_update() {
-    let _registration_guard = BUILTIN_REGISTRATION_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-}
-
-fn with_registration_update<T>(update: impl FnOnce() -> Result<T>) -> Result<T> {
-    let _registration_guard = BUILTIN_REGISTRATION_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _registration_update = RegistrationUpdate::begin();
-    // Read the lease count BEFORE the hook, not after. The hook is how a test learns this
-    // mutation has started, and its only caller then releases the parked pipeline that holds
-    // the lease. Loading afterwards let that release win the race under CI contention: the
-    // mutation observed a count of 0 and succeeded, failing an assertion that it be rejected.
-    // Sampling first fixes the outcome while the lease is still provably held. Production is
-    // unaffected -- the hook compiles away outside `cfg(test)`. ~keep
-    let registry_in_use = ACTIVE_PROCESSOR_SNAPSHOTS.load(Ordering::SeqCst) != 0;
-    #[cfg(test)]
-    run_after_registration_update_began_hook();
-    if registry_in_use {
-        return Err(crate::XbergError::Other(
-            "post-processor registry is in use by an active extraction; retry the lifecycle mutation after extraction completes"
-                .to_string(),
-        ));
-    }
-    update()
 }
 
 #[cfg(test)]
@@ -208,56 +183,260 @@ fn run_after_registration_update_began_hook() {
     }
 }
 
+impl ProcessorLifecycle {
+    pub(crate) fn new(registers_built_ins: bool) -> Self {
+        Self {
+            registers_built_ins,
+            required: AtomicBool::new(registers_built_ins),
+            epoch: AtomicU64::new(0),
+            lock: Mutex::new(()),
+            active_snapshots: Arc::new(AtomicUsize::new(0)),
+            suppressions: Mutex::new(HashSet::new()),
+            error: RwLock::new(None),
+            cache: parking_lot::RwLock::new(None),
+        }
+    }
+
+    fn wait_for_registration_update(&self) {
+        let _registration_guard = self.lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+
+    fn with_registration_update<T>(&self, update: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _registration_guard = self.lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _registration_update = RegistrationUpdate::begin(&self.epoch);
+        // Read the lease count BEFORE the hook, not after. The hook is how a test learns this
+        // mutation has started, and its only caller then releases the parked pipeline that holds
+        // the lease. Loading afterwards let that release win the race under CI contention: the
+        // mutation observed a count of 0 and succeeded, failing an assertion that it be rejected.
+        // Sampling first fixes the outcome while the lease is still provably held. Production is
+        // unaffected -- the hook compiles away outside `cfg(test)`. ~keep
+        let registry_in_use = self.active_snapshots.load(Ordering::SeqCst) != 0;
+        #[cfg(test)]
+        run_after_registration_update_began_hook();
+        if registry_in_use {
+            return Err(crate::XbergError::RegistryBusy {
+                registry: "post-processor",
+            });
+        }
+        update()
+    }
+
+    pub(crate) fn with_builtin_registration_recovery<T>(&self, clear: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.with_registration_update(|| {
+            self.suppressions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clear();
+            self.required.store(self.registers_built_ins, Ordering::Release);
+            clear()
+        })
+    }
+
+    pub(crate) fn with_post_processor_suppressed<T>(
+        &self,
+        name: &str,
+        remove: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        self.with_registration_update(|| {
+            if AUTOMATIC_POST_PROCESSOR_NAMES.contains(&name) {
+                self.suppressions
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert(name.to_string());
+            }
+            remove()
+        })
+    }
+
+    pub(crate) fn with_post_processor_enabled<T>(&self, name: &str, register: impl FnOnce() -> Result<T>) -> Result<T> {
+        self.with_registration_update(|| {
+            let is_automatic = AUTOMATIC_POST_PROCESSOR_NAMES.contains(&name);
+            let was_suppressed = self
+                .suppressions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(name);
+            let result = register();
+            if result.is_err() && is_automatic {
+                self.restore_registration_state_after_failure(name, was_suppressed);
+            }
+            result
+        })
+    }
+
+    fn restore_registration_state_after_failure(&self, name: &str, was_suppressed: bool) {
+        if was_suppressed {
+            self.suppressions
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(name.to_string());
+        } else {
+            self.required.store(self.registers_built_ins, Ordering::Release);
+        }
+    }
+
+    /// Initialize feature-specific systems that may be needed during pipeline execution.
+    fn initialize_features(&self) {
+        #[cfg(test)]
+        run_before_registration_check_hook();
+
+        if !self.registers_built_ins || !self.required.load(Ordering::Acquire) {
+            return;
+        }
+
+        let _registration_guard = self.lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !self.required.load(Ordering::Acquire) {
+            return;
+        }
+
+        let _registration_update = RegistrationUpdate::begin(&self.epoch);
+        let mut failures = Vec::new();
+        #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+        record_registration_result(
+            &mut failures,
+            "keyword-extraction",
+            crate::keywords::ensure_initialized(),
+        );
+        record_registration_result(
+            &mut failures,
+            "quality-processing",
+            register_quality_processor_if_missing(),
+        );
+        record_registration_result(
+            &mut failures,
+            "built-in post-processors",
+            crate::plugins::processor::builtin::register_builtin(),
+        );
+        let registration_error = aggregate_registration_error(failures);
+        let mut slot = self.error.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+        *slot = registration_error;
+        let registration_complete = slot.is_none();
+        drop(slot);
+        self.required.store(!registration_complete, Ordering::Release);
+    }
+
+    /// Initialize the processor cache if not already initialized, or rebuild it if
+    /// the post-processor registry has changed since it was last built.
+    ///
+    /// #215: the cache used to populate once on the first pipeline run and never
+    /// again, so a post-processor registered (or removed) after that first run was
+    /// silently invisible unless a caller happened to know about and call
+    /// `clear_processor_cache()`. Comparing the registry's live generation against
+    /// the generation recorded in the cached snapshot makes this self-correcting.
+    fn initialize_processor_cache(&self, set: &PluginSet) -> Result<()> {
+        loop {
+            self.initialize_features();
+            #[cfg(test)]
+            run_after_feature_initialization_hook();
+            let registration_epoch = self.epoch.load(Ordering::SeqCst);
+            if !registration_update_in_progress(registration_epoch)
+                && self.try_initialize_processor_cache(set, registration_epoch)?
+            {
+                return Ok(());
+            }
+            #[cfg(test)]
+            run_registration_retry_hook();
+            self.wait_for_registration_update();
+        }
+    }
+
+    fn initialize_processor_stages(&self, set: &PluginSet) -> Result<ProcessorSnapshot> {
+        loop {
+            self.initialize_processor_cache(set)?;
+            if let Some(stages) = self.try_get_processor_snapshot(set, false) {
+                return Ok(stages);
+            }
+            self.wait_for_registration_update();
+        }
+    }
+
+    fn try_initialize_processor_cache(&self, set: &PluginSet, registration_epoch: u64) -> Result<bool> {
+        let processors = set.processors();
+        let current_generation = processors.read().generation();
+        if self.epoch.load(Ordering::SeqCst) != registration_epoch {
+            return Ok(false);
+        }
+
+        let mut cache_lock = self.cache.write();
+        let is_stale = cache_lock
+            .as_ref()
+            .is_some_and(|cache| cache.generation != current_generation);
+
+        if cache_lock.is_none() || is_stale {
+            let candidate = ProcessorCache::from_registry(&processors, registration_epoch)?;
+            if self.epoch.load(Ordering::SeqCst) != registration_epoch {
+                return Ok(false);
+            }
+            *cache_lock = Some(candidate);
+        } else if let Some(cache) = cache_lock.as_mut() {
+            cache.registration_epoch = registration_epoch;
+        }
+        Ok(self.epoch.load(Ordering::SeqCst) == registration_epoch)
+    }
+
+    fn try_get_processor_snapshot(
+        &self,
+        set: &PluginSet,
+        require_complete_registration: bool,
+    ) -> Option<ProcessorSnapshot> {
+        if require_complete_registration && self.required.load(Ordering::Acquire) {
+            return None;
+        }
+        let registration_epoch = self.epoch.load(Ordering::SeqCst);
+        if registration_update_in_progress(registration_epoch) {
+            return None;
+        }
+        #[cfg(test)]
+        run_before_processor_snapshot_hook();
+        let processors = set.processors();
+        let registry_generation = processors.read().generation();
+        let lease = ProcessorSnapshotLease::acquire(&self.active_snapshots);
+        #[cfg(feature = "redaction")]
+        let mut builtin_redaction = None;
+        let stages = self.cache.try_read()?.as_ref().and_then(|cache| {
+            (cache.registration_epoch == registration_epoch && cache.generation == registry_generation).then(|| {
+                #[cfg(feature = "redaction")]
+                {
+                    builtin_redaction = cache.builtin_redaction.as_ref().map(Arc::clone);
+                }
+                cached_processor_stages(cache)
+            })
+        })?;
+        if self.epoch.load(Ordering::SeqCst) != registration_epoch
+            || processors.read().generation() != registry_generation
+        {
+            return None;
+        }
+        #[cfg(test)]
+        run_after_processor_snapshot_validated_hook();
+        Some(ProcessorSnapshot {
+            early: stages.0,
+            middle: stages.1,
+            late: stages.2,
+            #[cfg(feature = "redaction")]
+            builtin_redaction,
+            _lease: lease,
+        })
+    }
+}
+
 /// ~keep A public registry clear deliberately removes custom and built-in processors, while a
 /// named unregister must remain effective. Clear and recovery share the registration mutex and
 /// epoch so concurrent cache snapshots reject the intentionally empty intermediate registry.
 pub(crate) fn with_builtin_registration_recovery<T>(clear: impl FnOnce() -> Result<T>) -> Result<T> {
-    with_registration_update(|| {
-        AUTOMATIC_REGISTRATION_SUPPRESSIONS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clear();
-        BUILTIN_REGISTRATION_REQUIRED.store(true, Ordering::Release);
-        clear()
-    })
+    default_plugin_set().lifecycle.with_builtin_registration_recovery(clear)
 }
 
 pub(crate) fn with_post_processor_suppressed<T>(name: &str, remove: impl FnOnce() -> Result<T>) -> Result<T> {
-    with_registration_update(|| {
-        if AUTOMATIC_POST_PROCESSOR_NAMES.contains(&name) {
-            AUTOMATIC_REGISTRATION_SUPPRESSIONS
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(name.to_string());
-        }
-        remove()
-    })
+    default_plugin_set()
+        .lifecycle
+        .with_post_processor_suppressed(name, remove)
 }
 
 pub(crate) fn with_post_processor_enabled<T>(name: &str, register: impl FnOnce() -> Result<T>) -> Result<T> {
-    with_registration_update(|| {
-        let is_automatic = AUTOMATIC_POST_PROCESSOR_NAMES.contains(&name);
-        let was_suppressed = AUTOMATIC_REGISTRATION_SUPPRESSIONS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(name);
-        let result = register();
-        if result.is_err() && is_automatic {
-            restore_registration_state_after_failure(name, was_suppressed);
-        }
-        result
-    })
-}
-
-fn restore_registration_state_after_failure(name: &str, was_suppressed: bool) {
-    if was_suppressed {
-        AUTOMATIC_REGISTRATION_SUPPRESSIONS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(name.to_string());
-    } else {
-        BUILTIN_REGISTRATION_REQUIRED.store(true, Ordering::Release);
-    }
+    default_plugin_set()
+        .lifecycle
+        .with_post_processor_enabled(name, register)
 }
 
 #[cfg(any(
@@ -273,7 +452,9 @@ fn restore_registration_state_after_failure(name: &str, was_suppressed: bool) {
     feature = "keywords-rake"
 ))]
 pub(crate) fn automatic_registration_allowed(name: &str) -> bool {
-    !AUTOMATIC_REGISTRATION_SUPPRESSIONS
+    !default_plugin_set()
+        .lifecycle
+        .suppressions
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .contains(name)
@@ -287,7 +468,7 @@ pub(crate) fn automatic_registration_allowed(name: &str) -> bool {
 /// `ProcessingWarning` naming this message whenever it is `Some(_)` — the
 /// aggregate counterpart to the captioning-only "processor missing" warning at
 /// the call site of `run_captioning_prepass`.
-pub(crate) fn builtin_registration_error() -> Option<String> {
+pub(crate) fn builtin_registration_error(set: &PluginSet) -> Option<String> {
     #[cfg(test)]
     if let Some(error) = FORCED_BUILTIN_REGISTRATION_ERROR
         .read()
@@ -297,13 +478,14 @@ pub(crate) fn builtin_registration_error() -> Option<String> {
         return Some(error);
     }
 
-    BUILTIN_REGISTRATION_ERROR
+    set.lifecycle
+        .error
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone()
 }
 
-/// Test-only access to `BUILTIN_REGISTRATION_ERROR` for exercising the
+/// Test-only override of the recorded registration error, for exercising the
 /// `builtin_registration_error()` call site inside `pipeline::mod` without
 /// racing the real registration pass.
 #[cfg(test)]
@@ -352,48 +534,11 @@ type ProcessorStages = (
     std::sync::Arc<Vec<std::sync::Arc<dyn crate::plugins::PostProcessor>>>,
 );
 
-/// Initialize feature-specific systems that may be needed during pipeline execution.
+// ~keep Every caller is feature-gated, so some test feature sets have none.
+#[cfg(test)]
+#[allow(dead_code)]
 pub(super) fn initialize_features() {
-    #[cfg(test)]
-    run_before_registration_check_hook();
-
-    if !BUILTIN_REGISTRATION_REQUIRED.load(Ordering::Acquire) {
-        return;
-    }
-
-    let _registration_guard = BUILTIN_REGISTRATION_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !BUILTIN_REGISTRATION_REQUIRED.load(Ordering::Acquire) {
-        return;
-    }
-
-    let _registration_update = RegistrationUpdate::begin();
-    let mut failures = Vec::new();
-    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-    record_registration_result(
-        &mut failures,
-        "keyword-extraction",
-        crate::keywords::ensure_initialized(),
-    );
-    record_registration_result(
-        &mut failures,
-        "quality-processing",
-        register_quality_processor_if_missing(),
-    );
-    record_registration_result(
-        &mut failures,
-        "built-in post-processors",
-        crate::plugins::processor::builtin::register_builtin(),
-    );
-    let registration_error = aggregate_registration_error(failures);
-    let mut slot = BUILTIN_REGISTRATION_ERROR
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *slot = registration_error;
-    let registration_complete = slot.is_none();
-    drop(slot);
-    BUILTIN_REGISTRATION_REQUIRED.store(!registration_complete, Ordering::Release);
+    default_plugin_set().lifecycle.initialize_features();
 }
 
 fn record_registration_result(failures: &mut Vec<String>, name: &str, result: Result<()>) {
@@ -418,133 +563,35 @@ fn register_quality_processor_if_missing() -> Result<()> {
     Ok(())
 }
 
-/// Initialize the processor cache if not already initialized, or rebuild it if
-/// the post-processor registry has changed since it was last built.
-///
-/// #215: the cache used to populate once on the first pipeline run and never
-/// again, so a post-processor registered (or removed) after that first run was
-/// silently invisible unless a caller happened to know about and call
-/// `clear_processor_cache()`. Comparing the registry's live generation against
-/// the generation recorded in the cached snapshot makes this self-correcting.
+// ~keep Every caller is feature-gated, so some test feature sets have none.
+#[cfg(test)]
+#[allow(dead_code)]
 pub(super) fn initialize_processor_cache() -> Result<()> {
-    loop {
-        initialize_features();
-        #[cfg(test)]
-        run_after_feature_initialization_hook();
-        let registration_epoch = BUILTIN_REGISTRATION_EPOCH.load(Ordering::SeqCst);
-        if !registration_update_in_progress(registration_epoch) && try_initialize_processor_cache(registration_epoch)? {
-            return Ok(());
-        }
-        #[cfg(test)]
-        run_registration_retry_hook();
-        wait_for_registration_update();
-    }
+    let set = default_plugin_set();
+    set.lifecycle.initialize_processor_cache(set)
 }
 
-#[cfg(feature = "tokio-runtime")]
-pub(super) async fn initialize_processor_cache_for_async_pipeline() -> Result<ProcessorSnapshot> {
-    if let Some(stages) = try_get_processor_snapshot(true) {
+pub(super) async fn initialize_processor_cache_for_async_pipeline(set: &Arc<PluginSet>) -> Result<ProcessorSnapshot> {
+    processor_snapshot(set).await
+}
+
+/// A leased snapshot of `set`'s post-processors. A cold or stale cache is rebuilt on the blocking
+/// pool, so waiting for a registration update does not stall an async worker.
+async fn processor_snapshot(set: &Arc<PluginSet>) -> Result<ProcessorSnapshot> {
+    if let Some(stages) = set.lifecycle.try_get_processor_snapshot(set, true) {
         return Ok(stages);
     }
     #[cfg(test)]
     run_before_blocking_cache_initialization_hook();
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-        return initialize_processor_stages();
-    };
-    runtime
-        .spawn_blocking(initialize_processor_stages)
-        .await
-        .map_err(|error| crate::XbergError::Other(format!("processor cache task failed to join: {error}")))?
-}
-
-#[cfg(not(feature = "tokio-runtime"))]
-pub(super) async fn initialize_processor_cache_for_async_pipeline() -> Result<ProcessorSnapshot> {
-    if let Some(stages) = try_get_processor_snapshot(true) {
-        return Ok(stages);
+    #[cfg(feature = "tokio-runtime")]
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        let set = Arc::clone(set);
+        return runtime
+            .spawn_blocking(move || set.lifecycle.initialize_processor_stages(&set))
+            .await
+            .map_err(|error| crate::XbergError::Other(format!("processor cache task failed to join: {error}")))?;
     }
-    #[cfg(test)]
-    run_before_blocking_cache_initialization_hook();
-    initialize_processor_stages()
-}
-
-fn initialize_processor_stages() -> Result<ProcessorSnapshot> {
-    loop {
-        initialize_processor_cache()?;
-        if let Some(stages) = try_get_processor_snapshot(false) {
-            return Ok(stages);
-        }
-        wait_for_registration_update();
-    }
-}
-
-fn try_initialize_processor_cache(registration_epoch: u64) -> Result<bool> {
-    let current_generation = crate::plugins::registry::get_post_processor_registry()
-        .read()
-        .generation();
-    if BUILTIN_REGISTRATION_EPOCH.load(Ordering::SeqCst) != registration_epoch {
-        return Ok(false);
-    }
-
-    let mut cache_lock = PROCESSOR_CACHE.write();
-    let is_stale = cache_lock
-        .as_ref()
-        .is_some_and(|cache| cache.generation != current_generation);
-
-    if cache_lock.is_none() || is_stale {
-        let candidate = ProcessorCache::new(registration_epoch)?;
-        if BUILTIN_REGISTRATION_EPOCH.load(Ordering::SeqCst) != registration_epoch {
-            return Ok(false);
-        }
-        *cache_lock = Some(candidate);
-    } else if let Some(cache) = cache_lock.as_mut() {
-        cache.registration_epoch = registration_epoch;
-    }
-    Ok(BUILTIN_REGISTRATION_EPOCH.load(Ordering::SeqCst) == registration_epoch)
-}
-
-fn try_get_processor_snapshot(require_complete_registration: bool) -> Option<ProcessorSnapshot> {
-    if require_complete_registration && BUILTIN_REGISTRATION_REQUIRED.load(Ordering::Acquire) {
-        return None;
-    }
-    let registration_epoch = BUILTIN_REGISTRATION_EPOCH.load(Ordering::SeqCst);
-    if registration_update_in_progress(registration_epoch) {
-        return None;
-    }
-    #[cfg(test)]
-    run_before_processor_snapshot_hook();
-    let registry_generation = crate::plugins::registry::get_post_processor_registry()
-        .read()
-        .generation();
-    let lease = ProcessorSnapshotLease::acquire(&ACTIVE_PROCESSOR_SNAPSHOTS);
-    #[cfg(feature = "redaction")]
-    let mut builtin_redaction = None;
-    let stages = PROCESSOR_CACHE.try_read()?.as_ref().and_then(|cache| {
-        (cache.registration_epoch == registration_epoch && cache.generation == registry_generation).then(|| {
-            #[cfg(feature = "redaction")]
-            {
-                builtin_redaction = cache.builtin_redaction.as_ref().map(std::sync::Arc::clone);
-            }
-            cached_processor_stages(cache)
-        })
-    })?;
-    if BUILTIN_REGISTRATION_EPOCH.load(Ordering::SeqCst) != registration_epoch
-        || crate::plugins::registry::get_post_processor_registry()
-            .read()
-            .generation()
-            != registry_generation
-    {
-        return None;
-    }
-    #[cfg(test)]
-    run_after_processor_snapshot_validated_hook();
-    Some(ProcessorSnapshot {
-        early: stages.0,
-        middle: stages.1,
-        late: stages.2,
-        #[cfg(feature = "redaction")]
-        builtin_redaction,
-        _lease: lease,
-    })
+    set.lifecycle.initialize_processor_stages(set)
 }
 
 fn cached_processor_stages(cache: &ProcessorCache) -> ProcessorStages {
@@ -562,7 +609,7 @@ fn cached_processor_stages(cache: &ProcessorCache) -> ProcessorStages {
 #[cfg(test)]
 #[allow(dead_code)]
 pub(super) fn get_processors_from_cache() -> Result<ProcessorStages> {
-    let cache_lock = PROCESSOR_CACHE.read();
+    let cache_lock = default_plugin_set().lifecycle.cache.read();
     let cache = cache_lock
         .as_ref()
         .ok_or_else(|| crate::XbergError::Other("Processor cache not initialized".to_string()))?;
@@ -577,6 +624,30 @@ pub(super) use registry_state::{ProcessorRegistryState, processor_snapshot_from_
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lifecycle() -> &'static ProcessorLifecycle {
+        &default_plugin_set().lifecycle
+    }
+
+    #[serial_test::serial]
+    #[test]
+    fn registration_update_reports_registry_busy_while_a_snapshot_lease_is_held() {
+        let _lease = ProcessorSnapshotLease::acquire(&lifecycle().active_snapshots);
+
+        let error = lifecycle()
+            .with_registration_update(|| Ok(()))
+            .expect_err("a live lease must reject");
+
+        assert!(
+            matches!(
+                error,
+                crate::XbergError::RegistryBusy {
+                    registry: "post-processor"
+                }
+            ),
+            "{error:?}"
+        );
+    }
 
     #[cfg(any(
         all(feature = "quality", feature = "summarization"),
@@ -635,8 +706,8 @@ mod tests {
         let _guard = PostProcessorRegistryGuard::acquire();
         initialize_features();
         initialize_processor_cache().unwrap();
-        assert!(!BUILTIN_REGISTRATION_REQUIRED.load(Ordering::Acquire));
-        let registration_epoch = BUILTIN_REGISTRATION_EPOCH.load(Ordering::Acquire);
+        assert!(!lifecycle().required.load(Ordering::Acquire));
+        let registration_epoch = lifecycle().epoch.load(Ordering::Acquire);
         assert!(!registration_update_in_progress(registration_epoch));
 
         let (cleared_sender, cleared_receiver) = mpsc::channel();
@@ -653,7 +724,9 @@ mod tests {
         });
         cleared_receiver.recv().unwrap();
 
-        let accepted_stale_epoch = try_initialize_processor_cache(registration_epoch).unwrap();
+        let accepted_stale_epoch = lifecycle()
+            .try_initialize_processor_cache(default_plugin_set(), registration_epoch)
+            .unwrap();
         let cached_during_clear = cached_processor_names();
         release_sender.send(()).unwrap();
         clear_thread.join().unwrap().unwrap();
@@ -778,7 +851,9 @@ mod tests {
             hook_count.fetch_add(1, Ordering::SeqCst);
         })));
 
-        let snapshot = initialize_processor_cache_for_async_pipeline().await.unwrap();
+        let snapshot = initialize_processor_cache_for_async_pipeline(default_plugin_set())
+            .await
+            .unwrap();
         test_support::set_before_blocking_cache_initialization_hook(None);
         assert_eq!(
             blocking_initializations.load(Ordering::SeqCst),
@@ -841,6 +916,21 @@ mod tests {
     }
 
     #[test]
+    fn a_set_without_built_ins_never_requires_registration() {
+        let lifecycle = ProcessorLifecycle::new(false);
+
+        lifecycle.with_builtin_registration_recovery(|| Ok(())).unwrap();
+        assert!(!lifecycle.required.load(Ordering::Acquire));
+
+        lifecycle
+            .with_post_processor_enabled("ner", || {
+                Err::<(), _>(crate::XbergError::Other("register failed".to_string()))
+            })
+            .expect_err("the registration failure must propagate");
+        assert!(!lifecycle.required.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn registration_error_includes_quality_failure() {
         let mut failures = Vec::new();
         record_registration_result(
@@ -861,18 +951,20 @@ mod tests {
     #[test]
     fn builtin_registration_error_reports_a_recorded_failure() {
         {
-            let mut slot = BUILTIN_REGISTRATION_ERROR
+            let mut slot = lifecycle()
+                .error
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             *slot = Some("1 of 3 built-in post-processor(s) failed to register: ner: boom".to_string());
         }
         assert_eq!(
-            builtin_registration_error(),
+            builtin_registration_error(default_plugin_set()),
             Some("1 of 3 built-in post-processor(s) failed to register: ner: boom".to_string())
         );
 
-        // Reset: this static is process-global and shared with other tests in this binary.
-        let mut slot = BUILTIN_REGISTRATION_ERROR
+        // Reset: the default set's state is process-global and shared with other tests in this binary.
+        let mut slot = lifecycle()
+            .error
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *slot = None;
@@ -881,29 +973,9 @@ mod tests {
     /// #215: a post-processor registered after the cache was already populated
     /// must become visible on the *next* extraction, not stay invisible until
     /// something remembers to call `clear_processor_cache()`.
-    ///
-    /// `#[serial]`: this test clears the global post-processor registry (via
-    /// `PostProcessorRegistryGuard`) and mutates the process-global
-    /// `PROCESSOR_CACHE` directly — there is no local/injectable variant of either,
-    /// so any other test that runs the real pipeline concurrently and expects the
-    /// built-in post-processors (or a previously cached, non-empty processor set)
-    /// to be present would race this one. Serializing against the crate's other
-    /// `#[serial]` tests (see `core::extractor::mod::test_concurrent_extractions_different_mimes`)
-    /// is the same pattern used there for the same reason.
-    ///
-    /// The assertions are deliberately about **containment of this test's own
-    /// processor**, never about the registry being empty or about an exact count.
-    /// `#[serial]` only excludes the crate's other `#[serial]` tests, while *any*
-    /// non-serial test that runs a real extraction calls `initialize_features()` and
-    /// registers the built-in post-processors into the same global registry. An
-    /// "assert the cache starts empty" check therefore failed roughly one run in four
-    /// — a property of the test harness, not of the code under test. Emptiness was
-    /// only ever scaffolding; the #215 invariant is that a *late* registration becomes
-    /// visible, which containment states exactly and races nothing.
     // ~keep `ProcessorRegistryState` is imported only under `all(test, feature = "tokio-runtime")`;
     // without the matching gate this test failed to resolve it on every non-tokio leg (GH#1951).
     #[cfg(feature = "tokio-runtime")]
-    #[serial_test::serial]
     #[test]
     fn processor_cache_rebuilds_when_registry_changes_after_first_use() {
         use crate::plugins::{Plugin, PostProcessor, ProcessingStage};

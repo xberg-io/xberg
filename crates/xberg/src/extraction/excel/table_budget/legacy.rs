@@ -1,5 +1,6 @@
 //! Bounded BIFF preflight before calamine eagerly builds legacy XLS ranges.
 
+use super::preflight_budget;
 use std::io::{Read, Seek, SeekFrom};
 
 use super::{SecurityBudget, SecurityLimits, SheetBounds, SkippedSheets, preflight_sheet};
@@ -29,7 +30,7 @@ pub(in crate::extraction::excel) fn validate_xls(
     reader: &mut (impl Read + Seek),
     limits: &SecurityLimits,
 ) -> Result<SkippedSheets> {
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = preflight_budget(limits);
     let mut skipped = SkippedSheets::new(limits);
     let mut worksheets = Vec::new();
     while let Some((kind, data)) = next_record(reader, &mut budget)? {
@@ -94,7 +95,7 @@ pub(in crate::extraction::excel) fn drop_skipped_sheets(
 }
 
 fn repoint_skipped_sheets(stream: &mut Vec<u8>, skipped: &SkippedSheets, limits: &SecurityLimits) -> Result<()> {
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = preflight_budget(limits);
     let empty_sheet_start = u32::try_from(stream.len())
         .map_err(|_| XbergError::validation("XLS workbook stream is too large to rewrite".to_string()))?;
     let (mut first_record, mut empty_sheet) = (true, Vec::new());

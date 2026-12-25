@@ -7,7 +7,8 @@ use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits}
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
-use crate::types::metadata::Metadata;
+use crate::types::metadata::{FormatMetadata, GeoJsonGeometryTypes, GeoJsonMetadata, Metadata, finite_numbers};
+use crate::types::metadata_keys::{DATA_FORMAT, FIELD_COUNT, GEOJSON_SUMMARIZED};
 use ahash::AHashMap;
 use async_trait::async_trait;
 use std::borrow::Cow;
@@ -19,19 +20,8 @@ const MAX_GEOJSON_PROPERTY_KEYS: usize = 256;
 const MAX_GEOJSON_PROPERTY_KEY_BYTES: usize = 4 * 1024;
 const MAX_GEOJSON_NAME_BYTES: usize = 256;
 
-#[derive(Debug, Default)]
-struct GeometryTypeCounts {
-    point: usize,
-    multi_point: usize,
-    line_string: usize,
-    multi_line_string: usize,
-    polygon: usize,
-    multi_polygon: usize,
-    geometry_collection: usize,
-    unknown: usize,
-}
-
-impl GeometryTypeCounts {
+impl GeoJsonGeometryTypes {
+    /// Count one geometry of `geometry_type`; `true` when the type is not a GeoJSON one.
     fn record(&mut self, geometry_type: &str) -> bool {
         let (count, unknown) = match geometry_type {
             "Point" => (&mut self.point, false),
@@ -45,19 +35,6 @@ impl GeometryTypeCounts {
         };
         *count = count.saturating_add(1);
         unknown
-    }
-
-    fn into_value(self) -> serde_json::Value {
-        serde_json::json!({
-            "Point": self.point,
-            "MultiPoint": self.multi_point,
-            "LineString": self.line_string,
-            "MultiLineString": self.multi_line_string,
-            "Polygon": self.polygon,
-            "MultiPolygon": self.multi_polygon,
-            "GeometryCollection": self.geometry_collection,
-            "Unknown": self.unknown,
-        })
     }
 }
 
@@ -78,7 +55,7 @@ struct GeoJsonSummary {
     property_keys: BTreeSet<String>,
     property_key_bytes: usize,
     property_keys_truncated: bool,
-    geometry_types: GeometryTypeCounts,
+    geometry_types: GeoJsonGeometryTypes,
     bounds: Option<[f64; 4]>,
     discarded_coordinate_arrays: bool,
     discarded_feature_structure: bool,
@@ -124,7 +101,7 @@ impl GeoJsonSummary {
         self.property_key_bytes = next_bytes;
     }
 
-    fn into_value(self) -> serde_json::Value {
+    fn into_metadata(self) -> GeoJsonMetadata {
         let mut discarded_categories = Vec::new();
         for (discarded, category) in [
             (self.discarded_coordinate_arrays, "coordinate_arrays"),
@@ -138,28 +115,28 @@ impl GeoJsonSummary {
             (self.discarded_non_object_root, "non_object_root"),
         ] {
             if discarded {
-                discarded_categories.push(category);
+                discarded_categories.push(category.to_string());
             }
         }
-        serde_json::json!({
-            "type": self.document_type,
-            "name": self.name,
-            "name_truncated": self.name_truncated,
-            "feature_count": self.feature_count,
-            "geometry_count": self.geometry_count,
-            "null_geometry_count": self.null_geometry_count,
-            "invalid_geometry_count": self.invalid_geometry_count,
-            "invalid_feature_count": self.invalid_feature_count,
-            "geometry_types": self.geometry_types.into_value(),
-            "property_count": self.property_count,
-            "property_keys": self.property_keys,
-            "property_keys_truncated": self.property_keys_truncated,
-            "position_count": self.position_count,
-            "malformed_position_array_count": self.malformed_position_array_count,
-            "empty_coordinate_array_count": self.empty_coordinate_array_count,
-            "bounds": self.bounds,
-            "discarded_categories": discarded_categories,
-        })
+        GeoJsonMetadata {
+            document_type: self.document_type,
+            name: self.name,
+            name_truncated: self.name_truncated,
+            feature_count: self.feature_count as u64,
+            geometry_count: self.geometry_count as u64,
+            null_geometry_count: self.null_geometry_count as u64,
+            invalid_geometry_count: self.invalid_geometry_count as u64,
+            invalid_feature_count: self.invalid_feature_count as u64,
+            geometry_types: self.geometry_types,
+            property_count: self.property_count as u64,
+            property_keys: self.property_keys.into_iter().collect(),
+            property_keys_truncated: self.property_keys_truncated,
+            position_count: self.position_count as u64,
+            malformed_position_array_count: self.malformed_position_array_count as u64,
+            empty_coordinate_array_count: self.empty_coordinate_array_count as u64,
+            bounds: self.bounds.and_then(finite_numbers),
+            discarded_categories,
+        }
     }
 }
 
@@ -427,14 +404,14 @@ fn scan_geojson_feature(feature: &serde_json::Value, summary: &mut GeoJsonSummar
     }
 }
 
-fn summarize_geojson(value: &serde_json::Value) -> serde_json::Value {
+fn summarize_geojson(value: &serde_json::Value) -> GeoJsonMetadata {
     let Some(object) = value.as_object() else {
         return GeoJsonSummary {
             document_type: "Unknown".to_string(),
             discarded_non_object_root: true,
             ..GeoJsonSummary::default()
         }
-        .into_value();
+        .into_metadata();
     };
     let document_type = object
         .get("type")
@@ -490,11 +467,11 @@ fn summarize_geojson(value: &serde_json::Value) -> serde_json::Value {
         }
         _ => scan_geojson_geometry(value, &mut summary, true),
     }
-    summary.into_value()
+    summary.into_metadata()
 }
 
 /// Builds the `metadata.additional` map for a structured-format extraction: field/format
-/// counts, the GeoJSON summarization flags when applicable, and every parser-reported
+/// counts, the GeoJSON summarization flag when applicable, and every parser-reported
 /// metadata entry. The document's values live in `content`, never copied here. Split out of
 /// [`StructuredExtractor::extract_content`] purely to shorten that method.
 fn build_additional_metadata(
@@ -504,23 +481,17 @@ fn build_additional_metadata(
 ) -> AHashMap<Cow<'static, str>, serde_json::Value> {
     let mut additional = AHashMap::new();
     additional.insert(
-        Cow::Borrowed("field_count"),
+        Cow::Borrowed(FIELD_COUNT),
         serde_json::json!(structured_result.text_field_count),
     );
-    additional.insert(
-        Cow::Borrowed("data_format"),
-        serde_json::json!(structured_result.format),
-    );
+    additional.insert(Cow::Borrowed(DATA_FORMAT), serde_json::json!(structured_result.format));
     if is_geojson {
-        additional.insert(
-            Cow::Borrowed("geojson_summarized"),
-            serde_json::json!(summarize_geojson),
-        );
-        if summarize_geojson && let Some(summary) = structured_result.value {
-            additional.insert(Cow::Borrowed("geojson_summary"), summary);
-        }
+        additional.insert(Cow::Borrowed(GEOJSON_SUMMARIZED), serde_json::json!(summarize_geojson));
     }
     for (key, value) in structured_result.metadata {
+        if crate::types::metadata_keys::is_reserved_metadata_key(&key) {
+            continue;
+        }
         additional.insert(Cow::Owned(key), serde_json::Value::String(value));
     }
 
@@ -530,7 +501,7 @@ fn build_additional_metadata(
 fn parse_geojson_summary(
     content: &[u8],
     config: &ExtractionConfig,
-) -> Result<crate::extraction::structured::StructuredDataResult> {
+) -> Result<(crate::extraction::structured::StructuredDataResult, GeoJsonMetadata)> {
     let default_limits;
     let limits = match config.security_limits.as_ref() {
         Some(limits) => limits,
@@ -548,12 +519,13 @@ fn parse_geojson_summary(
     }
     let value: serde_json::Value = serde_json::from_slice(content)
         .map_err(|error| crate::XbergError::parsing(format!("Failed to parse GeoJSON: {error}")))?;
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = SecurityBudget::from_limits(limits).with_cancel(config.runtime.cancel_token.as_ref());
     validate_geojson_value(&value, &mut budget)?;
     let summary = summarize_geojson(&value);
     let encoded = serde_json::to_vec(&summary)
         .map_err(|error| crate::XbergError::parsing(format!("Failed to encode GeoJSON summary: {error}")))?;
-    crate::extraction::structured::parse_json(&encoded, None)
+    let rendered = crate::extraction::structured::parse_json(&encoded, None)?;
+    Ok((rendered, summary))
 }
 
 /// Build an `InternalDocument` from a structured data result.
@@ -765,8 +737,8 @@ impl InternalDocumentExtractor for StructuredExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, content, config),
         fields(
-            extractor.name = self.name(),
-            content.size_bytes = content.len(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+            { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
         )
     ))]
     async fn extract_content(
@@ -795,9 +767,12 @@ impl InternalDocumentExtractor for StructuredExtractor {
                 .geojson
                 .as_ref()
                 .is_some_and(|options| options.include_full_coordinates);
+        let mut geojson_summary = None;
         let structured_result = match mime_type {
             GEOJSON_MIME_TYPE | "application/vnd.geo+json" if summarize_geojson => {
-                parse_geojson_summary(content, config)?
+                let (rendered, summary) = parse_geojson_summary(content, config)?;
+                geojson_summary = Some(summary);
+                rendered
             }
             "application/json"
             | "text/json"
@@ -820,6 +795,7 @@ impl InternalDocumentExtractor for StructuredExtractor {
         doc.mime_type = mime_type.to_string();
 
         doc.metadata = Metadata {
+            format: geojson_summary.map(FormatMetadata::GeoJson),
             additional,
             ..Default::default()
         };
@@ -828,7 +804,7 @@ impl InternalDocumentExtractor for StructuredExtractor {
                 source: Cow::Borrowed("geojson"),
                 message: Cow::Borrowed(
                     "GeoJSON was replaced by a bounded aggregate summary; inspect \
-                     `metadata.geojson_summary.discarded_categories` for omitted data, or set \
+                     `metadata.format.discarded_categories` for omitted data, or set \
                      `geojson.include_full_coordinates` to true to preserve the full document.",
                 ),
             });
@@ -841,7 +817,7 @@ impl InternalDocumentExtractor for StructuredExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, path, config),
         fields(
-            extractor.name = self.name(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
         )
     ))]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
@@ -849,22 +825,18 @@ impl InternalDocumentExtractor for StructuredExtractor {
         self.extract_content(&bytes, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
         &[
             "application/json",
-            "text/json",
             "application/csl+json",
             GEOJSON_MIME_TYPE,
-            "application/vnd.geo+json",
             "application/x-ndjson",
-            "application/jsonl",
-            "application/x-jsonlines",
             "application/yaml",
-            "application/x-yaml",
-            "text/yaml",
-            "text/x-yaml",
             "application/toml",
-            "text/toml",
         ]
     }
 

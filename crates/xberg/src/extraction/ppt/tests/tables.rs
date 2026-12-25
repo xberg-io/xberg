@@ -71,7 +71,7 @@ fn should_rebuild_a_table_stored_bottom_right_first() {
         ],
     );
     assert_eq!(
-        read_table(&body, 0, body.len()),
+        read_table(&body, 0, body.len(), &mut budget()).expect("within limits"),
         Some(table(&[&["Day", "Cases"], &["1", "27,039"], &["2", "253"]]))
     );
 }
@@ -88,7 +88,7 @@ fn should_write_a_merged_cell_once_at_its_top_left_position() {
         ],
     );
     assert_eq!(
-        read_table(&body, 0, body.len()),
+        read_table(&body, 0, body.len(), &mut budget()).expect("within limits"),
         Some(table(&[&["Quarter totals", ""], &["Lab", "a"], &["", "b"]]))
     );
 }
@@ -97,10 +97,16 @@ fn should_write_a_merged_cell_once_at_its_top_left_position() {
 fn should_leave_a_group_that_is_not_a_table_and_read_an_empty_table_as_empty() {
     let shapes = [cell([0, 0, 100, 10], "x")];
     let not_a_table = group(MSO_PROPERTY_PIB, &shapes);
-    assert_eq!(read_table(&not_a_table, 0, not_a_table.len()), None);
+    assert_eq!(
+        read_table(&not_a_table, 0, not_a_table.len(), &mut budget()).expect("within limits"),
+        None
+    );
 
     let empty = group(MSO_PROPERTY_TABLE_PROPERTIES, &[cell([0, 0, 100, 10], "")]);
-    assert_eq!(read_table(&empty, 0, empty.len()), Some(Vec::new()));
+    assert_eq!(
+        read_table(&empty, 0, empty.len(), &mut budget()).expect("within limits"),
+        Some(Vec::new())
+    );
 }
 
 #[test]
@@ -121,8 +127,13 @@ fn should_keep_table_cells_out_of_the_slide_text() {
     );
 
     let mut warnings = Vec::new();
-    let (slides, _, _) = extract_texts_from_records(&slide, false, None, &mut warnings).expect("records parse");
+    let (slides, _, _) =
+        extract_texts_from_records(&slide, false, None, &mut warnings, &mut budget()).expect("records parse");
     assert_eq!(slides.len(), 1);
     assert_eq!(slides[0].text, "Distribution of cases");
     assert_eq!(slides[0].tables, vec![table(&[&["Day"], &["1"]])]);
+}
+
+fn budget() -> crate::extractors::security::SecurityBudget {
+    crate::extractors::security::SecurityBudget::from_limits(&Default::default())
 }

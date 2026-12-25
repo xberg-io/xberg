@@ -47,7 +47,7 @@ fn test_extraction_config_serialization_includes_all_fields() {
 fn test_extraction_config_defaults_are_correct() {
     let config = ExtractionConfig::default();
 
-    assert!(config.use_cache, "Default use_cache should be true");
+    assert!(!config.use_cache, "Default use_cache should be false");
     assert!(
         config.enable_quality_processing,
         "Default enable_quality_processing should be true"
@@ -260,7 +260,6 @@ fn test_extraction_config_no_unknown_fields_in_default() {
         "acceleration",
         "cache_namespace",
         "cache_ttl_secs",
-        "concurrency",
         "csv",
         "email",
         "geojson",

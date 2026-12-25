@@ -171,6 +171,16 @@ fn pinned_config(tessdata: &std::path::Path) -> ExtractionConfig {
     }
 }
 
+/// The route that keeps native pages beside an all-pages fallback exists for Plain output only: see
+/// `automatic_page_acceptance_supported` and `non_plain_formats_keep_the_whole_document_ocr_route`.
+/// Markdown has been the default format since ce2d287a80, so these contracts ask for Plain. ~keep
+fn plain_config(tessdata: &std::path::Path) -> ExtractionConfig {
+    ExtractionConfig {
+        output_format: xberg::OutputFormat::Plain,
+        ..pinned_config(tessdata)
+    }
+}
+
 async fn read_document(bytes: &[u8], config: &ExtractionConfig, expected_pages: usize) -> xberg::ExtractedDocument {
     let document = helpers::extract_bytes_document(bytes, "application/pdf", config)
         .await
@@ -212,7 +222,7 @@ fn assert_kept_native_page(actual: &xberg::ExtractedDocument, native: &xberg::Ex
 #[tokio::test]
 async fn automatic_all_pages_ocr_preserves_the_same_native_table_as_the_mixed_route() {
     let tessdata = tempfile::tempdir().unwrap();
-    let automatic = pinned_config(tessdata.path());
+    let automatic = plain_config(tessdata.path());
     let native = ExtractionConfig {
         ocr_mode: xberg::OcrMode::Disabled,
         ..automatic.clone()

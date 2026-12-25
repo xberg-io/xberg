@@ -1454,7 +1454,7 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
 #[tokio::test]
 #[serial_test::serial]
 async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
-    use crate::core::config::{ConcurrencyConfig, OcrConfig};
+    use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use crate::types::ExtractedDocument;
     use std::error::Error as _;
@@ -1531,10 +1531,10 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
             backend: BACKEND_NAME.to_string(),
             ..Default::default()
         }),
-        concurrency: Some(ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(1),
             ..Default::default()
-        }),
+        },
         ..Default::default()
     };
 

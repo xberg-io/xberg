@@ -47,14 +47,6 @@ impl Plugin for DbfExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "dBASE (.dbf) table extraction"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 fn field_value_to_string(value: &dbase::FieldValue) -> String {
@@ -197,16 +189,28 @@ fn parse_dbf_records<T: Read + Seek>(mut reader: dbase::Reader<T>) -> Result<Dbf
 const MEMO_SIDECAR_EXTENSIONS: &[&str] = &["dbt", "DBT", "fpt", "FPT"];
 
 /// Locate and read a `.dbf` file's memo sidecar next to it on disk, if any
-/// (#109). Returns `Ok(None)` when no sidecar exists — the caller falls back
-/// to memo-less parsing, matching prior behavior for `.dbf` files that never
-/// had a memo file to begin with.
+/// (#109). A sidecar is read only when it resolves into the directory of the
+/// `.dbf` path, or of the file that path resolves to. Returns `Ok(None)` when
+/// there is no such sidecar — the caller falls back to memo-less parsing,
+/// matching prior behavior for `.dbf` files that never had a memo file.
 fn read_memo_sidecar(dbf_path: &Path, limits: &SecurityLimits) -> Result<Option<Vec<u8>>> {
+    let named_dir = dbf_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     for extension in MEMO_SIDECAR_EXTENSIONS {
         let candidate = dbf_path.with_extension(extension);
         if !candidate.is_file() {
             continue;
         }
-        let bytes = crate::core::io::open_file_bytes(&candidate)?;
+        let resolved = std::fs::canonicalize(&candidate)?;
+        if resolved.parent() != Some(std::fs::canonicalize(named_dir)?.as_path())
+            && resolved.parent() != std::fs::canonicalize(dbf_path)?.parent()
+        {
+            tracing::warn!("skipping a dBASE memo file that resolves outside the directory of its .dbf file");
+            continue;
+        }
+        let bytes = crate::core::io::open_file_bytes(&resolved)?;
         if bytes.len() > limits.max_content_size {
             return Err(SecurityError::ContentTooLarge {
                 size: bytes.len(),
@@ -284,14 +288,22 @@ impl InternalDocumentExtractor for DbfExtractor {
         let dbf_bytes = crate::core::io::open_file_bytes(path)?;
         let memo_bytes = read_memo_sidecar(path, &limits)?;
         let parsed = match &memo_bytes {
-            Some(memo) => parse_dbf_with_memo(&dbf_bytes, memo)?,
+            Some(memo) => {
+                // The cache key describes the table file, not the sidecar beside it. ~keep
+                crate::core::extractor::cacheability::block_outer_result_publication();
+                parse_dbf_with_memo(&dbf_bytes, memo)?
+            }
             None => parse_dbf(&dbf_bytes)?,
         };
         Ok(finish_dbf_document(&parsed, mime_type))
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/vnd.dbf", "application/x-dbf", "application/dbase"]
+        &["application/vnd.dbf"]
     }
 
     fn priority(&self) -> i32 {
@@ -309,10 +321,7 @@ mod tests {
         assert_eq!(extractor.name(), "dbf-extractor");
         assert_eq!(extractor.version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(extractor.priority(), 50);
-        assert_eq!(
-            extractor.supported_mime_types(),
-            &["application/vnd.dbf", "application/x-dbf", "application/dbase"]
-        );
+        assert_eq!(extractor.supported_mime_types(), &["application/vnd.dbf"]);
     }
 
     #[test]
@@ -590,6 +599,86 @@ mod tests {
             rendered.contains("Sidecar-resolved memo text."),
             "memo content from the .dbt sidecar must appear in the extracted document: {rendered:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn should_read_a_memo_file_only_when_it_resolves_into_the_dbf_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let dbf_path = dir.path().join("report.dbf");
+        let sidecar = dir.path().join("report.dbt");
+        std::fs::write(&dbf_path, b"dbf").unwrap();
+        std::fs::write(dir.path().join("stored.memo"), b"beside").unwrap();
+        std::fs::write(other.path().join("stored.memo"), b"elsewhere").unwrap();
+        let limits = SecurityLimits::default();
+
+        std::os::unix::fs::symlink(other.path().join("stored.memo"), &sidecar).unwrap();
+        assert_eq!(read_memo_sidecar(&dbf_path, &limits).unwrap(), None);
+
+        std::fs::remove_file(&sidecar).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("stored.memo"), &sidecar).unwrap();
+        assert_eq!(read_memo_sidecar(&dbf_path, &limits).unwrap(), Some(b"beside".to_vec()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn should_read_a_memo_file_beside_a_linked_dbf_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let dbf_path = dir.path().join("report.dbf");
+        std::fs::write(other.path().join("stored.dbf"), b"dbf").unwrap();
+        std::os::unix::fs::symlink(other.path().join("stored.dbf"), &dbf_path).unwrap();
+        std::fs::write(dir.path().join("report.dbt"), b"beside").unwrap();
+
+        assert_eq!(
+            read_memo_sidecar(&dbf_path, &SecurityLimits::default()).unwrap(),
+            Some(b"beside".to_vec())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn should_read_a_memo_file_in_the_directory_a_linked_dbf_file_resolves_into() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let dbf_path = dir.path().join("report.dbf");
+        std::fs::write(other.path().join("stored.dbf"), b"dbf").unwrap();
+        std::fs::write(other.path().join("stored.dbt"), b"beside-target").unwrap();
+        std::os::unix::fs::symlink(other.path().join("stored.dbf"), &dbf_path).unwrap();
+        std::os::unix::fs::symlink(other.path().join("stored.dbt"), dir.path().join("report.dbt")).unwrap();
+
+        assert_eq!(
+            read_memo_sidecar(&dbf_path, &SecurityLimits::default()).unwrap(),
+            Some(b"beside-target".to_vec())
+        );
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn a_changed_memo_sidecar_is_read_again_with_caching_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let dbf_path = dir.path().join("report.dbf");
+        let config = ExtractionConfig {
+            use_cache: true,
+            cache_namespace: Some(format!(
+                "dbf-memo-{}",
+                dir.path().file_name().unwrap().to_str().unwrap()
+            )),
+            ..Default::default()
+        };
+
+        for memo in ["first memo text", "second memo text"] {
+            let (dbf_bytes, dbt_bytes) = dbf_with_memo_fixture(memo.as_bytes());
+            std::fs::write(&dbf_path, &dbf_bytes).unwrap();
+            std::fs::write(dir.path().join("report.dbt"), &dbt_bytes).unwrap();
+
+            let input = crate::core::config::ExtractInput::from_uri(dbf_path.to_string_lossy());
+            let output = crate::extract(input, &config).await.unwrap();
+
+            let cells = &output.results[0].tables[0].cells;
+            assert_eq!(cells[1], [memo]);
+        }
     }
 
     #[cfg(feature = "tokio-runtime")]

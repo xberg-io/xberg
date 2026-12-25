@@ -50,6 +50,32 @@ fn should_convert_an_asciimath_block_whatever_the_stem_attribute_says() {
     assert_eq!(formulas(source), vec!["\\sqrt{4}=2"]);
 }
 
+#[cfg(feature = "office")]
+#[test]
+fn asciimath_that_does_not_convert_keeps_its_source_and_warns() {
+    let read = |limits: SecurityLimits, cancelled: bool| {
+        let token = crate::cancellation::CancellationToken::default();
+        if cancelled {
+            token.cancel();
+        }
+        let budget = SecurityBudget::from_limits(&limits).with_cancel(Some(&token));
+        let mut parser = AsciiDocParser::with_security_budget("", budget);
+        let latex = parser.math_to_latex("sqrt(4) = 2", MathNotation::AsciiMath);
+        (latex.expect("the equation is kept"), parser.warnings.len())
+    };
+    let source = ("sqrt(4) = 2".to_string(), 1);
+    let tight = SecurityLimits {
+        max_content_size: 1,
+        ..Default::default()
+    };
+    assert_eq!(read(tight, false), source);
+    assert_eq!(read(SecurityLimits::default(), true), source);
+
+    let (converted, warnings) = read(SecurityLimits::default(), false);
+    assert!(converted.contains("\\sqrt"), "{converted}");
+    assert_eq!(warnings, 0);
+}
+
 /// Without the feature that provides the converter, an AsciiMath block keeps
 /// its own notation rather than losing the mathematics.
 #[cfg(not(feature = "office"))]
@@ -822,4 +848,18 @@ fn should_reject_an_empty_repeat_factor() {
 fn should_reject_a_non_numeric_repeat_factor() {
     let doc = parse("|===\n|first\nx*|second\n|===\n");
     assert_eq!(doc.tables[0].cells, vec![vec!["first x*|second"]]);
+}
+
+#[test]
+fn should_report_a_header_row_only_when_the_source_declares_one() {
+    let has_header = |source: &str| parse(source).tables[0].has_header;
+
+    assert!(has_header("[%header]\n|===\n|a |b\n|1 |2\n|===\n"));
+    assert!(has_header(
+        "[cols=\"1,1\",options=\"header\"]\n|===\n|a |b\n|1 |2\n|===\n"
+    ));
+    assert!(has_header("|===\n|a |b\n\n|1 |2\n|===\n"));
+    assert!(!has_header("|===\n|a |b\n|1 |2\n|===\n"));
+    assert!(!has_header("|===\n\n|a |b\n\n|1 |2\n|===\n"));
+    assert!(!has_header("[%noheader]\n|===\n|a |b\n\n|1 |2\n|===\n"));
 }

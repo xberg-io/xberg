@@ -675,31 +675,7 @@ async fn retry_dropped_script_pages(
     let targeted_retry = targeted_script_retry(route, native_text, gate, &dropped_pages).await;
     let retried = match targeted_retry {
         Some(Ok(mixed_run)) => {
-            // A page the retry could not read that the whole read did read would come out
-            // empty, so the retry is discarded and the whole read used. ~keep
-            let whole_read_pages = whole_read.as_ref().ok().map(|read| read.5.as_slice());
-            let retry_page_failures = mixed_run.output.9.as_slice();
-            let whole_read_loses = loses_whole_read(whole_read_pages, retry_page_failures, &dropped_pages);
-            if whole_read_loses {
-                tracing::warn!(
-                    target: "xberg::extractors::pdf",
-                    failing_pages = ?gate.failing_pages,
-                    "Targeted OCR could not read a page the whole-document read had read; \
-                    using the whole-document read"
-                );
-                routing.fallback_warnings.push(crate::types::ProcessingWarning {
-                    source: std::borrow::Cow::Borrowed("ocr"),
-                    message: std::borrow::Cow::Owned(format!(
-                        "Pages {dropped_pages:?} are in a script that the OCR read did not \
-                                         produce, and the targeted OCR that keeps their native text could not \
-                                         read every other page; their native text was replaced by the \
-                                         whole-document OCR read."
-                    )),
-                });
-                None
-            } else {
-                Some(adopt_mixed_run(routing, mixed_run))
-            }
+            settle_targeted_retry(routing, mixed_run, whole_read, &dropped_pages, &gate.failing_pages)
         }
         Some(Err(error @ crate::XbergError::Cancelled)) => return Err(error),
         Some(Err(error)) => {
@@ -724,6 +700,46 @@ async fn retry_dropped_script_pages(
         None => None,
     };
     Ok(retried)
+}
+
+/// Adopts the targeted retry, or returns `None` when the whole read must be used. Both runs were
+/// billed, so the usage of the run that is not used is kept too.
+fn settle_targeted_retry(
+    routing: &mut OcrRoutingState,
+    mixed_run: ocr::MixedOcrRun,
+    whole_read: &ocr::OcrRunResult<WholePageOcrOutput>,
+    dropped_pages: &[u32],
+    failing_pages: &[u32],
+) -> Option<(String, ExtractionMethod)> {
+    // A page the retry could not read that the whole read did read would come out
+    // empty, so the retry is discarded and the whole read used. ~keep
+    let whole_read_pages = whole_read.as_ref().ok().map(|read| read.5.as_slice());
+    let retry_page_failures = mixed_run.output.9.as_slice();
+    if loses_whole_read(whole_read_pages, retry_page_failures, dropped_pages) {
+        tracing::warn!(
+            target: "xberg::extractors::pdf",
+            failing_pages = ?failing_pages,
+            "Targeted OCR could not read a page the whole-document read had read; \
+            using the whole-document read"
+        );
+        routing.fallback_warnings.push(crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("ocr"),
+            message: std::borrow::Cow::Owned(format!(
+                "Pages {dropped_pages:?} are in a script that the OCR read did not \
+                 produce, and the targeted OCR that keeps their native text could not \
+                 read every other page; their native text was replaced by the \
+                 whole-document OCR read."
+            )),
+        });
+        routing.llm_usage.extend(mixed_run.output.3);
+        None
+    } else {
+        let adopted = adopt_mixed_run(routing, mixed_run);
+        if let Ok(read) = whole_read {
+            routing.llm_usage.extend_from_slice(&read.4);
+        }
+        Some(adopted)
+    }
 }
 
 fn dropped_script_pages(
@@ -869,6 +885,7 @@ fn adopt_whole_read(
         layout_glyph_drop_warnings,
         discarded_visible_native_page,
     ) = read;
+    routing.llm_usage.extend(llm_usage);
     if let Some(warning) = layout_warning {
         crate::core::diagnostics::push_warning_deduped(&mut routing.fallback_warnings, warning);
     }
@@ -913,7 +930,6 @@ fn adopt_whole_read(
         routing.tables = ocr_tbls;
         routing.elements = ocr_elems;
         routing.internal_doc = ocr_doc;
-        routing.llm_usage = llm_usage;
         routing.page_texts = Some(ocr_pts);
         routing.page_rasters = ocr_rstrs;
         routing.formulas = formulas;
@@ -930,13 +946,14 @@ fn discard_whole_read(
     gate: &AutoGate,
     read: WholePageOcrOutput,
 ) -> (String, ExtractionMethod) {
-    let (_, _, _, ocr_doc, _, _, _, _, _, _, _, _, _, _) = read;
+    let (_, _, _, ocr_doc, llm_usage, _, _, _, _, _, _, _, _, _) = read;
+    routing.llm_usage.extend(llm_usage);
     let (warnings, failures) = ocr_doc
         .map(|doc| (doc.processing_warnings, doc.ocr_page_failures))
         .unwrap_or_default();
     // The discarded read's text is not in the result: its failures were not
-    // recovered by it, and layout inputs and llm_usage go with it, as in the
-    // sibling arms.
+    // recovered by it, and layout inputs go with it, as in the sibling arms.
+    // Its requests were billed, so their usage stays.
     crate::core::diagnostics::dedup_extend_warnings(
         &mut routing.fallback_warnings,
         warnings
@@ -1100,13 +1117,13 @@ fn selected_pages_without_boundaries(
         "Targeted OCR requested but no page boundaries available; using native text"
     );
     if failed_ocr_fallback_is_total_loss(&native_text) {
-        return Err(crate::XbergError::Plugin {
-            message: format!(
+        return Err(crate::XbergError::inference(
+            "ocr",
+            format!(
                 "Targeted OCR was required for pages {pages:?} but no page boundaries \
                                      were available, and no native text could be recovered"
             ),
-            plugin_name: "ocr".to_string(),
-        });
+        ));
     }
     routing.fallback_warnings.push(crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("ocr"),
@@ -1582,6 +1599,10 @@ mod held_inputs_tests {
         assert_eq!(held_provider(Vec::new()), None);
     }
 }
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "native_auto_route/usage_tests.rs"]
+mod usage_tests;
 
 #[cfg(test)]
 mod no_text_pages_tests {

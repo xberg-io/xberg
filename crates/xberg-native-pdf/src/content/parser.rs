@@ -13,17 +13,13 @@
 //! ET
 //! ```
 
-// TODO(xberg-io/xberg#1567): 4 cyclomatic-complexity and 12 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
 use crate::content::operators::{Operator, TextElement};
-use crate::content::skip::{BaseRead, StringEnd, StringEnds, literal_string_end, skip_comment};
+use crate::content::skip::{BaseRead, StringEnd, StringEnds, count_scan_steps, literal_string_end, skip_comment};
 #[cfg(test)]
 use crate::content::skip::{dict_end, hex_string_end};
 use crate::error::Result;
 use crate::lexer::skip_ws;
+use crate::limits::{INTERRUPT_STRIDE, Interrupt, ResourceLimits, check_interrupt_at};
 use crate::object::Object;
 use crate::parser::parse_object;
 use nom::IResult;
@@ -34,14 +30,8 @@ use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::ops::ControlFlow;
 
-/// Default maximum number of operators to parse from a single content
-/// stream. Prevents pathological inputs (e.g., Isartor 6.1.12) from
-/// consuming unbounded time and memory.
-///
-/// Callers can override via [`set_max_ops_per_stream`] to raise the
-/// cap (or set `usize::MAX` for effectively unbounded — use with
-/// caution on adversarial PDFs).
-const MAX_OPERATORS: usize = 1_000_000;
+/// The operator cap of the parse functions that take no limit.
+const MAX_OPERATORS: usize = crate::limits::DEFAULT_MAX_OPERATORS;
 
 /// Operand stack depth kept per operator; the oldest operands are dropped past it, as a real operand stack would. ~keep
 const MAX_OPERANDS: usize = 64;
@@ -56,51 +46,16 @@ thread_local! {
     static OPERAND_STACK_HIGH_WATER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Global cap override for content-stream operator count. `0`
-/// means "use [`MAX_OPERATORS`] default"; any other value is the
-/// effective cap. Atomic so it's safe to set from one thread while
-/// extraction runs on another (e.g. parallel-page extraction).
-static MAX_OPERATORS_OVERRIDE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Set the global content-stream operator cap. `None` keeps the
-/// default of `MAX_OPERATORS` (1,000,000). `Some(n)` overrides to `n`
-/// — pass `Some(usize::MAX)` for effectively unbounded.
-///
-/// Returns the previous override (or `None` if the default was active).
-/// The override is process-global; setting it on one thread affects all
-/// concurrent extractions.
-///
-/// **Use case**: large technical PDFs (textbooks, ISO standards) that
-/// have legitimate content streams exceeding 1,000,000 operators. The
-/// default cap exists to bound the cost of adversarial inputs; raise
-/// it when you know the inputs are trusted.
-pub fn set_max_ops_per_stream(limit: Option<usize>) -> Option<usize> {
-    let new = limit.unwrap_or(0);
-    let prev = MAX_OPERATORS_OVERRIDE.swap(new, std::sync::atomic::Ordering::SeqCst);
-    if prev == 0 { None } else { Some(prev) }
-}
-
-/// Current effective operator cap. Reads the override if set; otherwise
-/// returns [`MAX_OPERATORS`]. Internal hot-path helper.
-#[inline]
-fn effective_max_operators() -> usize {
-    let override_val = MAX_OPERATORS_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
-    if override_val == 0 { MAX_OPERATORS } else { override_val }
-}
-
 /// Maximum consecutive parse errors (byte skips) before bailing out.
 ///
 /// If we skip this many bytes without finding a valid operator, the
 /// remaining data is likely junk, not a parseable content stream.
 const MAX_CONSECUTIVE_ERRORS: usize = 1024;
 
-/// Emit the operator-cap-exceeded warning at the actual *effective* cap
-/// (which may have been overridden via `set_max_ops_per_stream`). PDF
-/// Spec Annex C documents implementation limits; the cap exists to
-/// bound parser cost on adversarial inputs.
+/// Emit the operator-cap-exceeded warning. PDF Spec Annex C documents
+/// implementation limits.
 #[inline]
-fn push_operator_cap_warning() {
-    let cap = effective_max_operators();
+fn push_operator_cap_warning(cap: usize) {
     let msg = format!("Content stream exceeded {cap} operators, truncating");
     tracing::warn!(count = cap, "content stream exceeded operator cap; truncating");
     crate::extractors::warnings::record_warning(crate::extractors::warnings::Warning {
@@ -116,9 +71,29 @@ fn push_operator_cap_warning() {
 /// Content streams use postfix notation where operands precede the operator.
 /// For example: `100 200 Td` means "move text position to (100, 200)".
 ///
-/// Includes safety limits: bails out after `MAX_OPERATORS` operators or
-/// `MAX_CONSECUTIVE_ERRORS` consecutive parse failures.
+/// Includes safety limits: bails out after [`ResourceLimits::max_operators`](crate::ResourceLimits)
+/// operators at its default, or `MAX_CONSECUTIVE_ERRORS` consecutive parse failures.
 pub fn parse_content_stream(data: &[u8]) -> Result<Vec<Operator>> {
+    parse_content_stream_with_limit(data, MAX_OPERATORS)
+}
+
+/// [`parse_content_stream`] that keeps at most `max_operators` operators; `0` keeps all of them.
+pub fn parse_content_stream_with_limit(data: &[u8], max_operators: usize) -> Result<Vec<Operator>> {
+    parse_operators(data, max_operators, None)
+}
+
+/// [`parse_content_stream`] under a document's operator cap and interrupt.
+pub(crate) fn parse_content_stream_for(data: &[u8], limits: &ResourceLimits) -> Result<Vec<Operator>> {
+    parse_operators(data, limits.max_operators, limits.interrupt())
+}
+
+pub(crate) fn parse_operators(
+    data: &[u8],
+    max_operators: usize,
+    interrupt: Option<&Interrupt>,
+) -> Result<Vec<Operator>> {
+    check_interrupt_at(interrupt, 0)?;
+    let max_operators = crate::limits::operator_cap(max_operators);
     let estimated_capacity = data.len() / 20;
     let mut operators = Vec::with_capacity(estimated_capacity.min(100_000));
     let mut input = data;
@@ -139,9 +114,10 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<Operator>> {
                 operators.push(op);
                 input = rest;
                 consecutive_errors = 0;
+                check_interrupt_at(interrupt, operators.len())?;
 
-                if operators.len() >= effective_max_operators() {
-                    push_operator_cap_warning();
+                if operators.len() >= max_operators {
+                    push_operator_cap_warning(max_operators);
                     break;
                 }
             }
@@ -176,27 +152,44 @@ pub fn visit_complete_content_stream(
     operator_limit: usize,
     visit: impl FnMut(Operator) -> bool,
 ) -> Result<bool> {
-    visit_content_stream(data, operator_limit, false, visit)
+    let operator_limit = operator_limit.min(MAX_OPERATORS);
+    visit_content_stream(data, operator_limit, None, false, visit)
+}
+
+/// [`visit_complete_content_stream`] under a document's operator cap and interrupt as well as
+/// `operator_limit`.
+pub(crate) fn visit_complete_content_stream_with_limit(
+    data: &[u8],
+    operator_limit: usize,
+    limits: &ResourceLimits,
+    visit: impl FnMut(Operator) -> bool,
+) -> Result<bool> {
+    let operator_limit = operator_limit.min(limits.operator_cap());
+    visit_content_stream(data, operator_limit, limits.interrupt(), false, visit)
 }
 
 pub(crate) fn visit_strict_content_stream(
     data: &[u8],
     operator_limit: usize,
+    limits: &ResourceLimits,
     visit: impl FnMut(Operator) -> bool,
 ) -> Result<bool> {
-    visit_content_stream(data, operator_limit, true, visit)
+    let operator_limit = operator_limit.min(limits.operator_cap());
+    visit_content_stream(data, operator_limit, limits.interrupt(), true, visit)
 }
 
 fn visit_content_stream(
     data: &[u8],
     operator_limit: usize,
+    interrupt: Option<&Interrupt>,
     strict: bool,
     mut visit: impl FnMut(Operator) -> bool,
 ) -> Result<bool> {
     let mut input = data;
     let mut strings = StringEnds::new(data);
-    let mut remaining = operator_limit.min(effective_max_operators());
+    let mut remaining = operator_limit;
     loop {
+        check_interrupt_at(interrupt, operator_limit - remaining)?;
         let offset = data.len() - input.len();
         let invalid = || crate::error::Error::ParseError {
             offset,
@@ -237,9 +230,15 @@ fn visit_content_stream(
 /// `Object::Real` for each numeric operand. Common operators like `m`, `l`, `c`,
 /// `re`, `cm`, `rg` are parsed entirely from raw bytes.
 pub fn parse_content_stream_paths_only(data: &[u8]) -> Result<Vec<Operator>> {
+    parse_content_stream_paths_only_with_limit(data, MAX_OPERATORS)
+}
+
+/// [`parse_content_stream_paths_only`] that keeps at most `max_operators` operators; `0` keeps all of them.
+pub fn parse_content_stream_paths_only_with_limit(data: &[u8], max_operators: usize) -> Result<Vec<Operator>> {
+    let max_operators = crate::limits::operator_cap(max_operators);
     let estimated_capacity = data.len() / 20;
-    let mut operators = Vec::with_capacity(estimated_capacity.min(100_000).min(effective_max_operators()));
-    visit_path_operators(data, None, |op| {
+    let mut operators = Vec::with_capacity(estimated_capacity.min(100_000).min(max_operators));
+    visit_path_operators(data, max_operators, None, |op| {
         operators.push(op);
         ControlFlow::Continue(())
     });
@@ -252,13 +251,19 @@ pub fn parse_content_stream_paths_only(data: &[u8]) -> Result<Vec<Operator>> {
 /// figure Form is tens of thousands of them, which [`visit_form_path_operators`] then replays one
 /// at a time from the same bytes and limit.
 pub(crate) fn count_complete_form_path_operators(data: &[u8], operator_limit: usize) -> Option<usize> {
-    let (count, complete) = visit_path_operators(data, Some(operator_limit), |_| ControlFlow::Continue(()));
+    let (count, complete) =
+        visit_path_operators(
+            data,
+            operator_limit,
+            Some(operator_limit),
+            |_| ControlFlow::Continue(()),
+        );
     complete.then_some(count)
 }
 
 /// Feed `visit` the operators [`count_complete_form_path_operators`] counted for the same bytes and limit.
 pub(crate) fn visit_form_path_operators(data: &[u8], operator_limit: usize, mut visit: impl FnMut(Operator)) {
-    visit_path_operators(data, Some(operator_limit), |op| {
+    visit_path_operators(data, operator_limit, Some(operator_limit), |op| {
         visit(op);
         ControlFlow::Continue(())
     });
@@ -269,10 +274,12 @@ pub(crate) fn visit_form_path_operators(data: &[u8], operator_limit: usize, mut 
 /// returned.
 pub(crate) fn visit_page_path_operators<B>(
     data: &[u8],
+    max_operators: usize,
     mut visit: impl FnMut(Operator) -> ControlFlow<B>,
 ) -> ControlFlow<B> {
     let mut stopped = None;
-    visit_path_operators(data, None, |op| match visit(op) {
+    let max_operators = crate::limits::operator_cap(max_operators);
+    visit_path_operators(data, max_operators, None, |op| match visit(op) {
         ControlFlow::Continue(()) => ControlFlow::Continue(()),
         ControlFlow::Break(value) => {
             stopped = Some(value);
@@ -286,10 +293,10 @@ pub(crate) fn visit_page_path_operators<B>(
 /// many were emitted and whether the scan reached the end of the stream.
 fn visit_path_operators(
     data: &[u8],
+    max_operators: usize,
     operator_limit: Option<usize>,
     mut emit: impl FnMut(Operator) -> ControlFlow<()>,
 ) -> (usize, bool) {
-    let max_operators = effective_max_operators().min(operator_limit.unwrap_or(usize::MAX));
     let mut emitted: usize = 0;
     let len = data.len();
     let mut i: usize = 0;
@@ -315,9 +322,7 @@ fn visit_path_operators(
             continue;
         }
         if operator_limit.is_none() && emitted >= max_operators {
-            if max_operators == effective_max_operators() {
-                push_operator_cap_warning();
-            }
+            push_operator_cap_warning(max_operators);
             return (emitted, false);
         }
 
@@ -517,7 +522,7 @@ fn visit_path_operators(
                     }
                 }
             }
-            SCAN_BRACKET => match skip_bracket_array_scan(data, i) {
+            SCAN_BRACKET => match skip_bracket_array_scan(&mut strings, i) {
                 StringEnd::Closed(end) => i = end,
                 StringEnd::Recovered(end) => {
                     // The operands before an array that a recovered string ends belong to no operator. ~keep
@@ -557,7 +562,8 @@ fn visit_path_operators(
 /// doesn't terminate the array early. Pure code motion out of the
 /// `SCAN_BRACKET` arm of `parse_content_stream_paths_only`. Ends as
 /// [`array_end`] does. ~keep
-fn skip_bracket_array_scan(data: &[u8], start: usize) -> StringEnd {
+fn skip_bracket_array_scan(strings: &mut StringEnds<'_>, start: usize) -> StringEnd {
+    let data = strings.data();
     let len = data.len();
     let mut i = start + 1;
     let mut depth = 1u32;
@@ -569,7 +575,7 @@ fn skip_bracket_array_scan(data: &[u8], start: usize) -> StringEnd {
                 i = skip_comment(data, i);
                 continue;
             }
-            b'(' => match literal_string_end(data, i) {
+            b'(' => match strings.end(i) {
                 StringEnd::Closed(end) => {
                     i = end;
                     continue;
@@ -610,8 +616,8 @@ pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
             break;
         }
 
-        if operators.len() >= effective_max_operators() {
-            push_operator_cap_warning();
+        if operators.len() >= MAX_OPERATORS {
+            push_operator_cap_warning(MAX_OPERATORS);
             break;
         }
 
@@ -1408,7 +1414,11 @@ impl PrescanResult {
 ///
 /// Returns `None` if the forward scan fails, signaling the caller to fall back
 /// to full stream parsing.
-fn prescan_text_regions(data: &[u8], gs_selects_font: &mut dyn FnMut(&str) -> bool) -> Option<PrescanResult> {
+fn prescan_text_regions(
+    data: &[u8],
+    max_operators: usize,
+    gs_selects_font: &mut dyn FnMut(&str) -> bool,
+) -> Option<PrescanResult> {
     let len = data.len();
     let mut text_positions: Vec<usize> = Vec::new();
     let mut offset = 0;
@@ -1435,6 +1445,10 @@ fn prescan_text_regions(data: &[u8], gs_selects_font: &mut dyn FnMut(&str) -> bo
                     _ => false,
                 };
                 if is_match {
+                    // The full parse that `None` selects stops at the operator cap; a region per operator does not. ~keep
+                    if text_positions.len() >= max_operators {
+                        return None;
+                    }
                     text_positions.push(pos);
                 }
             }
@@ -1460,6 +1474,7 @@ fn prescan_text_regions(data: &[u8], gs_selects_font: &mut dyn FnMut(&str) -> bo
 
     let mut regions: Vec<(usize, usize)> = Vec::new();
     let mut needs_forward_ctm = false;
+    let mut et_search = EtSearch::default();
 
     for &tp in &text_positions {
         let (mut region_start, hit_limit) = find_region_start(data, tp);
@@ -1472,7 +1487,7 @@ fn prescan_text_regions(data: &[u8], gs_selects_font: &mut dyn FnMut(&str) -> bo
         }
 
         let region_end = if data[tp] == b'B' {
-            find_matching_et(data, tp + 2).unwrap_or(len)
+            et_search.find(data, tp + 2).unwrap_or(len)
         } else {
             tp + 2
         };
@@ -1627,13 +1642,23 @@ fn build_ctm_regions(
     let states = forward_scan_ctm(data, &region_starts, gs_selects_font)?;
 
     let mut ctm_regions: Vec<(usize, usize)> = Vec::new();
+    let mut et_search = EtSearch::default();
+    let mut long_region_bytes = 0usize;
     for (&tp, &region_start) in text_positions.iter().zip(&region_starts) {
         let region_end = if data[tp] == b'B' {
-            let et_end = find_matching_et(data, tp + 2).unwrap_or(len);
+            let et_end = et_search.find(data, tp + 2).unwrap_or(len);
             find_following_emc(data, et_end)
         } else {
             tp + 2
         };
+        // Text objects that share one end give regions that overlap, and the check below reads each whole. The
+        // long regions of a well-formed stream do not overlap, so they stay within its length. ~keep
+        let region_len = region_end.min(len).saturating_sub(region_start);
+        long_region_bytes += region_len.saturating_sub(SHORT_REGION_BYTES);
+        if long_region_bytes > len {
+            return None;
+        }
+        count_scan_steps(region_len);
         // A `Q` inside the region would pop a `q` the region does not contain,
         // so its text could not be parsed under the right graphics state. ~keep
         if has_unbalanced_restore(data, region_start, region_end) {
@@ -1704,7 +1729,8 @@ enum DoContext {
     InComment,
     /// The two bytes are the tail of a name token such as `/Do`.
     InName,
-    /// No line boundary within the window, so the lex has no safe starting point.
+    /// No line boundary within the window, so the lex has no safe starting point, or a string or array that does
+    /// not end before the position, so the lex cannot tell what the position is part of.
     Unknown,
     /// The window opens inside a long line and holds nothing before the operator, so an operand
     /// may sit earlier on that line.
@@ -1749,12 +1775,18 @@ fn lex_do_context(data: &[u8], pos: usize) -> DoContext {
             b'(' => {
                 saw_token = true;
                 name = None;
-                i = skip_literal_string_raw(data, i).unwrap_or(i + 1);
+                let Some(end) = skip_literal_string_raw(&data[..pos], i) else {
+                    return DoContext::Unknown;
+                };
+                i = end;
             }
             b'[' => {
                 saw_token = true;
                 name = None;
-                i = skip_array_raw(data, i).unwrap_or(i + 1);
+                let Some(end) = skip_array_raw(&data[..pos], i) else {
+                    return DoContext::Unknown;
+                };
+                i = end;
             }
             b'<' | b'>' | b']' | b')' | b'{' | b'}' => {
                 saw_token = true;
@@ -1776,8 +1808,8 @@ fn lex_do_context(data: &[u8], pos: usize) -> DoContext {
     DoContext::Operator(name)
 }
 
-/// Backward walk used when `lex_do_context` has no line start to begin from. It
-/// cannot see a comment between the name and the operator.
+/// Backward walk used when `lex_do_context` cannot tell. It cannot see a comment
+/// between the name and the operator.
 fn backward_do_operand_start(data: &[u8], pos: usize) -> usize {
     let mut end = pos;
     while end > 0 && is_whitespace(data[end - 1]) {
@@ -2058,6 +2090,33 @@ fn find_following_emc(data: &[u8], pos: usize) -> usize {
     pos
 }
 
+/// A region up to this long costs the restore check a fixed amount, so it does not count against the budget of
+/// [`build_ctm_regions`].
+const SHORT_REGION_BYTES: usize = 1024;
+
+/// [`find_matching_et`] for starts that do not decrease: one search answers every later start before the `ET` it
+/// found, and a search that found none answers every later start.
+#[derive(Default)]
+struct EtSearch {
+    /// The start of the last search and its answer.
+    last: Option<(usize, Option<usize>)>,
+}
+
+impl EtSearch {
+    fn find(&mut self, data: &[u8], start: usize) -> Option<usize> {
+        if let Some((from, end)) = self.last
+            && start >= from
+            && end.is_none_or(|end| start + 2 <= end)
+        {
+            return end;
+        }
+        let end = find_matching_et(data, start);
+        count_scan_steps(end.unwrap_or(data.len()).saturating_sub(start));
+        self.last = Some((start, end));
+        end
+    }
+}
+
 /// Find the position after matching "ET" for a BT starting at `start`.
 fn find_matching_et(data: &[u8], start: usize) -> Option<usize> {
     let mut offset = start;
@@ -2089,6 +2148,7 @@ fn find_matching_et(data: &[u8], start: usize) -> Option<usize> {
 /// `parse_and_execute_text_only`'s `RegionsWithCtm` match arm. ~keep
 fn run_regions_with_ctm<F>(
     data: &[u8],
+    max_operators: usize,
     regions: &[(usize, usize)],
     region_states: &[PrescanState],
     handler: &mut F,
@@ -2148,7 +2208,7 @@ where
         if ts.render_mode != 0 {
             handler(Operator::Tr { render: ts.render_mode })?;
         }
-        parse_region_text_only(&data[*start..*end], handler, true)?;
+        parse_region_text_only(&data[*start..*end], max_operators, handler, true)?;
         handler(Operator::RestoreState)?;
     }
     Ok(())
@@ -2171,7 +2231,7 @@ pub fn parse_and_execute_text_only<F>(data: &[u8], handler: F) -> Result<()>
 where
     F: FnMut(Operator) -> Result<()>,
 {
-    parse_and_execute_text_only_with_fonts(data, &mut |_| false, handler)
+    parse_and_execute_text_only_with_fonts(data, MAX_OPERATORS, &mut |_| false, handler)
 }
 
 /// [`parse_and_execute_text_only`] for a caller that knows the stream's resources:
@@ -2179,22 +2239,24 @@ where
 /// that font into later text objects as it carries a `Tf`.
 pub(crate) fn parse_and_execute_text_only_with_fonts<F>(
     data: &[u8],
+    max_operators: usize,
     gs_selects_font: &mut dyn FnMut(&str) -> bool,
     mut handler: F,
 ) -> Result<()>
 where
     F: FnMut(Operator) -> Result<()>,
 {
+    let max_operators = crate::limits::operator_cap(max_operators);
     // For large streams (>256KB), use SIMD pre-scan to identify text regions. ~keep
     // This avoids byte-by-byte scanning of megabytes of path/color operators.
     if data.len() > 256 * 1024
-        && let Some(result) = prescan_text_regions(data, gs_selects_font)
+        && let Some(result) = prescan_text_regions(data, max_operators, gs_selects_font)
     {
         match result {
             PrescanResult::Empty => return Ok(()),
             PrescanResult::Regions(regions) => {
                 for (start, end) in &regions {
-                    parse_region_text_only(&data[*start..*end], &mut handler, false)?;
+                    parse_region_text_only(&data[*start..*end], max_operators, &mut handler, false)?;
                 }
                 return Ok(());
             }
@@ -2203,12 +2265,12 @@ where
                     if let Some(font) = font {
                         handler(font.operator())?;
                     }
-                    parse_region_text_only(&data[*start..*end], &mut handler, false)?;
+                    parse_region_text_only(&data[*start..*end], max_operators, &mut handler, false)?;
                 }
                 return Ok(());
             }
             PrescanResult::RegionsWithCtm { regions, region_states } => {
-                return run_regions_with_ctm(data, &regions, &region_states, &mut handler);
+                return run_regions_with_ctm(data, max_operators, &regions, &region_states, &mut handler);
             }
         }
     }
@@ -2230,8 +2292,8 @@ where
             break;
         }
 
-        if op_count >= effective_max_operators() {
-            push_operator_cap_warning();
+        if op_count >= max_operators {
+            push_operator_cap_warning(max_operators);
             break;
         }
 
@@ -2420,7 +2482,7 @@ where
 /// safer half of a full cross-region marked-content-state carry, which
 /// isn't needed for the reported failure mode: it can only ever end scopes
 /// this region opened, never fabricate a scope's original tag/properties).
-fn parse_region_text_only<F>(data: &[u8], handler: &mut F, bracketed: bool) -> Result<()>
+fn parse_region_text_only<F>(data: &[u8], max_operators: usize, handler: &mut F, bracketed: bool) -> Result<()>
 where
     F: FnMut(Operator) -> Result<()>,
 {
@@ -2462,7 +2524,7 @@ where
             break;
         }
 
-        if progress.op_count >= effective_max_operators() {
+        if progress.op_count >= max_operators {
             break;
         }
 
@@ -2637,10 +2699,25 @@ where
 /// `cm`, `q`, `Q`, `Do`, `BI`/`ID`/`EI` (inline images).
 /// All text and graphics drawing operators are skipped.
 pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
+    parse_image_operators(data, MAX_OPERATORS, None)
+}
+
+/// [`parse_content_stream_images_only`] under a document's operator cap and interrupt.
+pub(crate) fn parse_content_stream_images_only_with_limit(
+    data: &[u8],
+    limits: &ResourceLimits,
+) -> Result<Vec<Operator>> {
+    parse_image_operators(data, limits.max_operators, limits.interrupt())
+}
+
+fn parse_image_operators(data: &[u8], max_operators: usize, interrupt: Option<&Interrupt>) -> Result<Vec<Operator>> {
+    check_interrupt_at(interrupt, 0)?;
+    let max_operators = crate::limits::operator_cap(max_operators);
     let mut operators = Vec::with_capacity(256);
     let mut input = data;
     let mut consecutive_errors: usize = 0;
     let mut inside_text = false;
+    let mut next_check = INTERRUPT_STRIDE;
     let mut strings = StringEnds::new(data);
 
     while !input.is_empty() {
@@ -2651,8 +2728,13 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
             break;
         }
 
-        if operators.len() >= effective_max_operators() {
+        if operators.len() >= max_operators {
             break;
+        }
+        // One step can add several operators, so the count may pass a multiple of the stride. ~keep
+        if operators.len() >= next_check {
+            check_interrupt_at(interrupt, 0)?;
+            next_check = operators.len() + INTERRUPT_STRIDE;
         }
 
         if inside_text {
@@ -3014,7 +3096,7 @@ fn build_text_state_operator(name: &str, operands: &mut [Object]) -> Option<Oper
             Operator::Tf { font, size }
         }
         "Tr" => {
-            let render = get_integer(operands, 0).unwrap_or(0) as u8;
+            let render = get_style_code(operands, 0);
             Operator::Tr { render }
         }
         "Ts" => {
@@ -3291,13 +3373,13 @@ fn build_line_style_operator(name: &str, operands: &[Object]) -> Option<Operator
         "J" => {
             // J operator: integer J
             // 0=butt cap, 1=round cap, 2=projecting square cap ~keep
-            let cap_style = get_integer(operands, 0).unwrap_or(0) as u8;
+            let cap_style = get_style_code(operands, 0);
             Operator::SetLineCap { cap_style }
         }
         "j" => {
             // j operator: integer j
             // 0=miter join, 1=round join, 2=bevel join ~keep
-            let join_style = get_integer(operands, 0).unwrap_or(0) as u8;
+            let join_style = get_style_code(operands, 0);
             Operator::SetLineJoin { join_style }
         }
         "M" => {
@@ -3442,8 +3524,14 @@ fn get_number(operands: &[Object], index: usize) -> Option<f32> {
     })
 }
 
-fn get_integer(operands: &[Object], index: usize) -> Option<i64> {
-    operands.get(index).and_then(|obj| obj.as_integer())
+/// The `Tr`, `J` or `j` operand as its small code, the same for both parsers: a real is truncated and a value
+/// outside `u8` stops at the nearer end.
+fn style_code(value: f64) -> u8 {
+    value.clamp(0.0, 255.0) as u8
+}
+
+fn get_style_code(operands: &[Object], index: usize) -> u8 {
+    get_number(operands, index).map_or(0, |value| style_code(f64::from(value)))
 }
 
 /// Moves the string operand out, leaving an empty one, so a shown string is not copied.
@@ -3572,7 +3660,14 @@ fn inline_image_extent<'a>(
             .count()
     };
     remaining = &remaining[skip..];
-    let (_, ei_pos) = find_ei_operator(remaining)?;
+    // Each `BI` with no `EI` after it would read the rest of the stream again. ~keep
+    if strings.has_no_ei(remaining) {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            remaining,
+            nom::error::ErrorKind::Tag,
+        )));
+    }
+    let (_, ei_pos) = find_ei_operator(remaining).inspect_err(|_| strings.record_no_ei(remaining))?;
     Ok((&remaining[ei_pos + 3..], (dict, &remaining[..ei_pos])))
 }
 
@@ -3714,10 +3809,12 @@ fn find_ei_operator(input: &[u8]) -> IResult<&[u8], usize> {
             && &input[i + 1..i + 3] == b"EI"
             && (input.len() == i + 3 || is_whitespace_or_delimiter(input[i + 3]))
         {
+            count_scan_steps(i + 1);
             return Ok((input, i));
         }
     }
 
+    count_scan_steps(input.len());
     Err(nom::Err::Error(nom::error::Error::new(
         input,
         nom::error::ErrorKind::Tag,
@@ -4168,31 +4265,45 @@ fn skip_name_raw(data: &[u8], mut i: usize) -> usize {
 }
 
 fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
-    match array_end(data, i) {
+    let end = match array_end(data, i) {
         StringEnd::Closed(end) | StringEnd::Recovered(end) => Some(end),
         StringEnd::Unclosed => None,
-    }
+    };
+    end
 }
 
 /// Where the array that opens at `data[i]` ends: `Closed` after its `]`, `Recovered` at the stop line of a string
 /// in it that never closes, `Unclosed` when the data ends first.
 fn array_end(data: &[u8], i: usize) -> StringEnd {
+    array_end_in(&mut StringEnds::new(data), data, i)
+}
+
+/// [`array_end`] for a scanner that keeps one [`StringEnds`] for its stream; `data` is a tail of that stream.
+fn array_end_in(strings: &mut StringEnds<'_>, data: &[u8], i: usize) -> StringEnd {
+    if strings.is_unclosed_array(&data[i..]) {
+        return StringEnd::Unclosed;
+    }
     let mut pos = i + 1;
-    let mut depth: u32 = 1;
-    while pos < data.len() && depth > 0 {
+    // The `[` inside this array that are still open.
+    let mut nested = Vec::new();
+    let mut closed = false;
+    while pos < data.len() && !closed {
         match data[pos] {
             b'[' => {
-                depth += 1;
+                nested.push(pos);
                 pos += 1;
             }
             b']' => {
-                depth -= 1;
+                closed = nested.pop().is_none();
                 pos += 1;
             }
             b'%' => pos = skip_comment(data, pos),
-            b'(' => match literal_string_end(data, pos) {
+            b'(' => match strings.end_in(data, pos) {
                 StringEnd::Closed(end) => pos = end,
-                StringEnd::Recovered(end) => return StringEnd::Recovered(end),
+                StringEnd::Recovered(end) => {
+                    count_scan_steps(end - i);
+                    return StringEnd::Recovered(end);
+                }
                 StringEnd::Unclosed => pos = data.len(),
             },
             b'<' if pos + 1 < data.len() && data[pos + 1] == b'<' => {
@@ -4222,9 +4333,12 @@ fn array_end(data: &[u8], i: usize) -> StringEnd {
             _ => pos += 1,
         }
     }
-    if depth == 0 {
+    count_scan_steps(pos - i);
+    if closed {
         StringEnd::Closed(pos)
     } else {
+        // A later scan from one of these `[` reads the same bytes to the same end. ~keep
+        strings.record_unclosed_arrays(data, std::iter::once(i).chain(nested));
         StringEnd::Unclosed
     }
 }
@@ -4682,7 +4796,7 @@ fn parse_fast_op_text_state(op_bytes: &[u8], operands: &[Option<FastOperand>; 8]
         }
         b"Tr" => {
             let render = match &operands[0] {
-                Some(FastOperand::Number(n)) => *n as u8,
+                Some(FastOperand::Number(n)) => style_code(f64::from(*n)),
                 _ => 0,
             };
             Operator::Tr { render }
@@ -4916,14 +5030,14 @@ fn parse_fast_op_line_style(op_bytes: &[u8], operands: &[Option<FastOperand>; 8]
         }
         b"J" => {
             let cap_style = match &operands[0] {
-                Some(FastOperand::Number(n)) => *n as u8,
+                Some(FastOperand::Number(n)) => style_code(f64::from(*n)),
                 _ => 0,
             };
             Operator::SetLineCap { cap_style }
         }
         b"j" => {
             let join_style = match &operands[0] {
-                Some(FastOperand::Number(n)) => *n as u8,
+                Some(FastOperand::Number(n)) => style_code(f64::from(*n)),
                 _ => 0,
             };
             Operator::SetLineJoin { join_style }
@@ -5301,7 +5415,8 @@ fn scan_graphics_region<'a>(
             }
 
             SCAN_BRACKET => {
-                skip_scanned_object(array_end(data, i), &mut i, &mut operand_start, consecutive_errors);
+                let end = array_end_in(strings, data, i);
+                skip_scanned_object(end, &mut i, &mut operand_start, consecutive_errors);
             }
 
             SCAN_SLASH => {
@@ -5331,6 +5446,26 @@ fn scan_graphics_region<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interrupt_stops_a_parse_at_the_next_stride_of_operators() {
+        type Parse = fn(&[u8], &ResourceLimits) -> Result<Vec<Operator>>;
+        let parsers: [(Parse, &str); 2] = [
+            (parse_content_stream_for, "q "),
+            (parse_content_stream_images_only_with_limit, "/Im0 Do "),
+        ];
+        for (parse, operator) in parsers {
+            let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = std::sync::Arc::clone(&asked);
+            let limits = ResourceLimits::default()
+                .with_interrupt(move || seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0);
+
+            let parsed = parse(operator.repeat(5000).as_bytes(), &limits);
+
+            assert!(matches!(parsed, Err(crate::error::Error::Cancelled)), "{operator}");
+            assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 2, "{operator}");
+        }
+    }
 
     #[test]
     fn operands_beyond_the_stack_cap_keep_the_most_recent() {
@@ -5701,7 +5836,7 @@ mod tests {
     #[test]
     fn test_prescan_single_bt_et() {
         let stream = b"BT /F1 12 Tf (Hello) Tj ET";
-        let result = prescan_text_regions(stream, &mut |_| false);
+        let result = prescan_text_regions(stream, super::MAX_OPERATORS, &mut |_| false);
         assert!(result.is_some(), "Should return Some for valid stream");
         let regions = result.unwrap().regions().to_vec();
         assert!(!regions.is_empty(), "Should find at least 1 region");
@@ -5713,7 +5848,7 @@ mod tests {
     #[test]
     fn test_prescan_multiple_bt_et() {
         let stream = b"BT (A) Tj ET BT (B) Tj ET BT (C) Tj ET";
-        let result = prescan_text_regions(stream, &mut |_| false);
+        let result = prescan_text_regions(stream, super::MAX_OPERATORS, &mut |_| false);
         assert!(result.is_some());
         let regions = result.unwrap().regions().to_vec();
         assert!(!regions.is_empty(), "Should find regions for 3 BT/ET blocks");
@@ -5722,7 +5857,7 @@ mod tests {
     #[test]
     fn test_prescan_do_operator() {
         let stream = b"/Im1 Do";
-        let result = prescan_text_regions(stream, &mut |_| false);
+        let result = prescan_text_regions(stream, super::MAX_OPERATORS, &mut |_| false);
         assert!(result.is_some());
         let regions = result.unwrap().regions().to_vec();
         assert!(!regions.is_empty(), "Should find region for Do operator");
@@ -5731,7 +5866,7 @@ mod tests {
     #[test]
     fn test_prescan_no_text_ops() {
         let stream = b"100 200 m 300 400 l S 0 0 100 100 re f";
-        let result = prescan_text_regions(stream, &mut |_| false);
+        let result = prescan_text_regions(stream, super::MAX_OPERATORS, &mut |_| false);
         assert!(result.is_some());
         let regions = result.unwrap().regions().to_vec();
         assert!(
@@ -5744,14 +5879,14 @@ mod tests {
     #[test]
     fn test_prescan_bt_in_string_literal() {
         let stream = b"(text BT here) Tj";
-        let result = prescan_text_regions(stream, &mut |_| false);
+        let result = prescan_text_regions(stream, super::MAX_OPERATORS, &mut |_| false);
         assert!(result.is_some(), "Should not return None for string containing BT");
     }
 
     #[test]
     fn test_prescan_merges_overlapping_regions() {
         let stream = b"q BT (A) Tj ET Q q BT (B) Tj ET Q";
-        let result = prescan_text_regions(stream, &mut |_| false);
+        let result = prescan_text_regions(stream, super::MAX_OPERATORS, &mut |_| false);
         assert!(result.is_some());
         let regions = result.unwrap().regions().to_vec();
         assert!(!regions.is_empty());
@@ -6595,7 +6730,7 @@ mod tests {
 
     fn visited_page_operators(page: &[u8]) -> Vec<Operator> {
         let mut visited = Vec::new();
-        let flow = visit_page_path_operators(page, |op| {
+        let flow = visit_page_path_operators(page, MAX_OPERATORS, |op| {
             visited.push(op);
             ControlFlow::<()>::Continue(())
         });
@@ -6606,7 +6741,7 @@ mod tests {
     #[test]
     fn page_operator_visit_stops_at_the_first_break() {
         let mut visited = Vec::new();
-        let flow = visit_page_path_operators(b"q 0 0 m 5 5 l S Q", |op| {
+        let flow = visit_page_path_operators(b"q 0 0 m 5 5 l S Q", MAX_OPERATORS, |op| {
             let stop = matches!(op, Operator::MoveTo { .. });
             visited.push(op);
             if stop {
@@ -7238,10 +7373,15 @@ mod tests {
     fn a_large_stream_keeps_a_font_name_that_holds_a_raw_byte() {
         let shown_font = |head: &[u8], gs: &str| {
             let mut ops = Vec::new();
-            parse_and_execute_text_only_with_fonts(&padded_prescan_stream(head, b""), &mut |name| name == gs, |op| {
-                ops.push(op);
-                Ok(())
-            })
+            parse_and_execute_text_only_with_fonts(
+                &padded_prescan_stream(head, b""),
+                super::MAX_OPERATORS,
+                &mut |name| name == gs,
+                |op| {
+                    ops.push(op);
+                    Ok(())
+                },
+            )
             .unwrap();
             ops.into_iter()
                 .take_while(|op| !matches!(op, Operator::Tj { .. }))
@@ -7273,10 +7413,15 @@ mod tests {
         head.extend(std::iter::repeat_n(b'x', 1100));
         head.extend_from_slice(b"\ngs\nBT (ABC) Tj ET\n");
         let mut ops = Vec::new();
-        parse_and_execute_text_only_with_fonts(&padded_prescan_stream(&head, b""), &mut |name| name == "G1", |op| {
-            ops.push(op);
-            Ok(())
-        })
+        parse_and_execute_text_only_with_fonts(
+            &padded_prescan_stream(&head, b""),
+            super::MAX_OPERATORS,
+            &mut |name| name == "G1",
+            |op| {
+                ops.push(op);
+                Ok(())
+            },
+        )
         .unwrap();
         let last_show = ops.iter().rposition(|op| matches!(op, Operator::Tj { .. })).unwrap();
         let before_show = &ops[..last_show];
@@ -8977,7 +9122,7 @@ mod tests {
             let end = src.iter().rposition(|&b| b == b']').unwrap() + 1;
             assert_eq!(skip_array_raw(src, 0), Some(end), "skip_array_raw, {label}");
             assert_eq!(
-                skip_bracket_array_scan(src, 0),
+                skip_bracket_array_scan(&mut StringEnds::new(src), 0),
                 StringEnd::Closed(end),
                 "skip_bracket_array_scan, {label}"
             );
@@ -9002,5 +9147,9 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod operand_tests;
+#[cfg(test)]
+mod scan_bound_tests;
 #[cfg(test)]
 mod unclosed_string_tests;

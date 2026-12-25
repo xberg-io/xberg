@@ -6,15 +6,13 @@ use std::collections::HashMap;
 use super::PdfDocument;
 use crate::content::Operator;
 use crate::content::operators::TextElement;
-use crate::content::parser::visit_complete_content_stream;
+use crate::content::parser::{parse_content_stream_for, visit_complete_content_stream_with_limit};
 use crate::object::{Object, ObjectRef};
 
 /// Operators read in the Forms that one page draws.
 const MAX_FORM_OPERATORS: usize = 1_000_000;
 /// Decoded Form bytes that one page reads.
 const MAX_FORM_BYTES: usize = 64 * 1024 * 1024;
-/// Deepest Form nesting that the count follows.
-const MAX_FORM_DEPTH: usize = 16;
 
 /// Shown text bytes, the invisible ones among them.
 #[derive(Clone, Copy, Default)]
@@ -135,14 +133,15 @@ impl PdfDocument {
             saved: Vec::new(),
         };
         let Some(audit) = audit else {
-            for operator in &crate::content::parse_content_stream(content).ok()? {
+            for operator in &parse_content_stream_for(content, self.limits()).ok()? {
                 count.read(operator);
             }
             return Some(count.shown);
         };
         // The count that follows Forms reads all of the content or gives no answer: it does not use the
         // recovery of the parser above. ~keep
-        let complete = visit_complete_content_stream(content, usize::MAX, |operator| {
+        let limits = self.limits();
+        let complete = visit_complete_content_stream_with_limit(content, usize::MAX, limits, |operator| {
             if !audit.open.is_empty() {
                 let Some(left) = audit.operators.checked_sub(1) else {
                     return false;
@@ -186,7 +185,7 @@ impl PdfDocument {
         if audit.open.contains(&reference) {
             return Some(Shown::default());
         }
-        if audit.open.len() >= MAX_FORM_DEPTH {
+        if audit.open.len() >= self.limits().max_form_depth as usize {
             return None;
         }
         let xobject = self.load_object(reference).ok()?;

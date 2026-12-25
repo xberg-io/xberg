@@ -17,8 +17,8 @@ fn shared_backend_loader_is_public() {
 #[ignore = "downloads ~100MB GLiNER model from HuggingFace"]
 async fn concurrent_shared_backend_loads_return_the_same_arc() {
     let (first, second) = tokio::join!(
-        xberg::text::ner::gline::get_or_init_backend(None),
-        xberg::text::ner::gline::get_or_init_backend(None),
+        xberg::text::ner::gline::get_or_init_backend(None, None, None),
+        xberg::text::ner::gline::get_or_init_backend(None, None, None),
     );
     let first = first.expect("first backend load succeeds");
     let second = second.expect("second backend load succeeds");
@@ -87,7 +87,7 @@ async fn custom_labels_route_through_backend() {
 
     let backend = match GlineBackend::new(None) {
         Ok(b) => b,
-        Err(xberg::XbergError::MissingDependency(_)) | Err(xberg::XbergError::Plugin { .. }) => {
+        Err(xberg::XbergError::MissingDependency(_)) | Err(xberg::XbergError::Inference { .. }) => {
             return;
         }
         Err(other) => panic!("unexpected backend construction error: {other:?}"),

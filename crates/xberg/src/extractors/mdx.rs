@@ -12,6 +12,7 @@ use super::frontmatter_utils::{
 use super::markdown::{MarkdownExtractor, markdown_options};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;
@@ -224,14 +225,6 @@ impl Plugin for MdxExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content from MDX files by stripping JSX syntax and processing as Markdown"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -243,7 +236,6 @@ impl InternalDocumentExtractor for MdxExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let _ = config;
         let decoded = crate::utils::decode_markup_source(content);
         let decoded_lossily = decoded.replaced_characters;
         let text = decoded.text;
@@ -270,7 +262,10 @@ impl InternalDocumentExtractor for MdxExtractor {
         // alerts, definition lists, task lists, super/subscript, heading attributes, smart
         // punctuation, and wikilinks were all silently unsupported in `.mdx` files.
         let parser = Parser::new_ext(&clean_markdown, markdown_options());
-        let events: Vec<Event> = parser.collect();
+        let mut budget = SecurityBudget::from_config(config);
+        let events = parser
+            .map(|event| budget.step().map(|()| event))
+            .collect::<std::result::Result<Vec<Event>, _>>()?;
 
         let raw_jsx = jsx_blocks_buf.unwrap_or_default();
 
@@ -279,6 +274,7 @@ impl InternalDocumentExtractor for MdxExtractor {
         // to be a ~470-line copy-paste fork that had drifted and silently dropped math,
         // inline HTML, superscript/subscript, and definition lists in `.mdx` files.
         let mut doc = MarkdownExtractor::build_internal_document_with_jsx(&events, &yaml, &raw_jsx);
+        crate::extractors::markdown_utils::classify_images(&mut doc.images, config);
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
         doc.processing_warnings.extend(frontmatter_warning);
@@ -302,8 +298,12 @@ impl InternalDocumentExtractor for MdxExtractor {
         crate::core::path_resolver::extract_file_with_image_resolution(self, path, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["text/mdx", "text/x-mdx"]
+        &["text/mdx"]
     }
 
     fn priority(&self) -> i32 {
@@ -471,7 +471,7 @@ Final paragraph.
         assert_eq!(extractor.name(), "mdx-extractor");
         assert_eq!(extractor.version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(extractor.priority(), 50);
-        assert_eq!(extractor.supported_mime_types(), &["text/mdx", "text/x-mdx"]);
+        assert_eq!(extractor.supported_mime_types(), &["text/mdx"]);
     }
 
     #[tokio::test]
@@ -846,5 +846,33 @@ Content here.
         let warnings: Vec<_> = doc.processing_warnings.iter().filter(|w| w.source == "mdx").collect();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::types::ImageKind;
+
+        let content = format!("![a](data:image/png;base64,{})\n", classification_fixture::png_base64());
+
+        for (config, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.0),
+            ),
+        ] {
+            let document = MdxExtractor::new()
+                .extract_content(content.as_bytes(), "text/mdx", &config)
+                .await
+                .expect("extraction should succeed");
+
+            let image = &document.images[0];
+            assert_eq!(
+                (image.image_kind, image.kind_confidence),
+                (Some(expected.0), Some(expected.1))
+            );
+        }
     }
 }

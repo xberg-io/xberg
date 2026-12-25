@@ -246,6 +246,12 @@ pub(super) fn write_fragment<'a>(doc: &InternalDocument, arena: &'a Arena<'a>, r
     write_ast(root, &write_options())
 }
 
+/// An AST built by hand, written exactly as a rendering of `doc` writes its own.
+pub(super) fn write_document<'a>(doc: &InternalDocument, arena: &'a Arena<'a>, root: &'a AstNode<'a>) -> String {
+    let written = write_fragment(doc, arena, root);
+    finish_markdown(written, doc)
+}
+
 /// The passes below rewrite the output as text, so block math and code are masked while they run.
 fn finish_markdown(output: String, doc: &InternalDocument) -> String {
     let (output, spans) = literal_span::mask(output);
@@ -603,17 +609,38 @@ fn render_annotations_markdown(annotations: &[PdfAnnotation]) -> String {
 
         if let Some(author) = annotation.author.as_deref().filter(|s| !s.is_empty()) {
             out.push_str(" by ");
-            out.push_str(author);
+            out.push_str(&annotation_field(author));
         }
 
         if let Some(text) = annotation_display_text(annotation) {
             out.push_str(": ");
-            out.push_str(text);
+            out.push_str(&annotation_field(text));
         }
 
         out.push('\n');
     }
     out
+}
+
+/// An annotation's author or text as literal inline text on the bullet's own line.
+fn annotation_field(value: &str) -> Cow<'_, str> {
+    const MARKUP: [char; 5] = ['\\', '`', '<', '[', ']'];
+    if !value.contains(MARKUP) && !value.contains(['\r', '\n']) {
+        return Cow::Borrowed(value);
+    }
+    let mut out = String::with_capacity(value.len() + 8);
+    for (index, line) in value.split(['\r', '\n']).filter(|line| !line.is_empty()).enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        for c in line.chars() {
+            if MARKUP.contains(&c) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// Build the final annotations-only output when the document body itself
@@ -1280,6 +1307,29 @@ mod tests {
                 "escape_markdown={escape_markdown}: {markdown}"
             );
         }
+    }
+
+    #[test]
+    fn annotation_author_and_text_stay_on_their_bullet() {
+        let annotation = PdfAnnotation {
+            annotation_type: crate::types::annotations::PdfAnnotationType::Text,
+            content: Some("one\r\n\n- two <i> [x](y)".to_string()),
+            page_number: 2,
+            bounding_box: None,
+            author: Some("A\n# B".to_string()),
+            modified: None,
+            marked_text: None,
+            color: None,
+            subject: None,
+            quad_points: None,
+            vertices: None,
+            ink_list: None,
+            measure: None,
+        };
+        assert_eq!(
+            render_annotations_markdown(&[annotation]),
+            "## Annotations\n\n- **Text** (page 2) by A # B: one - two \\<i> \\[x\\](y)\n"
+        );
     }
 
     /// Issue #1292: by default, prose containing a leading `#06-18`-style token

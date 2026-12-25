@@ -167,6 +167,12 @@ pub fn attn_masked_fill(on_true: &Tensor, mask: &Tensor, on_false: f32) -> Resul
     Ok(result)
 }
 
+/// Whether `image_crop` holds any local-view tile. The global-view-only path passes a tensor
+/// with no rows.
+pub fn has_local_crops(image_crop: &Tensor) -> Result<bool> {
+    Ok(image_crop.dim(0)? > 0)
+}
+
 /// Masked scatter on dimension 0.
 ///
 /// Replaces the rows of `dst` where `mask` is set with successive rows of `src`.
@@ -174,24 +180,32 @@ pub fn attn_masked_fill(on_true: &Tensor, mask: &Tensor, on_false: f32) -> Resul
 /// batch dim is dropped for the row scatter and restored afterwards; `mask` is
 /// flattened to a rank-1 `[seq]`. Without this the sequence rows past the batch
 /// dimension are dropped and the row gather sees mixed ranks.
+///
+/// Fails with [`CandleOcrError::InferenceFailed`] when the number of set mask positions is not
+/// the number of rows in `src`.
 pub fn masked_scatter_dim0(dst: &Tensor, src: &Tensor, mask: &Tensor) -> Result<Tensor> {
     let batched = dst.rank() == 3;
     let dst = if batched { dst.squeeze(0)? } else { dst.clone() };
     let dst_row_count = dst.dim(0)?;
     let src_row_count = src.dim(0)?;
     let mask_vec = mask.flatten_all()?.to_vec1::<u32>()?;
+    let masked_count = mask_vec.iter().filter(|&&m| m != 0).count();
+    if masked_count != src_row_count {
+        return Err(CandleOcrError::InferenceFailed(format!(
+            "Image mask has {masked_count} positions but there are {src_row_count} image feature rows"
+        )));
+    }
     // ~keep: the row schedule follows from the mask alone, and the mask already arrives in one
     // transfer, so the schedule is built on the host and spent as two gathers and one select.
     // Narrowing a row at a time and stacking the result cost one narrow per sequence position and
-    // a `stack` of thousands of tensors, once per page during prefill (GH#1719). A masked position
-    // past the end of `src`, and an unmasked position past the end of `dst`, still contribute no
-    // row at all, which is what the per-row loop did and what the shorter output records.
+    // a `stack` of thousands of tensors, once per page during prefill (GH#1719). An unmasked
+    // position past the end of `dst` contributes no row at all.
     let mut src_positions: Vec<u32> = Vec::with_capacity(mask_vec.len());
     let mut dst_positions: Vec<u32> = Vec::with_capacity(mask_vec.len());
     let mut takes_src: Vec<u8> = Vec::with_capacity(mask_vec.len());
     let mut next_src = 0u32;
     for (i, &m) in mask_vec.iter().enumerate() {
-        if m != 0 && (next_src as usize) < src_row_count {
+        if m != 0 {
             src_positions.push(next_src);
             dst_positions.push(0);
             takes_src.push(1);
@@ -414,20 +428,37 @@ mod tests {
         assert_eq!(rows, vec![vec![0., 0.], vec![10., 10.], vec![20., 20.], vec![3., 3.]]);
     }
 
-    /// A mask that sets more rows than `src` has, and reaches past the end of `dst`, drops the
-    /// positions it cannot fill. The gathers must reproduce that shorter output, not pad it.
     #[test]
-    fn masked_scatter_dim0_drops_positions_neither_tensor_can_fill() {
+    fn masked_scatter_dim0_rejects_a_mask_and_feature_row_count_mismatch() {
         let dev = Device::Cpu;
-        let dst = Tensor::new(&[[0f32, 0.], [1., 1.]], &dev).expect("dst");
+        let dst = Tensor::new(&[[0f32, 0.], [1., 1.], [2., 2.]], &dev).expect("dst");
         let src = Tensor::new(&[[10f32, 10.]], &dev).expect("src");
-        let mask = Tensor::new(&[1u32, 0, 1, 0], &dev).expect("mask");
 
-        let out = masked_scatter_dim0(&dst, &src, &mask).expect("scatter");
+        for (mask, expected) in [
+            (
+                [1u32, 0, 1],
+                "Image mask has 2 positions but there are 1 image feature rows",
+            ),
+            (
+                [0u32, 0, 0],
+                "Image mask has 0 positions but there are 1 image feature rows",
+            ),
+        ] {
+            let mask = Tensor::new(&mask, &dev).expect("mask");
+            let Err(CandleOcrError::InferenceFailed(message)) = masked_scatter_dim0(&dst, &src, &mask) else {
+                panic!("a mismatched mask must fail inference");
+            };
+            assert_eq!(message, expected);
+        }
+    }
 
-        assert_eq!(out.dims(), &[2, 2], "the two unfillable positions contribute no row");
-        let rows = out.to_vec2::<f32>().expect("read");
-        assert_eq!(rows, vec![vec![10., 10.], vec![1., 1.]]);
+    #[test]
+    fn has_local_crops_counts_tiles_rather_than_pixel_values() {
+        let dev = Device::Cpu;
+        let blank_tile = Tensor::zeros((1usize, 3usize, 2usize, 2usize), DType::F32, &dev).expect("tile");
+        let no_tile = Tensor::zeros((0usize, 3usize, 2usize, 2usize), DType::F32, &dev).expect("none");
+        assert!(has_local_crops(&blank_tile).expect("dims"));
+        assert!(!has_local_crops(&no_tile).expect("dims"));
     }
 
     /// Every position is masked, so no row comes from `dst` at all and there is nothing to select
@@ -553,13 +584,13 @@ mod tests {
     }
 
     /// The row-at-a-time scatter this crate shipped before GH#1719, kept as the reference: a set
-    /// mask position takes the next `src` row while any remain, a clear one takes its own `dst`
-    /// row while one exists, and every other position contributes nothing.
+    /// mask position takes the next `src` row, a clear one takes its own `dst` row while one
+    /// exists, and every other position contributes nothing.
     fn reference_masked_scatter_dim0(dst: &Tensor, src: &Tensor, mask: &[u32]) -> Tensor {
         let mut output_rows = Vec::new();
         let mut src_idx = 0;
         for (i, &m) in mask.iter().enumerate() {
-            if m != 0 && src_idx < src.dim(0).expect("src rows") {
+            if m != 0 {
                 output_rows.push(src.i(src_idx).expect("src row"));
                 src_idx += 1;
             } else if m == 0 && i < dst.dim(0).expect("dst rows") {
@@ -571,7 +602,7 @@ mod tests {
 
     /// The gathers select rows, they never blend them, so the result must be bit-identical to the
     /// row-at-a-time reference on every mask shape prefill produces: image tokens in one block,
-    /// split across blocks, at the sequence's edges, and a mask longer than `src` can serve.
+    /// split across blocks, at the sequence's edges, and a mask longer than `dst`.
     #[test]
     fn masked_scatter_dim0_is_bit_identical_to_the_row_at_a_time_reference() {
         let dev = Device::Cpu;
@@ -583,7 +614,7 @@ mod tests {
             vec![1, 1, 0, 0, 0, 0, 0, 1, 1],
             vec![1, 1, 1, 1, 0, 0, 0, 0, 0],
             vec![0, 0, 0, 0, 0, 1, 1, 1, 1],
-            vec![1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0],
+            vec![1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0],
         ];
         for mask in &masks {
             let mask_tensor = Tensor::from_vec(mask.clone(), (1, mask.len()), &dev).expect("mask");

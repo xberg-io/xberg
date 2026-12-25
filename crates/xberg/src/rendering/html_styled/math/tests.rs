@@ -1,4 +1,9 @@
-use super::*;
+use crate::types::document_structure::AnnotationKind;
+use crate::types::internal::InternalDocument;
+
+fn body(doc: &InternalDocument) -> String {
+    super::classes::render_body(doc, "kb-", None).0
+}
 
 #[test]
 fn should_render_issue_2123_nested_math_with_escaped_html() {
@@ -31,8 +36,12 @@ fn should_render_issue_2123_nested_math_with_escaped_html() {
     );
     let doc = builder.build();
     assert_eq!(
-        render_inline(&doc, &doc.elements[0], "kb-"),
-        r#"<a class="kb-link" href="https:&#x2f;&#x2f;example.com"><strong><span class="kb-math" data-math-style="inline">$\alpha  &lt; b$</span></strong></a>"#
+        body(&doc),
+        concat!(
+            r#"<p class="kb-p"><a class="kb-link" href="https://example.com"><strong>"#,
+            r#"<span class="kb-math" data-math-style="inline">\alpha  &lt; b</span></strong></a></p>"#,
+            "\n"
+        )
     );
 }
 
@@ -76,8 +85,11 @@ fn should_keep_math_under_transparent_annotations_in_styled_html() {
         );
         let doc = builder.build();
         assert_eq!(
-            render_inline(&doc, &doc.elements[0], "kb-"),
-            r#"<strong><span class="kb-math" data-math-style="inline">$x$</span></strong>"#
+            body(&doc),
+            concat!(
+                r#"<p class="kb-p"><strong><span class="kb-math" data-math-style="inline">x</span></strong></p>"#,
+                "\n"
+            )
         );
     }
 }

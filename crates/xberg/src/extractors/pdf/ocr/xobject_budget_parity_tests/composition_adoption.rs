@@ -242,6 +242,7 @@ async fn a_public_partial_recovery_exposes_the_unrecovered_page_record() {
     let (_guard, calls) = observer(Reply::Text);
     let cap = usize::try_from(super::super::estimate_png_encode_page_peak_bytes(1, 1).unwrap()).unwrap() - 1;
     let (mut config, mut ocr) = config(cap, cap);
+    ocr.backend_options = Some(serde_json::json!({"source_dpi":600}));
     ocr.pipeline = Some(
         serde_json::from_value(serde_json::json!({
             "stages":[{"backend":BACKEND,"priority":1}],"quality_thresholds":{"pipeline_min_quality":0.0}

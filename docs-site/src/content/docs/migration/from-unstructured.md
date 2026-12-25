@@ -16,7 +16,7 @@ curl -X POST "https://api.unstructured.io/general/v0/general" \
 **Xberg API**:
 
 ```bash
-curl -X POST "http://localhost:8000/extract" \
+curl -X POST "http://localhost:8000/v2/extract" \
   -F 'files=@document.pdf' \
   -F 'config={"result_format":"element_based"}'
 ```
@@ -114,10 +114,10 @@ Xberg's default output provides richer metadata than Unstructured:
 
 | Unstructured               | Xberg          | Notes                             |
 | -------------------------- | ------------------ | --------------------------------- |
-| `POST /general/v0/general` | `POST /extract`    | Single/batch extraction           |
+| `POST /general/v0/general` | `POST /v2/extract`    | Single/batch extraction           |
 | N/A                        | `POST /embed`      | Built-in embeddings (ONNX models) |
 | N/A                        | `GET /health`      | Health check                      |
-| N/A                        | `GET /cache/stats` | Cache statistics                  |
+| N/A                        | `GET /admin/cache/stats` | Cache statistics                  |
 
 ## Element Type Mapping
 
@@ -253,12 +253,12 @@ curl -X POST "https://api.unstructured.io/general/v0/general" \
 
 ```bash
 # Element-based output
-curl -X POST "http://localhost:8000/extract" \
+curl -X POST "http://localhost:8000/v2/extract" \
   -F 'files=@document.pdf' \
   -F 'config={"result_format":"element_based"}'
 
 # With configuration JSON
-curl -X POST "http://localhost:8000/extract" \
+curl -X POST "http://localhost:8000/v2/extract" \
   -F 'files=@document.pdf' \
   -F 'config={"result_format":"element_based","pages":{"extract_pages":true}}'
 ```
@@ -269,7 +269,7 @@ curl -X POST "http://localhost:8000/extract" \
 
 1. **Richer Metadata**: Format-specific discriminated unions (PDF, Excel, Email, etc.)
 2. **Native Per-Page**: `PageContent` with byte offsets, hierarchy, tables, images per page
-3. **116 Formats**: vs Unstructured's ~30 formats
+3. **127 Formats**: vs Unstructured's ~30 formats
 4. **Performance**: Rust-based native implementation (vs Python-based)
 5. **15 Language Bindings**: Rust, Python, TypeScript/Node, Ruby, PHP, Go, Java, C#, Elixir, Dart, Kotlin Android, Swift, Zig, WASM, C FFI
 6. **Built-in Embeddings**: ONNX models via `/embed` endpoint (no external API)
@@ -343,7 +343,7 @@ asyncio.run(main(pdf_bytes))
 
 ## Performance Tips
 
-1. **Enable Caching**: `use_cache: true` (default) for repeated extractions
+1. **Enable Caching**: set `use_cache: true` (default `false`) for repeated extractions
 2. **Disable OCR**: For native text only (no OCR fallback, even on images), set `ocr_mode: {"mode": "disabled"}`. Searchable PDFs already skip OCR by default (`{"mode": "auto"}`)
 3. **Limit Page Extraction**: Only enable `pages` if you need per-page content
 4. **Batch Processing**: Send multiple files in single request (up to 10MB total)

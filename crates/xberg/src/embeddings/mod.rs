@@ -81,6 +81,11 @@ pub mod static_engine;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+use crate::core::config::EmbedRole;
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+use crate::deadline::Deadline;
+
 #[cfg(feature = "embeddings")]
 use engine::EmbeddingEngine;
 #[cfg(any(
@@ -89,8 +94,10 @@ use engine::EmbeddingEngine;
 ))]
 use std::sync::Arc;
 
-#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg(feature = "static-embeddings")]
 use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
+#[cfg(feature = "embeddings")]
+use crate::onnx::family::{ModelFiles, RetrievalFamily};
 
 #[cfg(feature = "embeddings")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -117,11 +124,27 @@ mod engine_cache_key_tests {
         max_sequence_length: usize,
         acceleration: &AccelerationConfig,
     ) -> EmbeddingEngineCacheKey {
+        key_at(
+            Some("revision"),
+            additional_files,
+            pooling,
+            max_sequence_length,
+            acceleration,
+        )
+    }
+
+    fn key_at(
+        revision: Option<&str>,
+        additional_files: &[String],
+        pooling: engine::Pooling,
+        max_sequence_length: usize,
+        acceleration: &AccelerationConfig,
+    ) -> EmbeddingEngineCacheKey {
         EmbeddingEngineCacheKey::new(
             "owner/model",
             "model.onnx",
             additional_files,
-            "revision",
+            revision,
             pooling,
             max_sequence_length,
             "cache-root".to_string(),
@@ -153,6 +176,22 @@ mod engine_cache_key_tests {
         assert_eq!(cache.get(&key(&reversed_files, engine::Pooling::Mean, 512, &cpu)), None);
         assert_eq!(cache.get(&key(&files, engine::Pooling::Cls, 512, &cpu)), None);
     }
+
+    #[test]
+    fn engine_cache_key_tells_custom_revisions_apart() {
+        let cpu = AccelerationConfig {
+            provider: ExecutionProviderType::Cpu,
+            device_id: 0,
+        };
+        let at = |revision| key_at(revision, &[], engine::Pooling::Mean, 512, &cpu);
+        let mut cache = AHashMap::new();
+        cache.insert(at(Some("v2")), 2_u8);
+        cache.insert(at(None), 1_u8);
+
+        assert_eq!(cache.get(&at(Some("v2"))), Some(&2));
+        assert_eq!(cache.get(&at(Some("main"))), Some(&1));
+        assert_ne!(at(Some("main")), at(Some("v2")));
+    }
 }
 
 #[cfg(feature = "embeddings")]
@@ -166,7 +205,7 @@ impl EmbeddingEngineCacheKey {
         repo_name: &str,
         model_file: &str,
         additional_files: &[String],
-        revision: &str,
+        revision: Option<&str>,
         pooling: engine::Pooling,
         max_sequence_length: usize,
         cache_root: String,
@@ -176,7 +215,7 @@ impl EmbeddingEngineCacheKey {
             repo_name: repo_name.to_string(),
             model_file: model_file.to_string(),
             additional_files: additional_files.to_vec(),
-            revision: revision.to_string(),
+            revision: revision.unwrap_or("main").to_string(),
             pooling,
             max_sequence_length,
             cache_root,
@@ -186,13 +225,30 @@ impl EmbeddingEngineCacheKey {
 }
 
 #[cfg(feature = "embeddings")]
-static ENGINE_CACHE: LazyLock<EngineCache<EmbeddingEngineCacheKey, EmbeddingEngine>> =
-    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
+impl crate::onnx::family::EngineKey for EmbeddingEngineCacheKey {
+    fn repo_name(&self) -> &str {
+        &self.repo_name
+    }
+
+    fn model_file(&self) -> &str {
+        &self.model_file
+    }
+}
+
+#[cfg(feature = "embeddings")]
+static FAMILY: LazyLock<RetrievalFamily<EmbeddingEngineCacheKey, EmbeddingEngine>> = LazyLock::new(|| {
+    RetrievalFamily::new(
+        "xberg-io/embedding-models",
+        EMBEDDING_MODEL_REVISION,
+        EMBEDDING_SHA256_MANIFEST,
+        embed_err,
+    )
+});
 
 /// Global semaphore that limits concurrent ONNX embedding inference calls.
 ///
 /// Prevents resource exhaustion when many async callers invoke `embed_texts_async`
-/// against the local (Preset/Custom, ONNX or static) path simultaneously. The Llm
+/// or chunk embedding against the local (Preset/Custom, ONNX or static) path simultaneously. The Llm
 /// and Plugin variants short-circuit out of `embed_texts_async` before reaching
 /// the semaphore — they don't share the local-inference resource pool. The permit
 /// count is set once on first access to the number of model sessions the thread
@@ -269,14 +325,14 @@ pub struct EmbeddingPreset {
     /// models leave this empty.
     #[serde(default)]
     pub additional_files: Vec<String>,
-    /// Instruction prefix prepended to *query-side* text before encoding.
-    /// Asymmetric retrieval models (Arctic-Embed, E5) are trained with a
-    /// `"query: "`-style prefix on queries only; document text is never
-    /// prefixed. `None` for symmetric models.
+    /// Instruction prefix prepended to a text embedded as
+    /// [`EmbedRole::Query`](crate::EmbedRole::Query). Asymmetric retrieval models (Arctic-Embed, E5)
+    /// are trained with a `"query: "`-style prefix. `None` for models that take queries verbatim.
     #[serde(default)]
     pub query_prefix: Option<String>,
-    /// Instruction prefix prepended to *document-side* text (chunks) before
-    /// encoding. E5 models are trained with `"passage: "` on documents and
+    /// Instruction prefix prepended to a text embedded as
+    /// [`EmbedRole::Document`](crate::EmbedRole::Document), which chunks are. E5 models are trained
+    /// with `"passage: "` on documents and
     /// `"query: "` on queries. `None` for models that take documents verbatim.
     #[serde(default)]
     pub document_prefix: Option<String>,
@@ -431,40 +487,27 @@ pub(crate) fn get_preset(name: &str) -> Option<EmbeddingPreset> {
     EMBEDDING_PRESETS.iter().find(|p| p.name == name).cloned()
 }
 
-/// Query-side instruction prefix for the given embedding config, if the
-/// resolved preset defines one.
-///
-/// Asymmetric retrieval models (e.g. Arctic-Embed) are trained with a
-/// `"query: "`-style prefix on the query only — the RAG query path prepends
-/// this before embedding, while document text is embedded verbatim. Returns
-/// `None` for symmetric presets, custom models, and non-preset backends.
-#[cfg_attr(alef, alef(skip))]
-pub fn embedding_query_prefix(config: &crate::core::config::EmbeddingConfig) -> Option<String> {
-    match &config.model {
-        crate::core::config::EmbeddingModelType::Preset { name } => get_preset(name).and_then(|p| p.query_prefix),
+/// The model input for each text in `role`: only a preset defines a query or document prefix.
+/// Borrowed texts are copied only when a prefix applies.
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+pub(crate) fn apply_role<'a>(
+    texts: &[&'a str],
+    config: &crate::core::config::EmbeddingConfig,
+    role: EmbedRole,
+) -> Vec<std::borrow::Cow<'a, str>> {
+    let preset = match &config.model {
+        crate::core::config::EmbeddingModelType::Preset { name } => get_preset(name),
         _ => None,
-    }
-}
-
-/// Document-side instruction prefix for the given embedding config, if the
-/// resolved preset defines one (E5 models take `"passage: "` on chunks).
-///
-/// Applied when chunks are embedded; queries use [`embedding_query_prefix`].
-#[cfg(feature = "embeddings")]
-fn embedding_document_prefix(config: &crate::core::config::EmbeddingConfig) -> Option<String> {
-    match &config.model {
-        crate::core::config::EmbeddingModelType::Preset { name } => get_preset(name).and_then(|p| p.document_prefix),
-        _ => None,
-    }
-}
-
-/// Prepend `prefix` to every text; borrowed texts are copied only when a prefix is set.
-#[cfg(feature = "embeddings")]
-fn prefixed_texts<'a>(texts: &[&'a str], prefix: Option<&str>) -> Vec<std::borrow::Cow<'a, str>> {
+    };
+    let prefix = preset.and_then(|preset| match role {
+        EmbedRole::Query => preset.query_prefix,
+        EmbedRole::Document => preset.document_prefix,
+        EmbedRole::Raw => None,
+    });
     texts
         .iter()
-        .map(|&text| match prefix {
-            // An empty text stays empty so `embed_texts` still rejects it.
+        .map(|&text| match prefix.as_deref() {
+            // An empty text stays empty so the embed call still rejects it.
             Some(prefix) if !text.is_empty() => std::borrow::Cow::Owned(format!("{prefix}{text}")),
             _ => std::borrow::Cow::Borrowed(text),
         })
@@ -505,7 +548,7 @@ const DEFAULT_EMBEDDING_MAX_SEQUENCE_LENGTH: usize = 512;
 /// Resolve model info (repo, model file, pooling) from an EmbeddingModelType config.
 ///
 /// Only handles the ONNX path — callers must reject `Static`-backend presets
-/// before calling this (see [`embed_texts`]'s dispatch, which branches on
+/// before calling this (see [`embed_texts_collecting`]'s dispatch, which branches on
 /// `preset.backend` first).
 #[cfg(feature = "embeddings")]
 fn resolve_model_info(
@@ -527,9 +570,11 @@ fn resolve_model_info(
             };
             Ok((preset.model_repo, preset.model_file, preset.additional_files, pooling))
         }
-        crate::core::config::EmbeddingModelType::Custom { model_id, .. } => Ok((
+        crate::core::config::EmbeddingModelType::Custom {
+            model_id, model_file, ..
+        } => Ok((
             model_id.clone(),
-            CUSTOM_MODEL_FILE.to_string(),
+            custom_model_file(model_file.as_deref()),
             Vec::new(),
             engine::Pooling::Mean,
         )),
@@ -542,6 +587,47 @@ fn resolve_model_info(
     }
 }
 
+/// Whether the files a load of `config` resolves are cached, or `None` when this build cannot
+/// load the model. Reads no network.
+#[cfg(all(
+    any(feature = "embeddings", feature = "static-embeddings"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) fn model_cached(config: &crate::core::config::EmbeddingConfig) -> Option<crate::Result<bool>> {
+    #[cfg(feature = "static-embeddings")]
+    if let crate::core::config::EmbeddingModelType::Preset { name } = &config.model
+        && let Some(preset) = get_preset(name)
+        && preset.backend == EmbeddingBackend::Static
+    {
+        let cached = crate::model_download::hf_model_cached(
+            &preset.model_repo,
+            &preset.model_file,
+            &[],
+            Some(EMBEDDING_MODEL_REVISION),
+            config.cache_dir.as_deref(),
+        );
+        return Some(cached.map_err(|error| crate::XbergError::embedding(error.to_string())));
+    }
+    #[cfg(feature = "embeddings")]
+    {
+        Some(
+            resolve_model_info(&config.model).and_then(|(repo, model_file, additional_files, _)| {
+                let revision = (repo == "xberg-io/embedding-models").then_some(EMBEDDING_MODEL_REVISION);
+                crate::model_download::hf_model_cached(
+                    &repo,
+                    &model_file,
+                    &additional_files,
+                    revision,
+                    config.cache_dir.as_deref(),
+                )
+                .map_err(|error| crate::XbergError::embedding(error.to_string()))
+            }),
+        )
+    }
+    #[cfg(not(feature = "embeddings"))]
+    None
+}
+
 /// Get or initialize an embedding engine from cache.
 ///
 /// Downloads model files from HuggingFace if needed, loads the tokenizer,
@@ -552,77 +638,54 @@ fn get_or_init_engine(
     repo_name: &str,
     model_file: &str,
     additional_files: &[String],
+    revision: Option<&str>,
     pooling: engine::Pooling,
     max_sequence_length: usize,
     cache_dir: Option<std::path::PathBuf>,
     progress: crate::core::config::DownloadProgress,
     accel: Option<crate::core::config::acceleration::AccelerationConfig>,
+    download_err: fn(String) -> crate::XbergError,
 ) -> crate::Result<Arc<EmbeddingEngine>> {
-    let revision = (repo_name == "xberg-io/embedding-models").then_some(EMBEDDING_MODEL_REVISION);
+    let (revision, manifest) = FAMILY.pinned_source(repo_name, revision)?;
     let engine_key = EmbeddingEngineCacheKey::new(
         repo_name,
         model_file,
         additional_files,
-        revision.unwrap_or("main"),
+        revision,
         pooling.clone(),
         max_sequence_length,
         crate::model_download::hf_cache_key(cache_dir.as_deref()),
         crate::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
     );
 
-    ENGINE_CACHE.get_or_try_init(engine_key, || {
-        crate::ort_discovery::ensure_ort_available();
+    let files = ModelFiles {
+        repo_name,
+        model_file,
+        additional_files,
+        revision,
+        manifest,
+    };
+    FAMILY.get_or_init_reporting(
+        engine_key,
+        files,
+        cache_dir.as_deref(),
+        progress,
+        download_err,
+        |files| {
+            let tokenizer = crate::onnx::load_tokenizer(files, max_sequence_length, embed_err)?;
+            let sessions = crate::onnx::build_session_pool(&files.model, accel.as_ref(), embed_err)?;
 
-        let files = crate::onnx::download_model_files(
-            repo_name,
-            model_file,
-            additional_files,
-            revision,
-            cache_dir.as_deref(),
-            progress,
-            Some(EMBEDDING_SHA256_MANIFEST),
-            embed_err,
-        )?;
-        let tokenizer = crate::onnx::load_tokenizer(&files, max_sequence_length, embed_err)?;
-        let sessions = crate::onnx::build_session_pool(&files.model, accel.as_ref(), embed_err)?;
-
-        let dynamic_quantized = is_dynamic_quantized(repo_name, model_file);
-        Ok(EmbeddingEngine::pooled(tokenizer, sessions, pooling, dynamic_quantized))
-    })
-}
-
-/// Eagerly download and cache an embedding model without returning the handle.
-///
-/// This triggers the same download and initialization as `get_or_init_engine`
-/// but discards the result, making it suitable for cache-warming scenarios
-/// where the caller doesn't need to use the model immediately. Used internally
-/// by the api/mcp `cache.warm` endpoints and by the xberg-cli warm command.
-/// Excluded from the language bindings via alef.toml `[exclude].functions`.
-#[cfg(feature = "embeddings")]
-#[cfg_attr(alef, alef(skip))]
-pub fn warm_model(
-    model_type: &crate::core::config::EmbeddingModelType,
-    cache_dir: Option<std::path::PathBuf>,
-) -> crate::Result<()> {
-    let (repo, model_file, additional_files, pooling) = resolve_model_info(model_type)?;
-    get_or_init_engine(
-        &repo,
-        &model_file,
-        &additional_files,
-        pooling,
-        DEFAULT_EMBEDDING_MAX_SEQUENCE_LENGTH,
-        cache_dir,
-        // Cache warming takes an `EmbeddingModelType`, not a full config, so there is no
-        // `show_download_progress` to honour here. ~keep
-        crate::core::config::DownloadProgress::SILENT,
-        None,
+            let dynamic_quantized = is_dynamic_quantized(repo_name, model_file);
+            Ok(EmbeddingEngine::pooled(tokenizer, sessions, pooling, dynamic_quantized))
+        },
     )
-    .map(|_| ())
 }
 
-/// Path of the ONNX model inside a `Custom` embedding repository.
+/// The ONNX model path inside a `Custom` embedding repository; loading and eviction must agree on it.
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
-const CUSTOM_MODEL_FILE: &str = "onnx/model.onnx";
+fn custom_model_file(model_file: Option<&str>) -> String {
+    model_file.unwrap_or("onnx/model.onnx").to_string()
+}
 
 // The cache functions live in their own module so the feature gate sits on the module
 // declaration: alef copies a feature named in a function's own `#[cfg]` into every binding
@@ -709,25 +772,27 @@ fn normalize_embeddings(embeddings: &mut [Vec<f32>]) {
     embeddings.iter_mut().for_each(|v| normalize_in_place(v));
 }
 
-/// The batch size the ONNX engine falls back to for a `batch_size` of zero.
-#[cfg(feature = "embeddings")]
-const DEFAULT_ENGINE_BATCH_SIZE: usize = 32;
+/// The number of texts one model call or hosted request takes when the configuration asks for
+/// `batch_size`; zero takes the [`EmbeddingConfig`](crate::core::config::EmbeddingConfig) default.
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+pub(crate) fn effective_batch_size(batch_size: usize) -> usize {
+    const DEFAULT_BATCH_SIZE: usize = 32;
+    if batch_size == 0 {
+        DEFAULT_BATCH_SIZE
+    } else {
+        batch_size
+    }
+}
 
-/// Number of texts one embedding call takes: the engine batch size for a local model, every
-/// text at once for a hosted or plugin backend, which cannot be split.
+/// Number of texts one embedding call takes: the configured batch size for a local or hosted
+/// model, every text at once for a plugin backend, which cannot be split.
 #[cfg(feature = "embeddings")]
 pub(crate) fn embedding_window(config: &crate::core::config::EmbeddingConfig, count: usize) -> usize {
     match &config.model {
         crate::core::config::EmbeddingModelType::Preset { .. }
-        | crate::core::config::EmbeddingModelType::Custom { .. } => {
-            if config.batch_size == 0 {
-                DEFAULT_ENGINE_BATCH_SIZE
-            } else {
-                config.batch_size
-            }
-        }
-        crate::core::config::EmbeddingModelType::Llm { .. }
-        | crate::core::config::EmbeddingModelType::Plugin { .. } => count.max(1),
+        | crate::core::config::EmbeddingModelType::Custom { .. }
+        | crate::core::config::EmbeddingModelType::Llm { .. } => effective_batch_size(config.batch_size),
+        crate::core::config::EmbeddingModelType::Plugin { .. } => count.max(1),
     }
 }
 
@@ -742,13 +807,13 @@ pub(crate) fn embeds_locally(config: &crate::core::config::EmbeddingConfig) -> b
 }
 
 /// Generate embeddings for text chunks using the specified configuration, populating their
-/// `embedding` field in place. A local model is run one batch at a time, and `stop` is asked
+/// `embedding` field in place. A local or hosted model is run one batch at a time, and `stop` is asked
 /// before every batch: the stage is abandoned when it answers `true`.
 ///
 /// Returns `Ok(true)` once every chunk holds its vector and `Ok(false)` when `stop` ended the
 /// stage; a stopped stage attaches no vector at all, because a document where only the first
-/// chunks are embedded would silently mislead a retrieval index. A hosted or plugin backend is
-/// one call that cannot be split, so `stop` is asked once before it.
+/// chunks are embedded would silently mislead a retrieval index. A plugin backend is one call
+/// that cannot be split, so `stop` is asked once before it.
 #[cfg(feature = "embeddings")]
 pub(crate) fn generate_embeddings_for_chunks(
     chunks: &mut [crate::types::Chunk],
@@ -763,12 +828,11 @@ pub(crate) fn generate_embeddings_for_chunks(
     let window = embedding_window(config, chunks.len());
     let sort_by_length = embeds_locally(config);
 
-    let document_prefix = embedding_document_prefix(config);
     let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
     let Some(embeddings_result) =
         crate::chunking::vectors::embed_in_windows(&texts, window, sort_by_length, stop, &mut |texts| {
-            memo.embed(&prefixed_texts(texts, document_prefix.as_deref()), |texts| {
-                embed_texts(texts, config)
+            memo.embed(&apply_role(texts, config, EmbedRole::Document), |texts| {
+                memo.record_usage(|usages| embed_texts_collecting(texts, config, usages))
             })
         })?
     else {
@@ -804,6 +868,7 @@ pub(crate) fn generate_embeddings_for_chunks(
 ///
 /// * `texts` - Slice of strings to embed
 /// * `config` - Embedding configuration specifying model, batch size, and normalization
+/// * `role` - What the texts are; a preset with a query or document prefix prepends it
 ///
 /// # Returns
 ///
@@ -814,27 +879,112 @@ pub(crate) fn generate_embeddings_for_chunks(
 ///
 /// - `XbergError::MissingDependency` if ONNX Runtime is not installed
 /// - `XbergError::Embedding` if the preset name is unknown or model download fails
+/// - `XbergError::Timeout` if the call runs longer than
+///   [`embed_timeout_secs`](crate::core::config::EmbeddingConfig::embed_timeout_secs)
 ///
 /// # Example
 ///
 /// ```rust,ignore
-/// use xberg::{embed_texts, EmbeddingConfig, EmbeddingModelType};
+/// use xberg::{embed_texts, EmbedRole, EmbeddingConfig, EmbeddingModelType};
 ///
 /// let config = EmbeddingConfig {
 ///     model: EmbeddingModelType::Preset { name: "balanced".to_string() },
 ///     normalize: true,
 ///     ..Default::default()
 /// };
-/// let embeddings = embed_texts(&["Hello, world!", "Second text"], &config)?;
+/// let texts = ["Hello, world!".to_string(), "Second text".to_string()];
+/// let embeddings = embed_texts(&texts, &config, EmbedRole::Document)?;
 /// assert_eq!(embeddings.len(), 2);
 /// assert_eq!(embeddings[0].len(), 768); // balanced preset = 768 dims
 /// ```
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
-#[doc(hidden)]
-pub fn embed_texts<T: AsRef<str>>(
+#[cfg_attr(alef, alef(skip))]
+pub fn embed_texts(
+    texts: &[String],
+    config: &crate::core::config::EmbeddingConfig,
+    role: EmbedRole,
+) -> crate::Result<Vec<Vec<f32>>> {
+    embed_texts_with_usage(texts, config, role).map(|(embeddings, _)| embeddings)
+}
+
+/// [`embed_texts`], also returning what each provider request was billed.
+///
+/// A hosted model yields one [`LlmUsage`](crate::types::LlmUsage) per request; a local or plugin
+/// backend yields none. A failed call returns no usage.
+///
+/// # Errors
+///
+/// The same as [`embed_texts`].
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg_attr(alef, alef(skip))]
+pub fn embed_texts_with_usage<T: AsRef<str>>(
     texts: &[T],
     config: &crate::core::config::EmbeddingConfig,
+    role: EmbedRole,
+) -> crate::Result<(Vec<Vec<f32>>, Vec<crate::types::LlmUsage>)> {
+    let mut usages = Vec::new();
+    let embeddings = embed_in_role(texts, config, role, |inputs| {
+        embed_texts_collecting(inputs, config, &mut usages)
+    })?;
+    Ok((embeddings, usages))
+}
+
+/// Hands `embed` the model input of each text in `role`.
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+fn embed_in_role<T: AsRef<str>>(
+    texts: &[T],
+    config: &crate::core::config::EmbeddingConfig,
+    role: EmbedRole,
+    embed: impl FnOnce(&[std::borrow::Cow<'_, str>]) -> crate::Result<Vec<Vec<f32>>>,
 ) -> crate::Result<Vec<Vec<f32>>> {
+    let texts: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
+    embed(&apply_role(&texts, config, role))
+}
+
+/// Reject a `config` no call can run with, before a model is loaded or a request sent for it.
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+fn check_config(config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
+    if config.dimensions == Some(0) {
+        return Err(crate::XbergError::validation("dimensions must be greater than zero"));
+    }
+    crate::core::config_validation::validate_timeout_secs("embed_timeout_secs", config.embed_timeout_secs)
+}
+
+/// Cut each vector to [`EmbeddingConfig::dimensions`](crate::core::config::EmbeddingConfig::dimensions),
+/// when set, and normalize it again if the config asks for normalized vectors.
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+fn fit_dimensions(embeddings: &mut [Vec<f32>], config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
+    let Some(dimensions) = config.dimensions else {
+        return Ok(());
+    };
+    if let Some(short) = embeddings.iter().find(|embedding| embedding.len() < dimensions) {
+        return Err(crate::XbergError::validation(format!(
+            "dimensions is {dimensions}, but the model returns vectors of {got} values",
+            got = short.len()
+        )));
+    }
+    for embedding in embeddings.iter_mut() {
+        embedding.truncate(dimensions);
+    }
+    if config.normalize {
+        normalize_embeddings(embeddings);
+    }
+    Ok(())
+}
+
+/// Embeds `texts` exactly as given, adding the usage of each provider request to `usages` as it is
+/// answered, so the caller keeps it when a later request fails. A caller with a role applies it
+/// first with [`apply_role`].
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+pub(crate) fn embed_texts_collecting<T: AsRef<str>>(
+    texts: &[T],
+    config: &crate::core::config::EmbeddingConfig,
+    usages: &mut Vec<crate::types::LlmUsage>,
+) -> crate::Result<Vec<Vec<f32>>> {
+    // Only a hosted model is billed.
+    #[cfg(not(all(feature = "liter-llm", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+    let _ = usages;
+
     if texts.is_empty() {
         return Ok(Vec::new());
     }
@@ -848,19 +998,29 @@ pub fn embed_texts<T: AsRef<str>>(
         }
     }
 
+    check_config(config)?;
+
     match &config.model {
         #[cfg(all(feature = "liter-llm", feature = "tokio-runtime", not(target_arch = "wasm32")))]
         crate::core::config::EmbeddingModelType::Llm { llm } => {
-            let normalize = config.normalize;
-            let result = if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                tokio::task::block_in_place(|| {
-                    handle.block_on(crate::llm::vlm_embeddings::embed_via_llm(texts, llm, normalize))
-                })
+            let request = crate::deadline::within(
+                Deadline::start(config.embed_timeout_secs),
+                crate::llm::vlm_embeddings::embed_via_llm(
+                    texts,
+                    llm,
+                    config.normalize,
+                    config.dimensions,
+                    config.batch_size,
+                    usages,
+                ),
+            );
+            let mut embeddings = if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                tokio::task::block_in_place(|| handle.block_on(request))
             } else {
-                crate::core::runtime::global_runtime()?
-                    .block_on(crate::llm::vlm_embeddings::embed_via_llm(texts, llm, normalize))
-            };
-            result.map(|(embeddings, _usage)| embeddings)
+                crate::core::runtime::global_runtime()?.block_on(request)
+            }?;
+            fit_dimensions(&mut embeddings, config)?;
+            Ok(embeddings)
         }
         #[cfg(target_arch = "wasm32")]
         crate::core::config::EmbeddingModelType::Llm { .. } => Err(crate::XbergError::MissingDependency(
@@ -884,18 +1044,22 @@ pub fn embed_texts<T: AsRef<str>>(
             let expected_count = texts.len();
             let owned_texts: Vec<String> = texts.iter().map(|t| t.as_ref().to_string()).collect();
 
-            let timeout = config
-                .max_embed_duration_secs
-                .filter(|&s| s > 0)
-                .map(std::time::Duration::from_secs);
+            let timeout = crate::core::config::timeout::timeout_from_secs(config.embed_timeout_secs);
             let embed_future = async {
                 match timeout {
-                    Some(dur) => tokio::time::timeout(dur, backend.embed(owned_texts))
-                        .await
-                        .map_err(|_| crate::XbergError::Plugin {
-                            message: format!("Embedding backend '{name}' did not complete within {dur:?}"),
-                            plugin_name: name.clone(),
-                        })?,
+                    Some(dur) => {
+                        let started = web_time::Instant::now();
+                        tokio::time::timeout(dur, backend.embed(owned_texts))
+                            .await
+                            .map_err(|_| {
+                                let limit_ms = dur.as_millis() as u64;
+                                tracing::warn!(backend = %name, limit_ms, "embedding backend deadline expired");
+                                crate::XbergError::Timeout {
+                                    elapsed_ms: started.elapsed().as_millis() as u64,
+                                    limit_ms,
+                                }
+                            })?
+                    }
                     None => backend.embed(owned_texts).await,
                 }
             };
@@ -911,6 +1075,7 @@ pub fn embed_texts<T: AsRef<str>>(
             if config.normalize {
                 normalize_embeddings(&mut embeddings);
             }
+            fit_dimensions(&mut embeddings, config)?;
 
             Ok(embeddings)
         }
@@ -932,24 +1097,47 @@ pub fn embed_texts<T: AsRef<str>>(
 /// preset's [`EmbeddingBackend`] and routes to either the ONNX engine or the
 /// pure-Rust static (model2vec) engine.
 ///
-/// Split out of [`embed_texts`] so each backend's `#[cfg]` block stays a single
+/// Split out of [`embed_texts_collecting`] so each backend's `#[cfg]` block stays a single
 /// self-contained arm instead of interleaving `cfg` attributes mid-match.
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
 fn embed_texts_local<T: AsRef<str>>(
     texts: &[T],
     config: &crate::core::config::EmbeddingConfig,
 ) -> crate::Result<Vec<Vec<f32>>> {
-    let backend = resolve_local_backend(&config.model)?;
+    let engine = load_local_engine(config)?;
+    embed_local(&engine, texts, config, &Deadline::start(config.embed_timeout_secs))
+}
 
-    match backend {
+/// A loaded local engine of either backend.
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+enum LocalEngine {
+    #[cfg(feature = "embeddings")]
+    Onnx(Arc<EmbeddingEngine>),
+    #[cfg(feature = "static-embeddings")]
+    Static {
+        preset_name: String,
+        dimensions: usize,
+        engine: CachedStaticEngine,
+    },
+}
+
+/// Fetch or build the engine a `Preset`/`Custom` `config` runs on. This is outside the call's time
+/// limit; [`embed_local`] is inside it.
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+fn load_local_engine(config: &crate::core::config::EmbeddingConfig) -> crate::Result<LocalEngine> {
+    match resolve_local_backend(&config.model)? {
         #[cfg(feature = "embeddings")]
-        EmbeddingBackend::Onnx => embed_texts_onnx(texts, config),
+        EmbeddingBackend::Onnx => onnx_engine(config).map(LocalEngine::Onnx),
         #[cfg(not(feature = "embeddings"))]
         EmbeddingBackend::Onnx => Err(crate::XbergError::MissingDependency(
             "ONNX-backed embedding presets require the 'embeddings' feature. Rebuild with --features embeddings".into(),
         )),
         #[cfg(feature = "static-embeddings")]
-        EmbeddingBackend::Static => embed_texts_static(texts, config),
+        EmbeddingBackend::Static => static_engine_for(config).map(|(preset, engine)| LocalEngine::Static {
+            preset_name: preset.name,
+            dimensions: preset.dimensions,
+            engine,
+        }),
         #[cfg(not(feature = "static-embeddings"))]
         EmbeddingBackend::Static => Err(crate::XbergError::MissingDependency(
             "Static (model2vec) embedding presets require the 'static-embeddings' feature. \
@@ -957,6 +1145,37 @@ fn embed_texts_local<T: AsRef<str>>(
                 .into(),
         )),
     }
+}
+
+/// Embed `texts` on a loaded engine, failing with [`crate::XbergError::Timeout`] once `deadline`
+/// runs out between or after its batches.
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+fn embed_local<T: AsRef<str>>(
+    engine: &LocalEngine,
+    texts: &[T],
+    config: &crate::core::config::EmbeddingConfig,
+    deadline: &Deadline,
+) -> crate::Result<Vec<Vec<f32>>> {
+    let mut embeddings = match engine {
+        #[cfg(feature = "embeddings")]
+        LocalEngine::Onnx(engine) => embed_texts_onnx(engine, texts, config, deadline)?,
+        #[cfg(feature = "static-embeddings")]
+        LocalEngine::Static {
+            preset_name,
+            dimensions,
+            engine,
+        } => {
+            let mut embeddings = embed_texts_static(engine, texts, config, deadline)?;
+            validate_embedding_shape(&embeddings, texts.len(), *dimensions, preset_name)?;
+            if config.normalize {
+                normalize_embeddings(&mut embeddings);
+            }
+            embeddings
+        }
+    };
+    fit_dimensions(&mut embeddings, config)?;
+    deadline.check()?;
+    Ok(embeddings)
 }
 
 /// Resolve which [`EmbeddingBackend`] a `Preset`/`Custom` model type runs on.
@@ -990,30 +1209,54 @@ fn engine_max_sequence_length(config: &crate::core::config::EmbeddingConfig) -> 
 /// share it so both resolve the same cache key.
 #[cfg(feature = "embeddings")]
 fn onnx_engine(config: &crate::core::config::EmbeddingConfig) -> crate::Result<Arc<EmbeddingEngine>> {
+    onnx_engine_with(config, embed_err)
+}
+
+/// [`onnx_engine`] with the error of a model file that cannot be fetched.
+#[cfg(feature = "embeddings")]
+fn onnx_engine_with(
+    config: &crate::core::config::EmbeddingConfig,
+    download_err: fn(String) -> crate::XbergError,
+) -> crate::Result<Arc<EmbeddingEngine>> {
     let (repo, model_file, additional_files, pooling) = resolve_model_info(&config.model)?;
+    let revision = match &config.model {
+        crate::core::config::EmbeddingModelType::Custom { revision, .. } => revision.as_deref(),
+        _ => None,
+    };
     get_or_init_engine(
         &repo,
         &model_file,
         &additional_files,
+        revision,
         pooling,
         engine_max_sequence_length(config),
         config.cache_dir.clone(),
         config.into(),
         config.acceleration.clone(),
+        download_err,
     )
 }
 
 /// Build the engine an extraction with `config` will request, so its first request is a cache hit.
 ///
-/// Unlike [`warm_model`], this honours `max_sequence_length` and `acceleration`, which are part of
-/// the engine cache key. Excluded from the language bindings via alef.toml `[exclude].functions`.
+/// The configured `max_sequence_length` and `acceleration` are honoured: both are part of the
+/// engine cache key. Excluded from the language bindings.
+///
+/// # Errors
+///
+/// `XbergError::MissingDependency` when the model cannot be fetched or ONNX Runtime cannot be
+/// loaded.
 #[cfg(feature = "embeddings")]
 #[cfg_attr(alef, alef(skip))]
 pub fn warm_embedding_config(config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
     match warmable_backend(config)? {
-        EmbeddingBackend::Onnx => onnx_engine(config).map(|_| ()),
+        EmbeddingBackend::Onnx => onnx_engine_with(config, crate::XbergError::MissingDependency).map(|_| ()),
+        // A static engine has no runtime session, so loading it only fails for its model files. ~keep
         #[cfg(feature = "static-embeddings")]
-        EmbeddingBackend::Static => static_engine_for(config).map(|_| ()),
+        EmbeddingBackend::Static => static_engine_for(config).map(|_| ()).map_err(|error| match error {
+            crate::XbergError::Embedding { message, .. } => crate::XbergError::MissingDependency(message),
+            other => other,
+        }),
         #[cfg(not(feature = "static-embeddings"))]
         EmbeddingBackend::Static => Err(crate::XbergError::MissingDependency(
             "Static (model2vec) embedding presets require the 'static-embeddings' feature. \
@@ -1039,19 +1282,22 @@ pub(crate) fn warmable_backend(config: &crate::core::config::EmbeddingConfig) ->
 /// ONNX-backed local embedding path (the historical `Preset`/`Custom` behavior).
 #[cfg(feature = "embeddings")]
 fn embed_texts_onnx<T: AsRef<str>>(
+    engine: &EmbeddingEngine,
     texts: &[T],
     config: &crate::core::config::EmbeddingConfig,
+    deadline: &Deadline,
 ) -> crate::Result<Vec<Vec<f32>>> {
     let chunk_count = texts.len();
-    let engine = onnx_engine(config)?;
-
     let text_refs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
-    let mut embeddings = engine.embed(&text_refs, config.batch_size).map_err(|e| {
-        crate::XbergError::embedding(format!(
-            "Failed to generate embeddings for {chunk_count} texts (model={:?}, batch_size={}): {e}",
-            config.model, config.batch_size
-        ))
-    })?;
+    let mut embeddings = engine
+        .embed(&text_refs, config.batch_size, deadline)
+        .map_err(|e| match e {
+            engine::EmbedError::Deadline(error) => error,
+            e => crate::XbergError::embedding(format!(
+                "Failed to generate embeddings for {chunk_count} texts (model={:?}, batch_size={}): {e}",
+                config.model, config.batch_size
+            )),
+        })?;
 
     if config.normalize {
         normalize_embeddings(&mut embeddings);
@@ -1065,20 +1311,18 @@ fn embed_texts_onnx<T: AsRef<str>>(
 /// x86_64 emulator).
 #[cfg(feature = "static-embeddings")]
 fn embed_texts_static<T: AsRef<str>>(
+    engine: &static_engine::StaticEmbeddingEngine,
     texts: &[T],
     config: &crate::core::config::EmbeddingConfig,
+    deadline: &Deadline,
 ) -> crate::Result<Vec<Vec<f32>>> {
-    let (preset, engine) = static_engine_for(config)?;
-
     let text_refs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
-    let mut embeddings = engine.embed(&text_refs, config.batch_size, config.max_sequence_length);
-
-    validate_embedding_shape(&embeddings, texts.len(), preset.dimensions, &preset.name)?;
-
-    if config.normalize {
-        normalize_embeddings(&mut embeddings);
+    let mut embeddings = Vec::with_capacity(text_refs.len());
+    // Each text is pooled on its own, so handing the engine one batch at a time changes no vector.
+    for batch in text_refs.chunks(effective_batch_size(config.batch_size)) {
+        deadline.check()?;
+        embeddings.extend(engine.embed(batch, config.batch_size, config.max_sequence_length));
     }
-
     Ok(embeddings)
 }
 
@@ -1180,15 +1424,18 @@ fn get_or_init_static_engine(
 /// - `XbergError::MissingDependency` if ONNX Runtime is not installed
 /// - `XbergError::Embedding` if the preset name is unknown, model download fails,
 ///   or the blocking inference task panics
+/// - `XbergError::Timeout` if the call runs longer than
+///   [`embed_timeout_secs`](crate::core::config::EmbeddingConfig::embed_timeout_secs)
 ///
 /// # Example
 ///
 /// ```rust,ignore
-/// use xberg::{embed_texts_async, EmbeddingConfig};
+/// use xberg::{embed_texts_async, EmbedRole, EmbeddingConfig};
 ///
 /// let embeddings = embed_texts_async(
 ///     vec!["Hello!".to_string()],
 ///     &EmbeddingConfig::default(),
+///     EmbedRole::Query,
 /// ).await?;
 /// ```
 #[cfg(all(
@@ -1199,9 +1446,33 @@ fn get_or_init_static_engine(
 pub async fn embed_texts_async<T: AsRef<str> + Send + 'static>(
     texts: Vec<T>,
     config: &crate::core::config::EmbeddingConfig,
+    role: EmbedRole,
 ) -> crate::Result<Vec<Vec<f32>>> {
+    embed_texts_async_with_usage(texts, config, role)
+        .await
+        .map(|(embeddings, _)| embeddings)
+}
+
+/// [`embed_texts_async`], also returning what each provider request was billed.
+///
+/// A hosted model yields one [`LlmUsage`](crate::types::LlmUsage) per request; a local or plugin
+/// backend yields none. A failed call returns no usage.
+///
+/// # Errors
+///
+/// The same as [`embed_texts_async`].
+#[cfg(all(
+    feature = "tokio-runtime",
+    any(feature = "embeddings", feature = "static-embeddings")
+))]
+#[cfg_attr(alef, alef(skip))]
+pub async fn embed_texts_async_with_usage<T: AsRef<str> + Send + 'static>(
+    texts: Vec<T>,
+    config: &crate::core::config::EmbeddingConfig,
+    role: EmbedRole,
+) -> crate::Result<(Vec<Vec<f32>>, Vec<crate::types::LlmUsage>)> {
     if texts.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
 
     for (i, t) in texts.iter().enumerate() {
@@ -1213,12 +1484,26 @@ pub async fn embed_texts_async<T: AsRef<str> + Send + 'static>(
         }
     }
 
+    check_config(config)?;
+
     match &config.model {
         #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
         crate::core::config::EmbeddingModelType::Llm { llm } => {
-            return crate::llm::vlm_embeddings::embed_via_llm(&texts, llm, config.normalize)
-                .await
-                .map(|(embeddings, _usage)| embeddings);
+            let mut usages = Vec::new();
+            let mut embeddings = crate::deadline::within(
+                Deadline::start(config.embed_timeout_secs),
+                crate::llm::vlm_embeddings::embed_via_llm(
+                    &texts,
+                    llm,
+                    config.normalize,
+                    config.dimensions,
+                    config.batch_size,
+                    &mut usages,
+                ),
+            )
+            .await?;
+            fit_dimensions(&mut embeddings, config)?;
+            return Ok((embeddings, usages));
         }
         #[cfg(target_arch = "wasm32")]
         crate::core::config::EmbeddingModelType::Llm { .. } => {
@@ -1240,24 +1525,29 @@ pub async fn embed_texts_async<T: AsRef<str> + Send + 'static>(
             };
             let expected_count = texts.len();
             let owned_texts: Vec<String> = texts.iter().map(|t| t.as_ref().to_string()).collect();
-            let timeout = config
-                .max_embed_duration_secs
-                .filter(|&s| s > 0)
-                .map(std::time::Duration::from_secs);
+            let timeout = crate::core::config::timeout::timeout_from_secs(config.embed_timeout_secs);
             let mut embeddings = match timeout {
-                Some(dur) => tokio::time::timeout(dur, backend.embed(owned_texts))
-                    .await
-                    .map_err(|_| crate::XbergError::Plugin {
-                        message: format!("Embedding backend '{name}' did not complete within {dur:?}"),
-                        plugin_name: name.clone(),
-                    })??,
+                Some(dur) => {
+                    let started = web_time::Instant::now();
+                    tokio::time::timeout(dur, backend.embed(owned_texts))
+                        .await
+                        .map_err(|_| {
+                            let limit_ms = dur.as_millis() as u64;
+                            tracing::warn!(backend = %name, limit_ms, "embedding backend deadline expired");
+                            crate::XbergError::Timeout {
+                                elapsed_ms: started.elapsed().as_millis() as u64,
+                                limit_ms,
+                            }
+                        })??
+                }
                 None => backend.embed(owned_texts).await?,
             };
             validate_embedding_shape(&embeddings, expected_count, expected_dim, name)?;
             if config.normalize {
                 normalize_embeddings(&mut embeddings);
             }
-            return Ok(embeddings);
+            fit_dimensions(&mut embeddings, config)?;
+            return Ok((embeddings, Vec::new()));
         }
         crate::core::config::EmbeddingModelType::Preset { .. }
         | crate::core::config::EmbeddingModelType::Custom { .. } => {}
@@ -1266,7 +1556,21 @@ pub async fn embed_texts_async<T: AsRef<str> + Send + 'static>(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let config = Arc::new(config.clone());
-        embed_holding_permit(EMBED_SEMAPHORE.clone(), move || embed_texts(&texts, &config)).await
+        let load_config = Arc::clone(&config);
+        let embeddings = crate::deadline::run_holding_permit(
+            EMBED_SEMAPHORE.clone(),
+            config.embed_timeout_secs,
+            "Embedding",
+            crate::XbergError::embedding::<String>,
+            move || load_local_engine(&load_config),
+            move |engine, deadline| {
+                embed_in_role(&texts, &config, role, |inputs| {
+                    embed_local(&engine, inputs, &config, &deadline)
+                })
+            },
+        )
+        .await?;
+        Ok((embeddings, Vec::new()))
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -1276,40 +1580,47 @@ pub async fn embed_texts_async<T: AsRef<str> + Send + 'static>(
             .acquire()
             .await
             .map_err(|_| crate::XbergError::embedding("Embedding semaphore closed".to_string()))?;
-        embed_texts(&texts, config)
+        embed_texts_with_usage(&texts, config, role).map(|(embeddings, _)| (embeddings, Vec::new()))
     }
 }
 
-/// Runs `task` on the blocking pool while holding a permit from `semaphore`.
+/// The permit that bounds local inference, for a synchronous stage that runs `model` itself.
 ///
-/// The permit is moved *into* the blocking closure rather than held by this future. A
-/// `spawn_blocking` task cannot be cancelled -- dropping its `JoinHandle` detaches it and the
-/// closure still runs to completion -- so a permit owned by the awaiting future is released the
-/// moment a caller times out or drops, while the model load and ONNX inference it was bounding
-/// continue. Repeated abandoned calls then exceed the configured concurrency and keep several
-/// models resident. Same defect as GH#1641, which fixed the reranker; this is the embedding
-/// half. Taking the semaphore as a parameter also gives the tests a locally-owned semaphore,
-/// since the global one's permit count is 1 on a small host. ~keep
-#[cfg(all(
-    feature = "tokio-runtime",
-    any(feature = "embeddings", feature = "static-embeddings"),
-    not(target_arch = "wasm32")
-))]
-async fn embed_holding_permit<F>(semaphore: Arc<tokio::sync::Semaphore>, task: F) -> crate::Result<Vec<Vec<f32>>>
-where
-    F: FnOnce() -> crate::Result<Vec<Vec<f32>>> + Send + 'static,
-{
-    let permit = semaphore
-        .acquire_owned()
-        .await
-        .map_err(|_| crate::XbergError::embedding("Embedding semaphore closed".to_string()))?;
+/// The stage must hold it until the inference ends, so it moves into the blocking closure.
+#[cfg(all(feature = "embeddings", not(target_arch = "wasm32")))]
+pub(crate) async fn acquire_local_inference_permit(
+    model: &crate::core::config::EmbeddingModelType,
+) -> crate::Result<Option<tokio::sync::OwnedSemaphorePermit>> {
+    local_inference_permit(Arc::clone(&EMBED_SEMAPHORE), model).await
+}
 
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        task()
-    })
-    .await
-    .map_err(|e| crate::XbergError::embedding(format!("Embedding task panicked: {e}")))?
+/// Every permit of the shared inference semaphore, so that a test can make local models wait.
+#[cfg(all(test, feature = "embeddings", not(target_arch = "wasm32")))]
+pub(crate) async fn hold_every_local_inference_permit() -> tokio::sync::OwnedSemaphorePermit {
+    let permits = crate::core::config::concurrency::resolve_batch_concurrency(None, true);
+    Arc::clone(&EMBED_SEMAPHORE)
+        .acquire_many_owned(u32::try_from(permits).unwrap())
+        .await
+        .unwrap()
+}
+
+/// `None` for `Llm` and `Plugin` models: they use no local session, and a plugin that embeds
+/// through xberg again would wait forever on a one-permit host.
+#[cfg(all(feature = "embeddings", not(target_arch = "wasm32")))]
+async fn local_inference_permit(
+    semaphore: Arc<tokio::sync::Semaphore>,
+    model: &crate::core::config::EmbeddingModelType,
+) -> crate::Result<Option<tokio::sync::OwnedSemaphorePermit>> {
+    use crate::core::config::EmbeddingModelType;
+
+    match model {
+        EmbeddingModelType::Preset { .. } | EmbeddingModelType::Custom { .. } => semaphore
+            .acquire_owned()
+            .await
+            .map(Some)
+            .map_err(|_| crate::XbergError::embedding("Embedding semaphore closed".to_string())),
+        EmbeddingModelType::Llm { .. } | EmbeddingModelType::Plugin { .. } => Ok(None),
+    }
 }
 
 #[cfg(all(
@@ -1324,13 +1635,65 @@ mod permit_tests {
     use std::sync::Barrier;
     use std::task::Poll;
 
+    #[cfg(feature = "embeddings")]
+    #[tokio::test]
+    async fn only_local_models_take_an_inference_permit() {
+        use crate::core::config::{EmbeddingModelType, LlmConfig};
+
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
+        for model in [
+            EmbeddingModelType::Preset {
+                name: "balanced".to_string(),
+            },
+            EmbeddingModelType::Custom {
+                model_id: "org/model".to_string(),
+                dimensions: 4,
+                model_file: None,
+                revision: None,
+            },
+        ] {
+            let permit = local_inference_permit(Arc::clone(&semaphore), &model).await.unwrap();
+            assert!(permit.is_some(), "{model:?}");
+            assert_eq!(semaphore.available_permits(), 0, "{model:?}");
+            drop(permit);
+            assert_eq!(semaphore.available_permits(), 1, "{model:?}");
+        }
+        for model in [
+            EmbeddingModelType::Plugin {
+                name: "backend".to_string(),
+            },
+            EmbeddingModelType::Llm {
+                llm: Box::new(LlmConfig::default()),
+            },
+        ] {
+            let permit = local_inference_permit(Arc::clone(&semaphore), &model).await.unwrap();
+            assert!(permit.is_none(), "{model:?}");
+            assert_eq!(semaphore.available_permits(), 1, "{model:?}");
+        }
+    }
+
+    async fn run_stub(
+        semaphore: Arc<tokio::sync::Semaphore>,
+        task: impl FnOnce() -> crate::Result<Vec<Vec<f32>>> + Send + 'static,
+    ) -> crate::Result<Vec<Vec<f32>>> {
+        crate::deadline::run_holding_permit(
+            semaphore,
+            0,
+            "Embedding",
+            crate::XbergError::embedding::<String>,
+            || Ok(()),
+            move |(), _| task(),
+        )
+        .await
+    }
+
     #[tokio::test]
     async fn permit_stays_with_the_blocking_task_when_the_waiter_is_cancelled() {
         let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
         let release = Arc::new(Barrier::new(2));
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
 
-        let mut waiter = Box::pin(embed_holding_permit(Arc::clone(&semaphore), {
+        let mut waiter = Box::pin(run_stub(Arc::clone(&semaphore), {
             let release = Arc::clone(&release);
             move || {
                 let _ = started_tx.send(());
@@ -1371,7 +1734,7 @@ mod permit_tests {
     async fn permit_is_returned_after_a_completed_call() {
         let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
 
-        let results = embed_holding_permit(Arc::clone(&semaphore), || Ok(Vec::new()))
+        let results = run_stub(Arc::clone(&semaphore), || Ok(Vec::new()))
             .await
             .expect("the task must succeed");
 
@@ -1387,6 +1750,164 @@ mod permit_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[test]
+    fn each_role_gives_a_prefixed_preset_its_own_model_input() {
+        use crate::core::config::{EmbeddingConfig, EmbeddingModelType};
+
+        let preset = |name: &str| EmbeddingConfig {
+            model: EmbeddingModelType::Preset { name: name.to_string() },
+            ..Default::default()
+        };
+        let custom = EmbeddingConfig {
+            model: EmbeddingModelType::Custom {
+                model_id: "org/model".to_string(),
+                dimensions: 8,
+                model_file: None,
+                revision: None,
+            },
+            ..Default::default()
+        };
+        for (config, query, document) in [
+            (preset("multilingual"), "query: x", "passage: x"),
+            (preset("arctic-embed-m-v2.0"), "query: x", "x"),
+            (custom, "x", "x"),
+        ] {
+            for (role, expected) in [
+                (EmbedRole::Query, query),
+                (EmbedRole::Document, document),
+                (EmbedRole::Raw, "x"),
+            ] {
+                assert_eq!(
+                    apply_role(&["x", ""], &config, role),
+                    [expected, ""],
+                    "{:?} {role:?}",
+                    config.model
+                );
+            }
+        }
+    }
+
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[test]
+    fn should_hand_the_model_the_input_of_the_requested_role() {
+        let config = crate::core::config::EmbeddingConfig {
+            model: crate::core::config::EmbeddingModelType::Preset {
+                name: "multilingual".to_string(),
+            },
+            ..Default::default()
+        };
+
+        for (role, expected) in [
+            (EmbedRole::Query, "query: x"),
+            (EmbedRole::Document, "passage: x"),
+            (EmbedRole::Raw, "x"),
+        ] {
+            let mut seen = Vec::new();
+            let vectors = embed_in_role(&["x".to_string()], &config, role, |inputs| {
+                seen.extend(inputs.iter().map(ToString::to_string));
+                Ok(vec![vec![1.0]])
+            })
+            .expect("the recording closure succeeds");
+
+            assert_eq!(seen, [expected], "{role:?}");
+            assert_eq!(vectors, [vec![1.0]], "{role:?}");
+        }
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn should_load_a_custom_model_from_its_model_file() {
+        for (model_file, expected) in [
+            (None, "onnx/model.onnx"),
+            (Some("onnx/model_int8.onnx"), "onnx/model_int8.onnx"),
+        ] {
+            let (repo, resolved, additional_files, _) =
+                resolve_model_info(&crate::core::config::EmbeddingModelType::Custom {
+                    model_id: "org/model".to_string(),
+                    dimensions: 384,
+                    model_file: model_file.map(str::to_string),
+                    revision: None,
+                })
+                .expect("a custom model resolves");
+            assert_eq!((repo.as_str(), resolved.as_str()), ("org/model", expected));
+            assert_eq!(additional_files, Vec::<String>::new());
+        }
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn preset_manifest_pins_only_the_owned_repository() {
+        assert_eq!(FAMILY.pinned_source("org/custom", None).unwrap(), (None, None));
+        assert_eq!(
+            FAMILY.pinned_source("org/custom", Some("v2")).unwrap(),
+            (Some("v2"), None)
+        );
+        assert_eq!(
+            FAMILY
+                .pinned_source("xberg-io/embedding-models", Some(EMBEDDING_MODEL_REVISION))
+                .unwrap(),
+            (Some(EMBEDDING_MODEL_REVISION), Some(EMBEDDING_SHA256_MANIFEST))
+        );
+        assert!(matches!(
+            FAMILY.pinned_source("xberg-io/embedding-models", Some("main")),
+            Err(crate::XbergError::Validation { .. })
+        ));
+        assert_eq!(
+            FAMILY.pinned_source("xberg-io/embedding-models", None).unwrap(),
+            (Some(EMBEDDING_MODEL_REVISION), Some(EMBEDDING_SHA256_MANIFEST))
+        );
+        for preset in EMBEDDING_PRESETS.iter() {
+            assert_eq!(
+                FAMILY.pinned_source(&preset.model_repo, None).unwrap().1,
+                Some(EMBEDDING_SHA256_MANIFEST),
+                "{}",
+                preset.name
+            );
+        }
+    }
+
+    #[cfg(feature = "embeddings")]
+    const ABSENT_MODEL_CHILD_CASE: &str = "XBERG_ABSENT_EMBEDDING_MODEL_CHILD_CASE";
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn should_report_a_warm_up_model_that_cannot_be_fetched_as_a_missing_dependency() {
+        let cache = tempfile::tempdir().expect("tempdir");
+        let module = module_path!().strip_prefix("xberg::").expect("crate module prefix");
+        let test = format!("{module}::absent_model_child");
+        crate::utils::test_support::run_child_test(&test, ABSENT_MODEL_CHILD_CASE, cache.path(), |command| {
+            command
+                .env("HF_HUB_OFFLINE", "1")
+                .env("HF_HUB_CACHE", cache.path())
+                .env_remove("XBERG_MODEL_PATH");
+        });
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    #[ignore = "run in an isolated subprocess"]
+    fn absent_model_child() {
+        let Some(cache) = crate::utils::test_support::child_test_root(ABSENT_MODEL_CHILD_CASE) else {
+            return;
+        };
+        let config = crate::core::config::EmbeddingConfig {
+            model: crate::core::config::EmbeddingModelType::Preset {
+                name: "balanced".to_string(),
+            },
+            cache_dir: Some(cache),
+            ..Default::default()
+        };
+
+        let error = warm_embedding_config(&config).expect_err("the model is not cached");
+
+        assert!(matches!(error, crate::XbergError::MissingDependency(_)), "{error:?}");
+        assert!(
+            error.to_string().starts_with("Missing dependency: Failed to resolve "),
+            "{error}"
+        );
+    }
 
     #[cfg(feature = "embeddings")]
     #[test]
@@ -1505,12 +2026,10 @@ mod tests {
 
     #[cfg(feature = "embeddings")]
     #[test]
-    fn prefixed_texts_prefixes_documents_but_keeps_empty_text_rejectable() {
-        let out = prefixed_texts(&["alpha", ""], Some("passage: "));
-        assert_eq!(out, ["passage: alpha", ""]);
-        let verbatim = prefixed_texts(&["alpha"], None);
-        assert_eq!(verbatim, ["alpha"]);
-        assert!(matches!(verbatim[0], std::borrow::Cow::Borrowed(_)));
+    fn apply_role_copies_no_text_that_takes_no_prefix() {
+        let config = crate::core::config::EmbeddingConfig::default();
+        let out = apply_role(&["alpha"], &config, EmbedRole::Document);
+        assert!(matches!(out[..], [std::borrow::Cow::Borrowed("alpha")]), "{out:?}");
     }
 
     #[cfg(feature = "embeddings")]
@@ -1623,8 +2142,8 @@ mod tests {
     #[test]
     fn test_embed_texts_rejects_empty_string() {
         let config = crate::core::config::EmbeddingConfig::default();
-        let texts = vec!["valid", ""];
-        let err = embed_texts(&texts, &config).unwrap_err();
+        let texts = ["valid", ""].map(String::from);
+        let err = embed_texts(&texts, &config, EmbedRole::Raw).unwrap_err();
         let msg = err.to_string();
         assert!(
             msg.contains("position 2"),
@@ -1636,16 +2155,16 @@ mod tests {
     #[test]
     fn test_embed_texts_empty_list_returns_empty() {
         let config = crate::core::config::EmbeddingConfig::default();
-        let texts: Vec<&str> = vec![];
-        let result = embed_texts(&texts, &config).unwrap();
+        let texts: Vec<String> = vec![];
+        let result = embed_texts(&texts, &config, EmbedRole::Raw).unwrap();
         assert!(result.is_empty());
     }
 
     #[test]
     fn test_embed_texts_rejects_first_empty_string() {
         let config = crate::core::config::EmbeddingConfig::default();
-        let texts = vec![""];
-        let err = embed_texts(&texts, &config).unwrap_err();
+        let texts = [""].map(String::from);
+        let err = embed_texts(&texts, &config, EmbedRole::Raw).unwrap_err();
         assert!(err.to_string().contains("position 1"));
     }
 
@@ -1666,7 +2185,9 @@ mod tests {
             },
             ..Default::default()
         };
-        let result = tokio::task::spawn_blocking(move || embed_texts(&["test text"], &config)).await;
+        let result =
+            tokio::task::spawn_blocking(move || embed_texts(&["test text"].map(String::from), &config, EmbedRole::Raw))
+                .await;
         assert!(result.is_ok(), "spawn_blocking should not panic");
         assert!(result.unwrap().is_err(), "Expected auth error, not success");
     }
@@ -1688,6 +2209,7 @@ mod tests {
     // uses `#[tokio::test]` throughout. A `static-embeddings`-only build (no
     #[cfg(feature = "tokio-runtime")]
     mod plugin_dispatch {
+        use crate::core::config::EmbedRole;
         use crate::plugins::embedding::{register_embedding_backend, unregister_embedding_backend};
         use crate::plugins::{EmbeddingBackend, Plugin};
         use std::sync::Arc;
@@ -1754,6 +2276,54 @@ mod tests {
         }
 
         #[test]
+        fn dimensions_shorten_the_backend_vectors() {
+            let name = unique_name("dimensions");
+            register_embedding_backend(Arc::new(ConfigurableBackend {
+                name: name.clone(),
+                reported_dimensions: 4,
+                vector_dimensions: 4,
+                response_count: None,
+                panic_on_embed: false,
+                fill_value: 0.25,
+            }))
+            .unwrap();
+            let config = crate::core::config::EmbeddingConfig {
+                dimensions: Some(2),
+                ..config_for(&name, false)
+            };
+
+            let vectors = super::super::embed_texts(&["a"].map(String::from), &config, EmbedRole::Raw).unwrap();
+
+            assert_eq!(vectors, vec![vec![0.25, 0.25]]);
+            unregister_embedding_backend(&name).unwrap();
+        }
+
+        #[tokio::test]
+        async fn dimensions_shorten_the_backend_vectors_of_an_async_call() {
+            let name = unique_name("dimensions-async");
+            register_embedding_backend(Arc::new(ConfigurableBackend {
+                name: name.clone(),
+                reported_dimensions: 4,
+                vector_dimensions: 4,
+                response_count: None,
+                panic_on_embed: false,
+                fill_value: 0.25,
+            }))
+            .unwrap();
+            let config = crate::core::config::EmbeddingConfig {
+                dimensions: Some(2),
+                ..config_for(&name, false)
+            };
+
+            let vectors = super::super::embed_texts_async(vec!["a".to_string()], &config, EmbedRole::Raw)
+                .await
+                .unwrap();
+
+            assert_eq!(vectors, vec![vec![0.25, 0.25]]);
+            unregister_embedding_backend(&name).unwrap();
+        }
+
+        #[test]
         fn dispatches_to_registered_backend() {
             let name = unique_name("happy");
             register_embedding_backend(Arc::new(ConfigurableBackend {
@@ -1766,7 +2336,12 @@ mod tests {
             }))
             .unwrap();
 
-            let vectors = super::super::embed_texts(&["a", "b", "c"], &config_for(&name, false)).unwrap();
+            let vectors = super::super::embed_texts(
+                &["a", "b", "c"].map(String::from),
+                &config_for(&name, false),
+                EmbedRole::Raw,
+            )
+            .unwrap();
             assert_eq!(vectors.len(), 3);
             assert!(vectors.iter().all(|v| v.len() == 4 && v[0] == 0.25));
 
@@ -1776,7 +2351,7 @@ mod tests {
         #[test]
         fn unknown_plugin_name_errors() {
             let config = config_for("never-registered-x", false);
-            let err = super::super::embed_texts(&["a"], &config).unwrap_err();
+            let err = super::super::embed_texts(&["a"].map(String::from), &config, EmbedRole::Raw).unwrap_err();
             assert!(matches!(err, crate::XbergError::Plugin { .. }));
         }
 
@@ -1800,10 +2375,12 @@ mod tests {
             .unwrap();
 
             let cfg = config_for(&name, false);
-            let vectors = tokio::task::spawn_blocking(move || super::super::embed_texts(&["a", "b"], &cfg))
-                .await
-                .expect("spawn_blocking task must not panic")
-                .expect("embedding must succeed");
+            let vectors = tokio::task::spawn_blocking(move || {
+                super::super::embed_texts(&["a", "b"].map(String::from), &cfg, EmbedRole::Raw)
+            })
+            .await
+            .expect("spawn_blocking task must not panic")
+            .expect("embedding must succeed");
             assert_eq!(vectors.len(), 2);
             assert!(vectors.iter().all(|v| v.len() == 4 && v[0] == 0.5));
 
@@ -1823,7 +2400,12 @@ mod tests {
             }))
             .unwrap();
 
-            let err = super::super::embed_texts(&["a", "b", "c"], &config_for(&name, false)).unwrap_err();
+            let err = super::super::embed_texts(
+                &["a", "b", "c"].map(String::from),
+                &config_for(&name, false),
+                EmbedRole::Raw,
+            )
+            .unwrap_err();
             let msg = err.to_string();
             assert!(
                 matches!(err, crate::XbergError::Validation { .. }),
@@ -1847,7 +2429,9 @@ mod tests {
             }))
             .unwrap();
 
-            let err = super::super::embed_texts(&["a", "b"], &config_for(&name, false)).unwrap_err();
+            let err =
+                super::super::embed_texts(&["a", "b"].map(String::from), &config_for(&name, false), EmbedRole::Raw)
+                    .unwrap_err();
             assert!(matches!(err, crate::XbergError::Validation { .. }));
             let msg = err.to_string();
             assert!(msg.contains("index 0"), "message should cite bad index: {msg}");
@@ -1868,7 +2452,8 @@ mod tests {
             }))
             .unwrap();
 
-            let err = super::super::embed_texts(&["a"], &config_for(&name, false)).unwrap_err();
+            let err = super::super::embed_texts(&["a"].map(String::from), &config_for(&name, false), EmbedRole::Raw)
+                .unwrap_err();
             assert!(matches!(err, crate::XbergError::Plugin { .. }));
             assert!(err.to_string().contains("simulated backend failure"));
 
@@ -1878,8 +2463,8 @@ mod tests {
         #[test]
         fn empty_texts_short_circuits_before_backend_call() {
             let config = config_for("never-looked-up", false);
-            let texts: Vec<&str> = vec![];
-            let vectors = super::super::embed_texts(&texts, &config).unwrap();
+            let texts: Vec<String> = vec![];
+            let vectors = super::super::embed_texts(&texts, &config, EmbedRole::Raw).unwrap();
             assert!(vectors.is_empty());
         }
 
@@ -1914,7 +2499,12 @@ mod tests {
             assert_eq!(registered, 80, "expected 80 registrations, got {registered}");
 
             let sample = format!("{prefix}-t0-i0");
-            let vectors = super::super::embed_texts(&["probe"], &config_for(&sample, false)).unwrap();
+            let vectors = super::super::embed_texts(
+                &["probe"].map(String::from),
+                &config_for(&sample, false),
+                EmbedRole::Raw,
+            )
+            .unwrap();
             assert_eq!(vectors.len(), 1);
 
             for t in 0..8 {
@@ -1970,20 +2560,44 @@ mod tests {
 
             let config = crate::core::config::EmbeddingConfig {
                 model: crate::core::config::EmbeddingModelType::Plugin { name: name.clone() },
-                max_embed_duration_secs: Some(1),
+                embed_timeout_secs: 1,
                 ..Default::default()
             };
 
-            let err = super::super::embed_texts(&["probe"], &config).expect_err("timeout should fire");
+            let err = super::super::embed_texts(&["probe"].map(String::from), &config, EmbedRole::Raw)
+                .expect_err("timeout should fire");
             assert!(
-                matches!(err, crate::XbergError::Plugin { .. }),
-                "expected Plugin error, got {err:?}"
+                matches!(err, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+                "expected Timeout error, got {err:?}"
             );
-            let msg = err.to_string();
+            assert!(err.is_retryable());
+
+            unregister_embedding_backend(&name).unwrap();
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn timeout_fires_on_async_dispatch() {
+            let name = unique_name("async-timeout");
+            register_embedding_backend(Arc::new(SlowBackend {
+                name: name.clone(),
+                sleep_duration: std::time::Duration::from_secs(2),
+            }))
+            .unwrap();
+
+            let config = crate::core::config::EmbeddingConfig {
+                model: crate::core::config::EmbeddingModelType::Plugin { name: name.clone() },
+                embed_timeout_secs: 1,
+                ..Default::default()
+            };
+
+            let err = super::super::embed_texts_async(vec!["probe".to_string()], &config, EmbedRole::Raw)
+                .await
+                .expect_err("timeout should fire");
             assert!(
-                msg.contains("did not complete within"),
-                "error message should mention timeout; got: {msg}"
+                matches!(err, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+                "expected Timeout error, got {err:?}"
             );
+            assert!(err.is_retryable());
 
             unregister_embedding_backend(&name).unwrap();
         }
@@ -2002,7 +2616,7 @@ mod tests {
             .unwrap();
 
             let texts: Vec<String> = vec!["probe".to_string()];
-            let vectors = super::super::embed_texts_async(texts, &config_for(&name, true))
+            let vectors = super::super::embed_texts_async(texts, &config_for(&name, true), EmbedRole::Raw)
                 .await
                 .expect("async dispatch should succeed");
             let v = &vectors[0];
@@ -2030,32 +2644,11 @@ mod tests {
 
             let config = config_for(&name, false);
             let texts: Vec<String> = vec!["x".to_string(), "y".to_string()];
-            let vectors = super::super::embed_texts_async(texts, &config)
+            let vectors = super::super::embed_texts_async(texts, &config, EmbedRole::Raw)
                 .await
                 .expect("async dispatch should succeed");
             assert_eq!(vectors.len(), 2);
             assert!(vectors.iter().all(|v| v.len() == 3 && v[0] == 0.5));
-
-            unregister_embedding_backend(&name).unwrap();
-        }
-
-        #[tokio::test(flavor = "multi_thread")]
-        async fn disabled_timeout_allows_slow_backend_to_complete() {
-            let name = unique_name("no-timeout");
-            register_embedding_backend(Arc::new(SlowBackend {
-                name: name.clone(),
-                sleep_duration: std::time::Duration::from_millis(100),
-            }))
-            .unwrap();
-
-            let config = crate::core::config::EmbeddingConfig {
-                model: crate::core::config::EmbeddingModelType::Plugin { name: name.clone() },
-                max_embed_duration_secs: None,
-                ..Default::default()
-            };
-
-            let result = super::super::embed_texts(&["probe"], &config);
-            assert!(result.is_ok(), "expected Ok with timeout disabled; got {result:?}");
 
             unregister_embedding_backend(&name).unwrap();
         }
@@ -2071,15 +2664,12 @@ mod tests {
 
             let config = crate::core::config::EmbeddingConfig {
                 model: crate::core::config::EmbeddingModelType::Plugin { name: name.clone() },
-                max_embed_duration_secs: Some(0),
+                embed_timeout_secs: 0,
                 ..Default::default()
             };
 
-            let result = super::super::embed_texts(&["probe"], &config);
-            assert!(
-                result.is_ok(),
-                "expected Ok with Some(0) treated as disabled; got {result:?}"
-            );
+            let result = super::super::embed_texts(&["probe"].map(String::from), &config, EmbedRole::Raw);
+            assert!(result.is_ok(), "expected Ok with 0 treated as disabled; got {result:?}");
 
             unregister_embedding_backend(&name).unwrap();
         }
@@ -2097,7 +2687,8 @@ mod tests {
             }))
             .unwrap();
 
-            let vectors = super::super::embed_texts(&["a"], &config_for(&name, true)).unwrap();
+            let vectors =
+                super::super::embed_texts(&["a"].map(String::from), &config_for(&name, true), EmbedRole::Raw).unwrap();
             let v = &vectors[0];
             let mag = (v[0] * v[0] + v[1] * v[1]).sqrt();
             assert!(
@@ -2223,5 +2814,432 @@ mod tests {
             unstopped.is_err(),
             "without a stop the unknown preset is reached and fails"
         );
+    }
+
+    #[cfg(feature = "static-embeddings")]
+    fn fixture_static_engine() -> static_engine::StaticEmbeddingEngine {
+        let (tokenizer, model, config) = static_engine::tests::build_fixture_bytes();
+        static_engine::StaticEmbeddingEngine::from_bytes(&tokenizer, &model, &config).expect("fixture engine")
+    }
+
+    #[cfg(feature = "static-embeddings")]
+    #[test]
+    fn an_expired_deadline_stops_a_static_model_before_its_next_batch() {
+        let error = embed_texts_static(
+            &fixture_static_engine(),
+            &["hello"],
+            &crate::core::config::EmbeddingConfig::default(),
+            &Deadline::expired(),
+        )
+        .expect_err("deadline");
+
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    /// No texts means no batch, which leaves only the check after the last one.
+    #[cfg(feature = "static-embeddings")]
+    #[test]
+    fn a_static_result_that_finishes_past_the_deadline_is_a_timeout() {
+        let engine = LocalEngine::Static {
+            preset_name: "fixture".to_string(),
+            dimensions: 3,
+            engine: std::sync::Arc::new(fixture_static_engine()),
+        };
+        let no_texts: [&str; 0] = [];
+
+        let error = embed_local(
+            &engine,
+            &no_texts,
+            &crate::core::config::EmbeddingConfig::default(),
+            &Deadline::expired(),
+        )
+        .expect_err("deadline");
+
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(feature = "static-embeddings")]
+    #[test]
+    fn dimensions_shorten_the_vectors_of_a_local_model() {
+        let engine = LocalEngine::Static {
+            preset_name: "fixture".to_string(),
+            dimensions: 3,
+            engine: std::sync::Arc::new(fixture_static_engine()),
+        };
+        let embed = |dimensions| {
+            let config = crate::core::config::EmbeddingConfig {
+                normalize: false,
+                dimensions,
+                ..Default::default()
+            };
+            embed_local(&engine, &["hello"], &config, &Deadline::start(0)).expect("fixture embeds")
+        };
+        let full = embed(None);
+        assert_eq!(full[0].len(), 3);
+
+        assert_eq!(embed(Some(2)), vec![full[0][..2].to_vec()]);
+    }
+
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[test]
+    fn dimensions_cut_the_vector_and_normalize_it_only_when_asked() {
+        for (normalize, expected) in [(true, vec![0.6_f32, 0.8]), (false, vec![3.0, 4.0])] {
+            let config = crate::core::config::EmbeddingConfig {
+                normalize,
+                dimensions: Some(2),
+                ..Default::default()
+            };
+            let mut embeddings = vec![vec![3.0, 4.0, 12.0]];
+
+            fit_dimensions(&mut embeddings, &config).expect("shorter than the model output");
+
+            assert_eq!(embeddings, vec![expected]);
+        }
+    }
+
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[test]
+    fn dimensions_above_the_model_output_are_rejected() {
+        let config = crate::core::config::EmbeddingConfig {
+            dimensions: Some(4),
+            ..Default::default()
+        };
+
+        let error = fit_dimensions(&mut [vec![1.0, 0.0, 0.0]], &config).expect_err("longer than the model output");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: dimensions is 4, but the model returns vectors of 3 values"
+        );
+    }
+
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[test]
+    fn embed_texts_rejects_zero_dimensions() {
+        let config = crate::core::config::EmbeddingConfig {
+            dimensions: Some(0),
+            ..Default::default()
+        };
+
+        let error = embed_texts(&["text"].map(String::from), &config, EmbedRole::Raw).expect_err("zero dimensions");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: dimensions must be greater than zero"
+        );
+    }
+
+    #[cfg(feature = "chunking")]
+    #[test]
+    fn extraction_validation_rejects_zero_dimensions() {
+        let config = crate::core::config::ExtractionConfig {
+            chunking: Some(crate::core::config::ChunkingConfig {
+                embedding: Some(crate::core::config::EmbeddingConfig {
+                    dimensions: Some(0),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let error = config.validate().expect_err("zero dimensions");
+
+        assert!(error.to_string().contains("chunking.embedding.dimensions"), "{error}");
+    }
+
+    #[test]
+    fn an_unset_dimensions_is_not_serialized() {
+        let value = serde_json::to_value(crate::core::config::EmbeddingConfig::default()).expect("serializes");
+
+        assert!(value.get("dimensions").is_none(), "{value}");
+    }
+
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    fn over_limit_config() -> crate::core::config::EmbeddingConfig {
+        crate::core::config::EmbeddingConfig {
+            model: crate::core::config::EmbeddingModelType::Plugin {
+                name: "unregistered".to_string(),
+            },
+            embed_timeout_secs: 604_801,
+            ..Default::default()
+        }
+    }
+
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    #[test]
+    fn embed_texts_rejects_a_time_limit_above_seven_days() {
+        let error = embed_texts(&["text"].map(String::from), &over_limit_config(), EmbedRole::Raw)
+            .expect_err("limit above seven days");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: embed_timeout_secs must be at most 604800 seconds (0 disables the limit), got 604801"
+        );
+    }
+
+    #[cfg(all(
+        feature = "tokio-runtime",
+        any(feature = "embeddings", feature = "static-embeddings")
+    ))]
+    #[tokio::test]
+    async fn embed_texts_async_rejects_a_time_limit_above_seven_days() {
+        let error = embed_texts_async(vec!["text"], &over_limit_config(), EmbedRole::Raw)
+            .await
+            .expect_err("limit above seven days");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: embed_timeout_secs must be at most 604800 seconds (0 disables the limit), got 604801"
+        );
+    }
+
+    #[cfg(all(
+        feature = "liter-llm",
+        feature = "tokio-runtime",
+        any(feature = "embeddings", feature = "static-embeddings"),
+        not(target_arch = "wasm32")
+    ))]
+    mod hosted {
+        use super::super::*;
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+        /// Refuses more than two inputs. A text's vector and billed tokens are its last digit.
+        fn two_input_provider(request: &Request) -> ResponseTemplate {
+            let body: serde_json::Value = request.body_json().expect("JSON request");
+            let digits: Vec<u32> = body["input"]
+                .as_array()
+                .expect("a list of inputs")
+                .iter()
+                .map(|text| {
+                    let text = text.as_str().expect("a text input");
+                    text.chars().last().and_then(|c| c.to_digit(10)).expect("a last digit")
+                })
+                .collect();
+            if digits.len() > 2 {
+                return ResponseTemplate::new(400);
+            }
+            let data: Vec<serde_json::Value> = digits
+                .iter()
+                .enumerate()
+                .map(|(index, digit)| serde_json::json!({"object": "embedding", "index": index, "embedding": [digit]}))
+                .collect();
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list", "model": "text-embedding-3-small", "data": data,
+                "usage": {"prompt_tokens": digits[0], "total_tokens": digits[0]}
+            }))
+        }
+
+        async fn hosted_config(requests: u64) -> (MockServer, crate::core::config::EmbeddingConfig) {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/embeddings"))
+                .respond_with(two_input_provider)
+                .expect(requests)
+                .mount(&server)
+                .await;
+            let llm = crate::llm::usage::test_support::config_for(&server);
+            let config = crate::core::config::EmbeddingConfig {
+                model: crate::core::config::EmbeddingModelType::Llm { llm: Box::new(llm) },
+                batch_size: 2,
+                normalize: false,
+                ..Default::default()
+            };
+            (server, config)
+        }
+
+        fn six_vectors() -> Vec<Vec<f32>> {
+            (0..6u8).map(|digit| vec![f32::from(digit)]).collect()
+        }
+
+        #[tokio::test]
+        async fn embedding_window_splits_a_standalone_hosted_request() {
+            let (_server, config) = hosted_config(3).await;
+            let texts: Vec<String> = (0..6).map(|index| format!("text {index}")).collect();
+
+            let (vectors, usages) = embed_texts_async_with_usage(texts, &config, EmbedRole::Raw)
+                .await
+                .expect("three requests succeed");
+
+            assert_eq!(vectors, six_vectors());
+            let billed: Vec<Option<u64>> = usages.iter().map(|usage| usage.input_tokens).collect();
+            assert_eq!(billed, [Some(0), Some(2), Some(4)]);
+        }
+
+        /// Takes any number of inputs. A text's vector is its last word, its billed tokens the
+        /// input count.
+        fn any_input_provider(request: &Request) -> ResponseTemplate {
+            let body: serde_json::Value = request.body_json().expect("JSON request");
+            let inputs = body["input"].as_array().expect("a list of inputs");
+            let data: Vec<serde_json::Value> = inputs
+                .iter()
+                .enumerate()
+                .map(|(index, text)| {
+                    let text = text.as_str().expect("a text input");
+                    let number: u8 = text.rsplit(' ').next().and_then(|n| n.parse().ok()).expect("a number");
+                    serde_json::json!({"object": "embedding", "index": index, "embedding": [number]})
+                })
+                .collect();
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list", "model": "text-embedding-3-small", "data": data,
+                "usage": {"prompt_tokens": inputs.len(), "total_tokens": inputs.len()}
+            }))
+        }
+
+        #[tokio::test]
+        async fn a_zero_batch_size_splits_a_hosted_request_at_the_default() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/embeddings"))
+                .respond_with(any_input_provider)
+                .expect(2)
+                .mount(&server)
+                .await;
+            let llm = crate::llm::usage::test_support::config_for(&server);
+            let config = crate::core::config::EmbeddingConfig {
+                model: crate::core::config::EmbeddingModelType::Llm { llm: Box::new(llm) },
+                batch_size: 0,
+                normalize: false,
+                ..Default::default()
+            };
+            let texts: Vec<String> = (0..33).map(|index| format!("text {index}")).collect();
+
+            let (vectors, usages) = embed_texts_async_with_usage(texts, &config, EmbedRole::Raw)
+                .await
+                .expect("two requests succeed");
+
+            let expected: Vec<Vec<f32>> = (0..33u8).map(|number| vec![f32::from(number)]).collect();
+            assert_eq!(vectors, expected);
+            let billed: Vec<Option<u64>> = usages.iter().map(|usage| usage.input_tokens).collect();
+            assert_eq!(billed, [Some(32), Some(1)]);
+        }
+
+        #[test]
+        fn llm_usage_is_returned_by_the_synchronous_embedding_call() {
+            let runtime = tokio::runtime::Runtime::new().expect("runtime");
+            let (_server, config) = runtime.block_on(hosted_config(1));
+
+            let (vectors, usages) =
+                embed_texts_with_usage(&["text 3"], &config, EmbedRole::Raw).expect("one request succeeds");
+
+            assert_eq!(vectors, vec![vec![3.0]]);
+            assert_eq!(usages.len(), 1);
+            assert_eq!(usages[0].source, "embeddings");
+            assert_eq!(usages[0].total_tokens, Some(3));
+        }
+
+        /// A provider that answers after five seconds, against a one second limit.
+        async fn slow_hosted_config() -> (MockServer, crate::core::config::EmbeddingConfig) {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/embeddings"))
+                .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(5)))
+                .mount(&server)
+                .await;
+            let llm = crate::llm::usage::test_support::config_for(&server);
+            let config = crate::core::config::EmbeddingConfig {
+                model: crate::core::config::EmbeddingModelType::Llm { llm: Box::new(llm) },
+                embed_timeout_secs: 1,
+                ..Default::default()
+            };
+            (server, config)
+        }
+
+        #[test]
+        fn a_slow_hosted_model_meets_the_synchronous_embedding_deadline() {
+            let runtime = tokio::runtime::Runtime::new().expect("runtime");
+            let (_server, config) = runtime.block_on(slow_hosted_config());
+
+            let error = embed_texts(&["text"].map(String::from), &config, EmbedRole::Raw).expect_err("deadline");
+
+            assert!(
+                matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+                "{error:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_slow_hosted_model_meets_the_embedding_deadline() {
+            let (_server, config) = slow_hosted_config().await;
+
+            let error = embed_texts_async(vec!["text".to_string()], &config, EmbedRole::Raw)
+                .await
+                .expect_err("deadline");
+
+            assert!(
+                matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+                "{error:?}"
+            );
+        }
+
+        /// A provider that ignores the requested `dimensions` and returns three values.
+        async fn oversized_hosted_config() -> (MockServer, crate::core::config::EmbeddingConfig) {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/embeddings"))
+                .and(body_partial_json(serde_json::json!({"dimensions": 2})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "object": "list", "model": "text-embedding-3-small",
+                    "data": [{"object": "embedding", "index": 0, "embedding": [3.0, 4.0, 12.0]}],
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1}
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let llm = crate::llm::usage::test_support::config_for(&server);
+            let config = crate::core::config::EmbeddingConfig {
+                model: crate::core::config::EmbeddingModelType::Llm { llm: Box::new(llm) },
+                dimensions: Some(2),
+                normalize: true,
+                ..Default::default()
+            };
+            (server, config)
+        }
+
+        /// `[0.6, 0.8]` after `f32` rounding of the two normalizations, before and after the cut.
+        const CUT_AND_NORMALIZED: [f32; 2] = [0.599_999_96, 0.799_999_95];
+
+        #[tokio::test]
+        async fn a_long_hosted_vector_is_cut_and_normalized_again() {
+            let (_server, config) = oversized_hosted_config().await;
+
+            let vectors = embed_texts_async(vec!["text".to_string()], &config, EmbedRole::Raw)
+                .await
+                .expect("one request succeeds");
+
+            assert_eq!(vectors, vec![CUT_AND_NORMALIZED.to_vec()]);
+        }
+
+        #[test]
+        fn a_long_hosted_vector_is_cut_by_the_synchronous_call() {
+            let runtime = tokio::runtime::Runtime::new().expect("runtime");
+            let (_server, config) = runtime.block_on(oversized_hosted_config());
+
+            let vectors =
+                embed_texts(&["text"].map(String::from), &config, EmbedRole::Raw).expect("one request succeeds");
+
+            assert_eq!(vectors, vec![CUT_AND_NORMALIZED.to_vec()]);
+        }
+
+        #[cfg(feature = "embeddings")]
+        #[tokio::test(flavor = "multi_thread")]
+        async fn embedding_window_splits_the_chunks_of_a_hosted_model() {
+            let (_server, config) = hosted_config(3).await;
+            let mut chunks = super::chunks(6);
+
+            let finished = generate_embeddings_for_chunks(&mut chunks, &config, &|| false, &Default::default())
+                .expect("three requests succeed");
+
+            assert!(finished);
+            let vectors: Vec<Vec<f32>> = chunks.into_iter().filter_map(|chunk| chunk.embedding).collect();
+            assert_eq!(vectors, six_vectors());
+        }
     }
 }

@@ -35,11 +35,11 @@ MODES = {
 
 
 def run_cli(cli, path, content_format, structure, config=None, as_json=None):
-    args = [cli, "extract", path, "--content-format", content_format, "--no-cache", "true"]
+    args = [cli, "extract", path, "--content-format", content_format, "--no-cache"]
     if structure or as_json:
         args += ["--format", "json"]
     if structure:
-        args += ["--include-structure", "true"]
+        args += ["--include-structure"]
     if config:
         args += ["--config-json", json.dumps(config)]
     proc = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=300, check=False)

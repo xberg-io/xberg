@@ -162,21 +162,20 @@ fn probe_standard_image_with_decoder_budget(
     })
 }
 
-#[cfg(any(
-    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")),
-    all(feature = "liter-llm", not(target_arch = "wasm32")),
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    all(
-        not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
-    )
-))]
 pub(crate) fn probe_standard_image_with_security_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
 ) -> Result<(u32, u32, image::ImageFormat)> {
     let probe = probe_standard_image(bytes, ImageDecodeBudget::from_security_limits(limits), None)?;
+    Ok((probe.width, probe.height, probe.format))
+}
+
+/// The header of an image whose decode [`decode_standard_image_with_security_limits`] would admit.
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+pub(crate) fn admit_standard_image_decode(bytes: &[u8], limits: &SecurityLimits) -> Result<(u32, u32, ImageFormat)> {
+    let budget = ImageDecodeBudget::from_security_limits(limits);
+    let probe = probe_standard_image(bytes, budget, None)?;
+    validate_standard_decode_peak(u64::try_from(bytes.len()).unwrap_or(u64::MAX), budget, probe)?;
     Ok((probe.width, probe.height, probe.format))
 }
 
@@ -519,18 +518,6 @@ pub(crate) fn decode_standard_rgb8_with_additional_live_bytes_and_security_limit
     decode_standard_rgb8(bytes, limits, additional_live_bytes)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
-pub(crate) fn decode_standard_rgb8_with_additional_live_bytes_and_default_security_limits(
-    bytes: &[u8],
-    additional_live_bytes: u64,
-) -> Result<image::RgbImage> {
-    decode_standard_rgb8_with_additional_live_bytes_and_security_limits(
-        bytes,
-        &SecurityLimits::default(),
-        additional_live_bytes,
-    )
-}
-
 #[cfg(any(
     feature = "qr-codes",
     all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")),
@@ -594,9 +581,7 @@ pub(crate) fn standard_image_is_single_frame(bytes: &[u8], mime_type: &str) -> b
             .is_ok_and(|is_animated| !is_animated),
         "image/webp" => image::codecs::webp::WebPDecoder::new(cursor).is_ok_and(|decoder| !decoder.has_animation()),
         #[cfg(feature = "ocr")]
-        "image/tiff" | "image/x-tiff" => {
-            tiff::decoder::Decoder::new(cursor).is_ok_and(|decoder| !decoder.more_images())
-        }
+        "image/tiff" => tiff::decoder::Decoder::new(cursor).is_ok_and(|decoder| !decoder.more_images()),
         _ => false,
     }
 }

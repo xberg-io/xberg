@@ -3,7 +3,7 @@ use super::{
     extract_mixed_ocr_native_with_layout_pages,
 };
 use crate::cancellation::CancellationToken;
-use crate::core::config::{ConcurrencyConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage};
+use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage};
 use serial_test::serial;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -117,12 +117,12 @@ fn setup(
     });
     crate::plugins::register_ocr_backend(backend.clone()).unwrap();
     let config = ExtractionConfig {
-        cancel_token: Some(token),
-        extraction_timeout_secs: None,
-        concurrency: Some(ConcurrencyConfig {
+        extraction_timeout_secs: 0,
+        runtime: crate::core::config::ExtractionRuntime {
+            cancel_token: Some(token),
             max_threads: Some(if fail_every_call { page_numbers.len() } else { 1 }),
             ..Default::default()
-        }),
+        },
         ocr_mode: crate::OcrMode::ForcePages { pages: page_numbers },
         ocr: Some(OcrConfig {
             backend: BACKEND.to_string(),

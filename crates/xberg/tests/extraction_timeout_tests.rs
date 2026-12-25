@@ -4,54 +4,96 @@ mod helpers;
 use helpers::{extract_bytes_document, extract_uri_document};
 
 #[cfg(feature = "tokio-runtime")]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use xberg::XbergError;
 use xberg::core::config::ExtractionConfig;
-
-/// A timeout of 0 seconds should fire immediately, before any real work is done.
-/// We use plain-text content so the test doesn't require external binaries (Tesseract, PDF extractor).
 #[cfg(feature = "tokio-runtime")]
-#[tokio::test]
-async fn test_extract_bytes_zero_timeout_returns_timeout_error() {
-    let config = ExtractionConfig {
-        extraction_timeout_secs: Some(0),
-        ..Default::default()
-    };
+use xberg::plugins::{DocumentExtractor, Plugin, register_document_extractor};
+#[cfg(feature = "tokio-runtime")]
+use xberg::{ExtractInput, ExtractedDocument};
 
-    let content = b"Hello world, this is a plain-text document.";
-    let result = extract_bytes_document(content, "text/plain", &config).await;
+/// Stands in for a format that never finishes within its limit.
+#[cfg(feature = "tokio-runtime")]
+struct SlowExtractor;
 
-    match result {
-        Err(XbergError::Timeout { limit_ms, .. }) => {
-            assert_eq!(limit_ms, 0, "limit_ms should reflect the configured 0-second timeout");
-        }
-        Ok(_) => {}
-        Err(e) => panic!("Expected Ok or Timeout, got: {e:?}"),
+#[cfg(feature = "tokio-runtime")]
+const SLOW_MIME: &str = "text/x-djot";
+#[cfg(feature = "tokio-runtime")]
+const SLOW_DURATION: Duration = Duration::from_secs(3);
+
+#[cfg(feature = "tokio-runtime")]
+impl Plugin for SlowExtractor {
+    fn name(&self) -> &str {
+        "slow-timeout-test"
     }
 }
 
-/// Same check for extract_uri_document.
+#[cfg(feature = "tokio-runtime")]
+#[async_trait::async_trait]
+impl DocumentExtractor for SlowExtractor {
+    async fn extract(&self, _input: ExtractInput, _config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
+        tokio::time::sleep(SLOW_DURATION).await;
+        let mut document = ExtractedDocument::default();
+        document.content = "finished".to_owned();
+        document.mime_type = SLOW_MIME.into();
+        Ok(document)
+    }
+
+    fn supported_mime_types(&self) -> &[&str] {
+        &[SLOW_MIME]
+    }
+
+    fn priority(&self) -> i32 {
+        100
+    }
+}
+
+#[cfg(feature = "tokio-runtime")]
+fn slow_config(extraction_timeout_secs: u64) -> ExtractionConfig {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| {
+        register_document_extractor(std::sync::Arc::new(SlowExtractor)).expect("test extractor registered");
+    });
+    ExtractionConfig {
+        extraction_timeout_secs,
+        use_cache: false,
+        ..Default::default()
+    }
+}
+
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
-async fn test_extract_file_zero_timeout_returns_timeout_error() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let path = dir.path().join("hello.txt");
-    std::fs::write(&path, b"Hello world").expect("write");
-
-    let config = ExtractionConfig {
-        extraction_timeout_secs: Some(0),
-        ..Default::default()
-    };
-
-    let result = extract_uri_document(&path, None, &config).await;
+async fn test_extract_bytes_past_the_limit_returns_timeout_error() {
+    let result = extract_bytes_document(b"slow", SLOW_MIME, &slow_config(1)).await;
 
     match result {
-        Err(XbergError::Timeout { limit_ms, .. }) => {
-            assert_eq!(limit_ms, 0);
-        }
-        Ok(_) => {}
-        Err(e) => panic!("Expected Ok or Timeout, got: {e:?}"),
+        Err(XbergError::Timeout { limit_ms, .. }) => assert_eq!(limit_ms, 1000),
+        other => panic!("Expected Timeout, got: {other:?}"),
     }
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn test_extract_file_past_the_limit_returns_timeout_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("slow.dj");
+    std::fs::write(&path, b"slow").expect("write");
+
+    let result = extract_uri_document(&path, Some(SLOW_MIME), &slow_config(1)).await;
+
+    match result {
+        Err(XbergError::Timeout { limit_ms, .. }) => assert_eq!(limit_ms, 1000),
+        other => panic!("Expected Timeout, got: {other:?}"),
+    }
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn test_extract_bytes_zero_means_no_limit() {
+    let document = extract_bytes_document(b"slow", SLOW_MIME, &slow_config(0))
+        .await
+        .expect("a 0 limit must not expire");
+    assert_eq!(document.content, "finished");
 }
 
 /// When no timeout is configured, extraction should succeed normally.
@@ -77,38 +119,24 @@ async fn test_extract_file_no_timeout_succeeds() {
     assert!(result.is_ok(), "extraction without timeout should succeed: {result:?}");
 }
 
-/// A 0 s limit ends the call before the 10 s partial-result grace runs out, and a `Timeout` it
-/// returns reports the configured limit and no more elapsed time than the call actually took (a
-/// lower bound, so load cannot fail it). The failsafe only turns a call that never returns into a
-/// failure instead of a hang.
+/// A `Timeout` reports the configured limit and no more elapsed time than the call actually took
+/// (a lower bound, so load cannot fail it).
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
-async fn test_extract_bytes_zero_timeout_reports_the_elapsed_time_it_measured() {
-    const FAILSAFE: std::time::Duration = std::time::Duration::from_secs(30);
-    let config = ExtractionConfig {
-        extraction_timeout_secs: Some(0),
-        ..Default::default()
-    };
-    let content = b"timing check";
+async fn test_extract_bytes_timeout_reports_the_elapsed_time_it_measured() {
+    let config = slow_config(1);
     let start = Instant::now();
-    let result = tokio::time::timeout(FAILSAFE, extract_bytes_document(content, "text/plain", &config))
-        .await
-        .expect("a 0s limit must end the call");
-    let wall = start.elapsed();
-    let wall_ms = wall.as_millis() as u64;
-    // ~keep Mirrors `PARTIAL_RESULT_GRACE` in core/extractor/time_limit.rs: a 0 s limit that waits
-    // out the grace is the regression this bound catches.
-    assert!(wall < std::time::Duration::from_secs(10), "a 0s limit took {wall:?}");
+    let result = extract_bytes_document(b"slow", SLOW_MIME, &config).await;
+    let wall_ms = start.elapsed().as_millis() as u64;
     match result {
         Err(XbergError::Timeout { elapsed_ms, limit_ms }) => {
-            assert_eq!(limit_ms, 0, "limit_ms reflects the configured 0-second timeout");
+            assert_eq!(limit_ms, 1000);
             assert!(
                 elapsed_ms <= wall_ms,
                 "the error reports {elapsed_ms}ms, more than the {wall_ms}ms the call took"
             );
         }
-        Ok(_) => {}
-        Err(e) => panic!("Expected Ok or Timeout, got: {e:?}"),
+        other => panic!("Expected Timeout, got: {other:?}"),
     }
 }
 
@@ -117,7 +145,7 @@ async fn test_extract_bytes_zero_timeout_reports_the_elapsed_time_it_measured() 
 #[tokio::test]
 async fn test_extract_bytes_timeout_without_tokio_returns_validation_error() {
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(5),
+        extraction_timeout_secs: 5,
         ..Default::default()
     };
     let content = b"testing";
@@ -139,7 +167,7 @@ async fn test_extract_file_timeout_without_tokio_returns_validation_error() {
     std::fs::write(&file_path, b"testing").unwrap();
 
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(5),
+        extraction_timeout_secs: 5,
         ..Default::default()
     };
     let result = extract_uri_document(&file_path, Some("text/plain"), &config).await;
@@ -148,5 +176,34 @@ async fn test_extract_file_timeout_without_tokio_returns_validation_error() {
             assert!(message.contains("requires the 'tokio-runtime' feature"));
         }
         other => panic!("Expected Validation error, got {other:?}"),
+    }
+}
+
+/// A synchronous parser on a current-thread runtime: the limit can only expire if the parse runs
+/// off the async worker, and the parse can only stop if it polls the token.
+#[cfg(all(feature = "tokio-runtime", feature = "xml"))]
+#[tokio::test]
+async fn test_extract_a_large_docbook_document_past_the_limit_returns_timeout_error() {
+    let mut body = String::from("<article xmlns=\"http://docbook.org/ns/docbook\">");
+    for index in 0..400_000 {
+        body.push_str("<para>Paragraph <emphasis>");
+        body.push_str(&index.to_string());
+        body.push_str("</emphasis> of a generated document.</para>");
+    }
+    body.push_str("</article>");
+    let config = ExtractionConfig {
+        extraction_timeout_secs: 1,
+        use_cache: false,
+        ..Default::default()
+    };
+
+    let result = extract_bytes_document(body.as_bytes(), "application/docbook+xml", &config).await;
+
+    match result {
+        Err(XbergError::Timeout { limit_ms, .. }) => assert_eq!(limit_ms, 1000),
+        other => panic!(
+            "Expected Timeout, got: {:?}",
+            other.map(|document| document.content.len())
+        ),
     }
 }

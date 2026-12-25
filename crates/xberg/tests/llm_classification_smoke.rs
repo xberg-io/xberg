@@ -10,6 +10,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(all(feature = "classification", feature = "liter-llm", not(target_os = "windows")))]
 
+mod helpers;
+
 use std::borrow::Cow;
 use xberg::core::config::{LlmConfig, PageClassificationConfig};
 use xberg::types::ExtractedDocument;
@@ -31,12 +33,13 @@ async fn classification_single_label_yields_an_allowed_label() {
     let api_key = match std::env::var("OPENAI_API_KEY") {
         Ok(k) if !k.is_empty() => k,
         _ => {
-            eprintln!("SKIP: OPENAI_API_KEY not set");
+            helpers::require_or_skip("XBERG_REQUIRE_LLM", "OPENAI_API_KEY");
             return;
         }
     };
 
     let config = PageClassificationConfig {
+        max_pages: None,
         prompt_template: None,
         labels: vec!["invoice".to_string(), "memo".to_string(), "purchase_order".to_string()],
         multi_label: false,
@@ -51,7 +54,7 @@ async fn classification_single_label_yields_an_allowed_label() {
 
     let mut result = build_result("INVOICE #12345\nBill To: Acme Corp\nItems: Widget x 10\nTotal: $1,250.00");
 
-    xberg::text::classification::classify_pages(&mut result, &config)
+    xberg::classification::llm::classify_pages(&mut result, &config)
         .await
         .expect("classification should succeed");
 

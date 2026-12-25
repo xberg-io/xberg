@@ -675,3 +675,55 @@ async fn repeated_stream_references_hit_the_aggregate_encoded_byte_cap() {
         warnings[0].message
     );
 }
+
+#[tokio::test]
+async fn should_stop_at_the_first_attachment_over_the_shared_output_budget() {
+    let limits = SecurityLimits {
+        max_content_size: 20,
+        ..SecurityLimits::default()
+    };
+    let config = ExtractionConfig {
+        runtime: crate::core::config::extraction::ExtractionRuntime {
+            archive_budget: Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+                &limits,
+            ))),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let child_config = config.child_for_container();
+    let file = |name: &str, data: &[u8]| EmbeddedFile {
+        name: name.to_string(),
+        data: data.to_vec(),
+        compressed_size: data.len(),
+        mime_type: Some("text/plain".to_string()),
+    };
+    let mut children = Vec::new();
+    let mut warnings = Vec::new();
+
+    let first = process_attachment(
+        file("one.txt", b"First payload"),
+        &child_config,
+        &mut children,
+        &mut warnings,
+    )
+    .await;
+    let second = process_attachment(
+        file("two.txt", b"Second payload"),
+        &child_config,
+        &mut children,
+        &mut warnings,
+    )
+    .await;
+
+    assert!(first.is_continue());
+    assert!(second.is_break());
+    let paths: Vec<&str> = children.iter().map(|child| child.path.as_str()).collect();
+    assert_eq!(paths, ["one.txt"]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0]
+            .message
+            .starts_with("Skipped 'two.txt' and the remaining embedded files")
+    );
+}

@@ -6,6 +6,7 @@ rust-version.workspace = true
 authors.workspace = true
 description = "GLiNER inference used by xberg NER: span-mode ONNX runtime plus an optional Candle GLiNER2 backend."
 license = "Apache-2.0"
+readme = "README.md"
 repository.workspace = true
 homepage.workspace = true
 keywords = ["nlp", "ner", "gliner", "onnx", "candle"]
@@ -36,16 +37,6 @@ candle = [
     "dep:safetensors",
     "dep:serde",
     "dep:serde_json",
-]
-# GPU pass-throughs for the candle backend. Neither can build on CPU-only CI
-# runners, which is why scripts/ci/rust/run-unit-tests.sh tests this crate
-# with an explicit feature list instead of --all-features.
-cuda = ["candle", "candle-core?/cuda", "candle-nn?/cuda", "candle-transformers?/cuda"]
-metal = [
-    "candle",
-    "candle-core?/metal",
-    "candle-nn?/metal",
-    "candle-transformers?/metal",
 ]
 
 [dependencies]

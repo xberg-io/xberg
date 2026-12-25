@@ -30,15 +30,6 @@ use std::collections::HashMap;
 /// no limit, which overflows the call stack. A stack overflow is a
 /// SIGSEGV/abort, not a catchable panic, so it takes down the whole host
 /// process — no `catch_unwind` at any extractor boundary can contain it.
-///
-/// NOTE: `ParserOptions::max_nesting` and `ParserOptions::max_recursion_depth`
-/// (see `parser_config.rs`) look like the natural home for this bound (both
-/// default to 100, same as this constant), but neither `parse_object`,
-/// `parse_array`, nor `parse_dictionary` takes a `ParserOptions` parameter.
-/// Threading one through would change `parse_object`'s public signature,
-/// which is called from `objstm.rs`, `xref.rs`, and `document.rs` outside
-/// this module — out of scope for this fix. Those two config fields remain
-/// dead; do not assume changing them affects this guard.
 const MAX_OBJECT_NESTING_DEPTH: usize = 100;
 const MAX_CONTAINER_ENTRIES: usize = 1_000_000;
 
@@ -345,7 +336,7 @@ fn parse_stream_data<'a>(input: &'a [u8], dict: &HashMap<String, Object>) -> IRe
     // the 'stream' keyword must be followed by either CRLF or LF, but NOT CR alone.
     //
     // We accept CR alone in lenient mode for compatibility with malformed PDFs,
-    // but log a warning. In strict mode, this should be an error (requires ParserOptions). ~keep
+    // but log a warning, although the spec allows neither. ~keep
 
     let padding = input.iter().take_while(|&&byte| matches!(byte, b' ' | b'\t')).count();
     let after_padding = &input[padding..];
@@ -452,8 +443,7 @@ fn parse_stream_data<'a>(input: &'a [u8], dict: &HashMap<String, Object>) -> IRe
     // Rationale: Many malformed PDFs in the wild lack correct /Length values.
     // This heuristic makes parsing more robust at the cost of spec compliance.
     //
-    // Proper implementation: Only use this fallback in lenient mode (ParserOptions).
-    // In strict mode, should fail with error when /Length is missing/invalid.
+    // A strict reader would fail here instead when /Length is missing/invalid.
     //
     // If no Length or invalid Length, scan for 'endstream' keyword
     // This is less reliable but acts as fallback ~keep

@@ -66,6 +66,9 @@ pub(super) struct OrientationRetry {
     attempts: parking_lot::Mutex<SecurityBudget>,
     #[cfg(auto_rotate)]
     cached_model_ready: tokio::sync::OnceCell<bool>,
+    /// The acceleration the classifier's reads run with, so readiness is checked on that session.
+    #[cfg(auto_rotate)]
+    acceleration: Option<crate::core::config::AccelerationConfig>,
     recognition_config: Option<OcrConfig>,
 }
 
@@ -76,6 +79,8 @@ impl OrientationRetry {
             attempts: parking_lot::Mutex::new(SecurityBudget::from_config(config)),
             #[cfg(auto_rotate)]
             cached_model_ready: tokio::sync::OnceCell::new(),
+            #[cfg(auto_rotate)]
+            acceleration: config.acceleration.clone(),
             recognition_config: config
                 .ocr
                 .as_ref()
@@ -122,7 +127,8 @@ impl OrientationRetry {
         *self
             .cached_model_ready
             .get_or_init(|| async {
-                tokio::task::spawn_blocking(|| tesseract_detector().prepare_fetching())
+                let acceleration = self.acceleration.clone();
+                tokio::task::spawn_blocking(move || tesseract_detector(acceleration.as_ref()).prepare_fetching())
                     .await
                     .unwrap_or(false)
             })
@@ -1284,7 +1290,7 @@ mod tests {
                 .build()
                 .unwrap()
                 .block_on(async move {
-                    let explicit = std::thread::spawn(|| tesseract_detector().prepare_fetching());
+                    let explicit = std::thread::spawn(|| tesseract_detector(None).prepare_fetching());
                     let release = root.join("release");
                     let deadline = web_time::Instant::now() + std::time::Duration::from_secs(20);
                     while !root.join("requested").exists() && web_time::Instant::now() < deadline {

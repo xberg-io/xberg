@@ -32,6 +32,8 @@ fn custom_config(max_seq: Option<usize>) -> EmbeddingConfig {
         model: EmbeddingModelType::Custom {
             model_id: MODEL_ID.to_string(),
             dimensions: DIMS,
+            model_file: None,
+            revision: None,
         },
         normalize: true,
         batch_size: 4,
@@ -63,7 +65,7 @@ fn test_raising_max_sequence_length_lets_the_tail_contribute() {
     let full_text = format!("{prefix} {tail}");
 
     let embed = |cfg: &EmbeddingConfig, text: &str| -> Vec<f32> {
-        let out = xberg::embed_texts(vec![text.to_string()], cfg)
+        let out = xberg::embed_texts(&[text.to_string()], cfg, xberg::EmbedRole::Raw)
             .expect("embedding should succeed (model download + ORT required)");
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].len(), DIMS, "unexpected embedding dimension");

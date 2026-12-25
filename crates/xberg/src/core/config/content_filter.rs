@@ -112,6 +112,14 @@ pub struct ContentFilterConfig {
     ///   through its character or paragraph style. This covers the body and
     ///   every subdocument of Word 97 and later files. Word 6/95 files, and
     ///   files read without their character properties, keep hidden text.
+    /// - RTF: Drops text marked with `\v`.
+    /// - PPTX: Drops the slides the slide show skips, with their notes, images,
+    ///   comments, titles and the objects only they embed. The numbering of the
+    ///   other slides does not change.
+    /// - XLSX, XLSB, XLS and ODS: Drops hidden and very-hidden sheets with
+    ///   their formulas, hyperlinks and cell comments. Workbook metadata still
+    ///   names them. XLSX-family files also lose the objects only those sheets
+    ///   embed.
     /// - Other formats: No effect currently.
     ///
     /// Default: `true` (hidden text is included).
@@ -126,6 +134,10 @@ pub struct ContentFilterConfig {
     ///
     /// - DOC/DOCX: Drops each comment definition and its reference marker in
     ///   the body.
+    /// - RTF and ODT: Drops annotations.
+    /// - ODP: Drops annotations inside text boxes and shapes.
+    /// - PPTX: Drops slide comments.
+    /// - XLSX: Drops cell comments.
     /// - Other formats: No effect currently.
     ///
     /// Default: `true` (comment bodies are included).

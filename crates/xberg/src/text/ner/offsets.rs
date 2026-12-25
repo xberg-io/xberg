@@ -19,6 +19,7 @@
 //! Nothing here logs or formats the mention text itself — this module handles
 //! PII and must not leak it into diagnostics.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use crate::types::entity::{Entity, EntityCategory};
@@ -85,6 +86,31 @@ fn token_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
+/// Number of word tokens [`split_into_windows`] counts in `text`.
+#[cfg(feature = "ner-candle-backend")]
+pub(crate) fn token_count(text: &str) -> usize {
+    token_spans(text).len()
+}
+
+/// Narrow a GLiNER byte offset to the `u32` the entity type carries.
+///
+/// `text` is only used for its length: the matched span is the PII this
+/// pipeline exists to hide, so it must never reach an error message, a log
+/// line, or telemetry.
+#[cfg(any(feature = "ner-onnx", feature = "ner-candle-backend", test))]
+pub(crate) fn checked_offset_to_u32(offset: usize, field: &str, text: &str, class: &str) -> crate::Result<u32> {
+    u32::try_from(offset).map_err(|error| {
+        let span_len = text.len();
+        crate::XbergError::validation_with_source(
+            format!(
+                "GLiNER returned {field} offset {offset} for class '{class}' in a {span_len}-byte span, \
+                 which exceeds the u32 entity offset limit"
+            ),
+            error,
+        )
+    })
+}
+
 /// Split `text` into overlapping windows of at most `window_tokens` word tokens.
 ///
 /// Returns an empty vector when `text` holds no word tokens at all. Every
@@ -127,8 +153,15 @@ pub fn split_into_windows(text: &str, window_tokens: usize, overlap_tokens: usiz
 /// entities detected in the window starting at `window_offsets[i]`. Entities
 /// are shifted into source coordinates, sorted, and deduplicated — the overlap
 /// region between adjacent windows otherwise reports the same mention twice.
-/// Where two same-category spans overlap the longer one wins; spans that cannot
-/// be expressed as `u32` source offsets are dropped rather than reported wrong.
+///
+/// Within one category, a span is reported when it ends after every earlier one,
+/// or starts at or after the end of the last span that stood apart this way; any
+/// other span lies inside an earlier one and is dropped. Where reported spans
+/// partly overlap, one more span covering the whole chain is added, with the
+/// earliest span's confidence: redaction searches for each reported text, so both
+/// the whole mention and its parts stay searchable. The result can therefore hold
+/// overlapping spans, the covering span first. Spans that cannot be expressed as
+/// `u32` source offsets are dropped rather than reported wrong.
 #[cfg_attr(alef, alef(skip))]
 pub fn merge_windowed_entities(window_offsets: &[usize], per_window: Vec<Vec<Entity>>) -> Vec<Entity> {
     let mut all: Vec<Entity> = Vec::new();
@@ -146,25 +179,88 @@ pub fn merge_windowed_entities(window_offsets: &[usize], per_window: Vec<Vec<Ent
         }
     }
 
-    all.sort_by(|a, b| {
-        a.start
-            .cmp(&b.start)
-            .then((b.end.saturating_sub(b.start)).cmp(&(a.end.saturating_sub(a.start))))
-    });
+    all.sort_by(source_order);
 
-    let mut furthest_end: HashMap<EntityCategory, u32> = HashMap::new();
+    let mut runs: HashMap<EntityCategory, Run> = HashMap::new();
     let mut kept: Vec<Entity> = Vec::with_capacity(all.len());
     for entity in all {
-        if let Some(&previous_end) = furthest_end.get(&entity.category)
-            && entity.start < previous_end
-        {
+        let Some(run) = runs.get_mut(&entity.category) else {
+            runs.insert(entity.category.clone(), Run::starting_with(&entity));
+            kept.push(entity);
+            continue;
+        };
+        let distinct = entity.start >= run.distinct_end;
+        let reaches_further = entity.end > run.cover.end;
+        if !(distinct || reaches_further) {
             continue;
         }
-        furthest_end.insert(entity.category.clone(), entity.end);
+        if distinct {
+            run.distinct_end = entity.end;
+        }
+        if reaches_further {
+            if entity.start < run.cover.end && extend_over(&mut run.cover, &entity) {
+                match run.cover_index {
+                    Some(index) => kept[index] = run.cover.clone(),
+                    None => {
+                        run.cover_index = Some(kept.len());
+                        kept.push(run.cover.clone());
+                    }
+                }
+            } else {
+                run.cover = entity.clone();
+                run.cover_index = None;
+            }
+        }
         kept.push(entity);
     }
 
+    kept.sort_by(source_order);
     kept
+}
+
+/// Ascending start, then the longer span first.
+fn source_order(a: &Entity, b: &Entity) -> Ordering {
+    a.start
+        .cmp(&b.start)
+        .then((b.end.saturating_sub(b.start)).cmp(&(a.end.saturating_sub(a.start))))
+}
+
+/// The latest chain of overlapping spans of one category.
+struct Run {
+    /// One span over the whole chain.
+    cover: Entity,
+    /// Where `cover` sits in the output once it is longer than any single reported span.
+    cover_index: Option<usize>,
+    /// End of the latest span that started at or after the previous value of this field.
+    distinct_end: u32,
+}
+
+impl Run {
+    fn starting_with(entity: &Entity) -> Self {
+        Self {
+            cover: entity.clone(),
+            cover_index: None,
+            distinct_end: entity.end,
+        }
+    }
+}
+
+/// Extend `kept` to the end of `next`, which starts inside it and ends after it.
+///
+/// Returns `false`, leaving `kept` unchanged, when either text is not as long as
+/// its span, since the joined text could then not be assembled.
+fn extend_over(kept: &mut Entity, next: &Entity) -> bool {
+    let described =
+        |entity: &Entity| entity.end.checked_sub(entity.start).map(|len| len as usize) == Some(entity.text.len());
+    if !(described(kept) && described(next)) {
+        return false;
+    }
+    let Some(tail) = next.text.get((kept.end - next.start) as usize..) else {
+        return false;
+    };
+    kept.text.push_str(tail);
+    kept.end = next.end;
+    true
 }
 
 /// Resolve `mention` into one [`Entity`] per occurrence in `text`.
@@ -211,6 +307,21 @@ mod tests {
             start,
             end,
             confidence: None,
+        }
+    }
+
+    #[test]
+    fn checked_offset_conversion_rejects_u32_overflow() {
+        let offset = u32::MAX as usize + 1;
+        let err = checked_offset_to_u32(offset, "start", "Alice", "person").expect_err("overflow must fail");
+
+        match err {
+            crate::XbergError::Validation { message, source } => {
+                assert!(message.contains("GLiNER returned start offset"));
+                assert!(message.contains("exceeds the u32 entity offset limit"));
+                assert!(source.is_some());
+            }
+            other => panic!("expected validation error, got {other:?}"),
         }
     }
 
@@ -281,6 +392,135 @@ mod tests {
         );
         assert_eq!(merged.len(), 1, "same span from two windows must collapse: {merged:?}");
         assert_eq!((merged[0].start, merged[0].end), (100, 103));
+    }
+
+    /// The entity a backend reports for `source[start..end]` in a window that starts at `offset`.
+    fn windowed(source: &str, offset: usize, start: usize, end: usize, category: EntityCategory) -> Entity {
+        Entity {
+            category,
+            text: source[start..end].to_string(),
+            start: (start - offset) as u32,
+            end: (end - offset) as u32,
+            confidence: None,
+        }
+    }
+
+    fn spans(entities: &[Entity]) -> Vec<(&str, u32, u32)> {
+        entities
+            .iter()
+            .map(|entity| (entity.text.as_str(), entity.start, entity.end))
+            .collect()
+    }
+
+    #[test]
+    fn merge_windowed_entities_joins_partly_overlapping_spans_across_window_edges() {
+        let source = "Dr Mary Jane Watson Smith";
+        let person = EntityCategory::Person;
+
+        let merged = merge_windowed_entities(
+            &[0, 8, 13],
+            vec![
+                vec![windowed(source, 0, 3, 12, person.clone())],
+                vec![windowed(source, 8, 8, 19, person.clone())],
+                vec![windowed(source, 13, 13, 25, person)],
+            ],
+        );
+
+        assert_eq!(
+            spans(&merged),
+            vec![
+                ("Mary Jane Watson Smith", 3, 25),
+                ("Mary Jane", 3, 12),
+                ("Jane Watson", 8, 19),
+                ("Watson Smith", 13, 25),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_windowed_entities_keeps_a_later_mention_inside_a_joined_span() {
+        let source = "Mary Jane Watson";
+        let person = EntityCategory::Person;
+
+        let merged = merge_windowed_entities(
+            &[0, 5, 10],
+            vec![
+                vec![windowed(source, 0, 0, 9, person.clone())],
+                vec![windowed(source, 5, 5, 16, person.clone())],
+                vec![windowed(source, 10, 10, 16, person)],
+            ],
+        );
+
+        assert_eq!(
+            spans(&merged),
+            vec![
+                ("Mary Jane Watson", 0, 16),
+                ("Mary Jane", 0, 9),
+                ("Jane Watson", 5, 16),
+                ("Watson", 10, 16),
+            ]
+        );
+    }
+
+    #[cfg(feature = "redaction")]
+    #[test]
+    fn redaction_covers_a_joined_mention_and_each_reported_part() {
+        let source = "Dr Mary Jane Watson";
+        let person = EntityCategory::Person;
+        let merged = merge_windowed_entities(
+            &[0, 8],
+            vec![
+                vec![windowed(source, 0, 3, 12, person.clone())],
+                vec![windowed(source, 8, 8, 19, person)],
+            ],
+        );
+        let mut document = crate::types::ExtractedDocument {
+            content: format!("{source}. Later Mary Jane met Jane Watson."),
+            ..Default::default()
+        };
+
+        crate::text::redaction::redact_with_entities(&mut document, &Default::default(), &merged)
+            .expect("redaction must succeed");
+
+        assert_eq!(document.content, "Dr [REDACTED]. Later [REDACTED] met [REDACTED].");
+    }
+
+    #[test]
+    fn merge_windowed_entities_keeps_touching_spans_apart() {
+        let source = "MaryJane";
+        let person = EntityCategory::Person;
+
+        let merged = merge_windowed_entities(
+            &[0, 4],
+            vec![
+                vec![windowed(source, 0, 0, 4, person.clone())],
+                vec![windowed(source, 4, 4, 8, person)],
+            ],
+        );
+
+        assert_eq!(spans(&merged), vec![("Mary", 0, 4), ("Jane", 4, 8)]);
+    }
+
+    #[test]
+    fn merge_windowed_entities_does_not_join_different_categories() {
+        let source = "Mary Jane Watson";
+
+        let merged = merge_windowed_entities(
+            &[0, 5],
+            vec![
+                vec![windowed(source, 0, 0, 9, EntityCategory::Person)],
+                vec![windowed(source, 5, 5, 16, EntityCategory::Organization)],
+            ],
+        );
+
+        assert_eq!(spans(&merged), vec![("Mary Jane", 0, 9), ("Jane Watson", 5, 16)]);
+    }
+
+    #[test]
+    fn merge_windowed_entities_keeps_both_spans_when_a_text_does_not_match_its_span() {
+        let merged = merge_windowed_entities(&[0], vec![vec![person(0, 9, "Mary"), person(5, 16, "Jane Watson")]]);
+
+        assert_eq!(spans(&merged), vec![("Mary", 0, 9), ("Jane Watson", 5, 16)]);
     }
 
     #[test]

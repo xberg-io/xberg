@@ -5,7 +5,7 @@ docker run -v $(pwd):/data ghcr.io/xberg-io/xberg:latest \
 
 # Batch process multiple files
 docker run -v $(pwd):/data ghcr.io/xberg-io/xberg:latest \
-  batch /data/*.pdf --output-format json
+  batch /data/*.pdf --format json
 
 # Detect MIME type
 docker run -v $(pwd):/data ghcr.io/xberg-io/xberg:latest \

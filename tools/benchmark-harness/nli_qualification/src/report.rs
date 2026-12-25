@@ -50,7 +50,7 @@ impl Prediction {
                 && self.model.model_sha256 == variant.graph_sha256()?
                 && self.model.manifest_sha256 == digest(model.sha256_manifest.as_bytes())
                 && self.model.experimental
-                && self.model.selected_backend == xberg::local_classification::LocalClassificationBackend::OnnxCpu
+                && self.model.selected_backend == xberg::classification::local::LocalClassificationBackend::OnnxCpu
                 && self.model.effective_backend == self.model.selected_backend,
             "model identity mismatch",
         )?;

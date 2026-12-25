@@ -156,8 +156,12 @@ fn pinned_config(use_cache: bool, use_ocr_cache: bool, tessdata: &std::path::Pat
     config
 }
 
+/// Page markers turn the right-column recovery off, and an empty marker leaves the text unchanged. ~keep
 async fn read_stock(bytes: &[u8], tessdata: &std::path::Path) -> xberg::types::ExtractedDocument {
-    let config = pinned_config(true, true, tessdata);
+    let mut config = pinned_config(false, false, tessdata);
+    let pages = config.pages.as_mut().unwrap();
+    pages.insert_page_markers = true;
+    pages.marker_format = String::new();
     read_pinned(&xberg::engine::Engine::new_default(), bytes, &config).await
 }
 
@@ -247,16 +251,16 @@ struct CountedCache {
 
 #[async_trait::async_trait]
 impl xberg::engine::seams::CacheBackend for CountedCache {
-    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
-        let bytes = self.entries.lock().unwrap().get(key).cloned();
+    async fn get(&self, key: &xberg::engine::seams::CacheKey<'_>) -> xberg::Result<Option<bytes::Bytes>> {
+        let bytes = self.entries.lock().unwrap().get(key.digest).cloned();
         if bytes.is_some() {
             self.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(bytes.map(bytes::Bytes::from))
     }
 
-    async fn put(&self, key: &str, bytes: Vec<u8>, _ttl: Option<std::time::Duration>) {
-        self.entries.lock().unwrap().insert(key.into(), bytes);
+    async fn put(&self, key: &xberg::engine::seams::CacheKey<'_>, bytes: Vec<u8>, _ttl: Option<std::time::Duration>) {
+        self.entries.lock().unwrap().insert(key.digest.into(), bytes);
         self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
@@ -300,18 +304,26 @@ async fn cached_pdf_recovers_the_same_certified_strips_on_cold_and_warm_reads() 
 }
 
 #[tokio::test]
-async fn explicit_inner_ocr_cache_keeps_both_stock_projections() {
+async fn recovery_is_identical_with_the_caches_cold_warm_and_off() {
     let tessdata = tempfile::tempdir().expect("private tessdata directory");
     write_english_model(tessdata.path());
-    let config = pinned_config(true, true, tessdata.path());
-    let doc = read_pinned(&xberg::engine::Engine::new_default(), &pinned_page(), &config).await;
-    let [page] = doc.pages.as_ref().unwrap().as_slice() else {
-        panic!("exactly one page")
-    };
-    assert!(!doc.content.contains(FIRST), "the inner OCR cache skips the recovery");
-    assert!(!page.content.contains(FIRST), "the inner OCR cache skips the recovery");
-    assert_eq!(doc.tables.len(), 1);
-    assert_eq!(page.tables.len(), 1);
+    let bytes = pinned_page();
+    // No extraction cache backend, so the second cached run reaches the warm OCR cache. ~keep
+    let engine = xberg::engine::Engine::builder()
+        .with_cache_backend(std::sync::Arc::new(xberg::engine::seams::NoopCache))
+        .build();
+    let uncached = read_pinned(&engine, &bytes, &pinned_config(false, false, tessdata.path())).await;
+    assert_eq!(uncached.content.matches(FIRST).count(), ORDINALS.len());
+    let cached = pinned_config(true, true, tessdata.path());
+    for state in ["cold", "warm"] {
+        let read = read_pinned(&engine, &bytes, &cached).await;
+        assert_eq!(read.content, uncached.content, "{state}");
+        assert_eq!(
+            serde_json::to_value((&read.tables, &read.pages)).unwrap(),
+            serde_json::to_value((&uncached.tables, &uncached.pages)).unwrap(),
+            "{state}"
+        );
+    }
 }
 
 #[tokio::test]

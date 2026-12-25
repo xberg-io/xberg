@@ -1388,6 +1388,18 @@ def counted_loss(
     return {} if ocr else dict(lost)
 
 
+def beyond_target_lines(
+    lost: dict[str, int], want: Counter[str], core: Counter[str], reading: Counter[str]
+) -> dict[str, int]:
+    """The lost words of an RST document without the names that a target source line now holds.
+
+    Plain output prints a link target as its source line, `.. _name: address`, so the first word of the name reads as
+    `_name`. A copy of `_name` that the reference did not hold, up to the copies in the reading, is that word.
+    """
+    left = {w: n - min(max(core[f"_{w}"] - want[f"_{w}"], 0), reading[f"_{w}"]) for w, n in lost.items()}
+    return {w: n for w, n in left.items() if n > 0}
+
+
 def tsv_of(counts: Counter[str]) -> str:
     return "".join(f"{n}\t{w}\n" for w, n in sorted(counts.items()))
 
@@ -1445,7 +1457,7 @@ def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
         sys.exit("no private cache folder for the extractor")
     env = dict(os.environ, RUST_BACKTRACE="0", OMP_THREAD_LIMIT="1", XBERG_CACHE_DIR=a.cache)
     cmd = [a.exe, "extract", str(a.root / rel), "--config", str(a.config), "--format", "json"]
-    cmd += ["--no-cache", "true", "--ocr-no-cache", "true"]
+    cmd += ["--no-cache", "--ocr-no-cache"]
     t0 = time.time()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
     try:
@@ -1923,7 +1935,8 @@ def judge(
         lost = lost_words(f, want, core, readings, ledger, accepted)
         if lost:
             source, reading = oracle_of(a.root, f, twins, plain=plain)
-            counted = counted_loss(lost, core, reading, source, bool(first["ocr"] or ref[f]["ocr"]))
+            gone = beyond_target_lines(lost, want, core, reading) if f.lower().endswith(".rst") else lost
+            counted = counted_loss(gone, core, reading, source, bool(first["ocr"] or ref[f]["ocr"]))
             found += [f"LOST {f} {w} x{n}" for w, n in sorted(counted.items())]
             if counted and rows is not None:
                 back_at = copies_back(want, readings[0], lost, counted)

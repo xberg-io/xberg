@@ -49,12 +49,12 @@ fn should_detect_a_div_fragment_as_html() {
 
 /// An XML declaration always wins, whatever the first element is.
 ///
-/// `infer::get` recognises the declaration before the text fallback runs and reports
-/// `text/xml`, which `is_xml_mime` treats identically to `application/xml`; the point of
-/// this test is that a declared XML document never reaches the HTML branch.
+/// `infer::get` recognises the declaration before the text fallback runs, and its `text/xml`
+/// alias is reported as `application/xml`; the point of this test is that a declared XML
+/// document never reaches the HTML branch.
 #[test]
 fn should_keep_an_xml_declaration_as_xml() {
-    assert_eq!(detect(b"<?xml version=\"1.0\"?><p>not html</p>"), "text/xml");
+    assert_eq!(detect(b"<?xml version=\"1.0\"?><p>not html</p>"), "application/xml");
 }
 
 /// The allowlist must not reroute the XML vocabularies this crate also extracts.

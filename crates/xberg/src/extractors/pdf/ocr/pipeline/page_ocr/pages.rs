@@ -433,7 +433,13 @@ impl PageOcrContext<'_> {
                         super::native_word_coverage::InkProofLimits {
                             thresholds: &ocr_output_thresholds,
                             max_working_bytes: super::hidden_layer::preview_byte_limit(config),
-                            cancelled: &|| config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()),
+                            cancelled: &|| {
+                                config
+                                    .runtime
+                                    .cancel_token
+                                    .as_ref()
+                                    .is_some_and(|token| token.is_cancelled())
+                            },
                         },
                     );
             }
@@ -514,7 +520,13 @@ impl PageOcrContext<'_> {
             let limits = super::native_word_coverage::InkProofLimits {
                 thresholds: &ocr_output_thresholds,
                 max_working_bytes: super::hidden_layer::preview_byte_limit(config),
-                cancelled: &|| config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()),
+                cancelled: &|| {
+                    config
+                        .runtime
+                        .cancel_token
+                        .as_ref()
+                        .is_some_and(|token| token.is_cancelled())
+                },
             };
             let additions = if !config.requests_scanned_pages()
                 && config
@@ -675,7 +687,13 @@ impl PageOcrContext<'_> {
                 config.pdf_options.as_ref(),
                 &document.ocr_word_lines,
                 super::hidden_layer::preview_byte_limit(config),
-                &|| config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()),
+                &|| {
+                    config
+                        .runtime
+                        .cancel_token
+                        .as_ref()
+                        .is_some_and(|token| token.is_cancelled())
+                },
             );
             if !rows.is_empty() {
                 reads.band_redrawn_rows.insert(document_page_number, rows);
@@ -917,7 +935,7 @@ impl PageOcrContext<'_> {
                         blank_raster_warnings: xobject_trigger.draw_failed.then_some(&mut image_fallback_warnings),
                         no_admitted_images: can_prove_no_admitted_images.then_some(&mut no_admitted_images),
                         stored_jpegs: None,
-                        cancel_token: config.cancel_token.as_ref(),
+                        cancel_token: config.runtime.cancel_token.as_ref(),
                         use_proven_source_dpi: false,
                         // The caller's thresholds reach the page-level gate. With no proven
                         // resolution the per-image judge stays off. ~keep
@@ -1212,9 +1230,8 @@ impl PageOcrContext<'_> {
                     (model, outcome)
                 })
                 .await
-                .map_err(|e| crate::XbergError::Plugin {
-                    message: format!("TATR table recognition panicked: {}", e),
-                    plugin_name: "layout".to_string(),
+                .map_err(|e| {
+                    crate::XbergError::runtime_with_source(format!("TATR table recognition panicked: {}", e), e)
                 })?;
                 tatr_model = Some(model);
                 outcome
@@ -1288,7 +1305,7 @@ impl PageOcrContext<'_> {
                     not(target_arch = "wasm32")
                 ))]
                 let mut order_lines = |lines: &[crate::pdf::structure::types::PdfParagraph]| {
-                    let cancel = config.cancel_token.as_ref();
+                    let cancel = config.runtime.cancel_token.as_ref();
                     if page_rotation_degrees != 0
                         || page_margins.top != 0.0
                         || page_margins.bottom != 0.0
@@ -1351,7 +1368,7 @@ impl PageOcrContext<'_> {
                     not(target_arch = "wasm32")
                 ))]
                 if ordered_early {
-                    let cancel = config.cancel_token.as_ref();
+                    let cancel = config.runtime.cancel_token.as_ref();
                     if cancel.is_some_and(|token| token.is_cancelled()) {
                         return Err(crate::XbergError::Cancelled.into());
                     }
@@ -1414,7 +1431,7 @@ impl PageOcrContext<'_> {
                 if let Some(order) = column_order
                     && recognized_tables.unrecognized_table_text.is_empty()
                 {
-                    let cancel = config.cancel_token.as_ref();
+                    let cancel = config.runtime.cancel_token.as_ref();
                     let reordered = cancel
                         .is_none_or(|token| !token.is_cancelled() && !token.time_limit_reached())
                         .then(|| {

@@ -23,7 +23,7 @@
   </a>
 </div>
 
-LlamaIndex reader for 116 file formats powered by [xberg](https://github.com/xberg-io/xberg)'s Rust extraction engine.
+LlamaIndex reader for 127 file formats powered by [xberg](https://github.com/xberg-io/xberg)'s Rust extraction engine.
 
 ## Installation
 
@@ -31,11 +31,11 @@ LlamaIndex reader for 116 file formats powered by [xberg](https://github.com/xbe
 pip install llama-index-readers-xberg
 ```
 
-Requires Python ≥3.11, `xberg>=1.0.0`, and `llama-index-core>=0.14.23,<0.15`.
+Requires Python ≥3.11, `xberg>=2.0.0,<3`, and `llama-index-core>=0.14.25,<0.15`.
 
 ## Features
 
-- **116 file formats** -- PDF, DOCX, PPTX, XLSX, HTML, images, emails, archives, and more ([full list](https://docs.xberg.io/reference/formats/))
+- **127 file formats** -- PDF, DOCX, PPTX, XLSX, HTML, images, emails, archives, and more ([full list](https://docs.xberg.io/reference/formats/))
 - **Rich metadata** -- quality scores, language detection, keywords, annotations
 - **Native chunking** -- xberg semantic chunks with heading path and page span, forwarded to `XbergNodeParser`
 - **Element extraction** -- structural elements for structure-aware RAG pipelines
@@ -67,15 +67,15 @@ print(documents[0].metadata["detected_languages"])  # ["en"]
 
 ### OCR Configuration
 
-`force_ocr` is a top-level `ExtractionConfig` option. Language and backend are set on `OcrConfig`.
+`ocr_mode` is a top-level `ExtractionConfig` option. Language and backend are set on `OcrConfig`.
 
 ```python
 from xberg import ExtractionConfig, OcrConfig
 
 reader = XbergReader(
     extraction_config=ExtractionConfig(
-        force_ocr=True,
-        ocr=OcrConfig(language="deu", backend="tesseract"),
+        ocr_mode="force",
+        ocr=OcrConfig(language=["deu"], backend="tesseract"),
     )
 )
 documents = reader.load_data("scanned.pdf")
@@ -112,7 +112,7 @@ from xberg import ChunkingConfig, ExtractionConfig
 
 reader = XbergReader(
     extraction_config=ExtractionConfig(
-        chunking=ChunkingConfig(max_characters=1000, overlap=200),
+        chunking=ChunkingConfig(max_size=1000, overlap=200),
     )
 )
 documents = reader.load_data("report.pdf")

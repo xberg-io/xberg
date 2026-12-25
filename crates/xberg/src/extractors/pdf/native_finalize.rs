@@ -25,6 +25,7 @@ use crate::core::config::ExtractionConfig;
 use crate::types::ExtractionMethod;
 use crate::types::PdfPageCoordinateFrame;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::metadata_keys;
 use crate::types::{ExtractedImage, Metadata, PageContent};
 
 pub(super) fn push_link_annotation_uris(doc: &mut InternalDocument) {
@@ -312,7 +313,7 @@ pub(super) fn apply_document_metadata(
     };
     apply_extracted_pdf_metadata(&mut doc.metadata, inputs.pdf_metadata, extract_pdf_metadata);
     doc.metadata.additional.insert(
-        std::borrow::Cow::Borrowed("extraction_method"),
+        std::borrow::Cow::Borrowed(metadata_keys::EXTRACTION_METHOD),
         serde_json::Value::String(inputs.extraction_method.as_str().to_string()),
     );
     // #1575: restore the OCR-pipeline keys taken above, now that the fresh `Metadata`
@@ -342,9 +343,10 @@ pub(super) fn apply_document_metadata(
     // `PdfMetadata` is an alef-listed type (no new public fields), so this
     // rides in `additional` instead. ~keep
     if extract_pdf_metadata && let Some(labels) = inputs.pdf_page_labels {
-        doc.metadata
-            .additional
-            .insert(std::borrow::Cow::Borrowed("page_labels"), serde_json::json!(labels));
+        doc.metadata.additional.insert(
+            std::borrow::Cow::Borrowed(metadata_keys::PAGE_LABELS),
+            serde_json::json!(labels),
+        );
     }
 }
 
@@ -464,11 +466,26 @@ pub(super) async fn recognize_native_formulas(
                 .map(|mixed| (mixed.images.as_slice(), mixed.detections.as_slice())),
             &mixed_layout,
         );
-        let recognized = recognize_pdf_formula_page_inputs(Some(&mut *doc), &mut side_channel, &inputs, &context).await;
+        let mut llm_usage = Vec::new();
+        let recognized =
+            recognize_pdf_formula_page_inputs(Some(&mut *doc), &mut side_channel, &inputs, &context, &mut llm_usage)
+                .await;
         doc.formulas = side_channel;
+        record_llm_usage(doc, llm_usage);
         crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, recognized?);
     }
     Ok(())
+}
+
+/// Appends the usage of VLM requests made after OCR to the document's.
+#[cfg(any(
+    all(feature = "formula-recognition", feature = "layout-detection"),
+    all(feature = "liter-llm", feature = "layout-detection")
+))]
+fn record_llm_usage(doc: &mut InternalDocument, usage: Vec<crate::types::LlmUsage>) {
+    if !usage.is_empty() {
+        doc.llm_usage.get_or_insert_with(Vec::new).extend(usage);
+    }
 }
 
 /// Returns whether region answers were injected, so the caller reconciles the prebuilt pages
@@ -489,6 +506,7 @@ pub(super) async fn inject_vlm_region_results(
         )
     {
         let reads = region_vlm::extract_vlm_regions(layout_images, hints, detections, &plan).await;
+        record_llm_usage(doc, reads.usage);
         if let Some(warning) = plan
             .budget
             .and_then(|budget| super::ocr::region_refusal_warning(&reads.refused_pages, budget.limit()))
@@ -580,12 +598,20 @@ pub(super) fn strip_native_lost_glyphs(
 
 pub(super) fn attach_prebuilt_pages(
     doc: &mut InternalDocument,
+    config: &ExtractionConfig,
     mut final_pages: Option<Vec<PageContent>>,
     pdf_page_coordinate_frames: Vec<PdfPageCoordinateFrame>,
     extraction_method: ExtractionMethod,
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))] ocr_text_pages: &[u32],
 ) {
-    if let Some(ref mut pages) = final_pages {
+    let hierarchy_disabled = config
+        .pdf_options
+        .as_ref()
+        .and_then(|options| options.hierarchy.as_ref())
+        .is_some_and(|hierarchy| !hierarchy.enabled);
+    if let Some(ref mut pages) = final_pages
+        && !hierarchy_disabled
+    {
         assign_hierarchy_to_pages(pages, doc);
     }
 
@@ -753,7 +779,7 @@ mod tests {
         let mut doc = InternalDocument::new("pdf");
         doc.tables = vec![table(1, "native"), table(2, "ocr-canonical")];
 
-        attach_prebuilt_pages(&mut doc, Some(mixed_pages()), Vec::new(), ExtractionMethod::Mixed, &[2]);
+        attach_prebuilt_pages(&mut doc, &ExtractionConfig::default(), Some(mixed_pages()), Vec::new(), ExtractionMethod::Mixed, &[2]);
 
         let pages = doc.prebuilt_pages.as_deref().expect("pages");
         assert_eq!(listed(pages), [vec!["native".to_string()], vec!["ocr".to_string()]]);

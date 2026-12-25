@@ -21,11 +21,10 @@ pub(super) fn effective_ocr_config_from_args(args: &[String]) -> Option<serde_js
         .rev()
         .find(|pair| pair[0] == "--ocr-backend")
         .map(|pair| pair[1].as_str());
-    let cli_enabled = args.iter().enumerate().rev().find_map(|(index, arg)| {
-        if arg == "--no-ocr" {
-            return Some(false);
-        }
-        (arg == "--ocr").then(|| args.get(index + 1).is_none_or(|value| value != "false"))
+    let cli_enabled = args.iter().rev().find_map(|arg| match arg.as_str() {
+        "--ocr" => Some(true),
+        "--no-ocr" => Some(false),
+        _ => None,
     });
     if cli_enabled == Some(false) {
         return None;
@@ -269,24 +268,16 @@ impl SubprocessAdapter {
         if !preserve_configured_xberg_ocr {
             if let Some(index) = args.iter().position(|arg| arg == "--no-ocr") {
                 args[index] = "--ocr".to_string();
-            } else if let Some(index) = args.iter().position(|arg| arg == "--ocr") {
-                if let Some(value) = args.get_mut(index + 1)
-                    && matches!(value.as_str(), "true" | "false")
-                {
-                    *value = "true".to_string();
-                }
-            } else {
+            } else if !args.iter().any(|arg| arg == "--ocr") {
                 args.push("--ocr".to_string());
             }
         }
 
         if is_xberg {
-            if let Some(index) = args.iter().position(|arg| arg == "--force-ocr") {
-                if let Some(value) = args.get_mut(index + 1) {
-                    *value = "true".to_string();
-                }
-            } else {
-                args.extend(["--force-ocr".to_string(), "true".to_string()]);
+            if let Some(index) = args.iter().position(|arg| arg == "--no-force-ocr") {
+                args[index] = "--force-ocr".to_string();
+            } else if !args.iter().any(|arg| arg == "--force-ocr") {
+                args.push("--force-ocr".to_string());
             }
         }
 

@@ -28,7 +28,7 @@ pub(super) fn eligible(config: &OcrConfig) -> bool {
         && config.tesseract_config.as_ref().is_none_or(|tess| {
             tess.psm.is_none()
                 && tess.preprocessing.is_none()
-                && tess.output_format == "markdown"
+                && tess.output_format == crate::types::TesseractOutputFormat::Markdown
                 && tess.enable_table_detection
         })
 }
@@ -96,7 +96,6 @@ fn plain_primary_but_for_tables(result: &ExtractedDocument, tables_allowed: bool
     !result.content.trim().is_empty()
         && result.formulas.is_empty()
         && result.document.is_none()
-        && result.djot_content.is_none()
         && result.elements.as_ref().is_none_or(Vec::is_empty)
         && result.annotations.as_ref().is_none_or(Vec::is_empty)
         && result.uris.as_ref().is_none_or(Vec::is_empty)
@@ -1529,7 +1528,7 @@ mod tests {
         config.tesseract_config.as_mut().unwrap().preprocessing = Some(Default::default());
         assert!(!eligible(&config));
         config.tesseract_config.as_mut().unwrap().preprocessing = None;
-        config.tesseract_config.as_mut().unwrap().output_format = "hocr".into();
+        config.tesseract_config.as_mut().unwrap().output_format = crate::types::TesseractOutputFormat::Hocr;
         assert!(!eligible(&config));
         config.tesseract_config = None;
         config.enabled = false;

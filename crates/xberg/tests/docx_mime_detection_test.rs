@@ -95,18 +95,15 @@ fn test_ext_to_mime_docx_still_canonical() {
 #[cfg(feature = "office")]
 #[test]
 fn test_both_docx_mimes_resolve_to_same_extractor() {
-    use xberg::extractors::DocxExtractor;
-    use xberg::plugins::DocumentExtractor;
+    xberg::extractors::ensure_initialized().expect("extractor registration should succeed");
+    let registry = xberg::plugins::registry::get_document_extractor_registry();
+    let registry = registry.read();
 
-    let extractor = DocxExtractor;
-    let supported = extractor.supported_mime_types();
-
-    assert!(
-        supported.contains(&"application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-        "DocxExtractor must declare the RFC canonical MIME"
-    );
-    assert!(
-        supported.contains(&"application/docx"),
-        "DocxExtractor must declare the legacy alias so the registry routes both to the same plugin"
-    );
+    let canonical = registry
+        .get("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        .expect("the canonical DOCX type must be routable");
+    let alias = registry
+        .get("application/docx")
+        .expect("the legacy alias must be routable");
+    assert_eq!(alias.name(), canonical.name());
 }

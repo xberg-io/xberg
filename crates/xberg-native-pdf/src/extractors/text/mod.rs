@@ -10,10 +10,9 @@ use crate::color::cmyk_to_rgb;
 use crate::config::ExtractionProfile;
 use crate::content::graphics_state::{GraphicsStateStack, Matrix};
 use crate::content::operators::{Operator, TextElement};
-use crate::content::parse_and_execute_text_only;
-use crate::content::parse_content_stream;
 use crate::content::parser::parse_and_execute_text_only_with_fonts;
-use crate::error::Result;
+use crate::content::parser::parse_operators;
+use crate::error::{Error, Result};
 use crate::extract_log_debug;
 use crate::fonts::FontInfo;
 #[cfg(test)]
@@ -25,6 +24,7 @@ use crate::fonts::unicode_decode::{
 use crate::geometry::Rect;
 use crate::layout::font_name::intern_font_name;
 use crate::layout::{Color, FontName, FontWeight, TextChar, TextSpan};
+use crate::limits::{Interrupt, check_interrupt_at};
 use crate::object::{Object, ObjectRef};
 use crate::pipeline::config::WordBoundaryMode;
 use crate::text::{BoundaryContext, CharacterInfo, DocumentScript, WordBoundaryDetector};
@@ -443,7 +443,7 @@ impl TextExtractionConfig {
     ///
     /// ```
     /// use xberg_native_pdf::extractors::TextExtractionConfig;
-    /// use xberg_native_pdf::config::ExtractionProfile;
+    /// use xberg_native_pdf::ExtractionProfile;
     ///
     /// // Use ACADEMIC profile for research papers
     /// let config = TextExtractionConfig::new()
@@ -2981,10 +2981,25 @@ impl<'doc> TextExtractor<'doc> {
     // Debug/profiling helpers — exposed for examples/debug_katalog.rs
     // ======================================================================== ~keep
 
-    /// Maximum XObject recursion depth. Text content in PDFs is rarely nested
-    /// more than 2-3 levels. Deep nesting typically indicates complex vector
-    /// graphics (charts, plots) with no text content.
-    const MAX_XOBJECT_DEPTH: u32 = 10;
+    /// The interrupt of the document being read.
+    fn interrupt(&self) -> Option<&'doc Interrupt> {
+        self.document.and_then(|document| document.limits().interrupt())
+    }
+
+    /// The operator cap of the document being read, or the default without one.
+    fn max_operators(&self) -> usize {
+        self.document.map_or(crate::limits::DEFAULT_MAX_OPERATORS, |document| {
+            document.limits().max_operators
+        })
+    }
+
+    /// The Form nesting depth of the document being read, or the default without one.
+    fn max_form_depth(&self) -> u32 {
+        self.document.map_or_else(
+            || crate::limits::ResourceLimits::default().max_form_depth,
+            |document| document.limits().max_form_depth,
+        )
+    }
 
     const MAX_XOBJECT_DECODES: u32 = 500;
 }

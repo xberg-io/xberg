@@ -34,7 +34,7 @@ use std::path::Path;
 
 use crate::utils::xml_utils::EntityReader;
 
-use elements::extract_jats_all_in_one;
+use elements::extract_jats_metadata;
 use parser::extract_citation_text as jats_extract_citation;
 use parser::extract_fig_content as jats_extract_fig;
 use parser::extract_formula_latex as jats_extract_formula;
@@ -239,6 +239,7 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
     let mut in_ref_list = false;
     let mut in_table = false;
     let mut in_thead = false;
+    let mut table_has_header = false;
     let mut in_tbody = false;
     let mut in_row = false;
     let mut current_table: Vec<Vec<String>> = Vec::new();
@@ -421,10 +422,12 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                     }
                     "table" => {
                         in_table = true;
+                        table_has_header = false;
                         current_table.clear();
                     }
                     "thead" if in_table => {
                         in_thead = true;
+                        table_has_header = true;
                     }
                     "tbody" if in_table => {
                         in_tbody = true;
@@ -435,6 +438,8 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                         current_row.clear();
                     }
                     "td" | "th" if in_row => {
+                        // A `th` in the first row marks a header even without `thead`. ~keep
+                        table_has_header |= tag.as_ref() == "th" && current_table.is_empty();
                         let text = jats_extract_text(&mut reader, budget)?;
                         budget.add_cells(1)?;
                         current_row.push(text);
@@ -498,7 +503,13 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                     }
                     "table" if in_table => {
                         if !current_table.is_empty() {
-                            builder.push_table_from_cells(&current_table, None, None);
+                            builder.push_table_from_cells_with_header(
+                                &current_table,
+                                table_has_header,
+                                None,
+                                None,
+                                None,
+                            );
                             current_table.clear();
                         }
                         in_table = false;
@@ -574,8 +585,8 @@ impl InternalDocumentExtractor for JatsExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -593,7 +604,10 @@ impl InternalDocumentExtractor for JatsExtractor {
             Err(_) => (String::from_utf8_lossy(content).to_string(), true),
         };
 
-        let (jats_metadata, _extracted_content, _title, _tables) = extract_jats_all_in_one(&jats_content)?;
+        let mut budget = SecurityBudget::from_config(config);
+        // Both traversals read the same source, so each gets the whole budget rather than the
+        // second paying for the first. ~keep
+        let jats_metadata = extract_jats_metadata(&jats_content, &mut budget.clone())?;
 
         let mut metadata = Metadata::default();
         let mut subject_parts = Vec::new();
@@ -631,7 +645,7 @@ impl InternalDocumentExtractor for JatsExtractor {
         }
 
         if let Some(date) = &jats_metadata.publication_date {
-            metadata.created_at = Some(date.clone());
+            crate::extractors::frontmatter_utils::set_created_date(&mut metadata, date);
             subject_parts.push(format!("Publication Date: {}", date));
         }
 
@@ -706,7 +720,6 @@ impl InternalDocumentExtractor for JatsExtractor {
             metadata.subject = Some(subject_parts.join(" | "));
         }
 
-        let mut budget = SecurityBudget::from_config(config);
         let mut doc = build_jats_internal_document(&jats_content, &mut budget)?;
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
@@ -740,7 +753,7 @@ impl InternalDocumentExtractor for JatsExtractor {
         tracing::instrument(
             skip(self, path, config),
             fields(
-                extractor.name = self.name(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
             )
         )
     )]
@@ -749,8 +762,12 @@ impl InternalDocumentExtractor for JatsExtractor {
         self.extract_content(&bytes, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/x-jats+xml", "text/jats"]
+        &["application/x-jats+xml"]
     }
 
     fn priority(&self) -> i32 {

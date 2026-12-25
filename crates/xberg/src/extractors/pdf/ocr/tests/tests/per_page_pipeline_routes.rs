@@ -391,7 +391,7 @@ async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let cancelled_config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..config
     };
     let cancelled = super::super::super::super::run_ocr_with_layout(

@@ -19,6 +19,7 @@
 //! 3.11.3), so an untrusted `colspan`/`rowspan` can reach here unclamped from
 //! upstream even though our own parser is fixed. Clamping here catches both.
 
+use crate::extractors::security::{SecurityBudget, SecurityError};
 use crate::types::{GridCell, TableGrid};
 
 /// Upper bound on `colspan` accepted by [`resolve_span_grid`].
@@ -75,6 +76,18 @@ pub(crate) fn resolve_span_grid<C>(
     rows: &[Vec<C>],
     col_span: impl Fn(&C) -> u32,
     row_span: impl Fn(&C) -> u32,
+    place: impl FnMut(u32, u32, &C),
+) -> u32 {
+    resolve_span_grid_within(rows, col_span, row_span, usize::MAX, place)
+}
+
+/// [`resolve_span_grid`] that stops placing cells once the grid is wider than `max_cols`. The
+/// returned column count then exceeds `max_cols` and the placements are incomplete.
+pub(crate) fn resolve_span_grid_within<C>(
+    rows: &[Vec<C>],
+    col_span: impl Fn(&C) -> u32,
+    row_span: impl Fn(&C) -> u32,
+    max_cols: usize,
     mut place: impl FnMut(u32, u32, &C),
 ) -> u32 {
     let mut occupied_until: Vec<u32> = Vec::new();
@@ -93,6 +106,9 @@ pub(crate) fn resolve_span_grid<C>(
                 }
                 occupied_until[c] = end_row;
             }
+            if occupied_until.len() > max_cols {
+                return occupied_until.len() as u32;
+            }
             place(row_idx, col as u32, cell);
             col += span;
         }
@@ -100,29 +116,47 @@ pub(crate) fn resolve_span_grid<C>(
     occupied_until.len() as u32
 }
 
+/// Charge a dense `rows` by `cols` grid to the table budget before it is allocated.
+fn charge_dense_grid(rows: usize, cols: usize, budget: &mut SecurityBudget) -> Result<(), SecurityError> {
+    budget.add_cells(rows.saturating_mul(cols))
+}
+
+/// The widest grid of `rows` rows the table budget still admits.
+fn max_dense_cols(rows: usize, budget: &SecurityBudget) -> usize {
+    budget.remaining_table_cells() / rows.max(1)
+}
+
 /// Flatten rows of span-carrying cells into a dense `Vec<Vec<String>>`.
 ///
 /// The origin cell of a span holds the value; the columns/rows it covers are
 /// left empty. The output is rectangular: every row is padded to the widest
 /// column reached.
+///
+/// The padded grid is charged to `budget`, so spans that imply more cells than
+/// `max_table_cells` fail before it is allocated.
 #[cfg(any(feature = "pdf", test))]
-pub(crate) fn flatten_spanned_rows(rows: &[Vec<SpanCell>]) -> Vec<Vec<String>> {
+pub(crate) fn flatten_spanned_rows(
+    rows: &[Vec<SpanCell>],
+    budget: &mut SecurityBudget,
+) -> Result<Vec<Vec<String>>, SecurityError> {
+    let num_rows = rows.len();
     let mut placed: Vec<(u32, u32, String)> = Vec::new();
-    let num_cols = resolve_span_grid(
+    let num_cols = resolve_span_grid_within(
         rows,
         |c| c.col_span,
         |c| c.row_span,
+        max_dense_cols(num_rows, budget),
         |row_idx, col, cell| placed.push((row_idx, col, cell.content.clone())),
     ) as usize;
 
-    let num_rows = rows.len();
+    charge_dense_grid(num_rows, num_cols, budget)?;
     let mut grid = vec![vec![String::new(); num_cols]; num_rows];
     for (r, c, content) in placed {
         if (r as usize) < num_rows && (c as usize) < num_cols {
             grid[r as usize][c as usize] = content;
         }
     }
-    grid
+    Ok(grid)
 }
 
 /// A source cell before its true grid position is known.
@@ -142,12 +176,14 @@ struct PositionedSourceCell {
 pub(crate) fn flatten_positioned_cells(
     num_rows: usize,
     cells: impl Iterator<Item = (u32, u32, u32, String)>,
-) -> Vec<Vec<String>> {
+    budget: &mut SecurityBudget,
+) -> Result<Vec<Vec<String>>, SecurityError> {
     flatten_positioned_cells_with_roles(
         num_rows,
         cells.map(|(row, row_span, col_span, content)| (row, row_span, col_span, false, content)),
+        budget,
     )
-    .0
+    .map(|(dense, _)| dense)
 }
 
 /// Flatten a stream of span-carrying, role-carrying cells into both the dense
@@ -170,7 +206,17 @@ pub(crate) fn flatten_positioned_cells(
 pub(crate) fn flatten_positioned_cells_with_roles(
     num_rows: usize,
     cells: impl Iterator<Item = (u32, u32, u32, bool, String)>,
-) -> (Vec<Vec<String>>, TableGrid) {
+    budget: &mut SecurityBudget,
+) -> Result<(Vec<Vec<String>>, TableGrid), SecurityError> {
+    // Every row takes at least one cell, so a row count or row index past the budget is
+    // refused before the rows are allocated. ~keep
+    let admit_rows = |count: usize, budget: &mut SecurityBudget| {
+        if count > budget.remaining_table_cells() {
+            budget.add_cells(count)?;
+        }
+        Ok::<(), SecurityError>(())
+    };
+    admit_rows(num_rows, budget)?;
     let mut rows: Vec<Vec<PositionedSourceCell>> = (0..num_rows.max(1)).map(|_| Vec::new()).collect();
     for (row, row_span, col_span, is_header, content) in cells {
         let r = row as usize;
@@ -179,6 +225,7 @@ pub(crate) fn flatten_positioned_cells_with_roles(
         // extra columns under the wrong header (xberg-io/xberg#234). Grow the
         // grid instead so the cell keeps its own row.
         if r >= rows.len() {
+            admit_rows(r.saturating_add(1), budget)?;
             rows.resize_with(r + 1, Vec::new);
         }
         rows[r].push(PositionedSourceCell {
@@ -191,12 +238,14 @@ pub(crate) fn flatten_positioned_cells_with_roles(
 
     let num_rows = rows.len();
     let mut placed: Vec<(u32, u32)> = Vec::new();
-    let num_cols = resolve_span_grid(
+    let num_cols = resolve_span_grid_within(
         &rows,
         |c| c.col_span,
         |c| c.row_span,
+        max_dense_cols(num_rows, budget),
         |row_idx, col, _| placed.push((row_idx, col)),
     ) as usize;
+    charge_dense_grid(num_rows, num_cols, budget)?;
 
     // `resolve_span_grid` visits rows in order and each row's cells in order, so this
     // iterator hands back the same cell that produced each placement. ~keep
@@ -226,12 +275,20 @@ pub(crate) fn flatten_positioned_cells_with_roles(
         cols: num_cols as u32,
         cells: grid_cells,
     };
-    (dense, grid)
+    Ok((dense, grid))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extractors::security::SecurityLimits;
+
+    fn budget(max_table_cells: usize) -> SecurityBudget {
+        SecurityBudget::from_limits(&SecurityLimits {
+            max_table_cells,
+            ..Default::default()
+        })
+    }
 
     #[test]
     fn rowspan_reserves_column() {
@@ -243,7 +300,7 @@ mod tests {
             ],
             vec![SpanCell::new("Bob", 1, 1), SpanCell::new("20", 1, 1)],
         ];
-        let grid = flatten_spanned_rows(&rows);
+        let grid = flatten_spanned_rows(&rows, &mut budget(100)).expect("grid fits the budget");
         assert_eq!(grid[0], vec!["Alpha", "Alice", "10"]);
         assert_eq!(grid[1], vec!["", "Bob", "20"]);
     }
@@ -258,7 +315,7 @@ mod tests {
                 SpanCell::new("Blower", 1, 1),
             ],
         ];
-        let grid = flatten_spanned_rows(&rows);
+        let grid = flatten_spanned_rows(&rows, &mut budget(100)).expect("grid fits the budget");
         assert_eq!(grid[0], vec!["Fuse", "", "Circuit"]);
         assert_eq!(grid[1], vec!["101", "40A", "Blower"]);
     }
@@ -275,7 +332,7 @@ mod tests {
                 SpanCell::new("c", 1, 1),
             ],
         ];
-        let grid = flatten_spanned_rows(&rows);
+        let grid = flatten_spanned_rows(&rows, &mut budget(100)).expect("grid fits the budget");
         assert_eq!(grid[0], vec!["Header", "", ""]);
         assert_eq!(grid[1], vec!["a", "b", "c"]);
     }
@@ -388,7 +445,7 @@ mod tests {
             (0u32, 1u32, 1u32, "Header".to_string()),
             (2u32, 1u32, 1u32, "Orphan".to_string()),
         ];
-        let grid = flatten_positioned_cells(1, cells.into_iter());
+        let grid = flatten_positioned_cells(1, cells.into_iter(), &mut budget(100)).expect("grid fits the budget");
         assert_eq!(grid.len(), 3, "overflow row must grow the grid, not clamp into row 0");
         assert_eq!(grid[0], vec!["Header"]);
         assert_eq!(grid[1], vec![""]);
@@ -401,7 +458,7 @@ mod tests {
             vec![SpanCell::new("a", 1, 1), SpanCell::new("b", 1, 1)],
             vec![SpanCell::new("c", 1, 1), SpanCell::new("d", 1, 1)],
         ];
-        let grid = flatten_spanned_rows(&rows);
+        let grid = flatten_spanned_rows(&rows, &mut budget(100)).expect("grid fits the budget");
         assert_eq!(grid, vec![vec!["a", "b"], vec!["c", "d"]]);
     }
 
@@ -417,7 +474,8 @@ mod tests {
             (1u32, 1u32, 1u32, false, "Alice".to_string()),
             (2u32, 1u32, 1u32, false, "Bob".to_string()),
         ];
-        let (dense, grid) = flatten_positioned_cells_with_roles(3, cells.into_iter());
+        let (dense, grid) =
+            flatten_positioned_cells_with_roles(3, cells.into_iter(), &mut budget(100)).expect("grid fits the budget");
 
         assert_eq!(
             dense,
@@ -461,7 +519,8 @@ mod tests {
             (0u32, 1u32, 1u32, false, "next".to_string()),
             (1u32, 1u32, 1u32, false, "last".to_string()),
         ];
-        let (dense, grid) = flatten_positioned_cells_with_roles(2, cells.into_iter());
+        let (dense, grid) =
+            flatten_positioned_cells_with_roles(2, cells.into_iter(), &mut budget(100)).expect("grid fits the budget");
 
         assert_eq!(dense, vec![vec!["tall", "next"], vec!["", "last"]]);
         assert_eq!((grid.rows, grid.cols), (2, 2));
@@ -479,13 +538,67 @@ mod tests {
             (1u32, 1u32, 1u32, false, "40A".to_string()),
             (1u32, 1u32, 1u32, false, "Blower".to_string()),
         ];
-        let (dense, _) = flatten_positioned_cells_with_roles(2, cells.clone().into_iter());
+        let (dense, _) = flatten_positioned_cells_with_roles(2, cells.clone().into_iter(), &mut budget(100))
+            .expect("grid fits the budget");
         let plain = flatten_positioned_cells(
             2,
             cells
                 .into_iter()
                 .map(|(row, row_span, col_span, _, content)| (row, row_span, col_span, content)),
-        );
+            &mut budget(100),
+        )
+        .expect("grid fits the budget");
         assert_eq!(dense, plain);
+    }
+
+    #[test]
+    fn should_refuse_spans_that_imply_more_cells_than_the_budget() {
+        let cells = vec![
+            (0u32, 1u32, 8u32, "wide".to_string()),
+            (1u32, 1u32, 1u32, "a".to_string()),
+        ];
+        let error = flatten_positioned_cells(2, cells.into_iter(), &mut budget(10)).expect_err("16 cells exceed 10");
+        assert!(
+            matches!(error, SecurityError::TooManyCells { max: 10, .. }),
+            "{error:?}"
+        );
+
+        let rows = vec![vec![SpanCell::new("wide", 1, 8)], vec![SpanCell::new("a", 1, 1)]];
+        let error = flatten_spanned_rows(&rows, &mut budget(10)).expect_err("16 cells exceed 10");
+        assert!(
+            matches!(error, SecurityError::TooManyCells { max: 10, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn should_refuse_a_row_count_or_row_index_past_the_budget() {
+        let error = flatten_positioned_cells(11, std::iter::empty(), &mut budget(10)).expect_err("11 rows");
+        assert!(
+            matches!(error, SecurityError::TooManyCells { cells: 11, max: 10 }),
+            "{error:?}"
+        );
+
+        let cells = std::iter::once((u32::MAX, 1, 1, "far".to_string()));
+        let error = flatten_positioned_cells(1, cells, &mut budget(10)).expect_err("row index past the budget");
+        assert!(
+            matches!(error, SecurityError::TooManyCells { max: 10, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn should_charge_the_padded_grid_across_tables() {
+        let mut shared = budget(10);
+        let cells = || {
+            vec![
+                (0u32, 1u32, 3u32, "wide".to_string()),
+                (1u32, 1u32, 1u32, "a".to_string()),
+            ]
+        };
+        let first = flatten_positioned_cells(2, cells().into_iter(), &mut shared).expect("6 of 10 cells");
+        assert_eq!(first, vec![vec!["wide", "", ""], vec!["a", "", ""]]);
+        assert_eq!(shared.remaining_table_cells(), 4);
+        flatten_positioned_cells(2, cells().into_iter(), &mut shared).expect_err("6 more cells exceed 10");
     }
 }

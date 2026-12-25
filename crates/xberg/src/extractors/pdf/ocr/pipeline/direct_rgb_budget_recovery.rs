@@ -69,7 +69,7 @@ fn certified_rgb_document(
 ) -> crate::Result<bool> {
     let limits = ocr.security_limits.clone().unwrap_or_default();
     let mut budget = SecurityBudget::from_config(config);
-    let mut context = super::XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref());
+    let mut context = super::XObjectRecoveryContext::with_budget(&mut budget, config.runtime.cancel_token.as_ref());
     for page in 0..page_count {
         context.check_cancelled()?;
         if !super::super::document::budget_recovery_preserves_native(config, (page + 1) as u32)
@@ -517,7 +517,7 @@ mod tests {
         let mut config = configuration();
         let mut token = crate::cancellation::CancellationToken::new();
         token.pdf_page_limit = Some(1);
-        config.cancel_token = Some(token);
+        config.runtime.cancel_token = Some(token);
         let limited = try_recovery(Some(&two_page), &config, None, &failed)
             .await
             .expect("the direct recovery does not fail")

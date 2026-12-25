@@ -524,6 +524,22 @@ impl Default for TesseractBackend {
     }
 }
 
+/// Run `run` with the page-orientation classifier of the read set to `acceleration`.
+fn with_orientation_acceleration<T>(
+    acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
+    run: impl FnOnce() -> T,
+) -> T {
+    #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
+    {
+        crate::doc_orientation::detector::ORIENTATION_ACCELERATION.sync_scope(acceleration, run)
+    }
+    #[cfg(not(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32"))))]
+    {
+        let _ = acceleration;
+        run()
+    }
+}
+
 /// Convert a backend-internal [`crate::types::OcrTable`] into the public
 /// [`crate::types::Table`], assigning a deterministic `table_id`.
 ///
@@ -567,10 +583,9 @@ impl Plugin for TesseractBackend {
 
     fn shutdown(&self) -> Result<()> {
         if let Some(processor) = self.processor.get() {
-            processor.clear_cache().map_err(|e| crate::XbergError::Plugin {
-                message: format!("Failed to clear Tesseract cache: {}", e),
-                plugin_name: "tesseract".to_string(),
-            })
+            processor
+                .clear_cache()
+                .map_err(|e| crate::XbergError::cache(format!("Failed to clear Tesseract cache: {}", e)))
         } else {
             Ok(())
         }
@@ -790,6 +805,7 @@ impl TesseractBackend {
         let tess_config = self.config_to_tesseract(config);
         let tess_config_clone = tess_config.clone();
         let output_format = config.output_format.clone();
+        let acceleration = config.acceleration.clone();
 
         let processor = Arc::clone(self.processor()?);
 
@@ -819,16 +835,18 @@ impl TesseractBackend {
             }
             let run = || {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    MIXED_PDF_KHMER_RETRY.sync_scope(khmer_retry, || {
-                        super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
-                            super::processor::TURNED_PAGE_ONLY.sync_scope(turned_page_only, || {
-                                processor.process_source_with_retry(
-                                    image_bytes.source(),
-                                    &tess_config_clone,
-                                    output_format,
-                                    policy,
-                                    retry_threshold,
-                                )
+                    with_orientation_acceleration(acceleration, || {
+                        MIXED_PDF_KHMER_RETRY.sync_scope(khmer_retry, || {
+                            super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
+                                super::processor::TURNED_PAGE_ONLY.sync_scope(turned_page_only, || {
+                                    processor.process_source_with_retry(
+                                        image_bytes.source(),
+                                        &tess_config_clone,
+                                        output_format,
+                                        policy,
+                                        retry_threshold,
+                                    )
+                                })
                             })
                         })
                     })
@@ -848,9 +866,11 @@ impl TesseractBackend {
         #[cfg(not(target_arch = "wasm32"))]
         let ocr_result = tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(operation))
             .await
-            .map_err(|e| crate::XbergError::Plugin {
-                message: format!("Tesseract task panicked or caught foreign exception: {}", e),
-                plugin_name: "tesseract".to_string(),
+            .map_err(|e| {
+                crate::XbergError::runtime_with_source(
+                    format!("Tesseract task panicked or caught foreign exception: {}", e),
+                    e,
+                )
             })?;
         #[cfg(target_arch = "wasm32")]
         let ocr_result = operation();
@@ -877,7 +897,7 @@ impl TesseractBackend {
         if tess_config.known_full_page_scan
             && tess_config.psm == crate::ocr::types::PSMMode::SingleBlock as u8
             && ocr_result.tables.is_empty()
-            && processing_warnings.is_empty()
+            && crate::ocr_metadata_keys::is_clean_read(&processing_warnings)
             && let Some(elements) = ocr_result.ocr_elements.as_deref()
             && let Some(document) = ocr_result.internal_document.as_mut()
             && let [element] = document.elements.as_mut_slice()
@@ -969,6 +989,7 @@ impl OcrBackend for TesseractBackend {
         let tess_config = self.config_to_tesseract(config);
         let tess_config_clone = tess_config.clone();
         let output_format = config.output_format.clone();
+        let acceleration = config.acceleration.clone();
 
         let processor = Arc::clone(self.processor()?);
         let path_str = path.to_string_lossy().to_string();
@@ -990,8 +1011,10 @@ impl OcrBackend for TesseractBackend {
                 return Err(crate::ocr::error::OcrError::ProcessingFailed(error.to_string()));
             }
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
-                    processor.process_image_file(&path_str, &tess_config_clone, output_format, retry_threshold)
+                with_orientation_acceleration(acceleration, || {
+                    super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
+                        processor.process_image_file(&path_str, &tess_config_clone, output_format, retry_threshold)
+                    })
                 })
             }))
             .unwrap_or_else(|_| {
@@ -1003,9 +1026,11 @@ impl OcrBackend for TesseractBackend {
         #[cfg(not(target_arch = "wasm32"))]
         let ocr_result = tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(operation))
             .await
-            .map_err(|e| crate::XbergError::Plugin {
-                message: format!("Tesseract task panicked or caught foreign exception: {}", e),
-                plugin_name: "tesseract".to_string(),
+            .map_err(|e| {
+                crate::XbergError::runtime_with_source(
+                    format!("Tesseract task panicked or caught foreign exception: {}", e),
+                    e,
+                )
             })?;
         #[cfg(target_arch = "wasm32")]
         let ocr_result = operation();
@@ -1363,6 +1388,18 @@ fn warnings_from_ocr_metadata(
         );
     }
 
+    if metadata
+        .get(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        crate::core::diagnostics::push_warning(
+            &mut warnings,
+            "tesseract",
+            crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING,
+        );
+    }
+
     let count = |key| metadata.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0);
     let kept_lines = count(DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY);
     let removed_lines = count(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY).saturating_sub(kept_lines);
@@ -1454,6 +1491,7 @@ fn restore_recognition_markers(additional: &mut AHashMap<Cow<'static, str>, serd
 fn strip_ocr_scratch_metadata_keys(metadata: &mut std::collections::HashMap<String, serde_json::Value>) {
     metadata.remove(WORD_ITERATOR_SKIPPED_COUNT_METADATA_KEY);
     metadata.remove(AUTO_ROTATE_UNAVAILABLE_METADATA_KEY);
+    metadata.remove(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY);
     metadata.remove(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
     metadata.remove(DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY);
     metadata.remove(crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY);
@@ -1493,7 +1531,76 @@ fn is_compact_cjk_char(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Report a test whose English model is absent. Panics when `XBERG_REQUIRE_TESSDATA=1`.
+    #[allow(clippy::print_stderr)]
+    pub(super) fn require_or_skip_tessdata(what: &str) {
+        assert!(
+            std::env::var_os("XBERG_REQUIRE_TESSDATA").is_none_or(|value| value != "1"),
+            "XBERG_REQUIRE_TESSDATA=1 but {what} is unavailable"
+        );
+        eprintln!("SKIP: {what} is unavailable (set XBERG_REQUIRE_TESSDATA=1 to fail instead)");
+    }
+
     use super::*;
+
+    #[cfg(all(auto_rotate, not(target_arch = "wasm32")))]
+    #[test]
+    fn the_orientation_acceleration_holds_for_the_run_only() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+        use crate::doc_orientation::detector::scoped_orientation_acceleration;
+        let cuda = AccelerationConfig {
+            provider: ExecutionProviderType::Cuda,
+            device_id: 3,
+        };
+
+        let inside = with_orientation_acceleration(Some(cuda.clone()), scoped_orientation_acceleration);
+
+        assert_eq!(inside, Some(cuda));
+        assert_eq!(scoped_orientation_acceleration(), None);
+    }
+
+    /// Both entries of the backend run the orientation classifier of the configured acceleration.
+    #[cfg(all(auto_rotate, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn auto_rotate_reads_use_the_detector_of_the_configured_acceleration() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+        use crate::doc_orientation::detector::{clear_tesseract_detectors, install_counting_tesseract_detector};
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ocr_numeral_noise_2851/noise.png");
+        let png = std::fs::read(&path).expect("the page fixture is committed");
+        let acceleration = AccelerationConfig {
+            provider: ExecutionProviderType::Cuda,
+            device_id: 7,
+        };
+        let config = OcrConfig {
+            auto_rotate: Some(true),
+            acceleration: Some(acceleration.clone()),
+            tesseract_config: Some(crate::types::TesseractConfig {
+                use_cache: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let backend = TesseractBackend::new();
+
+        let runs = install_counting_tesseract_detector(&acceleration);
+        if let Err(error) = backend.process_image(&png, &config).await {
+            require_or_skip_tessdata(&format!("an English read ({error})"));
+            return;
+        }
+        let after_bytes = runs.load(SeqCst);
+        assert!(after_bytes > 0, "the bytes entry ran another detector");
+
+        backend
+            .process_image_file(&path, &config)
+            .await
+            .expect("the file entry reads the page");
+        assert!(runs.load(SeqCst) > after_bytes, "the file entry ran another detector");
+        clear_tesseract_detectors();
+    }
 
     /// The probe's historical request: English only.
     fn eng() -> Vec<String> {
@@ -1753,10 +1860,7 @@ mod tests {
     #[test]
     fn query_available_languages_resolves_the_same_tessdata_directory_the_real_job_uses_under_pdf_ocr() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!(
-                "skipping: no real eng.traineddata found in a sibling xberg-tesseract build \
-                 OUT_DIR; this environment did not build xberg-tesseract the way this test expects"
-            );
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -1798,10 +1902,7 @@ mod tests {
     #[test]
     fn query_available_languages_prefers_the_configured_tessdata_path_over_tessdata_prefix() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!(
-                "skipping: no real eng.traineddata in a sibling xberg-tesseract build OUT_DIR; \
-                 this environment did not build xberg-tesseract the way this test expects"
-            );
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -1845,7 +1946,7 @@ mod tests {
     #[test]
     fn the_language_memo_is_keyed_by_the_configured_tessdata_path() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!("skipping: no real eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -1896,10 +1997,7 @@ mod tests {
     #[test]
     fn production_call_sites_read_tessdata_prefix_and_xberg_cache_dir() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!(
-                "skipping: no real eng.traineddata found in a sibling xberg-tesseract build \
-                 OUT_DIR; this environment did not build xberg-tesseract the way this test expects"
-            );
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -2410,6 +2508,26 @@ mod tests {
         assert!(!resolved_result_cache(true, Some(false)).await);
     }
 
+    /// The hOCR capture of a region read is not part of a cached result, so the read that asks for
+    /// it is uncached whatever the request says, and both modes read the same text. ~keep
+    #[tokio::test]
+    async fn a_region_capture_read_is_uncached_in_both_request_modes() {
+        for request_use_cache in [false, true] {
+            for key in ["source_region_reconciliation", "source_region_recovery"] {
+                let ocr_config = OcrConfig {
+                    backend: "tesseract".to_string(),
+                    backend_options: Some(serde_json::json!({ (key): true })),
+                    ..Default::default()
+                };
+                let cached = crate::core::extractor::cacheability::with_ocr_request(None, request_use_cache, async {
+                    TesseractBackend::new().config_to_tesseract(&ocr_config).use_cache
+                })
+                .await;
+                assert!(!cached, "use_cache={request_use_cache} {key}");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn nested_request_scope_cannot_reenable_a_disabled_result_cache() {
         let ocr_config = OcrConfig {
@@ -2607,7 +2725,7 @@ mod tests {
         let custom_tess_config = crate::types::TesseractConfig {
             language: vec!["eng".to_string()],
             psm: Some(6),
-            output_format: "markdown".to_string(),
+            output_format: crate::types::TesseractOutputFormat::Markdown,
             oem: 1,
             min_confidence: 80.0,
             preprocessing: Some(preprocessing.clone()),
@@ -2970,6 +3088,30 @@ mod tests {
         assert!(metadata.is_empty(), "{metadata:?}");
     }
 
+    #[test]
+    fn a_failed_orientation_check_warns_with_the_model_name_and_leaves_the_metadata() {
+        let mut metadata = std::collections::HashMap::from([(
+            crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY.to_string(),
+            serde_json::Value::Bool(true),
+        )]);
+
+        let warnings = warnings_from_ocr_metadata(&metadata);
+
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| (warning.source.as_ref(), warning.message.as_ref()))
+                .collect::<Vec<_>>(),
+            [(
+                "tesseract",
+                "auto_rotate was requested, but the page-orientation model PP-LCNet_x1_0_doc_ori was not \
+                 available or failed, so the image was OCR'd without rotation"
+            )]
+        );
+        strip_ocr_scratch_metadata_keys(&mut metadata);
+        assert!(metadata.is_empty(), "{metadata:?}");
+    }
+
     /// #354: `auto_rotate_unavailable` is pipeline plumbing consumed by
     /// `warnings_from_ocr_metadata` -- it must not survive into the
     /// user-visible metadata map that becomes `Metadata::additional`.
@@ -3228,7 +3370,7 @@ mod probe_tests {
                 std::fs::read(std::path::Path::new(&home).join(".cache/xberg/tessdata/fast/eng.traineddata")).ok()
             });
         let Some(model) = model else {
-            eprintln!("skipped: no English tessdata model available");
+            super::tests::require_or_skip_tessdata("an English tessdata model");
             return;
         };
         std::fs::write(tessdata.path().join("eng.traineddata"), model).expect("write the English model");

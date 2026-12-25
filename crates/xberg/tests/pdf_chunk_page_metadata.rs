@@ -22,7 +22,6 @@ use xberg::core::config::{ChunkingConfig, ExtractionConfig};
 #[test]
 fn chunks_from_multi_page_pdf_all_have_page_metadata() {
     if skip_if_missing("pdf/multi_page.pdf") {
-        eprintln!("skipping: fixture pdf/multi_page.pdf not found");
         return;
     }
 
@@ -68,7 +67,6 @@ fn chunks_from_multi_page_pdf_all_have_page_metadata() {
 #[test]
 fn chunks_from_multi_page_pdf_have_monotonic_page_numbers() {
     if skip_if_missing("pdf/multi_page.pdf") {
-        eprintln!("skipping: fixture pdf/multi_page.pdf not found");
         return;
     }
 

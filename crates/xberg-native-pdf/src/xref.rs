@@ -7,6 +7,7 @@
 //! cross-reference streams (PDF 1.5+).
 
 use crate::error::{Error, Result};
+use crate::limits::ResourceLimits;
 use crate::object::Object;
 use crate::parser::parse_object;
 use std::collections::{HashMap, HashSet};
@@ -273,6 +274,15 @@ pub fn find_xref_offset<R: Read + Seek>(reader: &mut R) -> Result<u64> {
     Err(Error::InvalidXref)
 }
 
+/// [`parse_xref`] with the limits that bound each cross-reference stream decode.
+pub(crate) fn parse_xref_with_limits<R: Read + Seek>(
+    reader: &mut R,
+    offset: u64,
+    limits: &ResourceLimits,
+) -> Result<CrossRefTable> {
+    parse_xref_iterative(reader, offset, limits)
+}
+
 /// Parse the cross-reference table at the given byte offset.
 ///
 /// Automatically detects whether this is a traditional xref table or
@@ -282,7 +292,7 @@ pub fn find_xref_offset<R: Read + Seek>(reader: &mut R) -> Result<u64> {
 ///
 /// Returns `Error::InvalidXref` if parsing fails for both formats.
 pub fn parse_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<CrossRefTable> {
-    parse_xref_iterative(reader, offset)
+    parse_xref_iterative(reader, offset, &ResourceLimits::default())
 }
 
 /// Extract /Length value from raw bytes of an xref stream object header.
@@ -388,6 +398,9 @@ fn find_actual_xref_offset<R: Read + Seek>(reader: &mut R, offset: u64) -> Resul
 /// and letting the caller reconstruct the table from the file body.
 const MAX_XREF_CHAIN: usize = 1000;
 
+/// Most entries one cross-reference stream may declare, and most the merged table may hold.
+const MAX_XREF_ENTRIES: usize = 8 * 1024 * 1024;
+
 /// Reads a /Prev or /XRefStm trailer value as a byte offset. Producers write
 /// these as Real numbers or indirect references to an integer object; both are
 /// accepted, and a negative or non-finite value is rejected rather than wrapped.
@@ -415,7 +428,36 @@ fn xref_pointer<R: Read + Seek>(reader: &mut R, table: &CrossRefTable, value: &O
 /// Uses a `HashSet` of visited offsets to detect circular /Prev chains instead of
 /// an arbitrary depth limit. This supports PDFs with hundreds of incremental saves
 /// (e.g., 177+ /Prev links) without falling back to expensive full-file reconstruction.
-fn parse_xref_iterative<R: Read + Seek>(reader: &mut R, start_offset: u64) -> Result<CrossRefTable> {
+fn parse_xref_iterative<R: Read + Seek>(
+    reader: &mut R,
+    start_offset: u64,
+    limits: &ResourceLimits,
+) -> Result<CrossRefTable> {
+    parse_xref_chain(reader, start_offset, MAX_XREF_ENTRIES, limits)
+}
+
+/// Merges one older section into `result`, failing once the table holds more than `max_entries`.
+fn merge_section(result: &mut Option<CrossRefTable>, section: CrossRefTable, max_entries: usize) -> Result<()> {
+    let merged = match result {
+        Some(table) => {
+            table.merge_from(section);
+            table
+        }
+        None => result.insert(section),
+    };
+    if merged.len() > max_entries {
+        tracing::warn!(limit = max_entries, "merged xref table too large, abandoning traversal");
+        return Err(Error::InvalidXref);
+    }
+    Ok(())
+}
+
+fn parse_xref_chain<R: Read + Seek>(
+    reader: &mut R,
+    start_offset: u64,
+    max_entries: usize,
+    limits: &ResourceLimits,
+) -> Result<CrossRefTable> {
     let mut visited = HashSet::new();
     let mut offset = start_offset;
     let mut result_xref: Option<CrossRefTable> = None;
@@ -456,7 +498,7 @@ fn parse_xref_iterative<R: Read + Seek>(reader: &mut R, start_offset: u64) -> Re
             tracing::debug!(offset = actual_offset, "detected traditional xref");
             parse_traditional_xref(reader, actual_offset)?
         } else if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-            match parse_xref_stream(reader, actual_offset) {
+            match parse_xref_stream(reader, actual_offset, limits) {
                 Ok(xref) => xref,
                 Err(error) => {
                     crate::error::trace_recovery("parse_xref_stream", &error);
@@ -498,10 +540,7 @@ fn parse_xref_iterative<R: Read + Seek>(reader: &mut R, start_offset: u64) -> Re
             .and_then(|o| xref_pointer(reader, &xref, o));
 
         // Merge: most recent xref entries take priority over older ones ~keep
-        match &mut result_xref {
-            Some(result) => result.merge_from(xref),
-            None => result_xref = Some(xref),
-        }
+        merge_section(&mut result_xref, xref, max_entries)?;
 
         // Merge the /XRefStm supplement AFTER the classic table, so the classic
         // entries win for any object listed in both (per §7.5.8.4). Parsed
@@ -511,13 +550,11 @@ fn parse_xref_iterative<R: Read + Seek>(reader: &mut R, start_offset: u64) -> Re
         if let Some(stm_off) = xrefstm_offset
             && visited.insert(stm_off)
         {
-            match find_actual_xref_offset(reader, stm_off).and_then(|actual| parse_xref_stream(reader, actual)) {
+            match find_actual_xref_offset(reader, stm_off).and_then(|actual| parse_xref_stream(reader, actual, limits))
+            {
                 Ok(stm_xref) => {
                     tracing::debug!(offset = stm_off, "merged /XRefStm supplement");
-                    match &mut result_xref {
-                        Some(result) => result.merge_from(stm_xref),
-                        None => result_xref = Some(stm_xref),
-                    }
+                    merge_section(&mut result_xref, stm_xref, max_entries)?;
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -756,7 +793,7 @@ fn parse_traditional_xref<R: Read + Seek>(reader: &mut R, offset: u64) -> Result
 /// - Field 1: Entry type (0=free, 1=uncompressed, 2=compressed)
 /// - Field 2: Offset (type 1) or stream object number (type 2)
 /// - Field 3: Generation (type 1) or index within stream (type 2)
-fn parse_xref_stream<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<CrossRefTable> {
+fn parse_xref_stream<R: Read + Seek>(reader: &mut R, offset: u64, limits: &ResourceLimits) -> Result<CrossRefTable> {
     use crate::lexer::token;
 
     reader.seek(SeekFrom::Start(offset))?;
@@ -928,11 +965,10 @@ fn parse_xref_stream<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<Cros
     };
 
     // Each entry costs a map slot, so the declared entry count is bounded before the stream is decoded. ~keep
-    const MAX_XREF_STREAM_ENTRIES: u64 = 8 * 1024 * 1024;
     let declared_entries: u64 = index_ranges.iter().map(|&(_, count)| u64::from(count)).sum();
-    if declared_entries > MAX_XREF_STREAM_ENTRIES || declared_entries > u64::from(size) {
+    if declared_entries > MAX_XREF_ENTRIES as u64 || declared_entries > u64::from(size) {
         return Err(Error::InvalidPdf(format!(
-            "xref stream declares {declared_entries} entries (/Size {size}, limit {MAX_XREF_STREAM_ENTRIES})"
+            "xref stream declares {declared_entries} entries (/Size {size}, limit {MAX_XREF_ENTRIES})"
         )));
     }
 
@@ -966,12 +1002,14 @@ fn parse_xref_stream<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<Cros
                 &filter_names,
                 &stages,
                 Some(expected_size),
+                limits,
             )?,
             None => crate::decoders::decode_stream_with_params_and_expected_size(
                 &stream_data,
                 &filter_names,
                 shared_params.as_ref(),
                 expected_size,
+                limits,
             )?,
         }
     } else {
@@ -1081,44 +1119,20 @@ fn split_lines_bytes(bytes: &[u8]) -> Vec<&[u8]> {
 ///
 /// Standard .lines() only handles LF and CRLF, but some PDFs use
 /// standalone CR (Mac-style line endings). This function handles all three.
-fn split_lines(text: &str) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current_line = String::new();
-
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
-
-    while i < chars.len() {
-        match chars[i] {
-            '\r' => {
-                if i + 1 < chars.len() && chars[i + 1] == '\n' {
-                    lines.push(current_line.clone());
-                    current_line.clear();
-                    i += 2;
-                } else {
-                    lines.push(current_line.clone());
-                    current_line.clear();
-                    i += 1;
-                }
-            }
-            '\n' => {
-                lines.push(current_line.clone());
-                current_line.clear();
-                i += 1;
-            }
-            ch => {
-                current_line.push(ch);
-                i += 1;
-            }
+fn split_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
         }
-    }
-
-    // Don't forget the last line if it doesn't end with a line ending ~keep
-    if !current_line.is_empty() {
-        lines.push(current_line);
-    }
-
-    lines
+        let Some(end) = rest.find(['\r', '\n']) else {
+            return Some(std::mem::take(&mut rest));
+        };
+        let line = &rest[..end];
+        let ending = if rest[end..].starts_with("\r\n") { 2 } else { 1 };
+        rest = &rest[end + ending..];
+        Some(line)
+    })
 }
 
 /// Read a line from a BufReader, handling all PDF line ending styles (LF, CRLF, CR).
@@ -1329,7 +1343,7 @@ mod tests {
         let pdf = xref_stream_bytes("/Size 4000000000", 3_000_000);
 
         XREF_STREAM_DECODES.set(0);
-        let error = parse_xref_stream(&mut Cursor::new(pdf), 0).unwrap_err();
+        let error = parse_xref_stream(&mut Cursor::new(pdf), 0, &ResourceLimits::default()).unwrap_err();
 
         assert_eq!(
             XREF_STREAM_DECODES.get(),
@@ -1343,7 +1357,7 @@ mod tests {
     fn xref_stream_index_counts_beyond_size_are_rejected() {
         let pdf = xref_stream_bytes("/Size 2 /Index [0 3]", 3);
 
-        let error = parse_xref_stream(&mut Cursor::new(pdf), 0).unwrap_err();
+        let error = parse_xref_stream(&mut Cursor::new(pdf), 0, &ResourceLimits::default()).unwrap_err();
 
         assert!(error.to_string().contains("declares 3 entries"), "{error}");
     }
@@ -1353,7 +1367,7 @@ mod tests {
         let pdf = xref_stream_bytes("/Size 3", 3);
 
         XREF_STREAM_DECODES.set(0);
-        let table = parse_xref_stream(&mut Cursor::new(pdf), 0).unwrap();
+        let table = parse_xref_stream(&mut Cursor::new(pdf), 0, &ResourceLimits::default()).unwrap();
 
         assert_eq!(table.len(), 3);
         assert_eq!(
@@ -1361,6 +1375,29 @@ mod tests {
             1,
             "the decode counter must see an accepted stream"
         );
+    }
+
+    #[test]
+    fn a_lowered_size_limit_is_applied_to_an_xref_stream_decode() {
+        let rows = [1u8, 0].repeat(3);
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut encoder, &rows).unwrap();
+        let encoded = encoder.finish().unwrap();
+        let mut pdf = format!(
+            "5 0 obj\n<< /Type /XRef /W [1 1 0] /Size 3 /Filter /FlateDecode /Length {} >>\nstream\n",
+            encoded.len()
+        )
+        .into_bytes();
+        pdf.extend_from_slice(&encoded);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+
+        let table = parse_xref_with_limits(&mut Cursor::new(pdf.clone()), 0, &ResourceLimits::default()).unwrap();
+        assert_eq!(table.len(), 3);
+
+        let limits = ResourceLimits::default().with_max_decompressed_size(4);
+        let error = parse_xref_with_limits(&mut Cursor::new(pdf), 0, &limits).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("decoded_bytes limit exceeded: 5 > 4"), "{message}");
     }
 
     #[test]
@@ -1520,7 +1557,7 @@ mod tests {
         pdf.extend_from_slice(trailer.as_bytes());
 
         let mut cursor = Cursor::new(pdf);
-        let table = parse_xref_iterative(&mut cursor, off_classic as u64).unwrap();
+        let table = parse_xref_iterative(&mut cursor, off_classic as u64, &ResourceLimits::default()).unwrap();
 
         // Object 1 from the classic table, object 2 ONLY from the /XRefStm. ~keep
         assert!(table.get(1).is_some(), "classic-table object 1 must resolve");
@@ -1547,7 +1584,7 @@ mod tests {
         let off2 = pdf.len();
         pdf.extend_from_slice(b"2 0 obj\n<< >>\nendobj\n");
         let newer = push_classic_section(&mut pdf, 2, off2, &format!("/Prev {older}.0"));
-        let table = parse_xref_iterative(&mut Cursor::new(pdf), newer as u64).unwrap();
+        let table = parse_xref_iterative(&mut Cursor::new(pdf), newer as u64, &ResourceLimits::default()).unwrap();
         assert!(table.get(2).is_some());
         assert!(
             table.get(1).is_some(),
@@ -1564,7 +1601,7 @@ mod tests {
         let off7 = pdf.len();
         pdf.extend_from_slice(format!("7 0 obj\n{older}\nendobj\n").as_bytes());
         let newer = push_classic_section(&mut pdf, 7, off7, "/Prev 7 0 R");
-        let table = parse_xref_iterative(&mut Cursor::new(pdf), newer as u64).unwrap();
+        let table = parse_xref_iterative(&mut Cursor::new(pdf), newer as u64, &ResourceLimits::default()).unwrap();
         assert!(
             table.get(1).is_some(),
             "object 1 lives only in the section named by an indirect /Prev"
@@ -1577,7 +1614,7 @@ mod tests {
         let off1 = pdf.len();
         pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog >>\nendobj\n");
         let only = push_classic_section(&mut pdf, 1, off1, "/Prev -5");
-        let table = parse_xref_iterative(&mut Cursor::new(pdf), only as u64).unwrap();
+        let table = parse_xref_iterative(&mut Cursor::new(pdf), only as u64, &ResourceLimits::default()).unwrap();
         assert_eq!(table.len(), 1);
     }
 
@@ -1590,7 +1627,32 @@ mod tests {
         for _ in 0..MAX_XREF_CHAIN + 50 {
             section = push_classic_section(&mut pdf, 1, off1, &format!("/Prev {section}"));
         }
-        assert!(parse_xref_iterative(&mut Cursor::new(pdf), section as u64).is_err());
+        assert!(parse_xref_iterative(&mut Cursor::new(pdf), section as u64, &ResourceLimits::default()).is_err());
+    }
+
+    #[test]
+    fn merged_table_size_is_bounded() {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let section = |pdf: &mut Vec<u8>, first: u32, trailer_extra: &str| {
+            let offset = pdf.len();
+            let entries = "0000000009 00000 n \n".repeat(3);
+            pdf.extend_from_slice(format!("xref\n{first} 3\n{entries}").as_bytes());
+            pdf.extend_from_slice(format!("trailer\n<< /Size 7 {trailer_extra} >>\n").as_bytes());
+            offset
+        };
+        let older = section(&mut pdf, 1, "");
+        let newer = section(&mut pdf, 4, &format!("/Prev {older}"));
+        let parse = |max| {
+            parse_xref_chain(
+                &mut Cursor::new(pdf.clone()),
+                newer as u64,
+                max,
+                &ResourceLimits::default(),
+            )
+        };
+
+        assert!(matches!(parse(4), Err(Error::InvalidXref)));
+        assert_eq!(parse(6).expect("six entries fit").len(), 6);
     }
 
     #[test]
@@ -1613,7 +1675,7 @@ mod tests {
         );
         pdf.extend_from_slice(&[1, 0, 9, 0, 1, 0, 10, 0]);
         pdf.extend_from_slice(b"\nendstream\nendobj\n");
-        let table = parse_xref_stream(&mut Cursor::new(pdf), off as u64).unwrap();
+        let table = parse_xref_stream(&mut Cursor::new(pdf), off as u64, &ResourceLimits::default()).unwrap();
         assert_eq!(table.get(u32::MAX).expect("boundary entry").offset, 9);
     }
 
@@ -1627,7 +1689,7 @@ mod tests {
         );
         pdf.extend_from_slice(&[1, 0, 9, 0]);
         pdf.extend_from_slice(b"\nendstream\nendobj\n");
-        let _ = parse_xref_stream(&mut Cursor::new(pdf), off as u64);
+        let _ = parse_xref_stream(&mut Cursor::new(pdf), off as u64, &ResourceLimits::default());
     }
 
     #[test]
@@ -1835,7 +1897,7 @@ mod tests {
     #[test]
     fn test_split_lines_mixed_endings() {
         let text = "line1\rline2\nline3\r\nline4";
-        let lines = split_lines(text);
+        let lines: Vec<&str> = split_lines(text).collect();
         assert_eq!(lines, vec!["line1", "line2", "line3", "line4"]);
     }
 
@@ -2063,31 +2125,31 @@ mod tests {
 
     #[test]
     fn test_split_lines_lf() {
-        let lines = split_lines("a\nb\nc");
+        let lines: Vec<&str> = split_lines("a\nb\nc").collect();
         assert_eq!(lines, vec!["a", "b", "c"]);
     }
 
     #[test]
     fn test_split_lines_cr() {
-        let lines = split_lines("a\rb\rc");
+        let lines: Vec<&str> = split_lines("a\rb\rc").collect();
         assert_eq!(lines, vec!["a", "b", "c"]);
     }
 
     #[test]
     fn test_split_lines_crlf() {
-        let lines = split_lines("a\r\nb\r\nc");
+        let lines: Vec<&str> = split_lines("a\r\nb\r\nc").collect();
         assert_eq!(lines, vec!["a", "b", "c"]);
     }
 
     #[test]
     fn test_split_lines_empty() {
-        let lines = split_lines("");
+        let lines: Vec<&str> = split_lines("").collect();
         assert!(lines.is_empty());
     }
 
     #[test]
     fn test_split_lines_single_line() {
-        let lines = split_lines("hello");
+        let lines: Vec<&str> = split_lines("hello").collect();
         assert_eq!(lines, vec!["hello"]);
     }
 

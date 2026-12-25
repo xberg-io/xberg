@@ -6,6 +6,7 @@ use super::super::annotation_utils::adjust_annotations_for_trim;
 use super::super::markdown_utils::{FootnoteRefHolder, PendingFootnoteRefs};
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;
@@ -800,14 +801,6 @@ impl Plugin for DjotExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content from Djot markup files with YAML frontmatter and table support"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -818,8 +811,8 @@ impl InternalDocumentExtractor for DjotExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -829,7 +822,6 @@ impl InternalDocumentExtractor for DjotExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let _ = config;
         let decoded = crate::utils::decode_markup_source(content);
         let decoded_lossily = decoded.replaced_characters;
         let text = decoded.text;
@@ -850,7 +842,10 @@ impl InternalDocumentExtractor for DjotExtractor {
         }
 
         let parser = Parser::new(&remaining_content);
-        let events: Vec<Event> = parser.collect();
+        let mut budget = SecurityBudget::from_config(config);
+        let events = parser
+            .map(|event| budget.step().map(|()| event))
+            .collect::<std::result::Result<Vec<Event>, _>>()?;
 
         let mut doc = Self::build_internal_document(&events);
         doc.mime_type = mime_type.to_string();
@@ -876,8 +871,12 @@ impl InternalDocumentExtractor for DjotExtractor {
         crate::core::path_resolver::extract_file_with_image_resolution(self, path, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["text/djot", "text/x-djot"]
+        &["text/x-djot"]
     }
 
     fn priority(&self) -> i32 {

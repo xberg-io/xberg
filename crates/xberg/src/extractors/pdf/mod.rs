@@ -50,6 +50,8 @@ mod outline_ocr;
 mod pages;
 #[cfg(all(feature = "pdf", feature = "pdf-pdfium", not(target_arch = "wasm32")))]
 mod pdfium_engine;
+#[cfg(all(feature = "pdf", feature = "pdf-pdfium", not(target_arch = "wasm32")))]
+pub(crate) use pdfium_engine::probe_binding as probe_pdfium_binding;
 #[cfg(feature = "layout-detection")]
 pub(crate) mod reading_order;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
@@ -60,6 +62,7 @@ mod unmapped_glyphs;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::plugins::extractor::BuiltinExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{ExtractionMethod, Metadata};
@@ -347,6 +350,7 @@ fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Opti
     crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
         content.to_shared(),
         configured_passwords(config),
+        crate::pdf::native::limits::config_native_limits(config),
     )
     .0
 }
@@ -379,6 +383,7 @@ fn open_native_document_with_page_limit(
     let (native_count, result) = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
         content,
         configured_passwords(config),
+        crate::pdf::native::limits::config_native_limits(config),
     );
     enforce_page_limit_with(&source, config, || native_count)?;
     Ok(PreopenedNativeDocument { result })
@@ -414,7 +419,7 @@ fn extract_outline_and_revision_data(
     let graph = crate::pdf::object_graph::NativeObjectGraph::new(document);
     let outline_entries = crate::pdf::bookmarks::extract_outline_entries(&graph, page_limit);
     let bookmark_uris = crate::pdf::bookmarks::extract_bookmarks_from_entries(&outline_entries);
-    let revisions = crate::pdf::xref_revisions::extract_pdf_xref_revisions(&document.source_bytes, &graph);
+    let revisions = crate::pdf::xref_revisions::extract_pdf_xref_revisions(document.source_bytes(), &graph);
     OutlineAndRevisionData {
         outline_entries,
         bookmark_uris,
@@ -422,9 +427,22 @@ fn extract_outline_and_revision_data(
     }
 }
 
+/// A cancelled extraction fails inside the native engine and the stages above it with their own
+/// errors, or those stages fall back and succeed without the content they could not read. Either
+/// way, report the cancellation.
+#[cfg(feature = "pdf")]
+fn report_cancellation<T>(result: Result<T>, config: &ExtractionConfig) -> Result<T> {
+    ensure_pdf_not_cancelled(config)?;
+    result
+}
+
 #[cfg(feature = "pdf")]
 fn pdf_page_limit(config: &ExtractionConfig) -> Option<usize> {
-    config.cancel_token.as_ref().and_then(|token| token.pdf_page_limit)
+    config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .and_then(|token| token.pdf_page_limit)
 }
 
 /// The passwords and page limit every reopen of the source bytes applies.
@@ -440,6 +458,7 @@ fn pdf_reopen(config: &ExtractionConfig) -> crate::pdf::native::PdfReopen {
             .and_then(|options| options.passwords.clone())
             .unwrap_or_default(),
         page_limit: pdf_page_limit(config),
+        limits: crate::pdf::native::limits::config_native_limits(config),
     }
 }
 
@@ -510,6 +529,7 @@ fn native_text_stopped_by_time_limit(config: &ExtractionConfig) -> bool {
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         config
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit)
@@ -523,7 +543,7 @@ fn native_text_stopped_by_time_limit(config: &ExtractionConfig) -> bool {
 
 #[cfg(feature = "pdf")]
 fn ensure_pdf_not_cancelled(config: &ExtractionConfig) -> Result<()> {
-    crate::cancellation::check_cancelled(config.cancel_token.as_ref())
+    crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())
 }
 
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -835,7 +855,11 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
         .unwrap_or(&[]);
     let mut native_document = match preopened_native {
         Some(preopened) => preopened.result?,
-        None => crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content, passwords)?,
+        None => crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(
+            content,
+            passwords,
+            crate::pdf::native::limits::config_native_limits(&config),
+        )?,
     };
     let page_limit = pdf_page_limit(&config);
     let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
@@ -843,8 +867,8 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     native_document.doc.set_read_styles(extracts_text_style(&config));
     #[cfg(all(test, feature = "tokio-runtime"))]
     {
-        source_mapping_tests::record_opened(&native_document.doc.source_bytes);
-        style_reading_tests::record_read(&native_document.doc.source_bytes, native_document.doc.reads_styles());
+        source_mapping_tests::record_opened(native_document.doc.source_bytes());
+        style_reading_tests::record_read(native_document.doc.source_bytes(), native_document.doc.reads_styles());
     }
     let OutlineAndRevisionData {
         outline_entries,
@@ -894,7 +918,7 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     ensure_pdf_not_cancelled(&config)?;
 
     Ok(NativeBlockingOutput {
-        source: std::mem::take(&mut native_document.doc.source_bytes),
+        source: native_document.doc.source_bytes().clone(),
         truncated_pages,
         #[cfg(feature = "tokio-runtime")]
         may_have_embedded_files,
@@ -1881,7 +1905,7 @@ async fn run_ocr_with_layout_pages(
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
     let owned_layout = if precomputed_layout_detections.is_none() || precomputed_layout_images.is_none() {
         if let Some(layout_config) = config.resolved_layout_config() {
-            let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+            let thread_budget = config.thread_budget();
             let default_security_limits = crate::extractors::security::SecurityLimits::default();
             let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
             match layout_runner::run_layout_for_ocr_with_pages(
@@ -1892,7 +1916,7 @@ async fn run_ocr_with_layout_pages(
                 config.images.as_ref(),
                 layout_pages,
                 pdf_reopen(config),
-                config.cancel_token.as_ref(),
+                config.runtime.cancel_token.as_ref(),
             )
             .await
             {
@@ -2080,14 +2104,20 @@ async fn run_ocr_with_layout_pages(
                 ))
                 .await?;
             #[cfg(feature = "formula-recognition")]
-            let (mut document, mut formulas) = (document, formulas);
+            let (mut document, mut formulas, mut usage) = (document, formulas, usage);
             #[cfg(feature = "formula-recognition")]
             if let (Some((images, detections)), Some(context)) =
                 (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
             {
-                let warnings =
-                    recognize_pdf_formula_regions(document.as_mut(), &mut formulas, images, detections, &context)
-                        .await?;
+                let warnings = recognize_pdf_formula_regions(
+                    document.as_mut(),
+                    &mut formulas,
+                    images,
+                    detections,
+                    &context,
+                    &mut usage,
+                )
+                .await?;
                 crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
             }
             return Ok((
@@ -2146,7 +2176,7 @@ async fn run_ocr_with_layout_pages(
             );
         }
         #[cfg(feature = "formula-recognition")]
-        let (mut pipeline_doc, mut pipeline_formulas) = (pipeline_doc, pipeline_formulas);
+        let (mut pipeline_doc, mut pipeline_formulas, mut llm_usage) = (pipeline_doc, pipeline_formulas, llm_usage);
         #[cfg(feature = "formula-recognition")]
         if let (Some((images, detections)), Some(context)) =
             (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
@@ -2157,6 +2187,7 @@ async fn run_ocr_with_layout_pages(
                 images,
                 detections,
                 &context,
+                &mut llm_usage,
             )
             .await?;
             crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
@@ -2242,13 +2273,20 @@ async fn run_ocr_with_layout_pages(
         );
     }
     #[cfg(feature = "formula-recognition")]
-    let (mut ocr_doc, mut formulas) = (ocr_doc, formulas);
+    let (mut ocr_doc, mut formulas, mut llm_usage) = (ocr_doc, formulas, llm_usage);
     #[cfg(feature = "formula-recognition")]
     if let (Some((images, detections)), Some(context)) =
         (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
     {
-        let warnings =
-            recognize_pdf_formula_regions(ocr_doc.as_mut(), &mut formulas, images, detections, &context).await?;
+        let warnings = recognize_pdf_formula_regions(
+            ocr_doc.as_mut(),
+            &mut formulas,
+            images,
+            detections,
+            &context,
+            &mut llm_usage,
+        )
+        .await?;
         crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
     }
     Ok((
@@ -2528,6 +2566,7 @@ fn pdf_page_sizes_pt(
     let reopen = crate::pdf::native::PdfReopen {
         passwords: reopen.passwords.clone(),
         page_limit: Some(page_count),
+        limits: reopen.limits.clone(),
     };
     let doc = reopen.open(content.clone()).ok()?;
     Some(
@@ -2633,7 +2672,7 @@ impl<'a> FormulaContext<'a> {
             vlm,
             content,
             reopen: pdf_reopen(config),
-            cancel_token: config.cancel_token.clone(),
+            cancel_token: config.runtime.cancel_token.clone(),
         })
     }
 
@@ -2651,7 +2690,8 @@ impl<'a> FormulaContext<'a> {
 /// [`assign_formula_slots`] for the rule). Recognized LaTeX replaces the
 /// text of paired slots. A region paired with nothing — for example on a
 /// scanned page whose OCR backend emits plain text only — becomes a new
-/// formula with its bbox in PDF points. Failures keep the existing text.
+/// formula with its bbox in PDF points. Failures keep the existing text. The usage of
+/// `formula_model: vlm` requests is appended to `llm_usage`.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 async fn recognize_pdf_formula_regions(
     ocr_doc: Option<&mut crate::types::internal::InternalDocument>,
@@ -2659,6 +2699,7 @@ async fn recognize_pdf_formula_regions(
     images: &[impl AsPageRgb],
     detections: &[crate::layout::DetectionResult],
     context: &FormulaContext<'_>,
+    llm_usage: &mut Vec<crate::types::LlmUsage>,
 ) -> Result<Vec<crate::types::ProcessingWarning>> {
     let pages = images
         .iter()
@@ -2675,7 +2716,7 @@ async fn recognize_pdf_formula_regions(
         page_count: images.len(),
         pages,
     };
-    recognize_pdf_formula_page_inputs(ocr_doc, formulas, &inputs, context).await
+    recognize_pdf_formula_page_inputs(ocr_doc, formulas, &inputs, context, llm_usage).await
 }
 
 /// Plans every page's regions, recognizes them all, then splices each page's answers. A formula
@@ -2688,6 +2729,7 @@ async fn recognize_pdf_formula_page_inputs(
     formulas: &mut Vec<crate::types::Formula>,
     inputs: &FormulaPageInputs<'_>,
     context: &FormulaContext<'_>,
+    llm_usage: &mut Vec<crate::types::LlmUsage>,
 ) -> Result<Vec<crate::types::ProcessingWarning>> {
     if context.model.is_none() {
         if context.layout.formula_model == Some(crate::core::config::layout::FormulaModel::Vlm) {
@@ -2696,7 +2738,7 @@ async fn recognize_pdf_formula_page_inputs(
         return Ok(Vec::new());
     }
     let plans = FormulaPlanner::new(ocr_doc.as_deref(), formulas.as_slice(), context, inputs.page_count).plan(inputs);
-    let mut answers = recognize_formula_jobs(&plans, context).await?.into_iter();
+    let mut answers = recognize_formula_jobs(&plans, context, llm_usage).await?.into_iter();
     let mut splice = FormulaSplice {
         demote_unanswered: context.reads_with_vlm(),
         ..FormulaSplice::default()
@@ -3001,11 +3043,12 @@ type FormulaAnswer = std::result::Result<Option<String>, String>;
 async fn recognize_formula_jobs(
     plans: &[FormulaPagePlan<'_>],
     context: &FormulaContext<'_>,
+    #[cfg_attr(not(feature = "liter-llm"), allow(unused_variables))] llm_usage: &mut Vec<crate::types::LlmUsage>,
 ) -> Result<Vec<FormulaAnswer>> {
     // Without `liter-llm`, `validate_backend` refuses `formula_model: vlm`.
     #[cfg(feature = "liter-llm")]
     if let Some(vlm) = context.vlm {
-        return Ok(ask_vlm_formulas(plans, context, vlm).await);
+        return Ok(ask_vlm_formulas(plans, context, vlm, llm_usage).await);
     }
     recognize_formula_crops(plans, context).await
 }
@@ -3061,6 +3104,7 @@ async fn ask_vlm_formulas(
     plans: &[FormulaPagePlan<'_>],
     context: &FormulaContext<'_>,
     vlm: &crate::core::config::LlmConfig,
+    llm_usage: &mut Vec<crate::types::LlmUsage>,
 ) -> Vec<FormulaAnswer> {
     let jobs: Vec<(&FormulaPagePlan<'_>, &FormulaJob)> = plans
         .iter()
@@ -3085,7 +3129,10 @@ async fn ask_vlm_formulas(
     let answers = region_vlm::ask_vlm_many(region_vlm::VlmBatchKind::Formula, requests, vlm, concurrency).await;
     jobs.iter()
         .zip(answers)
-        .map(|(&(plan, job), (answer, vlm_ms))| accept_formula_answer(plan, job, answer, vlm_ms))
+        .map(|(&(plan, job), (answer, usage, vlm_ms))| {
+            llm_usage.extend(usage);
+            accept_formula_answer(plan, job, answer, vlm_ms)
+        })
         .collect()
 }
 
@@ -3526,9 +3573,11 @@ pub(crate) async fn recognize_formula_regions_for_test(
         reopen: crate::pdf::native::PdfReopen::default(),
         cancel_token: None,
     };
-    let warnings = recognize_pdf_formula_regions(Some(&mut *doc), formulas, images, detections, &context)
-        .await
-        .expect("formula recognition is not cancelled");
+    let mut llm_usage = Vec::new();
+    let warnings =
+        recognize_pdf_formula_regions(Some(&mut *doc), formulas, images, detections, &context, &mut llm_usage)
+            .await
+            .expect("formula recognition is not cancelled");
     crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, warnings);
 }
 
@@ -3617,7 +3666,7 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
     }
     let limits = ocr_config_with_format.security_limits.clone().unwrap_or_default();
     for img in imgs.iter_mut() {
-        if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+        if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
             break;
         }
         let picture = (&img.data, img.page_number);
@@ -4117,8 +4166,18 @@ impl InternalDocumentExtractor for PdfExtractor {
         })
     }
 
+    // PDF tables have no document total: ruled and tagged tables are each checked against
+    // `max_table_cells` when they are converted.
+    fn enforces_table_cell_limit(&self) -> bool {
+        false
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
         &["application/pdf"]
+    }
+
+    fn builtin_kind(&self) -> BuiltinExtractor {
+        BuiltinExtractor::Pdf
     }
 }
 
@@ -4149,9 +4208,10 @@ impl crate::core::layout_pages::LayoutPagesExtractor for PdfExtractor {
         let page_count = native_count.ok_or_else(|| {
             crate::XbergError::validation("unable to count PDF pages for explicit layout selection".to_string())
         })?;
-        let mut document = self
+        let result = self
             .extract_core_native_with_layout_pages(content, mime_type, config, None, Some(pages))
-            .await?;
+            .await;
+        let mut document = report_cancellation(result, config)?;
         for warning in pages.warnings(page_count) {
             crate::core::diagnostics::push_warning_deduped(&mut document.processing_warnings, warning);
         }
@@ -4195,14 +4255,15 @@ impl PdfExtractor {
                 .as_ref()
                 .map(|options| options.backend)
                 .unwrap_or_default();
-            match backend {
+            let result = match backend {
                 crate::core::config::PdfBackend::Native => {
                     self.extract_core_native(content, mime_type, config, path).await
                 }
                 crate::core::config::PdfBackend::Pdfium => {
                     self.extract_core_pdfium(&content, mime_type, config, path).await
                 }
-            }
+            };
+            report_cancellation(result, config)
         }
         #[cfg(not(feature = "pdf"))]
         self.extract_core_native(content, mime_type, config, path).await
@@ -4801,6 +4862,7 @@ impl PdfExtractor {
 
         native_finalize::attach_prebuilt_pages(
             &mut doc,
+            config,
             final_pages,
             pdf_page_coordinate_frames,
             extraction_method,
@@ -4818,6 +4880,11 @@ impl PdfExtractor {
             doc.formulas = routing.formulas;
         }
 
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        if !routing.llm_usage.is_empty() {
+            doc.llm_usage.get_or_insert_with(Vec::new).extend(routing.llm_usage);
+        }
+
         #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
         native_finalize::recognize_native_formulas(
             &mut doc,
@@ -4830,11 +4897,6 @@ impl PdfExtractor {
             markdown_layout_acceleration_override.clone(),
         )
         .await?;
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if !routing.llm_usage.is_empty() {
-            doc.llm_usage = Some(routing.llm_usage);
-        }
 
         doc.diagrams = diagrams;
 
@@ -4933,6 +4995,33 @@ mod style_reading_tests;
 mod tests;
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod thin_layer_scan_tests;
+
+#[cfg(all(
+    test,
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+))]
+#[test]
+fn a_reopen_of_the_source_keeps_the_limits_of_the_extraction() {
+    let token = crate::cancellation::CancellationToken::new();
+    token.cancel();
+    let config = ExtractionConfig {
+        runtime: crate::core::config::ExtractionRuntime {
+            cancel_token: Some(token),
+            ..Default::default()
+        },
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_content_size: 1024,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let limits = pdf_reopen(&config).limits;
+
+    assert_eq!(limits.max_decompressed_size, 1024);
+    assert!(limits.interrupt.expect("a token installs an interrupt")());
+}
 
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
 #[test]

@@ -351,7 +351,7 @@ async fn whole_retry_discards_content_when_the_backend_cancels_during_await() {
     ocr.backend = CANCEL.to_string();
     ocr.backend_options = Some(serde_json::json!({"source_dpi":72}));
     config.ocr = Some(ocr.clone());
-    config.cancel_token = Some(token.clone());
+    config.runtime.cancel_token = Some(token.clone());
     assert!(!token.is_cancelled());
     let result = recover_pipeline_document_from_image_xobjects(
         Some(&bytes::Bytes::copy_from_slice(&frame.bytes)),

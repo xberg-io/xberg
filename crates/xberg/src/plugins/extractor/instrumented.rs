@@ -5,6 +5,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::plugins::extractor::BuiltinExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::telemetry::conventions;
 use crate::types::internal::InternalDocument;
@@ -17,8 +18,8 @@ use web_time::Instant;
 /// A wrapper around an internal extractor that adds tracing spans and
 /// metrics recording automatically.
 ///
-/// When the `otel` feature is enabled, [`get_extractor`](crate::core::extractor::helpers::get_extractor)
-/// wraps the registry result in this type so that every extraction is
+/// When the `otel` feature is enabled, the extractor candidate loop in `core::extractor`
+/// wraps each registry candidate in this type so that every extraction is
 /// instrumented uniformly — individual extractors do not need their own
 /// `#[instrument]` annotations.
 pub(crate) struct InstrumentedExtractor {
@@ -47,14 +48,6 @@ impl Plugin for InstrumentedExtractor {
 
     fn shutdown(&self) -> Result<()> {
         self.inner.shutdown()
-    }
-
-    fn description(&self) -> &str {
-        self.inner.description()
-    }
-
-    fn author(&self) -> &str {
-        self.inner.author()
     }
 }
 
@@ -145,6 +138,18 @@ impl InternalDocumentExtractor for InstrumentedExtractor {
 
     fn can_handle(&self, path: &Path, mime_type: &str) -> bool {
         self.inner.can_handle(path, mime_type)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        self.inner.is_cpu_bound()
+    }
+
+    fn enforces_table_cell_limit(&self) -> bool {
+        self.inner.enforces_table_cell_limit()
+    }
+
+    fn builtin_kind(&self) -> BuiltinExtractor {
+        self.inner.builtin_kind()
     }
 }
 

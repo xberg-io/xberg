@@ -232,7 +232,7 @@ pub(crate) async fn process_images_with_ocr(
         return Ok(images);
     }
 
-    extract_metafile_text(&mut images, config, warnings);
+    extract_metafile_text(&mut images, config, warnings)?;
 
     // Opting in without an `ocr` block is an AUTOMATIC trigger: with nothing registered to
     // run it, spawning a task per image would only produce one failure warning per image. ~keep
@@ -242,7 +242,7 @@ pub(crate) async fn process_images_with_ocr(
 
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
-    let max_tasks = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let max_tasks = config.thread_budget();
     let mut pending = pending_ocr_tasks(&images, placed_dpis, ocr_config, config);
     for task in &mut pending {
         word_boxes.request(task, &images);
@@ -280,14 +280,15 @@ fn extract_metafile_text(
     images: &mut [ExtractedImage],
     config: &crate::core::config::ExtractionConfig,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
-) {
+) -> crate::Result<()> {
     let defaults = crate::extractors::security::SecurityLimits::default();
     let limits = config
         .security_limits
         .as_ref()
         .or_else(|| config.ocr.as_ref().and_then(|ocr| ocr.security_limits.as_ref()))
         .unwrap_or(&defaults);
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits);
+    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits)
+        .with_cancel(config.runtime.cancel_token.as_ref());
     for image in images {
         let Some(kind) = crate::extraction::metafile::kind(&image.data, &image.format) else {
             continue;
@@ -307,12 +308,14 @@ fn extract_metafile_text(
                     ..Default::default()
                 }));
             }
+            Err(error @ crate::XbergError::Cancelled) => return Err(error),
             Err(error) => {
                 image.ocr_result = None;
                 crate::core::diagnostics::push_warning(warnings, "metafile_text", error.to_string());
             }
         }
     }
+    Ok(())
 }
 
 /// Build the pending OCR tasks against the global backend registry. It takes the read guard for one
@@ -739,10 +742,83 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::core::config::{ConcurrencyConfig, LlmConfig, OcrConfig, VlmFallbackPolicy};
+    use crate::core::config::{LlmConfig, OcrConfig, VlmFallbackPolicy};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 
     const BACKEND_NAME: &str = "thread-budget-concurrency-test-backend";
+
+    /// An EMF picture holding one Unicode text record.
+    fn text_emf(text: &str) -> Vec<u8> {
+        fn record(kind: u32, payload: &[u8]) -> Vec<u8> {
+            let mut bytes = kind.to_le_bytes().to_vec();
+            bytes.extend_from_slice(&((payload.len() + 8) as u32).to_le_bytes());
+            bytes.extend_from_slice(payload);
+            bytes
+        }
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut payload = vec![0u8; 68];
+        payload[36..40].copy_from_slice(&(wide.len() as u32).to_le_bytes());
+        payload[40..44].copy_from_slice(&76u32.to_le_bytes());
+        payload.extend(wide.iter().flat_map(|value| value.to_le_bytes()));
+        payload.resize(payload.len().next_multiple_of(4), 0);
+
+        let mut data = vec![0u8; 88];
+        data[0..4].copy_from_slice(&1u32.to_le_bytes());
+        data[4..8].copy_from_slice(&88u32.to_le_bytes());
+        data[40..44].copy_from_slice(b" EMF");
+        data[44..48].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+        data[52..56].copy_from_slice(&3u32.to_le_bytes());
+        data[56..58].copy_from_slice(&16u16.to_le_bytes());
+        data.extend(record(84, &payload));
+        data.extend(record(14, &[0u8; 12]));
+        let size = data.len() as u32;
+        data[48..52].copy_from_slice(&size.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn a_cancelled_token_stops_metafile_text_extraction() {
+        let mut images = vec![ExtractedImage {
+            data: Bytes::from(text_emf("Stock")),
+            format: Cow::Borrowed("emf"),
+            ..Default::default()
+        }];
+        let mut config = crate::core::config::ExtractionConfig::default();
+        extract_metafile_text(&mut images, &config, &mut Vec::new()).expect("metafile text");
+        assert_eq!(
+            images[0].ocr_result.as_ref().map(|read| read.content.as_str()),
+            Some("Stock")
+        );
+
+        let token = crate::cancellation::CancellationToken::default();
+        token.cancel();
+        config.runtime.cancel_token = Some(token);
+        let result = extract_metafile_text(&mut images, &config, &mut Vec::new());
+
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_token_fails_the_pipeline_during_metafile_text_extraction() {
+        let mut document = crate::types::internal::InternalDocument::new("docx");
+        document.images.push(ExtractedImage {
+            data: Bytes::from(text_emf("Stock")),
+            format: Cow::Borrowed("emf"),
+            ..Default::default()
+        });
+        let token = crate::cancellation::CancellationToken::default();
+        token.cancel();
+        let mut config = crate::core::config::ExtractionConfig {
+            ocr_embedded_images: Some(true),
+            ..Default::default()
+        };
+        config.runtime.cancel_token = Some(token);
+
+        let result = crate::core::pipeline::run_pipeline(document, &config).await;
+
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)), "{result:?}");
+    }
+
     const POLICY_BACKEND_NAME: &str = "embedded-image-element-policy-test-backend";
 
     /// A picture on `paper` with a row of six large black squares (33 px) and a row of `small_count`
@@ -1072,10 +1148,10 @@ mod tests {
                 }),
                 ..Default::default()
             }),
-            concurrency: Some(ConcurrencyConfig {
+            runtime: crate::core::config::ExtractionRuntime {
                 max_threads: Some(2),
-                max_concurrent_ocr: None,
-            }),
+                ..Default::default()
+            },
             ..Default::default()
         };
         // Distinct bytes per image: identical bytes share one read (issue #3260), so a
@@ -1813,7 +1889,7 @@ mod tests {
         };
         assert_eq!(run(&registry), [(vec![0], None)]);
         registry
-            .register(Arc::new(PlacedDpiBackend("tesseract")))
+            .replace(Arc::new(PlacedDpiBackend("tesseract")))
             .expect("register a replacement under the built-in name");
         assert_eq!(run(&registry), [(vec![0], Some(72.0))]);
     }
@@ -2601,7 +2677,7 @@ mod tests {
             );
             crate::plugins::registry::get_ocr_backend_registry()
                 .write()
-                .register(replacement)
+                .replace(replacement)
                 .expect("replace the registry entry after preparation");
             dispatch_prepared(tasks).await;
         })
@@ -2637,7 +2713,7 @@ mod tests {
             assert_eq!(tasks.iter().map(task_dpi).collect::<Vec<_>>(), [(vec![0], None)]);
             crate::plugins::registry::get_ocr_backend_registry()
                 .write()
-                .register(replacement)
+                .replace(replacement)
                 .expect("replace the built-in entry after preparation");
             dispatch_prepared(tasks).await;
         })
@@ -2672,7 +2748,7 @@ mod tests {
             let backend = pdf_gap::stock_backend(&config).expect("the built-in backend passes the stock check");
             crate::plugins::registry::get_ocr_backend_registry()
                 .write()
-                .register(replacement)
+                .replace(replacement)
                 .expect("replace the built-in entry after the stock check");
             pdf_gap::process(
                 image,

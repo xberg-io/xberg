@@ -20,11 +20,16 @@
 pub mod types;
 
 pub use types::{
-    CellChange, DiffHunk, DiffLine, DiffOptions, EmbeddedChanges, EmbeddedDiff, ExtractionDiff, TableDiff,
+    CellChange, DiffHunk, DiffLine, DiffOptions, EmbeddedChanges, EmbeddedDiff, ExtractionDiff, MetadataChange,
+    TableDiff,
 };
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::convert::Infallible;
 
 use similar::{ChangeTag, DiffOp, TextDiff};
 
+use crate::cancellation::CancellationToken;
 use crate::types::extraction::{ArchiveEntry, ExtractedDocument};
 use crate::types::tables::Table;
 
@@ -58,38 +63,73 @@ const CONTEXT_LINES: usize = 3;
 /// # }
 /// ```
 pub fn compare(a: &ExtractedDocument, b: &ExtractedDocument, opts: &DiffOptions) -> ExtractionDiff {
+    match compare_checked(a, b, opts, &|| Ok::<(), Infallible>(())) {
+        Ok(diff) => diff,
+        Err(never) => match never {},
+    }
+}
+
+/// [`compare`] that stops when `token` is cancelled.
+///
+/// The token is checked between the sections of the diff, before each table pair
+/// and before each embedded child. A single comparison of two content strings or
+/// two tables runs to completion.
+///
+/// # Errors
+///
+/// Returns [`XbergError::Cancelled`](crate::XbergError::Cancelled) once the token is cancelled.
+#[cfg_attr(alef, alef(skip))]
+pub fn compare_with_cancel(
+    a: &ExtractedDocument,
+    b: &ExtractedDocument,
+    opts: &DiffOptions,
+    token: &CancellationToken,
+) -> crate::Result<ExtractionDiff> {
+    compare_checked(a, b, opts, &|| {
+        if token.is_cancelled() {
+            Err(crate::XbergError::Cancelled)
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// The body of [`compare`], abandoned with the first error `check` returns.
+fn compare_checked<E>(
+    a: &ExtractedDocument,
+    b: &ExtractedDocument,
+    opts: &DiffOptions,
+    check: &impl Fn() -> Result<(), E>,
+) -> Result<ExtractionDiff, E> {
+    check()?;
     let content_diff = diff_content(&a.content, &b.content, opts);
-    let (tables_added, tables_removed, tables_changed) = diff_tables(&a.tables, &b.tables);
+    check()?;
+    let (tables_added, tables_removed, tables_changed) = diff_tables(&a.tables, &b.tables, check)?;
+    check()?;
     let metadata_changed = if opts.include_metadata {
         diff_metadata(&a.metadata, &b.metadata)
     } else {
-        serde_json::Value::Null
+        Vec::new()
     };
     let embedded_changes = if opts.include_embedded {
-        diff_embedded(a.children.as_deref(), b.children.as_deref(), opts)
+        diff_embedded(a.children.as_deref(), b.children.as_deref(), opts, check)?
     } else {
-        EmbeddedChanges {
-            added: vec![],
-            removed: vec![],
-            changed: vec![],
-        }
+        EmbeddedChanges::default()
     };
 
-    ExtractionDiff {
+    Ok(ExtractionDiff {
         content_diff,
         tables_added,
         tables_removed,
         tables_changed,
         metadata_changed,
         embedded_changes,
-    }
+    })
 }
 
 fn diff_content(a: &str, b: &str, opts: &DiffOptions) -> Vec<DiffHunk> {
-    let a_text = apply_truncation(a, opts.max_content_chars);
-    let b_text = apply_truncation(b, opts.max_content_chars);
-    let a_ref: &str = a_text.as_deref().unwrap_or(a);
-    let b_ref: &str = b_text.as_deref().unwrap_or(b);
+    let a_ref = apply_truncation(a, opts.max_content_chars);
+    let b_ref = apply_truncation(b, opts.max_content_chars);
 
     let text_diff = TextDiff::from_lines(a_ref, b_ref);
 
@@ -150,26 +190,28 @@ fn hunk_new_len(ops: &[DiffOp]) -> usize {
     end.saturating_sub(start)
 }
 
-fn apply_truncation(text: &str, limit: Option<usize>) -> Option<String> {
-    limit.map(|n| {
-        let mut boundary = n.min(text.len());
-        while !text.is_char_boundary(boundary) {
-            boundary -= 1;
-        }
-        text[..boundary].to_string()
-    })
+/// The first `limit` characters of `text`, or all of it without a limit.
+fn apply_truncation(text: &str, limit: Option<usize>) -> &str {
+    limit
+        .and_then(|n| text.char_indices().nth(n))
+        .map_or(text, |(end, _)| &text[..end])
 }
 
-fn diff_tables(
+/// Added tables, removed tables and per-cell changes, in that order.
+type TableChanges = (Vec<Table>, Vec<Table>, Vec<TableDiff>);
+
+fn diff_tables<E>(
     a_tables: &[std::sync::Arc<Table>],
     b_tables: &[std::sync::Arc<Table>],
-) -> (Vec<Table>, Vec<Table>, Vec<TableDiff>) {
+    check: &impl Fn() -> Result<(), E>,
+) -> Result<TableChanges, E> {
     let min_len = a_tables.len().min(b_tables.len());
     let mut tables_changed = Vec::new();
     let mut tables_removed = Vec::new();
     let mut tables_added = Vec::new();
 
     for idx in 0..min_len {
+        check()?;
         let a_t = &a_tables[idx];
         let b_t = &b_tables[idx];
 
@@ -178,7 +220,6 @@ fn diff_tables(
             if !cell_changes.is_empty() {
                 tables_changed.push(TableDiff {
                     from_index: idx,
-                    to_index: idx,
                     cell_changes,
                 });
             }
@@ -194,7 +235,7 @@ fn diff_tables(
         tables_added.extend(b_tables[min_len..].iter().map(|t| Table::clone(t)));
     }
 
-    (tables_added, tables_removed, tables_changed)
+    Ok((tables_added, tables_removed, tables_changed))
 }
 
 /// Two tables are considered the same shape if and only if their row and column counts match.
@@ -227,54 +268,50 @@ fn diff_cells(a: &Table, b: &Table) -> Vec<CellChange> {
     changes
 }
 
-fn diff_metadata(a: &crate::types::metadata::Metadata, b: &crate::types::metadata::Metadata) -> serde_json::Value {
+fn diff_metadata(a: &crate::types::metadata::Metadata, b: &crate::types::metadata::Metadata) -> Vec<MetadataChange> {
     let a_val = serde_json::to_value(a).unwrap_or(serde_json::Value::Null);
     let b_val = serde_json::to_value(b).unwrap_or(serde_json::Value::Null);
 
     let a_obj = a_val.as_object().cloned().unwrap_or_default();
     let b_obj = b_val.as_object().cloned().unwrap_or_default();
 
-    let mut added = serde_json::Map::new();
-    let mut removed = serde_json::Map::new();
-    let mut changed = serde_json::Map::new();
-
-    for (key, b_value) in &b_obj {
-        match a_obj.get(key) {
-            None => {
-                added.insert(key.clone(), b_value.clone());
-            }
-            Some(a_value) if a_value != b_value => {
-                changed.insert(key.clone(), serde_json::json!({ "from": a_value, "to": b_value }));
-            }
-            _ => {}
-        }
-    }
-    for (key, a_value) in &a_obj {
-        if !b_obj.contains_key(key) {
-            removed.insert(key.clone(), a_value.clone());
-        }
-    }
-
-    serde_json::json!({ "added": added, "removed": removed, "changed": changed })
+    let fields: BTreeSet<&String> = a_obj.keys().chain(b_obj.keys()).collect();
+    fields
+        .into_iter()
+        .filter(|field| a_obj.get(*field) != b_obj.get(*field))
+        .map(|field| MetadataChange {
+            field: field.clone(),
+            before: a_obj.get(field).cloned(),
+            after: b_obj.get(field).cloned(),
+        })
+        .collect()
 }
 
-fn diff_embedded(
+fn diff_embedded<E>(
     a_children: Option<&[ArchiveEntry]>,
     b_children: Option<&[ArchiveEntry]>,
     opts: &DiffOptions,
-) -> EmbeddedChanges {
+    check: &impl Fn() -> Result<(), E>,
+) -> Result<EmbeddedChanges, E> {
     let a_entries = a_children.unwrap_or(&[]);
     let b_entries = b_children.unwrap_or(&[]);
 
+    // An archive can hold one path more than once; the first entry is the one compared.
+    let mut a_by_path: HashMap<&str, &ArchiveEntry> = HashMap::with_capacity(a_entries.len());
+    for a_entry in a_entries {
+        a_by_path.entry(a_entry.path.as_str()).or_insert(a_entry);
+    }
+    let b_paths: HashSet<&str> = b_entries.iter().map(|entry| entry.path.as_str()).collect();
+
     let mut added = Vec::new();
-    let mut removed = Vec::new();
     let mut changed = Vec::new();
 
     for b_entry in b_entries {
-        match a_entries.iter().find(|e| e.path == b_entry.path) {
+        check()?;
+        match a_by_path.get(b_entry.path.as_str()) {
             None => added.push(b_entry.clone()),
             Some(a_entry) => {
-                let child_diff = compare(&a_entry.result, &b_entry.result, opts);
+                let child_diff = compare_checked(&a_entry.result, &b_entry.result, opts, check)?;
                 if is_nonempty_diff(&child_diff) {
                     changed.push(EmbeddedDiff {
                         path: b_entry.path.clone(),
@@ -284,17 +321,17 @@ fn diff_embedded(
             }
         }
     }
-    for a_entry in a_entries {
-        if !b_entries.iter().any(|e| e.path == a_entry.path) {
-            removed.push(a_entry.clone());
-        }
-    }
+    let removed = a_entries
+        .iter()
+        .filter(|entry| !b_paths.contains(entry.path.as_str()))
+        .cloned()
+        .collect();
 
-    EmbeddedChanges {
+    Ok(EmbeddedChanges {
         added,
         removed,
         changed,
-    }
+    })
 }
 
 fn is_nonempty_diff(diff: &ExtractionDiff) -> bool {
@@ -305,15 +342,7 @@ fn is_nonempty_diff(diff: &ExtractionDiff) -> bool {
         || !diff.embedded_changes.added.is_empty()
         || !diff.embedded_changes.removed.is_empty()
         || !diff.embedded_changes.changed.is_empty()
-        || is_nonempty_metadata_diff(&diff.metadata_changed)
-}
-
-fn is_nonempty_metadata_diff(val: &serde_json::Value) -> bool {
-    if val.is_null() {
-        return false;
-    }
-    let empty_obj = serde_json::json!({ "added": {}, "removed": {}, "changed": {} });
-    val != &empty_obj
+        || !diff.metadata_changed.is_empty()
 }
 
 #[cfg(all(test, feature = "diff"))]
@@ -523,5 +552,109 @@ mod tests {
         assert_eq!(diff.embedded_changes.removed.len(), 1);
         assert_eq!(diff.embedded_changes.removed[0].path, "old.txt");
         assert!(diff.embedded_changes.added.is_empty());
+    }
+
+    fn child(path: &str, content: &str) -> ArchiveEntry {
+        ArchiveEntry {
+            path: path.to_string(),
+            mime_type: "text/plain".to_string(),
+            result: Box::new(result_with_content(content)),
+        }
+    }
+
+    fn result_with_children(children: Vec<ArchiveEntry>) -> ExtractedDocument {
+        ExtractedDocument {
+            children: Some(children),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn should_count_characters_when_truncating_content() {
+        let opts = DiffOptions {
+            max_content_chars: Some(3),
+            ..Default::default()
+        };
+        let a = result_with_content("ééééé");
+
+        let fourth_changed = compare(&a, &result_with_content("éééxé"), &opts);
+        assert!(fourth_changed.content_diff.is_empty());
+
+        let third_changed = compare(&a, &result_with_content("ééxéé"), &opts);
+        assert_eq!(third_changed.content_diff.len(), 1);
+        assert!(matches!(
+            third_changed.content_diff[0].lines.as_slice(),
+            [DiffLine::Removed(before), DiffLine::Added(after)] if before == "ééé" && after == "ééx"
+        ));
+    }
+
+    #[test]
+    fn should_report_changed_title_as_one_typed_entry() {
+        let mut a = empty_result();
+        a.metadata.title = Some("Old".to_string());
+        let mut b = empty_result();
+        b.metadata.title = Some("New".to_string());
+
+        let diff = compare(&a, &b, &DiffOptions::default());
+
+        assert_eq!(
+            diff.metadata_changed,
+            vec![MetadataChange {
+                field: "title".to_string(),
+                before: Some(serde_json::json!("Old")),
+                after: Some(serde_json::json!("New")),
+            }]
+        );
+    }
+
+    #[test]
+    fn should_compare_duplicate_child_paths_against_the_first_entry() {
+        let a = result_with_children(vec![child("d.txt", "first"), child("d.txt", "second")]);
+
+        let same_as_first = compare(
+            &a,
+            &result_with_children(vec![child("d.txt", "first")]),
+            &DiffOptions::default(),
+        );
+        assert!(same_as_first.embedded_changes.changed.is_empty());
+        assert!(same_as_first.embedded_changes.removed.is_empty());
+
+        let same_as_second = compare(
+            &a,
+            &result_with_children(vec![child("d.txt", "second")]),
+            &DiffOptions::default(),
+        );
+        assert_eq!(same_as_second.embedded_changes.changed.len(), 1);
+        assert!(same_as_second.embedded_changes.added.is_empty());
+    }
+
+    #[test]
+    fn should_return_cancelled_for_a_cancelled_token() {
+        let token = CancellationToken::new();
+        token.cancel();
+
+        let outcome = compare_with_cancel(&empty_result(), &empty_result(), &DiffOptions::default(), &token);
+
+        assert!(matches!(outcome, Err(crate::XbergError::Cancelled)));
+    }
+
+    #[test]
+    fn should_stop_between_embedded_children() {
+        let a = result_with_children(vec![child("a.txt", "old"), child("b.txt", "old")]);
+        let b = result_with_children(vec![child("a.txt", "new"), child("b.txt", "new")]);
+        let count_checks = |stop_at: usize| {
+            let checks = std::cell::Cell::new(0);
+            let outcome = compare_checked(&a, &b, &DiffOptions::default(), &|| {
+                checks.set(checks.get() + 1);
+                if checks.get() == stop_at { Err(()) } else { Ok(()) }
+            });
+            (outcome.is_ok(), checks.get())
+        };
+
+        let (completed, total) = count_checks(usize::MAX);
+        assert!(completed);
+        // Three per document (outer and two children) and one per child entry.
+        assert_eq!(total, 11);
+        assert_eq!(count_checks(4), (false, 4));
     }
 }

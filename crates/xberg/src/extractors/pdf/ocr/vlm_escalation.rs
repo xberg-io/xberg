@@ -29,11 +29,11 @@ fn is_provider_vlm(backend: &str) -> bool {
 /// config, so an embedded document's page numbers never take its container's slots.
 pub(crate) fn with_document_vlm_escalation_budget(config: &ExtractionConfig) -> Cow<'_, ExtractionConfig> {
     let limit = config.ocr.as_ref().and_then(|ocr| ocr.vlm_escalation_max_pages);
-    if limit.is_none() && config.vlm_escalation_budget.is_none() {
+    if limit.is_none() && config.runtime.vlm_escalation_budget.is_none() {
         return Cow::Borrowed(config);
     }
     let mut scoped = config.clone();
-    scoped.vlm_escalation_budget = limit.map(|limit| std::sync::Arc::new(VlmEscalationBudget::new(limit)));
+    scoped.runtime.vlm_escalation_budget = limit.map(|limit| std::sync::Arc::new(VlmEscalationBudget::new(limit)));
     Cow::Owned(scoped)
 }
 
@@ -86,18 +86,18 @@ pub(super) fn admit_stage(
 /// that frame, so the frame takes its own slot instead of page one's.
 #[cfg(any(test, feature = "ocr"))]
 pub(crate) fn for_frame(config: &ExtractionConfig, frame: usize) -> Cow<'_, ExtractionConfig> {
-    let Some(budget) = config.vlm_escalation_budget.as_deref() else {
+    let Some(budget) = config.runtime.vlm_escalation_budget.as_deref() else {
         return Cow::Borrowed(config);
     };
     let mut scoped = config.clone();
-    scoped.vlm_escalation_budget = Some(std::sync::Arc::new(budget.starting_at(frame)));
+    scoped.runtime.vlm_escalation_budget = Some(std::sync::Arc::new(budget.starting_at(frame)));
     Cow::Owned(scoped)
 }
 
 /// Apply the same primary-stage decision to regions as to the document OCR pipeline.
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 pub(crate) fn region_budget(config: &ExtractionConfig) -> Option<&VlmEscalationBudget> {
-    let budget = config.vlm_escalation_budget.as_deref()?;
+    let budget = config.runtime.vlm_escalation_budget.as_deref()?;
     let ocr = config.ocr.as_ref()?;
     let escalates = if let Some(pipeline) = ocr.pipeline.as_ref() {
         // ~keep The pipeline sorts by descending priority and keeps declaration order on ties.

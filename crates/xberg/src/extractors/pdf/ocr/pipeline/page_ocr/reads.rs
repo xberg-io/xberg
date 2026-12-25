@@ -292,7 +292,7 @@ impl PageOcrContext<'_> {
             let mut join_set = JoinSet::new();
             for (page_idx, image_data, width, height) in encoded {
                 let idx = *page_idx;
-                let cancel_token = config.cancel_token.clone();
+                let cancel_token = config.runtime.cancel_token.clone();
                 if cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
                     return Err(crate::XbergError::Cancelled.into());
                 }
@@ -487,7 +487,7 @@ impl PageOcrContext<'_> {
                 let retained_source_bytes = retained_ocr_source_bytes(image_data, &upright_data, retained_pixels);
                 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
                 let ordered_raster = (try_tall_source
-                    && super::tall_source::augmentation::supports_run(base_ocr_config, *height)
+                    && super::tall_source::augmentation::supports_run(*height)
                     && total_pages == 1
                     && page_index_offset == 0
                     && idx == 0
@@ -784,10 +784,8 @@ impl PageOcrContext<'_> {
                     paint_frame,
                     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                     background,
-                } = join_result.map_err(|e| crate::XbergError::Plugin {
-                    message: format!("OCR task panicked: {}", e),
-                    plugin_name: "ocr".to_string(),
-                })?;
+                } = join_result
+                    .map_err(|e| crate::XbergError::runtime_with_source(format!("OCR task panicked: {}", e), e))?;
                 if matches!(&ocr_result, Err(crate::XbergError::Cancelled)) {
                     return Err(crate::XbergError::Cancelled.into());
                 }
@@ -973,7 +971,7 @@ impl PageOcrContext<'_> {
                 let (upright_data, upright_width, upright_height, correction_degrees) =
                     (image_data.clone(), *width, *height, 0u32);
                 // Route token cancellation through the same terminal result check as backend cancellation. ~keep
-                let ocr_result = if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+                let ocr_result = if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
                     Err(crate::XbergError::Cancelled)
                 } else {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -998,7 +996,7 @@ impl PageOcrContext<'_> {
                                     whole_page_raster,
                                     allow_standard_retry: false,
                                 },
-                                config.cancel_token.as_ref(),
+                                config.runtime.cancel_token.as_ref(),
                             )
                             .await
                         }

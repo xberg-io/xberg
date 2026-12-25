@@ -99,7 +99,11 @@ async fn issue_273_md_and_mdx_paths_preserve_math_html_super_sub_deflist() {
 #[cfg(feature = "mdx")]
 async fn issue_123_mdx_uses_full_markdown_options_gfm_alert() {
     let content = b"> [!WARNING]\n> Be careful ALERTMARK here.\n";
-    let result = extract_bytes_document(content, "text/mdx", &ExtractionConfig::default())
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Plain,
+        ..Default::default()
+    };
+    let result = extract_bytes_document(content, "text/mdx", &config)
         .await
         .expect("mdx extraction should succeed");
 

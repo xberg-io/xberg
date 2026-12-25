@@ -1029,10 +1029,10 @@ async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_pa
             include_page_rasters: true,
             ..Default::default()
         }),
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(BUDGET),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ..Default::default()
     };
 
@@ -1214,10 +1214,7 @@ async fn mixed_ocr_keeps_as_many_pages_in_flight_as_the_thread_budget() {
         backend: BACKEND.to_string(),
         ..Default::default()
     });
-    config.concurrency = Some(crate::core::config::ConcurrencyConfig {
-        max_threads: Some(BUDGET),
-        max_concurrent_ocr: None,
-    });
+    config.runtime.max_threads = Some(BUDGET);
 
     extract_mixed_ocr_native(
         "native",
@@ -1556,10 +1553,7 @@ async fn mixed_ocr_holds_no_more_rasters_than_recognition_reads() {
         backend: BACKEND.to_string(),
         ..Default::default()
     });
-    config.concurrency = Some(crate::core::config::ConcurrencyConfig {
-        max_threads: Some(BUDGET),
-        max_concurrent_ocr: None,
-    });
+    config.runtime.max_threads = Some(BUDGET);
 
     let bounded = {
         let _sessions = PinnedRecognitionSessions::set(SESSIONS);

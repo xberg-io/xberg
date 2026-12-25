@@ -40,6 +40,9 @@ fn parse_extract_input(input: JsValue) -> Result<xberg::ExtractInput, JsValue> {
     if input.is_undefined() {
         return Ok(xberg::ExtractInput::default());
     }
+    if input.is_object() {
+        reject_unknown_input_keys(input.unchecked_ref::<Object>())?;
+    }
     let bytes_key = JsValue::from_str("bytes");
     let fast_bytes = if input.is_object() {
         js_sys::Reflect::get(&input, &bytes_key)
@@ -59,6 +62,28 @@ fn parse_extract_input(input: JsValue) -> Result<xberg::ExtractInput, JsValue> {
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
     parsed.bytes = Some(fast_bytes.to_vec().into());
     Ok(parsed)
+}
+
+/// `serde_wasm_bindgen` reads only the declared fields of a plain object, so
+/// `deny_unknown_fields` on the input never sees the other keys.
+fn reject_unknown_input_keys(input: &Object) -> Result<(), JsValue> {
+    const FIELDS: [&str; 8] = [
+        "kind",
+        "bytes",
+        "uri",
+        "mime_type",
+        "filename",
+        "config",
+        "use_layout_for_markdown",
+        "pdf_page_limit",
+    ];
+    for key in Object::keys(input).iter().filter_map(|key| key.as_string()) {
+        // A wasm-bindgen class instance keeps its pointer in an own `__wbg_` property.
+        if !FIELDS.contains(&key.as_str()) && !key.starts_with("__wbg_") {
+            return Err(JsValue::from_str(&format!("unknown field `{key}`")));
+        }
+    }
+    Ok(())
 }
 
 /// Stateful engine handle exposed to JS.
@@ -653,6 +678,38 @@ mod tests {
         let parsed = parse_extract_input(input).expect("input parses");
 
         assert_eq!(parsed.bytes.as_deref(), Some(&[4_u8, 5, 6][..]));
+    }
+
+    #[wasm_bindgen_test]
+    fn extract_input_rejects_an_unknown_key_beside_uint8array_bytes() {
+        let input = eval(r#"({ kind: "bytes", bytes: new Uint8Array([1]), mime: "x" })"#);
+
+        let error = parse_extract_input(input).expect_err("unknown key");
+
+        assert_eq!(err_text(error), "unknown field `mime`");
+    }
+
+    #[wasm_bindgen_test]
+    fn extract_input_rejects_an_unknown_key_without_byte_array() {
+        let input = eval(r#"({ kind: "uri", uri: "a.pdf", mime: "x" })"#);
+
+        let error = parse_extract_input(input).expect_err("unknown key");
+
+        assert_eq!(err_text(error), "unknown field `mime`");
+    }
+
+    #[wasm_bindgen_test]
+    fn extract_input_accepts_every_declared_key() {
+        let input = eval(
+            r#"({ kind: "uri", bytes: undefined, uri: "a.pdf", mime_type: "application/pdf",
+                  filename: "a.pdf", config: undefined, use_layout_for_markdown: true, pdf_page_limit: 2 })"#,
+        );
+
+        let parsed = parse_extract_input(input).expect("input parses");
+
+        assert_eq!(parsed.uri.as_deref(), Some("a.pdf"));
+        assert_eq!(parsed.use_layout_for_markdown, Some(true));
+        assert_eq!(parsed.pdf_page_limit, Some(2));
     }
 
     #[wasm_bindgen_test]

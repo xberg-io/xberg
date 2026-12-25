@@ -20,9 +20,9 @@ use std::sync::Arc;
 use xberg::Result;
 use xberg::core::config::{CaptioningConfig, ExtractionConfig, LlmConfig};
 use xberg::core::pipeline::{clear_processor_cache, run_pipeline};
-use xberg::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::plugins::registry::get_post_processor_registry;
 use xberg::plugins::{Plugin, PostProcessor, ProcessingStage};
+use xberg::types::internal::{ElementKind, InternalDocument, InternalElement};
 use xberg::types::{Entity, EntityCategory, ExtractedDocument, ExtractedImage, ExtractedUri, UriKind};
 
 const ADDED_IMAGE_DESCRIPTION: &str = "added-by-captioner";
@@ -129,6 +129,7 @@ fn doc_with_images(count: u32) -> InternalDocument {
 fn captioning_config() -> ExtractionConfig {
     ExtractionConfig {
         captioning: Some(CaptioningConfig {
+            max_images: None,
             llm: LlmConfig {
                 model: "stub/model".to_string(),
                 ..Default::default()
@@ -199,4 +200,11 @@ async fn captioning_prepass_keeps_document_level_fields() {
     assert_eq!(entities[0].category, EntityCategory::Person);
 
     assert_eq!(result.content, CAPTIONED_CONTENT);
+    assert!(result.formatted_content.is_none());
+    let format_warnings = result
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.source == "output_format")
+        .count();
+    assert_eq!(format_warnings, 1);
 }

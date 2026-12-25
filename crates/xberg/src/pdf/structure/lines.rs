@@ -8,9 +8,13 @@ use crate::pdf::hierarchy::SegmentData;
 /// convention. Zero and negative gaps remain joined, preserving kerning-run repair.
 const SEGMENT_GAP_SPACE_RATIO: f32 = 0.15;
 
+/// Largest size or baseline difference, per larger font size, between runs of one line of text.
+const SAME_RUN_TOLERANCE_RATIO: f32 = 0.1;
+
 /// A turned run's word gap is measured in its own advance frame. Its producer often places two
 /// adjacent labels a fraction of an em apart, narrower than the upright threshold; the rotated
-/// kerning-fragment convention keeps 0.05 em.
+/// kerning-fragment convention keeps 0.05 em. A one-glyph piece was placed glyph by glyph, not as a
+/// label: the gap beside it is tracking and takes the upright threshold.
 const ROTATED_SEGMENT_GAP_SPACE_RATIO: f32 = 0.05;
 
 /// Maximum horizontal gap between two same-line, same-font-size segments, expressed as a
@@ -351,13 +355,15 @@ pub(super) fn segments_need_space_at_line_break(
     }
 }
 
-/// A spacing accent or a sub/superscript run sits on its own baseline slightly off its base.
-/// Treating that offset as a visual line break would force a space between the accent or script
-/// and the letter it belongs to.
+/// A spacing accent, a sub/superscript run or the next run of a skewed row (a wrapped line steps
+/// about one em, not a quarter) sits slightly off the baseline. Treating that offset as a visual
+/// line break would force a space into the word it belongs to.
 fn is_script_or_accent_pair(prev_seg: &SegmentData, next_seg: &SegmentData) -> bool {
     is_spacing_accent_segment(prev_seg)
         || is_spacing_accent_segment(next_seg)
         || is_script_pair_geometry(prev_seg, next_seg)
+        || (next_seg.upright_advance_extent().0 > prev_seg.upright_advance_extent().0
+            && (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() <= next_seg.font_size * 0.25)
 }
 
 fn is_spacing_accent_segment(seg: &SegmentData) -> bool {
@@ -475,7 +481,8 @@ fn segments_need_space_with(
         return true;
     }
 
-    let gap_ratio = if !prev_seg.is_unrotated() {
+    let holds_one_glyph = |segment: &SegmentData| segment.text.trim().chars().nth(1).is_none();
+    let gap_ratio = if !prev_seg.is_unrotated() && !holds_one_glyph(prev_seg) && !holds_one_glyph(next_seg) {
         ROTATED_SEGMENT_GAP_SPACE_RATIO
     } else {
         SEGMENT_GAP_SPACE_RATIO
@@ -483,8 +490,9 @@ fn segments_need_space_with(
     advance_gap > next_seg.font_size * gap_ratio
 }
 
-/// Whether a full word starts inside the previous run: a separate label drawn over it, not a
-/// kerning fragment. Shared by the line-spacing and annotated-assembly paths so the two cannot drift.
+/// Whether a full word starts inside the previous run as a separate label drawn over it. Shared by
+/// the line-spacing and annotated-assembly paths so the two cannot drift. An accent or a mark before
+/// a word overlaps too, but sits at the seam, keeps size and baseline and covers at most an em.
 pub(super) fn is_overlapping_full_word(
     prev_seg: &SegmentData,
     next_seg: &SegmentData,
@@ -492,10 +500,18 @@ pub(super) fn is_overlapping_full_word(
     advance_gap: f32,
 ) -> bool {
     let next_letters = next_word.chars().filter(|character| character.is_alphabetic()).count();
+    let em = next_seg.font_size;
+    let larger_size = prev_seg.font_size.max(em);
+    let is_mark = |c: char| !c.is_alphanumeric() || xberg_native_pdf::text::spacing_accent_combining_mark(c).is_some();
+    let continues_line = (prev_seg.text.ends_with(is_mark) || next_word.starts_with(is_mark))
+        && (prev_seg.font_size - em).abs() <= larger_size * SAME_RUN_TOLERANCE_RATIO
+        && (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() <= larger_size * SAME_RUN_TOLERANCE_RATIO
+        && advance_gap >= -em;
     !prev_seg.vertical_writing
         && !next_seg.vertical_writing
-        && advance_gap < -next_seg.font_size * SEGMENT_GAP_SPACE_RATIO
+        && advance_gap < -em * SEGMENT_GAP_SPACE_RATIO
         && next_letters >= 4
+        && !continues_line
 }
 
 /// Whether an advance-axis overlap or a vertical-writing boundary forces a word space on one
@@ -603,6 +619,13 @@ mod tests {
     }
 
     #[test]
+    fn test_line_break_keeps_a_word_whole_across_a_skewed_row() {
+        let prev = segment("orc", 100.0, 14.0, 8.0, 700.0);
+        let next = segment("hard", 114.0, 17.0, 8.0, 701.0);
+        assert!(!segments_need_space_at_line_break(&prev, "orc", &next, "hard"));
+    }
+
+    #[test]
     fn test_line_break_keeps_a_subscript_on_its_base() {
         let base = segment("x", 56.25, 5.63, 9.96, 340.59);
         let script = segment("i", 61.89, 3.97, 6.97, 339.15);
@@ -638,6 +661,16 @@ mod tests {
         let mut second = segment("GPIN4", 220.51, 15.73, 5.25, 666.13);
         second.rotation_degrees = 90.0;
         assert!(same_line_segments_need_space(&first, "VBCOMP", &second, "GPIN4"));
+    }
+
+    #[test]
+    fn test_turned_digits_placed_one_at_a_time_stay_one_number() {
+        let digits = [("2", 322.079), ("0", 325.919), ("2", 329.999), ("4", 333.959)].map(|(digit, y)| SegmentData {
+            rotation_degrees: 90.0,
+            ..segment(digit, 424.92, 3.686, 7.372, y)
+        });
+        let space = |p: &[SegmentData]| same_line_segments_need_space(&p[0], &p[0].text, &p[1], &p[1].text);
+        assert_eq!(digits.windows(2).filter(|pair| space(pair)).count(), 0);
     }
 
     #[test]

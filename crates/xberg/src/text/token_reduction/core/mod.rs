@@ -4,4 +4,4 @@ mod reducer;
 mod sentence_selection;
 mod word_filtering;
 
-pub use reducer::TokenReducer;
+pub(crate) use reducer::TokenReducer;

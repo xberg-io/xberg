@@ -9,11 +9,15 @@ use xberg::{ExtractedDocument, ExtractionConfig};
 const SYNTHETIC: &[u8] = include_bytes!("../../../fixtures/repros/rendered-page-offsets/synthetic-prices.pdf");
 
 fn config(format: &str, structure: bool) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     serde_json::from_value(serde_json::json!({
         "use_cache": false, "disable_ocr": true, "enable_quality_processing": false,
         "output_format": format, "include_document_structure": structure,
-        "pages": {"extract_pages": true, "insert_page_markers": false},
-        "concurrency": {"max_threads": 1}
+        "pages": {"extract_pages": true, "insert_page_markers": false}
     }))
     .unwrap()
 }

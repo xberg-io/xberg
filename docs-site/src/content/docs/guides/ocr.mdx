@@ -106,14 +106,14 @@ The default `candle-trocr` mode stays line-only: without `full_page: true`, an i
 variant is `base-printed`. For a single line:
 
 ```bash title="Terminal"
-xberg extract line.png --force-ocr true \
+xberg extract line.png --force-ocr \
   --config-json '{"ocr":{"backend":"candle-trocr","backend_options":{"variant":"base-handwritten"}}}'
 ```
 
 For a full-page handwritten letter or form (segmented top-to-bottom into lines):
 
 ```bash title="Terminal"
-xberg extract page.png --force-ocr true \
+xberg extract page.png --force-ocr \
   --config-json '{"ocr":{"backend":"candle-trocr","backend_options":{"variant":"large-handwritten","full_page":true}}}'
 ```
 
@@ -316,7 +316,7 @@ Built in via the `paddle-ocr` feature flag. Models download automatically on fir
 
 ```toml title="Cargo.toml (Rust example)"
 [dependencies]
-xberg = { version = "1", features = ["paddle-ocr"] }
+xberg = { version = "2", features = ["paddle-ocr"] }
 ```
 
 </TabItem>
@@ -333,7 +333,7 @@ PaddleOCR is bundled via the native Rust bindings and works out of the box since
 `paddle-ocr-tract` shipped in Xberg 1.1.0.
 :::
 
-ONNX Runtime cannot link on `wasm32` or the Android x86_64 emulator. On those targets, enable `paddle-ocr-tract` instead of
+The ONNX Runtime PaddleOCR backend does not build for `wasm32`, Android or iOS. On those targets, enable `paddle-ocr-tract` instead of
 `paddle-ocr-ort` (or the `paddle-ocr` alias) to run PaddleOCR through the pure-Rust `tract` engine, with no ONNX Runtime in
 the dependency graph. It runs the same DBNet detector, CRNN recognizer, and PP-LCNet text-line orientation classifier.
 `paddle-ocr-tract` is included in `android-target`. See [Pure-Rust Inference (tract)](/concepts/tract-inference/#paddleocr)
@@ -341,7 +341,7 @@ for how the engine handles PaddleOCR's shape requirements.
 
 ```toml title="Cargo.toml"
 [dependencies]
-xberg = { version = "1", features = ["paddle-ocr-tract"] }
+xberg = { version = "2", features = ["paddle-ocr-tract"] }
 ```
 
 Do not enable both an ORT PaddleOCR feature and `paddle-ocr-tract` in the same build — as with `auto-rotate` /
@@ -376,9 +376,9 @@ and lower `det_limit_side_len` — around `640` — to keep per-page latency and
 Two settings can help on a large, skewed scan or photo. Both are off their defaults for a reason, so compare the output
 on your own documents.
 
-- `ocr.paddle_ocr_settings.det_limit_side_len` (default `4096`, builder clamp `64..=4096`): PaddleOCR shrinks a page
-  whose long side is larger before detection. Raising it to the page's long side can recover small text, costs memory,
-  and can also lose text on some pages; lower it to bound detection memory or tract latency.
+- `ocr.paddle_ocr_settings.det_limit_side_len` (default `4096`, range `64..=4096`): PaddleOCR shrinks a page
+  whose long side is larger before detection. A lower value shrinks larger pages before detection; lower it to bound
+  detection memory or tract latency.
 - `ocr.backend_options = {"deskew": true}` (default off): PaddleOCR and Sceptre level an image skewed by 0.5 to 5
   degrees before recognition. They also honor `ocr.tesseract_config.preprocessing.deskew` unless the backend option is
   present (an explicit `false` overrides it), and deskew once when both request it. The returned bounding boxes are then
@@ -395,7 +395,7 @@ enable `sceptre-ocr`; add `auto-rotate` if you also need automatic orientation c
 
 ```toml title="Cargo.toml"
 [dependencies]
-xberg = { version = "1", features = ["sceptre-ocr"] }
+xberg = { version = "2", features = ["sceptre-ocr"] }
 ```
 
 Android and iOS builds use the pure-Rust tract engine through `sceptre-ocr-tract`; use `auto-rotate-tract` for
@@ -744,7 +744,7 @@ For a custom Rust crate build, the model is gated behind the `candle-glm-ocr` fe
 
 ```toml title="Cargo.toml (Rust example)"
 [dependencies]
-xberg = { version = "1", features = ["candle-glm-ocr"] }
+xberg = { version = "2", features = ["candle-glm-ocr"] }
 ```
 
 **GPU support:**
@@ -892,7 +892,7 @@ For a custom Rust crate build, the model is gated behind the `candle-deepseek-oc
 
 ```toml title="Cargo.toml (Rust example)"
 [dependencies]
-xberg = { version = "1", features = ["candle-deepseek-ocr"] }
+xberg = { version = "2", features = ["candle-deepseek-ocr"] }
 ```
 
 **GPU support:** dtype follows the compute device (`backend_options.dtype = "auto"` by default; a wrong dtype fails the load hard rather than silently falling back, so override it only when you know the target device's kernel coverage).
@@ -972,7 +972,7 @@ println!("{}", result.content);
 <TabItem label="CLI">
 
 ```bash title="Terminal"
-xberg extract document.pdf --force-ocr true --ocr-backend candle-deepseek-ocr --ocr-backend-options '{"device":"auto"}'
+xberg extract document.pdf --force-ocr --ocr-backend candle-deepseek-ocr --ocr-backend-options '{"device":"auto"}'
 ```
 
 </TabItem>
@@ -995,7 +995,7 @@ For a custom Rust crate build, the model is gated behind the `candle-paddleocr-v
 
 ```toml title="Cargo.toml (Rust example)"
 [dependencies]
-xberg = { version = "1", features = ["candle-paddleocr-vl"] }
+xberg = { version = "2", features = ["candle-paddleocr-vl"] }
 ```
 
 **GPU support:**
@@ -1075,7 +1075,7 @@ println!("{}", result.content);
 <TabItem label="CLI">
 
 ```bash title="Terminal"
-xberg extract document.pdf --force-ocr true --ocr-backend candle-paddleocr-vl --ocr-backend-options '{"device":"auto","model_path":"~/.cache/huggingface/"}'
+xberg extract document.pdf --force-ocr --ocr-backend candle-paddleocr-vl --ocr-backend-options '{"device":"auto","model_path":"~/.cache/huggingface/"}'
 ```
 
 </TabItem>
@@ -1125,7 +1125,7 @@ let result = &output.results[0];
 <TabItem label="CLI">
 
 ```bash title="Terminal"
-xberg extract scan.pdf --force-ocr true --vlm-model openai/gpt-4o-mini
+xberg extract scan.pdf --force-ocr --vlm-model openai/gpt-4o-mini
 ```
 
 </TabItem>
@@ -1200,7 +1200,7 @@ Higher DPI improves accuracy but increases processing time and memory.
 To render at 300 DPI, use one of these:
 
 - Set it on the `images` block: `{"images": {"extract_images": false, "target_dpi": 300, "auto_adjust_dpi": false}}`. It applies to every rendered page, scans included, and the render stays within `security_limits.max_content_size`. With `auto_adjust_dpi` left on, the target is lowered to fit `max_image_dimension`. An `images` block also turns off some automatic OCR recovery reads that only run without one.
-- With built-in Tesseract, set `force_ocr` in addition to a `tesseract_config.preprocessing` block whose `target_dpi` is above 150 (its default is 300). The examples above set only the preprocessing block, so they change the normalization density and not the render. This needs the default OCR pipeline and no `images` block, and active layout detection can keep the 150 DPI render. The render is at the target, lowered only to stay within `security_limits.max_content_size`. Full-page scans keep their own density.
+- With built-in Tesseract, set `ocr_mode` to `{"mode": "force"}` in addition to a `tesseract_config.preprocessing` block whose `target_dpi` is above 150 (its default is 300). The examples above set only the preprocessing block, so they change the normalization density and not the render. This needs the default OCR pipeline and no `images` block, and active layout detection can keep the 150 DPI render. The render is at the target, lowered only to stay within `security_limits.max_content_size`. Full-page scans keep their own density.
 
 The default stays at 150 DPI because a 300 DPI render changes what OCR reads and allocates four times the pixels.
 
@@ -1208,7 +1208,7 @@ The default stays at 150 DPI because a 300 DPI render changes what OCR reads and
 
 Set `tesseract_config.preprocessing.skip_upscale = true` to leave a raster below `target_dpi` at its own resolution instead of upscaling it before recognition. The preprocessing step then reports the raster's real source DPI to Tesseract; rasters above `target_dpi` and the dimension clamp still resize. Skipping the upscale trades accuracy on low-density input for speed and memory: on a 96 DPI scan it raised character error rate from 1.16% to 2.56% (#3791). Defaults to `false`.
 
-`ExtractionConfig::render_admission_hook` is a Rust-only callback on automatic mixed OCR page rendering. It receives each page's zero-based `page_index` and planned raster `planned_width` and `planned_height` before the raster is allocated. Return `RenderAdmissionDecision::Skip` to leave that page unrendered and un-OCR'd (its native text, if any, is kept). Use it to reserve memory only for pages that will render. With no hook every page renders as before.
+`ExtractOptions::render_admission_hook` is a Rust-only callback on automatic mixed OCR page rendering. Set it with `ExtractOptions::new().with_render_admission_hook(hook)` and pass the options to `extract_with_options`. It receives each page's zero-based `page_index` and planned raster `planned_width` and `planned_height` before the raster is allocated. Return `RenderAdmissionDecision::Skip` to leave that page unrendered and un-OCR'd (its native text, if any, is kept). Use it to reserve memory only for pages that will render. With no hook every page renders as before.
 
 ## Advanced OCR Configuration
 
@@ -1565,7 +1565,7 @@ min_reliable_language_chunk_ratio = 0.2
 
 Set `pipeline` (`OcrPipelineConfig`) to try several backends in priority order (highest first) with quality-based fallback. Each stage's output is scored; if it meets `pipeline_min_quality`, it is accepted, otherwise the next stage runs. Each stage (`OcrPipelineStage`) has a `backend` and `priority` (default `100`), plus optional `language`, `tesseract_config`, `paddle_ocr_settings`, `vlm_config`, and `backend_options`.
 
-When `pipeline` is set, the top-level `backend`, `vlm_fallback`, and `backend_options` are ignored — configure each stage directly instead.
+When `pipeline` is set, configure each stage directly: the top-level `backend` is ignored, and top-level `backend_options` accepts only `source_dpi` and `source_region_max_calls` (any other key is a validation error). Page OCR also ignores `vlm_fallback`, so add a `vlm` stage instead; with layout detection on, `vlm_fallback` still selects PDF layout regions for `vlm_config`.
 
 :::note[Automatic paddle-ocr pipeline]
 When the `paddle-ocr` feature is compiled in and `backend` is the default (`tesseract`), xberg auto-constructs a `[tesseract @ 100, paddleocr @ 50]` pipeline. An explicitly chosen non-default backend is honored as-is with no silent fallback.
@@ -1644,7 +1644,7 @@ pipeline_min_quality = 0.6
 
 ### VLM Fallback
 
-`vlm_fallback` (`VlmFallbackPolicy`) is ergonomic sugar over an explicit `pipeline`. When set and `pipeline` is `None`, an equivalent pipeline is synthesised automatically. It requires `vlm_config` to be set. When `pipeline` is explicitly set, `vlm_fallback` is ignored.
+`vlm_fallback` (`VlmFallbackPolicy`) is ergonomic sugar over an explicit `pipeline`. When set and `pipeline` is `None`, an equivalent pipeline is synthesised automatically. It requires `vlm_config` to be set. When `pipeline` is explicitly set, page OCR ignores `vlm_fallback`, but it still selects PDF layout regions when layout detection is on.
 
 - `disabled` (default) — single-backend mode.
 - `on_low_quality` — run the classical backend first; if the result scores below `quality_threshold`, retry the page with the VLM.
@@ -1890,33 +1890,33 @@ Models are cached locally after first download, so subsequent runs start immedia
 
 ```bash title="Terminal"
 # Basic OCR extraction
-xberg extract scanned.pdf --ocr true
+xberg extract scanned.pdf --ocr
 
 # Specific language
-xberg extract french_doc.pdf --ocr true --ocr-language fra
+xberg extract french_doc.pdf --ocr --ocr-language fra
 
 # Specific backend
-xberg extract chinese_doc.pdf --ocr true --ocr-backend paddle-ocr --ocr-language ch
+xberg extract chinese_doc.pdf --ocr --ocr-backend paddle-ocr --ocr-language ch
 
 # Sceptre on a native desktop or server
-xberg extract german_doc.pdf --ocr true --ocr-backend sceptre --ocr-language deu
+xberg extract german_doc.pdf --ocr --ocr-backend sceptre --ocr-language deu
 
 # Force OCR on all pages
-xberg extract document.pdf --force-ocr true
+xberg extract document.pdf --force-ocr
 
 # VLM OCR backend
-xberg extract handwritten.pdf --force-ocr true --vlm-model openai/gpt-4o-mini
+xberg extract handwritten.pdf --force-ocr --vlm-model openai/gpt-4o-mini
 
 # Use a config file
-xberg extract scanned.pdf --config xberg.toml --ocr true
+xberg extract scanned.pdf --config xberg.toml --ocr
 ```
 
 | Flag                      | Description                                                                        |
 | ------------------------- | ---------------------------------------------------------------------------------- |
-| `--ocr true`              | Enable OCR processing                                                              |
+| `--ocr`              | Enable OCR processing                                                              |
 | `--ocr-language <code>`   | Language code (`eng`, `deu`, `fra`, `ch`, `ja`, `ru`, etc.)                        |
 | `--ocr-backend <backend>` | Engine: `tesseract`, `paddle-ocr`, `sceptre`, a `candle-*` backend, or `vlm`       |
-| `--force-ocr true`        | OCR all pages regardless of text layer                                             |
+| `--force-ocr`        | OCR all pages regardless of text layer                                             |
 | `--vlm-model <model>`     | VLM model for OCR (for example, `openai/gpt-4o-mini`). Implies `--ocr-backend vlm` |
 
 ## Troubleshooting

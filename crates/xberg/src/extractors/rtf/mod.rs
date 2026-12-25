@@ -19,17 +19,21 @@ mod tables;
 pub use formatting::normalize_whitespace;
 pub(crate) use metadata::extract_rtf_metadata;
 #[cfg(test)]
+pub(crate) use parser::RANGE_VISITS;
+#[cfg(test)]
 pub(crate) use parser::extract_text_from_rtf;
-pub(crate) use parser::{extract_document_parts_from_rtf, extract_rtf_formatting, spans_to_annotations};
+pub(crate) use parser::{AnnotationIndex, extract_document_parts_from_rtf};
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::SecurityBudget;
+use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
+use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;
+use crate::types::metadata_keys;
 use crate::types::uri::ExtractedUri;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -156,18 +160,18 @@ impl RtfExtractor {
     /// annotations, and header/footer content with appropriate content layers.
     #[cfg(test)]
     fn build_internal_document(rtf_content: &str, plain: bool) -> InternalDocument {
-        Self::build_internal_document_from_parts(rtf_content, extract_document_parts_from_rtf(rtf_content, plain))
+        Self::build_internal_document_from_parts(
+            extract_document_parts_from_rtf(rtf_content, plain, true, true),
+            &SecurityLimits::default(),
+        )
     }
 
     /// [`Self::build_internal_document`] over an already parsed document, so a caller that also
     /// needs the text (metadata) parses once.
-    fn build_internal_document_from_parts(rtf_content: &str, parts: RtfDocumentParts) -> InternalDocument {
+    fn build_internal_document_from_parts(parts: RtfDocumentParts, limits: &SecurityLimits) -> InternalDocument {
         use crate::types::document_structure::ContentLayer;
 
-        let (extracted_text, tables, rtf_images, para_metas, mut formatting) = parts;
-        let legacy_formatting = extract_rtf_formatting(rtf_content);
-        formatting.header_texts = legacy_formatting.header_texts;
-        formatting.footer_texts = legacy_formatting.footer_texts;
+        let (extracted_text, tables, rtf_images, para_metas, formatting) = parts;
 
         let mut body = RtfBody::new(&tables, footnote_anchors(&formatting));
 
@@ -178,11 +182,12 @@ impl RtfExtractor {
             }
         }
 
+        let annotation_index = AnnotationIndex::new(&formatting);
         let mut byte_offset = 0usize;
         // `split` yields one paragraph per entry of the parser's metadata, blank ones included.
         for (index, paragraph) in extracted_text.split("\n\n").enumerate() {
             let meta = para_metas.get(index).cloned().unwrap_or_default();
-            body.push_paragraph_block(paragraph, meta, byte_offset, &formatting);
+            body.push_paragraph_block(paragraph, meta, byte_offset, &annotation_index);
             byte_offset += paragraph.len() + 2;
         }
         let mut builder = body.finish();
@@ -192,7 +197,7 @@ impl RtfExtractor {
         }
 
         for (i, rtf_img) in rtf_images.into_iter().enumerate() {
-            builder.push_image(None, extracted_image(i, rtf_img), None, None);
+            builder.push_image(None, extracted_image(i, rtf_img, limits), None, None);
         }
 
         for header in &formatting.header_texts {
@@ -305,7 +310,7 @@ impl<'a> RtfBody<'a> {
         paragraph: &str,
         meta: parser::ParagraphMeta,
         byte_offset: usize,
-        formatting: &parser::RtfFormattingData,
+        formatting: &AnnotationIndex<'_>,
     ) {
         if !self.in_table_rows {
             self.push_footnote_refs_before(byte_offset);
@@ -327,16 +332,8 @@ impl<'a> RtfBody<'a> {
             self.push_footnote_refs_before(byte_offset);
         }
 
-        let lines: Vec<&str> = trimmed.lines().collect();
-        let is_table_like = lines.len() >= 2 && lines.iter().all(|l| l.contains('|'));
-        if is_table_like && self.table_idx < self.tables.len() {
-            self.list.close(&mut self.builder);
-            self.push_next_table();
-            return;
-        }
-
         let trim_offset = byte_offset + (paragraph.len() - paragraph.trim_start().len());
-        let annotations = spans_to_annotations(trim_offset, trim_offset + trimmed.len(), formatting);
+        let annotations = formatting.annotations(trim_offset, trim_offset + trimmed.len());
 
         if meta.heading_level > 0 && meta.heading_level <= 6 {
             self.list.close(&mut self.builder);
@@ -366,17 +363,9 @@ impl<'a> RtfBody<'a> {
     }
 }
 
-fn extracted_image(index: usize, rtf_img: images::RtfImage) -> ExtractedImage {
+fn extracted_image(index: usize, rtf_img: images::RtfImage, limits: &SecurityLimits) -> ExtractedImage {
     let (image_kind, kind_confidence) =
-        crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-            bytes: &rtf_img.data,
-            format: rtf_img.format,
-            width: None,
-            height: None,
-            colorspace: None,
-            bits_per_component: None,
-            is_mask: false,
-        });
+        crate::extraction::image_kind::classify_extracted(&rtf_img.data, rtf_img.format, None, None, limits);
 
     ExtractedImage {
         data: Bytes::from(rtf_img.data),
@@ -416,14 +405,6 @@ impl Plugin for RtfExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content from RTF (Rich Text Format) files with native Rust parsing"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 fn extract_rtf_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
@@ -436,33 +417,42 @@ fn extract_rtf_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
     let rtf_content = String::from_utf8_lossy(&normalized_content);
     let plain = true;
 
-    let parts = extract_document_parts_from_rtf(&rtf_content, plain);
+    let filter = config.content_filter.as_ref();
+    let parts = extract_document_parts_from_rtf(
+        &rtf_content,
+        plain,
+        filter.is_none_or(|filter| filter.include_hidden_text),
+        filter.is_none_or(|filter| filter.include_comments),
+    );
     let mut metadata_map = extract_rtf_metadata(&rtf_content, &parts.0);
 
     let title = metadata_map
-        .remove(&Cow::Borrowed("title"))
+        .remove(&Cow::Borrowed(metadata_keys::TITLE))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let subject = metadata_map
-        .remove(&Cow::Borrowed("subject"))
+        .remove(&Cow::Borrowed(metadata_keys::SUBJECT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
-    let authors = metadata_map.remove(&Cow::Borrowed("authors")).and_then(|v| {
-        v.as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-    });
+    let authors = metadata_map
+        .remove(&Cow::Borrowed(metadata_keys::AUTHORS))
+        .and_then(|v| {
+            v.as_array()
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        });
     let created_by = metadata_map
-        .remove(&Cow::Borrowed("created_by"))
+        .remove(&Cow::Borrowed(metadata_keys::CREATED_BY))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let modified_by = metadata_map
-        .remove(&Cow::Borrowed("modified_by"))
+        .remove(&Cow::Borrowed(metadata_keys::MODIFIED_BY))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let created_at = metadata_map
-        .remove(&Cow::Borrowed("created_at"))
+        .remove(&Cow::Borrowed(metadata_keys::CREATED_AT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let modified_at = metadata_map
-        .remove(&Cow::Borrowed("modified_at"))
+        .remove(&Cow::Borrowed(metadata_keys::MODIFIED_AT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
 
-    let mut doc = RtfExtractor::build_internal_document_from_parts(&rtf_content, parts);
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let mut doc = RtfExtractor::build_internal_document_from_parts(parts, &limits);
 
     // `from_utf8_lossy` above already replaced every undecodable byte with U+FFFD.
     // RTF producers routinely emit raw 8-bit bytes instead of `\'hh` escapes, so this
@@ -486,11 +476,15 @@ fn extract_rtf_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
         authors,
         created_by,
         modified_by,
-        created_at,
-        modified_at,
         additional: metadata_map,
         ..Default::default()
     };
+    if let Some(raw) = &created_at {
+        set_created_date(&mut doc.metadata, raw);
+    }
+    if let Some(raw) = &modified_at {
+        set_modified_date(&mut doc.metadata, raw);
+    }
 
     tracing::debug!(
         element_count = doc.elements.len(),
@@ -506,8 +500,8 @@ impl InternalDocumentExtractor for RtfExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, content, config),
         fields(
-            extractor.name = self.name(),
-            content.size_bytes = content.len(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+            { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
         )
     ))]
     async fn extract_content(
@@ -539,7 +533,7 @@ impl InternalDocumentExtractor for RtfExtractor {
     }
 
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/rtf", "text/rtf"]
+        &["application/rtf"]
     }
 
     fn priority(&self) -> i32 {

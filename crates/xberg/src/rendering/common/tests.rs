@@ -675,6 +675,13 @@ fn xml_attribute_values_read_as_text_only_when_they_are_plain_words() {
         "Quarterly 2024 revenue",
         "Quarterly revenue 2024 2025",
         "Café résumé for review",
+        "Ask for the new price list.",
+        "Call the supplier, then confirm",
+        "Follow-up call with the supplier",
+        "Send the supplier's 24-hour notice (signed).",
+        "Is it done? Yes, on 3.5.",
+        "Revenue grew 5%, e.g. in Europe.",
+        "Thanks, Anna.",
     ] {
         assert!(
             super::is_readable_xml_attribute_value(readable),
@@ -693,6 +700,19 @@ fn xml_attribute_values_read_as_text_only_when_they_are_plain_words() {
         "Quarterly report 2024 2025 2026",
         "http://www.w3.org/2000/svg",
         "display: block",
+        "display: block;",
+        "color: red; font-weight: bold",
+        "border: solid thin black;",
+        "Arial, sans-serif",
+        "Arial, Helvetica, sans-serif",
+        "Times New Roman, serif",
+        "btn btn-primary btn-lg",
+        "MuiButton-root MuiButton-contained",
+        "translate(10, 20) scale(2)",
+        "M10,60 C20,70",
+        "M 10,10 L 20,20 z m 5,5 l 3,3 z",
+        "docs/reports and more.",
+        "Done.",
     ] {
         assert!(
             !super::is_readable_xml_attribute_value(rejected),

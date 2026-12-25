@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use helpers::extract_bytes_document_blocking;
 use std::sync::{Arc, Mutex};
 use xberg::core::config::{ExtractionConfig, OcrConfig};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
 
 const PAGE_PT: u32 = 400;
@@ -197,7 +197,7 @@ fn read_with(
         low,
         dpis: dpis.clone(),
     };
-    register_ocr_backend(Arc::new(backend)).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(backend)).expect("the stub backend registers");
     let result = extract_bytes_document_blocking(&pdf_with_raster(raster), "application/pdf", &config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     let content = result.expect("extraction of the fixture must not error").content;

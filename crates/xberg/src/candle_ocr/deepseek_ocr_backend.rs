@@ -311,7 +311,7 @@ impl DeepseekOcrBackend {
                 source: Some(Box::new(error)),
             },
         };
-        let (content, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
+        let (output, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
             let decode = PreparedCandleImageDecode::new(&image_bytes, &limits, false).map_err(decode_error)?;
             decode.validate_preprocessing_peak(&limits, DeepseekOCREngine::crop_resize_working_bytes)?;
             let model_path = match options.model_path {
@@ -349,8 +349,8 @@ impl DeepseekOcrBackend {
             source: None,
         })??;
 
-        super::ocr_result::build_ocr_document(
-            content,
+        let mut document = super::ocr_result::build_ocr_document(
+            output.content,
             Vec::new(),
             &image_bytes,
             config,
@@ -360,7 +360,13 @@ impl DeepseekOcrBackend {
                 // DeepSeek-OCR has no task selection; every call is plain-text OCR. ~keep
                 plain_text_task: true,
             },
-        )
+        )?;
+        super::push_truncation_warning(
+            &mut document.processing_warnings,
+            "candle-deepseek-ocr",
+            output.truncated,
+        );
+        Ok(document)
     }
 }
 
@@ -397,6 +403,28 @@ impl OcrBackend for DeepseekOcrBackend {
         let limits = config.security_limits.clone().unwrap_or_default();
         let bytes = super::read_image_file(path, &limits).await?;
         self.process_image_owned(bytes::Bytes::from(bytes), config).await
+    }
+
+    #[cfg_attr(alef, alef(skip))]
+    fn probe(&self, config: &OcrConfig) -> crate::doctor::DoctorCheck {
+        let cached = self
+            .parse_options(config)
+            .map_err(|error| error.to_string())
+            .and_then(|options| {
+                if let Some(path) = options.model_path.as_deref() {
+                    return if Path::new(path).is_dir() {
+                        Ok(true)
+                    } else {
+                        Err(format!("backend_options.model_path is not a directory: {path}"))
+                    };
+                }
+                super::model_stager::deepseek_ocr_cached(
+                    &options.model_id,
+                    options.hf_revision.as_deref(),
+                    options.cache_dir.as_deref(),
+                )
+            });
+        crate::doctor::ocr_backend_check("ocr.candle-deepseek-ocr", cached)
     }
 
     fn supports_language(&self, _lang: &str) -> bool {
@@ -439,6 +467,9 @@ pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
 pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
     ENGINE_POOL.limit()
 }
+
+#[cfg(test)]
+mod probe_tests;
 
 #[cfg(test)]
 mod tests {

@@ -592,7 +592,7 @@ fn measure_1837_raw_tsv_against_reconstructed_rows() {
         .as_mut()
         .and_then(|ocr| ocr.tesseract_config.as_mut())
         .expect("the measurement config must carry an explicit Tesseract config")
-        .output_format = "tsv".to_string();
+        .output_format = xberg::TesseractOutputFormat::Tsv;
     let document = extract_bytes_document_blocking(SCANNED_TABLE, "application/pdf", &config)
         .expect("forced OCR of the scanned table must succeed");
 

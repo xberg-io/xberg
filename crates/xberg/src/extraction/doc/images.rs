@@ -204,9 +204,10 @@ pub(super) fn extract_pictures(
     positions: &[PicturePosition],
     limits: &SecurityLimits,
     warnings: &mut Vec<ProcessingWarning>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<Vec<DocPicture>> {
     let mut pictures = Vec::new();
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = SecurityBudget::from_limits(limits).with_cancel(cancel);
     let drawings = Drawings::read(word_doc, table, positions, &mut budget)?;
     for position in positions {
         budget.step().map_err(validation)?;

@@ -9,7 +9,7 @@ class ApiServer
         var processInfo = new ProcessStartInfo
         {
             FileName = "xberg",
-            Arguments = "serve -H 0.0.0.0 -p 8000",
+            Arguments = "serve -H 127.0.0.1 -p 8000",
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true

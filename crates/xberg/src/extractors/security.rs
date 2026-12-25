@@ -18,6 +18,9 @@
 ))]
 use std::io::{Read, Seek};
 
+use crate::cancellation::CancellationToken;
+use crate::types::internal::InternalDocument;
+
 mod vlm_escalation_budget;
 pub use vlm_escalation_budget::VlmEscalationBudget;
 
@@ -53,6 +56,9 @@ pub struct SecurityLimits {
     /// Per-page passes such as layout detection charge each batch against this limit,
     /// not the whole document; only `max_pages` bounds the rasters retained across a
     /// document (GH#1721).
+    ///
+    /// Images embedded in a PDF share one budget per document: 1 GiB while this limit holds its
+    /// default, and the limit itself once it is set to any other value.
     pub max_content_size: usize,
 
     /// Maximum iterations per operation.
@@ -72,7 +78,13 @@ pub struct SecurityLimits {
     /// sheet that does not fit the remaining budget is skipped with a warning
     /// and returned empty, so a workbook whose every sheet is over the limit
     /// yields placeholder sheets only. Other table formats fail with a
-    /// security error.
+    /// security error, with these exceptions, which succeed with a warning:
+    /// HWP skips the table, RST, AsciiDoc and Org stop the table at the limit,
+    /// and shapefiles stop listing feature and attribute rows (a shapefile
+    /// bundle's table of field definitions is not counted). An email leaves out,
+    /// with a warning, an attachment whose tables no longer fit beside the ones
+    /// already in the message. Tables found on PDF pages or in images are not
+    /// counted.
     pub max_table_cells: usize,
 
     /// Maximum number of pages (or slides, or frames) in a single document.
@@ -136,10 +148,55 @@ impl Default for SecurityLimits {
     }
 }
 
+impl SecurityLimits {
+    /// The stricter of `self` and `operator`, field by field.
+    ///
+    /// Each limit is the smaller of the two. `None` in `max_pages` means unlimited, so a page
+    /// cap on either side applies.
+    #[cfg_attr(alef, alef(skip))]
+    #[must_use]
+    pub fn tightened_by(&self, operator: &Self) -> Self {
+        // Destructured without `..` so a new limit cannot be added without a rule here. ~keep
+        let Self {
+            max_archive_size,
+            max_compression_ratio,
+            max_files_in_archive,
+            max_nesting_depth,
+            max_entity_length,
+            max_content_size,
+            max_iterations,
+            max_xml_depth,
+            max_table_cells,
+            max_pages,
+            max_html_elements,
+        } = *operator;
+        Self {
+            max_archive_size: self.max_archive_size.min(max_archive_size),
+            max_compression_ratio: self.max_compression_ratio.min(max_compression_ratio),
+            max_files_in_archive: self.max_files_in_archive.min(max_files_in_archive),
+            max_nesting_depth: self.max_nesting_depth.min(max_nesting_depth),
+            max_entity_length: self.max_entity_length.min(max_entity_length),
+            max_content_size: self.max_content_size.min(max_content_size),
+            max_iterations: self.max_iterations.min(max_iterations),
+            max_xml_depth: self.max_xml_depth.min(max_xml_depth),
+            max_table_cells: self.max_table_cells.min(max_table_cells),
+            max_pages: match (self.max_pages, max_pages) {
+                (Some(own), Some(operator)) => Some(own.min(operator)),
+                (own, operator) => own.or(operator),
+            },
+            max_html_elements: self.max_html_elements.min(max_html_elements),
+        }
+    }
+}
+
 /// Security validation errors.
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum SecurityError {
+    /// The extraction's cancel token was cancelled.
+    Cancelled,
+
     /// Potential ZIP bomb detected
     ZipBombDetected {
         /// Compressed size in bytes.
@@ -244,6 +301,7 @@ pub enum SecurityError {
 impl std::fmt::Display for SecurityError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
+            SecurityError::Cancelled => write!(f, "Extraction was cancelled"),
             SecurityError::ZipBombDetected {
                 compressed_size,
                 uncompressed_size,
@@ -636,6 +694,23 @@ impl EntityValidator {
     }
 }
 
+/// Holds a finished document to `max_table_cells`, counted as the grid its tables span (rows
+/// times the widest row). Parsers that size a grid from declared dimensions still have to charge
+/// before they allocate it.
+pub(crate) fn enforce_table_cell_limit(doc: &InternalDocument, limits: &SecurityLimits) -> Result<(), SecurityError> {
+    let mut validator = TableValidator::new(limits.max_table_cells);
+    for table in &doc.tables {
+        validator.add_cells(table_grid_cells(table))?;
+    }
+    Ok(())
+}
+
+/// The cells one table counts for in [`enforce_table_cell_limit`].
+pub(crate) fn table_grid_cells(table: &crate::types::Table) -> usize {
+    let widest_row = table.cells.iter().map(Vec::len).max().unwrap_or(0);
+    table.cells.len().saturating_mul(widest_row)
+}
+
 /// Helper struct for capping aggregate table-cell counts across a document.
 ///
 /// Use in CSV/XLSX/HTML table extraction to prevent a malicious document
@@ -718,6 +793,7 @@ pub(crate) struct SecurityBudget {
     pub(crate) table: TableValidator,
     #[cfg(feature = "email")]
     pub(crate) max_html_elements: usize,
+    cancel: Option<CancellationToken>,
 }
 
 impl SecurityBudget {
@@ -734,7 +810,15 @@ impl SecurityBudget {
             table: TableValidator::new(limits.max_table_cells),
             #[cfg(feature = "email")]
             max_html_elements: limits.max_html_elements,
+            cancel: None,
         }
+    }
+
+    /// Make every charge fail once `token` is cancelled.
+    #[must_use]
+    pub(crate) fn with_cancel(mut self, token: Option<&CancellationToken>) -> Self {
+        self.cancel = token.cloned();
+        self
     }
 
     /// Build a protobuf/iWork budget using the format-agnostic nesting limit.
@@ -759,26 +843,25 @@ impl SecurityBudget {
                 &owned
             }
         };
-        Self::from_limits(limits)
+        Self::from_limits(limits).with_cancel(config.runtime.cancel_token.as_ref())
     }
 
-    /// Build with explicit defaults (no config available, e.g. internal call sites).
-    // `office` is here for the PPTX OMML sub-parse (#47): the roxmltree-based slide parser
-    // threads no budget of its own, so the nested quick-xml math reader has nothing to
-    // inherit and falls back to the default limits. ~keep
-    #[cfg(any(feature = "xml", feature = "office"))]
+    /// Build with the default limits. Extraction builds its budgets from the configured limits.
+    #[cfg(all(test, any(feature = "xml", feature = "office")))]
     pub(crate) fn with_defaults() -> Self {
         Self::from_limits(&SecurityLimits::default())
     }
 
     /// Apply the iteration cap. Call once per parser-loop turn before reading an event.
     pub(crate) fn step(&mut self) -> Result<(), SecurityError> {
+        self.check_cancelled()?;
         self.iteration.check_iteration()
     }
 
     /// Apply nesting on a Start event. Call this after `step()` when the parser
     /// reaches an opening element / object / array / table / etc.
     pub(crate) fn enter(&mut self) -> Result<(), SecurityError> {
+        self.check_cancelled()?;
         self.depth.push()
     }
 
@@ -796,6 +879,7 @@ impl SecurityBudget {
     /// Account for `len` bytes of emitted text. Returns `Err(ContentTooLarge)`
     /// once total output exceeds `max_content_size`.
     pub(crate) fn account_text(&mut self, len: usize) -> Result<(), SecurityError> {
+        self.check_cancelled()?;
         self.growth.check_append(len)
     }
 
@@ -813,7 +897,16 @@ impl SecurityBudget {
     /// Account for `count` more table cells. Returns `Err(TooManyCells)` once
     /// the running total of cells exceeds `max_table_cells`.
     pub(crate) fn add_cells(&mut self, count: usize) -> Result<(), SecurityError> {
+        self.check_cancelled()?;
         self.table.add_cells(count)
+    }
+
+    /// Only a hard cancel stops a charge. A soft stop lets a page loop finish the page in hand. ~keep
+    fn check_cancelled(&self) -> Result<(), SecurityError> {
+        match &self.cancel {
+            Some(token) if token.is_cancelled() => Err(SecurityError::Cancelled),
+            _ => Ok(()),
+        }
     }
 
     /// Configured `max_table_cells` ceiling.
@@ -859,7 +952,9 @@ pub struct ArchiveBudget {
     child_output: std::sync::atomic::AtomicUsize,
 }
 
-#[cfg(feature = "archives")]
+// Email, office and PDF containers charge the same budget without the `archives` feature; the
+// decompression half has no caller there. ~keep
+#[cfg_attr(not(feature = "archives"), allow(dead_code))]
 impl ArchiveBudget {
     /// A budget for one extraction: `max_archive_size` decompressed bytes and
     /// `max_content_size` bytes of nested child output across all nesting levels.
@@ -895,9 +990,32 @@ impl ArchiveBudget {
     }
 }
 
+/// Charge one child's extracted output to the budget a container's children share.
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
+pub(crate) fn charge_child_output(
+    child_config: &crate::core::config::ExtractionConfig,
+    bytes: usize,
+) -> Result<(), SecurityError> {
+    child_config
+        .runtime
+        .archive_budget
+        .as_ref()
+        .map_or(Ok(()), |budget| budget.charge_child_output(bytes))
+}
+
+/// Whether the extraction of a container was cancelled, so no further child may be started.
+#[allow(dead_code)]
+pub(crate) fn is_cancelled(config: &crate::core::config::ExtractionConfig) -> bool {
+    config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(crate::cancellation::CancellationToken::is_cancelled)
+}
+
 /// Add `bytes` to `counter` unless the sum would exceed `max`; on failure return the sum
 /// that was refused.
-#[cfg(feature = "archives")]
 fn charge(counter: &std::sync::atomic::AtomicUsize, bytes: usize, max: usize) -> Result<(), usize> {
     use std::sync::atomic::Ordering;
     counter
@@ -1038,3 +1156,71 @@ fn is_drive_or_unc_prefixed(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tightened_by_tests {
+    use super::SecurityLimits;
+
+    fn limits(value: usize, max_pages: Option<usize>) -> SecurityLimits {
+        SecurityLimits {
+            max_archive_size: value,
+            max_compression_ratio: value,
+            max_files_in_archive: value,
+            max_nesting_depth: value,
+            max_entity_length: value,
+            max_content_size: value,
+            max_iterations: value,
+            max_xml_depth: value,
+            max_table_cells: value,
+            max_pages,
+            max_html_elements: value,
+        }
+    }
+
+    fn values(limits: &SecurityLimits) -> ([usize; 10], Option<usize>) {
+        (
+            [
+                limits.max_archive_size,
+                limits.max_compression_ratio,
+                limits.max_files_in_archive,
+                limits.max_nesting_depth,
+                limits.max_entity_length,
+                limits.max_content_size,
+                limits.max_iterations,
+                limits.max_xml_depth,
+                limits.max_table_cells,
+                limits.max_html_elements,
+            ],
+            limits.max_pages,
+        )
+    }
+
+    #[test]
+    fn takes_the_smaller_value_of_each_field_from_either_side() {
+        let mut own = limits(10, Some(3));
+        own.max_archive_size = 20;
+        own.max_nesting_depth = 20;
+        own.max_content_size = 20;
+        own.max_xml_depth = 20;
+        own.max_html_elements = 20;
+        let mut operator = limits(20, Some(5));
+        operator.max_archive_size = 10;
+        operator.max_nesting_depth = 10;
+        operator.max_content_size = 10;
+        operator.max_xml_depth = 10;
+        operator.max_html_elements = 10;
+
+        assert_eq!(values(&own.tightened_by(&operator)), ([10; 10], Some(3)));
+        assert_eq!(values(&operator.tightened_by(&own)), ([10; 10], Some(3)));
+    }
+
+    #[test]
+    fn a_page_cap_on_either_side_applies() {
+        let capped = limits(10, Some(7));
+        let uncapped = limits(10, None);
+
+        assert_eq!(capped.tightened_by(&uncapped).max_pages, Some(7));
+        assert_eq!(uncapped.tightened_by(&capped).max_pages, Some(7));
+        assert_eq!(uncapped.tightened_by(&uncapped).max_pages, None);
+    }
+}

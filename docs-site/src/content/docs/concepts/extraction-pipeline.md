@@ -221,9 +221,17 @@ Post-processors run in three ordered stages so you can control what happens firs
 
 The seven OSS v5 enrichment processors all register through the shared `register_builtin()` umbrella (`crates/xberg/src/plugins/processor/builtin/mod.rs`) behind their feature gates: `ner`, `redaction`, `summarization`, `translation`, `classification`, `captioning`, `qr-codes`. Each is feature-gated and registered only when its Cargo feature is active.
 
-An important design choice: **post-processor errors do not fail the extraction.** If a
-post-processor throws an exception, the error is logged and the pipeline continues with the
-result as-is. This means a buggy post-processor can't take down your extraction pipeline.
+LLM stages bound what they send and check what they receive. `page_classification.max_pages` and
+`captioning.max_images` limit the calls per document (both unlimited by default), and translation splits
+text longer than `translation.max_segment_chars` (16000 characters) at paragraph, line or word
+boundaries. An answer cut off at the provider's token limit fails translation, classification, entity
+recognition and structured extraction; abstractive summarisation and VLM OCR keep the partial text and
+add a processing warning. Usage of calls completed before a failure stays in `llm_usage`.
+
+Each post-processor declares what its errors mean. By default an error is recorded in
+`processing_warnings` and the pipeline continues, so a buggy post-processor can't take down
+your extraction pipeline. A processor that declares `FailurePolicy::Fatal`, such as built-in
+redaction, fails the extraction instead.
 
 Redaction runs Late by design: it must see the populated `entities`, `summary`,
 `translation`, and `page_classifications` fields so it can rewrite their textual content
@@ -257,7 +265,8 @@ fix, be resilient for things that are beyond their control.
 | MIME detection    | `UnsupportedFormat`                                       | Pipeline stops. The file type isn't supported.                                       |
 | Format extraction | `ParsingError`                                            | Pipeline stops. The file is corrupt or the format couldn't be parsed.                |
 | Validators        | `ValidationError`                                         | Pipeline stops. The result didn't meet your defined requirements.                    |
-| Post-processors   | Non-fatal processor error                                 | Error is logged. Pipeline continues. Result is returned without that transformation. |
+| Post-processors   | Error under `FailurePolicy::Warn` (default)               | Recorded in `processing_warnings`. Pipeline continues.                               |
+| Post-processors   | Error under `FailurePolicy::Fatal` (built-in redaction)   | Pipeline stops. The extraction fails with that error.                                |
 | System            | I/O failure, out-of-memory, or other system-level failure | Always propagated. These indicate infrastructure problems.                           |
 
 For the complete error taxonomy, see [Error Handling](/reference/errors/).

@@ -292,6 +292,7 @@ async fn a_latex_ocr_answer_keeps_the_equation_number_of_the_text_it_replaces() 
         &[image::RgbImage::new(612, 792)],
         &[detection],
         &context,
+        &mut Vec::new(),
     )
     .await
     .expect("recognition is not cancelled");
@@ -373,6 +374,7 @@ async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provi
             &[image::RgbImage::new(612, 792)],
             &[detection],
             &context,
+            &mut Vec::new(),
         )
         .await
         .expect("recognition is not cancelled");

@@ -360,6 +360,43 @@ fn test_preprocess_detr_output_shape() {
     assert_eq!(rw, 1000);
 }
 
+#[cfg(all(unix, not(feature = "cuda")))]
+#[test]
+fn an_explicit_provider_that_cannot_build_is_not_retried_on_cpu() {
+    use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+
+    let test = "an_explicit_provider_that_cannot_build_is_not_retried_on_cpu";
+    if crate::ort_discovery::test_ort_environment(test).is_none() {
+        return;
+    }
+    let cuda = AccelerationConfig {
+        provider: ExecutionProviderType::Cuda,
+        device_id: 0,
+    };
+    let Err(error) = TatrModel::from_file("missing.onnx", Some(&cuda), 1) else {
+        panic!("a CUDA request built a TATR session without CUDA");
+    };
+    assert!(error.to_string().contains("compiled without CUDA"), "{error}");
+}
+
+#[test]
+fn preprocess_detr_keeps_its_exact_tensor_values() {
+    // 1000x800 needs no resize, so every value is the normalised source pixel.
+    let img = RgbImage::from_fn(1000, 800, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8])
+    });
+    let (tensor, width, height) = preprocess_detr(&img);
+    assert_eq!((width, height), (1000, 800));
+    for ((x, y), expected) in [
+        ((0, 0), [0xc007_8bbd_u32, 0xc002_4924, 0xbfe6_f809]),
+        ((3, 2), [0xc004_4206, 0xc000_0b79, 0xbfdb_d070]),
+        ((999, 799), [0x3feb_40c8, 0xbfbf_1a86, 0xbfd9_9551]),
+    ] {
+        let actual = [0, 1, 2].map(|c| tensor[[0, c, y, x]].to_bits());
+        assert_eq!(actual, expected, "pixel ({x}, {y})");
+    }
+}
+
 #[test]
 fn test_nms_col_threshold_preserves_narrow_adjacent_columns() {
     let col_width = 20.0;
@@ -670,4 +707,34 @@ fn should_not_read_box_data_for_background_queries() {
         0
     );
     assert_eq!(result.table_bbox, None);
+}
+
+#[test]
+fn a_misspelled_provider_override_fails_the_session_load() {
+    const CHILD: &str = "XBERG_MISSPELLED_PROVIDER_LAYOUT_CHILD";
+    let test = "a_misspelled_provider_override_fails_the_session_load";
+    if std::env::var_os(CHILD).is_some() {
+        let Err(error) = TatrModel::from_file("missing.onnx", None, 1) else {
+            panic!("a misspelled XBERG_ORT_EP loaded a session");
+        };
+        assert!(error.to_string().contains("'cudaa'"), "{error}");
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().expect("locate the test executable"))
+        .args([
+            "--exact",
+            &format!("layout::models::tatr::tests::{test}"),
+            "--nocapture",
+        ])
+        .env("XBERG_ORT_EP", "cudaa")
+        .env(CHILD, "1")
+        .output()
+        .expect("run the isolated provider override test");
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+        "isolated test failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
 }

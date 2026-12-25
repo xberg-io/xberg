@@ -130,6 +130,7 @@ pub(crate) fn extract_email_content(
     mime_type: &str,
     fallback_codepage: Option<u32>,
     security_limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ParsedEmailContent> {
     if data.is_empty() {
         return Err(XbergError::validation("Email content is empty".to_string()));
@@ -140,7 +141,8 @@ pub(crate) fn extract_email_content(
             parse_eml_content_internal(data, false, None, security_limits.max_html_elements)
         }
         "application/vnd.ms-outlook" => {
-            let (result, _, warnings) = parse_msg_content_with_nested(data, fallback_codepage, security_limits)?;
+            let (result, _, warnings) =
+                parse_msg_content_with_nested(data, fallback_codepage, security_limits, cancel)?;
             Ok(ParsedEmailContent {
                 result,
                 nested_messages: Vec::new(),
@@ -161,6 +163,7 @@ pub(crate) fn extract_email_content_with_nested(
     fallback_codepage: Option<u32>,
     max_nested_message_bytes: Option<u64>,
     security_limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ParsedEmailContent> {
     if data.is_empty() {
         return Err(XbergError::validation("Email content is empty".to_string()));
@@ -172,7 +175,7 @@ pub(crate) fn extract_email_content_with_nested(
         }
         "application/vnd.ms-outlook" => {
             let (result, nested_embedded_messages, warnings) =
-                parse_msg_content_with_nested(data, fallback_codepage, security_limits)?;
+                parse_msg_content_with_nested(data, fallback_codepage, security_limits, cancel)?;
             Ok(ParsedEmailContent {
                 result,
                 nested_messages: Vec::new(),

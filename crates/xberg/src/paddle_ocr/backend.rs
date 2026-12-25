@@ -113,11 +113,13 @@ fn session_options_pool_suffix(options: &crate::ort_options::OrtSessionOptions) 
 
 use crate::Result;
 use crate::core::config::OcrConfig;
+use crate::error::{ClassifiedFailure, FailureKind};
 use crate::model_download::VerifiedSnapshot;
 use crate::ocr::conversion::{detailed_text_block_to_elements, elements_to_hocr_words};
 use crate::ocr::table::drop_document_elements_claimed_by_tables;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::table_core::reconstruct_table;
+use crate::text::language_codes::to_iso639_3;
 #[cfg(test)]
 use crate::types::OcrElementLevel;
 use crate::types::{ExtractedDocument, FormatMetadata, Metadata, OcrElement, OcrElementConfig, OcrMetadata, Table};
@@ -364,12 +366,9 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T> + Send + 'static,
 {
-    tokio::task::spawn_blocking(operation)
-        .await
-        .map_err(|error| crate::XbergError::Plugin {
-            message: format!("PaddleOCR document orientation task panicked: {error}"),
-            plugin_name: "paddle-ocr".to_string(),
-        })?
+    tokio::task::spawn_blocking(operation).await.map_err(|error| {
+        crate::XbergError::runtime_with_source(format!("PaddleOCR document orientation task panicked: {error}"), error)
+    })?
 }
 
 fn engine_pool_key(
@@ -452,10 +451,25 @@ fn confirm_models_unchanged(loaded: &[VerifiedSnapshot]) -> Result<()> {
                 "PaddleOCR model {} changed while it was loaded: {reason}",
                 model.path().display()
             ),
-            source: None,
+            source: Some(Box::new(reason)),
         })?;
     }
     Ok(())
+}
+
+fn engine_init_error(
+    family: &str,
+    model_key: &str,
+    backend: &str,
+    error: xberg_paddle_ocr::OcrError,
+) -> crate::XbergError {
+    let message =
+        format!("Failed to initialize PaddleOCR models for {family} ({model_key}) on the {backend} backend: {error}");
+    let cause = ClassifiedFailure::new(FailureKind::ModelLoad, message.clone(), Some(Box::new(error)));
+    crate::XbergError::Ocr {
+        message,
+        source: Some(Box::new(cause)),
+    }
 }
 
 /// Passes an engine start's outcome through, forgetting the shared paths cached under
@@ -484,8 +498,12 @@ fn snapshot_verified_model(path: &Path) -> Result<VerifiedSnapshot> {
         message: format!("PaddleOCR model {} has no pinned checksum", path.display()),
         source: None,
     })?;
-    VerifiedSnapshot::take_verified(path, &expected, &path.display().to_string())
-        .map_err(|message| crate::XbergError::Ocr { message, source: None })
+    VerifiedSnapshot::take_verified(path, &expected, &path.display().to_string()).map_err(|error| {
+        crate::XbergError::Ocr {
+            message: error.to_string(),
+            source: Some(Box::new(error)),
+        }
+    })
 }
 
 /// What a read finds in the engine pool.
@@ -721,6 +739,7 @@ struct PaddleRasterOcr {
     width: u32,
     height: u32,
     repair: PaddleRuledRepair,
+    omitted_regions: usize,
 }
 
 #[derive(Default)]
@@ -750,6 +769,7 @@ struct PaddlePageOcr {
     processed_width: u32,
     processed_height: u32,
     row_recovery: Option<ruled_punctuation::split_rows::RowRecovery>,
+    omitted_regions: usize,
 }
 
 impl RotationOutcome {
@@ -1001,9 +1021,11 @@ impl PaddleOcrBackend {
     }
 
     fn model_context(&self, cache_dir: &Path) -> Result<Arc<PaddleModelContext>> {
-        let mut contexts = self.model_contexts.lock().map_err(|error| crate::XbergError::Plugin {
-            message: format!("Failed to acquire PaddleOCR model context cache: {error}"),
-            plugin_name: "paddle-ocr".to_string(),
+        let mut contexts = self.model_contexts.lock().map_err(|error| {
+            crate::XbergError::inference(
+                "paddle-ocr",
+                format!("Failed to acquire PaddleOCR model context cache: {error}"),
+            )
         })?;
         contexts.context(cache_dir).ok_or_else(|| crate::XbergError::Ocr {
             message: format!(
@@ -1047,9 +1069,8 @@ impl PaddleOcrBackend {
         angle_classifier: bool,
     ) -> Result<SharedEngineModels> {
         let key = shared_models_key(config, angle_classifier);
-        let init_cell = init_cell_for_key(shared_paths, &key).map_err(|error| crate::XbergError::Plugin {
-            message: format!("Failed to acquire shared paths lock: {error}"),
-            plugin_name: "paddle-ocr".to_string(),
+        let init_cell = init_cell_for_key(shared_paths, &key).map_err(|error| {
+            crate::XbergError::inference("paddle-ocr", format!("Failed to acquire shared paths lock: {error}"))
         })?;
         init_cell
             .get_or_try_init(|| {
@@ -1092,9 +1113,8 @@ impl PaddleOcrBackend {
             )
         })
         .await
-        .map_err(|error| crate::XbergError::Plugin {
-            message: format!("PaddleOCR initialization task panicked: {error}"),
-            plugin_name: "paddle-ocr".to_string(),
+        .map_err(|error| {
+            crate::XbergError::runtime_with_source(format!("PaddleOCR initialization task panicked: {error}"), error)
         })?
     }
 
@@ -1119,9 +1139,8 @@ impl PaddleOcrBackend {
         // A read without angle classification is served by the classified engine of its family, version,
         // tier and accelerator when one exists, rather than building a second set of detector and
         // recognition sessions.
-        let init_cell = match admit_engine(engine_pool, &plan).map_err(|error| crate::XbergError::Plugin {
-            message: format!("Failed to acquire engine pool lock: {error}"),
-            plugin_name: "paddle-ocr".to_string(),
+        let init_cell = match admit_engine(engine_pool, &plan).map_err(|error| {
+            crate::XbergError::inference("paddle-ocr", format!("Failed to acquire engine pool lock: {error}"))
         })? {
             EngineAdmission::Reuse(engine) => return Ok(engine),
             EngineAdmission::Build(cell) => cell,
@@ -1237,13 +1256,7 @@ impl PaddleOcrBackend {
                 dict_path,
                 accel,
             )
-            .map_err(|error| crate::XbergError::Ocr {
-                message: format!(
-                    "Failed to initialize PaddleOCR models for {family} ({}) on the ort backend: {error}",
-                    resolved.model_key
-                ),
-                source: None,
-            })?,
+            .map_err(|error| engine_init_error(family, &resolved.model_key, "ort", error))?,
             #[cfg(feature = "paddle-ocr-tract")]
             PaddleInferenceBackend::Tract => Self::init_engine_tract(
                 &mut ocr_engine,
@@ -1253,13 +1266,7 @@ impl PaddleOcrBackend {
                 dict_path,
                 accel.as_ref(),
             )
-            .map_err(|error| crate::XbergError::Ocr {
-                message: format!(
-                    "Failed to initialize PaddleOCR models for {family} ({}) on the tract backend: {error}",
-                    resolved.model_key
-                ),
-                source: None,
-            })?,
+            .map_err(|error| engine_init_error(family, &resolved.model_key, "tract", error))?,
             // Unreachable in practice: `effective_backend` already rejects a backend whose
             // feature is not compiled in before `initialize_engine` is ever called. This arm
             // only exists so the match stays exhaustive in a single-engine build, mirroring
@@ -1290,12 +1297,20 @@ impl PaddleOcrBackend {
         dict_path: &str,
         accel: Option<crate::core::config::acceleration::AccelerationConfig>,
     ) -> std::result::Result<(), xberg_paddle_ocr::OcrError> {
+        // The builder hook is not installed for the default configuration, so it cannot report
+        // this. ~keep
+        crate::ort_discovery::validate_execution_provider_override().map_err(|error| {
+            xberg_paddle_ocr::OcrError::Inference {
+                message: error.to_string(),
+                source: Some(Box::new(error)),
+            }
+        })?;
         let _acceleration_guard = PaddleAccelerationGuard::set(accel);
         crate::ort_discovery::ensure_ort_available();
         // An unloaded runtime must not become an `ort::Error`: building one makes ort retry
         // its own library search. ~keep
         crate::ort_discovery::ort_environment().map_err(|error| match error {
-            crate::ort_discovery::OrtSessionError::Ort(error) => xberg_paddle_ocr::OcrError::Ort(error),
+            crate::ort_discovery::OrtSessionError::Ort(error) => xberg_paddle_ocr::OcrError::from(error),
             #[cfg(ort_dynamic_discovery)]
             crate::ort_discovery::OrtSessionError::Runtime(runtime) => xberg_paddle_ocr::OcrError::Inference {
                 message: runtime.to_string(),
@@ -1346,8 +1361,7 @@ impl PaddleOcrBackend {
             );
         }
 
-        // Selected explicitly rather than via `init_models_with_dict`: that entry point takes
-        // `xberg_paddle_ocr`'s compile-time default engine, which prefers `ort` whenever
+        // Selected explicitly: `xberg_paddle_ocr`'s compile-time default engine prefers `ort` whenever
         // `paddle-ocr-ort` is also compiled in. In a dual-engine build (native cross-engine
         // parity) the default would hand this function an `ort` engine, so a caller asking for
         // tract would silently get ORT.
@@ -1380,13 +1394,13 @@ impl PaddleOcrBackend {
 
         let entries = std::fs::read_dir(model_dir).map_err(|e| crate::XbergError::Ocr {
             message: format!("Failed to read model directory {:?}: {}", model_dir, e),
-            source: None,
+            source: Some(Box::new(e)),
         })?;
 
         for entry in entries {
             let entry = entry.map_err(|e| crate::XbergError::Ocr {
                 message: format!("Failed to read directory entry: {}", e),
-                source: None,
+                source: Some(Box::new(e)),
             })?;
             let path = entry.path();
             if path.extension().is_some_and(|ext| ext == "onnx") {
@@ -1411,9 +1425,11 @@ impl PaddleOcrBackend {
             let detector_cell = context
                 .doc_ori_detectors
                 .cell(&acceleration_pool_key(acceleration.as_ref()))
-                .map_err(|error| crate::XbergError::Plugin {
-                    message: format!("Failed to acquire PaddleOCR orientation detector cache: {error}"),
-                    plugin_name: "paddle-ocr".to_string(),
+                .map_err(|error| {
+                    crate::XbergError::inference(
+                        "paddle-ocr",
+                        format!("Failed to acquire PaddleOCR orientation detector cache: {error}"),
+                    )
                 })?
                 .ok_or_else(|| crate::XbergError::Ocr {
                     message: format!(
@@ -1464,19 +1480,16 @@ impl PaddleOcrBackend {
             catch_unwind(std::panic::AssertUnwindSafe(|| {
                 Self::perform_ocr(page, &engine, &config, &security_limits, deskew, ruled_repairs)
             }))
-            .map_err(|_| crate::XbergError::Plugin {
-                message: "PaddleOCR inference panicked (ONNX Runtime error)".to_string(),
-                plugin_name: "paddle-ocr".to_string(),
+            .map_err(|_| {
+                crate::XbergError::inference("paddle-ocr", "PaddleOCR inference panicked (ONNX Runtime error)")
             })?
         });
         let raster = tokio::task::spawn_blocking(worker)
             .await
-            .map_err(|e| crate::XbergError::Plugin {
-                message: format!("PaddleOCR task panicked: {}", e),
-                plugin_name: "paddle-ocr".to_string(),
-            })??;
+            .map_err(|e| crate::XbergError::runtime_with_source(format!("PaddleOCR task panicked: {}", e), e))??;
 
         let (processed_width, processed_height) = (raster.width, raster.height);
+        let omitted_regions = raster.omitted_regions;
         let (mut text_blocks, row_recovery) = raster.adopt_ruled_repair();
 
         let vertical_cjk = Self::sort_vertical_cjk_blocks(&mut text_blocks, language);
@@ -1508,6 +1521,7 @@ impl PaddleOcrBackend {
             processed_width,
             processed_height,
             row_recovery,
+            omitted_regions,
         })
     }
 
@@ -1849,7 +1863,7 @@ impl PaddleOcrBackend {
 
     /// Perform actual OCR inference (runs in blocking context).
     ///
-    /// `PaddleOcrEngine::detect` takes `&self`, but that does **not** mean pages OCR
+    /// `PaddleOcrEngine::detect_detailed` takes `&self`, but that does **not** mean pages OCR
     /// concurrently: each underlying `ort::Session` is still wrapped in a `Mutex`
     /// (`crates/xberg-paddle-ocr/src/inference/ort_backend.rs`) because `ort::Session::run`
     /// requires `&mut self`. Concurrent calls into this function serialize on that mutex —
@@ -1869,7 +1883,7 @@ impl PaddleOcrBackend {
                 crate::extraction::image::load_image_for_ocr(&image_bytes, security_limits)
                     .map_err(|e| crate::XbergError::Ocr {
                         message: e.to_string(),
-                        source: None,
+                        source: Some(Box::new(e)),
                     })?
                     .into_rgb8()
             }
@@ -1887,22 +1901,20 @@ impl PaddleOcrBackend {
         let most_angle = false;
         let rec_batch_size = Self::effective_rec_batch_size(config);
 
+        let mut options =
+            xberg_paddle_ocr::DetectOptions::new(padding, max_side_len, box_score_thresh, box_thresh, un_clip_ratio);
+        options.do_angle = do_angle;
+        options.most_angle = most_angle;
+        options.rec_batch_size = rec_batch_size;
+
         let result = ocr_engine
-            .detect_detailed_with_rec_batch_size(
+            .detect_detailed(
                 &img,
-                padding,
-                max_side_len,
-                box_score_thresh,
-                box_thresh,
-                un_clip_ratio,
-                do_angle,
-                most_angle,
-                rec_batch_size,
+                &options,
+                &crate::core::extractor::cacheability::ocr_stop_requested,
             )
-            .map_err(|e| crate::XbergError::Ocr {
-                message: format!("PaddleOCR detection failed: {}", e),
-                source: None,
-            })?;
+            .map_err(|e| detection_error(e, crate::core::extractor::cacheability::ocr_stop_token().as_ref()))?;
+        let omitted_regions = result.omitted_regions;
 
         let drop_score = config.drop_score;
         let total_detected = result.text_blocks.len();
@@ -1997,6 +2009,7 @@ impl PaddleOcrBackend {
             width: processed_width,
             height: processed_height,
             repair,
+            omitted_regions,
         })
     }
 
@@ -2173,6 +2186,15 @@ impl PaddleOcrBackend {
         }
     }
 
+    fn region_limit_warning(omitted: usize) -> Option<crate::types::ProcessingWarning> {
+        (omitted > 0).then(|| crate::types::ProcessingWarning {
+            source: Cow::Borrowed("paddle-ocr-region-limit"),
+            message: Cow::Owned(format!(
+                "PaddleOCR omitted {omitted} low-scoring text region(s) over the per-page region limit"
+            )),
+        })
+    }
+
     fn table_rejection_warning(count: u32) -> Option<crate::types::ProcessingWarning> {
         (count > 0).then(|| crate::types::ProcessingWarning {
             source: Cow::Borrowed("paddle-ocr-table-detection"),
@@ -2185,6 +2207,15 @@ impl PaddleOcrBackend {
     /// The page document `process_image` returns: one `OcrText` element per recognised line, less the
     /// lines a detected table carries. Line and table bboxes are both `to_aabb` of the same
     /// recognition pass, so they share one pixel space here.
+    /// Set what every PaddleOCR result shares, on top of what recognition produced.
+    fn build_extracted_document(recognized: ExtractedDocument, languages: &[String]) -> ExtractedDocument {
+        ExtractedDocument {
+            mime_type: Cow::Borrowed("text/plain"),
+            detected_languages: Some(to_iso639_3(languages)),
+            ..recognized
+        }
+    }
+
     fn build_ocr_document(line_elements: &[OcrElement], tables: &[Table]) -> crate::types::internal::InternalDocument {
         use crate::types::extraction::BoundingBox;
         use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -2263,6 +2294,27 @@ impl Plugin for PaddleOcrBackend {
     }
 }
 
+/// The engine reports `Cancelled` for any stop. Only a caller's cancellation may stay `Cancelled`,
+/// which ends the whole extraction; a time limit must leave the finished pages usable.
+fn detection_error(
+    error: xberg_paddle_ocr::OcrError,
+    token: Option<&crate::cancellation::CancellationToken>,
+) -> crate::XbergError {
+    match error {
+        xberg_paddle_ocr::OcrError::Cancelled if token.is_some_and(|token| token.is_cancelled()) => {
+            crate::XbergError::Cancelled
+        }
+        xberg_paddle_ocr::OcrError::Cancelled => crate::XbergError::Timeout {
+            elapsed_ms: 0,
+            limit_ms: 0,
+        },
+        error => crate::XbergError::Ocr {
+            message: format!("PaddleOCR detection failed: {error}"),
+            source: Some(Box::new(error)),
+        },
+    }
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl OcrBackend for PaddleOcrBackend {
@@ -2293,7 +2345,7 @@ impl OcrBackend for PaddleOcrBackend {
             let decoded_image = crate::extraction::image::load_image_for_ocr(image_bytes, &security_limits)
                 .map_err(|error| crate::XbergError::Ocr {
                     message: format!("Failed to decode PaddleOCR image for orientation detection: {error}"),
-                    source: None,
+                    source: Some(Box::new(error)),
                 })?
                 .into_rgb8();
             let decoded_width = decoded_image.width();
@@ -2305,6 +2357,13 @@ impl OcrBackend for PaddleOcrBackend {
                 }
                 Err(e) => {
                     tracing::warn!("Doc orientation detection failed, proceeding without rotation: {e}");
+                    crate::core::diagnostics::push_warning(
+                        &mut processing_warnings,
+                        "paddle-ocr",
+                        crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING,
+                    );
+                    // The model may load on the next run, so this read is not cached. ~keep
+                    crate::core::extractor::cacheability::block_outer_result_publication();
                     rotation_outcome = Some(RotationOutcome::unrotated(decoded_width, decoded_height));
                 }
             }
@@ -2320,6 +2379,7 @@ impl OcrBackend for PaddleOcrBackend {
             processed_width,
             processed_height,
             row_recovery,
+            omitted_regions,
         } = Self::do_ocr(
             page,
             paddle_lang,
@@ -2365,6 +2425,10 @@ impl OcrBackend for PaddleOcrBackend {
                 min_recognition_confidence = min,
                 "PaddleOCR page recognition confidence"
             );
+        }
+
+        if let Some(warning) = Self::region_limit_warning(omitted_regions) {
+            processing_warnings.push(warning);
         }
 
         let text_blocks_count = line_elements.len();
@@ -2421,17 +2485,18 @@ impl OcrBackend for PaddleOcrBackend {
             Some(output_elements)
         };
 
-        Ok(ExtractedDocument {
-            content: text,
-            mime_type: Cow::Borrowed("text/plain"),
-            metadata,
-            tables: tables.into_iter().map(std::sync::Arc::new).collect(),
-            detected_languages: Some(languages),
-            ocr_elements: ocr_elements_opt,
-            ocr_internal_document: Some(ocr_doc),
-            processing_warnings,
-            ..Default::default()
-        })
+        Ok(Self::build_extracted_document(
+            ExtractedDocument {
+                content: text,
+                metadata,
+                tables: tables.into_iter().map(std::sync::Arc::new).collect(),
+                ocr_elements: ocr_elements_opt,
+                ocr_internal_document: Some(ocr_doc),
+                processing_warnings,
+                ..Default::default()
+            },
+            &languages,
+        ))
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
@@ -2590,6 +2655,65 @@ mod tests {
     use std::sync::Barrier;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
+
+    #[test]
+    fn should_report_detected_languages_as_iso_639_3() {
+        let document = PaddleOcrBackend::build_extracted_document(ExtractedDocument::default(), &["en".to_string()]);
+
+        assert_eq!(document.detected_languages, Some(vec!["eng".to_string()]));
+    }
+
+    #[test]
+    fn a_stopped_detection_is_cancelled_only_when_the_caller_cancelled() {
+        let token = crate::cancellation::CancellationToken::new();
+        token.set_deadline(web_time::Instant::now());
+
+        let timed_out = detection_error(xberg_paddle_ocr::OcrError::Cancelled, Some(&token));
+        assert!(
+            matches!(
+                timed_out,
+                crate::XbergError::Timeout {
+                    elapsed_ms: 0,
+                    limit_ms: 0
+                }
+            ),
+            "{timed_out:?}"
+        );
+
+        token.cancel();
+        let cancelled = detection_error(xberg_paddle_ocr::OcrError::Cancelled, Some(&token));
+        assert!(matches!(cancelled, crate::XbergError::Cancelled), "{cancelled:?}");
+    }
+
+    #[test]
+    fn an_engine_init_failure_keeps_the_engine_error_as_its_source() {
+        let cause = xberg_paddle_ocr::OcrError::Io(std::io::Error::other("truncated model"));
+
+        let error = engine_init_error("pp-ocrv6", "latin", "ort", cause);
+
+        assert_eq!(
+            error.to_string(),
+            "OCR error: Failed to initialize PaddleOCR models for pp-ocrv6 (latin) on the ort backend: \
+             IO error: truncated model"
+        );
+        assert_eq!(error.failure_kind(), Some(FailureKind::ModelLoad));
+        let source = std::error::Error::source(&error)
+            .and_then(std::error::Error::source)
+            .and_then(|s| s.downcast_ref::<xberg_paddle_ocr::OcrError>());
+        assert!(matches!(source, Some(xberg_paddle_ocr::OcrError::Io(_))), "{source:?}");
+    }
+
+    #[test]
+    fn an_unreadable_model_directory_keeps_the_io_error_as_its_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let not_a_directory = dir.path().join("model.bin");
+        std::fs::write(&not_a_directory, b"weights").unwrap();
+
+        let error = PaddleOcrBackend::find_onnx_model(&not_a_directory).unwrap_err();
+
+        let source = std::error::Error::source(&error).and_then(|s| s.downcast_ref::<std::io::Error>());
+        assert!(source.is_some(), "{error:?}");
+    }
 
     #[test]
     fn confidence_page_hash_is_computed_only_when_debug_is_enabled() {
@@ -3237,7 +3361,8 @@ mod tests {
 
         let error = VerifiedSnapshot::take_verified(&rec, &sha256_hex(b"rec weights"), "rec")
             .err()
-            .expect("a replaced file is not trusted from its earlier record");
+            .expect("a replaced file is not trusted from its earlier record")
+            .to_string();
         assert!(error.contains("Checksum mismatch"), "{error}");
     }
 
@@ -4629,6 +4754,18 @@ mod tests {
         let texts: Vec<&str> = doc.elements.iter().map(|element| element.text.as_str()).collect();
         let expected: Vec<&str> = lines.iter().map(|line| line.0).collect();
         assert_eq!(texts, expected);
+    }
+
+    #[test]
+    fn region_limit_warning_reports_the_omitted_count() {
+        assert!(PaddleOcrBackend::region_limit_warning(0).is_none());
+
+        let warning = PaddleOcrBackend::region_limit_warning(3).expect("omitted regions must be reported");
+        assert_eq!(warning.source, "paddle-ocr-region-limit");
+        assert_eq!(
+            warning.message,
+            "PaddleOCR omitted 3 low-scoring text region(s) over the per-page region limit"
+        );
     }
 
     #[test]

@@ -859,11 +859,12 @@ pub trait OcrBackend: Plugin {
 /// # Returns
 ///
 /// - `Ok(())` if registration succeeded
-/// - `Err(...)` if validation failed or initialization failed
+/// - `Err(...)` if the name is taken, or validation or initialization failed
 ///
 /// # Errors
 ///
 /// - `XbergError::Validation` - Invalid backend name (empty or contains whitespace)
+/// - `XbergError::Plugin` - A backend with that name is already registered
 /// - Any error from the backend's `initialize()` method
 ///
 /// # Example
@@ -906,19 +907,15 @@ pub trait OcrBackend: Plugin {
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn register_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<()> {
-    use crate::plugins::registry::get_ocr_backend_registry;
+    use crate::plugins::registry::{get_ocr_backend_registry, register_unlocked};
 
-    let registry = get_ocr_backend_registry();
-    let mut registry = registry.write();
-
-    registry.register(backend)
+    register_unlocked(&get_ocr_backend_registry(), backend)
 }
 
 /// Register an OCR backend, replacing and shutting down any backend of the same name.
 ///
-/// [`register_ocr_backend`] overwrites a backend of the same name without calling its
-/// `shutdown()`. Use this function to swap a backend, for example to override a built-in one
-/// such as `"tesseract"`, and release the old one's resources.
+/// [`register_ocr_backend`] rejects a name in use. Use this function to swap a backend, for
+/// example to override a built-in one such as `"tesseract"`, and release the old one's resources.
 ///
 /// The new backend is validated and initialized first; if that fails, the previous backend stays
 /// registered. If the displaced backend's `shutdown()` fails, the new backend is already
@@ -934,12 +931,9 @@ pub fn register_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<()> {
 /// - Any error from the new backend's `initialize()` or the displaced backend's `shutdown()`
 #[cfg_attr(alef, alef(skip))]
 pub fn replace_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<bool> {
-    use crate::plugins::registry::get_ocr_backend_registry;
+    use crate::plugins::registry::{get_ocr_backend_registry, replace_unlocked};
 
-    let registry = get_ocr_backend_registry();
-    let mut registry = registry.write();
-
-    registry.replace(backend)
+    replace_unlocked(&get_ocr_backend_registry(), backend)
 }
 
 /// Unregister an OCR backend by name.
@@ -967,12 +961,9 @@ pub fn replace_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<bool> 
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn unregister_ocr_backend(name: &str) -> crate::Result<()> {
-    use crate::plugins::registry::get_ocr_backend_registry;
+    use crate::plugins::registry::{get_ocr_backend_registry, unregister_unlocked};
 
-    let registry = get_ocr_backend_registry();
-    let mut registry = registry.write();
-
-    registry.remove(name)
+    unregister_unlocked(&get_ocr_backend_registry(), name)
 }
 
 /// List all registered OCR backends.
@@ -1195,12 +1186,9 @@ pub fn ocr_backend_supports_language_for(backend: &str, language: &str, config: 
 /// # });
 /// ```
 pub fn clear_ocr_backends() -> crate::Result<()> {
-    use crate::plugins::registry::get_ocr_backend_registry;
+    use crate::plugins::registry::{clear_unlocked, get_ocr_backend_registry};
 
-    let registry = get_ocr_backend_registry();
-    let mut registry = registry.write();
-
-    registry.shutdown_all()
+    clear_unlocked(&get_ocr_backend_registry())
 }
 
 /// Ensure the global OCR backend registry has its built-in backends registered.

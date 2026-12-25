@@ -173,7 +173,7 @@ impl CandidateFile {
 
 #[cfg(model_download)]
 fn verify_sha256(path: &Path, expected: &str, label: &str) -> Result<(), String> {
-    crate::model_download::verify_sha256(path, expected, label)
+    crate::model_download::verify_sha256(path, expected, label).map_err(String::from)
 }
 
 /// Default-feature unit tests compile this module through `any(test, model_download)` while the
@@ -743,11 +743,11 @@ pub(crate) const fn nli_minilm2_l6_h768_graph() -> Option<&'static str> {
 }
 
 /// The Rust-only NLI classifier descriptor for the NLI-MiniLM2 candidate, usable as
-/// [`crate::local_classification::LocalClassificationConfig::model`]. Logits are ordered
+/// [`crate::classification::local::LocalClassificationConfig::model`]. Logits are ordered
 /// contradiction, entailment, neutral. Fails on an architecture without a quantized graph that fits
 /// the adapter's caps rather than substituting the oversized fp32 graph.
 #[cfg(feature = "classification-onnx")]
-pub(crate) fn nli_minilm2_l6_h768_classifier() -> Result<crate::local_classification::LocalNliModel, String> {
+pub(crate) fn nli_minilm2_l6_h768_classifier() -> Result<crate::classification::local::LocalNliModel, String> {
     nli_classifier(&NLI_MINILM2_L6_H768, CandidatePrecision::Quantized)
 }
 
@@ -757,7 +757,7 @@ pub(crate) fn nli_minilm2_l6_h768_classifier() -> Result<crate::local_classifica
 pub(crate) fn nli_classifier(
     model: &CandidateModel,
     precision: CandidatePrecision,
-) -> Result<crate::local_classification::LocalNliModel, String> {
+) -> Result<crate::classification::local::LocalNliModel, String> {
     let files = model.files_for(precision)?;
     let graph = selected_graph(model, &files)?;
     nli_descriptor(model, &graph, &files)
@@ -770,7 +770,7 @@ pub(crate) fn nli_classifier_with_files(
     model: &CandidateModel,
     graph: &str,
     files: &[CandidateFile],
-) -> Result<crate::local_classification::LocalNliModel, String> {
+) -> Result<crate::classification::local::LocalNliModel, String> {
     nli_descriptor(model, graph, files)
 }
 
@@ -794,7 +794,7 @@ fn nli_descriptor(
     model: &CandidateModel,
     graph: &str,
     files: &[CandidateFile],
-) -> Result<crate::local_classification::LocalNliModel, String> {
+) -> Result<crate::classification::local::LocalNliModel, String> {
     let mut manifest = String::new();
     let mut sizes = String::new();
     for required in std::iter::once(graph).chain(model.required_files.iter().copied()) {
@@ -806,7 +806,7 @@ fn nli_descriptor(
         manifest.push_str(&format!("{}  {path}\n", pin.sha256));
         sizes.push_str(&format!("{}  {path}\n", pin.size_bytes));
     }
-    Ok(crate::local_classification::LocalNliModel {
+    Ok(crate::classification::local::LocalNliModel {
         repository: model.repository.to_owned(),
         revision: model.revision.to_owned(),
         model_file: format!("{}/{graph}", model.id),
@@ -825,7 +825,7 @@ fn nli_descriptor(
 pub(crate) fn captioning_model(
     model: &CandidateModel,
     precision: CandidatePrecision,
-) -> Result<crate::local_captioning::LocalCaptioningModel, String> {
+) -> Result<crate::captioning::local::LocalCaptioningModel, String> {
     if model.task != CandidateTask::ImageCaptioning {
         return Err(format!(
             "{} is a {:?} candidate, not an image-captioning candidate",
@@ -833,7 +833,7 @@ pub(crate) fn captioning_model(
         ));
     }
     let files = model.files_for(precision)?;
-    crate::local_captioning::descriptor_from_selection(model.repository, model.revision, model.id, precision, &files)
+    crate::captioning::local::descriptor_from_selection(model.repository, model.revision, model.id, precision, &files)
 }
 
 /// Test seam: assemble the descriptor from fabricated pins so the inventory layout can be exercised
@@ -843,8 +843,8 @@ pub(crate) fn captioning_model_with_files(
     model: &CandidateModel,
     precision: CandidatePrecision,
     files: &[CandidateFile],
-) -> Result<crate::local_captioning::LocalCaptioningModel, String> {
-    crate::local_captioning::descriptor_from_selection(model.repository, model.revision, model.id, precision, files)
+) -> Result<crate::captioning::local::LocalCaptioningModel, String> {
+    crate::captioning::local::descriptor_from_selection(model.repository, model.revision, model.id, precision, files)
 }
 
 #[cfg(test)]

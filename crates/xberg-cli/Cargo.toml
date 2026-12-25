@@ -116,6 +116,8 @@ ocr-surface = []
 ocr = ["legacy-base", "ocr-surface", "xberg/ocr"]
 
 api = ["legacy-base", "xberg/api"]
+# The OpenWebUI and docling-serve compatible routes of `serve`. ~keep
+api-compat = ["api", "xberg/api-compat"]
 mcp = ["legacy-base", "xberg/mcp"]
 mcp-http = ["legacy-base", "xberg/mcp-http"]
 # Opt-in Prometheus `/metrics` endpoint (#1391). Passthrough only: xberg/prometheus already
@@ -206,6 +208,7 @@ mimalloc = ["dep:mimalloc"]
 all = [
     "default",
     "api",
+    "api-compat",
     "heic",
     "html",
     "url-ingestion",

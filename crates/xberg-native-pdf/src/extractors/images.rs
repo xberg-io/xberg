@@ -778,7 +778,7 @@ impl PdfImage {
         // output buffer size is checked before allocating — the same 256 MiB
         // cap `expand_indexed_to_rgb_with_transform` and
         // `samples_to_decoded_bytes` use elsewhere in this file. ~keep
-        const MAX_GRAYSCALE_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+        const MAX_GRAYSCALE_OUTPUT_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
         let output_bytes = (self.width as usize).checked_mul(self.height as usize).ok_or_else(|| {
             Error::Decode(format!(
                 "1-bit DeviceGray image output size overflow: {} x {} exceeds usize",
@@ -1098,7 +1098,7 @@ fn unpacked_sample_geometry(width: u32, height: u32, ncomp: usize, bpc: usize) -
     /// Hard cap on the unpacked output buffer (256 MiB), matching the
     /// Indexed expander. A legitimate image does not reach it; a hostile
     /// `/Width` × `/Height` does.
-    const MAX_UNPACKED_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_UNPACKED_OUTPUT_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
     if total > MAX_UNPACKED_OUTPUT_BYTES {
         // Refusing here is the same fallback the short-stream case was moved
         // off: the caller keeps the packed bytes and any /Decode goes
@@ -1209,6 +1209,18 @@ fn resolve_image_decode_parms(
     }))
 }
 
+/// Decode a stream that needs no decryption under the document's limits, or under the default
+/// limits where the image is read without a document.
+fn decode_under_document_limits(
+    doc: Option<&crate::document::PdfDocument>,
+    stream: &crate::object::Object,
+) -> Result<Vec<u8>> {
+    match doc {
+        Some(document) => document.decode_stream(stream),
+        None => stream.decode_stream_data(),
+    }
+}
+
 fn decode_dimension_bounded_image_stream(
     doc: Option<&crate::document::PdfDocument>,
     xobject: &crate::object::Object,
@@ -1219,7 +1231,10 @@ fn decode_dimension_bounded_image_stream(
         (Some(document), Some(reference)) => {
             document.decode_image_stream_with_encryption(xobject, reference, expected_filter_output_size)
         }
-        _ => xobject.decode_image_stream_data(expected_filter_output_size),
+        _ => {
+            let limits = doc.map(|document| document.limits().clone()).unwrap_or_default();
+            xobject.decode_image_stream_data(expected_filter_output_size, &limits)
+        }
     }
 }
 
@@ -1746,6 +1761,24 @@ fn extract_image(
         .flatten()
         .filter(|value| matches!(value, 1 | 2));
     let mut jpx_opacity = None;
+    // A JPEG stays encoded here and a JPEG 2000 image may decode below its declared size, so
+    // neither is expanded to the raster the dictionary states. ~keep
+    let limits = doc.map(|document| document.limits().clone()).unwrap_or_default();
+    if !(is_jpx || is_jpeg_only || is_jpeg_chain) {
+        let bits = if is_jbig2 || ccitt_params.is_some() {
+            8
+        } else {
+            u64::from(bits_per_component)
+        };
+        let components = devicen_ink_count(&resolved_color_space).unwrap_or_else(|| color_space.components());
+        let row_bytes = u64::from(width)
+            .saturating_mul(components as u64)
+            .saturating_mul(bits)
+            .div_ceil(8);
+        limits.check_image_bytes(row_bytes.saturating_mul(u64::from(height)))?;
+    }
+    // An Indexed image expands to RGB, three bytes for each pixel whatever its packed depth. ~keep
+    let indexed_rgb_bytes = |width: u32, height: u32| (u64::from(width) * u64::from(height)).saturating_mul(3);
     let data = if is_jbig2 {
         let decoded = decode_jbig2_image(xobject, obj_ref, dict, doc, width, height)?;
         // The JBIG2 decoder expands straight to 8-bit gray, bypassing the packed-sample
@@ -1794,6 +1827,7 @@ fn extract_image(
             (Some(ir), ImageData::Raw { pixels: indices, .. }) => {
                 samples_are_raw = false;
                 stored_bpc = 8;
+                limits.check_image_bytes(indexed_rgb_bytes(width, height))?;
                 let expanded = expand_indexed_image(&indices, ir, width, height, 8, rendering_intent, &icc_cache)?;
                 // A colour-key /Mask on an /Indexed image states its range in these indices, not in
                 // the RGB above, so the decoded index plane is moved alongside instead of cloned.
@@ -1844,16 +1878,19 @@ fn extract_image(
         let decoded = if let (Some(d), Some(ref_id)) = (doc.as_ref(), obj_ref) {
             d.decode_stream_with_encryption(xobject, ref_id)?
         } else {
-            xobject.decode_stream_data()?
+            decode_under_document_limits(doc, xobject)?
         };
         ImageData::Jpeg(decoded)
     } else if let Some(params) = ccitt_params.as_ref() {
         let compressed = if let (Some(d), Some(ref_id)) = (doc.as_ref(), obj_ref) {
             d.decode_stream_with_encryption(xobject, ref_id)?
         } else {
-            xobject.decode_stream_data()?
+            decode_under_document_limits(doc, xobject)?
         };
-        let packed = ccitt_bilevel::decompress_ccitt(&compressed, params)?;
+        let max_bytes = doc.map_or_else(crate::decoders::default_max_decompressed_size, |document| {
+            document.limits().max_decompressed_size
+        });
+        let (packed, _) = ccitt_bilevel::decompress_ccitt_capped(&compressed, params, max_bytes)?;
         let pixels = ccitt_bilevel::bilevel_to_grayscale(&packed, width, height);
         let expected_len = (width as usize)
             .checked_mul(height as usize)
@@ -1889,6 +1926,7 @@ fn extract_image(
         let decoded_data =
             decode_dimension_bounded_image_stream(doc, decode_object, obj_ref, expected_filter_output_size)?;
         if let Some(ir) = indexed_resolution.as_ref() {
+            limits.check_image_bytes(indexed_rgb_bytes(width, height))?;
             let expanded = expand_indexed_image(
                 &decoded_data,
                 ir,
@@ -1988,7 +2026,9 @@ fn extract_image(
             // DCT- and JPX-coded images keep their encoded stream and do
             // not pass through here, so /Decode is not applied to them. ~keep
             let attempted_unpack = !(keep_raw || (bpc_after_reduce == 8 && ranges.is_none()));
-            let unpacked = if !attempted_unpack {
+            // Past the document's image budget the samples stay packed, as past the fixed cap. ~keep
+            let unpacked_bytes = (u64::from(width) * u64::from(height)).saturating_mul(ncomp as u64);
+            let unpacked = if !attempted_unpack || limits.check_image_bytes(unpacked_bytes).is_err() {
                 None
             } else {
                 samples_to_decoded_bytes(&reduced, width, height, ncomp, bpc_after_reduce, ranges.as_deref())
@@ -2200,7 +2240,7 @@ pub(crate) fn resolve_icc_profile_from_obj(
         .filter(|n| matches!(*n, 1 | 3 | 4))? as u8;
 
     let parse = || {
-        let bytes = profile_obj.decode_stream_data().ok()?;
+        let bytes = decode_under_document_limits(doc, &profile_obj).ok()?;
         crate::color::IccProfile::parse(bytes, n)
     };
     match (doc, reference) {
@@ -2241,7 +2281,7 @@ fn jpeg_tuple_frame(jpeg: &[u8]) -> Option<(u32, u32, usize)> {
 /// frame with its Adobe inversion undone. The header must declare that size and ink count, and the
 /// decoded samples fit the same 256 MiB bound a CMYK JPEG decode keeps.
 fn decode_devicen_jpeg(jpeg: &[u8], inks: usize, (width, height): (u32, u32)) -> Result<Vec<u8>> {
-    const MAX_TUPLE_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_TUPLE_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
     let Some(frame) = jpeg_codec::frame(jpeg) else {
         return Err(Error::Decode("DeviceN JPEG header does not read".to_string()));
     };
@@ -2484,7 +2524,7 @@ fn resolve_indexed_palette_bytes(
     };
     let mut palette_bytes = match &lookup_obj {
         Object::String(s) => s.clone(),
-        Object::Stream { .. } => lookup_obj.decode_stream_data()?,
+        Object::Stream { .. } => decode_under_document_limits(doc, &lookup_obj)?,
         _ => return Ok(None),
     };
     if palette_bytes.is_empty() {
@@ -2632,7 +2672,7 @@ fn indexed_expand_geometry(w: usize, h: usize, bpc: u8, n: usize) -> Result<(usi
     /// Indexed images in real PDFs are several orders of magnitude below
     /// this — the cap only fires on pathological / adversarial inputs
     /// where `width * height` is billions of pixels.
-    const MAX_INDEXED_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_INDEXED_OUTPUT_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
 
     let bytes_per_row = w.checked_mul(bpc as usize).map(|v| v.div_ceil(8)).ok_or_else(|| {
         Error::Image(format!(
@@ -3190,7 +3230,7 @@ pub fn decode_cmyk_jpeg_to_rgb(jpeg_data: &[u8]) -> Result<Vec<u8>> {
 /// Read the frame header and bound the 4-channel buffer a CMYK decode will allocate before decoding any scan
 /// data: a tiny file can declare a 65535 x 65535 frame. ~keep
 fn checked_cmyk_jpeg_frame(jpeg_data: &[u8]) -> Result<(usize, jpeg_codec::Frame)> {
-    const MAX_CMYK_JPEG_PIXEL_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_CMYK_JPEG_PIXEL_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
     let frame = jpeg_codec::frame(jpeg_data)
         .ok_or_else(|| Error::Decode("Failed to decode CMYK JPEG: JPEG frame header unavailable".to_string()))?;
     let pixel_count = (frame.width as usize).saturating_mul(frame.height as usize);
@@ -3498,7 +3538,7 @@ fn save_raw_as_jpeg(
 /// `expand_indexed_to_rgb_with_transform` use for their own dictionary-driven
 /// allocations. ~keep
 fn checked_jbig2_pixel_capacity(width: u32, height: u32) -> Result<usize> {
-    const MAX_JBIG2_PIXEL_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_JBIG2_PIXEL_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
     let pixel_count = (width as usize).checked_mul(height as usize).ok_or_else(|| {
         Error::Image(format!(
             "JBIG2 image pixel-count overflow: {width} × {height} exceeds usize"
@@ -3536,7 +3576,7 @@ fn decode_jbig2_image(
     let jbig2_bytes: Vec<u8> = if let (Some(d), Some(ref_id)) = (doc.as_ref(), obj_ref) {
         d.decode_stream_with_encryption(xobject, ref_id)?
     } else {
-        xobject.decode_stream_data()?
+        decode_under_document_limits(doc, xobject)?
     };
 
     // Load optional JBIG2Globals (shared symbol dictionaries referenced by multiple
@@ -3803,7 +3843,7 @@ fn pack_image_mask_rows(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8
     // allocations: `row_bytes * height` bounded this way also bounds the
     // `y * width + x` index arithmetic in the loop, so no separate overflow
     // check is needed there. ~keep
-    const MAX_MASK_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+    const MAX_MASK_OUTPUT_BYTES: usize = crate::limits::DEFAULT_MAX_BYTES;
 
     let row_bytes = (width as usize).div_ceil(8);
     let packed_len = row_bytes.checked_mul(height as usize).ok_or_else(|| {
@@ -3853,7 +3893,7 @@ fn decode_jpx_image(
     let codestream: Vec<u8> = if let (Some(d), Some(ref_id)) = (doc.as_ref(), obj_ref) {
         d.decode_stream_with_encryption(xobject, ref_id)?
     } else {
-        xobject.decode_stream_data()?
+        decode_under_document_limits(doc, xobject)?
     };
 
     // ISO 32000-1 §7.4.9 puts the `/Indexed` palette in charge, so any `pclr` palette in the

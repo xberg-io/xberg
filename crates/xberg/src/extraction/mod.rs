@@ -122,8 +122,23 @@ pub(crate) mod math_symbols;
 #[cfg(feature = "office")]
 pub(crate) mod office_art;
 
+#[cfg(any(feature = "office", feature = "hwp", feature = "email"))]
+pub(crate) mod ole;
+
 #[cfg(feature = "office")]
 pub mod office_metadata;
+
+#[cfg(any(
+    feature = "hwpx",
+    feature = "iwork",
+    feature = "office",
+    feature = "excel",
+    feature = "excel-wasm"
+))]
+pub(crate) mod package;
+
+#[cfg(any(feature = "office", feature = "excel", feature = "excel-wasm"))]
+pub(crate) mod ooxml;
 
 #[cfg(feature = "office")]
 pub mod ooxml_constants;

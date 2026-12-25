@@ -443,13 +443,36 @@ fn native_pdf_blocking_phase_stops_when_cancelled() {
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
 
     let error = ensure_pdf_not_cancelled(&config).expect_err("cancelled native PDF work must stop");
 
     assert!(matches!(error, crate::XbergError::Cancelled));
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn a_failure_of_a_cancelled_extraction_is_reported_as_cancellation() {
+    let failure = || Err::<(), _>(crate::XbergError::parsing("the engine stopped".to_string()));
+    let token = crate::cancellation::CancellationToken::new();
+    let config = ExtractionConfig {
+        runtime: crate::core::config::ExtractionRuntime {
+            cancel_token: Some(token.clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let live = report_cancellation(failure(), &config).expect_err("the failure is kept");
+    assert!(matches!(live, crate::XbergError::Parsing { .. }), "{live:?}");
+
+    token.cancel();
+    let cancelled = report_cancellation(failure(), &config).expect_err("cancelled");
+    assert!(matches!(cancelled, crate::XbergError::Cancelled), "{cancelled:?}");
+    let partial = report_cancellation(Ok(()), &config).expect_err("cancelled");
+    assert!(matches!(partial, crate::XbergError::Cancelled), "{partial:?}");
 }
 
 #[cfg(feature = "pdf")]
@@ -1220,9 +1243,20 @@ fn withholding_unreusable_layout_moves_its_provider_to_the_native_readers() {
     use crate::layout::DetectionResult;
     use crate::pdf::layout_gate::{GateReason, PageGateDecision};
 
+    // Each build depends on a single native reader, so the other cannot mask its failure: the formula
+    // model where `formula-recognition` is built, the VLM region reader otherwise. ~keep
+    let vlm_only = !cfg!(feature = "formula-recognition");
     let config = ExtractionConfig {
         layout: Some(LayoutDetectionConfig {
             formula_model: Some(FormulaModel::LatexOcr),
+            vlm_regions: vlm_only.then(crate::core::config::layout::VlmRegionConfig::default),
+            ..Default::default()
+        }),
+        ocr: vlm_only.then(|| crate::core::config::OcrConfig {
+            vlm_config: Some(crate::core::config::LlmConfig {
+                model: "openai/gpt-4o-mini".to_string(),
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         ..Default::default()
@@ -5520,17 +5554,17 @@ fn native_text_pdf_with_optional_annotation(add_annotation_page: bool) -> Vec<u8
 #[tokio::test]
 #[serial]
 async fn large_thread_budget_does_not_turn_off_ocr_at_a_fixed_content_limit() {
-    use crate::core::config::{ConcurrencyConfig, OcrConfig, PageConfig};
+    use crate::core::config::{OcrConfig, PageConfig};
     use crate::extractors::security::SecurityLimits;
 
     const OCR_TEXT: &str = "issue sixteen sixty five recovered scanned page text";
     let _backend = register_mock_ocr_backend("pdf-1665-batch-peak-thread-budget", OCR_TEXT);
 
     let config = ExtractionConfig {
-        concurrency: Some(ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(4),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ocr_mode: crate::OcrMode::ForcePages {
             pages: vec![1, 2, 3, 4],
         },
@@ -5694,11 +5728,11 @@ async fn automatic_ocr_failure_with_no_native_text_returns_an_error() {
         .await
         .expect_err("a failed automatic OCR fallback with no native text must not report success");
 
-    assert_eq!(error.extraction_error_type(), "plugin");
-    assert_eq!(error.extraction_error_code(), 1008);
+    assert_eq!(error.kind(), crate::ErrorKind::AllPagesOcrFailed);
+    assert_eq!(error.code(), 1022);
+    assert_eq!(error.error_type(), "ocr_all_pages_failed");
     #[cfg(feature = "api")]
     {
-        assert_eq!(error.api_error_type(), "PluginError");
         assert_eq!(error.api_status_category(), crate::error::ApiStatusCategory::Internal);
     }
 
@@ -6821,7 +6855,7 @@ fn page_limit_reuse_config(
     ExtractionConfig {
         use_cache: false,
         ocr_mode: crate::OcrMode::Disabled,
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         security_limits: max_pages.map(|max_pages| crate::extractors::security::SecurityLimits {
             max_pages: Some(max_pages),
             ..Default::default()
@@ -10171,7 +10205,7 @@ fn should_attach_distinct_preprocessing_metadata_to_each_pdf_page() {
 ///
 /// Runs in a child process. While the scoped subscriber below is the only live dispatcher,
 /// tracing-core resolves a callsite's interest from the registering thread's default alone, so a
-/// sibling test that first reaches `xberg::pdf::text_pass` (or calls `rebuild_interest_cache`) on
+/// sibling test that first reaches `xberg.pdf.text_pass` (or calls `rebuild_interest_cache`) on
 /// a subscriber-less thread caches it as `never` for the whole process.
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
@@ -10256,7 +10290,7 @@ async fn native_pdf_stage_spans_under_a_scoped_subscriber() {
     let recorded = capture.0.lock().unwrap();
     let text_pass: Vec<_> = recorded
         .iter()
-        .filter(|(name, _)| name == "xberg::pdf::text_pass")
+        .filter(|(name, _)| name == "xberg.pdf.text_pass")
         .collect();
     assert!(
         !text_pass.is_empty(),
@@ -10871,7 +10905,7 @@ mod native_text_stop_tests {
 
     fn config_with(token: &CancellationToken) -> ExtractionConfig {
         ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             ..Default::default()
         }
     }
@@ -10910,7 +10944,7 @@ mod native_text_stop_tests {
         use crate::core::config::{HierarchyConfig, PdfConfig};
 
         ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             pdf_options: Some(PdfConfig {
                 hierarchy: Some(HierarchyConfig {
                     enabled: true,
@@ -10983,7 +11017,7 @@ mod native_text_stop_tests {
         let content = std::fs::read(pdf_test_document("embedded_images_tables.pdf"))
             .expect("the corpus fixture embedded_images_tables.pdf must be present");
         let config_with = |token: &CancellationToken| ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             pdf_options: Some(PdfConfig {
                 extract_images: true,
                 ..PdfConfig::default()
@@ -11006,6 +11040,121 @@ mod native_text_stop_tests {
         assert!(token.cut_short_by_time_limit());
         assert!(stopped.2.is_empty(), "no tables after the time limit");
         assert!(stopped.9.is_none(), "no images after the time limit");
+    }
+
+    /// A time limit that ends inside the table loop returns the tables of the pages read and says
+    /// that tables were cut.
+    #[test]
+    fn a_table_loop_cut_short_by_the_time_limit_returns_the_tables_read() {
+        use crate::pdf::native::table::{STOP_AFTER_RULED_PAGE, ruled_table_pages_pdf};
+
+        let finished = CancellationToken::new();
+        let control = extract_native_bytes(ruled_table_pages_pdf(3), config_with(&finished)).extraction;
+        assert_eq!(control.2.len(), 3, "control: one table per page");
+
+        let token = CancellationToken::new();
+        STOP_AFTER_RULED_PAGE.set(Some(0));
+        // Outline OCR depends on which backends the process has registered. ~keep
+        let config = ExtractionConfig {
+            ocr_near_empty_fallback: Some(false),
+            ..config_with(&token)
+        };
+        let stopped = extract_native_bytes(ruled_table_pages_pdf(3), config).extraction;
+        STOP_AFTER_RULED_PAGE.set(None);
+
+        assert_eq!(stopped.2.len(), 1);
+        assert!(token.cut_short_by_time_limit());
+        assert_eq!(token.first_unread_page(), None);
+        assert_eq!(
+            time_limit_messages(&stopped.11),
+            vec![skipped_after_limit(&["tables", "form fields"], true)]
+        );
+    }
+
+    fn time_limit_messages(warnings: &[crate::types::ProcessingWarning]) -> Vec<String> {
+        warnings
+            .iter()
+            .filter(|warning| warning.source == "pdf_time_limit")
+            .map(|warning| warning.message.to_string())
+            .collect()
+    }
+
+    /// The warning naming `stages`, led by scan grading where that stage is compiled in and the
+    /// stop came before it ran.
+    fn skipped_after_limit(stages: &[&str], before_grading: bool) -> String {
+        let grading = before_grading && cfg!(any(feature = "ocr", feature = "ocr-pipeline"));
+        let stages: Vec<&str> = grading
+            .then_some("scan grading")
+            .into_iter()
+            .chain(stages.iter().copied())
+            .collect();
+        format!(
+            "Skipped after extraction_timeout_secs was reached: {}.",
+            stages.join(", ")
+        )
+    }
+
+    /// Run the native extraction with a stop requested as the segment read after it starts.
+    fn extract_stopped_at_segment_read(content: Vec<u8>, config: ExtractionConfig) -> NativeBlockingOutput {
+        use crate::pdf::native::hierarchy::script_evidence::STOP_BEFORE_SEGMENT_CARRIERS;
+
+        STOP_BEFORE_SEGMENT_CARRIERS.set(true);
+        let output = extract_native_bytes(content, config);
+        assert!(!STOP_BEFORE_SEGMENT_CARRIERS.take(), "the segment read must have run");
+        output
+    }
+
+    fn structure_config(token: &CancellationToken, extract_tables: bool) -> ExtractionConfig {
+        let mut config = hierarchy_config(token);
+        config.ocr_near_empty_fallback = Some(false);
+        if let Some(pdf) = config.pdf_options.as_mut() {
+            pdf.extract_tables = extract_tables;
+            pdf.extract_form_fields = false;
+        }
+        config
+    }
+
+    /// A structure built from a partial segment read would drop the text of the unread pages.
+    #[test]
+    fn a_segment_read_cut_short_by_the_time_limit_keeps_all_the_text() {
+        use crate::pdf::native::table::ruled_table_pages_pdf;
+
+        let finished = CancellationToken::new();
+        let control = extract_native_bytes(ruled_table_pages_pdf(3), structure_config(&finished, false)).extraction;
+        assert!(control.5.is_some(), "control: the structure is built");
+
+        let token = CancellationToken::new();
+        let stopped =
+            extract_stopped_at_segment_read(ruled_table_pages_pdf(3), structure_config(&token, false)).extraction;
+
+        assert!(token.cut_short_by_time_limit());
+        assert_eq!(token.first_unread_page(), None);
+        assert!(stopped.5.is_none(), "no structure from a partial read");
+        assert_eq!(stopped.1, control.1);
+        assert_eq!(
+            time_limit_messages(&stopped.11),
+            vec![skipped_after_limit(&["document structure"], false)]
+        );
+    }
+
+    /// The segment read that follows the table loops is not part of them: the tables are complete.
+    #[test]
+    fn a_stop_after_the_table_loops_does_not_report_tables_as_skipped() {
+        use crate::pdf::native::table::ruled_table_pages_pdf;
+
+        let finished = CancellationToken::new();
+        let control = extract_native_bytes(ruled_table_pages_pdf(3), structure_config(&finished, true)).extraction;
+        assert_eq!(control.2.len(), 3, "control: one table per page");
+
+        let token = CancellationToken::new();
+        let stopped =
+            extract_stopped_at_segment_read(ruled_table_pages_pdf(3), structure_config(&token, true)).extraction;
+
+        assert_eq!(stopped.2.len(), 3);
+        assert_eq!(
+            time_limit_messages(&stopped.11),
+            vec![skipped_after_limit(&["document structure"], true)]
+        );
     }
 
     /// Runs the whole extractor on the two-page fixture and returns the derived document.
@@ -11243,7 +11392,7 @@ mod unread_page_blank_flag_tests {
     #[tokio::test]
     #[serial]
     async fn pages_a_stop_left_unread_keep_no_blank_flag_through_the_whole_extraction() {
-        use crate::core::config::{ConcurrencyConfig, OcrConfig, PageConfig};
+        use crate::core::config::{OcrConfig, PageConfig};
 
         let token = crate::cancellation::CancellationToken::new();
         let backend = std::sync::Arc::new(StoppingOcrBackend {
@@ -11255,11 +11404,11 @@ mod unread_page_blank_flag_tests {
             name: "unread-page-stopping-backend",
         };
         let config = ExtractionConfig {
-            cancel_token: Some(token.clone()),
-            concurrency: Some(ConcurrencyConfig {
+            runtime: crate::core::config::ExtractionRuntime {
                 max_threads: Some(1),
+                cancel_token: Some(token.clone()),
                 ..Default::default()
-            }),
+            },
             pages: Some(PageConfig {
                 extract_pages: true,
                 ..Default::default()
@@ -11409,7 +11558,7 @@ mod unread_page_blank_flag_tests {
 
     #[cfg(feature = "ocr")]
     async fn assert_page_unread_after_stop(fail_after_stop: bool) {
-        use crate::core::config::{ConcurrencyConfig, OcrConfig};
+        use crate::core::config::OcrConfig;
 
         let token = crate::cancellation::CancellationToken::new();
         let backend = std::sync::Arc::new(SlowAfterStopBackend {
@@ -11422,11 +11571,11 @@ mod unread_page_blank_flag_tests {
             name: "slow-after-stop-backend",
         };
         let config = ExtractionConfig {
-            cancel_token: Some(token.clone()),
-            concurrency: Some(ConcurrencyConfig {
+            runtime: crate::core::config::ExtractionRuntime {
                 max_threads: Some(2),
+                cancel_token: Some(token.clone()),
                 ..Default::default()
-            }),
+            },
             ocr: Some(OcrConfig {
                 backend: "slow-after-stop-backend".to_string(),
                 language: vec!["eng".to_string()],
@@ -12856,6 +13005,7 @@ fn the_reopen_helper_authenticates_an_empty_user_password_without_a_configured_p
     let document = crate::pdf::native::PdfReopen {
         passwords: Vec::new(),
         page_limit: None,
+        limits: Default::default(),
     }
     .open(content)
     .expect("the empty user password authenticates");
@@ -12991,4 +13141,58 @@ fn extracts_text_style_follows_include_document_structure() {
         ..ExtractionConfig::default()
     };
     assert!(extracts_text_style(&structured));
+}
+
+#[cfg(feature = "pdf")]
+#[tokio::test]
+async fn the_configured_content_size_limit_bounds_the_extracted_images() {
+    use crate::core::config::PdfConfig;
+    use crate::extractors::security::SecurityLimits;
+    use crate::pdf::native::images::byte_budget_tests::image_pages_pdf;
+
+    async fn extract(pdf: &[u8], max_content_size: usize) -> crate::types::ExtractedDocument {
+        let config = ExtractionConfig {
+            ocr_mode: crate::OcrMode::Disabled,
+            pdf_options: Some(PdfConfig {
+                extract_images: true,
+                extract_tables: false,
+                ..PdfConfig::default()
+            }),
+            security_limits: Some(SecurityLimits {
+                max_content_size,
+                ..SecurityLimits::default()
+            }),
+            ..ExtractionConfig::default()
+        };
+        let internal = PdfExtractor::new()
+            .extract_content(pdf, "application/pdf", &config)
+            .await
+            .expect("the extraction must succeed");
+        crate::extraction::derive::derive_extraction_result(internal, true, crate::core::config::OutputFormat::Plain)
+    }
+    fn image_warnings(document: &crate::types::ExtractedDocument) -> Vec<&str> {
+        document
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source == "pdf_images")
+            .map(|warning| warning.message.as_ref())
+            .collect()
+    }
+
+    let pdf = image_pages_pdf(&[10, 20], &[&[0, 1]]);
+    let control = extract(&pdf, SecurityLimits::default().max_content_size).await;
+    let images = control.images.as_deref().unwrap_or_default();
+    assert_eq!(images.len(), 2, "control: both images extract");
+    assert!(image_warnings(&control).is_empty());
+    let budget = images[0].data.len() * 3 / 2;
+
+    let limited = extract(&pdf, budget).await;
+
+    assert_eq!(limited.images.as_ref().map(Vec::len), Some(1));
+    assert_eq!(
+        image_warnings(&limited),
+        vec![format!(
+            "some images were not extracted: the document's images exceed the {budget}-byte budget"
+        )]
+    );
 }

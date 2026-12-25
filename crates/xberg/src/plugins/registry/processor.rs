@@ -1,5 +1,6 @@
 //! Post-processor registry implementation.
 
+use super::named::{self, NamedRegistry};
 use crate::Result;
 use crate::plugins::{PostProcessor, ProcessingStage};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -51,7 +52,6 @@ impl PostProcessorRegistry {
 
     /// Whether a post-processor not registered by the built-in paths is present, i.e. one a user
     /// registered through the public API (possibly replacing a built-in of the same name).
-    #[cfg(any(test, feature = "excel", feature = "excel-wasm", feature = "office"))]
     pub(crate) fn has_custom(&self) -> bool {
         self.name_index.len() > self.builtin_names.len()
     }
@@ -64,58 +64,26 @@ impl PostProcessorRegistry {
     /// # Arguments
     ///
     /// * `processor` - The post-processor to register
+    ///
+    /// # Errors
+    ///
+    /// Fails if a post-processor with the same name is registered, if the name is invalid or if
+    /// `initialize()` fails. [`replace`](Self::replace) swaps a registered post-processor.
     pub fn register(&mut self, processor: Arc<dyn PostProcessor>) -> Result<()> {
-        let priority = processor.priority();
-        let name = processor.name().to_string();
-        let stage = processor.processing_stage();
+        named::register(self, processor)
+    }
 
-        if let Err(e) = super::validate_plugin_name(&name) {
-            tracing::warn!(
-                "Failed to validate post-processor name '{}': {}. \
-                 Registration aborted. Plugin names must be non-empty and contain only alphanumeric characters, hyphens, and underscores.",
-                name,
-                e
-            );
-            return Err(e);
-        }
-
-        if let Err(e) = processor.initialize() {
-            tracing::error!(
-                "Failed to initialize post-processor '{}' for processing stage {:?} with priority {}: {}. \
-                 Post-processing step will not be executed.",
-                name,
-                stage,
-                priority,
-                e
-            );
-            return Err(e);
-        }
-
-        if self.name_index.contains_key(&name) {
-            tracing::debug!(
-                "Post-processor '{}' is already registered. Removing old instance and registering new one.",
-                name
-            );
-            self.remove(&name)?;
-        }
-
-        self.processors
-            .entry(stage)
-            .or_default()
-            .entry(priority)
-            .or_default()
-            .push(Arc::clone(&processor));
-
-        self.name_index.insert(name.clone(), (stage, priority));
-        self.generation = self.generation.wrapping_add(1);
-        tracing::debug!(
-            "Registered post-processor '{}' for stage {:?} with priority {}",
-            name,
-            stage,
-            priority
-        );
-
-        Ok(())
+    /// Register `processor`, then shut down any post-processor it displaces under its name.
+    ///
+    /// Returns `true` when a post-processor was replaced and `false` when the name was free.
+    ///
+    /// # Errors
+    ///
+    /// If the name is invalid or `initialize()` fails, the registry is unchanged. An error from
+    /// the displaced post-processor's `shutdown()` is returned with the new one already
+    /// registered.
+    pub fn replace(&mut self, processor: Arc<dyn PostProcessor>) -> Result<bool> {
+        named::replace(self, processor)
     }
 
     #[cfg(any(
@@ -140,6 +108,22 @@ impl PostProcessorRegistry {
         Ok(true)
     }
 
+    /// Record that `processor` is one of the crate's own, unless another one holds its name by now.
+    #[cfg(any(
+        feature = "classification",
+        feature = "summarization",
+        feature = "translation",
+        feature = "captioning",
+        feature = "qr-codes",
+        feature = "ner"
+    ))]
+    pub(crate) fn mark_builtin(&mut self, processor: &Arc<dyn PostProcessor>) {
+        let name = processor.name();
+        if self.entry(name).is_some_and(|held| Arc::ptr_eq(held, processor)) {
+            self.builtin_names.insert(name.to_string());
+        }
+    }
+
     #[cfg(feature = "redaction")]
     pub(crate) fn register_builtin_redaction(&mut self) -> Result<bool> {
         if self.name_index.contains_key("redaction") {
@@ -153,10 +137,16 @@ impl PostProcessorRegistry {
     pub(crate) fn register_redaction_processor(&mut self) -> Result<()> {
         let processor: Arc<dyn PostProcessor> =
             Arc::new(crate::plugins::processor::builtin::redaction::RedactionProcessor);
-        self.register(Arc::clone(&processor))?;
+        self.replace(Arc::clone(&processor))?;
+        self.mark_builtin_redaction(processor);
+        Ok(())
+    }
+
+    /// Record that `processor`, which the registry holds, is the built-in redaction processor.
+    #[cfg(feature = "redaction")]
+    pub(crate) fn mark_builtin_redaction(&mut self, processor: Arc<dyn PostProcessor>) {
         self.builtin_names.insert(processor.name().to_string());
         self.builtin_redaction = Some(processor);
-        Ok(())
     }
 
     #[cfg(feature = "redaction")]
@@ -194,106 +184,113 @@ impl PostProcessorRegistry {
 
     /// Remove a processor from the registry.
     pub fn remove(&mut self, name: &str) -> Result<()> {
+        named::remove(self, name)
+    }
+
+    /// Remove every processor and shut each one down, returning the first error.
+    pub fn shutdown_all(&mut self) -> Result<()> {
+        named::shutdown_all(self)
+    }
+
+    /// Drain the registry. Alias for `shutdown_all` used by alef trait-bridge codegen.
+    pub fn clear(&mut self) -> Result<()> {
+        self.shutdown_all()
+    }
+}
+
+impl NamedRegistry for PostProcessorRegistry {
+    type Entry = Arc<dyn PostProcessor>;
+
+    const KIND: &'static str = "Post-processor";
+
+    fn entry_name(entry: &Self::Entry) -> String {
+        entry.name().to_string()
+    }
+
+    fn initialize_entry(entry: &Self::Entry) -> Result<()> {
+        entry.initialize()
+    }
+
+    fn shutdown_entry(entry: &Self::Entry) -> Result<()> {
+        entry.shutdown()
+    }
+
+    fn same_instance(left: &Self::Entry, right: &Self::Entry) -> bool {
+        Arc::ptr_eq(left, right)
+    }
+
+    fn shutdown_error(name: &str, error: crate::XbergError) -> crate::XbergError {
+        crate::XbergError::Plugin {
+            plugin_name: name.to_string(),
+            message: format!("shutdown failed: {error}"),
+        }
+    }
+
+    fn entry(&self, name: &str) -> Option<&Self::Entry> {
+        let (stage, priority) = self.name_index.get(name)?;
+        self.processors
+            .get(stage)?
+            .get(priority)?
+            .iter()
+            .find(|processor| processor.name() == name)
+    }
+
+    fn contains_name(&self, name: &str) -> bool {
+        self.name_index.contains_key(name)
+    }
+
+    fn insert_entry(&mut self, entry: Self::Entry) {
+        let name = Self::entry_name(&entry);
+        let stage = entry.processing_stage();
+        let priority = entry.priority();
+        tracing::debug!(
+            "Registered post-processor '{}' for stage {:?} with priority {}",
+            name,
+            stage,
+            priority
+        );
+        self.processors
+            .entry(stage)
+            .or_default()
+            .entry(priority)
+            .or_default()
+            .push(entry);
+        self.name_index.insert(name, (stage, priority));
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn take_entry(&mut self, name: &str) -> Option<Self::Entry> {
         self.builtin_names.remove(name);
-        let (stage, priority) = match self.name_index.remove(name) {
-            Some(location) => location,
-            None => {
-                tracing::debug!(
-                    "Post-processor '{}' not found in registry (already removed or never registered)",
-                    name
-                );
-                return Ok(());
-            }
-        };
+        let (stage, priority) = self.name_index.remove(name)?;
         self.generation = self.generation.wrapping_add(1);
 
-        let processor_to_shutdown = if let Some(priority_map) = self.processors.get_mut(&stage) {
-            let processor = priority_map.get_mut(&priority).and_then(|processors| {
-                processors
-                    .iter()
-                    .position(|p| p.name() == name)
-                    .map(|pos| processors.remove(pos))
-            });
-
-            if let Some(processors) = priority_map.get(&priority)
-                && processors.is_empty()
-            {
-                priority_map.remove(&priority);
-            }
-
-            if priority_map.is_empty() {
-                self.processors.remove(&stage);
-            }
-            processor
-        } else {
-            None
-        };
+        let priority_map = self.processors.get_mut(&stage)?;
+        let taken = priority_map.get_mut(&priority).and_then(|processors| {
+            processors
+                .iter()
+                .position(|p| p.name() == name)
+                .map(|pos| processors.remove(pos))
+        });
+        if priority_map.get(&priority).is_some_and(Vec::is_empty) {
+            priority_map.remove(&priority);
+        }
+        if priority_map.is_empty() {
+            self.processors.remove(&stage);
+        }
 
         #[cfg(feature = "redaction")]
-        if processor_to_shutdown
+        if taken
             .as_ref()
             .zip(self.builtin_redaction.as_ref())
             .is_some_and(|(removed, builtin)| Arc::ptr_eq(removed, builtin))
         {
             self.builtin_redaction = None;
         }
-        if let Some(processor) = processor_to_shutdown {
-            if let Err(e) = processor.shutdown() {
-                tracing::warn!(
-                    "Failed to shutdown post-processor '{}': {}. \
-                     Resources may not have been properly released.",
-                    name,
-                    e
-                );
-                return Err(e);
-            }
-            tracing::debug!("Successfully removed and shut down post-processor '{}'", name);
-        }
-
-        Ok(())
+        taken
     }
 
-    /// Shutdown all processors and clear the registry.
-    pub fn shutdown_all(&mut self) -> Result<()> {
-        let names = self.list();
-        let count = names.len();
-        let mut first_error = None;
-
-        if count > 0 {
-            tracing::debug!("Shutting down {} post-processors", count);
-        }
-
-        for name in names {
-            if let Err(error) = self.remove(&name) {
-                if first_error.is_none() {
-                    first_error = Some(crate::XbergError::Plugin {
-                        plugin_name: name.clone(),
-                        message: format!("shutdown failed: {error}"),
-                    });
-                } else {
-                    tracing::warn!(
-                        processor = %name,
-                        %error,
-                        "Additional post-processor shutdown failure"
-                    );
-                }
-            }
-        }
-
-        match first_error {
-            Some(error) => Err(error),
-            None => {
-                if count > 0 {
-                    tracing::debug!("Successfully shut down all {} post-processors", count);
-                }
-                Ok(())
-            }
-        }
-    }
-
-    /// Drain the registry. Alias for `shutdown_all` used by alef trait-bridge codegen.
-    pub fn clear(&mut self) -> Result<()> {
-        self.shutdown_all()
+    fn entry_names(&self) -> Vec<String> {
+        self.list()
     }
 }
 
@@ -411,9 +408,9 @@ mod tests {
         registry.remove("user-pp").unwrap();
         assert!(!registry.has_custom());
 
-        // A public registration replacing a built-in name makes that name custom.
+        // A public replacement of a built-in name makes that name custom.
         registry
-            .register(Arc::new(MockPostProcessor::new(
+            .replace(Arc::new(MockPostProcessor::new(
                 "builtin-like",
                 ProcessingStage::Late,
                 10,
@@ -723,10 +720,63 @@ mod tests {
         });
 
         registry.register(processor.clone()).unwrap();
-        assert_eq!(registry.list().len(), 1);
 
-        registry.register(processor).unwrap();
+        let error = registry.register(processor).unwrap_err();
+
+        assert!(
+            matches!(
+                &error,
+                XbergError::Plugin { message, .. }
+                    if message == "Post-processor 'duplicate-processor' is already registered"
+            ),
+            "{error}"
+        );
         assert_eq!(registry.list().len(), 1);
+    }
+
+    #[test]
+    fn replace_moves_a_post_processor_and_shuts_down_the_displaced_one() {
+        struct Counted {
+            stage: ProcessingStage,
+            shutdowns: std::sync::atomic::AtomicUsize,
+        }
+
+        impl Plugin for Counted {
+            fn name(&self) -> &str {
+                "counted"
+            }
+            fn shutdown(&self) -> Result<()> {
+                self.shutdowns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+        }
+
+        #[async_trait]
+        impl PostProcessor for Counted {
+            async fn process(&self, _result: &mut ExtractedDocument, _: &ExtractionConfig) -> Result<()> {
+                Ok(())
+            }
+            fn processing_stage(&self) -> ProcessingStage {
+                self.stage
+            }
+        }
+
+        let shutdowns = |processor: &Counted| processor.shutdowns.load(std::sync::atomic::Ordering::SeqCst);
+        let at = |stage| {
+            Arc::new(Counted {
+                stage,
+                shutdowns: std::sync::atomic::AtomicUsize::new(0),
+            })
+        };
+        let (first, second) = (at(ProcessingStage::Early), at(ProcessingStage::Late));
+        let mut registry = PostProcessorRegistry::new();
+        registry.register(first.clone()).unwrap();
+
+        assert!(registry.replace(second.clone()).unwrap());
+
+        assert_eq!(registry.get_for_stage(ProcessingStage::Early).len(), 0);
+        assert_eq!(registry.get_for_stage(ProcessingStage::Late).len(), 1);
+        assert_eq!([shutdowns(&first), shutdowns(&second)], [1, 0]);
     }
 
     #[test]

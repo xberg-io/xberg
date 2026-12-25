@@ -31,7 +31,7 @@ pub(super) const FALLBACK_BACKEND_METADATA_KEY: &str = "ocr_fallback_backend";
 
 /// Lossy camera formats. A PNG, BMP, GIF or TIFF is a screenshot, slide, form or scan; HEIC
 /// reaches OCR already converted to PNG, so it does not qualify either.
-const CAMERA_IMAGE_TYPES: &[&str] = &["image/jpeg", "image/jpg", "image/pjpeg", "image/webp"];
+const CAMERA_IMAGE_TYPES: &[&str] = &["image/jpeg", "image/webp"];
 
 /// PaddleOCR script families the fallback was measured on (English receipts and scene text).
 const MEASURED_SCRIPT_FAMILIES: &[&str] = &["english", "latin"];
@@ -355,8 +355,10 @@ pub(crate) fn model_request(config: &ExtractionConfig, mime: Option<&str>) -> Op
     if !config.use_cache || config.effective_disable_ocr() {
         return None;
     }
+    // The request's declared type may be an alias; the lists below name canonical types. ~keep
     let mime = mime
         .map(|mime| mime.split(';').next().unwrap_or_default().trim())
+        .map(|mime| crate::core::mime::canonical_mime_type(mime).unwrap_or(mime))
         .unwrap_or_default();
     let reaches_image_extractor = mime.is_empty()
         || is_camera_type(mime)
@@ -444,8 +446,7 @@ async fn retry_with(
         return Ok((primary, None));
     }
     let thresholds = original.effective_thresholds();
-    let span =
-        tracing::debug_span!(target: "xberg::ocr", "xberg::ocr::paddle_fallback", adopted = tracing::field::Empty);
+    let span = tracing::debug_span!(target: "xberg::ocr", "xberg.ocr.paddle_fallback", adopted = tracing::field::Empty);
     let (selected, adopted) = tracing::Instrument::instrument(
         read_if_better(
             cancel,

@@ -110,9 +110,9 @@ pub struct SummaryInfo {
 pub struct Paragraph {
     /// The decoded paragraph text, or `None` if this paragraph has no text record.
     pub text: Option<ParaText>,
-    /// Outline level from the ParaShape record (0 = body text, 1–7 = headings).
+    /// Heading level (0 = body text). The parser does not read it, so parsed paragraphs are body text.
     pub outline_level: u8,
-    /// Mappings from character position to char_shape index.
+    /// Runs of (byte offset in `text` where the run starts, char_shape index), in text order.
     pub char_shape_runs: Vec<(u32, u16)>,
     /// The LaTeX of every equation this paragraph holds, in document order.
     ///
@@ -181,6 +181,30 @@ impl ParaText {
     /// skipped, so the caller can fill in the equation script once the matching
     /// `HWPTAG_EQEDIT` record is parsed.
     pub(crate) fn from_record(record: &Record) -> Result<Self> {
+        let content = Self::decode(record, |_, _| {})?;
+        Ok(Self { content })
+    }
+
+    /// Replaces each run's start, a UTF-16 code-unit position in the record, with the byte offset
+    /// of that position in the decoded text. `runs` must be sorted by position. A position inside a
+    /// control maps to the text after it, and one past the end maps to the text's length.
+    pub(crate) fn map_to_byte_offsets(record: &Record, runs: &mut [(u32, u16)]) -> Result<()> {
+        let mut mapped = 0;
+        let content = Self::decode(record, |unit, offset| {
+            while let Some(run) = runs.get_mut(mapped).filter(|run| run.0 as usize <= unit) {
+                run.0 = offset as u32;
+                mapped += 1;
+            }
+        })?;
+        for run in &mut runs[mapped..] {
+            run.0 = content.len() as u32;
+        }
+        Ok(())
+    }
+
+    /// Decodes the record's text, calling `at_unit` before each character or control with its
+    /// code-unit position and the length of the text decoded so far.
+    fn decode(record: &Record, mut at_unit: impl FnMut(usize, usize)) -> Result<String> {
         let mut reader = record.data_reader();
         let mut chars: Vec<u16> = Vec::with_capacity(record.data.len() / 2);
 
@@ -191,6 +215,7 @@ impl ParaText {
         let mut content = String::with_capacity(chars.len());
         let mut i = 0;
         while i < chars.len() {
+            at_unit(i, content.len());
             let ch = chars[i];
             match ch {
                 0x0000 => {}
@@ -229,22 +254,19 @@ impl ParaText {
             i += 1;
         }
 
-        Ok(Self { content })
+        Ok(content)
     }
 }
 
 /// Replaces the leftmost remaining [`EQUATION_PLACEHOLDER`] in `content` with
-/// `replacement`, returning `true` if a placeholder was found. Equation scripts fill
+/// `replacement`, returning the byte offset it was at, or `None` if there was none. Equation scripts fill
 /// slots in the same left-to-right order they were reserved in, so repeated calls
 /// with successive `HWPTAG_EQEDIT` records naturally resolve to the correct slot
 /// without tracking explicit indices.
-pub(crate) fn fill_next_equation_placeholder(content: &mut String, replacement: &str) -> bool {
-    if let Some(pos) = content.find(EQUATION_PLACEHOLDER) {
-        content.replace_range(pos..pos + EQUATION_PLACEHOLDER.len_utf8(), replacement);
-        true
-    } else {
-        false
-    }
+pub(crate) fn fill_next_equation_placeholder(content: &mut String, replacement: &str) -> Option<usize> {
+    let pos = content.find(EQUATION_PLACEHOLDER)?;
+    content.replace_range(pos..pos + EQUATION_PLACEHOLDER.len_utf8(), replacement);
+    Some(pos)
 }
 
 #[cfg(test)]
@@ -308,16 +330,16 @@ mod equation_placeholder_tests {
     #[test]
     fn should_replace_leftmost_placeholder_first() {
         let mut content = format!("a{EQUATION_PLACEHOLDER}b{EQUATION_PLACEHOLDER}c");
-        assert!(fill_next_equation_placeholder(&mut content, "X"));
+        assert_eq!(fill_next_equation_placeholder(&mut content, "X"), Some(1));
         assert_eq!(content, format!("aXb{EQUATION_PLACEHOLDER}c"));
-        assert!(fill_next_equation_placeholder(&mut content, "Y"));
+        assert_eq!(fill_next_equation_placeholder(&mut content, "Y"), Some(3));
         assert_eq!(content, "aXbYc");
     }
 
     #[test]
     fn should_return_false_when_no_placeholder_present() {
         let mut content = String::from("plain text");
-        assert!(!fill_next_equation_placeholder(&mut content, "X"));
+        assert_eq!(fill_next_equation_placeholder(&mut content, "X"), None);
         assert_eq!(content, "plain text");
     }
 

@@ -129,9 +129,17 @@ ocr:
 </TabItem>
 </Tabs>
 
+### Server and MCP Tables
+
+One file can also hold a `[server]` table for `xberg serve` and an `[mcp]` table for `xberg mcp`; the other commands skip both. `serve` and `mcp` read them only from a file passed with `--config`. When a discovered file sets something in the table the command reads, the command stops and names the file. Any other unknown field is an error.
+
 ### Automatic Discovery
 
-When no `--config` path is supplied, Xberg walks up from the current working directory and probes `xberg.toml`, `xberg.yaml`, `xberg.yml`, then `xberg.json` in each directory. The nearest directory wins, with that format order breaking ties. If no project-local file is found, it applies the same order in the per-user `xberg` config directory — `$XDG_CONFIG_HOME` (or `~/.config`) on Linux, `~/Library/Application Support` on macOS, and `%APPDATA%` on Windows. If nothing is found, defaults are used.
+When no `--config` path is supplied, Xberg walks up from the current working directory and probes `xberg.toml`, `xberg.yaml`, `xberg.yml`, then `xberg.json` in each directory. The nearest directory wins, with that format order breaking ties.
+
+The walk stops after the first directory that contains `.git`, or after your home directory. On Linux and macOS it also stops at the first directory owned by another user, without reading it, and logs a warning if that directory holds a config file. Pass `--config` to use a file outside these limits. `xberg serve` and `xberg mcp` log the path of the file they load, and `--no-config-discovery` turns discovery off.
+
+If no project-local file is found, it applies the same order in the per-user `xberg` config directory — `$XDG_CONFIG_HOME` (or `~/.config`) on Linux, `~/Library/Application Support` on macOS, and `%APPDATA%` on Windows. If nothing is found, defaults are used.
 
 <Tabs syncKey="lang">
 <TabItem label="Python">
@@ -182,27 +190,31 @@ Automatic discovery is a CLI and server feature. The Node binding has no discove
 
 ### Environment Variable Overrides
 
-`ExtractionConfig::apply_env_overrides()` applies `XBERG_*` variables on top of an already-loaded config. Each variable that is set overrides the matching config-file value; unset variables are ignored. The `serve` and `mcp` commands call it automatically after loading the config. The `extract` and `batch` commands do not apply it — use flags or `--config-json` there.
+`ExtractionConfig::apply_env_overrides()` applies `XBERG_*` variables on top of an already-loaded config. Each variable that is set overrides the matching config-file value; unset variables are ignored, and an invalid value is an error. A variable never creates a config section: the OCR variables need `ocr`, the chunking ones `chunking` (the two embedding ones `chunking.embedding`), `XBERG_TOKEN_REDUCTION_MODE` needs `token_reduction`, `XBERG_LLM_MODEL` needs `structured_extraction`, and the CSV ones need `csv`. `XBERG_LLM_API_KEY` and `XBERG_LLM_BASE_URL` apply to `structured_extraction` and `ocr.vlm_config`, whichever exist. A variable whose section is absent is ignored with a warning. The resulting config is validated as a whole. The `serve` and `mcp` commands call it automatically after loading the config. The `extract` and `batch` commands do not apply it: they read only `XBERG_OCR_TESSDATA_MODEL`, plus `XBERG_LLM_API_KEY` for an unset `api_key`. Use flags or `--config-json` there.
 
 | Variable | Overrides |
 | --- | --- |
 | `XBERG_OCR_LANGUAGE` | OCR language (ISO 639 code, e.g. `eng`, `deu`) |
 | `XBERG_OCR_BACKEND` | OCR backend (`tesseract`, `paddle-ocr`, `sceptre`, `vlm`) |
+| `XBERG_OCR_MODEL_VERSION` | PaddleOCR model generation (`pp-ocrv6`, `pp-ocrv5`) |
+| `XBERG_OCR_MODEL_TIER` | PaddleOCR model tier |
+| `XBERG_OCR_TESSDATA_MODEL` | Tesseract model set (`fast`, `best`) |
 | `XBERG_DISABLE_OCR` | Disable OCR entirely (`true`/`false`) |
 | `XBERG_STRICT_PARSE` | Error instead of plain-text fallback on unparseable YAML/JSON/TOML/XML (`true`/`false`) |
-| `XBERG_CHUNKING_MAX_CHARS` | Maximum characters per chunk |
-| `XBERG_CHUNKING_MAX_OVERLAP` | Overlap between chunks |
+| `XBERG_CHUNKING_MAX_SIZE` | Maximum chunk size (`chunking.max_size`) |
+| `XBERG_CHUNKING_OVERLAP` | Overlap between chunks (`chunking.overlap`) |
 | `XBERG_CHUNKING_TOKENIZER` | HuggingFace tokenizer model ID for token-based sizing |
 | `XBERG_CACHE_ENABLED` | Cache flag (`true`/`false`) |
 | `XBERG_TOKEN_REDUCTION_MODE` | Token reduction level (`off`, `light`, `moderate`, `aggressive`, `maximum`) |
 | `XBERG_OUTPUT_FORMAT` | Output format |
-| `XBERG_LAYOUT_PRESET` | Layout detection preset (`fast`, `accurate`) |
 | `XBERG_LLM_MODEL` | LLM model for structured extraction |
 | `XBERG_LLM_API_KEY` | API key for the structured-extraction LLM provider |
 | `XBERG_LLM_BASE_URL` | Custom base URL for the LLM provider |
 | `XBERG_VLM_OCR_MODEL` | VLM model for vision-based OCR |
 | `XBERG_VLM_EMBEDDING_MODEL` | LLM model for embedding generation |
 | `XBERG_EMBEDDING_PLUGIN_NAME` | Name of a registered in-process embedding backend |
+| `XBERG_CSV_DELIMITER` | CSV field delimiter, one ASCII character |
+| `XBERG_CSV_COMMENT_PREFIXES` | Comma-separated prefixes of CSV comment lines to skip |
 
 Server-only variables (`XBERG_HOST`, `XBERG_PORT`, `XBERG_CORS_ORIGINS`, `XBERG_MAX_REQUEST_BODY_BYTES`, `XBERG_MAX_MULTIPART_FIELD_BYTES`) configure the API/MCP server, not extraction.
 
@@ -210,18 +222,30 @@ Server-only variables (`XBERG_HOST`, `XBERG_PORT`, `XBERG_CORS_ORIGINS`, `XBERG_
 
 For the `extract` and `batch` commands, sources are applied highest to lowest:
 
-1. Individual CLI flags (`--ocr`, `--output-format`, `--chunk`, …)
-2. Inline JSON (`--config-json` or `--config-json-base64`) — merged field by field, not whole-object
-3. Config file — explicit `--config`, otherwise the auto-discovered `xberg.toml`
-4. Built-in defaults
+1. Individual CLI flags (`--ocr`, `--content-format`, `--chunk`, …)
+2. `XBERG_OCR_TESSDATA_MODEL`
+3. Inline JSON (`--config-json` or `--config-json-base64`) — merged recursively into the config file (see below)
+4. Config file — explicit `--config`, otherwise the auto-discovered `xberg.toml`
+5. Built-in defaults
 
-The `serve` and `mcp` commands add environment variables on top of the loaded config via `apply_env_overrides()`, so a set `XBERG_*` variable overrides the config-file value in those modes.
+Time limits are whole seconds named `<subject>_timeout_secs`: `extraction_timeout_secs` (default 600), `embed_timeout_secs` and `rerank_timeout_secs` (default 60), and `transcription_timeout_secs` (default 600). `0` means no limit, `null` restores the default, and values above 604800 (seven days) are rejected. A REST or MCP request cannot raise `extraction_timeout_secs` or `transcription_timeout_secs` above the server's, and `0` in a request keeps the server's limit. The LLM `timeout_secs` follows the same bound, with an unset value leaving the provider client's default. The server's `job_timeout_secs` must be greater than zero.
+
+JSON overrides, from the CLI flags and from the `config` of a REST or MCP request, are applied as a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7386):
+
+- Objects merge recursively. Over a config with `chunking.max_size = 1024`, `{"chunking":{"overlap":50}}` keeps the size.
+- Arrays and scalars replace the configured value.
+- `null` removes a key, which restores its default. `{"ocr":null}` drops the `ocr` section, and `{"ocr":{}}` keeps it.
+- `ocr_mode`, `structured_extraction.schema`, `ocr.backend_options` and every LLM `extra_body` are replaced whole.
+- A tagged value such as an embedding `model`, `chunking.sizing`, `ocr.vlm_fallback` or `images.output_format` is replaced when its `type` (or `mode`) changes.
+- In a REST or MCP request, an LLM object (such as `translation.llm`) replaces the configured one, so it never inherits the configured credentials or endpoint. Without `XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1`, a remote caller also cannot change the section around a configured LLM stage. For `ocr.vlm_config` and OCR pipeline stages, those are the whole `ocr` and `layout` sections.
+
+The `serve` and `mcp` commands add environment variables on top of the loaded config via `apply_env_overrides()`, so a set `XBERG_*` variable overrides the config-file value in those modes. A REST or MCP request's `config` then applies over that server config, and a per-input `config` over the request's. The [environment variable reference](/reference/environment-variables/#configuration-precedence) has one table per entry point.
 
 ## Common Use Cases
 
 ### Cache and Quality Processing
 
-Two flags carry most of the cost and quality trade-off. `use_cache` reuses the result of an earlier extraction of the same input. `enable_quality_processing` cleans up the extracted text before it is returned:
+Two flags carry most of the cost and quality trade-off. `use_cache` reuses the result of an earlier extraction of the same input. It is `false` by default, so the library writes nothing to disk until you set it; the CLI's `extract` and `batch` commands set it unless the config file or `--no-cache` says otherwise. `enable_quality_processing` cleans up the extracted text before it is returned:
 
 <Tabs syncKey="lang">
 <TabItem label="Python">
@@ -392,7 +416,7 @@ If none of the above applies and the host has more than 8 cores, a one-time `WAR
 max_threads = 32
 ```
 
-`ConcurrencyConfig.max_concurrent_ocr` limits concurrent Tesseract recognition sessions on its own. When it is unset, recognition follows the thread budget, reduced to the number of sessions the host's free memory holds. Set it when the host has cores to spare but not the memory to run a recognition session on each of them. The value is applied as given: neither `max_threads` nor the free-memory reading reduces it. The first extraction in a process fixes it for the rest of that process, and a later extraction that names a different value keeps the first one and logs a one-time `WARN`. See [Concurrency & Scaling](/guides/concurrency/#recognition-sessions-max_concurrent_ocr).
+`ConcurrencyConfig.max_concurrent_ocr` limits concurrent Tesseract recognition sessions on its own. When it is unset, recognition follows the thread budget, reduced to the number of sessions the host's free memory holds. Set it when the host has cores to spare but not the memory to run a recognition session on each of them. The value is applied as given: neither `max_threads` nor the free-memory reading reduces it. It is fixed for the life of the process. The `[concurrency]` section sizes the process when the CLI or a server loads the file; in Rust, call `configure_runtime` before the first extraction. API and MCP requests cannot set it. See [Concurrency & Scaling](/guides/concurrency/#recognition-sessions-max_concurrent_ocr).
 
 ```toml
 [concurrency]
@@ -406,7 +430,7 @@ max_concurrent_ocr = 8
 - [OcrConfig](/reference/configuration/#ocrconfig) — OCR backend, language, acceleration
 - [TesseractConfig](/reference/configuration/#tesseractconfig) — Tesseract PSM, confidence, table detection
 - [ChunkingConfig](/reference/configuration/#chunkingconfig) — chunk size, overlap
-- [TokenReductionConfig](/reference/configuration/#tokenreductionconfig) — LLM prompt token reduction
+- [TokenReductionOptions](/reference/configuration/#tokenreductionoptions) — LLM prompt token reduction
 - [ContentFilterConfig](/reference/configuration/#contentfilterconfig) — header/footer/watermark filtering
 - [PageConfig](/reference/configuration/#pageconfig) — page tracking and markers
 - [AccelerationConfig](/reference/configuration/#accelerationconfig) — ONNX Runtime execution provider

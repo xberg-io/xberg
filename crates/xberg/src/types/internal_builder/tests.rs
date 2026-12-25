@@ -726,6 +726,68 @@ fn stub_image(index: u32) -> ExtractedImage {
 }
 
 #[test]
+fn should_carry_side_channels_and_cap_uris_when_appending_a_document() {
+    let uri = |url: &str| crate::types::ExtractedUri {
+        url: url.to_owned(),
+        label: None,
+        page: None,
+        kind: crate::types::UriKind::Hyperlink,
+    };
+    let formula = |latex: &str| crate::types::Formula {
+        latex: latex.to_owned(),
+        bbox: None,
+        page: None,
+    };
+
+    let mut src_builder = InternalDocumentBuilder::new("markdown");
+    src_builder.push_table_from_cells(&[vec!["$$a+b$$".to_owned()]], None, None);
+    let mut src = src_builder.build();
+    src.formulas.push(formula("c"));
+    src.processing_warnings.push(crate::types::ProcessingWarning {
+        source: Cow::Borrowed("markdown"),
+        message: Cow::Borrowed("kept"),
+    });
+    src.ocr_page_failures.push(crate::types::OcrPageFailure {
+        page: 2,
+        error: "failed".to_owned(),
+        recovered: false,
+    });
+    src.diagrams.push(crate::types::diagram::DiagramGraph::default());
+    src.form_fields.push(crate::types::PdfFormField {
+        name: "field".to_owned(),
+        full_name: "form.field".to_owned(),
+        field_type: crate::types::FormFieldType::Text,
+        value: None,
+        default_value: None,
+        flags: 0,
+        page: None,
+        bbox: None,
+        max_length: None,
+        tooltip: None,
+    });
+    for _ in 0..InternalDocument::MAX_URIS {
+        src.push_uri(uri("https://appended.example"));
+    }
+
+    let mut dst = InternalDocumentBuilder::new("jupyter");
+    dst.push_uri(uri("https://existing.example"));
+    dst.append_document(src);
+    let doc = dst.build();
+
+    assert_eq!(doc.recorded_formulas, vec![formula("a+b")]);
+    assert_eq!(doc.formulas, vec![formula("c")]);
+    assert_eq!(doc.processing_warnings.len(), 1);
+    assert_eq!(doc.processing_warnings[0].message, "kept");
+    assert_eq!(doc.ocr_page_failures.len(), 1);
+    assert_eq!(doc.ocr_page_failures[0].page, 2);
+    assert_eq!(doc.diagrams.len(), 1);
+    assert_eq!(doc.form_fields.len(), 1);
+    assert_eq!(doc.form_fields[0].full_name, "form.field");
+    assert_eq!(doc.uris.len(), InternalDocument::MAX_URIS);
+    assert_eq!(doc.uris_dropped, 1);
+}
+
+#[test]
 fn test_append_document_remaps_indices() {
     let mut dst = InternalDocumentBuilder::new("jupyter");
     dst.push_image(Some("existing"), stub_image(0), None, None);
@@ -761,4 +823,20 @@ fn test_append_document_remaps_indices() {
         "prose element carried over"
     );
     assert_eq!(doc.images.len(), 2, "both stored images retained");
+}
+
+#[test]
+fn should_record_whether_the_source_declared_a_header_row() {
+    let cells = vec![vec!["a".to_string(), "b".to_string()]];
+    let mut builder = InternalDocumentBuilder::new("test");
+    builder.push_table_from_cells_with_header(&cells, false, None, Some(2), None);
+    builder.push_table_from_cells_with_header(&cells, true, Some(cells[0].clone()), None, None);
+    let doc = builder.build();
+
+    let tables: Vec<_> = doc
+        .tables
+        .iter()
+        .map(|table| (table.has_header, table.columns.clone(), table.page_number))
+        .collect();
+    assert_eq!(tables, [(false, None, 2), (true, Some(cells[0].clone()), 0)]);
 }

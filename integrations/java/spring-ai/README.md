@@ -28,7 +28,7 @@ call, no data leaves your JVM.
 <dependency>
     <groupId>io.xberg</groupId>
     <artifactId>spring-ai-xberg</artifactId>
-    <version>1.0.0-rc.32</version>
+    <version>2.0.0</version>
 </dependency>
 ```
 
@@ -97,7 +97,7 @@ import io.xberg.ChunkingConfig;
 import io.xberg.ExtractionConfig;
 
 var config = ExtractionConfig.builder()
-        .withChunking(ChunkingConfig.builder().withMaxCharacters(1000L).build())
+        .withChunking(ChunkingConfig.builder().withMaxSize(1000L).build())
         .build();
 
 var reader = XbergDocumentReader.builder()
@@ -112,12 +112,12 @@ each `Document`. Any keys supplied via `metadata(...)` take precedence.
 
 ## Supported formats
 
-Xberg extracts from 116 formats including PDF, DOCX, PPTX, XLSX, HTML, EPUB, images, and more. See
+Xberg extracts from 127 formats including PDF, DOCX, PPTX, XLSX, HTML, EPUB, images, and more. See
 the [Xberg documentation](https://docs.xberg.io) for the full list.
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — document intelligence: text, tables, metadata from 116 formats with optional OCR.
+- [Xberg](https://github.com/xberg-io/xberg) — document intelligence: text, tables, metadata from 127 formats with optional OCR.
 - [Xberg Enterprise](https://pro.xberg.io) — managed extraction API with SDKs, dashboards, and observability.
 - [crawlberg](https://github.com/xberg-io/crawlberg) — web crawling and scraping with HTML→Markdown and headless-Chrome fallback.
 - [html-to-markdown](https://github.com/xberg-io/html-to-markdown) — fast, lossless HTML→Markdown engine.

@@ -53,6 +53,9 @@ pub(crate) const MARKDOWN_LINE_BREAKS_ATTRIBUTE: &str = "xberg:internal:markdown
 pub(crate) const NATIVE_MATH_FORMULA_ATTRIBUTE: &str = "xberg:internal:native-math-formula";
 pub(crate) const MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE: &str = "xberg:internal:markdown-image-reference";
 pub(crate) const RETAINED_FURNITURE_RENDER_ATTRIBUTE: &str = "xberg:internal:render-retained-furniture";
+/// Marks a raw block that HTML output writes as it is. Only the pipeline sets it; every other raw
+/// block is escaped.
+pub(crate) const VERBATIM_HTML_ATTRIBUTE: &str = "xberg:internal:verbatim-html";
 /// The text the heading map counts for an OCR element of a merged page, one line for each line of the
 /// element: the first read's text where the second read reworded it, empty where only the second read
 /// holds the element. An element without it counts its own text.
@@ -102,6 +105,33 @@ pub(crate) const NATIVE_TABLE_GRID_ATTRIBUTE: &str = "xberg:internal:native-tabl
 /// label `push_admonition` stores there. A body can equal its label (`.. note:: note`), so
 /// the text cannot tell the two apart.
 pub(crate) const ADMONITION_BODY_ATTRIBUTE: &str = "xberg:internal:admonition-body";
+
+/// Set on a Markdown paragraph or list item that holds images in its sentence: a JSON
+/// [`MarkdownInlineImages`], read by the renderings that write an image in place.
+pub(crate) const MARKDOWN_INLINE_IMAGES_ATTRIBUTE: &str = "xberg:internal:markdown-inline-images";
+
+/// Set on the block that stands for an image which [`MARKDOWN_INLINE_IMAGES_ATTRIBUTE`] on a
+/// later element already writes in place.
+pub(crate) const MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE: &str = "xberg:internal:markdown-image-in-sentence";
+
+/// Where an image stands in [`MarkdownInlineImages::text`]. A noncharacter, so no document
+/// uses it for text.
+pub(crate) const INLINE_IMAGE_MARK: char = '\u{FDD8}';
+
+/// The text of an element with one [`INLINE_IMAGE_MARK`] per image it holds, and the images'
+/// `(alt, url)` in the order of the marks.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct MarkdownInlineImages {
+    pub(crate) text: String,
+    pub(crate) images: Vec<(String, String)>,
+}
+
+/// Set on an admonition element whose body is the block elements that follow it, as a
+/// Markdown alert's is.
+pub(crate) const ADMONITION_BLOCKS_ATTRIBUTE: &str = "xberg:internal:admonition-blocks";
+
+/// The number of such admonitions whose body an element belongs to.
+pub(crate) const ADMONITION_DEPTH_ATTRIBUTE: &str = "xberg:internal:admonition-depth";
 
 /// Set on a KML data field element (`Data`, `SimpleData` or `SimpleField`). Its `name` attribute is
 /// the name of the field, and the structured renderers write it whatever it reads like. The namespace
@@ -198,6 +228,8 @@ pub struct InternalDocument {
     /// the lossy InternalDocument → renderer round-trip. `derive_extraction_result`
     /// will use this directly when the requested output format matches
     /// `metadata.output_format`.
+    ///
+    /// May differ in markup from the elements; both carry the same text.
     pub pre_rendered_content: Option<String>,
 
     /// Pre-built OCR element list (set by extractors that have direct access to
@@ -246,6 +278,22 @@ pub struct InternalDocument {
     /// a second representation of an element. An entry here is not.
     #[serde(skip)]
     pub recorded_formulas: Vec<crate::types::Formula>,
+
+    /// Set on a document an OCR route built from its own page structure, which is kept as
+    /// built and takes its page ranges from its own pages.
+    #[serde(skip)]
+    pub adopted_ocr_document: bool,
+
+    /// Picture text the pipeline left out of prebuilt pages because the output format's renderer
+    /// keeps none of it, as `[page number, text]` pairs. A render that falls back to plain text
+    /// writes it back.
+    #[serde(skip)]
+    pub withheld_picture_text: Option<serde_json::Value>,
+
+    /// The full source-code analysis result, published as
+    /// `ExtractedDocument::code_intelligence`.
+    #[serde(skip)]
+    pub code_intelligence: Option<serde_json::Value>,
 
     /// When `true`, image OCR results are rendered as plain text without the
     /// `![...](...)` markdown placeholder. Set by the pipeline from
@@ -359,7 +407,7 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         );
         if let Some(extraction_method) = extraction_method {
             doc.metadata.additional.insert(
-                std::borrow::Cow::Borrowed("extraction_method"),
+                std::borrow::Cow::Borrowed(super::metadata_keys::EXTRACTION_METHOD),
                 serde_json::Value::String(extraction_method.as_str().to_string()),
             );
         }
@@ -384,6 +432,7 @@ impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
         doc.revisions = result.revisions;
         doc.form_fields = result.form_fields;
         doc.formulas = result.formulas;
+        doc.code_intelligence = result.code_intelligence;
         doc.pre_rendered_content = if result.content.is_empty() {
             None
         } else {
@@ -526,6 +575,9 @@ impl InternalDocument {
             form_fields: Vec::new(),
             formulas: Vec::new(),
             recorded_formulas: Vec::new(),
+            adopted_ocr_document: false,
+            withheld_picture_text: None,
+            code_intelligence: None,
             pdf_page_coordinate_frames: Vec::new(),
             ocr_page_coordinate_frames: Vec::new(),
             #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -855,6 +907,15 @@ impl InternalElement {
         has_body.then_some(self.text.as_str())
     }
 
+    /// How many admonitions hold this element in their body (see [`ADMONITION_DEPTH_ATTRIBUTE`]).
+    pub(crate) fn admonition_depth(&self) -> usize {
+        self.attributes
+            .as_ref()
+            .and_then(|attributes| attributes.get(ADMONITION_DEPTH_ATTRIBUTE))
+            .and_then(|depth| depth.parse().ok())
+            .unwrap_or(0)
+    }
+
     /// The literal source list-marker text, if one was captured (see
     /// [`set_list_item_source_label`](Self::set_list_item_source_label)).
     ///
@@ -926,15 +987,18 @@ pub(crate) fn is_internal_only_attribute(key: &str) -> bool {
         || key == NATIVE_MATH_FORMULA_ATTRIBUTE
         || key == MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE
         || key == RETAINED_FURNITURE_RENDER_ATTRIBUTE
+        || key == VERBATIM_HTML_ATTRIBUTE
         || key == SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE
         || key == IMAGE_OCR_TEXT_ANCHOR_ATTRIBUTE
         || key == MEASURED_FONT_SIZE_ATTRIBUTE
         || key == NATIVE_TABLE_GRID_ATTRIBUTE
         || key == ADMONITION_BODY_ATTRIBUTE
+        || key == ADMONITION_BLOCKS_ATTRIBUTE
+        || key == ADMONITION_DEPTH_ATTRIBUTE
+        || key == MARKDOWN_INLINE_IMAGES_ATTRIBUTE
+        || key == MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE
         || key == KML_FIELD_NAME_ATTRIBUTE
         || key == DOC_NESTED_TABLE_PARENT_ATTRIBUTE
-        || key == crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE
-        || key == crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE
 }
 
 /// [`InternalElement::list_item_source_label`], for renderers that flatten an

@@ -226,7 +226,7 @@ impl PlannedPaint {
         config: &ExtractionConfig,
         ocr: &OcrConfig,
     ) -> Option<Retention> {
-        let cancel = config.cancel_token.clone();
+        let cancel = config.runtime.cancel_token.clone();
         let ocr = ocr.clone();
         tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(move || {
             let probe = PaintProbe {

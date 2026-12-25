@@ -7,7 +7,7 @@
 //! stage, a new post-processor — so without this tag an entry written before
 //! the fix is served forever, and the bug it encodes outlives its own fix.
 //!
-//! The tag mixes in four things:
+//! The tag mixes in five things:
 //! - `CARGO_PKG_VERSION` — the crate version.
 //! - [`CACHE_SCHEMA_VERSION`] — bumped by hand when a behaviour change is
 //!   deliberately recognised as cache-affecting (see its own doc comment).
@@ -20,6 +20,8 @@
 //!   cache-affecting and so never get a manual schema bump, but they usually
 //!   do land as a distinct commit, which `XBERG_BUILD_ID` catches without
 //!   anyone having to remember.
+//! - `XBERG_FEATURE_HASH` — the enabled cargo features, because a build with more
+//!   features can produce output that another build of the same commit cannot.
 //! - The debug/release profile bit (`cfg!(debug_assertions)`) — a debug and
 //!   a release binary built from the identical commit must not silently
 //!   share entries if they ever diverge in output; the bit costs nothing to
@@ -35,7 +37,7 @@
 //! one-time effect as a [`CACHE_SCHEMA_VERSION`] bump.
 //!
 //! Every cache key is therefore prefixed with this tag. Changing any of the
-//! four inputs makes all previously written entries unreachable; they age
+//! five inputs makes all previously written entries unreachable; they age
 //! out through the normal cleanup pass.
 
 /// Generation counter for cached extraction results.
@@ -327,24 +329,24 @@
 /// Invalidate cached OCR results and PDFs whose transparent pictures with dark and light ink lack the words that only white or black shows (#4937). ~keep
 /// Invalidate cached PDFs that lacked a layout-tagged line number in a page margin (#5021). ~keep
 /// Invalidate cached PDFs that printed only the hidden text layer of a scanned table page (#4994). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 224;
+/// Invalidate cached results keyed without OCR security limits or the feature set of the build, stored without the output of a stage whose runtime dependency was missing, or cut short by a document limit (#5065, #5067, #5069). ~keep
+/// Invalidate cached PPTX results whose slides were in file-number order (#5049). ~keep
+/// Invalidate cached spreadsheet dates and times that were cut to the second instead of rounded to the nearest second (#4962). ~keep
+/// Invalidate cached WordPerfect results with the three wrong WP5 Greek characters, and results of UTF-8 text detected as WordPerfect (#4863). ~keep
+/// Invalidate cached LaTeX tables that read each source line as a row or kept rule and comment text in a cell, and LaTeX documents with a commented-out environment or a `%` in a literal argument such as `\path{a%b}` (#5100). ~keep
+/// Invalidate cached emails whose inlined attachments were escaped twice, OPML results without outline notes, PDF chunks with a wrong or missing page number, skewed PDF rows with split words, powers on a split decimal base, PDF hierarchies that were turned off, and element-based plain PDF results without headings (#961). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 225;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
 
-/// Return the process-wide cache-key version tag as 8 hex characters.
+/// The version tag of this build's cache entries: 8 hex characters, constant for one binary.
 ///
-/// Stable for the lifetime of a process: the same binary always produces the
-/// same tag, because every input is a compile-time constant (`env!` values
-/// and `cfg!(debug_assertions)` are baked in at compilation, not read at
-/// runtime). Two builds that differ in crate version, [`CACHE_SCHEMA_VERSION`],
-/// debug/release profile, or `XBERG_BUILD_ID` (see `build.rs`'s `build_id`)
-/// produce different tags. When `XBERG_BUILD_ID` is `""` on both builds
-/// (neither reached git metadata nor an override — e.g. two crates.io/docs.rs
-/// tarball builds of the same version), those two builds still collide on
-/// that input; see the module doc for why that particular case is considered
-/// correct rather than a gap.
-pub(crate) fn cache_version_tag() -> &'static str {
+/// A [`CacheBackend`](crate::engine::seams::CacheBackend) that keys its own entries mixes this
+/// in. It changes with the crate version, the cache schema version, the build id (when known),
+/// the enabled feature set and the debug/release profile.
+#[cfg_attr(alef, alef(skip))]
+pub fn cache_version_tag() -> &'static str {
     static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
     TAG.get_or_init(|| {
@@ -354,6 +356,8 @@ pub(crate) fn cache_version_tag() -> &'static str {
         hasher.update(&CACHE_SCHEMA_VERSION.to_le_bytes());
         hasher.update(b"\x00");
         hasher.update(env!("XBERG_BUILD_ID").as_bytes());
+        hasher.update(b"\x00");
+        hasher.update(env!("XBERG_FEATURE_HASH").as_bytes());
         hasher.update(b"\x00");
         hasher.update(&[cfg!(debug_assertions) as u8]);
         hex::encode(&hasher.finalize().as_bytes()[..VERSION_TAG_HEX_LEN / 2])
@@ -439,13 +443,21 @@ mod tests {
     /// derived from it, so a future edit to one and not the other is caught by
     /// `helper_matches_the_real_derivation_for_this_process` failing rather than
     /// both drifting together unnoticed.
-    fn tag_for(crate_version: &str, schema_version: u32, build_id: &str, debug_profile: bool) -> String {
+    fn tag_for(
+        crate_version: &str,
+        schema_version: u32,
+        build_id: &str,
+        feature_hash: &str,
+        debug_profile: bool,
+    ) -> String {
         let mut hasher = blake3::Hasher::new();
         hasher.update(crate_version.as_bytes());
         hasher.update(b"\x00");
         hasher.update(&schema_version.to_le_bytes());
         hasher.update(b"\x00");
         hasher.update(build_id.as_bytes());
+        hasher.update(b"\x00");
+        hasher.update(feature_hash.as_bytes());
         hasher.update(b"\x00");
         hasher.update(&[debug_profile as u8]);
         hex::encode(&hasher.finalize().as_bytes()[..VERSION_TAG_HEX_LEN / 2])
@@ -460,6 +472,7 @@ mod tests {
             env!("CARGO_PKG_VERSION"),
             CACHE_SCHEMA_VERSION,
             env!("XBERG_BUILD_ID"),
+            env!("XBERG_FEATURE_HASH"),
             cfg!(debug_assertions),
         );
         assert_eq!(reproduced, cache_version_tag());
@@ -469,16 +482,16 @@ mod tests {
     /// able to collide with the current one.
     #[test]
     fn bumping_the_schema_version_changes_the_tag() {
-        let current = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION, "", false);
-        let bumped = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION + 1, "", false);
+        let current = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION, "", "", false);
+        let bumped = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION + 1, "", "", false);
         assert_ne!(current, bumped, "a schema bump must invalidate old entries");
     }
 
     /// Guards a plain crate-version bump the same way.
     #[test]
     fn bumping_the_crate_version_changes_the_tag() {
-        let current = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION, "", false);
-        let other = tag_for("0.0.0-test", CACHE_SCHEMA_VERSION, "", false);
+        let current = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION, "", "", false);
+        let other = tag_for("0.0.0-test", CACHE_SCHEMA_VERSION, "", "", false);
         assert_ne!(current, other, "a crate version bump must invalidate old entries");
     }
 
@@ -499,9 +512,40 @@ mod tests {
     /// for a manual check, not simulated here.
     #[test]
     fn different_build_ids_produce_different_tags() {
-        let a = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION, "sha-aaaaaaaa", false);
-        let b = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION, "sha-bbbbbbbb", false);
+        let a = tag_for(
+            env!("CARGO_PKG_VERSION"),
+            CACHE_SCHEMA_VERSION,
+            "sha-aaaaaaaa",
+            "",
+            false,
+        );
+        let b = tag_for(
+            env!("CARGO_PKG_VERSION"),
+            CACHE_SCHEMA_VERSION,
+            "sha-bbbbbbbb",
+            "",
+            false,
+        );
         assert_ne!(a, b, "two builds with different build ids must not share cache entries");
+    }
+
+    #[test]
+    fn different_feature_sets_produce_different_tags() {
+        let a = tag_for(
+            env!("CARGO_PKG_VERSION"),
+            CACHE_SCHEMA_VERSION,
+            "sha",
+            "aaaaaaaa",
+            false,
+        );
+        let b = tag_for(
+            env!("CARGO_PKG_VERSION"),
+            CACHE_SCHEMA_VERSION,
+            "sha",
+            "bbbbbbbb",
+            false,
+        );
+        assert_ne!(a, b, "two builds with different features must not share cache entries");
     }
 
     /// See the scope note on `different_build_ids_produce_different_tags` — same
@@ -509,8 +553,20 @@ mod tests {
     /// a debug and a release binary observably diverge in output.
     #[test]
     fn debug_and_release_profiles_produce_different_tags_for_the_same_build_id() {
-        let debug = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION, "sha-cccccccc", true);
-        let release = tag_for(env!("CARGO_PKG_VERSION"), CACHE_SCHEMA_VERSION, "sha-cccccccc", false);
+        let debug = tag_for(
+            env!("CARGO_PKG_VERSION"),
+            CACHE_SCHEMA_VERSION,
+            "sha-cccccccc",
+            "",
+            true,
+        );
+        let release = tag_for(
+            env!("CARGO_PKG_VERSION"),
+            CACHE_SCHEMA_VERSION,
+            "sha-cccccccc",
+            "",
+            false,
+        );
         assert_ne!(
             debug, release,
             "a debug and a release binary at the same commit must not share cache entries"

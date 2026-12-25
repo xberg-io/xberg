@@ -125,7 +125,7 @@ mod imp {
     use super::DecoderConfig;
     use crate::CandleOcrError;
     use crate::error::Result;
-    use crate::vendor::aha::{eager_attention_forward, modules::KvCache};
+    use crate::vendor::aha::modules::{KvCache, eager_attention_forward};
 
     /// Precomputed RoPE (Rotary Positional Embedding) cosines and sines.
     /// Supports both standard 1-D RoPE and multimodal RoPE (M-RoPE) with separate
@@ -260,7 +260,7 @@ mod imp {
             let sin_bcast = sin_full.unsqueeze(1)?.unsqueeze(2)?;
 
             if !head_dim.is_multiple_of(2) {
-                return Err(crate::error::CandleOcrError::Candle(candle_core::Error::Msg(format!(
+                return Err(crate::error::CandleOcrError::from(candle_core::Error::Msg(format!(
                     "head_dim must be even for rotate_half; got {head_dim}"
                 ))));
             }
@@ -389,16 +389,6 @@ mod imp {
         Ok(mask.to_dtype(dtype)?)
     }
 
-    /// Helper to build a default position_ids tensor for standard 1-D inference.
-    /// Shape: (1, B, seq_len) where all position values are the sequence indices.
-    /// Used when M-RoPE is not active; engine can override with explicit 3-row positions.
-    fn default_position_ids(batch_size: usize, seq_len: usize, seqlen_offset: usize, dev: &Device) -> Result<Tensor> {
-        let positions: Vec<u32> = (seqlen_offset..seqlen_offset + seq_len).map(|i| i as u32).collect();
-        let pos_tensor = Tensor::from_vec(positions, (seq_len,), dev)?;
-        let pos_broadcast = pos_tensor.unsqueeze(0)?.broadcast_as((batch_size, seq_len))?;
-        Ok(pos_broadcast.unsqueeze(0)?)
-    }
-
     /// Multi-query attention block with KV cache.
     #[derive(Debug)]
     struct Attention {
@@ -471,6 +461,7 @@ mod imp {
             xs: &Tensor,
             rope: &RotaryEmbedding,
             position_ids: &Tensor,
+            mask: Option<&Tensor>,
         ) -> Result<Tensor> {
             let (batch_size, seq_len, _) = xs.dims3()?;
 
@@ -492,28 +483,11 @@ mod imp {
             let v = v.transpose(1, 2)?;
             let (k, v) = self.kv_cache.append(&k, &v)?;
 
-            let k_len = k.dim(2)?;
-            let kv_offset = k_len - seq_len;
-            let mask =
-                causal_mask(seq_len, k_len, kv_offset, q.device(), q.dtype())?.reshape((1, 1, seq_len, k_len))?;
-
             let repeat_ratio = self.num_heads / self.num_kv_heads;
-            let context = eager_attention_forward(&q, &k, &v, Some(repeat_ratio), Some(&mask), self.scale as f64)?;
+            let context = eager_attention_forward(&q, &k, &v, Some(repeat_ratio), mask, self.scale as f64)?;
             let context = context.reshape((batch_size, seq_len, q_size))?;
 
             Ok(context.apply(&self.out_proj)?)
-        }
-
-        /// Backward-compat forward with seqlen_offset (used for text-only paths).
-        /// Internally converts to position_ids and calls forward_with_position_ids.
-        #[allow(dead_code)]
-        fn forward(&mut self, xs: &Tensor, rope: &RotaryEmbedding, seqlen_offset: usize) -> Result<Tensor> {
-            let (batch_size, seq_len, _) = xs.dims3()?;
-            let dev = xs.device();
-
-            let position_ids = default_position_ids(batch_size, seq_len, seqlen_offset, dev)?;
-
-            self.forward_with_position_ids(xs, rope, &position_ids)
         }
 
         fn apply_rope(&self, xs: &Tensor, rope: &RotaryEmbedding, position_ids: &Tensor) -> Result<Tensor> {
@@ -648,27 +622,13 @@ mod imp {
             xs: &Tensor,
             rope: &RotaryEmbedding,
             position_ids: &Tensor,
+            mask: Option<&Tensor>,
         ) -> Result<Tensor> {
             let residual = xs;
             let xs_norm = self.input_layernorm.forward(xs)?;
-            let attn_out = self.self_attn.forward_with_position_ids(&xs_norm, rope, position_ids)?;
-            let attn_post = self.post_self_attn_layernorm.forward(&attn_out)?;
-            let xs = (residual + attn_post)?;
-
-            let residual = &xs;
-            let xs_norm = self.post_attention_layernorm.forward(&xs)?;
-            let mlp_out = self.mlp.forward(&xs_norm)?;
-            let mlp_post = self.post_mlp_layernorm.forward(&mlp_out)?;
-            Ok((residual + mlp_post)?)
-        }
-
-        /// Backward-compat forward with seqlen_offset (text-only path).
-        /// Mirrors the sandwich-norm structure of the M-RoPE path.
-        #[allow(dead_code)]
-        fn forward(&mut self, xs: &Tensor, rope: &RotaryEmbedding, seqlen_offset: usize) -> Result<Tensor> {
-            let residual = xs;
-            let xs_norm = self.input_layernorm.forward(xs)?;
-            let attn_out = self.self_attn.forward(&xs_norm, rope, seqlen_offset)?;
+            let attn_out = self
+                .self_attn
+                .forward_with_position_ids(&xs_norm, rope, position_ids, mask)?;
             let attn_post = self.post_self_attn_layernorm.forward(&attn_out)?;
             let xs = (residual + attn_post)?;
 
@@ -705,7 +665,6 @@ mod imp {
     /// In-tree GLM-4 decoder fork with `forward_embeds()` support.
     ///
     /// Exposes:
-    /// - `forward()` — standard token-id path
     /// - `forward_embeds()` — embedding-level path with optional M-RoPE (skips embedding lookup)
     /// - `embed_tokens()` — exposes embedding for text-token embedding
     /// - `clear_kv_cache()` — resets KV cache
@@ -769,16 +728,6 @@ mod imp {
             })
         }
 
-        /// Standard token-id forward path (mirrors upstream `Model::forward`).
-        /// Uses default position_ids with seqlen_offset.
-        pub fn forward(&mut self, input_ids: &Tensor, seqlen_offset: usize) -> Result<Tensor> {
-            let input_embeds = self.embedding.forward(input_ids)?;
-            let (batch_size, seq_len, _) = input_embeds.dims3()?;
-            let dev = input_embeds.device();
-            let position_ids = default_position_ids(batch_size, seq_len, seqlen_offset, dev)?;
-            self.forward_embeds_internal(&input_embeds, &position_ids)
-        }
-
         /// Embedding-level forward path with explicit position_ids for multimodal RoPE.
         /// Skips the input-token-embedding lookup and feeds `input_embeds` directly
         /// into the transformer stack.
@@ -792,15 +741,6 @@ mod imp {
         /// text-token embeddings, then calls this method with multimodal position_ids.
         pub fn forward_embeds(&mut self, input_embeds: &Tensor, position_ids: &Tensor) -> Result<Tensor> {
             self.forward_embeds_internal(input_embeds, position_ids)
-        }
-
-        /// Backward-compat forward_embeds with seqlen_offset (text-only path).
-        /// Internally converts to default position_ids.
-        pub fn forward_embeds_with_offset(&mut self, input_embeds: &Tensor, seqlen_offset: usize) -> Result<Tensor> {
-            let (batch_size, seq_len, _) = input_embeds.dims3()?;
-            let dev = input_embeds.device();
-            let position_ids = default_position_ids(batch_size, seq_len, seqlen_offset, dev)?;
-            self.forward_embeds_internal(input_embeds, &position_ids)
         }
 
         /// Embedding lookup for assembling vision-as-prefix input embeddings.
@@ -821,8 +761,21 @@ mod imp {
         fn forward_embeds_internal(&mut self, input_embeds: &Tensor, position_ids: &Tensor) -> Result<Tensor> {
             let mut xs = input_embeds.clone();
 
+            // One mask serves every layer. A single query may attend to every cached key.
+            let q_len = xs.dim(1)?;
+            let past_len = self
+                .layers
+                .first()
+                .map_or(0, |layer| layer.self_attn.kv_cache.filled_len());
+            let mask = if q_len == 1 {
+                None
+            } else {
+                let k_len = past_len + q_len;
+                Some(causal_mask(q_len, k_len, past_len, xs.device(), xs.dtype())?.reshape((1, 1, q_len, k_len))?)
+            };
+
             for layer in &mut self.layers {
-                xs = layer.forward_with_position_ids(&xs, &self.rope, position_ids)?;
+                xs = layer.forward_with_position_ids(&xs, &self.rope, position_ids, mask.as_ref())?;
             }
 
             xs = self.norm.forward(&xs)?;

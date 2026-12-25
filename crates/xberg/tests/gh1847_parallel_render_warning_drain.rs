@@ -15,7 +15,7 @@
 mod helpers;
 
 use helpers::extract_bytes_document;
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, OcrConfig};
+use xberg::core::config::{ExtractionConfig, OcrConfig};
 use xberg::pdf::render::install_pdf_render_diagnostics;
 
 const PAGE_COUNT: usize = 4;
@@ -101,6 +101,11 @@ fn build_multipage_pdf_with_malformed_font_resource() -> Vec<u8> {
 /// size is the resolved thread count -- on a single-core runner the batch would not split and
 /// every assertion here would hold for the wrong reason.
 fn force_ocr_config(pages: Option<Vec<u32>>) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(PAGE_COUNT),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
@@ -108,10 +113,6 @@ fn force_ocr_config(pages: Option<Vec<u32>>) -> ExtractionConfig {
             ..Default::default()
         }),
         ocr_mode: pages.map_or(xberg::OcrMode::Force, |pages| xberg::OcrMode::ForcePages { pages }),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(PAGE_COUNT),
-            ..Default::default()
-        }),
         ..Default::default()
     }
 }

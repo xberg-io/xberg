@@ -99,13 +99,45 @@ same pushed SHA. A successful older run does not validate newer local commits.
 5. Run targeted local checks for changed behavior plus the repository's formatting and linting tasks. Do not
    substitute a broad passing suite for a failed job's exact configuration.
 
+### A dry run comes before every real release
+
+A real Publish Release run stops in `prepare` unless a successful dry run with all targets built the same commit
+(ADR 0037):
+
+```bash
+gh workflow run publish.yaml -f tag=<tag> -f ref=<commit> -f dry_run=true
+```
+
+The record is an artifact kept for 90 days. A dry run of a subset of targets does not count.
+
+### Swift comes first
+
+The tagged `Package.swift` must already pin the bundle's checksum, and preparing or publishing a release never
+moves the tag (ADR 0036):
+
+1. On the pushed version-bump commit of `main`, run `gh workflow run prepare-swift-release.yaml --ref main`
+   (`-f dry-run=true` to rehearse). It builds the bundle, commits the checksum on top, creates the tag once on that
+   commit and attaches the ZIP and receipt to the draft release.
+2. Dry run, then publish from that tag. Publish Release only verifies the pin and creates `release/swift/<version>`.
+
+The App behind `BOT_APP_ID` needs a bypass of `main`'s branch protection. After a partial run, use "Re-run failed
+jobs": the ZIP is not reproducible.
+
+The `republish` input is the exception: it moves the tag. For a Swift release whose `release/swift/<version>` branch
+already exists, `verify-swift-release` then fails and blocks finalization, even with an unchanged `Package.swift` and
+bundle, because the branch still names the old commit. Republish such a release without the `swift` target.
+
+A retry of a tag cut before `install-system-deps` had its `use-cache` input restores the dependency caches: that
+action is loaded from the release checkout.
+
 ### Publish dry-run contracts
 
 - Helm `appVersion`, the container tag, and every `artifacthub.io/images` entry must describe an image that exists
   in GHCR. A chart package that names a missing compatibility tag causes Artifact Hub scan failures even when the
   chart itself published successfully.
 - Linux native-library verification must reject unreadable binaries and GLIBC imports above the supported floor.
-  A readable native library with no `GLIBC_*` imports is valid; it is not evidence that the scan failed.
+  A readable bundled third-party library with no `GLIBC_*` imports is valid. An xberg library without any fails,
+  because the floor was not checked.
 - Windows artifact verification must evaluate each DLL independently. Reset per-library status before inspecting
   the next artifact so one result cannot leak into another.
 - Elixir musl smoke tests need the NIF and the directory containing its bundled native libraries. Passing only the

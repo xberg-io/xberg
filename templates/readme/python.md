@@ -88,7 +88,7 @@ print(document.content[:500])
 from xberg import ExtractInput, ExtractionConfig, OcrConfig, extract
 
 config = ExtractionConfig(
-    ocr=OcrConfig(backend="tesseract", language="eng"),
+    ocr=OcrConfig(backend="tesseract", language=["eng"]),
     ocr_mode="force",
 )
 
@@ -104,7 +104,7 @@ print(document.content)
 from xberg import ExtractInput, ExtractionConfig, OcrConfig, extract
 
 config = ExtractionConfig(
-    ocr=OcrConfig(backend="paddleocr", language="ch")
+    ocr=OcrConfig(backend="paddleocr", language=["ch"])
 )
 
 output = await extract(ExtractInput(kind="uri", uri="invoice.pdf"), config)
@@ -156,7 +156,7 @@ config = ExtractionConfig(
     enable_quality_processing=True,
     ocr=OcrConfig(
         backend="tesseract",
-        language="eng",
+        language=["eng"],
         tesseract_config=TesseractConfig(
             psm=6,
             enable_table_detection=True,
@@ -327,7 +327,7 @@ print(document.content)
 - `XbergError` – Base exception
 - `ValidationError` – Invalid configuration or input
 - `ParsingError` – Document parsing failure
-- `OCRError` – OCR processing failure
+- `OcrError` – OCR processing failure
 - `MissingDependencyError` – Missing optional dependency
 
 ## Examples
@@ -386,24 +386,9 @@ if document.detected_languages and "en" in document.detected_languages:
 
 ## System Requirements
 
-### ONNX Runtime (for ORT-dependent features)
+### ONNX Runtime
 
-If using embeddings or other ORT-dependent inference features, ONNX Runtime version 1.24+ must be installed:
-
-```bash
-# macOS
-brew install onnxruntime
-
-# Ubuntu/Debian (download from GitHub - Debian packages may have older versions)
-# Download from https://github.com/microsoft/onnxruntime/releases
-
-# Windows
-# Download from https://github.com/microsoft/onnxruntime/releases
-```
-
-**Important:** Xberg requires ONNX Runtime version 1.24+ for embeddings and other ORT-dependent inference features.
-
-Without ONNX Runtime, ORT-dependent features will raise `MissingDependencyError` with installation instructions.
+The wheels bundle ONNX Runtime, so embeddings and the other ONNX features need no separate installation.
 
 ### Tesseract OCR (Required for OCR)
 
@@ -478,7 +463,7 @@ For comprehensive documentation, visit [https://xberg.io](https://xberg.io)
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 116 formats (152 file extensions), with OCR, transcription, and code intelligence. MIT.
+- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 127 formats (158 file extensions), with OCR, transcription, and code intelligence. MIT.
 - [Xberg Pro](https://pro.xberg.io) — a complete self-hosted content-intelligence backend in a single container. Commercial.
 - [Xberg Enterprise](https://pro.xberg.io) — the distributed, governed content-intelligence platform, scaled on Kubernetes with team governance and support. Commercial.
 - [crawlberg](https://github.com/xberg-io/crawlberg) — web crawling and scraping with HTML→Markdown and headless-Chrome fallback.

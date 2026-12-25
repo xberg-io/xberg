@@ -14,6 +14,7 @@ use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;
+use crate::types::metadata_keys;
 use async_trait::async_trait;
 use bytes::Bytes;
 use std::borrow::Cow;
@@ -54,20 +55,13 @@ impl Plugin for HwpExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Hangul Word Processor (.hwp) text extraction"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 fn extract_hwp_content(content: &[u8], config: &ExtractionConfig) -> Result<HwpDocument> {
     let limits = config.security_limits.clone().unwrap_or_default();
     crate::extraction::hwp::extract_hwp_document(content, &limits).map_err(|e| match e {
         HwpError::Security(security) => crate::XbergError::from(security),
+        e @ HwpError::Encrypted => crate::XbergError::encrypted("hwp", e.to_string()),
         e => crate::XbergError::parsing(format!("Failed to read HWP file: {e}")),
     })
 }
@@ -199,7 +193,7 @@ fn build_metadata(summary: Option<&SummaryInfo>) -> Option<Metadata> {
 
     if let Some(last_author) = &summary.last_author {
         metadata.additional.insert(
-            Cow::Borrowed("last_author"),
+            Cow::Borrowed(metadata_keys::LAST_AUTHOR),
             serde_json::Value::String(last_author.clone()),
         );
     }
@@ -213,26 +207,16 @@ fn apply_char_shapes(text: &str, runs: &[(u32, u16)], char_shapes: &[CharShape])
         return annotations;
     }
 
-    let char_indices: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-    let total_chars = char_indices.len();
-    let total_bytes = text.len();
-
     let mut sorted_runs = runs.to_vec();
     sorted_runs.sort_by_key(|r| r.0);
 
     for i in 0..sorted_runs.len() {
-        let (start_pos, shape_idx) = sorted_runs[i];
-        let end_pos = if i + 1 < sorted_runs.len() {
-            sorted_runs[i + 1].0
-        } else {
-            total_chars as u32
-        };
+        let (start, shape_idx) = sorted_runs[i];
+        let end = sorted_runs.get(i + 1).map_or(text.len(), |next| next.0 as usize);
+        let (start_byte, end_byte) = ((start as usize).min(text.len()), end.min(text.len()));
 
         if let Some(shape) = char_shapes.get(shape_idx as usize) {
-            let start_byte = char_indices.get(start_pos as usize).cloned().unwrap_or(total_bytes);
-            let end_byte = char_indices.get(end_pos as usize).cloned().unwrap_or(total_bytes);
-
-            if start_byte < end_byte {
+            if start_byte < end_byte && text.is_char_boundary(start_byte) && text.is_char_boundary(end_byte) {
                 if shape.bold {
                     annotations.push(TextAnnotation {
                         start: start_byte as u32,
@@ -326,6 +310,26 @@ impl InternalDocumentExtractor for HwpExtractor {
 mod tests {
     use super::*;
     use crate::extraction::hwp::model::{HwpTable, Section};
+
+    #[test]
+    fn a_password_protected_document_is_reported_as_encrypted() {
+        let mut header = vec![0u8; 256];
+        header[..17].copy_from_slice(b"HWP Document File");
+        header[32..36].copy_from_slice(&0x0500_0000_u32.to_le_bytes());
+        header[36..40].copy_from_slice(&0b10_u32.to_le_bytes());
+        let mut compound = cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).unwrap();
+        std::io::Write::write_all(&mut compound.create_stream("/FileHeader").unwrap(), &header).unwrap();
+        compound.flush().unwrap();
+        let content = compound.into_inner().into_inner();
+
+        let error = extract_hwp_content(&content, &ExtractionConfig::default()).unwrap_err();
+
+        assert_eq!(error.code(), 1019);
+        assert!(
+            matches!(&error, crate::XbergError::Encrypted { format, .. } if format == "hwp"),
+            "{error:?}"
+        );
+    }
 
     #[test]
     fn test_build_metadata_returns_none_for_absent_summary_info() {

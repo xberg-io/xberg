@@ -95,6 +95,37 @@ async fn should_emit_archive_members_in_archive_order_not_hash_order() {
     );
 }
 
+#[cfg(feature = "xml")]
+#[tokio::test]
+async fn should_report_the_canonical_type_of_an_xml_member() {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let options = FileOptions::<'_, '_, ()>::default();
+        zip.start_file("note.xml", options).unwrap();
+        zip.write_all(b"<?xml version=\"1.0\"?><note>Quarterly</note>").unwrap();
+        zip.finish().unwrap();
+    }
+
+    let result = ZipExtractor::new()
+        .extract_content(&cursor.into_inner(), "application/zip", &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    let children = result.children.expect("the XML member is extracted");
+    let types: Vec<(&str, &str, &str)> = children
+        .iter()
+        .map(|child| {
+            (
+                child.path.as_str(),
+                child.mime_type.as_str(),
+                child.result.mime_type.as_ref(),
+            )
+        })
+        .collect();
+    assert_eq!(types, [("note.xml", "application/xml", "application/xml")]);
+}
+
 #[tokio::test]
 async fn test_zip_filters_bookkeeping_and_binary_junk_from_children() {
     let extractor = ZipExtractor::new();
@@ -193,7 +224,7 @@ async fn test_zip_extraction_stops_recursing_once_cancelled() {
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let cancelled_config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..ExtractionConfig::default()
     };
 
@@ -342,13 +373,26 @@ fn test_zip_plugin_interface() {
     assert_eq!(extractor.priority(), 50);
 }
 
+fn assert_registry_routes_aliases(aliases: &[&str], name: &str) {
+    crate::extractors::ensure_initialized().expect("built-in extractors register");
+    let registry = crate::plugins::registry::get_document_extractor_registry();
+    let registry = registry.read();
+    for alias in aliases {
+        let extractor = registry.get(alias).expect("an alias reaches the extractor");
+        assert_eq!(extractor.name(), name, "{alias}");
+    }
+}
+
 #[test]
 fn test_tar_plugin_interface() {
     let extractor = TarExtractor::new();
     assert_eq!(extractor.name(), "tar-extractor");
     assert_eq!(extractor.version(), env!("CARGO_PKG_VERSION"));
-    assert!(extractor.supported_mime_types().contains(&"application/x-tar"));
-    assert!(extractor.supported_mime_types().contains(&"application/tar"));
+    assert_eq!(extractor.supported_mime_types(), ["application/x-tar"]);
+    assert_registry_routes_aliases(
+        &["application/tar", "application/x-gtar", "application/x-ustar"],
+        "tar-extractor",
+    );
     assert_eq!(extractor.priority(), 50);
 }
 
@@ -357,8 +401,8 @@ fn test_gzip_plugin_interface() {
     let extractor = GzipExtractor::new();
     assert_eq!(extractor.name(), "gzip-extractor");
     assert_eq!(extractor.version(), env!("CARGO_PKG_VERSION"));
-    assert!(extractor.supported_mime_types().contains(&"application/gzip"));
-    assert!(extractor.supported_mime_types().contains(&"application/x-gzip"));
+    assert_eq!(extractor.supported_mime_types(), ["application/gzip"]);
+    assert_registry_routes_aliases(&["application/x-gzip"], "gzip-extractor");
     assert_eq!(extractor.priority(), 50);
 }
 
@@ -451,7 +495,10 @@ async fn tar_gz_budget_charges_only_the_inflated_tar_and_sparse_hole() {
         };
         let budget = Arc::new(ArchiveBudget::new(&limits));
         let config = ExtractionConfig {
-            archive_budget: Some(Arc::clone(&budget)),
+            runtime: crate::core::config::ExtractionRuntime {
+                archive_budget: Some(Arc::clone(&budget)),
+                ..Default::default()
+            },
             max_archive_depth: 0,
             ..config_with_limits(limits)
         };
@@ -670,7 +717,10 @@ async fn nested_tar_budget_counts_both_duplicate_members_once() {
         };
         let budget = Arc::new(ArchiveBudget::new(&limits));
         let config = ExtractionConfig {
-            archive_budget: Some(Arc::clone(&budget)),
+            runtime: crate::core::config::ExtractionRuntime {
+                archive_budget: Some(Arc::clone(&budget)),
+                ..Default::default()
+            },
             ..config_with_limits(limits)
         };
         let result = ZipExtractor::new()
@@ -700,7 +750,10 @@ async fn solid_7z_budget_counts_binary_and_text_members_once() {
     };
     let budget = Arc::new(ArchiveBudget::new(&limits));
     let config = ExtractionConfig {
-        archive_budget: Some(Arc::clone(&budget)),
+        runtime: crate::core::config::ExtractionRuntime {
+            archive_budget: Some(Arc::clone(&budget)),
+            ..Default::default()
+        },
         ..config_with_limits(limits)
     };
 
@@ -718,4 +771,50 @@ async fn solid_7z_budget_counts_binary_and_text_members_once() {
     let extracted =
         crate::extraction::derive::derive_extraction_result(result, true, crate::core::config::OutputFormat::Plain);
     assert!(extracted.content.contains("hello"));
+}
+
+#[cfg(feature = "office")]
+#[test]
+fn members_are_sniffed_under_the_configured_limits() {
+    use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
+
+    let bytes = docx_only_package_inspection_recognises();
+    let one_file = SecurityLimits {
+        max_files_in_archive: 1,
+        ..Default::default()
+    };
+
+    for (security_limits, expected) in [(None, DOCX_MIME_TYPE), (Some(one_file), "application/zip")] {
+        let config = ExtractionConfig {
+            security_limits,
+            ..Default::default()
+        };
+
+        assert_eq!(member_mime_type("package.bin", &bytes, &config), expected);
+    }
+}
+
+#[tokio::test]
+async fn should_keep_the_lines_of_the_file_list_and_of_a_member_in_markdown() {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let options = FileOptions::<'_, '_, ()>::default();
+        for (name, body) in [("a.txt", "alpha\nbeta"), ("b.txt", "gamma")] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    let document = ZipExtractor::new()
+        .extract_content(&cursor.into_inner(), "application/zip", &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        crate::rendering::render_markdown(&document),
+        "ZIP Archive (2 files, 15 bytes)\n\nFiles:\n\\- a.txt (10 bytes)\n\\- b.txt (5 bytes)\n\n\
+         === a.txt ===\nalpha\nbeta\n\n=== b.txt ===\ngamma\n"
+    );
 }

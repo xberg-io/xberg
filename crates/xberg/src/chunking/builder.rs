@@ -10,6 +10,7 @@ use std::borrow::Cow;
 
 use super::boundaries::PageIndex;
 use super::classifier::classify_chunk;
+use super::config::{ChunkSizing, ChunkingConfig};
 
 #[cfg(feature = "chunking-tokenizers")]
 use crate::chunking::text_splitter::ChunkSizer;
@@ -175,6 +176,48 @@ fn resolve_tokenizer_counter(model: &str) -> Option<TokenCounter> {
     }
 }
 
+/// The size of a text span in the unit `max_size` and `overlap` are given in.
+pub(crate) type ChunkMeasure = Box<dyn Fn(&str) -> usize>;
+
+/// Resolve the size function for `config.sizing`: characters, or a tokenizer's token count.
+///
+/// A tokenizer that cannot be loaded is an error. A registered backend that fails is recorded
+/// for [`tokenizer_failure_since`] and measured in characters.
+pub(crate) fn chunk_measure(config: &ChunkingConfig) -> Result<ChunkMeasure> {
+    match &config.sizing {
+        ChunkSizing::Characters => Ok(Box::new(|text: &str| text.chars().count())),
+        #[cfg(feature = "chunking-tokenizers")]
+        ChunkSizing::Tokenizer { model, .. } => {
+            let registered = crate::plugins::registry::get_tokenizer_backend_registry()
+                .read()
+                .lookup(model);
+            if let Some(backend) = registered {
+                let sizer = TokenizerBackendSizer(backend);
+                return Ok(Box::new(move |text: &str| sizer.size(text)));
+            }
+            let tokenizer = load_sizing_tokenizer(model)?;
+            Ok(Box::new(move |text: &str| tokenizer.size(text)))
+        }
+    }
+}
+
+/// Load the HuggingFace tokenizer named by `ChunkSizing::Tokenizer`, for a name no backend is
+/// registered under.
+#[cfg(feature = "chunking-tokenizers")]
+pub(crate) fn load_sizing_tokenizer(model: &str) -> Result<Arc<tokenizers::Tokenizer>> {
+    super::tokenizer_cache::get_or_init_tokenizer(model).map_err(|e| match e {
+        XbergError::Validation { message, source } => XbergError::Validation {
+            message: format!(
+                "{message}. No tokenizer backend is registered under '{model}' either; \
+                 use a HuggingFace model id, or register your own tokenizer with \
+                 register_tokenizer_backend."
+            ),
+            source,
+        },
+        other => other,
+    })
+}
+
 /// Derive `heading_path` from a `HeadingContext`.
 ///
 /// Returns the heading texts in outermost-first order (h1 → h2 → … → deepest).
@@ -236,6 +279,41 @@ pub(crate) fn build_chunk_config(max_size: usize, overlap: usize, trim: bool) ->
         .map_err(|e| XbergError::validation(format!("Invalid chunking configuration: {}", e)))
 }
 
+/// A chunk with its content and source range, and every other field empty.
+pub(crate) fn new_chunk(content: String, byte_start: usize, byte_end: usize) -> Chunk {
+    Chunk {
+        content,
+        chunk_type: Default::default(),
+        embedding: None,
+        sparse_embedding: None,
+        late_interaction: None,
+        metadata: ChunkMetadata {
+            byte_start,
+            byte_end,
+            token_count: None,
+            chunk_index: 0,
+            total_chunks: 0,
+            first_page: None,
+            last_page: None,
+            heading_context: None,
+            heading_path: Vec::new(),
+            image_indices: Vec::new(),
+            node_ids: Vec::new(),
+            page_spans: Vec::new(),
+            classifications: Vec::new(),
+        },
+    }
+}
+
+/// Set `chunk_index` and `total_chunks` from each chunk's position in `chunks`.
+pub(crate) fn number_chunks(chunks: &mut [Chunk]) {
+    let total_chunks = chunks.len();
+    for (index, chunk) in chunks.iter_mut().enumerate() {
+        chunk.metadata.chunk_index = index;
+        chunk.metadata.total_chunks = total_chunks;
+    }
+}
+
 /// Build chunks from text segments with optional page boundary tracking.
 ///
 /// This function takes a collection of text segments (produced by a text splitter)
@@ -271,44 +349,22 @@ where
         Some(boundaries) if !chunks_vec.is_empty() => Some(PageIndex::new(boundaries)?),
         _ => None,
     };
-    let total_chunks = chunks_vec.len();
     let source_start = source_text.as_ptr() as usize;
-    let mut chunks = Vec::with_capacity(total_chunks);
+    let mut chunks = Vec::with_capacity(chunks_vec.len());
 
-    for (index, chunk_text) in chunks_vec.into_iter().enumerate() {
+    for chunk_text in chunks_vec {
         let byte_start = chunk_text.as_ptr() as usize - source_start;
         let byte_end = byte_start + chunk_text.len();
 
-        let (first_page, last_page, page_spans) = if let Some(pages) = &page_index {
-            let (first_page, last_page) = pages.range(byte_start, byte_end);
-            (first_page, last_page, pages.spans(byte_start, byte_end))
-        } else {
-            (None, None, Vec::new())
-        };
-
-        chunks.push(Chunk {
-            content: chunk_text.to_string(),
-            chunk_type: classify_chunk(chunk_text, None),
-            embedding: None,
-            sparse_embedding: None,
-            late_interaction: None,
-            metadata: ChunkMetadata {
-                byte_start,
-                byte_end,
-                token_count: None,
-                chunk_index: index,
-                total_chunks,
-                first_page,
-                last_page,
-                heading_context: None,
-                heading_path: Vec::new(),
-                image_indices: Vec::new(),
-                node_ids: Vec::new(),
-                page_spans,
-                classifications: Vec::new(),
-            },
-        });
+        let mut chunk = new_chunk(chunk_text.to_string(), byte_start, byte_end);
+        chunk.chunk_type = classify_chunk(chunk_text, None);
+        if let Some(pages) = &page_index {
+            (chunk.metadata.first_page, chunk.metadata.last_page) = pages.range(byte_start, byte_end);
+            chunk.metadata.page_spans = pages.spans(byte_start, byte_end);
+        }
+        chunks.push(chunk);
     }
+    number_chunks(&mut chunks);
 
     Ok(chunks)
 }

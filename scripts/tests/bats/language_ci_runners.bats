@@ -61,33 +61,9 @@ refute_trace_pattern() {
 	[ "$(grep -Ec -- "$1" "$XBERG_TRACE" || true)" -eq 0 ]
 }
 
-@test "Python wheel CI smoke should install exclusively from local wheels and execute version verification" {
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/python/smoke-test-wheel.sh"
-	xberg_assert_status 0
-	xberg_assert_trace "pip install --no-index --find-links $REPO_ROOT/target/wheels xberg
-python $REPO_ROOT/scripts/python/print_xberg_version.py"
-	xberg_assert_output_contains 'Smoke test passed!'
-}
-
-@test "Python wheel CI smoke should stop when local wheel installation fails" {
-	export PIP_STATUS=13
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/python/smoke-test-wheel.sh"
-	xberg_assert_status 13
-	xberg_assert_trace "pip install --no-index --find-links $REPO_ROOT/target/wheels xberg"
-	[[ "$output" != *'Smoke test passed!'* ]]
-}
-
-@test "Python wheel CI smoke should propagate a failed runtime verification" {
-	export PYTHON_STATUS=14
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/python/smoke-test-wheel.sh"
-	xberg_assert_status 14
-	[ "$(wc -l <"$XBERG_TRACE" | tr -d '[:space:]')" -eq 2 ]
-	[[ "$output" != *'Smoke test passed!'* ]]
-}
-
 @test "language CI scripts should reject a repository without its manifest before invoking tools" {
 	rm "$REPO_ROOT/Cargo.toml"
-	for script in python/smoke-test-wheel.sh ruby/install-ruby-deps.sh ruby/compile-extension.sh rust/run-unit-tests.sh; do
+	for script in ruby/install-ruby-deps.sh ruby/compile-extension.sh rust/run-unit-tests.sh; do
 		run "$BASH" "$REPOSITORY_ROOT/scripts/ci/$script"
 		xberg_assert_status 1
 		xberg_assert_output_contains 'REPO_ROOT validation failed'
@@ -151,59 +127,6 @@ bundle install --jobs 4"
 	[[ "$output" != *'=== Compilation complete ==='* ]]
 }
 
-prepare_node_tools() {
-	xberg_capture_real mktemp
-	xberg_stub mktemp '[ "$*" = -d ] || exit 94' 'exec "$XBERG_REAL_MKTEMP" -d "$XBERG_WORK/tmp/node.XXXXXX"'
-	xberg_stub node 'printf "node %s\n" "$1" >>"$XBERG_TRACE"' '[ "$1" = -e ] || exit 93'
-	xberg_stub pnpm 'printf "pnpm %s ld=%s\n" "$*" "${LD_LIBRARY_PATH:-}" >>"$XBERG_TRACE"' \
-		'case "$*" in "${PNPM_FAILURE_MATCH:-__never__}") exit 19 ;; esac'
-}
-
-@test "Node package smoke should build TypeScript before installing and checking the smoke app" {
-	prepare_node_tools
-	export RUNNER_OS=Linux XBERG_PDFIUM_PREBUILT="$XBERG_WORK/pdfium"
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" node.tgz
-	xberg_assert_status 0
-	xberg_assert_trace "node -e
-pnpm install --no-frozen-lockfile ld=$XBERG_WORK/pdfium/lib:
-pnpm build:ts ld=$XBERG_WORK/pdfium/lib:
-pnpm install --no-frozen-lockfile ld=$XBERG_WORK/pdfium/lib:
-pnpm run check ld=$XBERG_WORK/pdfium/lib:"
-	[ "$(find "$TMPDIR" -name xberg-node.tgz -type f | wc -l | tr -d '[:space:]')" -eq 1 ]
-	xberg_assert_file "$(find "$TMPDIR" -name xberg-node.tgz -type f)" 'tarball bytes'
-}
-
-@test "Node package smoke should find an archive directory and reject an empty directory before tools" {
-	prepare_node_tools
-	mkdir archives
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" archives
-	xberg_assert_status 1
-	xberg_assert_output_contains 'No .tgz file found in directory'
-	xberg_assert_trace_empty
-	cp node.tgz archives/package.tgz
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" "$REPO_ROOT/archives"
-	xberg_assert_status 0
-	[ "$(grep -c '^pnpm ' "$XBERG_TRACE")" -eq 4 ]
-}
-
-@test "Node package smoke should stop after a failed TypeScript build before smoke installation" {
-	prepare_node_tools
-	export PNPM_FAILURE_MATCH=build:ts
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" node.tgz
-	xberg_assert_status 19
-	[ "$(grep -c '^pnpm ' "$XBERG_TRACE")" -eq 2 ]
-	[[ "$output" != *'Node package smoke test passed'* ]]
-}
-
-@test "Node package smoke should propagate a failed smoke check instead of reporting success" {
-	prepare_node_tools
-	export PNPM_FAILURE_MATCH='run check'
-	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/smoke-node/run.sh" node.tgz
-	xberg_assert_status 19
-	[ "$(grep -c '^pnpm ' "$XBERG_TRACE")" -eq 4 ]
-	[[ "$output" != *'Node package smoke test passed'* ]]
-}
-
 @test "Rust unit runner should execute every curated macOS leg and preserve an explicit stack budget" {
 	export TEST_OS=Darwin TEST_ARCH=arm64 RUST_MIN_STACK=33554432
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
@@ -213,7 +136,7 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 	[ "$(grep -c '^live=1 stack=33554432 backtrace=' "$XBERG_WORK/cargo-env")" -eq 17 ]
 	[ "$(grep -c '^live=1 stack=33554432 backtrace=full$' "$XBERG_WORK/cargo-env")" -eq 5 ]
 	xberg_assert_output_contains 'JPEG recovery model tests expected 9, passed 9'
-	local features='full,formula-recognition,classification-onnx,bundle-tessdata-eng'
+	local features='full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng'
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --lib --benches --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test only-case --verbose" "$XBERG_TRACE"
 	refute_trace_pattern '-p xberg --features [^ ]+ --all-targets'
@@ -233,7 +156,7 @@ pnpm run check ld=$XBERG_WORK/pdfium/lib:"
 	xberg_assert_status 0
 	xberg_assert_output_contains 'integration-test targets: 2 (chunks of 1)'
 	[ "$(grep -c '^cargo test ' "$XBERG_TRACE")" -eq 17 ]
-	local features='full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng'
+	local features='full-no-candle,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng'
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --lib --benches --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test first-case --verbose" "$XBERG_TRACE"
 	grep -Fxq "cargo test --locked --no-fail-fast -p xberg --features $features --test second_case --verbose" "$XBERG_TRACE"

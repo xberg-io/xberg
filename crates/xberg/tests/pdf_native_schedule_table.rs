@@ -10,12 +10,16 @@ const SCHEDULE_PAGE: &[u8] = include_bytes!("../../../fixtures/repros/caltrans-n
 const CONTROL_PAGE: &[u8] = include_bytes!("../../../fixtures/repros/caltrans-native-table/fixtures/caltrans-p8.pdf");
 
 fn extract(bytes: &[u8]) -> ExtractedDocument {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
         "use_cache": false, "disable_ocr": true, "enable_quality_processing": false,
         "output_format": "plain", "include_document_structure": true,
         "pages": {"extract_pages": true, "insert_page_markers": false},
-        "pdf_options": {"extract_tables": true},
-        "concurrency": {"max_threads": 1}
+        "pdf_options": {"extract_tables": true}
     }))
     .unwrap();
     extract_bytes_document_blocking(bytes, "application/pdf", &config).unwrap()

@@ -374,7 +374,7 @@ impl PathExtractor {
             resources: None,
             xobject_processing_stack: Vec::new(),
             processed_xobjects: std::collections::HashMap::new(),
-            max_xobject_depth: 100,
+            max_xobject_depth: crate::limits::ResourceLimits::default().max_form_depth as usize,
             cached_xobject_dict: None,
             extgstate_cache: PathExtGStateCache::default(),
             failed_path_references: std::sync::Mutex::default(),
@@ -662,6 +662,11 @@ impl PathExtractor {
             layer: self.current_layer(),
             clip_region: self.active_clip().key_bits(),
         }
+    }
+
+    /// Replace the number of Forms read inside one another.
+    pub(crate) fn set_max_form_depth(&mut self, depth: u32) {
+        self.max_xobject_depth = depth as usize;
     }
 
     pub(crate) fn can_process_xobject(&self, xobject_ref: crate::object::ObjectRef) -> bool {

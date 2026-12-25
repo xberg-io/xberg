@@ -6,10 +6,14 @@
 //! - `extract_with_ocr` — extraction with specific OCR language configuration
 //! - `semantic_search` — semantic search with embeddings and chunking
 
+use super::params::ResponseFormat;
+use crate::core::config::ChunkerType;
 use rmcp::{
+    ErrorData,
     handler::server::router::prompt::{PromptRoute, PromptRouter},
-    model::{GetPromptResult, Prompt, PromptArgument, PromptMessage, Role},
+    model::{GetPromptResponse, GetPromptResult, Prompt, PromptArgument, PromptMessage, Role},
 };
+use serde_json::{Map, Value, json};
 
 /// Build and return a configured [`PromptRouter`] containing all three guided-workflow prompts.
 pub fn build_prompt_router<S>() -> PromptRouter<S>
@@ -23,6 +27,21 @@ where
     router.add_route(semantic_search_route());
 
     router
+}
+
+/// A string argument of a prompt request.
+fn argument<'a>(arguments: Option<&'a Map<String, Value>>, name: &str) -> Option<&'a str> {
+    arguments?.get(name)?.as_str()
+}
+
+/// The single user message of a prompt.
+fn user_message(text: Result<String, ErrorData>) -> Result<GetPromptResponse, ErrorData> {
+    text.map(|text| GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]).into())
+}
+
+/// The `input` object of an `extract` call for `path`.
+fn uri_input(path: &str) -> Value {
+    json!({"kind": "uri", "uri": path})
 }
 
 /// Route for the `extract_document` prompt: a Xberg extraction call for a document path.
@@ -45,33 +64,28 @@ where
         ),
         |context| {
             Box::pin(async move {
-                let path = context
-                    .arguments
-                    .as_ref()
-                    .and_then(|a| a.get("path"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("<path>")
-                    .to_string();
-                let fmt = context
-                    .arguments
-                    .as_ref()
-                    .and_then(|a| a.get("output_format"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("json")
-                    .to_string();
-                Ok(GetPromptResult::new(vec![PromptMessage::new_text(
-                    Role::User,
-                    format!(
-                        "Extract text and metadata from the document at: {path}\n\
-                         Output format: {fmt}\n\
-                         Use the extract tool with input={{\"kind\":\"uri\",\"uri\":\"{path}\"}} and \
-                         response_format=\"{fmt}\"."
-                    ),
-                )])
-                .into())
+                let arguments = context.arguments.as_ref();
+                let path = argument(arguments, "path").unwrap_or("<path>");
+                user_message(extract_document_text(path, argument(arguments, "output_format")))
             })
         },
     )
+}
+
+/// The `extract_document` message.
+fn extract_document_text(path: &str, output_format: Option<&str>) -> Result<String, ErrorData> {
+    let format = match output_format {
+        Some(name) => serde_json::from_value::<ResponseFormat>(Value::from(name))
+            .map_err(|_| ErrorData::invalid_params("output_format must be 'json' or 'toon'", None))?,
+        None => ResponseFormat::Json,
+    };
+    let format = format.as_str();
+    let input = uri_input(path);
+    Ok(format!(
+        "Extract text and metadata from the document at: {path}\n\
+         Output format: {format}\n\
+         Use the extract tool with input={input} and response_format=\"{format}\"."
+    ))
 }
 
 /// Route for the `extract_with_ocr` prompt: extraction with explicit OCR language configuration.
@@ -97,32 +111,11 @@ where
         ),
         |context| {
             Box::pin(async move {
-                let path = context
-                    .arguments
-                    .as_ref()
-                    .and_then(|a| a.get("path"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("<path>")
-                    .to_string();
-                let languages = context
-                    .arguments
-                    .as_ref()
-                    .and_then(|a| a.get("languages"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("eng")
-                    .to_string();
-                let force_ocr = context
-                    .arguments
-                    .as_ref()
-                    .and_then(|a| a.get("force_ocr"))
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.eq_ignore_ascii_case("true"))
-                    .unwrap_or(false);
-                Ok(GetPromptResult::new(vec![PromptMessage::new_text(
-                    Role::User,
-                    extract_with_ocr_text(&path, &languages, force_ocr),
-                )])
-                .into())
+                let arguments = context.arguments.as_ref();
+                let path = argument(arguments, "path").unwrap_or("<path>");
+                let languages = argument(arguments, "languages").unwrap_or("eng");
+                let force_ocr = argument(arguments, "force_ocr").is_some_and(|s| s.eq_ignore_ascii_case("true"));
+                user_message(Ok(extract_with_ocr_text(path, languages, force_ocr)))
             })
         },
     )
@@ -130,15 +123,24 @@ where
 
 /// The `extract_with_ocr` message, with a config the `extract` tool accepts.
 fn extract_with_ocr_text(path: &str, languages: &str, force_ocr: bool) -> String {
-    let langs: Vec<String> = languages.split(',').map(|s| format!("\"{s}\"")).collect();
-    let langs = langs.join(",");
+    let mut codes: Vec<&str> = languages
+        .split(',')
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .collect();
+    if codes.is_empty() {
+        codes.push("eng");
+    }
     let mode = if force_ocr { "force" } else { "auto" };
+    let input = uri_input(path);
+    let config = json!({"ocr_mode": {"mode": mode}, "ocr": {"language": codes}});
+    let codes = codes.join(",");
     format!(
         "Extract content from {path} using OCR.\n\
          Use the extract tool with:\n\
-         - input={{\"kind\":\"uri\",\"uri\":\"{path}\"}}\n\
-         - config={{\"ocr_mode\":{{\"mode\":\"{mode}\"}},\"ocr\":{{\"language\":[{langs}]}}}}\n\
-         OCR languages: {languages}"
+         - input={input}\n\
+         - config={config}\n\
+         OCR languages: {codes}"
     )
 }
 
@@ -157,7 +159,7 @@ where
                     .with_required(true),
                 PromptArgument::new("preset")
                     .with_description(
-                        "Embedding preset: 'fast', 'balanced', 'quality', 'multilingual', or 'gte-modernbert-base' (default)",
+                        "Embedding preset name, such as 'fast', 'balanced' or 'quality' (default: the configured model)",
                     )
                     .with_required(false),
                 PromptArgument::new("chunker_type")
@@ -170,47 +172,56 @@ where
         ),
         |context| {
             Box::pin(async move {
-                let path = context
-                    .arguments
-                    .as_ref()
-                    .and_then(|a| a.get("path"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("<path>")
-                    .to_string();
-                let preset = context
-                    .arguments
-                    .as_ref()
-                    .and_then(|a| a.get("preset"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("balanced")
-                    .to_string();
-                let chunker_type = context
-                    .arguments
-                    .as_ref()
-                    .and_then(|a| a.get("chunker_type"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("text")
-                    .to_string();
-                let max_size = context
-                    .arguments
-                    .as_ref()
-                    .and_then(|a| a.get("max_size"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("2000")
-                    .to_string();
-                Ok(GetPromptResult::new(vec![PromptMessage::new_text(
-                    Role::User,
-                    format!(
-                        "Index {path} for semantic search:\n\
-                         1. Call extract with input={{\"kind\":\"uri\",\"uri\":\"{path}\"}}.\n\
-                         2. Pass config={{\"chunking\":{{\"chunker_type\":\"{chunker_type}\",\"max_size\":{max_size}}},\"embedding\":{{\"model\":{{\"type\":\"preset\",\"name\":\"{preset}\"}}}}}}.\n\
-                         3. Store output.results[*].chunks and each chunk embedding in your vector store."
-                    ),
-                )])
-                .into())
+                let arguments = context.arguments.as_ref();
+                let path = argument(arguments, "path").unwrap_or("<path>");
+                user_message(semantic_search_text(
+                    path,
+                    argument(arguments, "preset"),
+                    argument(arguments, "chunker_type"),
+                    argument(arguments, "max_size"),
+                ))
             })
         },
     )
+}
+
+/// The `semantic_search` message. Without a preset the embedding block is left empty, so the
+/// tool applies the configured model.
+fn semantic_search_text(
+    path: &str,
+    preset: Option<&str>,
+    chunker_type: Option<&str>,
+    max_size: Option<&str>,
+) -> Result<String, ErrorData> {
+    let max_size = match max_size {
+        Some(value) => value
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| ErrorData::invalid_params("max_size must be a whole number", None))?,
+        None => 2000,
+    };
+    let chunker_type = match chunker_type {
+        Some(name) => serde_json::from_value::<ChunkerType>(Value::from(name)).map_err(|_| {
+            ErrorData::invalid_params("chunker_type must be 'text', 'markdown', 'yaml' or 'semantic'", None)
+        })?,
+        None => ChunkerType::Text,
+    };
+    let embedding = match preset {
+        Some(name) => json!({"model": {"type": "preset", "name": name}}),
+        None => json!({}),
+    };
+    let input = uri_input(path);
+    let config = json!({"chunking": {
+        "chunker_type": chunker_type,
+        "max_size": max_size,
+        "embedding": embedding,
+    }});
+    Ok(format!(
+        "Index {path} for semantic search:\n\
+         1. Call extract with input={input}.\n\
+         2. Pass config={config}.\n\
+         3. Store the chunks of each entry in results, and their embeddings, in your vector store."
+    ))
 }
 
 #[cfg(test)]
@@ -296,6 +307,80 @@ mod tests {
             assert_eq!(config.ocr_mode, expected);
             assert_eq!(config.ocr.expect("an ocr block").language, ["eng", "deu"]);
         }
+    }
+
+    /// The JSON value that follows `name=` in a prompt message.
+    fn embedded_json(text: &str, name: &str) -> Value {
+        let (_, rest) = text
+            .split_once(&format!("{name}="))
+            .expect("the prompt names the value");
+        serde_json::Deserializer::from_str(rest)
+            .into_iter::<Value>()
+            .next()
+            .expect("a value follows")
+            .expect("the value is JSON")
+    }
+
+    #[test]
+    fn every_prompt_quotes_the_path_as_a_json_string() {
+        let path = r#"C:\a "b".pdf"#;
+
+        for text in [
+            extract_document_text(path, None).expect("valid arguments"),
+            extract_with_ocr_text(path, "eng", false),
+            semantic_search_text(path, None, None, None).expect("valid arguments"),
+        ] {
+            assert_eq!(
+                embedded_json(&text, "input"),
+                json!({"kind": "uri", "uri": path}),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_with_ocr_trims_language_codes_and_drops_empty_ones() {
+        let text = extract_with_ocr_text("scan.pdf", " eng, deu,,", false);
+        assert_eq!(embedded_json(&text, "config")["ocr"]["language"], json!(["eng", "deu"]));
+
+        let text = extract_with_ocr_text("scan.pdf", " , ", false);
+        assert_eq!(embedded_json(&text, "config")["ocr"]["language"], json!(["eng"]));
+    }
+
+    #[test]
+    fn semantic_search_names_a_config_the_tool_accepts() {
+        for (preset, expected) in [(None, "gte-modernbert-base"), (Some("fast"), "fast")] {
+            let text = semantic_search_text("a.pdf", preset, Some("markdown"), Some("500")).expect("valid arguments");
+
+            let config = super::super::format::build_config(
+                &crate::ExtractionConfig::default(),
+                Some(embedded_json(&text, "config")),
+            )
+            .expect("the extract tool accepts the config");
+
+            let chunking = config.chunking.expect("a chunking block");
+            assert_eq!(chunking.max_size, 500);
+            assert_eq!(chunking.chunker_type, crate::ChunkerType::Markdown);
+            match chunking.embedding.expect("an embedding block").model {
+                crate::EmbeddingModelType::Preset { name } => assert_eq!(name, expected),
+                other => panic!("expected a preset, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn prompts_reject_arguments_the_tool_would_not_accept() {
+        let error = extract_document_text("a.pdf", Some("xml")).unwrap_err();
+        assert_eq!(error.message, "output_format must be 'json' or 'toon'");
+
+        let error = semantic_search_text("a.pdf", None, None, Some("many")).unwrap_err();
+        assert_eq!(error.message, "max_size must be a whole number");
+
+        let error = semantic_search_text("a.pdf", None, Some("paragraph"), None).unwrap_err();
+        assert_eq!(
+            error.message,
+            "chunker_type must be 'text', 'markdown', 'yaml' or 'semantic'"
+        );
     }
 
     #[test]

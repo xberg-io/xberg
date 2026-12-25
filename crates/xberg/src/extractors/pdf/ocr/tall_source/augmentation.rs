@@ -16,15 +16,8 @@ const MAX_ATTEMPTS: usize = 4;
 const MAX_OWNERS: usize = 1024;
 const MAX_PRIMARY_BYTES: usize = 16 * 1024;
 
-pub(in super::super) fn supports_run(ocr: &OcrConfig, height: u32) -> bool {
-    // A cached Tesseract read cannot certify the preprocessing of this raster. ~keep
+pub(in super::super) fn supports_run(height: u32) -> bool {
     height > MAX_TILE_SIDE
-        && ocr
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get("use_cache"))
-            .and_then(serde_json::Value::as_bool)
-            == Some(false)
 }
 
 #[derive(Clone, Copy)]
@@ -62,7 +55,7 @@ fn processed_frame(result: &ExtractedDocument) -> Option<(u32, u32)> {
 
 fn accepted_raw_read(result: &ExtractedDocument) -> bool {
     result.metadata.additional.get("psm").and_then(|value| value.as_str()) == Some("11")
-        && result.processing_warnings.is_empty()
+        && crate::ocr_metadata_keys::is_clean_read(&result.processing_warnings)
         && result.formulas.is_empty()
         && result.document.is_none()
         && result
@@ -286,8 +279,9 @@ pub(super) fn tile_config(config: &OcrConfig, dpi: f64) -> OcrConfig {
             ..Default::default()
         });
     }
-    if let Some(options) = config.backend_options.as_mut() {
-        options["use_cache"] = serde_json::Value::Bool(false);
+    let options = config.backend_options.get_or_insert_with(|| serde_json::json!({}));
+    if let Some(options) = options.as_object_mut() {
+        options.insert("use_cache".into(), false.into());
     }
     config
 }
@@ -537,20 +531,9 @@ mod tests {
     }
 
     #[test]
-    fn source_strip_observation_requires_an_uncached_ocr_read() {
-        for (value, eligible) in [
-            (serde_json::Value::Bool(false), true),
-            (serde_json::Value::Bool(true), false),
-            (serde_json::Value::String("false".into()), false),
-        ] {
-            let config = OcrConfig {
-                backend_options: Some(serde_json::json!({"use_cache": value})),
-                ..Default::default()
-            };
-            assert_eq!(supports_run(&config, MAX_TILE_SIDE + 1), eligible);
-            assert!(!supports_run(&config, MAX_TILE_SIDE));
-        }
-        assert!(!supports_run(&OcrConfig::default(), MAX_TILE_SIDE + 1));
+    fn only_a_raster_taller_than_one_tile_is_read_in_strips() {
+        assert!(supports_run(MAX_TILE_SIDE + 1));
+        assert!(!supports_run(MAX_TILE_SIDE));
     }
 
     #[test]
@@ -579,23 +562,15 @@ mod tests {
     }
 
     #[test]
-    fn resolved_ocr_cache_policy_controls_optional_strip_recognition() {
-        use super::super::super::resolve_ocr_config;
-
-        let mut config = ExtractionConfig {
-            use_cache: true,
-            ..Default::default()
-        };
-        assert!(!supports_run(&resolve_ocr_config(&config), MAX_TILE_SIDE + 1));
-        config.ocr = Some(OcrConfig {
-            backend_options: Some(serde_json::json!({"use_cache": false})),
-            ..Default::default()
-        });
-        assert!(supports_run(&resolve_ocr_config(&config), MAX_TILE_SIDE + 1));
-
-        config.use_cache = false;
-        config.ocr = None;
-        assert!(supports_run(&resolve_ocr_config(&config), MAX_TILE_SIDE + 1));
+    fn tile_recognition_never_reads_the_ocr_cache() {
+        for backend_options in [None, Some(serde_json::json!({"use_cache": true}))] {
+            let config = OcrConfig {
+                backend_options,
+                ..Default::default()
+            };
+            let options = tile_config(&config, 72.0).backend_options.unwrap();
+            assert_eq!(options["use_cache"], serde_json::Value::Bool(false));
+        }
     }
 
     #[test]

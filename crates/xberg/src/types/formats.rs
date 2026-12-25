@@ -1,13 +1,39 @@
 //! Format-specific extraction results and OCR configuration types.
 
 use bytes::Bytes;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
+use std::fmt;
+use std::marker::PhantomData;
 
-use super::document_structure::DocumentStructure;
 use super::extraction::ExtractedImage;
 use super::metadata::PptxMetadata;
 use super::page::{PageContent, PageStructure};
+
+/// Deserialize `T` from an object only: a derived struct would also accept an array of its fields.
+pub(super) fn deserialize_named<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Named<T>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
+        type Value = T;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("an object with named fields")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    deserializer.deserialize_map(Named(PhantomData))
+}
 
 /// Deserialize a language field that accepts either a string or a list of strings.
 fn deserialize_languages<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
@@ -108,7 +134,8 @@ pub struct ExcelSheet {
 /// Contains extracted text content from XML files along with
 /// structural statistics about the XML document.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct XmlExtractionResult {
+#[cfg_attr(not(feature = "xml"), allow(dead_code))]
+pub(crate) struct XmlExtractionResult {
     /// Extracted text content (XML structure filtered out)
     pub content: String,
     /// Total number of XML elements processed
@@ -117,34 +144,10 @@ pub struct XmlExtractionResult {
     pub unique_elements: Vec<String>,
 }
 
-/// Plain text and Markdown extraction result.
-///
-/// Contains the extracted text along with statistics and,
-/// for Markdown files, structural elements like headers and links.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TextExtractionResult {
-    /// Extracted text content
-    pub content: String,
-    /// Number of lines
-    pub line_count: usize,
-    /// Number of words
-    pub word_count: usize,
-    /// Number of characters
-    pub character_count: usize,
-    /// Markdown headers (text only, Markdown files only)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub headers: Option<Vec<String>>,
-    /// Markdown links (Markdown files only).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub links: Option<Vec<super::metadata::MarkdownLink>>,
-    /// Code blocks (Markdown files only).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code_blocks: Option<Vec<super::metadata::MarkdownCodeBlock>>,
-}
-
 /// A hyperlink discovered in a presentation slide.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct PresentationHyperlink {
+#[cfg_attr(not(feature = "office"), allow(dead_code))]
+pub(crate) struct PresentationHyperlink {
     /// Link destination.
     pub url: String,
     /// Optional visible label.
@@ -152,14 +155,11 @@ pub struct PresentationHyperlink {
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum PresentationHyperlinkWire {
-    Positional((String, Option<String>)),
-    Named {
-        url: String,
-        #[serde(default)]
-        label: Option<String>,
-    },
+#[cfg_attr(not(feature = "office"), allow(dead_code))]
+struct PresentationHyperlinkWire {
+    url: String,
+    #[serde(default)]
+    label: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for PresentationHyperlink {
@@ -167,10 +167,8 @@ impl<'de> Deserialize<'de> for PresentationHyperlink {
     where
         D: Deserializer<'de>,
     {
-        Ok(match PresentationHyperlinkWire::deserialize(deserializer)? {
-            PresentationHyperlinkWire::Positional(hyperlink) => hyperlink.into(),
-            PresentationHyperlinkWire::Named { url, label } => Self { url, label },
-        })
+        let PresentationHyperlinkWire { url, label } = deserialize_named(deserializer)?;
+        Ok(Self { url, label })
     }
 }
 
@@ -211,7 +209,8 @@ impl From<PresentationHyperlink> for (String, Option<String>) {
 ///
 /// Contains extracted slide content, metadata, and embedded images/tables.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PptxExtractionResult {
+#[cfg_attr(not(feature = "office"), allow(dead_code))]
+pub(crate) struct PptxExtractionResult {
     /// Extracted text content from all slides
     pub content: String,
     /// Presentation metadata
@@ -230,9 +229,6 @@ pub struct PptxExtractionResult {
     /// Per-slide content (when page tracking is enabled)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_contents: Option<Vec<PageContent>>,
-    /// Structured document representation
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub document: Option<DocumentStructure>,
     /// Hyperlinks discovered in slides.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub hyperlinks: Vec<PresentationHyperlink>,
@@ -244,10 +240,11 @@ pub struct PptxExtractionResult {
     pub office_metadata: HashMap<String, String>,
     /// Slide comments as revisions.
     ///
-    /// Each `<p:cm>` element in `ppt/comments/comment{N}.xml` becomes a
-    /// `DocumentRevision { kind: Comment }` with author (resolved from
-    /// `ppt/commentAuthors.xml`), ISO-8601 timestamp, and
-    /// `RevisionAnchor::Slide { index }`. `None` when no comment XML parts exist.
+    /// Each comment in a comment part a slide links, and each reply in a threaded one,
+    /// becomes a `DocumentRevision { kind: Comment }` with author (resolved from
+    /// `ppt/commentAuthors.xml` or `ppt/authors.xml`), ISO-8601 timestamp, and
+    /// `RevisionAnchor::Slide { index }` giving the slide's position in the presentation.
+    /// `None` when no slide links a comment part.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub revisions: Option<Vec<super::revisions::DocumentRevision>>,
 }
@@ -276,8 +273,7 @@ pub struct EmailExtractionResult {
     pub plain_text: Option<String>,
     /// HTML version of the email body
     pub html_content: Option<String>,
-    /// Cleaned/processed text content. Aliased as `cleaned_text` for back-compat.
-    #[serde(alias = "cleaned_text")]
+    /// Cleaned/processed text content.
     pub content: String,
     /// List of email attachments
     pub attachments: Vec<EmailAttachment>,
@@ -578,6 +574,36 @@ impl Default for ImagePreprocessingConfig {
     }
 }
 
+/// The form Tesseract's read of a page is returned in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum TesseractOutputFormat {
+    /// Plain text.
+    Text,
+    /// Markdown.
+    #[default]
+    Markdown,
+    /// hOCR markup with word and line coordinates.
+    Hocr,
+    /// Tesseract's tab-separated word table.
+    Tsv,
+}
+
+impl TesseractOutputFormat {
+    /// The serialized spelling.
+    #[cfg_attr(alef, alef(skip))]
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Markdown => "markdown",
+            Self::Hocr => "hocr",
+            Self::Tsv => "tsv",
+        }
+    }
+}
+
 /// Tesseract OCR configuration.
 ///
 /// Provides fine-grained control over Tesseract OCR engine parameters.
@@ -637,8 +663,8 @@ pub struct TesseractConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub psm: Option<i32>,
 
-    /// Output format ("text" or "markdown")
-    pub output_format: String,
+    /// Form of the recognized content. Default: `markdown`.
+    pub output_format: TesseractOutputFormat,
 
     /// OCR Engine Mode (0-3).
     ///
@@ -723,7 +749,7 @@ impl Default for TesseractConfig {
         Self {
             language: vec!["eng".to_string()],
             psm: None,
-            output_format: "markdown".to_string(),
+            output_format: TesseractOutputFormat::Markdown,
             oem: 3,
             min_confidence: 0.0,
             preprocessing: None,
@@ -937,7 +963,11 @@ impl From<&crate::core::config::ImageExtractionConfig> for ImageDpiConfig {
         let defaults = Self::default();
         Self {
             target_dpi: config.target_dpi.unwrap_or(defaults.target_dpi),
-            max_image_dimension: config.max_image_dimension.unwrap_or(defaults.max_image_dimension),
+            max_image_dimension: config
+                .max_image_dimension
+                .map_or(defaults.max_image_dimension, |dimension| {
+                    i32::try_from(dimension).unwrap_or(i32::MAX)
+                }),
             auto_adjust_dpi: config.auto_adjust_dpi.unwrap_or(defaults.auto_adjust_dpi),
             min_dpi: config.min_dpi.unwrap_or(defaults.min_dpi),
             max_dpi: config.max_dpi.unwrap_or(defaults.max_dpi),

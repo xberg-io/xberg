@@ -40,7 +40,7 @@ const SOURCE_HEIGHT: u32 = 300;
 const CONFIGURED_TARGET_DPI: i32 = 144;
 /// Well below the 800x600-scaled intermediate size, so the resize is
 /// dimension-clamped to a precisely predictable (100, 75).
-const CONFIGURED_MAX_IMAGE_DIMENSION: i32 = 100;
+const CONFIGURED_MAX_IMAGE_DIMENSION: u32 = 100;
 
 fn grey_canvas_png() -> Vec<u8> {
     let canvas = image::RgbImage::from_pixel(SOURCE_WIDTH, SOURCE_HEIGHT, image::Rgb([PAGE_GREY; 3]));

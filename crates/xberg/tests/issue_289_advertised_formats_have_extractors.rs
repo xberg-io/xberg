@@ -81,17 +81,23 @@ const FORMATS_TABLE_FOOTER: &str = "\n];";
 /// trips it.
 const MIN_ENTRIES_WITH_EXTENSIONS: usize = 80;
 
-const EXPECTED_FORMAT_COUNT: usize = 116;
-const EXPECTED_EXTENSION_COUNT: usize = 152;
-const EXPECTED_ALIAS_COUNT: usize = 65;
+const EXPECTED_FORMAT_COUNT: usize = 127;
+const EXPECTED_EXTENSION_COUNT: usize = 158;
+const EXPECTED_ALIAS_COUNT: usize = 66;
 
 const MIME_ONLY_FORMATS: &[&str] = &[
     "text/x-gfm",
     "text/x-markdown-extra",
     "text/x-multimarkdown",
     "text/x-pandoc",
+    "application/vnd.ms-excel.addin.macroEnabled",
     "application/csl+json",
     "text/x-source-code",
+    "text/x-python",
+    "text/x-r-source",
+    "text/x-julia",
+    "text/vnd.graphviz",
+    "text/x-plantuml",
 ];
 
 /// The formats whose extractors were compiled out of the shipped 1.0.13/1.0.14 native libraries.

@@ -1,6 +1,10 @@
 use super::*;
 
 fn epub_with_inline_image() -> Vec<u8> {
+    epub_with_image(b"\x89PNG")
+}
+
+fn epub_with_image(image: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     {
         let mut archive = zip::ZipWriter::new(Cursor::new(&mut bytes));
@@ -27,7 +31,7 @@ fn epub_with_inline_image() -> Vec<u8> {
         archive
             .start_file("OEBPS/label.png", zip::write::SimpleFileOptions::default())
             .unwrap();
-        std::io::Write::write_all(&mut archive, b"\x89PNG").unwrap();
+        std::io::Write::write_all(&mut archive, image).unwrap();
         archive.finish().unwrap();
     }
     bytes
@@ -143,10 +147,7 @@ fn should_trim_trailing_newlines_in_place() {
 #[test]
 fn test_epub_extractor_supported_mime_types() {
     let extractor = EpubExtractor::new();
-    let supported = extractor.supported_mime_types();
-    assert!(supported.contains(&"application/epub+zip"));
-    assert!(supported.contains(&"application/x-epub+zip"));
-    assert!(supported.contains(&"application/vnd.epub+zip"));
+    assert_eq!(extractor.supported_mime_types(), &["application/epub+zip"]);
 }
 
 #[test]
@@ -354,4 +355,150 @@ async fn html_element_cap_charges_a_navigation_document_that_is_not_extracted() 
         ),
         "{error:?}"
     );
+}
+
+#[tokio::test]
+async fn should_report_header_rows_and_carry_the_same_text_in_content_and_elements() {
+    let chapter = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Stock list</p><table><tr><th>Name</th></tr><tr><td>Bolt</td></tr></table><table><tr><td>Nut</td></tr></table></body></html>"#;
+    let epub = epub_with_members(
+        r#"<item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="c1"/>"#,
+        &[("OEBPS/one.xhtml", chapter)],
+    );
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+
+    let document = EpubExtractor::new()
+        .extract_content(&epub, "application/epub+zip", &config)
+        .await
+        .expect("EPUB extraction must succeed");
+
+    let headers: Vec<bool> = document.tables.iter().map(|table| table.has_header).collect();
+    assert_eq!(headers, [true, false]);
+
+    let rendered = document
+        .pre_rendered_content
+        .clone()
+        .unwrap_or_else(|| crate::rendering::render_markdown(&document));
+    for word in ["Stock list", "Name", "Bolt", "Nut"] {
+        assert_eq!(rendered.matches(word).count(), 1, "{word} in {rendered:?}");
+        let in_elements = document.elements.iter().filter(|e| e.text.contains(word)).count();
+        let in_tables = document
+            .tables
+            .iter()
+            .flat_map(|table| table.cells.iter().flatten())
+            .filter(|cell| cell.contains(word))
+            .count();
+        assert_eq!(in_elements.max(in_tables), 1, "{word}");
+    }
+}
+
+#[tokio::test]
+async fn should_keep_the_content_of_a_quote_under_a_heading_inside_the_quote() {
+    use crate::types::internal::ElementKind;
+
+    let epub = epub_with_members(
+        r#"<item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="c1"/>"#,
+        &[(
+            "OEBPS/one.xhtml",
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Title</h1><blockquote><p>quoted one</p><p>quoted two</p></blockquote><p>after</p></body></html>"#,
+        )],
+    );
+
+    let document = EpubExtractor::new()
+        .extract_content(&epub, "application/epub+zip", &ExtractionConfig::default())
+        .await
+        .expect("EPUB extraction must succeed");
+
+    let elements: Vec<(ElementKind, &str)> = document.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
+    assert_eq!(
+        elements,
+        [
+            (ElementKind::Heading { level: 1 }, "Title"),
+            (ElementKind::QuoteStart, ""),
+            (ElementKind::Paragraph, "quoted one"),
+            (ElementKind::Paragraph, "quoted two"),
+            (ElementKind::QuoteEnd, ""),
+            (ElementKind::Paragraph, "after"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn should_close_each_nested_quote_after_all_of_its_content() {
+    use crate::types::internal::ElementKind;
+
+    let epub = epub_with_members(
+        r#"<item id="c1" href="one.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="c1"/>"#,
+        &[(
+            "OEBPS/one.xhtml",
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>T</h1><blockquote><blockquote><p>a</p></blockquote><ul><li>b</li></ul></blockquote><p>c</p><blockquote><h2>d</h2><p>e</p></blockquote></body></html>"#,
+        )],
+    );
+
+    let document = EpubExtractor::new()
+        .extract_content(&epub, "application/epub+zip", &ExtractionConfig::default())
+        .await
+        .expect("EPUB extraction must succeed");
+
+    let elements: Vec<(ElementKind, &str)> = document.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
+    assert_eq!(
+        elements,
+        [
+            (ElementKind::Heading { level: 1 }, "T"),
+            (ElementKind::QuoteStart, ""),
+            (ElementKind::QuoteStart, ""),
+            (ElementKind::Paragraph, "a"),
+            (ElementKind::QuoteEnd, ""),
+            (ElementKind::ListStart { ordered: false }, ""),
+            (ElementKind::ListItem { ordered: false }, "b"),
+            (ElementKind::ListEnd, ""),
+            (ElementKind::QuoteEnd, ""),
+            (ElementKind::Paragraph, "c"),
+            (ElementKind::QuoteStart, ""),
+            (ElementKind::Heading { level: 2 }, "d"),
+            (ElementKind::Paragraph, "e"),
+            (ElementKind::QuoteEnd, ""),
+        ]
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+#[tokio::test]
+async fn should_classify_images_under_the_configured_limits() {
+    use crate::extractors::markdown_utils::classification_fixture;
+    use crate::types::ImageKind;
+
+    let content = epub_with_image(&classification_fixture::png());
+    let images = Some(crate::core::config::ImageExtractionConfig {
+        extract_images: true,
+        ..Default::default()
+    });
+
+    for (config, expected) in [
+        (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+        (
+            classification_fixture::limits_refusing_the_image(),
+            (ImageKind::Unknown, 0.0),
+        ),
+    ] {
+        let config = ExtractionConfig {
+            images: images.clone(),
+            ..config
+        };
+        let document = EpubExtractor::new()
+            .extract_content(&content, "application/epub+zip", &config)
+            .await
+            .expect("extraction should succeed");
+
+        let image = &document.images[0];
+        assert_eq!(
+            (image.image_kind, image.kind_confidence),
+            (Some(expected.0), Some(expected.1))
+        );
+    }
 }

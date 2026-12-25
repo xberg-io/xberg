@@ -24,7 +24,7 @@ func main() {
 	io.Copy(part, file)
 	writer.Close()
 
-	resp, err := http.Post("http://localhost:8000/extract", writer.FormDataContentType(), body)
+	resp, err := http.Post("http://localhost:8000/v2/extract", writer.FormDataContentType(), body)
 	if err != nil {
 		log.Fatalf("request failed: %v", err)
 	}
@@ -33,11 +33,20 @@ func main() {
 	if resp.StatusCode != http.StatusOK {
 		var errResp map[string]string
 		json.NewDecoder(resp.Body).Decode(&errResp)
-		log.Fatalf("error: %s: %s", errResp["error_type"], errResp["message"])
+		log.Fatalf("error: %s: %s", errResp["code"], errResp["message"])
 	}
 
-	var result map[string]interface{}
-	json.NewDecoder(resp.Body).Decode(&result)
-	println("Success:", result["content"].(string))
+	var result struct {
+		Results []struct {
+			Content string `json:"content"`
+		} `json:"results"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		log.Fatalf("failed to decode response: %v", err)
+	}
+	if len(result.Results) == 0 {
+		log.Fatal("no document was extracted")
+	}
+	println("Success:", result.Results[0].Content)
 }
 ```

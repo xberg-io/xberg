@@ -190,3 +190,60 @@ fn a_multi_row_label_block_over_an_ordinary_table_stays_out() {
         }
     }
 }
+
+fn two_labels(top: u32) -> Vec<HocrWord> {
+    vec![word("Alpha", 0, top, 30), word("Beta", 100, top, 30)]
+}
+
+#[test]
+fn header_attachment_work_is_linear_in_unruled_label_regions() {
+    const REGIONS: u32 = 20_000;
+    let mut regions: Vec<Vec<HocrWord>> = (0..REGIONS).map(|region| two_labels(region * 20)).collect();
+    let rules = [HeaderRule {
+        y: -100.0,
+        left: 0.0,
+        right: 300.0,
+    }];
+    let budget = WorkBudget::new(usize::MAX);
+    attach_ruled_label_headers_within(&mut regions, &rules, WORD_HEIGHT, 4, &budget);
+    assert_eq!(regions.len(), REGIONS as usize);
+    // Per header: one candidate, two words against it and two words indexed.
+    assert_eq!(budget.used(), 5 * (REGIONS as usize - 1));
+}
+
+#[test]
+fn every_ruled_header_joins_its_table_in_linear_work() {
+    const TABLES: u32 = 10_000;
+    let mut regions = Vec::new();
+    let mut rules = Vec::new();
+    for table in 0..TABLES {
+        let top = table * 100;
+        regions.push(two_labels(top));
+        regions.push(vec![word("12", 0, top + 14, 30), word("34", 100, top + 14, 30)]);
+        rules.push(HeaderRule {
+            y: (top + 11) as f32,
+            left: 0.0,
+            right: 300.0,
+        });
+    }
+    let budget = WorkBudget::new(usize::MAX);
+    attach_ruled_label_headers_within(&mut regions, &rules, WORD_HEIGHT, 4, &budget);
+    assert_eq!(regions.len(), TABLES as usize);
+    let texts: Vec<&str> = regions[0].iter().map(|word| word.text.as_str()).collect();
+    assert_eq!(texts, ["12", "34", "Alpha", "Beta"]);
+    // Per table: one candidate, two words against it, two words indexed and one rule.
+    assert_eq!(budget.used(), 6 * TABLES as usize);
+}
+
+#[test]
+fn a_spent_header_budget_leaves_the_regions_as_they_were() {
+    let mut regions = vec![two_labels(0), vec![word("12", 0, 14, 30), word("34", 100, 14, 30)]];
+    let rules = [HeaderRule {
+        y: 11.0,
+        left: 0.0,
+        right: 300.0,
+    }];
+    attach_ruled_label_headers_within(&mut regions, &rules, WORD_HEIGHT, 4, &WorkBudget::new(0));
+    assert_eq!(regions.len(), 2);
+    assert_eq!(regions[0].len(), 2);
+}

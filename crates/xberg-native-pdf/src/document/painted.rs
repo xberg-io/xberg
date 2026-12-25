@@ -18,8 +18,6 @@ use crate::object::{Object, ObjectRef};
 const MAX_AUDIT_OPERATORS: usize = 1_000_000;
 /// Decoded Form bytes one page audit reads.
 const MAX_AUDIT_FORM_BYTES: usize = 64 * 1024 * 1024;
-/// Deepest Form nesting the audit follows; a deeper paint is not resolved.
-const MAX_AUDIT_FORM_DEPTH: usize = 16;
 /// Pages whose painted regions stay memoized during the page passes. A page is interpreted a few
 /// times in a row (per script geometry, per filter set), not again pages later.
 pub(super) const PAINTED_REGIONS_CACHE_PAGES: usize = 8;
@@ -64,7 +62,6 @@ impl PdfDocument {
         }
         self.page_spans_cache.lock_or_recover().clear();
         self.page_chars_cache.lock_or_recover().clear();
-        self.search_index.lock_or_recover().clear();
     }
 
     /// Stamp every span with the style runs of its characters (fill colour and font), so a caller can
@@ -79,7 +76,6 @@ impl PdfDocument {
         }
         self.page_spans_cache.lock_or_recover().clear();
         self.page_chars_cache.lock_or_recover().clear();
-        self.search_index.lock_or_recover().clear();
     }
 
     /// Whether the spans of this document carry the style runs of their characters
@@ -179,7 +175,8 @@ impl PdfDocument {
         let mut model = start;
         let mut saved: Vec<ColourModel> = Vec::new();
         let limit = audit.operators.saturating_add(1);
-        let visited = crate::content::parser::visit_complete_content_stream(content, limit, |op| {
+        let limits = self.limits();
+        let visited = crate::content::parser::visit_complete_content_stream_with_limit(content, limit, limits, |op| {
             if audit.operators == 0 {
                 return false;
             }
@@ -254,7 +251,7 @@ impl PdfDocument {
         if audit.forms.contains(&reference) {
             return true;
         }
-        if audit.forms.len() >= MAX_AUDIT_FORM_DEPTH {
+        if audit.forms.len() >= self.limits().max_form_depth as usize {
             return false;
         }
         let Ok(xobject) = self.load_object(reference) else {

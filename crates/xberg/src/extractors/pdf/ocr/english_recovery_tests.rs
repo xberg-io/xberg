@@ -18,7 +18,7 @@ fn config(cap: usize, directory: &std::path::Path) -> (ExtractionConfig, OcrPipe
     .unwrap();
     let mut ocr: OcrConfig = serde_json::from_value(serde_json::json!({
         "backend":"tesseract", "language":["eng"],
-        "backend_options":{"source_dpi":600,"use_cache":false},
+        "backend_options":{"source_dpi":600},
         "tesseract_config":{"psm":6,"preprocessing":{
             "target_dpi":300,"auto_rotate":false,"deskew":false,"denoise":false,
             "contrast_enhance":true,"binarization_method":"none","invert_colors":false,

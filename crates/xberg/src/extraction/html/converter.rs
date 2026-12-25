@@ -5,6 +5,7 @@ use super::stack_management::check_wasm_size_limit;
 use super::stack_management::{html_requires_large_stack, run_on_dedicated_stack};
 use crate::core::config::OutputFormat as XbergOutputFormat;
 use crate::error::{Result, XbergError};
+use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::types::{HtmlMetadata, ProcessingWarning};
 use html_to_markdown_rs::options::NewlineStyle;
 use html_to_markdown_rs::types::TableData;
@@ -318,7 +319,7 @@ fn convert_single_pass(
     };
 
     let tables = if want_tables {
-        extract_tables_from_document(&result)
+        extract_tables_from_document(&result)?
     } else {
         Vec::new()
     };
@@ -335,10 +336,11 @@ fn convert_single_pass(
 }
 
 /// Extract `TableData` entries from the document structure's Table nodes.
-fn extract_tables_from_document(result: &html_to_markdown_rs::types::ConversionResult) -> Vec<TableData> {
+fn extract_tables_from_document(result: &html_to_markdown_rs::types::ConversionResult) -> Result<Vec<TableData>> {
     let Some(ref doc) = result.document else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
 
     doc.nodes
         .iter()
@@ -349,15 +351,20 @@ fn extract_tables_from_document(result: &html_to_markdown_rs::types::ConversionR
                     grid.cells
                         .iter()
                         .map(|c| (c.row, c.row_span, c.col_span, c.content.clone())),
+                    &mut budget,
                 );
+                let cells_2d = match cells_2d {
+                    Ok(cells) => cells,
+                    Err(error) => return Some(Err(XbergError::from(error))),
+                };
                 // Single crate-wide table renderer, so an HTML table serialises
                 // identically to the same table from any other source
                 // (xberg-io/xberg#220).
                 let markdown = crate::rendering::common::render_table_markdown(&cells_2d);
-                Some(TableData {
+                Some(Ok(TableData {
                     grid: grid.clone(),
                     markdown,
-                })
+                }))
             } else {
                 None
             }

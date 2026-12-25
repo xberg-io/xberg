@@ -49,7 +49,13 @@ pub(super) fn candidates(
     let mut pages = OutlinedPages::default();
     for (page, margin_only, hidden) in boundaries
         .iter()
-        .take_while(|_| config.cancel_token.as_ref().is_none_or(|token| !token.is_cancelled()))
+        .take_while(|_| {
+            config
+                .runtime
+                .cancel_token
+                .as_ref()
+                .is_none_or(|token| !token.is_cancelled())
+        })
         .filter_map(|boundary| {
             let page_text = text.get(boundary.byte_start..boundary.byte_end)?;
             let nonspace = page_text
@@ -1170,7 +1176,7 @@ mod tests {
     fn a_cancelled_run_reads_no_page() {
         let token = crate::cancellation::CancellationToken::new();
         let config = ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             ..ocr_config()
         };
         let contents = vec![outlined_page(); 3];

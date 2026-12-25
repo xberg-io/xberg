@@ -56,6 +56,19 @@ fn merged(texts: &[&str]) -> (InternalDocument, Vec<crate::types::PageContent>) 
 }
 
 #[test]
+fn the_document_keeps_the_adopted_ocr_mark_of_its_first_frame() {
+    for adopted in [true, false] {
+        let mut frame = frame_with_table_and_image("one");
+        frame.adopted_ocr_document = adopted;
+        let mut target = InternalDocument::new("image");
+
+        adopt_first_frame(&mut target, &frame);
+
+        assert_eq!(target.adopted_ocr_document, adopted);
+    }
+}
+
+#[test]
 fn tables_of_later_frames_carry_their_frame_page_and_index() {
     let (target, pages) = merged(&["one", "two", "three"]);
     let table_pages: Vec<u32> = target.tables.iter().map(|table| table.page_number).collect();

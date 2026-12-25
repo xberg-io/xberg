@@ -33,7 +33,7 @@ fn every_candle_vlm_backend_defaults_to_the_same_short_language_code() {
 fn test_apply_ocr_preserves_candle_deepseek_backend() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("candle-deepseek-ocr".to_string()),
         ..default_overrides()
     };

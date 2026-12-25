@@ -349,20 +349,94 @@ fn test_derive_extraction_result_registered_custom_format_emits_no_warning() {
     crate::plugins::unregister_renderer("shout-259").unwrap();
 }
 
+/// A registered renderer that takes a built-in name serves the format variant too, for `content`
+/// and in place of the per-page rendering.
+#[test]
+fn a_renderer_registered_under_a_built_in_name_serves_that_format() {
+    use crate::core::config::OutputFormat;
+
+    struct Replacement;
+    impl crate::plugins::Plugin for Replacement {
+        fn name(&self) -> &str {
+            "djot"
+        }
+    }
+    impl crate::plugins::Renderer for Replacement {
+        fn render_result(&self, _result: &crate::types::ExtractedDocument) -> crate::Result<String> {
+            Ok("replacement".to_string())
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if !runs_in_child("a_renderer_registered_under_a_built_in_name_serves_that_format") {
+        return;
+    }
+    crate::plugins::register_renderer(std::sync::Arc::new(Replacement)).unwrap();
+    let paged_fixture = || {
+        let mut doc = two_page_fixture();
+        doc.prebuilt_pages = build_pages(&doc, true);
+        doc
+    };
+    let page_contents = |result: &crate::types::ExtractedDocument| {
+        let pages = result.pages.as_ref().expect("per-page content");
+        pages.iter().map(|page| page.content.clone()).collect::<Vec<_>>()
+    };
+    let plain_pages = page_contents(&derive_extraction_result(paged_fixture(), false, OutputFormat::Plain));
+    assert_eq!(plain_pages.len(), 2);
+    assert!(!plain_pages[0].contains("# Stock"), "{plain_pages:?}");
+
+    let result = derive_extraction_result(paged_fixture(), false, OutputFormat::Djot);
+
+    assert_eq!(result.formatted_content.as_deref(), Some("replacement"));
+    assert_eq!(page_contents(&result), plain_pages);
+    let result = crate::core::pipeline::apply_output_format(result, OutputFormat::Djot);
+    assert_eq!(result.metadata.output_format.as_deref(), Some("djot"));
+}
+
+#[test]
+fn a_failing_replacement_of_a_built_in_renderer_is_reported_as_a_downgrade() {
+    use crate::core::config::OutputFormat;
+
+    struct Failing;
+    impl crate::plugins::Plugin for Failing {
+        fn name(&self) -> &str {
+            "djot"
+        }
+    }
+    impl crate::plugins::Renderer for Failing {
+        fn render_result(&self, _result: &crate::types::ExtractedDocument) -> crate::Result<String> {
+            Err(crate::XbergError::validation("no output"))
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if !runs_in_child("a_failing_replacement_of_a_built_in_renderer_is_reported_as_a_downgrade") {
+        return;
+    }
+    crate::plugins::register_renderer(std::sync::Arc::new(Failing)).unwrap();
+
+    let result = derive_extraction_result(two_page_fixture(), false, OutputFormat::Djot);
+
+    assert_eq!(result.formatted_content, None);
+    let plain = result.content.clone();
+    let result = crate::core::pipeline::apply_output_format(result, OutputFormat::Djot);
+    assert!(result.output_format_downgraded);
+    assert_eq!(result.metadata.output_format.as_deref(), Some("plain"));
+    assert_eq!(result.content, plain);
+}
+
 /// Regression test mirroring the OCR backend registry's self-heal
 /// (`plugins::ocr::ensure_ocr_backends_initialized`): `clear_renderers()` (called here to
 /// simulate a sibling test, or any consumer resetting the plugin lifecycle) empties the
 /// global renderer registry, including the built-ins. Before
-/// `crate::plugins::ensure_renderers_initialized()` was wired into the `Custom` arm of
+/// `crate::plugins::ensure_renderers_initialized()` was wired into the registry dispatch of
 /// `derive_extraction_result`, a subsequent `Custom("markdown")` render found nothing
 /// registered and silently fell back to plain text with a warning, even though
 /// "markdown" is a built-in that must always be available. Delete the
-/// `ensure_renderers_initialized()` call at `derive.rs`'s `OutputFormat::Custom` arm to
+/// `ensure_renderers_initialized()` call in `compute_registry_formatted_content` to
 /// verify this test fails without the fix.
 #[test]
 fn should_reseed_builtin_renderers_after_global_registry_cleared() {
     #[cfg(not(target_arch = "wasm32"))]
-    if !renderer_reseed_runs_in_child() {
+    if !runs_in_child("should_reseed_builtin_renderers_after_global_registry_cleared") {
         return;
     }
     let _guard = crate::plugins::registry::test_support::RendererRegistryGuard::acquire();
@@ -395,21 +469,20 @@ fn should_reseed_builtin_renderers_after_global_registry_cleared() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn renderer_reseed_runs_in_child() -> bool {
+fn runs_in_child(test: &str) -> bool {
     const CHILD_VARIABLE: &str = "XBERG_RENDERER_RESEED_CHILD";
-    const TEST_NAME: &str =
-        "extraction::derive::tests_extraction_result::should_reseed_builtin_renderers_after_global_registry_cleared";
-    if std::env::var(CHILD_VARIABLE).as_deref() == Ok(TEST_NAME) {
+    let test_name = format!("extraction::derive::tests_extraction_result::{test}");
+    if std::env::var(CHILD_VARIABLE).as_deref() == Ok(test_name.as_str()) {
         return true;
     }
     // ~keep Other parallel tests initialize renderers without acquiring RendererRegistryGuard.
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", TEST_NAME, "--nocapture"])
-        .env(CHILD_VARIABLE, TEST_NAME)
+        .args(["--exact", test_name.as_str(), "--nocapture"])
+        .env(CHILD_VARIABLE, &test_name)
         .output()
         .expect("isolated renderer registry test");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let expected_test = format!("test {TEST_NAME} ... ok");
+    let expected_test = format!("test {test_name} ... ok");
     assert!(
         output.status.success()
             && stdout.lines().any(|line| line == expected_test)
@@ -423,7 +496,7 @@ fn renderer_reseed_runs_in_child() -> bool {
 /// #259: `code_intelligence` must surface the tree-sitter-derived
 /// `FormatMetadata::Code` payload instead of being hardcoded to `None`, even
 /// for an `InternalDocument` that never went through `CodeExtractor` (so has
-/// no `CODE_INTELLIGENCE_SCRATCH_KEY` entry in `metadata.additional`) — the
+/// no `InternalDocument::code_intelligence`) — the
 /// fallback path serializes `CodeMetadata` directly. See
 /// `test_derive_extraction_result_prefers_full_process_result_over_code_metadata`
 /// for the primary, `CodeExtractor`-shaped path.
@@ -456,12 +529,9 @@ fn test_derive_extraction_result_populates_code_intelligence_from_code_metadata(
     );
 }
 
-/// #259: when `metadata.additional` carries the full serialized
-/// `tree_sitter_language_pack::ProcessResult` under
-/// `extractors::code::CODE_INTELLIGENCE_SCRATCH_KEY` (as `CodeExtractor`
-/// populates it), derivation must prefer that full payload over the
-/// `CodeMetadata`-only fallback, and must remove the scratch key so it does
-/// not leak into the final `ExtractedDocument.metadata.additional` map.
+/// #259: when the document carries the full serialized
+/// `tree_sitter_language_pack::ProcessResult` (as `CodeExtractor` populates it), derivation
+/// must prefer that full payload over the `CodeMetadata`-only fallback.
 #[cfg(feature = "tree-sitter")]
 #[test]
 fn test_derive_extraction_result_prefers_full_process_result_over_code_metadata() {
@@ -470,26 +540,15 @@ fn test_derive_extraction_result_prefers_full_process_result_over_code_metadata(
     let mut doc = make_doc("code");
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "def f(): pass", 0));
     doc.metadata.format = Some(FormatMetadata::Code(CodeMetadata::default()));
-    doc.metadata.additional.insert(
-        std::borrow::Cow::Borrowed(crate::extractors::code::CODE_INTELLIGENCE_SCRATCH_KEY),
-        serde_json::json!({"language": "python", "metrics": {"total_lines": 1}}),
-    );
+    doc.code_intelligence = Some(serde_json::json!({"language": "python", "metrics": {"total_lines": 1}}));
 
     let result = derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
 
-    let code_intelligence = result
-        .code_intelligence
-        .expect("code_intelligence must be populated from the scratch key");
-    assert_eq!(code_intelligence["language"], serde_json::json!("python"));
-    assert_eq!(code_intelligence["metrics"]["total_lines"], serde_json::json!(1));
-    // The stashed key must not leak into the final metadata.
-    assert!(
-        !result
-            .metadata
-            .additional
-            .contains_key(crate::extractors::code::CODE_INTELLIGENCE_SCRATCH_KEY),
-        "scratch key must be removed before assembling the final ExtractedDocument"
+    assert_eq!(
+        result.code_intelligence,
+        Some(serde_json::json!({"language": "python", "metrics": {"total_lines": 1}}))
     );
+    assert!(result.metadata.additional.is_empty());
 }
 
 #[cfg(feature = "tree-sitter")]
@@ -1117,4 +1176,54 @@ fn formatted_pages_fall_back_when_document_holds_marker_delimiters() {
     let pages = result.pages.expect("pages");
     assert!(pages[0].content.contains(marker_text), "{:?}", pages[0].content);
     assert_eq!(pages[1].content, "Second page.\n");
+}
+
+/// Two pages with a heading, a table and a footnote.
+fn two_page_fixture() -> crate::types::internal::InternalDocument {
+    let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+    builder.push_heading(1, "Stock", Some(1), None);
+    builder.push_paragraph("First page body.", Vec::new(), Some(1), None);
+    builder.push_footnote_ref("1", "note", Some(1));
+    builder.push_footnote_definition("Counted in May.", "note", Some(1));
+    builder.push_page_break();
+    let cells = vec![
+        vec!["Item".to_string(), "Count".to_string()],
+        vec!["Bolt".to_string(), "4".to_string()],
+    ];
+    builder.push_table_from_cells(&cells, Some(2), None);
+    builder.push_paragraph("Second page body.", Vec::new(), Some(2), None);
+    builder.build()
+}
+
+/// The bytes of every built-in output format are those of its rendering function, whether the
+/// format is asked for as a variant or by its renderer name.
+#[test]
+fn built_in_output_formats_give_the_bytes_of_their_rendering_functions() {
+    use crate::core::config::OutputFormat;
+    use crate::types::internal::InternalDocument;
+
+    let mut reference = two_page_fixture();
+    resolve_relationships(&mut reference);
+    let custom = |name: &str| OutputFormat::Custom(name.to_string());
+    type Render = fn(&InternalDocument) -> String;
+    let cases: [(OutputFormat, Render); 12] = [
+        (OutputFormat::Markdown, crate::rendering::render_markdown),
+        (OutputFormat::Djot, crate::rendering::render_djot),
+        (OutputFormat::Html, crate::rendering::render_html),
+        (OutputFormat::Json, crate::rendering::render_json),
+        (OutputFormat::DocTags, crate::rendering::render_doctags),
+        (custom("markdown"), crate::rendering::render_markdown),
+        (custom("json"), crate::rendering::render_json),
+        (custom("djot"), crate::rendering::render_djot),
+        (custom("html"), crate::rendering::render_html),
+        (custom("doctags"), crate::rendering::render_doctags),
+        (custom("dot"), crate::rendering::render_dot),
+        (custom("plain"), crate::rendering::render_plain),
+    ];
+
+    for (format, render) in cases {
+        let result = derive_extraction_result(two_page_fixture(), false, format.clone());
+
+        assert_eq!(result.formatted_content, Some(render(&reference)), "{format:?}");
+    }
 }

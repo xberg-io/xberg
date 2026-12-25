@@ -289,7 +289,7 @@ pub(crate) fn resolve_model(repo: &str, filename: &str) -> Option<std::path::Pat
     )
 ))]
 fn download_parity_model(repo: &str, filename: &str) -> std::path::PathBuf {
-    crate::model_download::hf_download(repo, filename)
+    crate::model_download::hf_resolve_file(repo, filename, None, None, None)
         .expect("XBERG_REQUIRE_TRACT_PARITY is set but the parity model download failed")
 }
 

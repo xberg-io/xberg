@@ -4,8 +4,8 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::error::XbergError;
 use crate::extractors::iwork::{
-    IwaExpansionBudget, collect_iwa_paths, extract_metadata_from_zip, push_member_parse_warning, read_iwa_file,
-    validate_iwork_zip,
+    IwaExpansionBudget, collect_iwa_paths, extract_metadata_from_zip, open_iwork_zip, push_member_parse_warning,
+    read_iwa_file, validate_iwork_zip,
 };
 use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
@@ -52,14 +52,6 @@ impl Plugin for NumbersExtractor {
 
     fn shutdown(&self) -> Result<()> {
         Ok(())
-    }
-
-    fn description(&self) -> &str {
-        "Apple Numbers (.numbers) text extraction via IWA container parser"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
     }
 }
 
@@ -229,39 +221,48 @@ struct IwaMessageInfo {
 
 /// Parse a Numbers ZIP using the small subset of the reverse-engineered schema
 /// needed for sheet/table names, string dictionaries, tiles, rows, and cells.
-fn parse_numbers(content: &[u8], limits: &SecurityLimits) -> Result<NumbersData> {
+fn parse_numbers(
+    content: &[u8],
+    limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<NumbersData> {
     validate_iwork_zip(content, limits)?;
     let structured = {
-        let mut budget = SecurityBudget::for_iwork(limits);
+        let mut budget = SecurityBudget::for_iwork(limits).with_cancel(cancel);
         let mut expansion = IwaExpansionBudget::from_limits(limits);
-        parse_numbers_structured(content, &mut budget, &mut expansion)
+        parse_numbers_structured(content, limits, &mut budget, &mut expansion)
     };
     match structured {
         Ok(data) if !data.tables.is_empty() => Ok(data),
-        Ok(_) => parse_numbers_legacy_fresh(content, limits),
+        Ok(_) => parse_numbers_legacy_fresh(content, limits, cancel),
         Err(error) if matches!(&error, XbergError::Security { .. }) => Err(error),
         Err(error) => {
             tracing::debug!(%error, "structured Numbers table parsing failed; using legacy text fallback");
-            parse_numbers_legacy_fresh(content, limits)
+            parse_numbers_legacy_fresh(content, limits, cancel)
         }
     }
 }
 
-fn parse_numbers_legacy_fresh(content: &[u8], limits: &SecurityLimits) -> Result<NumbersData> {
+fn parse_numbers_legacy_fresh(
+    content: &[u8],
+    limits: &SecurityLimits,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<NumbersData> {
     // Fallback is an independent parse attempt; fresh budgets prevent double-accounting the same member. ~keep
-    let mut budget = SecurityBudget::for_iwork(limits);
+    let mut budget = SecurityBudget::for_iwork(limits).with_cancel(cancel);
     let mut expansion = IwaExpansionBudget::from_limits(limits);
-    parse_numbers_legacy(content, &mut budget, &mut expansion)
+    parse_numbers_legacy(content, limits, &mut budget, &mut expansion)
 }
 
 fn parse_numbers_structured(
     content: &[u8],
+    limits: &SecurityLimits,
     budget: &mut SecurityBudget,
     expansion: &mut IwaExpansionBudget,
 ) -> Result<NumbersData> {
     let mut warnings: Vec<ProcessingWarning> = Vec::new();
-    let objects = read_iwa_objects(content, budget, expansion, &mut warnings)?;
-    let metadata = extract_metadata_from_zip(content);
+    let objects = read_iwa_objects(content, limits, budget, expansion, &mut warnings)?;
+    let metadata = extract_metadata_from_zip(content, limits)?;
 
     let sheets = document_sheets(&objects, budget, &mut warnings)?;
     let mut tables = Vec::new();
@@ -287,20 +288,22 @@ fn parse_numbers_structured(
 
 fn parse_numbers_legacy(
     content: &[u8],
+    limits: &SecurityLimits,
     budget: &mut SecurityBudget,
     expansion: &mut IwaExpansionBudget,
 ) -> Result<NumbersData> {
     let iwa_paths = collect_iwa_paths(content)?;
-    let metadata = extract_metadata_from_zip(content);
+    let metadata = extract_metadata_from_zip(content, limits)?;
     let mut table_cells = Vec::new();
     let mut other_cells = Vec::new();
     let mut table_seen = std::collections::HashSet::new();
     let mut other_seen = std::collections::HashSet::new();
     let mut warnings: Vec<ProcessingWarning> = Vec::new();
+    let mut archive = open_iwork_zip(content, limits)?;
 
     for path in iwa_paths {
         budget.step()?;
-        let decompressed = match read_iwa_file(content, &path, expansion) {
+        let decompressed = match read_iwa_file(&mut archive, &path, expansion) {
             Ok(decompressed) => decompressed,
             Err(error) if matches!(&error, XbergError::Security { .. }) => return Err(error),
             Err(error) => {
@@ -353,14 +356,16 @@ fn append_legacy_cells(
 
 fn read_iwa_objects(
     content: &[u8],
+    limits: &SecurityLimits,
     budget: &mut SecurityBudget,
     expansion: &mut IwaExpansionBudget,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<IwaObjects> {
     let mut objects: IwaObjects = HashMap::new();
+    let mut archive = open_iwork_zip(content, limits)?;
     for path in collect_iwa_paths(content)? {
         budget.step()?;
-        let decompressed = match read_iwa_file(content, &path, expansion) {
+        let decompressed = match read_iwa_file(&mut archive, &path, expansion) {
             Ok(data) => data,
             Err(error) if matches!(&error, XbergError::Security { .. }) => return Err(error),
             Err(error) => {
@@ -1331,30 +1336,43 @@ impl InternalDocumentExtractor for NumbersExtractor {
         let data = {
             #[cfg(feature = "tokio-runtime")]
             if crate::core::batch_mode::is_batch_mode() {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
                 let content_owned = content.to_vec();
+                let cancel = config.runtime.cancel_token.clone();
                 let limits = config.security_limits.clone().unwrap_or_default();
                 let span = tracing::Span::current();
                 tokio::task::spawn_blocking(move || {
                     let _guard = span.entered();
-                    parse_numbers(&content_owned, &limits)
+                    parse_numbers(&content_owned, &limits, cancel.as_ref())
                 })
                 .await
                 .map_err(|e| crate::error::XbergError::parsing(format!("Numbers extraction task failed: {e}")))??
             } else {
                 let limits = config.security_limits.clone().unwrap_or_default();
-                parse_numbers(content, &limits)?
+                parse_numbers(content, &limits, config.runtime.cancel_token.as_ref())?
             }
 
             #[cfg(not(feature = "tokio-runtime"))]
             {
-                if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                if config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .map(|t| t.is_cancelled())
+                    .unwrap_or(false)
+                {
                     return Err(crate::error::XbergError::Cancelled);
                 }
                 let limits = config.security_limits.clone().unwrap_or_default();
-                parse_numbers(content, &limits)?
+                parse_numbers(content, &limits, config.runtime.cancel_token.as_ref())?
             }
         };
 
@@ -1364,6 +1382,10 @@ impl InternalDocumentExtractor for NumbersExtractor {
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -1781,7 +1803,14 @@ mod tests {
         let mut expansion = IwaExpansionBudget::from_limits(&limits);
         let mut warnings = Vec::new();
 
-        let objects = read_iwa_objects(&archive, &mut budget, &mut expansion, &mut warnings).unwrap();
+        let objects = read_iwa_objects(
+            &archive,
+            &SecurityLimits::default(),
+            &mut budget,
+            &mut expansion,
+            &mut warnings,
+        )
+        .unwrap();
 
         assert!(objects.is_empty());
         assert_eq!(warnings.len(), 1);
@@ -1807,7 +1836,7 @@ mod tests {
             ..SecurityLimits::default()
         };
 
-        let data = parse_numbers(&archive, &limits).unwrap();
+        let data = parse_numbers(&archive, &limits, None).unwrap();
 
         assert_eq!(data.tables.len(), 1);
         assert_eq!(data.tables[0].0, None);

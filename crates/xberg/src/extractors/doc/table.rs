@@ -15,7 +15,7 @@ struct NestedRecord {
     row: usize,
     col: usize,
     cells: Vec<Vec<String>>,
-    scripts: Vec<crate::rendering::table_scripts::CellScriptAnnotation>,
+    scripts: Vec<crate::types::TableCellAnnotation>,
     /// A row end was seen: the paragraphs had the structure of a table.
     structured: bool,
 }
@@ -28,7 +28,7 @@ pub(super) struct PendingTable {
     cell: String,
     columns: usize,
     reserved_cells: usize,
-    scripts: Vec<crate::rendering::table_scripts::CellScriptAnnotation>,
+    scripts: Vec<crate::types::TableCellAnnotation>,
     saw_row_end: bool,
     /// Open nested tables, innermost last, each with its record's index.
     stack: Vec<(PendingTable, usize)>,
@@ -126,11 +126,7 @@ impl PendingTable {
     /// Append a nested table's cells to this table's current cell, joined by
     /// line breaks, so text with no table to hold it survives in the outer
     /// cell. Script annotations move with their text.
-    fn append_flattened(
-        &mut self,
-        cells: &[Vec<String>],
-        scripts: &[crate::rendering::table_scripts::CellScriptAnnotation],
-    ) {
+    fn append_flattened(&mut self, cells: &[Vec<String>], scripts: &[crate::types::TableCellAnnotation]) {
         let mut text = String::new();
         let mut offsets: Vec<Vec<Option<usize>>> = Vec::with_capacity(cells.len());
         for row in cells {
@@ -153,7 +149,10 @@ impl PendingTable {
         }
         let base = if self.cell.is_empty() { 0 } else { self.cell.len() + 1 };
         for script in scripts {
-            let Some(Some(offset)) = offsets.get(script.row).and_then(|row| row.get(script.col)) else {
+            let Some(Some(offset)) = offsets
+                .get(script.row as usize)
+                .and_then(|row| row.get(script.col as usize))
+            else {
                 continue;
             };
             let Some(start) = base
@@ -173,12 +172,11 @@ impl PendingTable {
             let mut annotation = script.annotation.clone();
             annotation.start = start;
             annotation.end = end;
-            self.scripts
-                .push(crate::rendering::table_scripts::CellScriptAnnotation {
-                    row: self.rows.len(),
-                    col: self.row.len(),
-                    annotation,
-                });
+            self.scripts.push(crate::types::TableCellAnnotation {
+                row: self.rows.len() as u32,
+                col: self.row.len() as u32,
+                annotation,
+            });
         }
         if !self.cell.is_empty() {
             self.cell.push('\n');
@@ -196,10 +194,7 @@ impl PendingTable {
     fn take_rows(
         &mut self,
         budget: &mut SecurityBudget,
-    ) -> Result<(
-        Vec<Vec<String>>,
-        Vec<crate::rendering::table_scripts::CellScriptAnnotation>,
-    )> {
+    ) -> Result<(Vec<Vec<String>>, Vec<crate::types::TableCellAnnotation>)> {
         self.end_row(budget)?;
         self.columns = 0;
         self.reserved_cells = 0;
@@ -261,12 +256,11 @@ impl PendingTable {
             let mut annotation = annotation.clone();
             annotation.start = start;
             annotation.end = end;
-            self.scripts
-                .push(crate::rendering::table_scripts::CellScriptAnnotation {
-                    row: self.rows.len(),
-                    col: self.row.len(),
-                    annotation,
-                });
+            self.scripts.push(crate::types::TableCellAnnotation {
+                row: self.rows.len() as u32,
+                col: self.row.len() as u32,
+                annotation,
+            });
         }
     }
 
@@ -335,23 +329,17 @@ impl PendingTable {
 fn emit_table(
     doc: &mut InternalDocument,
     cells: Vec<Vec<String>>,
-    scripts: Vec<crate::rendering::table_scripts::CellScriptAnnotation>,
+    scripts: Vec<crate::types::TableCellAnnotation>,
     parent: Option<NestedParent>,
 ) -> u32 {
+    let cell_annotations = crate::rendering::table_math::validated_annotations(&cells, scripts);
     let table_index = doc.push_table(Table {
         cells,
+        cell_annotations,
         ..Default::default()
     });
     let mut element = InternalElement::text(ElementKind::Table { table_index }, "", 0);
     let mut attributes = AHashMap::new();
-    if !scripts.is_empty() {
-        let encoded =
-            serde_json::to_string(&scripts).expect("table script annotations contain only serializable values");
-        attributes.insert(
-            crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE.to_string(),
-            encoded,
-        );
-    }
     if let Some(parent) = parent {
         let encoded = serde_json::to_string(&parent).expect("a nested table parent is serializable");
         attributes.insert(

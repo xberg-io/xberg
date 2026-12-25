@@ -86,7 +86,7 @@ xberg extract workbook.xlsx --content-format markdown
 xberg extract data.csv --format json
 ```
 
-Pass `--no-cache=true` only when iterating on the same file with different
+Pass `--no-cache` only when iterating on the same file with different
 configs.
 
 ## Config file alternative
@@ -131,15 +131,15 @@ See `../../references/python-api.md` and `../../references/nodejs-api.md` for fu
 
 - **Merged cells** — reconstructed as repeated values across the spanned
   region; the merge is not preserved as metadata.
-- **Rotated tables** — enable `--ocr-auto-rotate true` for image-based
+- **Rotated tables** — enable `--ocr-auto-rotate` for image-based
   PDFs before extraction.
 - **Nested tables** — flattened. Detection succeeds; structural nesting is
   lost.
 - **Multi-page tables** — each page yields a separate `tables[]` entry.
   Stitch by matching column headers if needed.
-- **ONNX Runtime required** — layout and table models are unavailable in
-  WASM builds and on the Android x86_64 emulator; native targets ship
-  full support.
+- **ONNX Runtime required for some models** — TATR, SLANeXT and PP-DocLayout
+  are not available on WASM, iOS, Android or the Ruby Windows gem. WASM (through
+  `detectLayout`), iOS and Android run RT-DETR layout detection through tract.
 
 ## Common failure modes
 

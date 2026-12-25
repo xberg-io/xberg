@@ -5,7 +5,9 @@ use std::sync::Arc;
 use axum::{
     Router,
     extract::DefaultBodyLimit,
-    routing::{delete, get, post, put},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
 };
 use tower_http::{
     catch_panic::CatchPanicLayer,
@@ -17,29 +19,35 @@ use tower_http::{
     trace::{DefaultMakeSpan, DefaultOnFailure, DefaultOnRequest, DefaultOnResponse, TraceLayer},
 };
 
-use crate::{ExtractionConfig, core::ServerConfig, service::ExtractionServiceBuilder};
+use crate::{
+    ExtractionConfig, Result,
+    core::{ServerConfig, server_config::env},
+};
 
 #[cfg(feature = "prometheus")]
 use super::handlers::metrics_handler;
+#[cfg(feature = "api-compat")]
+use super::openweb::{
+    openweb_docling_async_handler, openweb_docling_handler, openweb_docling_result_handler,
+    openweb_docling_status_handler, openweb_external_handler,
+};
 use super::{
     admission::{Admission, RequestBounds},
     auth::ApiAuth,
+    envelope::error_envelope,
+    error::ApiError,
     handlers::{
         cache_clear_handler, cache_manifest_handler, cache_stats_handler, cache_warm_handler, cancel_job_handler,
-        detect_handler, extract_async_handler, extract_handler, formats_handler, health_handler, info_handler,
-        job_status_handler, not_found_handler, version_handler,
+        detect_handler, extract_async_handler, extract_handler, formats_handler, health_handler, job_status_handler,
+        not_found_handler, version_handler,
     },
-    openweb::{
-        openweb_docling_async_handler, openweb_docling_handler, openweb_docling_result_handler,
-        openweb_docling_status_handler, openweb_external_handler,
-    },
+    multipart::MaxFieldBytes,
     readiness::{Readiness, ready_handler},
-    types::{ApiSizeLimits, ApiState},
+    types::{ApiSizeLimits, ApiState, ErrorCode},
 };
 
-/// Environment variable controlling the server's global concurrency limit.
-/// Set to `0` to disable the limit (unbounded concurrent requests).
-const MAX_CONCURRENT_REQUESTS_ENV: &str = "XBERG_MAX_CONCURRENT_REQUESTS";
+/// Environment variable controlling the server's global concurrency limit, named in the logs.
+const MAX_CONCURRENT_REQUESTS_ENV: &str = crate::core::server_config::env::MAX_CONCURRENT_REQUESTS;
 
 /// Resolve the maximum number of requests processed concurrently by the server.
 ///
@@ -47,106 +55,22 @@ const MAX_CONCURRENT_REQUESTS_ENV: &str = "XBERG_MAX_CONCURRENT_REQUESTS";
 /// working set in memory, so a burst of large requests can exhaust RAM and OOM
 /// the process — especially in memory-limited containers. The default caps
 /// concurrency at twice the CPU count (clamped to `[4, 32]`), applying
-/// backpressure instead of unbounded growth. `XBERG_MAX_CONCURRENT_REQUESTS`
+/// backpressure instead of unbounded growth. `max_concurrent_requests`
 /// overrides it; `0` disables the limit for deployments that bound concurrency
 /// upstream (e.g. a reverse proxy or queue).
-fn resolve_max_concurrent_requests() -> usize {
+pub(crate) fn resolve_max_concurrent_requests(server_config: &ServerConfig) -> usize {
     const MIN_DEFAULT: usize = 4;
     const MAX_DEFAULT: usize = 32;
 
-    match std::env::var(MAX_CONCURRENT_REQUESTS_ENV) {
-        Ok(value) => value.trim().parse::<usize>().unwrap_or_else(|_| {
-            tracing::warn!("{MAX_CONCURRENT_REQUESTS_ENV}={value:?} is not a valid usize; using the computed default");
-            (num_cpus::get() * 2).clamp(MIN_DEFAULT, MAX_DEFAULT)
-        }),
-        Err(_) => (num_cpus::get() * 2).clamp(MIN_DEFAULT, MAX_DEFAULT),
-    }
+    server_config
+        .max_concurrent_requests
+        .unwrap_or_else(|| (num_cpus::get() * 2).clamp(MIN_DEFAULT, MAX_DEFAULT))
 }
 
-/// Create the API router with all routes configured.
+/// Build the [`ApiState`] shared by every route, including (behind `feature = "api"`) a fresh
+/// job store.
 ///
-/// This is public to allow users to embed the router in their own applications.
-///
-/// # Arguments
-///
-/// * `config` - Default extraction configuration. Per-request configs override these defaults.
-///
-/// # Examples
-///
-/// ```no_run
-/// use xberg::{ExtractionConfig, api::create_router};
-///
-/// # #[tokio::main]
-/// # async fn main() {
-/// // Create router with default config and size limits
-/// let config = ExtractionConfig::default();
-/// let router = create_router(config);
-/// # }
-/// ```
-#[cfg_attr(alef, alef(skip))]
-pub fn create_router(config: ExtractionConfig) -> Router {
-    create_router_with_limits(config, ApiSizeLimits::default())
-}
-
-/// Create the API router with custom size limits.
-///
-/// This allows fine-grained control over request body and multipart field size limits.
-///
-/// # Arguments
-///
-/// * `config` - Default extraction configuration. Per-request configs override these defaults.
-/// * `limits` - Size limits for request bodies and multipart uploads.
-///
-/// # Examples
-///
-/// ```ignore
-/// use xberg::{ExtractionConfig, api::{create_router_with_limits, ApiSizeLimits}};
-///
-/// # #[tokio::main]
-/// # async fn main() {
-/// // Create router with 50 MB limits
-/// let config = ExtractionConfig::default();
-/// let limits = ApiSizeLimits::from_mb(50, 50);
-/// let router = create_router_with_limits(config, limits);
-/// # }
-/// ```
-///
-/// ```ignore
-/// use xberg::{ExtractionConfig, api::{create_router_with_limits, ApiSizeLimits}};
-/// use tower_http::limit::RequestBodyLimitLayer;
-///
-/// # #[tokio::main]
-/// # async fn main() {
-/// // Custom limits for very large documents (500 MB)
-/// let config = ExtractionConfig::default();
-/// let limits = ApiSizeLimits::from_mb(500, 500);
-/// let router = create_router_with_limits(config, limits);
-/// # }
-/// ```
-#[cfg_attr(alef, alef(skip))]
-pub fn create_router_with_limits(config: ExtractionConfig, limits: ApiSizeLimits) -> Router {
-    create_router_with_limits_and_server_config(config, limits, ServerConfig::default())
-}
-
-/// Create the API router with explicit size limits and authentication settings.
-///
-/// Unlike [`create_router_with_limits`], this never reads `XBERG_API_TOKEN` from the process
-/// environment, so embedders and tests get the same behaviour regardless of it.
-#[cfg_attr(alef, alef(skip))]
-pub fn create_router_with_auth(config: ExtractionConfig, limits: ApiSizeLimits, auth: ApiAuth) -> Router {
-    build_router(
-        config,
-        limits,
-        ServerConfig::default(),
-        resolve_max_concurrent_requests(),
-        auth,
-    )
-}
-
-/// Build the [`ApiState`] shared by every route, including a fresh extraction service and
-/// (behind `feature = "api"`) a fresh job store.
-///
-/// Extracted from [`create_router_with_limits_and_server_config`] so the wiring from
+/// Extracted from [`router_with_readiness`] so the wiring from
 /// `server_config` into `ApiState` — in particular `job_timeout_secs` — is unit-testable
 /// without building a full router.
 ///
@@ -160,8 +84,8 @@ fn build_api_state(
     max_queued_job_bytes: Option<usize>,
 ) -> ApiState {
     // Fallback for embedders that only ever use this built-in router: install the
-    // Prometheus-backed meter provider before the extraction service (and therefore the
-    // `telemetry::metrics::get_metrics()` `OnceLock`) is built below. Callers who construct
+    // Prometheus-backed meter provider before the first extraction initialises the
+    // `telemetry::metrics::get_metrics()` `OnceLock`. Callers who construct
     // their own extraction pipeline outside this router must call
     // `xberg::telemetry::init_prometheus()` themselves, before their first extraction —
     // see that function's doc comment. This call is idempotent, so calling it again here
@@ -169,16 +93,8 @@ fn build_api_state(
     #[cfg(feature = "prometheus")]
     let prometheus_registry = crate::telemetry::init_prometheus();
 
-    let extraction_service_builder = ExtractionServiceBuilder::new().with_tracing();
-    #[cfg(feature = "otel")]
-    let extraction_service_builder = extraction_service_builder.with_metrics();
-    let extraction_service = extraction_service_builder
-        .build()
-        .expect("the built-in extraction service uses a valid concurrency limit");
-
     ApiState {
         default_config: Arc::new(config),
-        extraction_service: Arc::new(std::sync::Mutex::new(extraction_service)),
         #[cfg(feature = "api")]
         job_store: Arc::new(
             super::jobs::JobStore::with_execution_slots(
@@ -188,6 +104,8 @@ fn build_api_state(
         ),
         #[cfg(feature = "api")]
         job_timeout_secs: server_config.job_timeout_secs,
+        allow_local_uri_inputs: server_config.allow_local_uri_inputs,
+        allow_caller_llm_env_credentials: server_config.allow_caller_llm_env_credentials,
         #[cfg(feature = "prometheus")]
         prometheus_registry,
     }
@@ -235,99 +153,105 @@ fn build_cors_layer(server_config: &ServerConfig) -> CorsLayer {
 /// Cap how many extraction requests process concurrently so a burst of large
 /// uploads applies backpressure instead of exhausting memory (#1368), and hold the
 /// extraction routes to the operator's deadline and input limit. Applied to the
-/// extraction and cache-mutating routes only: `/health`, `/ready`, `/info`, `/version` and `/detect`
-/// (a MIME sniff, not an extraction) must keep answering while every slot is busy, or orchestrator
-/// probes fail on a saturated but healthy pod. The cache routes share the slots but take no
-/// deadline, since a model download legitimately runs for minutes. ~keep
+/// extraction and cache-mutating routes only: `/health`, `/ready` and `/v2/version` must keep
+/// answering while every slot is busy, or orchestrator probes fail on a saturated but healthy pod.
+/// `/v2/detect` (a MIME sniff, not an extraction) reads a body, so it takes the deadline and a slot of
+/// a second pool of the same size: it answers while every extraction slot is busy. The cache routes
+/// share the extraction slots but take no deadline, since a model download legitimately runs for
+/// minutes; `/admin/cache/warm` bounds only the read of its body. The two routers are returned apart, since
+/// they take different tokens. ~keep
 fn apply_admission(
     extraction: Router<ApiState>,
+    detect: Router<ApiState>,
     cache: Router<ApiState>,
     max_concurrent_requests: usize,
     bounds: RequestBounds,
-) -> Router<ApiState> {
-    let slots = if max_concurrent_requests > 0 {
+) -> (Router<ApiState>, Router<ApiState>) {
+    let new_slots =
+        || (max_concurrent_requests > 0).then(|| Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests)));
+    if max_concurrent_requests > 0 {
         tracing::info!(
             max_concurrent_requests,
             "API global concurrency limit active (set {MAX_CONCURRENT_REQUESTS_ENV}=0 to disable)"
         );
-        Some(Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests)))
     } else {
         tracing::warn!(
             "API global concurrency limit DISABLED ({MAX_CONCURRENT_REQUESTS_ENV}=0); \
              concurrent requests are unbounded and may exhaust memory under load"
         );
-        None
-    };
-    let layer = |router: Router<ApiState>, timeout, max_inputs| {
+    }
+    let slots = new_slots();
+    let layer = |router: Router<ApiState>, slots, timeout, max_inputs| {
         router.layer(axum::middleware::from_fn_with_state(
             Admission {
-                slots: slots.clone(),
+                slots,
                 timeout,
                 max_inputs,
             },
             super::admission::admit,
         ))
     };
-    layer(extraction, bounds.request_timeout, bounds.max_inputs).merge(layer(cache, None, None))
+    let limited = layer(extraction, slots.clone(), bounds.request_timeout, bounds.max_inputs).merge(layer(
+        detect,
+        new_slots(),
+        bounds.request_timeout,
+        None,
+    ));
+    (limited, layer(cache, slots, None, None))
 }
 
-/// Create the API router with custom size limits and server configuration.
+/// The routes of the REST API with their authentication, limits and CORS policy, for embedding in
+/// another application.
 ///
-/// This function provides full control over request limits, CORS, and server settings via ServerConfig.
+/// The native routes are under `/v2` and the cache and metrics routes under `/admin`; `/health`, `/ready` and the OpenWebUI and Docling routes are
+/// at the root. The OpenWebUI and Docling routes need the `api-compat` feature.
+///
+/// Every setting comes from `server`: the upload limits, request and concurrency limits, job time
+/// limit, CORS origins, API token and admin token. The `/admin` routes answer `403` without an
+/// admin token. No config file is read and no setting is taken from the environment, so call
+/// [`ServerConfig::apply_env_overrides`] first for the `XBERG_*` settings. The router reports
+/// ready at once and ignores [`ServerConfig::warm`]; [`serve`](super::serve) warms models.
 ///
 /// # Arguments
 ///
-/// * `config` - Default extraction configuration. Per-request configs override these defaults.
-/// * `limits` - Size limits for request bodies and multipart uploads.
-/// * `server_config` - Server configuration including host, port, and CORS settings.
+/// * `extraction` - Default extraction configuration. Per-request configs override these defaults.
+/// * `server` - Server configuration. `host` and `port` are unused.
+///
+/// # Errors
+///
+/// Fails when `XBERG_API_TOKEN` is set and `server` holds neither an API token nor
+/// `allow_unauthenticated`.
 ///
 /// # Examples
 ///
-/// Not run as a doctest: `pub(crate)`, so it is unreachable from a downstream crate.
-/// [`create_router_with_limits`] is the public entry point with the same shape
-/// minus the server config.
+/// ```no_run
+/// use xberg::{ExtractionConfig, ServerConfig, api::router};
 ///
-/// ```ignore
-/// use xberg::{ExtractionConfig, api::{create_router_with_limits_and_server_config, ApiSizeLimits}, core::ServerConfig};
-///
-/// # #[tokio::main]
-/// # async fn main() -> xberg::Result<()> {
-/// let extraction_config = ExtractionConfig::default();
-/// let mut server_config = ServerConfig::default();
-/// server_config.cors_origins = vec!["https://example.com".to_string()];
-/// let router = create_router_with_limits_and_server_config(
-///     extraction_config,
-///     ApiSizeLimits::default(),
-///     server_config
-/// );
-/// # Ok(())
-/// # }
+/// let mut server = ServerConfig::default();
+/// server.max_request_body_bytes = 50 * 1024 * 1024;
+/// server.apply_env_overrides()?;
+/// let app = router(ExtractionConfig::default(), server)?;
+/// # Ok::<(), xberg::XbergError>(())
 /// ```
-pub(crate) fn create_router_with_limits_and_server_config(
-    config: ExtractionConfig,
-    limits: ApiSizeLimits,
-    server_config: ServerConfig,
-) -> Router {
-    create_router_with_readiness(config, limits, server_config, Readiness::ready())
+#[cfg_attr(alef, alef(skip))]
+pub fn router(extraction: ExtractionConfig, server: ServerConfig) -> Result<Router> {
+    env::check_unapplied_tokens(&server, &env::process_env)?;
+    Ok(router_with_readiness(extraction, server, Readiness::ready()))
 }
 
-/// Like [`create_router_with_limits_and_server_config`], with `GET /ready` driven by `readiness`.
-pub(crate) fn create_router_with_readiness(
-    config: ExtractionConfig,
-    limits: ApiSizeLimits,
-    server_config: ServerConfig,
+/// [`router`] with the gate that drives `GET /ready`.
+pub(crate) fn router_with_readiness(
+    extraction: ExtractionConfig,
+    server: ServerConfig,
     readiness: Readiness,
 ) -> Router {
-    build_router_with_readiness(
-        config,
-        limits,
-        server_config,
-        resolve_max_concurrent_requests(),
-        ApiAuth::from_env(),
-        readiness,
-    )
+    let limits = ApiSizeLimits::new(server.max_request_body_bytes, server.max_multipart_field_bytes);
+    let max_concurrent_requests = resolve_max_concurrent_requests(&server);
+    let auth = ApiAuth::from_server(&server);
+    build_router_with_readiness(extraction, limits, server, max_concurrent_requests, auth, readiness)
 }
 
+#[cfg(test)]
 fn build_router(
     config: ExtractionConfig,
     limits: ApiSizeLimits,
@@ -353,6 +277,7 @@ fn build_router_with_readiness(
     auth: ApiAuth,
     readiness: Readiness,
 ) -> Router {
+    let bounds = RequestBounds::from_server(&server_config);
     build_router_with_bounds(
         config,
         limits,
@@ -360,7 +285,7 @@ fn build_router_with_readiness(
         max_concurrent_requests,
         auth,
         readiness,
-        RequestBounds::from_env(),
+        bounds,
     )
 }
 
@@ -382,41 +307,57 @@ fn build_router_with_bounds(
 
     let cors_layer = build_cors_layer(&server_config);
 
-    let limited_routes = apply_admission(
+    let extraction_routes = Router::new()
+        .route("/v2/extract", post(extract_handler))
+        .route("/v2/extract-async", post(extract_async_handler));
+    #[cfg(feature = "api-compat")]
+    let extraction_routes = extraction_routes
+        .route("/process", axum::routing::put(openweb_external_handler))
+        .route("/v1/convert/file", post(openweb_docling_handler))
+        .route("/v1/convert/file/async", post(openweb_docling_async_handler));
+
+    let (limited_routes, cache_mutations) = apply_admission(
+        extraction_routes,
+        Router::new().route("/v2/detect", post(detect_handler)),
         Router::new()
-            .route("/extract", post(extract_handler))
-            .route("/extract-async", post(extract_async_handler))
-            .route("/process", put(openweb_external_handler))
-            .route("/v1/convert/file", post(openweb_docling_handler))
-            .route("/v1/convert/file/async", post(openweb_docling_async_handler)),
-        Router::new()
-            .route("/cache/clear", delete(cache_clear_handler))
-            .route("/cache/warm", post(cache_warm_handler)),
+            .route("/admin/cache/clear", delete(cache_clear_handler))
+            .route(
+                "/admin/cache/warm",
+                post(cache_warm_handler).layer(axum::middleware::from_fn(super::admission::read_body_in_time)),
+            ),
         max_concurrent_requests,
         bounds,
     );
 
     let mut protected = Router::new()
         .merge(limited_routes)
-        .route("/jobs/{job_id}", get(job_status_handler).delete(cancel_job_handler))
-        .route("/detect", post(detect_handler))
-        .route("/formats", get(formats_handler))
-        .route("/info", get(info_handler))
-        .route("/version", get(version_handler))
-        .route("/v1/status/poll/{task_id}", get(openweb_docling_status_handler))
-        .route("/v1/result/{task_id}", get(openweb_docling_result_handler))
-        .route("/cache/stats", get(cache_stats_handler))
-        .route("/cache/manifest", get(cache_manifest_handler));
+        .route("/v2/jobs/{job_id}", get(job_status_handler).delete(cancel_job_handler))
+        .route("/v2/formats", get(formats_handler))
+        .route("/v2/version", get(version_handler));
+
+    #[allow(unused_mut)]
+    let mut admin = cache_mutations
+        .route("/admin/cache/stats", get(cache_stats_handler))
+        .route("/admin/cache/manifest", get(cache_manifest_handler));
 
     #[cfg(feature = "api")]
     {
-        protected = protected.route("/openapi.json", get(openapi_schema_handler));
+        protected = protected.route("/v2/openapi.json", get(openapi_schema_handler));
+    }
+
+    #[cfg(feature = "api-compat")]
+    {
+        protected = protected
+            .route("/v1/status/poll/{task_id}", get(openweb_docling_status_handler))
+            .route("/v1/result/{task_id}", get(openweb_docling_result_handler));
     }
 
     #[cfg(feature = "prometheus")]
     {
-        protected = protected.route("/metrics", get(metrics_handler));
+        admin = admin.route("/admin/metrics", get(metrics_handler));
     }
+
+    protected = protected.layer(axum::Extension(MaxFieldBytes(limits.max_multipart_field_bytes)));
 
     // The auth layer is added after the concurrency limit so it runs first: a rejected
     // request never occupies an extraction slot. `/health` and `/ready` stay outside it for probes.
@@ -426,14 +367,56 @@ fn build_router_with_bounds(
         .route("/health", get(health_handler))
         .route("/ready", get(ready_handler).with_state(readiness))
         .merge(protected)
-        .fallback(not_found_handler)
+        .merge(auth.protect_admin(admin))
+        .fallback(not_found_handler);
+
+    apply_outer_layers(router, limits, cors_layer).with_state(state)
+}
+
+/// Put the routes of the MCP HTTP transport behind the layers of the REST server: the outer
+/// limits, then `auth`, then request admission. No cross-origin request is allowed.
+///
+/// The slot and deadline of admission cover a request until its response starts. A call of one of
+/// `self_bounded_tools` leaves them once its body is read, and the MCP server holds it to its own
+/// bounds; see [`super::admission::admit_mcp`].
+#[cfg(feature = "mcp-http")]
+pub(crate) fn harden_mcp_routes(
+    routes: Router,
+    auth: &ApiAuth,
+    limits: ApiSizeLimits,
+    bounds: RequestBounds,
+    max_concurrent_requests: usize,
+    self_bounded_tools: &'static [&'static str],
+) -> Router {
+    let admission = Admission {
+        slots: (max_concurrent_requests > 0).then(|| Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests))),
+        timeout: bounds.request_timeout,
+        max_inputs: None,
+    };
+    let admitted = routes.layer(axum::middleware::from_fn_with_state(
+        (admission, self_bounded_tools),
+        super::admission::admit_mcp,
+    ));
+    apply_outer_layers(auth.protect_mcp(admitted), limits, CorsLayer::new())
+}
+
+/// Wrap every route in the limits, headers and logging of the server.
+///
+/// Each `layer` call wraps the ones above it, so the request id is set before it is propagated
+/// or read by [`error_envelope`], and a panic is answered inside the envelope.
+fn apply_outer_layers<S>(router: Router<S>, limits: ApiSizeLimits, cors: CorsLayer) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    router
         .layer(DefaultBodyLimit::max(limits.max_request_body_bytes))
         .layer(RequestBodyLimitLayer::new(limits.max_request_body_bytes))
-        .layer(cors_layer)
-        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+        .layer(cors)
+        .layer(CatchPanicLayer::custom(panic_response))
+        .layer(axum::middleware::from_fn(error_envelope))
         .layer(PropagateRequestIdLayer::x_request_id())
+        .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
         .layer(CompressionLayer::new())
-        .layer(CatchPanicLayer::new())
         .layer(SetSensitiveHeadersLayer::new(sensitive_credential_headers()))
         // Per-request and per-response events are demoted to DEBUG so the default
         .layer(
@@ -442,9 +425,19 @@ fn build_router_with_bounds(
                 .on_request(DefaultOnRequest::new().level(tracing::Level::DEBUG))
                 .on_response(DefaultOnResponse::new().level(tracing::Level::DEBUG))
                 .on_failure(DefaultOnFailure::new().level(tracing::Level::WARN)),
-        );
+        )
+}
 
-    router.with_state(state)
+/// The response for a request whose handler panicked. The panic payload is never read: it can
+/// hold document content.
+fn panic_response(_payload: Box<dyn std::any::Any + Send + 'static>) -> Response {
+    tracing::error!("API request handler panicked");
+    ApiError::with_message(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::InternalPanic,
+        "internal server error",
+    )
+    .into_response()
 }
 
 /// OpenAPI schema handler.
@@ -498,7 +491,7 @@ mod tests {
         readiness.mark_ready();
         assert_eq!(get("/ready").await, StatusCode::OK);
         assert_eq!(
-            get("/info").await,
+            get("/v2/version").await,
             StatusCode::UNAUTHORIZED,
             "/ready must not open other routes"
         );
@@ -518,11 +511,11 @@ mod tests {
             ApiAuth::default(),
         );
 
-        let stalled_body = Body::from_stream(futures::stream::pending::<Result<Vec<u8>, Infallible>>());
+        let stalled_body = Body::from_stream(futures::stream::pending::<std::result::Result<Vec<u8>, Infallible>>());
         let holder = router.clone().oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/extract")
+                .uri("/v2/extract")
                 .header("content-type", "multipart/form-data; boundary=x")
                 .body(stalled_body)
                 .unwrap(),
@@ -530,7 +523,7 @@ mod tests {
         let holder = tokio::spawn(holder);
         tokio::time::sleep(Duration::from_millis(100)).await;
 
-        for uri in ["/health", "/ready", "/info", "/version"] {
+        for uri in ["/health", "/ready", "/v2/formats", "/v2/version"] {
             let response = tokio::time::timeout(
                 Duration::from_secs(2),
                 router
@@ -548,7 +541,7 @@ mod tests {
             router.clone().oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/extract")
+                    .uri("/v2/extract")
                     .header("content-type", "multipart/form-data; boundary=x")
                     .body(Body::empty())
                     .unwrap(),
@@ -562,13 +555,13 @@ mod tests {
             router.clone().oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/detect")
+                    .uri("/v2/detect")
                     .body(Body::empty())
                     .unwrap(),
             ),
         )
         .await
-        .expect("/detect must not queue behind the extraction limit")
+        .expect("/v2/detect must not queue behind the extraction limit")
         .unwrap();
         assert_ne!(detect.status(), axum::http::StatusCode::OK);
         holder.abort();
@@ -626,6 +619,38 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "mcp-http")]
+    #[tokio::test]
+    async fn should_keep_the_admission_slot_out_of_the_mcp_request_context() {
+        use super::super::admission::AdmissionPermit;
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        async fn probe(permit: Option<axum::Extension<AdmissionPermit>>) -> &'static str {
+            if permit.is_some() {
+                "carried"
+            } else {
+                "held by the layer"
+            }
+        }
+        let router = harden_mcp_routes(
+            Router::new().route("/mcp", get(probe)),
+            &ApiAuth::new(None, false),
+            ApiSizeLimits::default(),
+            RequestBounds::default(),
+            1,
+            &[],
+        );
+
+        let response = router
+            .oneshot(Request::builder().uri("/mcp").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 64).await.unwrap();
+
+        assert_eq!(&body[..], b"held by the layer");
+    }
+
     mod access_control {
         use super::*;
         use axum::{
@@ -675,7 +700,7 @@ mod tests {
                 Some(TOKEN),
             ] {
                 assert_eq!(
-                    status(&router, "GET", "/info", authorization).await,
+                    status(&router, "GET", "/v2/version", authorization).await,
                     StatusCode::UNAUTHORIZED,
                     "{authorization:?}"
                 );
@@ -683,7 +708,7 @@ mod tests {
 
             let response = router
                 .clone()
-                .oneshot(Request::builder().uri("/info").body(Body::empty()).unwrap())
+                .oneshot(Request::builder().uri("/v2/version").body(Body::empty()).unwrap())
                 .await
                 .unwrap();
             assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
@@ -694,7 +719,7 @@ mod tests {
             let router = router(&[], Some(TOKEN));
             for authorization in ["Bearer s3cret-token", "bearer s3cret-token"] {
                 assert_eq!(
-                    status(&router, "GET", "/info", Some(authorization)).await,
+                    status(&router, "GET", "/v2/version", Some(authorization)).await,
                     StatusCode::OK
                 );
             }
@@ -703,7 +728,7 @@ mod tests {
         #[tokio::test]
         async fn accepts_the_token_via_x_api_key_on_protected_routes() {
             let router = router(&[], Some(TOKEN));
-            for uri in ["/info", "/version"] {
+            for uri in ["/v2/formats", "/v2/version"] {
                 let response = router
                     .clone()
                     .oneshot(
@@ -727,7 +752,7 @@ mod tests {
                     .clone()
                     .oneshot(
                         Request::builder()
-                            .uri("/info")
+                            .uri("/v2/version")
                             .header("X-Api-Key", api_key)
                             .body(Body::empty())
                             .unwrap(),
@@ -743,7 +768,7 @@ mod tests {
                 [("X-Api-Key", TOKEN), ("Authorization", "Bearer wrong")],
                 [("X-Api-Key", "wrong"), ("Authorization", "Bearer s3cret-token")],
             ] {
-                let mut request = Request::builder().uri("/info");
+                let mut request = Request::builder().uri("/v2/version");
                 for (name, value) in headers {
                     request = request.header(name, value);
                 }
@@ -762,7 +787,7 @@ mod tests {
             let response = router
                 .oneshot(
                     Request::builder()
-                        .uri("/info")
+                        .uri("/v2/version")
                         .header("X-Api-Key", TOKEN)
                         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
                         .body(Body::empty())
@@ -782,45 +807,169 @@ mod tests {
         #[tokio::test]
         async fn without_a_token_every_route_is_open() {
             let router = router(&[], None);
-            assert_eq!(status(&router, "GET", "/info", None).await, StatusCode::OK);
+            assert_eq!(status(&router, "GET", "/v2/version", None).await, StatusCode::OK);
             assert_eq!(status(&router, "GET", "/health", None).await, StatusCode::OK);
         }
 
+        const ADMIN: &str = "adm1n-token";
+        const ADMIN_BEARER: &str = "Bearer adm1n-token";
+
+        fn admin_router(admin: Option<&str>) -> Router {
+            build_router(
+                ExtractionConfig::default(),
+                ApiSizeLimits::default(),
+                ServerConfig::default(),
+                1,
+                ApiAuth::new(Some(TOKEN), false).with_admin_token(admin),
+            )
+        }
+
+        fn cache_routes() -> [(&'static str, &'static str); 4] {
+            [
+                ("DELETE", "/admin/cache/clear"),
+                ("POST", "/admin/cache/warm"),
+                ("GET", "/admin/cache/stats"),
+                ("GET", "/admin/cache/manifest"),
+            ]
+        }
+
         #[tokio::test]
-        async fn cache_routes_require_the_token() {
-            let router = router(&[], Some(TOKEN));
-            for (method, uri) in [
-                ("DELETE", "/cache/clear"),
-                ("POST", "/cache/warm"),
-                ("GET", "/cache/stats"),
-                ("GET", "/cache/manifest"),
-            ] {
+        async fn admin_routes_take_the_admin_token_only() {
+            let router = admin_router(Some(ADMIN));
+            for (method, uri) in cache_routes() {
                 assert_eq!(
                     status(&router, method, uri, None).await,
                     StatusCode::UNAUTHORIZED,
                     "{method} {uri}"
                 );
+                for credential in ["Bearer s3cret-token", "Bearer wrong"] {
+                    assert_eq!(
+                        status(&router, method, uri, Some(credential)).await,
+                        StatusCode::FORBIDDEN,
+                        "{method} {uri} {credential}"
+                    );
+                }
+            }
+            for uri in ["/admin/cache/stats", "/admin/cache/manifest"] {
                 assert_eq!(
-                    status(&router, method, uri, Some("Bearer wrong")).await,
-                    StatusCode::UNAUTHORIZED,
-                    "{method} {uri}"
+                    status(&router, "GET", uri, Some(ADMIN_BEARER)).await,
+                    StatusCode::OK,
+                    "{uri}"
                 );
             }
             assert_eq!(
-                status(&router, "GET", "/cache/stats", Some("Bearer s3cret-token")).await,
-                StatusCode::OK
+                status(&router, "GET", "/v2/version", Some(ADMIN_BEARER)).await,
+                StatusCode::UNAUTHORIZED
             );
+        }
+
+        const CLEAR_CHILD_CASE: &str = "XBERG_ADMIN_CLEAR_CHILD_CASE";
+
+        #[test]
+        fn the_admin_token_clears_the_cache() {
+            let cache = tempfile::tempdir().expect("cache directory");
+            let module = module_path!().strip_prefix("xberg::").expect("crate module prefix");
+            let test = format!("{module}::admin_clear_child");
+            crate::utils::test_support::run_child_test(&test, CLEAR_CHILD_CASE, cache.path(), |command| {
+                command.env("XBERG_CACHE_DIR", cache.path());
+            });
+        }
+
+        #[tokio::test]
+        #[ignore = "run in an isolated subprocess"]
+        async fn admin_clear_child() {
+            let Some(cache) = crate::utils::test_support::child_test_root(CLEAR_CHILD_CASE) else {
+                return;
+            };
+            std::fs::write(cache.join("entry.msgpack"), b"cached").unwrap();
+
+            let response = admin_router(Some(ADMIN))
+                .oneshot(
+                    Request::builder()
+                        .method("DELETE")
+                        .uri("/admin/cache/clear")
+                        .header(header::AUTHORIZATION, ADMIN_BEARER)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["removed_files"], 1);
+            assert!(!cache.join("entry.msgpack").exists());
+        }
+
+        #[tokio::test]
+        async fn admin_routes_are_forbidden_without_an_admin_token() {
+            let router = admin_router(None);
+            for (method, uri) in cache_routes() {
+                for credential in [None, Some("Bearer s3cret-token"), Some(ADMIN_BEARER)] {
+                    assert_eq!(
+                        status(&router, method, uri, credential).await,
+                        StatusCode::FORBIDDEN,
+                        "{method} {uri} {credential:?}"
+                    );
+                }
+            }
+        }
+
+        #[cfg(feature = "prometheus")]
+        #[tokio::test]
+        async fn admin_metrics_takes_the_admin_token_only() {
+            let router = admin_router(Some(ADMIN));
+            for (credential, expected) in [
+                (None, StatusCode::UNAUTHORIZED),
+                (Some("Bearer s3cret-token"), StatusCode::FORBIDDEN),
+                (Some(ADMIN_BEARER), StatusCode::OK),
+            ] {
+                assert_eq!(
+                    status(&router, "GET", "/admin/metrics", credential).await,
+                    expected,
+                    "{credential:?}"
+                );
+            }
+
+            let disabled = admin_router(None);
+            for credential in [None, Some("Bearer s3cret-token"), Some(ADMIN_BEARER)] {
+                assert_eq!(
+                    status(&disabled, "GET", "/admin/metrics", credential).await,
+                    StatusCode::FORBIDDEN,
+                    "{credential:?}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn the_old_cache_and_metrics_paths_are_gone() {
+            let router = admin_router(Some(ADMIN));
+            for (method, uri) in [
+                ("DELETE", "/cache/clear"),
+                ("DELETE", "/v2/cache/clear"),
+                ("GET", "/v2/cache/stats"),
+                ("GET", "/v2/metrics"),
+            ] {
+                assert_eq!(
+                    status(&router, method, uri, Some(ADMIN_BEARER)).await,
+                    StatusCode::NOT_FOUND,
+                    "{method} {uri}"
+                );
+            }
         }
 
         #[tokio::test]
         async fn cache_mutations_queue_behind_the_concurrency_limit() {
-            let router = router(&[], None);
-            let stalled_body = Body::from_stream(futures::stream::pending::<Result<Vec<u8>, Infallible>>());
+            let router = admin_router(Some(ADMIN));
+            let stalled_body =
+                Body::from_stream(futures::stream::pending::<std::result::Result<Vec<u8>, Infallible>>());
             let holder = tokio::spawn(
                 router.clone().oneshot(
                     Request::builder()
                         .method("POST")
-                        .uri("/extract")
+                        .uri("/v2/extract")
+                        .header(header::AUTHORIZATION, "Bearer s3cret-token")
                         .header("content-type", "multipart/form-data; boundary=x")
                         .body(stalled_body)
                         .unwrap(),
@@ -828,26 +977,23 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
 
-            for (method, uri) in [("DELETE", "/cache/clear"), ("POST", "/cache/warm")] {
-                let queued = tokio::time::timeout(
-                    Duration::from_millis(300),
-                    router
-                        .clone()
-                        .oneshot(Request::builder().method(method).uri(uri).body(Body::empty()).unwrap()),
-                )
-                .await;
+            for (method, uri) in [("DELETE", "/admin/cache/clear"), ("POST", "/admin/cache/warm")] {
+                let request = Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header(header::AUTHORIZATION, ADMIN_BEARER)
+                    .body(Body::empty())
+                    .unwrap();
+                let queued = tokio::time::timeout(Duration::from_millis(300), router.clone().oneshot(request)).await;
                 assert!(queued.is_err(), "{method} {uri} must wait for a free slot");
             }
             holder.abort();
         }
 
         #[tokio::test]
-        async fn extract_openapi_and_metrics_require_the_token() {
+        async fn extract_and_openapi_require_the_token() {
             let router = router(&[], Some(TOKEN));
-            let mut routes = vec![("POST", "/extract"), ("GET", "/openapi.json")];
-            if cfg!(feature = "prometheus") {
-                routes.push(("GET", "/metrics"));
-            }
+            let routes = [("POST", "/v2/extract"), ("GET", "/v2/openapi.json")];
             for (method, uri) in routes {
                 assert_eq!(
                     status(&router, method, uri, None).await,
@@ -861,10 +1007,10 @@ mod tests {
         async fn alternate_methods_and_paths_never_bypass_auth() {
             let router = router(&[], Some(TOKEN));
             for (method, uri) in [
-                ("HEAD", "/info"),
-                ("GET", "/info/"),
-                ("GET", "//info"),
-                ("GET", "/%69nfo"),
+                ("HEAD", "/v2/version"),
+                ("GET", "/v2/version/"),
+                ("GET", "//v2/version"),
+                ("GET", "/v2/%76ersion"),
             ] {
                 assert_ne!(
                     status(&router, method, uri, None).await,
@@ -884,7 +1030,7 @@ mod tests {
                 .oneshot(
                     Request::builder()
                         .method("OPTIONS")
-                        .uri("/info")
+                        .uri("/v2/version")
                         .body(Body::empty())
                         .unwrap(),
                 )
@@ -899,7 +1045,7 @@ mod tests {
             let router = router(&[], Some(TOKEN));
             for authorization in ["Bearer  s3cret-token", "Bearer ", "Bearer"] {
                 assert_eq!(
-                    status(&router, "GET", "/info", Some(authorization)).await,
+                    status(&router, "GET", "/v2/version", Some(authorization)).await,
                     StatusCode::UNAUTHORIZED,
                     "{authorization:?}"
                 );
@@ -913,7 +1059,7 @@ mod tests {
                     .clone()
                     .oneshot(
                         Request::builder()
-                            .uri("/info")
+                            .uri("/v2/version")
                             .header(header::AUTHORIZATION, headers[0])
                             .header(header::AUTHORIZATION, headers[1])
                             .body(Body::empty())
@@ -928,12 +1074,13 @@ mod tests {
         #[tokio::test]
         async fn unauthenticated_requests_do_not_wait_for_a_slot() {
             let router = router(&[], Some(TOKEN));
-            let stalled_body = Body::from_stream(futures::stream::pending::<Result<Vec<u8>, Infallible>>());
+            let stalled_body =
+                Body::from_stream(futures::stream::pending::<std::result::Result<Vec<u8>, Infallible>>());
             let holder = tokio::spawn(
                 router.clone().oneshot(
                     Request::builder()
                         .method("POST")
-                        .uri("/extract")
+                        .uri("/v2/extract")
                         .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
                         .header("content-type", "multipart/form-data; boundary=x")
                         .body(stalled_body)
@@ -942,7 +1089,7 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
 
-            let rejected = tokio::time::timeout(Duration::from_secs(2), status(&router, "POST", "/extract", None))
+            let rejected = tokio::time::timeout(Duration::from_secs(2), status(&router, "POST", "/v2/extract", None))
                 .await
                 .expect("an unauthenticated request must not queue behind the held slot");
             assert_eq!(rejected, StatusCode::UNAUTHORIZED);
@@ -965,7 +1112,7 @@ mod tests {
                 .oneshot(
                     Request::builder()
                         .method("POST")
-                        .uri("/extract")
+                        .uri("/v2/extract")
                         .header(header::ORIGIN, "https://app.example.com")
                         .body(Body::empty())
                         .unwrap(),
@@ -982,7 +1129,7 @@ mod tests {
                 .clone()
                 .oneshot(
                     Request::builder()
-                        .uri("/info")
+                        .uri("/v2/version")
                         .header(header::ORIGIN, "https://evil.example")
                         .body(Body::empty())
                         .unwrap(),
@@ -998,7 +1145,7 @@ mod tests {
                 .oneshot(
                     Request::builder()
                         .method("OPTIONS")
-                        .uri("/extract")
+                        .uri("/v2/extract")
                         .header(header::ORIGIN, origin)
                         .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
                         .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "authorization")
@@ -1038,33 +1185,58 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_create_router() {
-        let config = ExtractionConfig::default();
-        let _router = create_router(config);
-    }
+    #[tokio::test]
+    async fn should_take_the_token_cors_origins_and_upload_limit_from_the_server_config() {
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode, header},
+        };
+        use tower::ServiceExt;
 
-    #[test]
-    fn test_router_has_routes() {
-        use std::mem::size_of_val;
-        let config = ExtractionConfig::default();
-        let router = create_router(config);
-        assert!(size_of_val(&router) > 0);
-    }
+        let app = router(
+            ExtractionConfig::default(),
+            ServerConfig {
+                api_token: Some("s3cret-token".to_string()),
+                cors_origins: vec!["https://app.example.com".to_string()],
+                max_request_body_bytes: 1024,
+                ..ServerConfig::default()
+            },
+        )
+        .expect("valid server configuration");
+        let send = |request: Request<Body>| app.clone().oneshot(request);
 
-    #[test]
-    fn test_create_router_with_limits() {
-        let config = ExtractionConfig::default();
-        let limits = ApiSizeLimits::from_mb(50, 50);
-        let _router = create_router_with_limits(config, limits);
-    }
+        let anonymous = send(Request::builder().uri("/v2/version").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
 
-    #[test]
-    fn test_create_router_with_server_config() {
-        let extraction_config = ExtractionConfig::default();
-        let limits = ApiSizeLimits::from_mb(100, 100);
-        let server_config = ServerConfig::default();
-        let _router = create_router_with_limits_and_server_config(extraction_config, limits, server_config);
+        let cross_origin = send(
+            Request::builder()
+                .uri("/health")
+                .header(header::ORIGIN, "https://app.example.com")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            cross_origin.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            "https://app.example.com"
+        );
+
+        let oversized = send(
+            Request::builder()
+                .method("POST")
+                .uri("/v2/extract")
+                .header(header::AUTHORIZATION, "Bearer s3cret-token")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::CONTENT_LENGTH, "2048")
+                .body(Body::from(vec![b' '; 2048]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[cfg(feature = "api")]
@@ -1076,6 +1248,66 @@ mod tests {
         };
         let state = build_api_state(ExtractionConfig::default(), &server_config, 0, None);
         assert_eq!(state.job_timeout_secs, 42);
+    }
+
+    #[test]
+    fn build_api_state_copies_the_caller_access_settings_from_server_config() {
+        let server_config = ServerConfig {
+            allow_local_uri_inputs: true,
+            allow_caller_llm_env_credentials: true,
+            ..ServerConfig::default()
+        };
+
+        let state = build_api_state(ExtractionConfig::default(), &server_config, 0, None);
+        assert!(state.allow_local_uri_inputs);
+        assert!(state.allow_caller_llm_env_credentials);
+
+        let closed = build_api_state(ExtractionConfig::default(), &ServerConfig::default(), 0, None);
+        assert!(!closed.allow_local_uri_inputs);
+        assert!(!closed.allow_caller_llm_env_credentials);
+    }
+
+    const ROUTER_ENV_CHILD_CASE: &str = "XBERG_ROUTER_ENV_CHILD_CASE";
+
+    #[test]
+    fn should_refuse_an_unapplied_environment_token_and_never_read_it() {
+        let module = module_path!().strip_prefix("xberg::").expect("crate module prefix");
+        let test = format!("{module}::router_environment_child");
+        crate::utils::test_support::run_child_test(&test, ROUTER_ENV_CHILD_CASE, "token", |command| {
+            command.env("XBERG_API_TOKEN", "s3cret-token");
+        });
+    }
+
+    #[tokio::test]
+    #[ignore = "run in an isolated subprocess"]
+    async fn router_environment_child() {
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use tower::ServiceExt;
+
+        if crate::utils::test_support::child_test_root(ROUTER_ENV_CHILD_CASE).is_none() {
+            return;
+        }
+
+        let error = router(ExtractionConfig::default(), ServerConfig::default())
+            .expect_err("the token was not applied")
+            .to_string();
+        assert!(
+            error.starts_with("Validation error: XBERG_API_TOKEN is set but"),
+            "{error}"
+        );
+        assert!(!error.contains("s3cret-token"), "{error}");
+
+        let opted_out = ServerConfig {
+            allow_unauthenticated: true,
+            ..ServerConfig::default()
+        };
+        let response = router(ExtractionConfig::default(), opted_out)
+            .expect("an opt-out needs no token")
+            .oneshot(Request::builder().uri("/v2/version").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
     }
 
     #[cfg(feature = "api")]
@@ -1098,64 +1330,17 @@ mod tests {
     }
 
     #[test]
-    fn test_server_config_cors_handling() {
-        let extraction_config = ExtractionConfig::default();
-        let limits = ApiSizeLimits::default();
-        let server_config = ServerConfig {
-            cors_origins: vec!["https://example.com".to_string()],
-            ..Default::default()
+    fn resolve_max_concurrent_requests_takes_the_configured_limit_or_a_bounded_default() {
+        let resolve = |max_concurrent_requests| {
+            resolve_max_concurrent_requests(&ServerConfig {
+                max_concurrent_requests,
+                ..ServerConfig::default()
+            })
         };
-        let _router = create_router_with_limits_and_server_config(extraction_config, limits, server_config);
-    }
 
-    const MAX_CONCURRENCY_CASE: &str = "XBERG_API_MAX_CONCURRENCY_TEST_CASE";
-    const MAX_CONCURRENCY_CHILD: &str = "api::router::tests::resolve_max_concurrent_requests_child";
-
-    #[test]
-    fn resolve_max_concurrent_requests_honors_env_and_defaults() {
-        for (case, value) in [
-            ("explicit", Some("7")),
-            ("disabled", Some("0")),
-            ("invalid", Some("not-a-number")),
-            ("unset", None),
-        ] {
-            crate::utils::test_support::run_child_test(MAX_CONCURRENCY_CHILD, MAX_CONCURRENCY_CASE, case, |command| {
-                match value {
-                    Some(value) => command.env(MAX_CONCURRENT_REQUESTS_ENV, value),
-                    None => command.env_remove(MAX_CONCURRENT_REQUESTS_ENV),
-                };
-            });
-        }
-    }
-
-    #[test]
-    #[ignore = "run in an isolated subprocess by the max-concurrency test"]
-    fn resolve_max_concurrent_requests_child() {
-        let Some(case) = crate::utils::test_support::child_test_root(MAX_CONCURRENCY_CASE) else {
-            return;
-        };
-        let (value, expected) = match case.to_str() {
-            Some("explicit") => (Some("7"), Some(7)),
-            Some("disabled") => (Some("0"), Some(0)),
-            Some("invalid") => (Some("not-a-number"), None),
-            Some("unset") => (None, None),
-            _ => panic!("unknown max-concurrency test case"),
-        };
-        let actual_env = std::env::var_os(MAX_CONCURRENT_REQUESTS_ENV);
-        assert!(
-            actual_env.as_deref() == value.map(std::ffi::OsStr::new),
-            "wrong input for {case:?}"
-        );
-
-        let actual = resolve_max_concurrent_requests();
-        if let Some(expected) = expected {
-            assert_eq!(actual, expected, "wrong limit for {case:?}");
-        } else {
-            assert!(
-                (4..=32).contains(&actual),
-                "fallback for {case:?} must be bounded, got {actual}"
-            );
-        }
+        assert_eq!(resolve(Some(7)), 7);
+        assert_eq!(resolve(Some(0)), 0);
+        assert!((4..=32).contains(&resolve(None)));
     }
 
     #[tokio::test]
@@ -1189,10 +1374,10 @@ mod tests {
             }
         };
 
-        assert_eq!(post("/extract", 2).await, StatusCode::OK);
-        assert_eq!(post("/extract", 3).await, StatusCode::BAD_REQUEST);
-        assert_eq!(post("/extract-async", 2).await, StatusCode::ACCEPTED);
-        assert_eq!(post("/extract-async", 3).await, StatusCode::BAD_REQUEST);
+        assert_eq!(post("/v2/extract", 2).await, StatusCode::OK);
+        assert_eq!(post("/v2/extract", 3).await, StatusCode::BAD_REQUEST);
+        assert_eq!(post("/v2/extract-async", 2).await, StatusCode::ACCEPTED);
+        assert_eq!(post("/v2/extract-async", 3).await, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -1206,7 +1391,7 @@ mod tests {
             ApiSizeLimits::default(),
             ServerConfig::default(),
             2,
-            ApiAuth::default(),
+            ApiAuth::default().with_admin_token(Some("adm1n")),
             Readiness::ready(),
             RequestBounds {
                 request_timeout: Some(Duration::from_millis(100)),
@@ -1214,22 +1399,162 @@ mod tests {
             },
         );
         let stalled = |uri: &'static str| {
-            let body = Body::from_stream(futures::stream::pending::<Result<Vec<u8>, Infallible>>());
+            let body = Body::from_stream(futures::stream::pending::<std::result::Result<Vec<u8>, Infallible>>());
             Request::builder()
                 .method("POST")
                 .uri(uri)
+                .header("authorization", "Bearer adm1n")
                 .header("content-type", "application/json")
                 .body(body)
                 .unwrap()
         };
 
-        let extraction = tokio::time::timeout(Duration::from_secs(5), router.clone().oneshot(stalled("/extract")))
+        let extraction = tokio::time::timeout(Duration::from_secs(5), router.clone().oneshot(stalled("/v2/extract")))
             .await
-            .expect("the deadline must answer /extract")
+            .expect("the deadline must answer /v2/extract")
             .unwrap();
         assert_eq!(extraction.status(), StatusCode::GATEWAY_TIMEOUT);
-        let cache = tokio::time::timeout(Duration::from_millis(500), router.oneshot(stalled("/cache/warm"))).await;
-        assert!(cache.is_err(), "/cache/warm must not take the request deadline");
+        let cache =
+            tokio::time::timeout(Duration::from_millis(500), router.oneshot(stalled("/admin/cache/warm"))).await;
+        assert!(cache.is_err(), "/admin/cache/warm must not take the request deadline");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_bound_the_body_read_of_cache_warm() {
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use std::convert::Infallible;
+        use tower::ServiceExt;
+
+        let router = build_router_with_bounds(
+            ExtractionConfig::default(),
+            ApiSizeLimits::default(),
+            ServerConfig::default(),
+            1,
+            ApiAuth::default().with_admin_token(Some("adm1n")),
+            Readiness::ready(),
+            RequestBounds::default(),
+        );
+        let request = Request::builder()
+            .method("POST")
+            .uri("/admin/cache/warm")
+            .header("authorization", "Bearer adm1n")
+            .header("content-type", "application/json")
+            .body(Body::from_stream(futures::stream::pending::<
+                std::result::Result<Vec<u8>, Infallible>,
+            >()))
+            .unwrap();
+
+        let response = router.oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_refuse_detection_requests_beyond_the_detection_slots() {
+        use super::super::admission::{AdmissionPermit, run_holding_admission};
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use std::time::Duration;
+        use tower::ServiceExt;
+
+        /// Keeps its slot after the deadline has answered the request.
+        async fn hold(permit: Option<axum::Extension<AdmissionPermit>>) {
+            let permit = permit.map(|axum::Extension(permit)| permit);
+            let _never_finishes = run_holding_admission(permit, std::future::pending::<()>()).await;
+        }
+
+        let (router, _) = apply_admission(
+            Router::new().route("/v2/extract", post(|| async {})),
+            Router::new().route("/v2/detect", post(hold)),
+            Router::new(),
+            1,
+            RequestBounds {
+                request_timeout: Some(Duration::from_millis(100)),
+                ..RequestBounds::default()
+            },
+        );
+        let router = router.with_state(build_api_state(
+            ExtractionConfig::default(),
+            &ServerConfig::default(),
+            1,
+            None,
+        ));
+        let post_to = |uri: &'static str| {
+            let router = router.clone();
+            async move {
+                let request = Request::builder().method("POST").uri(uri).body(Body::empty()).unwrap();
+                router.oneshot(request).await.unwrap().status()
+            }
+        };
+
+        assert_eq!(post_to("/v2/detect").await, StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(post_to("/v2/detect").await, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(post_to("/v2/extract").await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn should_refuse_more_than_64_inputs_by_default() {
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use tower::ServiceExt;
+
+        let router = build_router_with_bounds(
+            ExtractionConfig::default(),
+            ApiSizeLimits::default(),
+            ServerConfig::default(),
+            1,
+            ApiAuth::default(),
+            Readiness::ready(),
+            RequestBounds::default(),
+        );
+        let inputs = vec![r#"{"kind":"text","text":"a","mime_type":"text/plain"}"#; 65].join(",");
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v2/extract")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"inputs":[{inputs}]}}"#)))
+            .unwrap();
+
+        let response = router.oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error_body(response).await.message,
+            "Validation error: Too many inputs: 65 exceeds the limit of 64 per request"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_apply_the_default_deadline_to_a_body_that_does_not_end() {
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use std::convert::Infallible;
+        use tower::ServiceExt;
+
+        let router = build_router_with_bounds(
+            ExtractionConfig::default(),
+            ApiSizeLimits::default(),
+            ServerConfig::default(),
+            1,
+            ApiAuth::default(),
+            Readiness::ready(),
+            RequestBounds::default(),
+        );
+        for (uri, content_type) in [
+            ("/v2/extract", "application/json"),
+            ("/v2/detect", "multipart/form-data; boundary=x"),
+        ] {
+            let body = Body::from_stream(futures::stream::pending::<std::result::Result<Vec<u8>, Infallible>>());
+            let request = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", content_type)
+                .body(body)
+                .unwrap();
+            let started = tokio::time::Instant::now();
+
+            let response = router.clone().oneshot(request).await.unwrap();
+
+            assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT, "{uri}");
+            assert_eq!(started.elapsed().as_secs(), 300, "{uri}");
+        }
     }
 
     const DOC_SLOT_DEADLINE_CASE: &str = "XBERG_DOCUMENT_SLOT_DEADLINE_CASE";
@@ -1327,6 +1652,11 @@ mod tests {
         if crate::utils::test_support::child_test_root(DOC_SLOT_DEADLINE_CASE).is_none() {
             return;
         }
+        crate::configure_runtime(&crate::core::config::ConcurrencyConfig {
+            max_threads: Some(1),
+            max_concurrent_ocr: None,
+        })
+        .expect("one document slot");
         let probe = Arc::new(DocumentSlotProbe {
             calls: AtomicUsize::new(0),
             entered: AtomicBool::new(false),
@@ -1335,11 +1665,7 @@ mod tests {
         crate::plugins::register_post_processor(Arc::new(DocumentSlotProbeHandle(Arc::clone(&probe)))).unwrap();
         let hold_config = ExtractionConfig {
             use_cache: false,
-            extraction_timeout_secs: None,
-            concurrency: Some(crate::core::config::ConcurrencyConfig {
-                max_threads: Some(1),
-                ..Default::default()
-            }),
+            extraction_timeout_secs: 0,
             postprocessor: Some(crate::core::config::PostProcessorConfig {
                 enabled_processors: Some(vec!["document-slot-deadline-probe".into()]),
                 ..Default::default()
@@ -1376,7 +1702,7 @@ mod tests {
             router.oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/extract")
+                    .uri("/v2/extract")
                     .header("content-type", "application/json")
                     .body(Body::from(
                         r#"{"inputs":[{"kind":"text","text":"wait document-slot-probe","mime_type":"text/plain"}]}"#,
@@ -1410,5 +1736,296 @@ mod tests {
             1,
             "the timed-out request must not start once the document slot frees"
         );
+    }
+
+    #[tokio::test]
+    async fn should_serve_the_native_routes_under_v2_only() {
+        use axum::{body::Body, http::Request, http::StatusCode};
+        use tower::ServiceExt;
+
+        let router = router(ExtractionConfig::default(), ServerConfig::default()).expect("valid server configuration");
+        let status = |method: &'static str, uri: &'static str, body: &'static str| {
+            let router = router.clone();
+            async move {
+                let request = Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap();
+                router.oneshot(request).await.unwrap().status()
+            }
+        };
+        let input = r#"{"inputs":[{"kind":"text","text":"a","mime_type":"text/plain"}]}"#;
+
+        assert_eq!(status("POST", "/v2/extract", input).await, StatusCode::OK);
+        assert_eq!(status("POST", "/v2/extract-async", input).await, StatusCode::ACCEPTED);
+        for uri in ["/v2/formats", "/v2/version", "/v2/openapi.json", "/health"] {
+            assert_eq!(status("GET", uri, "").await, StatusCode::OK, "{uri}");
+        }
+
+        for (method, uri) in [
+            ("POST", "/extract"),
+            ("POST", "/extract-async"),
+            ("POST", "/jobs/some-job"),
+            ("POST", "/detect"),
+            ("GET", "/formats"),
+            ("GET", "/version"),
+            ("GET", "/openapi.json"),
+            ("GET", "/cache/stats"),
+            ("GET", "/cache/manifest"),
+            ("POST", "/cache/warm"),
+            ("DELETE", "/cache/clear"),
+            ("GET", "/metrics"),
+            ("GET", "/info"),
+            ("GET", "/v2/info"),
+            ("GET", "/v2/health"),
+            ("POST", "/v2/process"),
+        ] {
+            assert_eq!(
+                status(method, uri, input).await,
+                StatusCode::NOT_FOUND,
+                "{method} {uri}"
+            );
+        }
+
+        // Without an admin token the admin routes are refused rather than absent.
+        assert_eq!(status("GET", "/admin/cache/stats", "").await, StatusCode::FORBIDDEN);
+
+        // An unknown job is a 404 too, so the job route is identified by the method it refuses.
+        assert_eq!(
+            status("POST", "/v2/jobs/some-job", "").await,
+            StatusCode::METHOD_NOT_ALLOWED
+        );
+        for (method, uri) in [
+            ("PUT", "/process"),
+            ("POST", "/v1/convert/file"),
+            ("POST", "/v1/convert/file/async"),
+        ] {
+            assert_eq!(
+                status(method, uri, "").await != StatusCode::NOT_FOUND,
+                cfg!(feature = "api-compat"),
+                "{method} {uri}"
+            );
+        }
+    }
+
+    async fn error_body(response: axum::response::Response) -> crate::api::ErrorResponse {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        serde_json::from_slice(&bytes).expect("an error response carries an ErrorResponse body")
+    }
+
+    #[tokio::test]
+    async fn error_bodies_carry_the_request_id_of_the_response() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        let router = build_router(
+            ExtractionConfig::default(),
+            ApiSizeLimits::default(),
+            ServerConfig::default(),
+            1,
+            ApiAuth::new(Some("s3cret-token"), false),
+        );
+
+        for (uri, code) in [
+            ("/no-such-route", ErrorCode::NotFound),
+            ("/v2/version", ErrorCode::Unauthorized),
+        ] {
+            for sent in [None, Some("abc")] {
+                let mut request = Request::builder().uri(uri);
+                if let Some(id) = sent {
+                    request = request.header("x-request-id", id);
+                }
+                let response = router
+                    .clone()
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                let header = response.headers()["x-request-id"].to_str().unwrap().to_owned();
+                let body = error_body(response).await;
+
+                assert_eq!(body.code, code, "{uri}");
+                assert_eq!(body.request_id.as_deref(), Some(header.as_str()), "{uri}");
+                if let Some(id) = sent {
+                    assert_eq!(header, id, "{uri}");
+                }
+            }
+        }
+    }
+
+    fn small_field_router() -> Router {
+        let limits = ApiSizeLimits {
+            max_request_body_bytes: 1 << 20,
+            max_multipart_field_bytes: 1024,
+        };
+        build_router(
+            ExtractionConfig::default(),
+            limits,
+            ServerConfig::default(),
+            1,
+            ApiAuth::default(),
+        )
+    }
+
+    async fn post_multipart_field(uri: &str, name: &str, value: &str) -> axum::response::Response {
+        post_multipart_fields(uri, &[(name, value.as_bytes())]).await
+    }
+
+    /// A `config` field is sent as text; every other field as a `text/plain` file.
+    async fn post_multipart_fields(uri: &str, fields: &[(&str, &[u8])]) -> axum::response::Response {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        let mut body = Vec::new();
+        for (name, value) in fields {
+            let filename = if *name == "config" {
+                ""
+            } else {
+                "; filename=\"a.txt\"\r\nContent-Type: text/plain"
+            };
+            body.extend_from_slice(
+                format!("--b\r\nContent-Disposition: form-data; name=\"{name}\"{filename}\r\n\r\n").as_bytes(),
+            );
+            body.extend_from_slice(value);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(b"--b--\r\n");
+        let request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "multipart/form-data; boundary=b")
+            .body(Body::from(body))
+            .unwrap();
+        small_field_router().oneshot(request).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_multipart_text_field_that_is_not_utf8_is_answered_with_400() {
+        let response = post_multipart_fields("/v2/extract", &[("config", b"{\xff}")]).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body = error_body(response).await;
+        assert_eq!(body.code, ErrorCode::Validation);
+        assert_eq!(
+            body.message,
+            "Validation error: invalid utf-8 sequence of 1 bytes from index 1"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_multipart_text_field_may_start_with_a_byte_order_mark() {
+        let config = "\u{feff}{\"use_cache\":false}";
+        let response = post_multipart_fields("/v2/extract", &[("file", b"text"), ("config", config.as_bytes())]).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_multipart_field_over_the_field_limit_is_answered_with_413() {
+        let oversized = "a".repeat(2048);
+        let padded_config = format!("{{\"use_cache\":false{}}}", " ".repeat(2048));
+        let mut cases = vec![
+            ("/v2/extract", "file", &oversized),
+            ("/v2/extract-async", "file", &oversized),
+            ("/v2/detect", "file", &oversized),
+            ("/v2/extract", "config", &padded_config),
+        ];
+        if cfg!(feature = "api-compat") {
+            cases.extend([
+                ("/v1/convert/file", "files", &oversized),
+                ("/v1/convert/file/async", "files", &oversized),
+                ("/v1/convert/file", "config", &padded_config),
+            ]);
+        }
+        for (uri, name, value) in cases {
+            let response = post_multipart_field(uri, name, value).await;
+            assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "{uri} {name}");
+            let body = error_body(response).await;
+            assert_eq!(body.code, ErrorCode::PayloadTooLarge, "{uri} {name}");
+            assert_eq!(
+                body.message,
+                format!("multipart field '{name}' exceeds the limit of 1024 bytes"),
+                "{uri}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_multipart_field_within_the_field_limit_is_accepted() {
+        for size in [512, 1024] {
+            let value = "a".repeat(size);
+            let mut cases = vec![("/v2/extract", "file"), ("/v2/detect", "file")];
+            if cfg!(feature = "api-compat") {
+                cases.push(("/v1/convert/file", "files"));
+            }
+            for (uri, name) in cases {
+                let response = post_multipart_field(uri, name, &value).await;
+                assert_eq!(response.status(), StatusCode::OK, "{uri} {size}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_oversized_body_and_a_wrong_method_get_json_errors() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        let limits = ApiSizeLimits {
+            max_request_body_bytes: 16,
+            ..ApiSizeLimits::default()
+        };
+        let router = build_router(
+            ExtractionConfig::default(),
+            limits,
+            ServerConfig::default(),
+            1,
+            ApiAuth::default(),
+        );
+
+        let oversized = Request::builder()
+            .method("POST")
+            .uri("/v2/detect")
+            .header("content-length", "64")
+            .body(Body::from(vec![b'x'; 64]))
+            .unwrap();
+        let response = router.clone().oneshot(oversized).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let header = response.headers()["x-request-id"].to_str().unwrap().to_owned();
+        let body = error_body(response).await;
+        assert_eq!(body.code, ErrorCode::PayloadTooLarge);
+        assert_eq!(body.message, "request body exceeds the configured limit");
+        assert_eq!(body.request_id, Some(header));
+
+        let wrong_method = Request::builder().uri("/v2/extract").body(Body::empty()).unwrap();
+        let response = router.oneshot(wrong_method).await.unwrap();
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert!(response.headers().contains_key("allow"));
+        assert_eq!(error_body(response).await.code, ErrorCode::MethodNotAllowed);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_handler_gets_a_fixed_json_error() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        async fn panics() -> &'static str {
+            panic!("sentinel")
+        }
+        let router: Router = apply_outer_layers(
+            Router::new().route("/panics", get(panics)),
+            ApiSizeLimits::default(),
+            CorsLayer::new(),
+        );
+
+        let response = router
+            .oneshot(Request::builder().uri("/panics").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("sentinel"));
+        let body: crate::api::ErrorResponse = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body.code, ErrorCode::InternalPanic);
+        assert_eq!(body.message, "internal server error");
+        assert!(body.request_id.is_some());
     }
 }

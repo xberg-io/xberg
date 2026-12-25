@@ -12,6 +12,8 @@ pub(in crate::extractors::pdf) fn render_mixed_plain_pages(
     documents: &ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
     format: &crate::core::config::OutputFormat,
 ) {
+    // This is rendering, not recovery: the accepted transcript spells its tables as Markdown, which
+    // only Plain output has to undo. Every other format keeps the transcript's words as they are. ~keep
     if method != crate::types::ExtractionMethod::Mixed || *format != crate::core::config::OutputFormat::Plain {
         return;
     }

@@ -40,7 +40,13 @@ pub(super) fn visible_text_over_picture(
         return None;
     }
     let budget = super::ocr::preview_byte_limit(config);
-    let cancelled = || config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled());
+    let cancelled = || {
+        config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+    };
     let Ok(Some(rasters)) = xberg_native_pdf::rendering::render_text_ink_rasters(
         document,
         page_index,

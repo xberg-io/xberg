@@ -1,7 +1,38 @@
 use std::collections::HashSet;
 use std::io::{Read, Seek};
 
-use calamine::{Cell, Data, ExcelDateTime, Range};
+use calamine::{Cell, Data, ExcelDateTime, ExcelDateTimeType, Range};
+
+/// The serial of the day after 9999-12-31, where the calendar ends, in the 1900 and 1904 date systems.
+const DAY_AFTER_LAST_1900: f64 = 2_958_466.0;
+const DAY_AFTER_LAST_1904: f64 = 2_957_004.0;
+
+/// A date or time rounded to the nearest second, halves up, for showing with whole seconds.
+///
+/// The rounding is done on the serial so that calamine's own millisecond rounding cannot add a second
+/// one, and it stops at 9999-12-31 23:59:59. NaN and serials past the calendar are returned as stored.
+pub(super) fn round_to_second(dt: &ExcelDateTime) -> ExcelDateTime {
+    let serial = dt.as_f64();
+    if serial.is_nan() {
+        return *dt;
+    }
+    // The date system is not exposed, but a value equal to one built with the 1904 flag is in that system.
+    let is_1904 = *dt == ExcelDateTime::new(serial, ExcelDateTimeType::DateTime, true);
+    let day_after_last = if is_1904 {
+        DAY_AFTER_LAST_1904
+    } else {
+        DAY_AFTER_LAST_1900
+    };
+    if serial >= day_after_last {
+        return *dt;
+    }
+    // Near year 9999 a serial is only exact to about 40 microseconds, so a half second can be held as
+    // that much less; the 50 microseconds over the half keep it rounding up.
+    let seconds = (serial * 86_400.0 + 0.500_05)
+        .floor()
+        .min(day_after_last * 86_400.0 - 1.0);
+    ExcelDateTime::new(seconds / 86_400.0, ExcelDateTimeType::DateTime, is_1904)
+}
 
 // ~keep: Calamine retains only the duration flag, so other kinds must be inferred from the serial.
 pub(super) fn format_excel_datetime(dt: &ExcelDateTime) -> String {
@@ -12,7 +43,7 @@ pub(super) fn format_excel_datetime(dt: &ExcelDateTime) -> String {
         return format!("{sign}{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
     }
     let serial = dt.as_f64();
-    let (year, month, day, hour, min, sec, _milli) = dt.to_ymd_hms_milli();
+    let (year, month, day, hour, min, sec, _milli) = round_to_second(dt).to_ymd_hms_milli();
     if (0.0..1.0).contains(&serial) {
         format!("{hour:02}:{min:02}:{sec:02}")
     } else if serial.fract() == 0.0 {

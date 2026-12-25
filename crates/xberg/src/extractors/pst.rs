@@ -7,6 +7,7 @@ use crate::extractors::SyncExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::metadata::PstMetadata;
+use crate::types::metadata_keys;
 use crate::types::{FormatMetadata, Metadata};
 use async_trait::async_trait;
 #[cfg(feature = "tokio-runtime")]
@@ -50,8 +51,9 @@ impl Plugin for PstExtractor {
 
 impl SyncExtractor for PstExtractor {
     fn extract_sync(&self, content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+        let limits = config.security_limits.clone().unwrap_or_default();
         let (messages, processing_warnings) =
-            crate::extraction::pst::extract_pst_messages(content, config.cancel_token.as_ref())?;
+            crate::extraction::pst::extract_pst_messages(content, &limits, config.runtime.cancel_token.as_ref())?;
 
         Ok(build_pst_document(&messages, processing_warnings, mime_type))
     }
@@ -84,13 +86,41 @@ fn build_pst_document(
     };
 
     doc.metadata.additional.insert(
-        std::borrow::Cow::Borrowed("message_count"),
+        std::borrow::Cow::Borrowed(metadata_keys::MESSAGE_COUNT),
         serde_json::json!(messages.len()),
     );
 
     merge_pst_warnings(&mut doc, processing_warnings);
 
     doc
+}
+
+/// Parse `content`, on the blocking pool when it is large; `owner` is its shared handle,
+/// without which that hop copies it.
+async fn extract_with_owner(
+    content: &[u8],
+    owner: Option<bytes::Bytes>,
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let (messages, processing_warnings) = crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let content = crate::core::io::owned_or_copy(owner, content);
+            let (limits, cancel) = (limits.clone(), config.runtime.cancel_token.clone());
+            move || crate::extraction::pst::extract_pst_messages(&content, &limits, cancel.as_ref())
+        },
+        || crate::extraction::pst::extract_pst_messages(content, &limits, config.runtime.cancel_token.as_ref()),
+    )
+    .await?;
+    let mut doc = build_pst_document(&messages, processing_warnings, mime_type);
+
+    if config.max_archive_depth > 0 {
+        attach_children(&mut doc, &messages, config).await;
+    }
+
+    Ok(doc)
 }
 
 /// Extract child documents from the messages' attachments into `doc`.
@@ -101,7 +131,7 @@ async fn attach_children(
 ) {
     let all_attachments: Vec<_> = messages.iter().flat_map(|m| m.attachments.iter()).cloned().collect();
     let (children, attachment_warnings) =
-        crate::extractors::email::extract_attachment_children(&all_attachments, config).await;
+        crate::extractors::email::extract_attachment_children(&all_attachments, &config.child_for_container()).await;
     if !children.is_empty() {
         doc.children = Some(children);
     }
@@ -160,38 +190,33 @@ impl InternalDocumentExtractor for PstExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let (messages, processing_warnings) = crate::core::runtime::offload_cpu(
-            content.len(),
-            || {
-                let (content, cancel) = (content.to_vec(), config.cancel_token.clone());
-                move || crate::extraction::pst::extract_pst_messages(&content, cancel.as_ref())
-            },
-            || crate::extraction::pst::extract_pst_messages(content, config.cancel_token.as_ref()),
-        )
-        .await?;
-        let mut doc = build_pst_document(&messages, processing_warnings, mime_type);
+        extract_with_owner(content, None, mime_type, config).await
+    }
 
-        if config.max_archive_depth > 0 {
-            attach_children(&mut doc, &messages, config).await;
-        }
-
-        Ok(doc)
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        extract_with_owner(&content, Some(content.clone()), mime_type, config).await
     }
 
     #[cfg(feature = "tokio-runtime")]
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, path, config),
         fields(
-            extractor.name = self.name(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
         )
     ))]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let owned_path = path.to_path_buf();
-        let cancel = config.cancel_token.clone();
+        let limits = config.security_limits.clone().unwrap_or_default();
+        let cancel = config.runtime.cancel_token.clone();
         let span = tracing::Span::current();
         let (messages, processing_warnings) = tokio::task::spawn_blocking(move || {
             let _guard = span.entered();
-            crate::extraction::pst::extract_pst_from_path(&owned_path, cancel.as_ref())
+            crate::extraction::pst::extract_pst_from_path(&owned_path, &limits, cancel.as_ref())
         })
         .await
         .map_err(|error| crate::XbergError::parsing(format!("PST extraction task failed: {error}")))??;

@@ -1,4 +1,4 @@
-//! Regression tests for GHSA-gf6x-xfm2-phfc: `extraction_timeout_secs` must bound
+//! Regression tests: `extraction_timeout_secs` must bound
 //! large DOCX, HTML and plain-text extraction on the bytes, file and batch routes.
 
 use std::io::Write;
@@ -50,7 +50,7 @@ fn ensure_hold_validator() {
 fn timed_config() -> ExtractionConfig {
     ensure_hold_validator();
     ExtractionConfig {
-        extraction_timeout_secs: Some(TIMEOUT_SECS),
+        extraction_timeout_secs: TIMEOUT_SECS,
         use_cache: false,
         ..Default::default()
     }

@@ -1057,6 +1057,9 @@ impl<'doc> TextExtractor<'doc> {
                 // Form XObjects can contain text that is not duplicated in the main stream.
                 // We track processed XObjects to avoid infinite loops and duplicates. ~keep
                 if let Err(error) = self.process_xobject(&name) {
+                    if matches!(error, Error::Cancelled) {
+                        return Err(error);
+                    }
                     // Log error but continue processing - don't fail the entire extraction ~keep
                     tracing::warn!(target: LOG_TARGET,
                         error_code = error.telemetry_code(),

@@ -10,6 +10,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(all(feature = "translation", feature = "liter-llm", not(target_os = "windows")))]
 
+mod helpers;
+
 use std::borrow::Cow;
 use xberg::core::config::{LlmConfig, TranslationConfig};
 use xberg::types::ExtractedDocument;
@@ -24,12 +26,13 @@ async fn translation_writes_translated_content_and_records_usage() {
     let api_key = match std::env::var("OPENAI_API_KEY") {
         Ok(k) if !k.is_empty() => k,
         _ => {
-            eprintln!("SKIP: OPENAI_API_KEY not set");
+            helpers::require_or_skip("XBERG_REQUIRE_LLM", "OPENAI_API_KEY");
             return;
         }
     };
 
     let config = TranslationConfig {
+        max_segment_chars: 16_000,
         target_lang: "de".to_string(),
         source_lang: Some("en".to_string()),
         preserve_markup: false,

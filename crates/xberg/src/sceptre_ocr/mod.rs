@@ -21,6 +21,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use crate::core::config::{ExecutionProviderType, OcrConfig};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::sceptre_languages::{language_group, language_group_name, supported_language_aliases};
+use crate::text::language_codes::to_iso639_3;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{
     BoundingBox, ExtractedDocument, FormatMetadata, Metadata, OcrBoundingGeometry, OcrConfidence, OcrElement,
@@ -401,6 +402,38 @@ impl OcrBackend for SceptreOcrBackend {
         language_group(language).is_some()
     }
 
+    #[cfg_attr(alef, alef(skip))]
+    fn probe(&self, config: &OcrConfig) -> crate::doctor::DoctorCheck {
+        let cached = Self::effective_config(config)
+            .map_err(|error| error.to_string())
+            .and_then(|(sceptre_config, _)| {
+                let model = &sceptre_config.model;
+                for (option, path) in [
+                    ("detector_path", &model.detector_path),
+                    ("recognizer_path", &model.recognizer_path),
+                ] {
+                    if let Some(path) = path
+                        && !path.is_file()
+                    {
+                        return Err(format!(
+                            "backend_options.model.{option} is not a file: {}",
+                            path.display()
+                        ));
+                    }
+                }
+                sceptre::model_manifest(&sceptre_config)
+                    .map(|manifest| {
+                        // A configured local file replaces the download for its role. ~keep
+                        manifest.iter().all(|entry| match entry.role {
+                            sceptre::ModelRole::Detector => entry.cached || model.detector_path.is_some(),
+                            _ => entry.cached || model.recognizer_path.is_some(),
+                        })
+                    })
+                    .map_err(|error| error.to_string())
+            });
+        crate::doctor::ocr_backend_check("ocr.sceptre", cached)
+    }
+
     fn backend_type(&self) -> OcrBackendType {
         // Built-in OCR stages are selected by registry name; keep the exhaustive
         // v1 enum stable while adding Sceptre in a minor release. ~keep
@@ -547,7 +580,7 @@ fn build_document(output: BlockingOutput, languages: Vec<String>, config: &OcrCo
         content,
         mime_type: Cow::Borrowed("text/plain"),
         metadata,
-        detected_languages: Some(languages),
+        detected_languages: Some(to_iso639_3(&languages)),
         ocr_elements,
         ocr_internal_document: Some(internal_document),
         ..Default::default()
@@ -953,5 +986,7 @@ fn ocr_error(message: impl Into<String>) -> XbergError {
     }
 }
 
+#[cfg(test)]
+mod probe_tests;
 #[cfg(test)]
 mod tests;

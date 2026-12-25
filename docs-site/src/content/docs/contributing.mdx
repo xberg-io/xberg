@@ -41,18 +41,9 @@ You only need the toolchains for the areas you plan to work on.
 
 - [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases) — provides a wasm-capable C/C++ compiler needed by tree-sitter and tesseract. Install to `$HOME/wasi-sdk` or set the `WASI_SDK_PATH` environment variable to your install location
 
-**Language-specific toolchains** (only install what you need):
-
-| Language | Version | Tool                                     |
-| -------- | ------- | ---------------------------------------- |
-| Python   | 3.11+   | [`uv`](https://docs.astral.sh/uv/)       |
-| Node.js  | 20+     | [`pnpm`](https://pnpm.io/)               |
-| Ruby     | 3.2+    | `rbenv` or `rvm`                         |
-| Go       | 1.26+   | [Official installer](https://go.dev/dl/) |
-| Java     | 25+     | JDK (via [sdkman](https://sdkman.io/))   |
-| .NET     | 10+     | `dotnet`                                 |
-| PHP      | 8.2+    | `composer`                               |
-| Elixir   | 1.17+   | `mix` (OTP 25+)                          |
+**Language toolchains:** `mise install` provides Python, uv, Node.js, pnpm, Go, Java, Maven, Ruby, .NET and Zig at
+the versions pinned in `mise.toml`. Install PHP (8.2+, with `composer`), Elixir (1.17+, OTP 25+), Swift or Dart
+yourself if you work on those bindings.
 
 For platform-specific build dependencies (compilers, OpenSSL, etc.), see the [Installation guide](/getting-started/installation/).
 
@@ -66,7 +57,7 @@ Set up your entire environment with a single command:
 mise run setup
 ```
 
-This installs all toolchains and dependencies. Safe to re-run anytime.
+This installs the mise-managed tools and the dependencies. Safe to re-run anytime.
 
 For building individual language bindings, use the namespace pattern:
 
@@ -164,6 +155,7 @@ Before opening a PR, verify locally:
 
 - [ ] `mise run check` passes
 - [ ] Targeted tests pass
+- [ ] The [local gates](#cicd) for what you changed pass
 - [ ] Docs updated (if applicable)
 - [ ] Commits follow Conventional Commits
 {/* textlint-enable no-todo */}
@@ -178,23 +170,33 @@ Set your PR to **Draft** while it's in progress. Maintainers may leave early com
 
 ### Review and merge
 
-1. **CI runs** — automated builds and tests across platforms
-2. **Maintainers review** — code correctness, style, and design
-3. **Feedback rounds** — make requested changes and push
-4. **Merge** — once approved with all checks passing
+1. **Maintainers review** — code correctness, style, and design
+2. **Feedback rounds** — make requested changes and push
+3. **Merge** — once approved
+4. **CI runs on `main`** — maintainers check it after merging
 
-**Merge requirements:** all CI checks pass, at least one maintainer approval, no unresolved conversations, branch up to date with `main`.
-
-:::note
-Don't worry about failing CI on your first PR. Maintainers will help you resolve issues.
-:::
+**Merge requirements:** the local gates pass, at least one maintainer approval, no unresolved conversations, branch up to date with `main`.
 
 ---
 
 ## CI/CD
 
-Workflows under `.github/workflows/` are split by domain and use path filters, so a pull request runs
-only the checks relevant to its changes.
+Pull requests run no CI. Workflows run on pushes to `main`, filtered by path, and maintainers can start one by hand
+with `gh workflow run <workflow> --ref main`.
+
+Before you open a pull request, run `mise run check`, the tests for what you touched, and the gates that apply:
+
+| Command                            | What it checks                                  |
+| ---------------------------------- | ----------------------------------------------- |
+| `mise run alef:verify`             | Generated bindings are up to date               |
+| `mise run e2e:verify`              | Generated e2e suites are up to date             |
+| `mise run plugin:verify`           | Generated plugin and skill bundles              |
+| `mise run docs:verify:changelog`   | The docs changelog matches `CHANGELOG.md`       |
+| `mise run supported-counts:verify` | Published format and language counts            |
+| `mise run verify:feature-parity`   | Feature parity across bindings                  |
+| `mise run verify:docker-crates`    | Dockerfiles copy the workspace crates they need |
+
+The workflows under `.github/workflows/` are split by domain:
 
 | Workflow family | What it verifies |
 | ---------------- | ---------------- |
@@ -206,18 +208,6 @@ only the checks relevant to its changes.
 | `ci-docker.yaml`, `ci-integrations.yaml` | Container and integration-package coverage |
 | `publish*.yaml` | Release preparation and registry-specific publishing |
 | `benchmarks.yaml`, `profiling.yaml` | Manually dispatched performance and profiling runs |
-
-### Reading workflow failures
-
-:::note
-Please run checks locally before you open a PR. For example `mise run check` plus tests for any language bindings you touched (see the [Development Workflow](/guides/development/) guide for common commands). That catches most CI failures faster than iterating on GitHub alone.
-:::
-
-Open the failing PR's **Checks** tab and click into the failing job to expand its log. The check name
-identifies its domain workflow and job. Pushing a fix starts a new path-matched run; for a confirmed
-flake, use **Re-run failed jobs** on the workflow run page.
-
-If a check is reporting "expected check missing" rather than failing outright, the workflow file probably wasn't reachable from your branch — rebase on `main` and the check will register on the next push.
 
 ---
 

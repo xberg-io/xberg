@@ -281,9 +281,8 @@ pub(crate) fn to_stop_sequence(config: &LlmConfig) -> Option<liter_llm::StopSequ
 /// set from [`request_model`], never from `config.model` directly, or a configured custom
 /// provider will not route to this config's scoped registration (GH#3589).
 ///
-/// Every request builder in the crate calls this: `llm::text_completion::complete_text`,
-/// `llm::structured` (both builders), `llm::vlm_ocr` and `text::ner::llm`. Keep it that
-/// way — a builder that sets these fields by hand is how the five above went missing.
+/// Every chat request is built by `LiterLlmClient`, which calls this. Keep it that way: a
+/// builder that sets these fields by hand is how the five above went missing.
 ///
 /// # Errors
 ///
@@ -529,7 +528,14 @@ fn to_liter_llm_config(config: &LlmConfig) -> liter_llm::client::LlmConfig {
             .base_url
             .as_deref()
             .map(|url| url.trim_end_matches('/').to_string()),
-        timeout_secs: config.timeout_secs,
+        // ~keep liter-llm reads `0` as a zero duration, while here it means no limit.
+        timeout_secs: config.timeout_secs.map(|secs| {
+            if secs == 0 {
+                crate::core::config_validation::MAX_TIMEOUT_SECS
+            } else {
+                secs
+            }
+        }),
         // ~keep Use the upstream connect default without expanding the exhaustive public config.
         connect_timeout_secs: None,
         // ~keep `max_response_bytes` is applied separately on the client builder; the DTO stays unset.
@@ -700,13 +706,22 @@ fn is_openai_endpoint(url: &str) -> bool {
 /// GH#1465. The hint itself comes from [`model_hint`].
 fn build_managed_client(config: &LlmConfig, client_config: ClientConfig) -> crate::Result<ManagedClient> {
     let model = model_hint(config);
-    ManagedClient::new(client_config, model.as_deref()).map_err(|e| {
-        let msg = format!("Failed to build LLM client for model '{}': {e}", config.model);
-        crate::XbergError::Validation {
-            message: msg,
-            source: Some(Box::new(e)),
-        }
-    })
+    ManagedClient::new(client_config, model.as_deref()).map_err(|e| client_build_error(&config.model, e))
+}
+
+/// The error for a client that cannot be built. Construction reports `Authentication` only when
+/// no key was found, and its message names the provider's variable alone, so the CLI's own two
+/// sources are added.
+fn client_build_error(model: &str, error: liter_llm::LiterLlmError) -> crate::XbergError {
+    let hint = if matches!(error, liter_llm::LiterLlmError::Authentication { .. }) {
+        " (the xberg CLI's extract, batch and embed commands also accept XBERG_LLM_API_KEY or --api-key-file)"
+    } else {
+        ""
+    };
+    crate::XbergError::Validation {
+        message: format!("Failed to build LLM client for model '{model}': {error}{hint}"),
+        source: Some(Box::new(error)),
+    }
 }
 
 /// Process-wide cache of shared [`ManagedClient`]s, keyed by a digest of the [`LlmConfig`]

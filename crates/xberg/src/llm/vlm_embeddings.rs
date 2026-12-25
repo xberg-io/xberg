@@ -20,7 +20,7 @@
     any(feature = "embeddings", feature = "static-embeddings"),
     not(target_arch = "wasm32")
 ))]
-use liter_llm::{EmbeddingFormat, EmbeddingInput, EmbeddingRequest, LlmClient};
+use crate::engine::seams::EmbedRequest;
 
 #[cfg(all(
     feature = "tokio-runtime",
@@ -31,14 +31,18 @@ use crate::core::config::LlmConfig;
 
 /// Generate embeddings using a provider-hosted model via liter-llm.
 ///
-/// Sends the input texts to a remote embedding model and returns one
-/// embedding vector per input text, in the same order as the input.
+/// Sends the input texts to a remote embedding model, `batch_size` texts per request, and returns
+/// one embedding vector per input text, in the same order as the input.
 ///
 /// # Arguments
 ///
 /// * `texts` - Slice of strings to embed (must all be non-empty)
 /// * `config` - LLM provider/model configuration
 /// * `normalize` - Whether to L2-normalize the resulting vectors
+/// * `dimensions` - Vector size asked of the provider; a longer reply is left to the caller to cut
+/// * `batch_size` - Texts per request; zero takes the embedding default
+/// * `usages` - Receives the usage of each answered request as it arrives, so it is kept when a
+///   later request fails
 ///
 /// # Returns
 ///
@@ -46,8 +50,11 @@ use crate::core::config::LlmConfig;
 ///
 /// # Errors
 ///
-/// - `XbergError::Embedding` if the API call fails or returns unexpected data
-/// - `XbergError::MissingDependency` if the liter-llm client cannot be created
+/// - `XbergError::Embedding` if an API call fails or returns unexpected data
+/// - `XbergError::MissingDependency` if the default client cannot be created
+///
+/// `failure_kind()` on the error is `Transport`, `RateLimited`, `Rejected` or `Timeout` for a
+/// failed request and `Decode` for an unusable response.
 #[cfg(all(
     feature = "tokio-runtime",
     any(feature = "embeddings", feature = "static-embeddings"),
@@ -57,45 +64,14 @@ pub(crate) async fn embed_via_llm<T: AsRef<str>>(
     texts: &[T],
     config: &LlmConfig,
     normalize: bool,
-) -> crate::Result<(Vec<Vec<f32>>, Option<crate::types::LlmUsage>)> {
-    if texts.is_empty() {
-        return Ok((Vec::new(), None));
+    dimensions: Option<usize>,
+    batch_size: usize,
+    usages: &mut Vec<crate::types::LlmUsage>,
+) -> crate::Result<Vec<Vec<f32>>> {
+    let mut embeddings = Vec::with_capacity(texts.len());
+    for window in texts.chunks(crate::embeddings::effective_batch_size(batch_size)) {
+        embeddings.extend(embed_request(window, config, dimensions, usages).await?);
     }
-
-    let client = super::client::create_client(config)?;
-
-    let input_strings: Vec<String> = texts.iter().map(|t| t.as_ref().to_string()).collect();
-    let input = if input_strings.len() == 1 {
-        EmbeddingInput::Single(input_strings.into_iter().next().expect("checked non-empty"))
-    } else {
-        EmbeddingInput::Multiple(input_strings)
-    };
-
-    let request = EmbeddingRequest {
-        model: super::client::request_model(config),
-        input,
-        encoding_format: Some(EmbeddingFormat::Base64),
-        dimensions: None,
-        user: None,
-        extra_body: config.extra_body.clone(),
-    };
-
-    let response = client.embed(request).await.map_err(|e| {
-        crate::XbergError::embedding_with_source(
-            format!("LLM embedding request failed (model={}): {e}", config.model),
-            super::provider_failure::ProviderCallFailure::new(e),
-        )
-    })?;
-
-    let usage = super::usage::extract_usage_from_embedding(&response, "embeddings");
-
-    let mut data = response.data;
-    data.sort_by_key(|obj| obj.index);
-
-    let sorted_indices: Vec<u32> = data.iter().map(|obj| obj.index).collect();
-    validate_contiguous_indices(&sorted_indices, texts.len(), &config.model)?;
-
-    let mut embeddings: Vec<Vec<f32>> = data.into_iter().map(|obj| obj.embedding).collect();
 
     if normalize {
         for embedding in &mut embeddings {
@@ -103,13 +79,48 @@ pub(crate) async fn embed_via_llm<T: AsRef<str>>(
         }
     }
 
-    Ok((embeddings, usage))
+    Ok(embeddings)
+}
+
+/// One embedding request, its vectors in the order of `texts`.
+#[cfg(all(
+    feature = "tokio-runtime",
+    any(feature = "embeddings", feature = "static-embeddings"),
+    not(target_arch = "wasm32")
+))]
+async fn embed_request<T: AsRef<str>>(
+    texts: &[T],
+    config: &LlmConfig,
+    dimensions: Option<usize>,
+    usages: &mut Vec<crate::types::LlmUsage>,
+) -> crate::Result<Vec<Vec<f32>>> {
+    let inputs: Vec<String> = texts.iter().map(|t| t.as_ref().to_string()).collect();
+    let mut request = EmbedRequest::new(inputs, "embeddings");
+    request.dimensions = dimensions;
+
+    let (response, usage) = super::transport::embed(config, request).await.map_err(|error| {
+        super::transport::rewrap_provider_error(error, |message, cause| {
+            crate::XbergError::embedding_with_source(
+                format!("LLM embedding request failed (model={}): {message}", config.model),
+                cause,
+            )
+        })
+    })?;
+    usages.extend(usage);
+
+    let mut data = response.embeddings;
+    data.sort_by_key(|(index, _)| *index);
+
+    let sorted_indices: Vec<u32> = data.iter().map(|(index, _)| *index).collect();
+    validate_contiguous_indices(&sorted_indices, texts.len(), &config.model)?;
+
+    Ok(data.into_iter().map(|(_, embedding)| embedding).collect())
 }
 
 /// Verify that a sorted list of provider-returned embedding indices exactly covers
 /// `0..expected_len` with no gaps, duplicates, or out-of-range entries.
 ///
-/// The liter-llm response is re-sorted by `index` and then mapped positionally
+/// The response is re-sorted by `index` and then mapped positionally
 /// onto the input texts. A provider that omits an object or numbers the response
 /// with a gap would otherwise shift every embedding after the gap by one
 /// position, silently attaching the wrong vector to the wrong text. This check
@@ -138,11 +149,13 @@ fn validate_contiguous_indices(sorted_indices: &[u32], expected_len: usize, mode
         return Ok(());
     }
 
-    Err(crate::XbergError::embedding(format!(
+    let message = format!(
         "LLM embedding response incomplete or non-contiguous (model={model}): expected indices 0..{expected_len} \
          (one per input text), got {got} objects with indices {sorted_indices:?}",
         got = sorted_indices.len(),
-    )))
+    );
+    let cause = crate::error::ClassifiedFailure::new(crate::error::FailureKind::Decode, message.clone(), None);
+    Err(crate::XbergError::embedding_with_source(message, cause))
 }
 
 /// L2-normalize an embedding vector in-place.
@@ -224,10 +237,10 @@ mod tests {
     }
 
     /// Confirms that a base64-encoded provider response (the shape requested by
-    /// `encoding_format: Some(EmbeddingFormat::Base64)` in `embed_via_llm`) decodes
+    /// `encoding_format: Some(EmbeddingFormat::Base64)` in `LiterLlmClient::embed`) decodes
     /// through `liter_llm::EmbeddingObject` to the exact same floats as an equivalent
     /// JSON float array response. This is the deserialization path
-    /// `embed_via_llm`'s `response.data` relies on; if the request built the wrong
+    /// `LiterLlmClient::embed` relies on; if the request built the wrong
     /// `encoding_format` variant (or a provider only understands one shape), this
     /// test would not itself catch a request-side regression, but it pins the
     /// contract that both response shapes must keep producing bit-identical vectors.
@@ -300,7 +313,7 @@ mod request_tests {
                 extra_body: extra_body.clone(),
                 ..Default::default()
             };
-            let (vectors, _) = embed_via_llm(&["document"], &config, false)
+            let vectors = embed_via_llm(&["document"], &config, false, None, 0, &mut Vec::new())
                 .await
                 .expect("embedding succeeds");
             assert_eq!(vectors, vec![vec![1.0, 0.0]]);
@@ -315,6 +328,37 @@ mod request_tests {
                 body.get("extra_body").is_none(),
                 "extra body must merge into the wire object"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_ask_the_provider_for_the_configured_dimensions() {
+        for (dimensions, expected) in [(None, None), (Some(2), Some(json!(2)))] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/embeddings"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "object": "list", "model": "text-embedding-3-small",
+                    "data": [{"object": "embedding", "index": 0, "embedding": [1.0, 0.0]}],
+                    "usage": {"prompt_tokens": 2, "total_tokens": 2}
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let config = LlmConfig {
+                model: "openai/text-embedding-3-small".to_owned(),
+                api_key: Some("test-key".to_owned()),
+                base_url: Some(server.uri()),
+                load_env: Some(false),
+                max_retries: Some(0),
+                ..Default::default()
+            };
+            embed_via_llm(&["document"], &config, false, dimensions, 0, &mut Vec::new())
+                .await
+                .expect("embedding succeeds");
+            let requests = server.received_requests().await.expect("wire requests available");
+            let body: serde_json::Value = requests[0].body_json().expect("JSON request");
+            assert_eq!(body.get("dimensions"), expected.as_ref());
         }
     }
 }

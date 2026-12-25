@@ -833,18 +833,6 @@ mod tests {
     }
 
     #[test]
-    fn strict_drawingml_theme_is_read() {
-        let strict = r#"<a:theme xmlns:a="http://purl.oclc.org/ooxml/drawingml/main" name="T"><a:themeElements><a:clrScheme name="c"><a:dk1><a:srgbClr val="000000"/></a:dk1></a:clrScheme></a:themeElements></a:theme>"#;
-        let theme = crate::extraction::docx::theme::parse_theme_xml(&strict_to_transitional(strict)).unwrap();
-        assert!(theme.color_scheme.is_some());
-        let unconverted = crate::extraction::docx::theme::parse_theme_xml(strict).unwrap();
-        assert!(
-            unconverted.color_scheme.is_none(),
-            "control: strict URI alone must not match"
-        );
-    }
-
-    #[test]
     fn strict_conversion_edits_declarations_only() {
         let styles = format!(
             r#"<w:styles xmlns:w="http://purl.oclc.org/ooxml/wordprocessingml/ma&#105;n"><w:style w:type="paragraph" w:styleId="{STRICT_WML}"/></w:styles>"#

@@ -673,6 +673,20 @@ fn bottom_pagination_query_requires_explicit_attachment_and_a_filled_rule() {
 }
 
 #[test]
+fn bottom_pagination_query_stops_at_the_document_operator_limit() {
+    let content = b"/Artifact << /Type /Pagination /Attached [/Bottom] >> BDC 0 g 70 90 144 0.5 re f* EMC";
+    let source = pagination_separator_test_doc("4 0 R", content, "")
+        .source_bytes
+        .to_vec();
+    for (max_operators, expected) in [(5, 1), (4, 0)] {
+        let limits = crate::ResourceLimits::default().with_max_operators(max_operators);
+        let document = PdfDocument::from_bytes_with_limits(source.clone(), limits).unwrap();
+        let bounds = document.bottom_pagination_separator_bounds(0).unwrap();
+        assert_eq!(bounds.len(), expected, "{max_operators}");
+    }
+}
+
+#[test]
 fn bottom_pagination_query_declines_non_separator_paths() {
     let bottom = "/Artifact << /Type /Pagination /Attached [/Bottom] >> BDC";
     for (shape, operation_count, expected) in [
@@ -1002,7 +1016,10 @@ fn a_followed_read_stops_at_a_form_that_cannot_be_read() {
 #[test]
 fn a_followed_read_follows_forms_to_a_fixed_depth() {
     let chain = |forms: usize| {
-        let names = ["X1", "X2", "X3", "X4", "X5", "X6"];
+        let names = [
+            "X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8", "X9", "X10", "X11", "X12", "X13", "X14", "X15", "X16",
+            "X17",
+        ];
         let objects: Vec<_> = (0..forms)
             .map(|index| {
                 let body = if index + 1 == forms {
@@ -1015,8 +1032,8 @@ fn a_followed_read_follows_forms_to_a_fixed_depth() {
             .collect();
         page_with_forms("/X1 Do", &objects)
     };
-    assert!(followed(&chain(5)));
-    assert!(!followed(&chain(6)));
+    assert!(followed(&chain(16)));
+    assert!(!followed(&chain(17)));
 }
 
 #[test]

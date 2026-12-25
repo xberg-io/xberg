@@ -63,7 +63,7 @@ fn list_stays_sorted_after_registry_filtering() {
 /// registry intersection in every build, including the narrowest ones.
 ///
 /// `html` is intentionally excluded here: `crates/xberg/Cargo.toml` gates the HTML extractor
-/// behind the `html` Cargo feature (`html = ["dep:html-to-markdown-rs", "dep:v_htmlescape"]`,
+/// behind the `html` Cargo feature (`html = ["dep:html-to-markdown-rs"]`,
 /// and `register_default_extractors()` only registers `HtmlExtractor` under
 /// `#[cfg(feature = "html")]`), so asserting on it unconditionally fails on any build with
 /// that feature off. It gets its own conditional assertion below instead.

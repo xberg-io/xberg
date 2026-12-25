@@ -115,11 +115,29 @@ pub trait RerankerBackend: Plugin {
 ///
 #[cfg_attr(alef, alef(skip))]
 pub fn register_reranker_backend(backend: Arc<dyn RerankerBackend>) -> Result<()> {
-    use crate::plugins::registry::get_reranker_backend_registry;
+    use crate::plugins::registry::{get_reranker_backend_registry, register_unlocked};
 
-    let registry = get_reranker_backend_registry();
-    let mut registry = registry.write();
-    registry.register(backend)
+    register_unlocked(&get_reranker_backend_registry(), backend)
+}
+
+/// Register a reranker backend, shutting down any registered under the same name.
+///
+/// [`register_reranker_backend`] rejects a name in use. Use this function to swap a plugin and
+/// release the old one's resources. The new plugin is initialized first; if that fails, the
+/// previous one stays registered. If the displaced plugin's `shutdown()` fails, the new one is
+/// already registered and the error is returned.
+///
+/// Returns `true` when a plugin was replaced and `false` when the name was free.
+///
+/// # Errors
+///
+/// - [`crate::XbergError::Validation`] for an invalid name.
+/// - Any error from the new plugin's `initialize()` or the displaced one's `shutdown()`.
+#[cfg_attr(alef, alef(skip))]
+pub fn replace_reranker_backend(backend: Arc<dyn RerankerBackend>) -> Result<bool> {
+    use crate::plugins::registry::{get_reranker_backend_registry, replace_unlocked};
+
+    replace_unlocked(&get_reranker_backend_registry(), backend)
 }
 
 /// Unregister a reranker backend by name, calling its `shutdown()` method.
@@ -132,11 +150,9 @@ pub fn register_reranker_backend(backend: Arc<dyn RerankerBackend>) -> Result<()
 ///
 #[cfg_attr(alef, alef(skip))]
 pub fn unregister_reranker_backend(name: &str) -> Result<()> {
-    use crate::plugins::registry::get_reranker_backend_registry;
+    use crate::plugins::registry::{get_reranker_backend_registry, unregister_unlocked};
 
-    let registry = get_reranker_backend_registry();
-    let mut registry = registry.write();
-    registry.remove(name)
+    unregister_unlocked(&get_reranker_backend_registry(), name)
 }
 
 /// Clear all reranker backends from the global registry.
@@ -145,15 +161,13 @@ pub fn unregister_reranker_backend(name: &str) -> Result<()> {
 ///
 /// # Errors
 ///
-/// - Any error returned by a backend's `shutdown()` method. The first error
-///   encountered stops processing of remaining backends.
+/// - Any error returned by a backend's `shutdown()` method. Every backend
+///   is still shut down, and the first error is returned.
 ///
 pub fn clear_reranker_backends() -> Result<()> {
-    use crate::plugins::registry::get_reranker_backend_registry;
+    use crate::plugins::registry::{clear_unlocked, get_reranker_backend_registry};
 
-    let registry = get_reranker_backend_registry();
-    let mut registry = registry.write();
-    registry.shutdown_all()
+    clear_unlocked(&get_reranker_backend_registry())
 }
 
 /// List the names of all registered reranker backends.

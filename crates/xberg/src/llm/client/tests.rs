@@ -840,3 +840,48 @@ fn test_to_liter_llm_config_forwards_providers_into_the_dto_boundary() {
 include!("tests/part2.rs");
 // Split again for file-too-long (#3589): scoped custom-provider routing tests. ~keep
 include!("tests/part3.rs");
+
+#[test]
+fn a_zero_request_timeout_reaches_the_provider_as_the_longest_limit() {
+    let upstream_timeout = |timeout_secs| {
+        let config = LlmConfig {
+            model: "openai/gpt-4o-mini".to_string(),
+            timeout_secs,
+            ..Default::default()
+        };
+        to_liter_llm_config(&config).timeout_secs
+    };
+
+    assert_eq!(upstream_timeout(Some(0)), Some(604_800));
+    assert_eq!(upstream_timeout(Some(30)), Some(30));
+    assert_eq!(upstream_timeout(None), None);
+}
+
+#[test]
+fn a_missing_key_error_names_every_source() {
+    let missing = liter_llm::LiterLlmError::Authentication {
+        message: "no API key provided and environment variable OPENAI_API_KEY is not set".to_string(),
+        status: 401,
+        upstream: None,
+    };
+
+    assert_eq!(
+        client_build_error("openai/gpt-4o-mini", missing).to_string(),
+        "Validation error: Failed to build LLM client for model 'openai/gpt-4o-mini': authentication failed: \
+         no API key provided and environment variable OPENAI_API_KEY is not set (the xberg CLI's extract, \
+         batch and embed commands also accept XBERG_LLM_API_KEY or --api-key-file)"
+    );
+}
+
+#[test]
+fn another_client_build_error_does_not_mention_an_api_key_source() {
+    let other = liter_llm::LiterLlmError::Timeout;
+
+    assert_eq!(
+        client_build_error("openai/gpt-4o-mini", other).to_string(),
+        format!(
+            "Validation error: Failed to build LLM client for model 'openai/gpt-4o-mini': {}",
+            liter_llm::LiterLlmError::Timeout
+        )
+    );
+}

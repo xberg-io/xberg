@@ -2,6 +2,7 @@
 //!
 //! Extracts text, headings, tables, and images from HWPX documents using the `unhwp` crate.
 
+use crate::types::metadata_keys;
 use std::borrow::Cow;
 use std::io::{Cursor, Read, Seek};
 
@@ -11,7 +12,7 @@ use bytes::Bytes;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extractors::security::ZipBombValidator;
+use crate::extraction::package::{Package, optional};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::builder::trim_text_and_annotations;
@@ -21,17 +22,6 @@ use crate::types::internal_builder::InternalDocumentBuilder;
 
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const HWPX_WARNING_SOURCE: &str = "hwpx";
-
-/// Maximum bytes read from a single HWPX zip member's section XML.
-///
-/// `ZipBombValidator::validate` (called before any member is read) only checks
-/// the *declared* compressed/uncompressed sizes and ratio from the zip central
-/// directory -- it never decompresses. A crafted entry can under-declare its
-/// size while its deflate stream expands far past that declaration, so the
-/// entry's declared size cannot be trusted as an upper bound on what reading it
-/// actually produces. Bounding the read itself with `Read::take` (the same
-/// pattern as `odt::MAX_ODT_MEMBER_SIZE`) is what actually caps memory.
-const MAX_HWPX_MEMBER_SIZE: u64 = 100 * 1024 * 1024;
 
 /// Extractor for Hangul Word Processor XML (.hwpx) files.
 ///
@@ -66,14 +56,6 @@ impl Plugin for HwpxExtractor {
 
     fn shutdown(&self) -> Result<()> {
         Ok(())
-    }
-
-    fn description(&self) -> &str {
-        "Hangul Word Processor XML (.hwpx) text extraction"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
     }
 }
 
@@ -115,13 +97,13 @@ fn mime_to_format(mime: &str) -> Cow<'static, str> {
 /// A paragraph inside a table is not counted: `unhwp` keeps those in the cell
 /// rather than in the section's block list, so counting them would shift every
 /// later ordinal.
-fn collect_section_formulas<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> AHashMap<usize, Vec<(usize, String)>> {
+fn collect_section_formulas<R: Read + Seek>(package: &mut Package<R>) -> Result<AHashMap<usize, Vec<(usize, String)>>> {
     use crate::utils::xml_utils::EntityReader;
     use quick_xml::events::Event;
 
     let mut per_section: AHashMap<usize, Vec<(usize, String)>> = AHashMap::new();
-    for (section_index, name) in section_parts(archive) {
-        let Some(xml) = read_section_xml(archive, &name) else {
+    for (section_index, name) in section_parts(package) {
+        let Some(xml) = read_section_xml(package, &name)? else {
             continue;
         };
 
@@ -174,7 +156,7 @@ fn collect_section_formulas<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) ->
             per_section.insert(section_index, formulas);
         }
     }
-    per_section
+    Ok(per_section)
 }
 
 /// The section parts of the archive in order, each with its position.
@@ -182,8 +164,9 @@ fn collect_section_formulas<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) ->
 /// `unhwp` numbers a section by its position in the list it reads, not by the
 /// digits in its name, so the key is the position here too. A package whose
 /// parts are `section0` and `section2` gives positions 0 and 1 on both sides.
-fn section_parts<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Vec<(usize, String)> {
-    let mut parts: Vec<(usize, String)> = archive
+fn section_parts<R: Read + Seek>(package: &mut Package<R>) -> Vec<(usize, String)> {
+    let mut parts: Vec<(usize, String)> = package
+        .archive_mut()
         .file_names()
         .filter_map(|name| {
             let name = name.ok()?;
@@ -198,13 +181,9 @@ fn section_parts<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Vec<(usize
         .collect()
 }
 
-fn read_section_xml<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str) -> Option<String> {
-    let mut xml = String::new();
-    archive
-        .by_name(name)
-        .ok()
-        .and_then(|part| part.take(MAX_HWPX_MEMBER_SIZE).read_to_string(&mut xml).ok())?;
-    Some(xml)
+fn read_section_xml<R: Read + Seek>(package: &mut Package<R>, name: &str) -> Result<Option<String>> {
+    let bytes = optional(package.read_member(name))?.flatten();
+    Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
 }
 
 /// The paragraphs of every `<hp:header>` and `<hp:footer>`, one entry each, in document order.
@@ -212,13 +191,13 @@ fn read_section_xml<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str
 /// `unhwp` reads a header or footer only into `Section::header`/`footer`, which its
 /// HWPX reader never fills: the `<hp:ctrl>` that holds them is skipped. The text is
 /// read from the section XML here instead.
-fn collect_section_furniture<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Vec<(ContentLayer, Vec<String>)> {
+fn collect_section_furniture<R: Read + Seek>(package: &mut Package<R>) -> Result<Vec<(ContentLayer, Vec<String>)>> {
     use crate::utils::xml_utils::EntityReader;
     use quick_xml::events::Event;
 
     let mut found = Vec::new();
-    for (_, name) in section_parts(archive) {
-        let Some(xml) = read_section_xml(archive, &name) else {
+    for (_, name) in section_parts(package) {
+        let Some(xml) = read_section_xml(package, &name)? else {
             continue;
         };
         let mut reader = EntityReader::from_str(&xml);
@@ -280,7 +259,7 @@ fn collect_section_furniture<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// Return the number in a section part's name, so `Contents/section3.xml`
@@ -321,6 +300,24 @@ fn furniture_layer_kept(layer: ContentLayer, filter: Option<&crate::core::config
     })
 }
 
+/// Publish the package's dates as RFC 3339, keeping text that names no date under its
+/// `source_*` key.
+fn record_dates(metadata: &mut crate::types::metadata::Metadata, created: Option<&str>, modified: Option<&str>) {
+    metadata.record_created_at(created);
+    let Some(raw) = modified.map(str::trim).filter(|raw| !raw.is_empty()) else {
+        return;
+    };
+    match crate::utils::datetime::normalize_document_date(raw) {
+        Some(date) => metadata.modified_at = Some(date),
+        None => {
+            metadata.additional.insert(
+                Cow::Borrowed(crate::types::metadata_keys::SOURCE_MODIFIED_DATE),
+                raw.into(),
+            );
+        }
+    }
+}
+
 /// Build the document. `scanned_furniture` adds header and footer paragraphs read from the
 /// section XML to those in the parsed model. Each distinct header or footer, as a whole, is
 /// pushed once, so one repeated per section appears once while a repeated paragraph inside
@@ -349,15 +346,14 @@ fn build_hwpx_internal_document_with_furniture(
     if !doc.metadata.keywords.is_empty() {
         metadata.keywords = Some(doc.metadata.keywords.clone());
     }
-    if let Some(created) = &doc.metadata.created {
-        metadata.created_at = Some(created.clone());
-    }
-    if let Some(modified) = &doc.metadata.modified {
-        metadata.modified_at = Some(modified.clone());
-    }
+    record_dates(
+        &mut metadata,
+        doc.metadata.created.as_deref(),
+        doc.metadata.modified.as_deref(),
+    );
     if let Some(creator_app) = &doc.metadata.creator_app {
         metadata.additional.insert(
-            Cow::Borrowed("creator_app"),
+            Cow::Borrowed(metadata_keys::CREATOR_APP),
             serde_json::Value::String(creator_app.clone()),
         );
     }
@@ -829,14 +825,12 @@ impl InternalDocumentExtractor for HwpxExtractor {
         }
 
         let cursor = Cursor::new(content);
-        let mut archive =
+        let archive =
             zip::ZipArchive::new(cursor).map_err(|e| crate::XbergError::parsing(format!("invalid HWPX zip: {e}")))?;
-        ZipBombValidator::new(limits)
-            .validate(&mut archive)
-            .map_err(|e| crate::XbergError::validation(e.to_string()))?;
+        let mut package = Package::new(archive, &limits)?;
 
-        let section_formulas = collect_section_formulas(&mut archive);
-        let furniture = collect_section_furniture(&mut archive);
+        let section_formulas = collect_section_formulas(&mut package)?;
+        let furniture = collect_section_furniture(&mut package)?;
 
         let doc = unhwp::parse_bytes(content)
             .map_err(|e| crate::XbergError::parsing(format!("Failed to parse HWPX: {e}")))?;
@@ -853,8 +847,12 @@ impl InternalDocumentExtractor for HwpxExtractor {
         Ok(internal)
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/haansofthwpx", "application/hwp+zip"]
+        &["application/haansofthwpx"]
     }
 
     fn priority(&self) -> i32 {
@@ -889,9 +887,12 @@ mod tests {
         buffer
     }
 
+    fn open_package(bytes: &[u8]) -> Package<Cursor<&[u8]>> {
+        Package::open(Cursor::new(bytes), &Default::default()).unwrap()
+    }
+
     fn scan(package: &[u8]) -> AHashMap<usize, Vec<(usize, String)>> {
-        let mut archive = zip::ZipArchive::new(Cursor::new(package)).unwrap();
-        collect_section_formulas(&mut archive)
+        collect_section_formulas(&mut open_package(package)).unwrap()
     }
 
     /// Hangul writes the equation into the run, which `unhwp` skips, so the scan
@@ -970,33 +971,20 @@ mod tests {
         );
     }
 
-    /// `ZipBombValidator::validate` only checks the *declared* central-directory
-    /// sizes; it never decompresses. `collect_section_formulas` must bound its own
-    /// read of a member's content with `Read::take(MAX_HWPX_MEMBER_SIZE)` rather
-    /// than trusting the declared size, or a section whose entry decompresses to
-    /// far more than declared can still exhaust memory. An XML comment (ignored by
-    /// the parser, so it does not disturb element nesting) padded past the cap
-    /// proves the bound: an equation entirely before the cap is found, one that
-    /// only starts after it is not, and the scan completes without hanging or
-    /// panicking on the oversized member.
+    /// A section over the configured limit fails the scan instead of being cut short.
     #[test]
-    fn test_scan_bounds_the_read_of_an_oversized_section_member() {
-        let before = r#"<hp:p><hp:run><hp:equation><hp:script>a OVER b</hp:script></hp:equation></hp:run></hp:p>"#;
-        let padding = "x".repeat(MAX_HWPX_MEMBER_SIZE as usize + 4096);
-        let after = r#"<hp:p><hp:run><hp:equation><hp:script>p OVER q</hp:script></hp:equation></hp:run></hp:p>"#;
-        let xml = format!(
-            "<hs:sec xmlns:hp=\"http://www.hancom.co.kr/hwpml/2011/paragraph\">{before}<!--{padding}-->{after}</hs:sec>"
-        );
+    fn test_scan_rejects_a_section_over_the_configured_limit() {
+        let xml = format!("<hs:sec><!--{}--></hs:sec>", "x".repeat(64));
+        let bytes = hwpx_package(&[("Contents/section0.xml", &xml)]);
+        let limits = crate::extractors::security::SecurityLimits {
+            max_content_size: 64,
+            ..Default::default()
+        };
+        let mut package = Package::open(Cursor::new(bytes.as_slice()), &limits).unwrap();
 
-        let found = scan(&hwpx_package(&[("Contents/section0.xml", &xml)]));
+        let error = collect_section_formulas(&mut package).unwrap_err();
 
-        let formulas = found.get(&0).expect("the equation before the cap is found");
-        assert_eq!(
-            formulas.as_slice(),
-            &[(0usize, "\\frac{a}{b}".to_string())][..],
-            "only the equation entirely within the first MAX_HWPX_MEMBER_SIZE bytes must be found; \
-             finding the second equation would mean the read was not actually bounded"
-        );
+        assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
     }
 
     /// A section keeps its own index, so a section the crate cannot read does
@@ -1245,8 +1233,7 @@ mod tests {
   </hp:subList></hp:header></hp:ctrl></hp:run></hp:p>
 </hs:sec>"#;
         let package = hwpx_package(&[("Contents/section0.xml", xml)]);
-        let mut archive = zip::ZipArchive::new(Cursor::new(package)).unwrap();
-        let found = collect_section_furniture(&mut archive);
+        let found = collect_section_furniture(&mut open_package(&package)).unwrap();
         assert_eq!(
             found,
             vec![(
@@ -2097,10 +2084,7 @@ mod tests {
         assert_eq!(extractor.name(), "hwpx-extractor");
         assert_eq!(extractor.version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(extractor.priority(), 50);
-        assert_eq!(
-            extractor.supported_mime_types(),
-            &["application/haansofthwpx", "application/hwp+zip"]
-        );
+        assert_eq!(extractor.supported_mime_types(), &["application/haansofthwpx"]);
     }
 
     #[test]
@@ -2276,5 +2260,49 @@ mod tests {
             is_parse_err,
             "security validator must not reject a safe ZIP; got: {result:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn should_publish_package_dates_as_rfc_3339_or_keep_them_as_written() {
+        for (stated, published, kept) in [
+            ("2024-01-15T10:30:00", Some("2024-01-15T10:30:00Z"), None),
+            ("some Tuesday", None, Some("some Tuesday")),
+        ] {
+            let manifest = format!(
+                r#"<opf:package xmlns:opf="http://www.idpf.org/2007/opf/"><opf:metadata><opf:date>{stated}</opf:date><opf:modified>{stated}</opf:modified></opf:metadata></opf:package>"#
+            );
+            let section = r#"<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"><hp:p><hp:run><hp:t>Body</hp:t></hp:run></hp:p></hs:sec>"#;
+            let package = hwpx_package(&[
+                ("Contents/content.hpf", manifest.as_str()),
+                ("Contents/section0.xml", section),
+            ]);
+
+            let metadata = HwpxExtractor
+                .extract_content(&package, "application/haansofthwpx", &ExtractionConfig::default())
+                .await
+                .expect("the package extracts")
+                .metadata;
+
+            assert_eq!(metadata.created_at.as_deref(), published, "{stated}");
+            assert_eq!(metadata.modified_at.as_deref(), published, "{stated}");
+            for key in ["source_date", "source_modified_date"] {
+                let value = metadata.additional.get(key).and_then(|value| value.as_str());
+                assert_eq!(value, kept, "{stated} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_publish_a_modified_date_as_rfc_3339_or_keep_it_as_written() {
+        for (stated, published, kept) in [
+            ("2024-02-20", Some("2024-02-20T00:00:00Z"), None),
+            ("some Tuesday", None, Some("some Tuesday")),
+        ] {
+            let mut metadata = crate::types::metadata::Metadata::default();
+            record_dates(&mut metadata, None, Some(stated));
+            assert_eq!(metadata.modified_at.as_deref(), published, "{stated}");
+            let source = metadata.additional.get("source_modified_date");
+            assert_eq!(source.and_then(|value| value.as_str()), kept, "{stated}");
+        }
     }
 }

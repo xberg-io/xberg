@@ -204,7 +204,7 @@ impl<'doc> TextExtractor<'doc> {
     }
 
     pub(super) fn process_xobject(&mut self, name: &str) -> Result<()> {
-        if self.xobject_depth >= Self::MAX_XOBJECT_DEPTH {
+        if self.xobject_depth >= self.max_form_depth() {
             self.xobject_subtree_depth = None;
             return Ok(());
         }
@@ -232,7 +232,7 @@ impl<'doc> TextExtractor<'doc> {
         // HashSet without floating-point equality hazards.
         // Infinite-recursion cycles are still prevented because a truly recursive
         // call re-enters with the *same* XObject ref AND the same CTM at that
-        // nesting depth; the depth limiter (MAX_XOBJECT_DEPTH) provides a
+        // nesting depth; the depth limiter (`max_form_depth`) provides a
         // second backstop. ~keep
         let current_ctm = self.state_stack.current().ctm;
         let ctm_key = Self::quantize_ctm(current_ctm);
@@ -298,12 +298,13 @@ impl<'doc> TextExtractor<'doc> {
             && !self.inside_placed_pdf
             && self.current_mcid.is_none();
         if span_cache_open {
+            let max_form_depth = self.max_form_depth();
             let cached_spans = doc
                 .xobject_spans_cache
                 .lock_or_recover()
                 .get(&spans_cache_key)
                 .filter(|cached| {
-                    cached.required_depth <= Self::MAX_XOBJECT_DEPTH - self.xobject_depth
+                    cached.required_depth <= max_form_depth - self.xobject_depth
                         && cached.matches_inherited_fonts(&self.fonts)
                         && cached.matches_descendant_placements(caller_ctm_bits, &self.processed_xobjects)
                 })
@@ -485,7 +486,7 @@ impl<'doc> TextExtractor<'doc> {
                 self.mcid_scope_stack
                     .push(crate::structure::McidScope::Form(xobject_ref));
 
-                let has_placed_tag = Self::has_placed_tag(&stream_data);
+                let has_placed_tag = Self::has_placed_tag(&stream_data, self.max_operators(), self.interrupt());
                 let enclosing_hold = self.placed_hold;
                 // The page pre-scan cannot count text behind a Do operator. ~keep
                 let inherits_unheld_placed_scope =
@@ -523,6 +524,9 @@ impl<'doc> TextExtractor<'doc> {
                 // restored even on errors. ~keep
                 self.mcid_scope_stack.pop();
                 if let Err(error) = parse_result {
+                    if matches!(error, Error::Cancelled) {
+                        return Err(error);
+                    }
                     tracing::warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_form_content",

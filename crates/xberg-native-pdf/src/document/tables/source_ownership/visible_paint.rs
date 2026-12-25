@@ -1,5 +1,6 @@
 use crate::PdfDocument;
-use crate::content::{Operator, parser::visit_complete_content_stream};
+use crate::ResourceLimits;
+use crate::content::{Operator, parser::visit_complete_content_stream_with_limit};
 use crate::geometry::Rect;
 use crate::object::Object;
 use crate::structure::spatial_table_detector::is_dark_on_white;
@@ -53,7 +54,7 @@ pub(super) fn plain_page_bounds(doc: &PdfDocument, page: usize) -> Option<Rect> 
     if fonts.len() > MAX_FONTS || !fonts.values().all(|font| simple_font(doc, font)) {
         return None;
     }
-    audit_operators(&content, |font| fonts.contains_key(font)).then_some(media)
+    audit_operators(&content, doc.limits(), |font| fonts.contains_key(font)).then_some(media)
 }
 
 fn page_box(object: &Object) -> Option<Rect> {
@@ -119,9 +120,9 @@ struct PaintState {
     rules: usize,
 }
 
-fn audit_operators(content: &[u8], known_font: impl Fn(&str) -> bool) -> bool {
+fn audit_operators(content: &[u8], limits: &ResourceLimits, known_font: impl Fn(&str) -> bool) -> bool {
     let mut state = PaintState::default();
-    let complete = visit_complete_content_stream(content, MAX_OPERATORS, |operator| {
+    let complete = visit_complete_content_stream_with_limit(content, MAX_OPERATORS, limits, |operator| {
         state.path_operator(&operator) || state.text_operator(operator, &known_font)
     });
     matches!(complete, Ok(true))

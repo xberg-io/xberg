@@ -1518,3 +1518,33 @@ fn type3_glyphs_under_one_clip_share_the_mask() {
         );
     }
 }
+
+#[test]
+fn stitching_function_with_a_reversed_domain_evaluates() {
+    let transfer = SMaskTransfer::Type3 {
+        subfunctions: vec![SMaskTransfer::Identity],
+        bounds: Vec::new(),
+        encode: vec![(0.0, 1.0)],
+        domain: (1.0, 0.0),
+    };
+    assert_eq!(transfer.eval(0.25), 0.75);
+
+    let numbers = |values: &[i64]| Object::Array(values.iter().map(|&v| Object::Integer(v)).collect());
+    let ramp = Object::Dictionary(std::collections::HashMap::from([
+        ("FunctionType".to_string(), Object::Integer(2)),
+        ("Domain".to_string(), numbers(&[0, 1])),
+        ("C0".to_string(), numbers(&[0])),
+        ("C1".to_string(), numbers(&[1])),
+        ("N".to_string(), Object::Integer(1)),
+    ]));
+    let stitching = std::collections::HashMap::from([
+        ("Domain".to_string(), numbers(&[1, 0])),
+        ("Functions".to_string(), Object::Array(vec![ramp])),
+        ("Bounds".to_string(), numbers(&[])),
+        ("Encode".to_string(), numbers(&[0, 1])),
+    ]);
+    assert_eq!(
+        evaluate_type3_multi(&minimal_pdf_doc(), &stitching, 0.25),
+        Some(vec![0.75])
+    );
+}

@@ -1,19 +1,20 @@
 //! Renderer registry.
 
+use super::named::{self, NamedRegistry};
 use crate::plugins::{InternalRenderer, Plugin, Renderer, RendererCapabilities};
 use crate::types::internal::InternalDocument;
 use crate::{Result, XbergError};
 use ahash::AHashMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 #[derive(Clone)]
-struct RegisteredRenderer {
+pub(crate) struct RegisteredRenderer {
     renderer: Arc<dyn Renderer>,
     internal: Option<Arc<dyn InternalRenderer>>,
 }
 
 impl RegisteredRenderer {
-    fn public(renderer: Arc<dyn Renderer>) -> Self {
+    pub(crate) fn public(renderer: Arc<dyn Renderer>) -> Self {
         Self {
             renderer,
             internal: None,
@@ -30,7 +31,7 @@ impl RegisteredRenderer {
         }
     }
 
-    fn render(&self, doc: &InternalDocument) -> Result<String> {
+    fn render(&self, doc: &mut InternalDocument) -> Result<String> {
         if let Some(internal) = &self.internal {
             return internal.render(doc);
         }
@@ -42,11 +43,16 @@ impl RegisteredRenderer {
         // do layout-aware rendering. The renderer's output is the `content` the caller
         // gets, so the pages of this document are built as for an output that is not plain.
         let mut result = crate::extraction::derive::derive_renderer_input(doc.clone());
-        result.internal_document = Some(doc.clone());
+        // Lent to the result for the call, so that it is not cloned a second time. ~keep
+        result.internal_document = Some(std::mem::replace(doc, InternalDocument::new("")));
         result.elements = Some(crate::extraction::transform::transform_extraction_result_to_elements(
             &result,
         ));
-        self.renderer.render_result(&result)
+        let rendered = self.renderer.render_result(&result);
+        if let Some(lent) = result.internal_document.take() {
+            *doc = lent;
+        }
+        rendered
     }
 }
 
@@ -63,6 +69,10 @@ impl InternalRenderer for MarkdownRenderer {
     fn render(&self, doc: &InternalDocument) -> Result<String> {
         Ok(crate::rendering::render_markdown(doc))
     }
+
+    fn writes_markdown(&self) -> bool {
+        true
+    }
 }
 
 /// Built-in HTML renderer.
@@ -78,6 +88,10 @@ impl InternalRenderer for HtmlRenderer {
     fn render(&self, doc: &InternalDocument) -> Result<String> {
         Ok(crate::rendering::render_html(doc))
     }
+
+    fn writes_markup_html(&self) -> bool {
+        true
+    }
 }
 
 /// Built-in Djot renderer.
@@ -92,6 +106,10 @@ impl Plugin for DjotRenderer {
 impl InternalRenderer for DjotRenderer {
     fn render(&self, doc: &InternalDocument) -> Result<String> {
         Ok(crate::rendering::render_djot(doc))
+    }
+
+    fn writes_structure(&self) -> bool {
+        true
     }
 }
 
@@ -109,7 +127,34 @@ impl InternalRenderer for DocTagsRenderer {
         Ok(crate::rendering::render_doctags(doc))
     }
 
+    fn writes_structure(&self) -> bool {
+        true
+    }
+
     /// A picture is written as an empty `<picture>` element.
+    fn capabilities(&self) -> RendererCapabilities {
+        RendererCapabilities {
+            picture_text: false,
+            ..Default::default()
+        }
+    }
+}
+
+/// Built-in JSON tree renderer.
+struct JsonRenderer;
+
+impl Plugin for JsonRenderer {
+    fn name(&self) -> &str {
+        "json"
+    }
+}
+
+impl InternalRenderer for JsonRenderer {
+    fn render(&self, doc: &InternalDocument) -> Result<String> {
+        Ok(crate::rendering::render_json(doc))
+    }
+
+    /// The tree leaves out the text of a picture that has an image element.
     fn capabilities(&self) -> RendererCapabilities {
         RendererCapabilities {
             picture_text: false,
@@ -177,20 +222,13 @@ pub(crate) fn holds_encoded_package(output_format: Option<&str>, content: &str) 
     content.starts_with(prefix)
 }
 
-/// Whether the built-in renderer `name` builds its output from the Markdown rendering.
-///
-/// An extractor that recovers headings and tables only for markup output formats has to
-/// recover them for these too, or the output carries none.
-#[allow(dead_code)]
-pub(crate) fn renders_from_markdown(name: &str) -> bool {
-    (cfg!(feature = "office") && name == DOCX_RENDERER_NAME) || (cfg!(feature = "pdf") && name == PDF_RENDERER_NAME)
-}
-
-/// Whether the built-in renderer `name` prints headings, lists and tables: a markup renderer, or one
-/// that builds its output from the Markdown rendering.
+/// Whether the output of the renderer `name` prints headings, lists and tables, so that an extractor
+/// has to recover them. A renderer that has taken the name of such a built-in counts as one.
 #[allow(dead_code)]
 pub(crate) fn renders_structure(name: &str) -> bool {
-    matches!(name, "markdown" | "html" | "djot" | "doctags") || renders_from_markdown(name)
+    crate::plugins::registry::get_renderer_registry()
+        .read()
+        .renders_structure(name)
 }
 
 /// Built-in DOCX renderer.
@@ -211,6 +249,14 @@ impl Plugin for DocxRenderer {
 impl InternalRenderer for DocxRenderer {
     fn render(&self, doc: &InternalDocument) -> Result<String> {
         Ok(crate::rendering::render_markdown(doc))
+    }
+
+    fn writes_markdown(&self) -> bool {
+        true
+    }
+
+    fn renders_from_markdown(&self) -> bool {
+        true
     }
 
     fn finish(&self, rendered: String) -> Result<String> {
@@ -238,6 +284,14 @@ impl Plugin for PdfRenderer {
 impl InternalRenderer for PdfRenderer {
     fn render(&self, doc: &InternalDocument) -> Result<String> {
         Ok(crate::rendering::render_markdown(doc))
+    }
+
+    fn writes_markdown(&self) -> bool {
+        true
+    }
+
+    fn renders_from_markdown(&self) -> bool {
+        true
     }
 
     fn finish(&self, rendered: String) -> Result<String> {
@@ -274,6 +328,7 @@ const BUILTIN_RENDERER_NAMES: &[&str] = &[
     "html",
     "djot",
     "doctags",
+    "json",
     "dot",
     #[cfg(feature = "office")]
     DOCX_RENDERER_NAME,
@@ -281,6 +336,9 @@ const BUILTIN_RENDERER_NAMES: &[&str] = &[
     PDF_RENDERER_NAME,
     "plain",
 ];
+
+/// The built-in renderers, for questions about a name that `clear` has removed from a registry.
+static BUILTINS: LazyLock<RendererRegistry> = LazyLock::new(RendererRegistry::new);
 
 /// Registry for document renderer plugins.
 ///
@@ -298,11 +356,13 @@ const BUILTIN_RENDERER_NAMES: &[&str] = &[
 ///
 /// let registry = RendererRegistry::new();
 /// let available = registry.list();
-/// // Built-in renderers: "markdown", "html", "djot", "doctags", "dot", "docx", "pdf", "plain"
+/// // Built-in renderers: "markdown", "html", "djot", "doctags", "json", "dot", "docx", "pdf", "plain"
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub struct RendererRegistry {
     renderers: AHashMap<String, RegisteredRenderer>,
+    /// Counts the changes made after seeding: a public renderer added, or any renderer removed.
+    generation: u64,
 }
 
 impl RendererRegistry {
@@ -313,6 +373,7 @@ impl RendererRegistry {
     /// - `html` — HTML5 (via comrak)
     /// - `djot` — Djot markup
     /// - `doctags` — Docling DocTags (tables as OTSL)
+    /// - `json` — JSON tree with heading-driven sections
     /// - `dot` — Graphviz DOT (diagrams recovered from vector sources)
     /// - `docx` — Office Open XML, base64-encoded (with the `office` feature)
     /// - `pdf` — PDF, base64-encoded (with the `pdf` feature)
@@ -320,6 +381,7 @@ impl RendererRegistry {
     pub fn new() -> Self {
         let mut registry = Self {
             renderers: AHashMap::new(),
+            generation: 0,
         };
 
         registry.register_builtins();
@@ -332,39 +394,41 @@ impl RendererRegistry {
     pub fn new_empty() -> Self {
         Self {
             renderers: AHashMap::new(),
+            generation: 0,
         }
     }
 
-    /// Register built-in renderers.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Whether a renderer registered through the public API is present.
+    pub(crate) fn has_custom(&self) -> bool {
+        self.renderers.values().any(|entry| entry.internal.is_none())
+    }
+
+    /// Register the built-in renderers under the names that no renderer has.
     fn register_builtins(&mut self) {
-        self.renderers.insert(
-            "markdown".to_string(),
-            RegisteredRenderer::internal(Arc::new(MarkdownRenderer)),
-        );
-        self.renderers
-            .insert("html".to_string(), RegisteredRenderer::internal(Arc::new(HtmlRenderer)));
-        self.renderers
-            .insert("djot".to_string(), RegisteredRenderer::internal(Arc::new(DjotRenderer)));
-        self.renderers.insert(
-            "doctags".to_string(),
-            RegisteredRenderer::internal(Arc::new(DocTagsRenderer)),
-        );
-        self.renderers
-            .insert("dot".to_string(), RegisteredRenderer::internal(Arc::new(DotRenderer)));
+        self.add_builtin("markdown", MarkdownRenderer);
+        self.add_builtin("html", HtmlRenderer);
+        self.add_builtin("djot", DjotRenderer);
+        self.add_builtin("doctags", DocTagsRenderer);
+        self.add_builtin("json", JsonRenderer);
+        self.add_builtin("dot", DotRenderer);
         #[cfg(feature = "office")]
-        self.renderers.insert(
-            DOCX_RENDERER_NAME.to_string(),
-            RegisteredRenderer::internal(Arc::new(DocxRenderer)),
-        );
+        self.add_builtin(DOCX_RENDERER_NAME, DocxRenderer);
         #[cfg(feature = "pdf")]
-        self.renderers.insert(
-            PDF_RENDERER_NAME.to_string(),
-            RegisteredRenderer::internal(Arc::new(PdfRenderer)),
-        );
-        self.renderers.insert(
-            "plain".to_string(),
-            RegisteredRenderer::internal(Arc::new(PlainRenderer)),
-        );
+        self.add_builtin(PDF_RENDERER_NAME, PdfRenderer);
+        self.add_builtin("plain", PlainRenderer);
+    }
+
+    fn add_builtin<T>(&mut self, name: &str, renderer: T)
+    where
+        T: InternalRenderer + 'static,
+    {
+        self.renderers
+            .entry(name.to_string())
+            .or_insert_with(|| RegisteredRenderer::internal(Arc::new(renderer)));
     }
 
     /// Register a renderer.
@@ -376,7 +440,9 @@ impl RendererRegistry {
     /// # Returns
     ///
     /// - `Ok(())` if registration succeeded
-    /// - `Err(...)` if the renderer name is invalid
+    /// - `Err(...)` if a renderer with the same name, built-ins included, is already registered,
+    ///   or if the name is invalid or `initialize()` fails. [`replace`](Self::replace) swaps a
+    ///   registered renderer.
     ///
     /// # Example
     ///
@@ -389,12 +455,68 @@ impl RendererRegistry {
     /// # Ok::<(), xberg::XbergError>(())
     /// ```
     pub fn register(&mut self, renderer: Arc<dyn Renderer>) -> Result<()> {
-        let name = renderer.name().to_string();
+        named::register(self, RegisteredRenderer::public(renderer))
+    }
 
-        super::validate_plugin_name(&name)?;
+    /// Register `renderer`, then shut down any renderer it displaces under its name.
+    ///
+    /// Returns `true` when a renderer was replaced and `false` when the name was free.
+    ///
+    /// # Errors
+    ///
+    /// If the name is invalid or `initialize()` fails, the registry is unchanged. An error from
+    /// the displaced renderer's `shutdown()` is returned with the new one already registered.
+    pub fn replace(&mut self, renderer: Arc<dyn Renderer>) -> Result<bool> {
+        named::replace(self, RegisteredRenderer::public(renderer))
+    }
 
-        self.renderers.insert(name, RegisteredRenderer::public(renderer));
-        Ok(())
+    /// Whether the renderer `name` writes the HTML of the document's markup.
+    pub(crate) fn renders_html(&self, name: &str) -> bool {
+        self.declares(name, |renderer| renderer.writes_markup_html())
+    }
+
+    /// Whether the built-in renderer `name` builds its output from the Markdown rendering.
+    pub(crate) fn renders_from_markdown(&self, name: &str) -> bool {
+        self.declares(name, |renderer| renderer.renders_from_markdown())
+    }
+
+    fn renders_structure(&self, name: &str) -> bool {
+        let writes_structure = |registry: &Self| {
+            registry.declares(name, |renderer| {
+                renderer.writes_structure()
+                    || renderer.writes_markup_html()
+                    || renderer.writes_markdown()
+                    || renderer.renders_from_markdown()
+            })
+        };
+        // A public renderer declares nothing, and the format it replaces keeps its input. ~keep
+        writes_structure(self) || (self.is_replaced(name) && writes_structure(&BUILTINS))
+    }
+
+    /// Whether a renderer registered through the public API has the name `name`.
+    pub(crate) fn is_replaced(&self, name: &str) -> bool {
+        self.renderers.get(name).is_some_and(|entry| entry.internal.is_none())
+    }
+
+    /// Ask the renderer `name` a question about its output. A public renderer answers no, and
+    /// a built-in removed from the registry still answers for itself.
+    fn declares(&self, name: &str, question: impl FnOnce(&dyn InternalRenderer) -> bool) -> bool {
+        self.renderers
+            .get(name)
+            .or_else(|| BUILTINS.renderers.get(name))
+            .and_then(|entry| entry.internal.as_deref())
+            .is_some_and(|renderer| question(renderer))
+    }
+
+    /// What the renderer `name` keeps, or `None` when no renderer has that name.
+    #[cfg(any(test, all(feature = "ocr", feature = "tokio-runtime")))]
+    pub(crate) fn capabilities(&self, name: &str) -> Option<RendererCapabilities> {
+        self.renderers.get(name).map(|entry| entry.renderer.capabilities())
+    }
+
+    /// Whether the renderer `name` returns the output of the Markdown writer.
+    pub(crate) fn renders_markdown(&self, name: &str) -> bool {
+        self.declares(name, |renderer| renderer.writes_markdown())
     }
 
     /// Render a document using the named renderer.
@@ -409,23 +531,7 @@ impl RendererRegistry {
     /// # Returns
     ///
     /// The rendered output string, or an error if the renderer is not found or rendering fails.
-    pub(crate) fn renders_html(&self, name: &str) -> bool {
-        name == "html" && self.renderers.get(name).is_some_and(|entry| entry.internal.is_some())
-    }
-
-    /// What the renderer `name` keeps, or `None` when no renderer has that name.
-    #[cfg(any(test, all(feature = "ocr", feature = "tokio-runtime")))]
-    pub(crate) fn capabilities(&self, name: &str) -> Option<RendererCapabilities> {
-        self.renderers.get(name).map(|entry| entry.renderer.capabilities())
-    }
-
-    pub(crate) fn renders_markdown(&self, name: &str) -> bool {
-        self.renderers
-            .get(name)
-            .is_some_and(|entry| entry.internal.is_some() && matches!(name, "markdown" | "docx" | "pdf"))
-    }
-
-    pub(crate) fn render(&self, name: &str, doc: &InternalDocument) -> Result<String> {
+    pub(crate) fn render(&self, name: &str, doc: &mut InternalDocument) -> Result<String> {
         self.renderers
             .get(name)
             .ok_or_else(|| XbergError::Plugin {
@@ -454,22 +560,16 @@ impl RendererRegistry {
 
     /// Remove a renderer from the registry, calling its `shutdown()` method.
     pub fn remove(&mut self, name: &str) -> Result<()> {
-        if let Some(renderer) = self.renderers.remove(name) {
-            renderer.renderer.shutdown()?;
-        }
-        Ok(())
+        named::remove(self, name)
     }
 
     /// Clear all renderers from the registry.
     ///
-    /// Removes every renderer, including the built-in defaults. After calling
-    /// this the registry is empty; re-register renderers as needed.
+    /// Removes every renderer, including the built-in defaults, and returns the first
+    /// `shutdown()` error. After calling this the registry is empty; re-register renderers as
+    /// needed.
     pub fn clear_all(&mut self) -> Result<()> {
-        let names: Vec<_> = self.renderers.keys().cloned().collect();
-        for name in names {
-            self.remove(&name)?;
-        }
-        Ok(())
+        named::shutdown_all(self)
     }
 
     /// Drain the registry. Alias for `clear_all` used by alef trait-bridge codegen.
@@ -510,6 +610,49 @@ impl RendererRegistry {
     }
 }
 
+impl NamedRegistry for RendererRegistry {
+    type Entry = RegisteredRenderer;
+
+    const KIND: &'static str = "Renderer";
+
+    fn entry_name(entry: &Self::Entry) -> String {
+        entry.renderer.name().to_string()
+    }
+
+    fn initialize_entry(entry: &Self::Entry) -> Result<()> {
+        entry.renderer.initialize()
+    }
+
+    fn shutdown_entry(entry: &Self::Entry) -> Result<()> {
+        entry.renderer.shutdown()
+    }
+
+    fn same_instance(left: &Self::Entry, right: &Self::Entry) -> bool {
+        Arc::ptr_eq(&left.renderer, &right.renderer)
+    }
+
+    fn entry(&self, name: &str) -> Option<&Self::Entry> {
+        self.renderers.get(name)
+    }
+
+    fn insert_entry(&mut self, entry: Self::Entry) {
+        if entry.internal.is_none() {
+            self.generation = self.generation.wrapping_add(1);
+        }
+        self.renderers.insert(Self::entry_name(&entry), entry);
+    }
+
+    fn take_entry(&mut self, name: &str) -> Option<Self::Entry> {
+        let taken = self.renderers.remove(name)?;
+        self.generation = self.generation.wrapping_add(1);
+        Some(taken)
+    }
+
+    fn entry_names(&self) -> Vec<String> {
+        self.list()
+    }
+}
+
 impl Default for RendererRegistry {
     fn default() -> Self {
         Self::new()
@@ -544,6 +687,7 @@ mod tests {
         assert!(names.contains(&"html".to_string()));
         assert!(names.contains(&"djot".to_string()));
         assert!(names.contains(&"doctags".to_string()));
+        assert!(names.contains(&"json".to_string()));
         assert!(names.contains(&"plain".to_string()));
     }
 
@@ -575,18 +719,18 @@ mod tests {
     #[test]
     fn test_renderer_registry_render_convenience() {
         let registry = RendererRegistry::new();
-        let doc = InternalDocument::new("text/plain");
+        let mut doc = InternalDocument::new("text/plain");
 
-        let result = registry.render("plain", &doc);
+        let result = registry.render("plain", &mut doc);
         assert!(result.is_ok());
     }
 
     #[test]
     fn test_renderer_registry_render_missing() {
         let registry = RendererRegistry::new_empty();
-        let doc = InternalDocument::new("text/plain");
+        let mut doc = InternalDocument::new("text/plain");
 
-        let result = registry.render("nonexistent", &doc);
+        let result = registry.render("nonexistent", &mut doc);
         assert!(result.is_err());
     }
 
@@ -641,6 +785,29 @@ mod tests {
     }
 
     #[test]
+    fn ensure_defaults_keeps_a_replacement_of_a_built_in() {
+        struct Replacement;
+        impl Plugin for Replacement {
+            fn name(&self) -> &str {
+                "markdown"
+            }
+        }
+        impl Renderer for Replacement {
+            fn render_result(&self, _result: &crate::types::ExtractedDocument) -> Result<String> {
+                Ok("replacement".to_string())
+            }
+        }
+        let mut registry = RendererRegistry::new();
+        registry.remove("dot").unwrap();
+        registry.register(Arc::new(Replacement)).unwrap();
+
+        registry.ensure_defaults();
+
+        assert!(registry.is_replaced("markdown"));
+        assert!(registry.list().contains(&"dot".to_string()));
+    }
+
+    #[test]
     fn ensure_defaults_reseeds_builtins_after_clear_and_keeps_user_renderer() {
         let mut registry = RendererRegistry::new();
         registry.clear().unwrap();
@@ -662,6 +829,27 @@ mod tests {
         assert!(
             registry.list().contains(&"custom-after-clear".to_string()),
             "ensure_defaults must be non-destructive: the user renderer is kept"
+        );
+    }
+
+    #[test]
+    fn ensure_defaults_keeps_a_renderer_registered_under_a_built_in_name() {
+        let mut registry = RendererRegistry::new();
+        registry.remove("markdown").unwrap();
+        registry.remove("dot").unwrap();
+        registry
+            .register(Arc::new(MockRenderer {
+                format_name: "markdown".to_string(),
+            }))
+            .unwrap();
+
+        registry.ensure_defaults();
+
+        assert!(!registry.is_missing_builtin_renderer());
+        assert!(!registry.renders_markdown("markdown"));
+        assert_eq!(
+            registry.render("markdown", &mut InternalDocument::new("test")).unwrap(),
+            "mock-rendered-0-elements"
         );
     }
 
@@ -704,45 +892,45 @@ mod tests {
     #[test]
     fn test_renderer_registry_builtin_markdown_renders() {
         let registry = RendererRegistry::new();
-        let doc = InternalDocument::new("text/plain");
+        let mut doc = InternalDocument::new("text/plain");
 
-        let result = registry.render("markdown", &doc).unwrap();
+        let result = registry.render("markdown", &mut doc).unwrap();
         let _ = result;
     }
 
     #[test]
     fn test_renderer_registry_builtin_html_renders() {
         let registry = RendererRegistry::new();
-        let doc = InternalDocument::new("text/plain");
+        let mut doc = InternalDocument::new("text/plain");
 
-        let result = registry.render("html", &doc).unwrap();
+        let result = registry.render("html", &mut doc).unwrap();
         let _ = result;
     }
 
     #[test]
     fn test_renderer_registry_builtin_djot_renders() {
         let registry = RendererRegistry::new();
-        let doc = InternalDocument::new("text/plain");
+        let mut doc = InternalDocument::new("text/plain");
 
-        let result = registry.render("djot", &doc).unwrap();
+        let result = registry.render("djot", &mut doc).unwrap();
         let _ = result;
     }
 
     #[test]
     fn test_renderer_registry_builtin_doctags_renders() {
         let registry = RendererRegistry::new();
-        let doc = InternalDocument::new("text/plain");
+        let mut doc = InternalDocument::new("text/plain");
 
-        let result = registry.render("doctags", &doc).unwrap();
+        let result = registry.render("doctags", &mut doc).unwrap();
         assert_eq!(result, "<doctag></doctag>");
     }
 
     #[test]
     fn test_renderer_registry_builtin_plain_renders() {
         let registry = RendererRegistry::new();
-        let doc = InternalDocument::new("text/plain");
+        let mut doc = InternalDocument::new("text/plain");
 
-        let result = registry.render("plain", &doc).unwrap();
+        let result = registry.render("plain", &mut doc).unwrap();
         let _ = result;
     }
 
@@ -750,7 +938,9 @@ mod tests {
     #[test]
     fn test_renderer_registry_builtin_docx_finishes_into_a_base64_package() {
         let registry = RendererRegistry::new();
-        let rendered = registry.render("docx", &InternalDocument::new("text/plain")).unwrap();
+        let rendered = registry
+            .render("docx", &mut InternalDocument::new("text/plain"))
+            .unwrap();
         let finished = registry.finish("docx", rendered).unwrap();
 
         use base64::Engine as _;
@@ -770,7 +960,9 @@ mod tests {
     #[test]
     fn test_renderer_registry_builtin_pdf_finishes_into_a_base64_document() {
         let registry = RendererRegistry::new();
-        let rendered = registry.render("pdf", &InternalDocument::new("text/plain")).unwrap();
+        let rendered = registry
+            .render("pdf", &mut InternalDocument::new("text/plain"))
+            .unwrap();
         let finished = registry.finish("pdf", rendered).unwrap();
 
         use base64::Engine as _;
@@ -796,16 +988,53 @@ mod tests {
     fn foreign_renderer_replacement_cannot_claim_builtin_markdown_kind() {
         let mut registry = RendererRegistry::new();
         assert!(registry.renders_markdown("markdown"));
-        registry
-            .register(Arc::new(MockRenderer {
-                format_name: "markdown".into(),
-            }))
-            .unwrap();
+        let replacement = Arc::new(MockRenderer {
+            format_name: "markdown".into(),
+        });
+        let error = registry.register(replacement.clone()).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                XbergError::Plugin { message, .. } if message == "Renderer 'markdown' is already registered"
+            ),
+            "{error}"
+        );
+        assert!(registry.replace(replacement).unwrap());
         assert!(!registry.renders_markdown("markdown"));
         assert_eq!(
-            registry.render("markdown", &InternalDocument::new("test")).unwrap(),
+            registry.render("markdown", &mut InternalDocument::new("test")).unwrap(),
             "mock-rendered-0-elements"
         );
+    }
+
+    #[test]
+    fn a_renderer_that_fails_to_initialize_is_not_registered() {
+        struct Broken;
+
+        impl Plugin for Broken {
+            fn name(&self) -> &str {
+                "broken"
+            }
+            fn initialize(&self) -> Result<()> {
+                Err(XbergError::Other("initialize failed".to_string()))
+            }
+        }
+
+        impl InternalRenderer for Broken {
+            fn render(&self, _doc: &InternalDocument) -> Result<String> {
+                Ok(String::new())
+            }
+        }
+
+        let mut registry = RendererRegistry::new_empty();
+
+        let error = registry.register(Arc::new(Broken)).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            XbergError::Other("initialize failed".to_string()).to_string()
+        );
+        assert_eq!(registry.list(), Vec::<String>::new());
     }
 
     /// A name no renderer has reports no capabilities, which the pipeline reads as plain defaults.
@@ -842,7 +1071,7 @@ mod tests {
                 assert_eq!(keeps, RendererCapabilities::default(), "{name}");
                 continue;
             }
-            let rendered = registry.render(&name, &doc).expect("a built-in renderer renders");
+            let rendered = registry.render(&name, &mut doc).expect("a built-in renderer renders");
 
             assert_eq!(
                 keeps.paragraph_text,
@@ -856,5 +1085,85 @@ mod tests {
             );
             assert!(!keeps.page_content, "{name}");
         }
+    }
+
+    /// The capability answers come from the renderers, and stay the same for a built-in that
+    /// `clear` removed.
+    #[test]
+    fn built_in_renderers_declare_how_their_output_is_written() {
+        let mut registry = RendererRegistry::new();
+        let names = |registry: &RendererRegistry, question: fn(&RendererRegistry, &str) -> bool| {
+            BUILTIN_RENDERER_NAMES
+                .iter()
+                .copied()
+                .filter(|name| question(registry, name))
+                .collect::<Vec<_>>()
+        };
+        let mut markdown = vec!["markdown"];
+        #[allow(unused_mut)]
+        let mut from_markdown: Vec<&str> = Vec::new();
+        #[cfg(feature = "office")]
+        from_markdown.push("docx");
+        #[cfg(feature = "pdf")]
+        from_markdown.push("pdf");
+        markdown.extend(&from_markdown);
+        let mut structure = vec!["markdown", "html", "djot", "doctags"];
+        structure.extend(&from_markdown);
+
+        for cleared in [false, true] {
+            if cleared {
+                registry.clear().unwrap();
+            }
+            assert_eq!(names(&registry, RendererRegistry::renders_html), ["html"]);
+            assert_eq!(names(&registry, RendererRegistry::renders_markdown), markdown);
+            assert_eq!(names(&registry, RendererRegistry::renders_from_markdown), from_markdown);
+            assert_eq!(names(&registry, RendererRegistry::renders_structure), structure);
+        }
+        assert!(!registry.renders_structure("not-registered"));
+    }
+
+    #[test]
+    fn a_replacement_of_a_structure_writing_built_in_still_needs_structure() {
+        let mut registry = RendererRegistry::new();
+        for name in ["markdown", "html", "djot", "doctags", "json", "plain", "new-name"] {
+            registry
+                .register(Arc::new(MockRenderer {
+                    format_name: name.to_string(),
+                }))
+                .unwrap();
+        }
+
+        for name in ["markdown", "html", "djot", "doctags"] {
+            assert!(registry.renders_structure(name), "{name}");
+        }
+        for name in ["json", "plain", "new-name"] {
+            assert!(!registry.renders_structure(name), "{name}");
+        }
+    }
+
+    /// The renderer borrows the document for the call and hands it back.
+    #[test]
+    fn a_public_renderer_leaves_the_document_as_it_was() {
+        use crate::types::internal::{ElementKind, InternalElement};
+
+        struct Echo;
+        impl Plugin for Echo {
+            fn name(&self) -> &str {
+                "echo"
+            }
+        }
+        impl Renderer for Echo {
+            fn render_result(&self, result: &crate::types::ExtractedDocument) -> Result<String> {
+                Ok(result.content.clone())
+            }
+        }
+        let mut registry = RendererRegistry::new_empty();
+        registry.register(Arc::new(Echo)).unwrap();
+        let mut doc = InternalDocument::new("test");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "kept", 0));
+
+        assert_eq!(registry.render("echo", &mut doc).unwrap(), "kept");
+        assert_eq!(doc.source_format, "test");
+        assert_eq!(doc.elements.len(), 1);
     }
 }

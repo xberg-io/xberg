@@ -304,7 +304,7 @@ fn test_elements_and_document_nodes_agree_on_heading_level() {
         .collect();
     assert_eq!(document_node_levels, vec![1, 2, 6]);
 
-    let elements = crate::extraction::transform::convert_internal_elements_to_elements(&doc_for_elements, &None);
+    let elements = crate::extraction::transform::convert_internal_elements_to_elements(&doc_for_elements);
     let element_levels: Vec<u8> = elements
         .iter()
         .filter_map(|e| e.metadata.additional.get("heading_level"))

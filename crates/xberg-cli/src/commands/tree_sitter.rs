@@ -8,6 +8,7 @@ use serde_json::json;
 use std::path::PathBuf;
 
 use crate::commands::config::load_config;
+use crate::exit::{CliError, CliExit};
 use crate::{WireFormat, style};
 
 /// Merge CLI-supplied tree-sitter grammar options with a [`xberg::TreeSitterConfig`]
@@ -101,10 +102,13 @@ fn download_selected_grammars(
             description: format!("languages: {}", langs.join(", ")),
         });
     }
-    anyhow::bail!(
-        "No languages specified. Use language names, --all, --groups, or --from-config \
-         (with tree_sitter.languages/groups set in the xberg config file)."
-    );
+    Err(CliError::tagged(
+        CliExit::Usage,
+        anyhow::anyhow!(
+            "No languages specified. Use language names, --all, --groups, or --from-config \
+             (with tree_sitter.languages/groups set in the xberg config file)."
+        ),
+    ))
 }
 
 /// Print the download outcome in the requested wire format.

@@ -761,28 +761,22 @@ mod html {
         result.table.columns.as_mut().unwrap()[0] = result.table.cells[0][0].clone();
         result.grid.as_mut().unwrap().cells[0].content = result.table.cells[0][0].clone();
         let mut doc = recognized_document(&result);
-        let attributes = doc.elements[0].attributes.as_mut().unwrap();
-        let scripts = vec![crate::rendering::table_scripts::CellScriptAnnotation {
-            row: 0,
-            col: 0,
-            annotation: TextAnnotation {
-                start: 1,
-                end: 2,
-                kind: AnnotationKind::Superscript,
+        doc.tables[0].cell_annotations = vec![
+            crate::types::TableCellAnnotation {
+                row: 0,
+                col: 0,
+                annotation: math,
             },
-        }];
-        attributes.insert(
-            crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE.to_owned(),
-            serde_json::to_string(&scripts).unwrap(),
-        );
-        attributes.insert(
-            crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE.to_owned(),
-            serde_json::json!([{
-                "row": 0, "col": 0,
-                "annotation": math,
-            }])
-            .to_string(),
-        );
+            crate::types::TableCellAnnotation {
+                row: 0,
+                col: 0,
+                annotation: TextAnnotation {
+                    start: 1,
+                    end: 2,
+                    kind: AnnotationKind::Superscript,
+                },
+            },
+        ];
         let html = render_html(&doc);
         assert!(html.contains("<sup>2</sup>"), "{html}");
         assert!(html.contains("data-math-style=\"inline\""), "{html}");

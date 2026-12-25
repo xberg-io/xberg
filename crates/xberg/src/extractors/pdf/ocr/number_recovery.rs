@@ -281,7 +281,11 @@ fn source_numbers(
 }
 
 fn cancelled(config: &ExtractionConfig) -> bool {
-    config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+    config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(|token| token.is_cancelled())
 }
 
 struct Verification {
@@ -628,7 +632,7 @@ fn verify_source_holding(
     let budget = CropBudget {
         limits: &limits,
         retained,
-        cancel_token: config.cancel_token.as_ref(),
+        cancel_token: config.runtime.cancel_token.as_ref(),
     };
     let numbers = verify_numbers(proof, &raster, processor, &mut recognition, &budget, (config, run))?;
     if cancelled(config) {

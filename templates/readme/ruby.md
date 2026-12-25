@@ -87,7 +87,7 @@ config = Xberg::ExtractionConfig.new(
   enable_quality_processing: true,
   ocr: Xberg::OcrConfig.new(
     backend: 'tesseract',
-    language: 'eng'
+    language: ['eng']
   )
 )
 
@@ -108,7 +108,7 @@ require 'xberg'
 config = Xberg::ExtractionConfig.new(
   ocr: Xberg::OcrConfig.new(
     backend: 'tesseract',
-    language: 'eng',
+    language: ['eng'],
     tesseract_config: Xberg::TesseractConfig.new(
       psm: 6,
       enable_table_detection: true
@@ -396,7 +396,7 @@ For comprehensive documentation, visit [https://xberg.io](https://xberg.io)
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 116 formats (152 file extensions), with OCR, transcription, and code intelligence. MIT.
+- [Xberg](https://github.com/xberg-io/xberg) — the open-source content-intelligence engine: text, tables, and metadata from 127 formats (158 file extensions), with OCR, transcription, and code intelligence. MIT.
 - [Xberg Pro](https://pro.xberg.io) — a complete self-hosted content-intelligence backend in a single container. Commercial.
 - [Xberg Enterprise](https://pro.xberg.io) — the distributed, governed content-intelligence platform, scaled on Kubernetes with team governance and support. Commercial.
 - [crawlberg](https://github.com/xberg-io/crawlberg) — web crawling and scraping with HTML→Markdown and headless-Chrome fallback.

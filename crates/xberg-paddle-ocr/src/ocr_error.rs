@@ -1,19 +1,19 @@
 use thiserror::Error;
 
 #[derive(Error, Debug)]
+#[non_exhaustive]
 pub enum OcrError {
-    #[cfg(feature = "ort")]
-    #[error("Ort error: {0}")]
-    Ort(#[from] ort::Error),
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
     #[error("Image error: {0}")]
     ImageError(#[from] image::ImageError),
     #[error("Session not initialized")]
     SessionNotInitialized,
-    /// A backend-neutral inference failure (raised by the `tract` backend, and by the
-    /// `ort` backend for failures that are not themselves an [`ort::Error`], such as an
-    /// empty output or a shape mismatch).
+    /// The caller's stop check asked for the read to end.
+    #[error("OCR was cancelled")]
+    Cancelled,
+    /// A failure from either inference backend; `source` holds the backend's own error when
+    /// there is one.
     #[error("Inference error: {message}")]
     Inference {
         message: String,
@@ -28,6 +28,17 @@ impl OcrError {
         Self::Inference {
             message: message.into(),
             source: None,
+        }
+    }
+}
+
+#[cfg(feature = "ort")]
+#[doc(hidden)]
+impl From<ort::Error> for OcrError {
+    fn from(error: ort::Error) -> Self {
+        Self::Inference {
+            message: error.to_string(),
+            source: Some(Box::new(error)),
         }
     }
 }

@@ -457,6 +457,30 @@ fn should_join_lines_and_build_layout_document() {
 }
 
 #[test]
+fn should_report_detected_languages_as_iso_639_3() {
+    let output = BlockingOutput {
+        result: OcrResult { lines: vec![] },
+        width: 100,
+        height: 100,
+        #[cfg(auto_rotate)]
+        orientation: None,
+        #[cfg(auto_rotate)]
+        auto_rotated: false,
+    };
+
+    let result = build_document(
+        output,
+        vec!["ch_sim".to_string(), "en".to_string()],
+        &OcrConfig::default(),
+    );
+
+    assert_eq!(
+        result.detected_languages,
+        Some(vec!["cmn".to_string(), "eng".to_string()])
+    );
+}
+
+#[test]
 fn should_filter_requested_line_elements_by_confidence() {
     let config = OcrConfig {
         element_config: Some(crate::types::OcrElementConfig {
@@ -963,5 +987,25 @@ fn a_real_fork_child_drops_an_inherited_reader_slot_without_destroying_its_reade
         drops.load(std::sync::atomic::Ordering::SeqCst),
         1,
         "parent-owned reader still drops"
+    );
+}
+
+#[test]
+fn the_probe_reports_models_that_will_be_downloaded() {
+    let cache = tempfile::tempdir().unwrap();
+    let config = OcrConfig {
+        backend_options: Some(serde_json::json!({"model": {"cache_dir": cache.path()}})),
+        ..Default::default()
+    };
+
+    let check = SceptreOcrBackend::default().probe(&config);
+
+    assert_eq!(
+        (check.name.as_str(), check.status, check.message.as_str()),
+        (
+            "ocr.sceptre",
+            crate::doctor::ProbeStatus::Skip,
+            "models not cached locally (will download on first use)"
+        )
     );
 }

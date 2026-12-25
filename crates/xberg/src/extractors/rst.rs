@@ -12,11 +12,6 @@
 //! - Inline markup (emphasis, strong, code, links)
 //! - Images and references
 
-// TODO(xberg-io/xberg#1567): 4 cyclomatic-complexity and 20 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
 #[cfg(feature = "office")]
 use crate::Result;
 #[cfg(feature = "office")]
@@ -35,6 +30,8 @@ use crate::types::internal::InternalDocument;
 use crate::types::internal::{RelationshipKind, RelationshipTarget};
 #[cfg(feature = "office")]
 use crate::types::internal_builder::InternalDocumentBuilder;
+#[cfg(feature = "office")]
+use crate::types::metadata_keys;
 #[cfg(feature = "office")]
 use crate::types::uri::ExtractedUri;
 #[cfg(feature = "office")]
@@ -912,43 +909,40 @@ impl RstExtractor {
         Self
     }
 
-    /// Extract text content and metadata from RST document.
-    ///
-    /// Uses document tree parsing and fallback text extraction.
-    fn extract_text_and_metadata(content: &str) -> (String, Metadata) {
+    /// The document metadata the field lists of `content` declare.
+    fn extract_metadata(content: &str) -> Metadata {
         let mut metadata = Metadata::default();
         let mut additional: AHashMap<Cow<'static, str>, serde_json::Value> = AHashMap::new();
 
-        let text = Self::extract_text_from_rst(content, &mut additional);
+        Self::collect_field_metadata(content, &mut additional);
 
         metadata.title = additional
-            .remove(&Cow::Borrowed("title"))
+            .remove(&Cow::Borrowed(metadata_keys::TITLE))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
         metadata.authors = additional
-            .remove(&Cow::Borrowed("author"))
+            .remove(&Cow::Borrowed(metadata_keys::AUTHOR))
             .and_then(|v| v.as_str().map(|s| vec![s.to_string()]));
-        metadata.created_at = additional
-            .remove(&Cow::Borrowed("date"))
+        let date = additional
+            .remove(&Cow::Borrowed(metadata_keys::DATE))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
 
         metadata.additional = additional;
-        (text, metadata)
+        if let Some(date) = date {
+            crate::extractors::frontmatter_utils::set_created_date(&mut metadata, &date);
+        }
+        metadata
     }
 
-    /// Extract text and metadata from RST content.
-    ///
-    /// This is the main extraction engine that processes RST line-by-line
-    /// and extracts all document content including headings, code blocks, lists, etc.
-    fn extract_text_from_rst(content: &str, metadata: &mut AHashMap<Cow<'static, str>, serde_json::Value>) -> String {
-        let mut output = String::new();
+    /// Add every field list entry outside headings, literal blocks and directive bodies.
+    fn collect_field_metadata(content: &str, metadata: &mut AHashMap<Cow<'static, str>, serde_json::Value>) {
         let lines: Vec<&str> = content.lines().collect();
         let mut i = 0;
 
         while i < lines.len() {
             let line = lines[i];
+            let trimmed = line.trim();
 
-            if line.trim().starts_with(':')
-                && line.contains(':')
+            if trimmed.starts_with(':')
                 && let Some((key, value)) = Self::parse_field_list_line(line)
             {
                 let mut full_value = value.clone();
@@ -974,169 +968,65 @@ impl RstExtractor {
                     i += 1;
                 }
                 Self::add_metadata_field(&key, &full_value, metadata);
-                output.push_str(&format!(":{}: {}\n", key, full_value));
                 i += 1;
                 continue;
             }
 
-            if Self::is_section_underline(line.trim())
+            if Self::is_section_underline(trimmed)
                 && i + 2 < lines.len()
                 && !lines[i + 1].trim().is_empty()
                 && Self::is_section_underline(lines[i + 2])
+                && trimmed.chars().next() == lines[i + 2].trim().chars().next()
             {
-                let overline_char = line.trim().chars().next().unwrap_or('=');
-                let underline_char = lines[i + 2].trim().chars().next().unwrap_or('=');
-                if overline_char == underline_char {
-                    output.push_str(lines[i + 1].trim());
-                    output.push('\n');
-                    i += 3;
-                    continue;
-                }
+                i += 3;
+                continue;
             }
 
-            if i + 1 < lines.len() && RstReferences::underlines_a_title(&lines, i + 1) && !line.trim().is_empty() {
-                output.push_str(line.trim());
-                output.push('\n');
+            if i + 1 < lines.len() && RstReferences::underlines_a_title(&lines, i + 1) && !trimmed.is_empty() {
                 i += 2;
                 continue;
             }
 
-            if line.trim().starts_with(".. code-block::") || line.trim().starts_with(".. code::") {
-                output.push_str(line.trim());
-                output.push('\n');
+            if trimmed.starts_with(".. code-block::") || trimmed.starts_with(".. code::") {
                 i += 1;
                 while i < lines.len() && lines[i].trim().is_empty() {
-                    output.push('\n');
                     i += 1;
                 }
                 while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    output.push_str(lines[i]);
-                    output.push('\n');
                     i += 1;
                 }
                 continue;
             }
 
-            if line.trim().starts_with(".. highlight::") {
-                let lang = line.trim_start_matches(".. highlight::").trim().to_string();
-                if !lang.is_empty() {
-                    output.push_str("highlight: ");
-                    output.push_str(&lang);
-                    output.push('\n');
-                }
+            if trimmed.starts_with(".. highlight::") {
                 i += 1;
                 continue;
             }
 
-            if Self::opens_literal_block(line.trim()) {
-                if let Some(display_text) = line.strip_suffix("::")
-                    && !display_text.trim().is_empty()
-                {
-                    output.push_str(display_text.trim());
-                    output.push('\n');
-                }
+            if Self::opens_literal_block(trimmed) {
                 i += 1;
                 while i < lines.len() && (lines[i].starts_with("    ") || lines[i].is_empty()) {
-                    if !lines[i].is_empty() {
-                        output.push_str(lines[i].trim_start());
-                        output.push('\n');
-                    }
                     i += 1;
                 }
                 continue;
             }
 
-            if Self::is_list_item(line) {
-                output.push_str(line.trim());
-                output.push('\n');
+            if !Self::is_list_item(line) && (trimmed.starts_with(".. ") || trimmed == "..") {
+                // An image directive is its own line; every other directive owns its indented body.
+                let is_image = trimmed
+                    .strip_prefix(".. ")
+                    .is_some_and(|directive| directive.starts_with("image::"));
                 i += 1;
-                continue;
-            }
-
-            if line.trim().starts_with(".. ") || line.trim() == ".." {
-                let trimmed = line.trim();
-                let directive = if trimmed == ".." { "" } else { &trimmed[3..] };
-
-                if directive.starts_with("image::") {
-                    let uri = directive.strip_prefix("image::").unwrap_or("").trim();
-                    output.push_str("image: ");
-                    output.push_str(uri);
-                    output.push('\n');
-                    i += 1;
-                    continue;
-                }
-
-                if directive.starts_with("note::")
-                    || directive.starts_with("warning::")
-                    || directive.starts_with("important::")
-                    || directive.starts_with("caution::")
-                    || directive.starts_with("hint::")
-                    || directive.starts_with("tip::")
-                {
-                    output.push_str(trimmed);
-                    output.push('\n');
-                    i += 1;
+                if !is_image {
                     while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                        if !lines[i].is_empty() {
-                            output.push_str(lines[i]);
-                            output.push('\n');
-                        }
                         i += 1;
                     }
-                    continue;
-                }
-
-                if directive.starts_with("math::") {
-                    let mut math_content = String::new();
-                    let arg = directive.strip_prefix("math::").unwrap_or("").trim();
-                    if !arg.is_empty() {
-                        math_content.push_str(arg);
-                    }
-                    i += 1;
-                    // Directive options (`:label: eq1`, `:nowrap:`) sit
-                    // directly under the directive line, before the first
-                    // blank line or math line. Everything after is math.
-                    let mut in_option_region = true;
-                    while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                        let body = lines[i].trim();
-                        if body.is_empty() {
-                            in_option_region = false;
-                        } else {
-                            let is_option = in_option_region && body.starts_with(':') && body[1..].contains(':');
-                            if !is_option {
-                                in_option_region = false;
-                                if !math_content.is_empty() {
-                                    math_content.push('\n');
-                                }
-                                math_content.push_str(body);
-                            }
-                        }
-                        i += 1;
-                    }
-                    if !math_content.is_empty() {
-                        output.push_str("$$\n");
-                        output.push_str(&wrap_aligned_math(&math_content));
-                        output.push_str("\n$$\n");
-                    }
-                    continue;
-                }
-
-                i += 1;
-                while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
-                    i += 1;
                 }
                 continue;
-            }
-
-            if !line.trim().is_empty() && !Self::is_markup_line(line) {
-                output.push_str(line);
-                output.push('\n');
             }
 
             i += 1;
         }
-
-        output
     }
 
     /// Parse a field list line (e.g., ":Author: John Doe")
@@ -1164,20 +1054,32 @@ impl RstExtractor {
         let key_lower = key.to_lowercase();
         match key_lower.as_str() {
             "author" | "authors" => {
-                metadata.insert(Cow::Borrowed("author"), serde_json::Value::String(value.to_string()));
+                metadata.insert(
+                    Cow::Borrowed(metadata_keys::AUTHOR),
+                    serde_json::Value::String(value.to_string()),
+                );
             }
             "date" => {
-                metadata.insert(Cow::Borrowed("date"), serde_json::Value::String(value.to_string()));
+                metadata.insert(
+                    Cow::Borrowed(metadata_keys::DATE),
+                    serde_json::Value::String(value.to_string()),
+                );
             }
             "version" | "revision" => {
-                metadata.insert(Cow::Borrowed("version"), serde_json::Value::String(value.to_string()));
+                metadata.insert(
+                    Cow::Borrowed(metadata_keys::VERSION),
+                    serde_json::Value::String(value.to_string()),
+                );
             }
             "title" => {
-                metadata.insert(Cow::Borrowed("title"), serde_json::Value::String(value.to_string()));
+                metadata.insert(
+                    Cow::Borrowed(metadata_keys::TITLE),
+                    serde_json::Value::String(value.to_string()),
+                );
             }
             _ => {
                 metadata.insert(
-                    Cow::Owned(format!("field_{}", key_lower)),
+                    Cow::Owned(format!("{}{key_lower}", metadata_keys::FIELD_PREFIX)),
                     serde_json::Value::String(value.to_string()),
                 );
             }
@@ -1341,6 +1243,9 @@ impl RstExtractor {
         let bytes = raw.as_bytes();
         let len = bytes.len();
         let mut i = 0;
+        // Whether a marker can close does not depend on where its span opened, so after one search ~keep
+        // fails none is repeated: unmatched asterisks stay linear ~keep
+        let (mut bold_can_close, mut italic_can_close) = (true, true);
 
         while i < len {
             if bytes[i] == b':' && (i == 0 || !raw[..i].chars().next_back().is_some_and(char::is_alphanumeric)) {
@@ -1370,43 +1275,30 @@ impl RstExtractor {
                     }
                 }
             }
-            if i + 1 < len
-                && bytes[i] == b'*'
-                && bytes[i + 1] == b'*'
-                && let Some(end) = Self::find_closing_marker(raw, i + 2, "**")
+            let marker = match &bytes[i..] {
+                [b'*', b'*', ..] if bold_can_close => Some(("**", AnnotationKind::Bold)),
+                [b'*', next, ..] if *next != b'*' && italic_can_close => Some(("*", AnnotationKind::Italic)),
+                _ => None,
+            };
+            if let Some((marker, kind)) = marker
+                && Self::opens_emphasis(raw, i, marker.len())
             {
-                let inner = &raw[i + 2..end];
-                let start = out.len() as u32;
-                out.push_str(inner);
-                let end_off = out.len() as u32;
-                if start < end_off {
+                if let Some(end) = Self::find_emphasis_end(raw, i + marker.len(), marker) {
+                    let start = out.len() as u32;
+                    out.push_str(&raw[i + marker.len()..end]);
                     annotations.push(TextAnnotation {
                         start,
-                        end: end_off,
-                        kind: AnnotationKind::Bold,
+                        end: out.len() as u32,
+                        kind,
                     });
+                    i = end + marker.len();
+                    continue;
                 }
-                i = end + 2;
-                continue;
-            }
-            if bytes[i] == b'*'
-                && (i + 1 >= len || bytes[i + 1] != b'*')
-                && let Some(end) = Self::find_closing_marker(raw, i + 1, "*")
-                && (end + 1 >= len || bytes[end + 1] != b'*')
-            {
-                let inner = &raw[i + 1..end];
-                let start = out.len() as u32;
-                out.push_str(inner);
-                let end_off = out.len() as u32;
-                if start < end_off {
-                    annotations.push(TextAnnotation {
-                        start,
-                        end: end_off,
-                        kind: AnnotationKind::Italic,
-                    });
+                if marker.len() == 2 {
+                    bold_can_close = false;
+                } else {
+                    italic_can_close = false;
                 }
-                i = end + 1;
-                continue;
             }
             if i + 1 < len
                 && bytes[i] == b'`'
@@ -1440,12 +1332,17 @@ impl RstExtractor {
                     } else {
                         after_close + 1
                     };
+                    // An embedded address stands alone or after white space; `vector<int>` is a name ~keep
                     if let Some(angle_start) = inner.rfind('<')
-                        && let Some(angle_end) = inner.rfind('>')
-                        && angle_end > angle_start
+                        && inner.ends_with('>')
+                        && inner[..angle_start].chars().next_back().is_none_or(char::is_whitespace)
                     {
-                        let url = inner[angle_start + 1..angle_end].trim().to_string();
-                        let link_text = inner[..angle_start].trim();
+                        let url = inner[angle_start + 1..inner.len() - 1].trim().to_string();
+                        // Without a text of its own the reference shows the address ~keep
+                        let link_text = match inner[..angle_start].trim() {
+                            "" => url.trim_end_matches('_'),
+                            text => text,
+                        };
                         let start = out.len() as u32;
                         out.push_str(link_text);
                         let end_off = out.len() as u32;
@@ -1595,6 +1492,46 @@ impl RstExtractor {
         }
         let name = &before[start..];
         (!name.is_empty() && name.ends_with(char::is_alphanumeric)).then_some(name)
+    }
+
+    /// docutils' start-string rule for `*` and `**`: not inside a word or after a backslash, followed
+    /// by text, and not quoted, as the asterisk in `(*)` is. Anything else is a sign the page shows.
+    fn opens_emphasis(text: &str, at: usize, width: usize) -> bool {
+        let before = text[..at].chars().next_back();
+        let after = text[at + width..].chars().next();
+        let quoted = matches!(
+            (before, after),
+            (Some('('), Some(')'))
+                | (Some('['), Some(']'))
+                | (Some('{'), Some('}'))
+                | (Some('<'), Some('>'))
+                | (Some('"'), Some('"'))
+                | (Some('\''), Some('\''))
+                | (Some('\u{2018}'), Some('\u{2019}'))
+                | (Some('\u{201c}'), Some('\u{201d}'))
+                | (Some('\u{ab}'), Some('\u{bb}'))
+        );
+        !quoted
+            && !before.is_some_and(|c| c.is_alphanumeric() || c == '*' || c == '\\')
+            && after.is_some_and(|c| !c.is_whitespace() && c != '*')
+    }
+
+    /// The first `marker` from `from` that meets docutils' end-string rule: after text, not after a
+    /// backslash and not inside a word.
+    fn find_emphasis_end(text: &str, from: usize, marker: &str) -> Option<usize> {
+        let mut search = from;
+        while let Some(end) = Self::find_closing_marker(text, search, marker) {
+            let before = text[..end].chars().next_back();
+            let after = text[end + marker.len()..].chars().next();
+            if end > from
+                && !before.is_some_and(|c| c.is_whitespace() || c == '\\' || (marker == "*" && c == '*'))
+                && !after.is_some_and(|c| c.is_alphanumeric() || (marker == "*" && c == '*'))
+            {
+                return Some(end);
+            }
+            search = end + 1;
+        }
+        None
     }
 
     /// Find the position of a closing marker substring starting from `from`.
@@ -1828,7 +1765,13 @@ impl RstExtractor {
     ///
     /// The table stops before the first row that takes its padded cell count (rows x widest row) past
     /// the `security_limits.max_table_cells` left in the document's budget.
-    fn push_inline_table(b: &mut InternalDocumentBuilder, mut cells: Vec<Vec<String>>, references: &RstReferences) {
+    fn push_inline_table(
+        b: &mut InternalDocumentBuilder,
+        mut cells: Vec<Vec<String>>,
+        has_header: bool,
+        header_flags: &mut Vec<bool>,
+        references: &RstReferences,
+    ) {
         if let Some(budget) = &references.budget {
             let mut budget = budget.borrow_mut();
             let remaining = budget.remaining_table_cells();
@@ -1877,11 +1820,19 @@ impl RstExtractor {
             }
             parsed_rows.push(parsed_row);
         }
+        header_flags.push(has_header);
         if annotations.is_empty() {
             b.push_table_from_cells(&parsed_rows, None, None);
         } else {
             b.push_table_from_cells_with_annotations(&parsed_rows, annotations, None, None);
         }
+    }
+
+    /// Whether the options of a table directive declare at least one header row.
+    fn declares_header_rows(opts: &AHashMap<String, String>) -> bool {
+        opts.get("header-rows")
+            .and_then(|rows| rows.trim().parse::<usize>().ok())
+            .is_some_and(|rows| rows > 0)
     }
 
     /// Parse the row/cell structure of a `.. list-table::` directive body.
@@ -2003,6 +1954,7 @@ impl RstExtractor {
         budget: Option<&mut SecurityBudget>,
     ) -> Result<InternalDocument> {
         let mut b = InternalDocumentBuilder::new("rst");
+        let mut header_flags: Vec<bool> = Vec::new();
         let lines: Vec<&str> = content.lines().collect();
         let mut references = RstReferences::collect(&lines);
         references.budget = budget.map(std::cell::RefCell::new);
@@ -2213,7 +2165,7 @@ impl RstExtractor {
                 i = title.end;
                 Self::push_directive_text(&mut b, argument, &lines[title], &references);
                 let opts = Self::parse_image_options(&lines[..end], &mut i);
-                let _header_rows: usize = opts.get("header-rows").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                let has_header = Self::declares_header_rows(&opts);
                 // `parse_image_options` only consumes the blank line that separates the option
                 // block from the body when options were actually present; skip any that remain
                 // so the row parser doesn't see a leading blank line and bail out immediately.
@@ -2222,7 +2174,7 @@ impl RstExtractor {
                 }
                 let cells = Self::parse_list_table_rows(&lines[..end], &mut i);
                 if !cells.is_empty() {
-                    Self::push_inline_table(&mut b, cells, &references);
+                    Self::push_inline_table(&mut b, cells, has_header, &mut header_flags, &references);
                 }
                 continue;
             }
@@ -2250,7 +2202,8 @@ impl RstExtractor {
                     i += 1;
                 }
                 if !cells.is_empty() {
-                    Self::push_inline_table(&mut b, cells, &references);
+                    let has_header = opts.contains_key("header") || Self::declares_header_rows(&opts);
+                    Self::push_inline_table(&mut b, cells, has_header, &mut header_flags, &references);
                 }
                 continue;
             }
@@ -2313,8 +2266,9 @@ impl RstExtractor {
                 let is_citation = label.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
                     && !label.chars().all(|c| c.is_ascii_digit())
                     && !label.starts_with('#');
+                let (full_text, annotations) = Self::parse_inline_markup(&full_text, &references);
                 if is_citation {
-                    let idx = b.push_citation(&full_text, label, None);
+                    let idx = b.push_citation_with_annotations(&full_text, annotations, label, None);
                     // The other formats show a footnote; plain output shows the label in the text ~keep
                     let plain = format!("[{label}] {full_text}");
                     b.merge_attribute(
@@ -2323,7 +2277,7 @@ impl RstExtractor {
                         plain.trim_end(),
                     );
                 } else {
-                    b.push_footnote_definition(&full_text, label, None);
+                    b.push_footnote_definition_with_annotations(&full_text, annotations, label, None);
                 }
                 continue;
             }
@@ -2429,9 +2383,14 @@ impl RstExtractor {
                 let closer = table_ends.get(&i).copied();
                 let end = closer.map_or_else(|| Self::next_blank(&lines, i), |closer| closer + 1);
                 let cells = Self::parse_simple_table_cells(&lines[i..end], closer.is_some());
+                // The middle one of three borders ends the header. ~keep
+                let borders = lines[i..end]
+                    .iter()
+                    .filter(|line| Self::is_simple_table_separator(line));
+                let has_header = borders.count() >= 3;
                 i = end;
                 if !cells.is_empty() {
-                    Self::push_inline_table(&mut b, cells, &references);
+                    Self::push_inline_table(&mut b, cells, has_header, &mut header_flags, &references);
                 }
                 continue;
             }
@@ -2443,8 +2402,14 @@ impl RstExtractor {
                     i += 1;
                 }
                 let cells = Self::parse_grid_table_cells(&table_lines);
+                // A grid table ends its header with a border drawn in `=`. A row-spanning line
+                // also starts with `+` but carries cell text. ~keep
+                let has_header = table_lines.iter().any(|line| {
+                    let line = line.trim();
+                    line.starts_with('+') && line.contains('=') && line.chars().all(|c| "+=|: ".contains(c))
+                });
                 if !cells.is_empty() {
-                    Self::push_inline_table(&mut b, cells, &references);
+                    Self::push_inline_table(&mut b, cells, has_header, &mut header_flags, &references);
                 }
                 continue;
             }
@@ -2658,7 +2623,12 @@ impl RstExtractor {
         if let Some(error) = references.exceeded.take() {
             return Err(error.into());
         }
-        Ok(b.build())
+        let mut document = b.build();
+        // Every table comes from `push_inline_table`, so the flags line up with them. ~keep
+        for (table, has_header) in document.tables.iter_mut().zip(header_flags) {
+            table.has_header = has_header;
+        }
+        Ok(document)
     }
 
     /// Extract RST cross-reference roles (`:ref:`, `:doc:`, etc.) and emit relationships.
@@ -2888,14 +2858,6 @@ impl Plugin for RstExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Native Rust extractor for reStructuredText (RST) documents"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg(feature = "office")]
@@ -2907,8 +2869,8 @@ impl InternalDocumentExtractor for RstExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -2930,7 +2892,7 @@ impl InternalDocumentExtractor for RstExtractor {
         let decoded_lossily = decoded.replaced_characters;
         let text = decoded.text;
 
-        let (_extracted_text, metadata) = Self::extract_text_and_metadata(&text);
+        let metadata = Self::extract_metadata(&text);
 
         // Tables are parsed in place inside `build_internal_document` (via
         // `push_table_from_cells`), which produces correctly-positioned table elements. A second
@@ -2965,8 +2927,12 @@ impl InternalDocumentExtractor for RstExtractor {
         crate::core::path_resolver::extract_file_with_image_resolution(self, path, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["text/prs.fallenstein.rst", "text/x-rst"]
+        &["text/prs.fallenstein.rst"]
     }
 
     fn priority(&self) -> i32 {
@@ -2977,6 +2943,14 @@ impl InternalDocumentExtractor for RstExtractor {
 #[cfg(all(test, feature = "office"))]
 mod tests {
     use super::*;
+    use crate::types::internal::ElementKind;
+
+    #[test]
+    fn should_report_the_date_field_as_rfc3339() {
+        let metadata = RstExtractor::extract_metadata(":date: 2024-03-05\n");
+
+        assert_eq!(metadata.created_at.as_deref(), Some("2024-03-05T00:00:00Z"));
+    }
 
     #[test]
     fn test_rst_extractor_plugin_interface() {
@@ -2988,9 +2962,9 @@ mod tests {
     }
 
     #[test]
-    fn test_rst_extractor_supports_text_x_rst() {
+    fn should_claim_only_the_canonical_rst_type() {
         let extractor = RstExtractor::new();
-        assert!(extractor.supported_mime_types().contains(&"text/x-rst"));
+        assert_eq!(extractor.supported_mime_types(), &["text/prs.fallenstein.rst"]);
     }
 
     #[test]
@@ -2999,8 +2973,21 @@ mod tests {
         assert!(extractor.supported_mime_types().contains(&"text/prs.fallenstein.rst"));
     }
 
+    fn rst_elements(content: &str, kind: fn(&ElementKind) -> bool) -> Vec<String> {
+        RstExtractor::build_internal_document(content, false)
+            .elements
+            .into_iter()
+            .filter(|element| kind(&element.kind))
+            .map(|element| element.text)
+            .collect()
+    }
+
+    fn rst_formulas(content: &str) -> Vec<String> {
+        rst_elements(content, |kind| matches!(kind, ElementKind::Formula))
+    }
+
     #[test]
-    fn test_extract_text_from_rst_simple_document() {
+    fn test_rst_simple_document() {
         let content = r#"
 Title
 =====
@@ -3010,11 +2997,8 @@ This is a paragraph.
 Another paragraph.
 "#;
 
-        let mut metadata = AHashMap::new();
-        let output = RstExtractor::extract_text_from_rst(content, &mut metadata);
-        assert!(output.contains("Title"));
-        assert!(output.contains("This is a paragraph"));
-        assert!(output.contains("Another paragraph"));
+        let texts = rst_elements(content, |_| true);
+        assert_eq!(texts, ["Title", "This is a paragraph.", "Another paragraph."]);
     }
 
     #[test]
@@ -3022,16 +3006,15 @@ Another paragraph.
         // Sphinx renders `.. math::` blocks with alignment columns inside an
         // align environment; a bare `&` is not valid LaTeX.
         let content = "\n.. math::\n\n   E &= mc^2\\\\\n   F &= \\pi E\n\nAfter.\n";
-        let mut metadata = AHashMap::new();
-        let output = RstExtractor::extract_text_from_rst(content, &mut metadata);
-        assert!(
-            output.contains("\\begin{aligned}E &= mc^2\\\\\nF &= \\pi E\\end{aligned}"),
-            "aligned wrapper expected; got: {output}"
+
+        assert_eq!(
+            rst_formulas(content),
+            ["\\begin{aligned}E &= mc^2\\\\\nF &= \\pi E\\end{aligned}"]
         );
     }
 
     #[test]
-    fn test_extract_text_from_rst_math_directive_keeps_math_markup() {
+    fn test_rst_math_directive_keeps_math_markup() {
         let content = r#"
 Intro paragraph.
 
@@ -3042,50 +3025,25 @@ Intro paragraph.
 Closing paragraph.
 "#;
 
-        let mut metadata = AHashMap::new();
-        let output = RstExtractor::extract_text_from_rst(content, &mut metadata);
-        assert!(
-            output.contains("$$\nE = mc^2\n$$"),
-            "math directive must emit display-math delimiters; got: {output}"
-        );
-        assert!(!output.contains("math: "), "the old prose marker must be gone");
+        assert_eq!(rst_formulas(content), ["E = mc^2"]);
     }
 
     #[test]
-    fn test_extract_text_from_rst_math_inline_argument_and_options() {
+    fn test_rst_math_inline_argument_and_options() {
         let content = "\nBefore.\n\n.. math:: E = mc^2\n\nAfter.\n\n.. math::\n   :label: eq2\n\n   a + b\n";
 
-        let mut metadata = AHashMap::new();
-        let output = RstExtractor::extract_text_from_rst(content, &mut metadata);
-        assert!(
-            output.contains("$$\nE = mc^2\n$$"),
-            "inline-argument form must emit math; got: {output}"
-        );
-        assert!(
-            output.contains("$$\na + b\n$$"),
-            "block form must emit math without option lines; got: {output}"
-        );
-        assert!(
-            !output.contains(":label:"),
-            "directive options are not math; got: {output}"
-        );
+        assert_eq!(rst_formulas(content), ["E = mc^2", "a + b"]);
     }
 
     #[test]
-    fn test_extract_text_from_rst_math_colon_line_after_options() {
+    fn test_rst_math_colon_line_after_options() {
         let content = "\n.. math::\n   :label: eq3\n\n   :\\mathbb{R}: \\to \\mathbb{R}\n";
 
-        let mut metadata = AHashMap::new();
-        let output = RstExtractor::extract_text_from_rst(content, &mut metadata);
-        assert!(
-            output.contains(":\\mathbb{R}: \\to \\mathbb{R}"),
-            "math after the option region must survive; got: {output}"
-        );
-        assert!(!output.contains(":label:"), "options stay out; got: {output}");
+        assert_eq!(rst_formulas(content), [":\\mathbb{R}: \\to \\mathbb{R}"]);
     }
 
     #[test]
-    fn test_extract_text_from_rst_with_code_block() {
+    fn test_rst_with_code_block() {
         let content = r#"
 .. code-block:: python
 
@@ -3095,15 +3053,14 @@ Closing paragraph.
 Some text after.
 "#;
 
-        let mut metadata = AHashMap::new();
-        let output = RstExtractor::extract_text_from_rst(content, &mut metadata);
-        assert!(output.contains("code-block"));
-        assert!(output.contains("def hello"));
-        assert!(output.contains("Some text after"));
+        let code = rst_elements(content, |kind| matches!(kind, ElementKind::Code));
+        assert_eq!(code, ["def hello():\n    print(\"world\")"]);
+        let paragraphs = rst_elements(content, |kind| matches!(kind, ElementKind::Paragraph));
+        assert_eq!(paragraphs, ["Some text after."]);
     }
 
     #[test]
-    fn test_extract_text_from_rst_with_metadata() {
+    fn test_rst_with_metadata() {
         let content = r#"
 :Author: John Doe
 :Date: 2024-01-15
@@ -3113,12 +3070,12 @@ First paragraph.
 Second paragraph.
 "#;
 
-        let mut metadata = AHashMap::new();
-        let output = RstExtractor::extract_text_from_rst(content, &mut metadata);
-        assert!(output.contains("First paragraph"));
-        assert!(output.contains("Second paragraph"));
-        assert!(metadata.contains_key("author"));
-        assert_eq!(metadata.get("author").and_then(|v| v.as_str()), Some("John Doe"));
+        let metadata = RstExtractor::extract_metadata(content);
+        assert_eq!(metadata.authors, Some(vec!["John Doe".to_string()]));
+        let texts = rst_elements(content, |kind| matches!(kind, ElementKind::Paragraph));
+        for paragraph in ["First paragraph.", "Second paragraph."] {
+            assert!(texts.iter().any(|text| text == paragraph), "{texts:?}");
+        }
     }
 
     #[test]
@@ -4244,6 +4201,58 @@ Second paragraph.
         }
     }
 
+    #[test]
+    fn should_keep_the_asterisks_that_are_not_emphasis() {
+        for text in [
+            "2*2 = 4*1",
+            "p* < 0.05 and q* < 0.1",
+            "2**10 and 3**5",
+            "marked (*) and (*)",
+            "f(*args, **kwargs)",
+            "card **** **** 1234",
+            r"\*not emphasis\*",
+        ] {
+            let (parsed, annotations) = RstExtractor::parse_inline_markup(text, &RstReferences::default());
+            assert_eq!(parsed, text);
+            assert!(annotations.is_empty(), "{text}");
+        }
+        let (parsed, _) = RstExtractor::parse_inline_markup("*the 2*2 matrix* and **a**.", &RstReferences::default());
+        assert_eq!(parsed, "the 2*2 matrix and a.");
+    }
+
+    #[test]
+    fn should_keep_the_address_and_the_angle_brackets_of_a_reference_in_a_footnote() {
+        let rst = ".. [1] See `<https://x.example/a>`_ and `vector<int>`_.\n";
+        assert_eq!(plain_lines(rst), ["See https://x.example/a and vector<int>."]);
+    }
+
+    #[test]
+    fn should_read_the_inline_markup_of_a_footnote_and_a_citation() {
+        let rst = "Text [Ab]_ here.\n\n.. [Ab] **Note:** free from the OECD_.\n\n.. [1] See ``code``.\n\n\
+                   .. _OECD: https://x.example\n";
+        let doc = RstExtractor::build_internal_document(rst, false);
+        let definitions: Vec<&str> = doc
+            .elements
+            .iter()
+            .filter(|element| {
+                matches!(
+                    element.kind,
+                    crate::types::internal::ElementKind::Citation
+                        | crate::types::internal::ElementKind::FootnoteDefinition
+                )
+            })
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(definitions, ["Note: free from the OECD.", "See code."]);
+        assert!(plain_lines(rst).contains(&"[Ab] Note: free from the OECD.".to_string()));
+
+        let markdown = crate::rendering::render_markdown(&doc);
+        assert!(
+            markdown.contains("[^Ab]: **Note:** free from the [OECD](https://x.example)."),
+            "{markdown}"
+        );
+    }
+
     const BORDER: &str = "=======  =======\n";
     const HEADER: &str = "=======  =======\nKolone   Ketto\n=======  =======\nalfa     bravo\n";
     const TARGETS: &str = ".. _isomath: https://www.ctan.org/pkg/isomath\n\
@@ -4313,6 +4322,25 @@ Second paragraph.
                 "{rst}"
             );
         }
+    }
+
+    #[test]
+    fn should_report_a_header_row_only_when_the_table_declares_one() {
+        let has_header = |rst: &str| RstExtractor::build_internal_document(rst, false).tables[0].has_header;
+
+        assert!(has_header("+---+\n| a |\n+===+\n| 1 |\n+---+\n"));
+        assert!(!has_header("+---+\n| a |\n+---+\n| 1 |\n+---+\n"));
+        assert!(!has_header(
+            "+-----+-------+\n| a   | b     |\n|     +-------+\n|     | c     |\n+-----+ d = e |\n| f   |       |\n+-----+-------+\n"
+        ));
+        assert!(has_header("===  ===\na    b\n===  ===\n1    2\n===  ===\n"));
+        assert!(!has_header("===  ===\na    b\n1    2\n===  ===\n"));
+        assert!(has_header(
+            ".. list-table::\n   :header-rows: 1\n\n   * - a\n   * - 1\n"
+        ));
+        assert!(!has_header(".. list-table::\n\n   * - a\n   * - 1\n"));
+        assert!(has_header(".. csv-table::\n   :header: a, b\n\n   1, 2\n"));
+        assert!(!has_header(".. csv-table::\n\n   1, 2\n"));
     }
 
     #[test]
@@ -4809,7 +4837,7 @@ Second paragraph.
         let read = elements("- item\n::::\n\n   .. shown words\n");
         assert!(read.iter().all(|(kind, _)| !kind.starts_with("Heading")), "{read:?}");
         let mut metadata = AHashMap::new();
-        RstExtractor::extract_text_from_rst("- item\n::::\n\n    :author: quoted\n", &mut metadata);
+        RstExtractor::collect_field_metadata("- item\n::::\n\n    :author: quoted\n", &mut metadata);
         assert!(!metadata.contains_key("author"), "{metadata:?}");
     }
 }

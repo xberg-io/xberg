@@ -56,16 +56,12 @@ impl ExtractionOverrides {
     /// is on its own enough to materialise `config.chunking`
     /// when it is still `None`, matching the `has_*_flag` idiom `apply_ocr` uses for
     /// `--ocr-*` field flags (fixed for OCR in `5921a7cc23`). Before this, a field flag given
-    /// without `--chunk true`, `--chunking-tokenizer`, or a config file that already set
+    /// without `--chunk`, `--chunking-tokenizer`, or a config file that already set
     /// `chunking` was silently dropped: `config.chunking` stayed `None`, so the early return
     /// below skipped every field assignment with no warning and no error.
     #[cfg(any(feature = "core-cli", feature = "analysis"))]
     pub(super) fn apply_chunking(&self, config: &mut ExtractionConfig) {
-        let chunk = if self.chunking_tokenizer.is_some() && self.chunk.is_none() {
-            Some(true)
-        } else {
-            self.chunk
-        };
+        let chunk = self.chunk.value().or(self.chunking_tokenizer.is_some().then_some(true));
 
         if chunk == Some(false) {
             config.chunking = None;
@@ -100,7 +96,7 @@ impl ExtractionOverrides {
     }
 
     /// Whether any `--chunk-*` field flag (size or overlap) was given,
-    /// independent of `--chunk`/`--chunk true` and `--chunking-tokenizer`.
+    /// independent of `--chunk` and `--chunking-tokenizer`.
     #[cfg(any(feature = "core-cli", feature = "analysis"))]
     fn has_chunk_field_flag(&self) -> bool {
         self.chunk_size.is_some() || self.chunk_overlap.is_some()

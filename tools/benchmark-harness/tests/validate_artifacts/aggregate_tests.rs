@@ -220,6 +220,8 @@ fn rejects_fabricated_aggregate_comparison() {
         optional: false,
         output_format: OutputFormat::Markdown,
         mode: "single".to_string(),
+        success_rate_percent: 100.0,
+        sample_count: 1,
     });
     let (_root, path) = write_aggregate(&aggregate);
 
@@ -239,6 +241,21 @@ fn rejects_missing_aggregate_provenance() {
     assert_err_contains(
         validate(&aggregate_args(Cohort::Native, path)),
         "aggregate provenance count mismatch",
+    );
+}
+
+#[test]
+fn rejects_a_framework_held_to_a_shorter_timeout() {
+    let contract = Cohort::Native.contract();
+    let mut aggregate = build_aggregate(&contract, Cohort::Native);
+    let provenance = aggregate.run_provenance[0].provenance.as_mut().unwrap();
+    provenance.timing.timeout_ms = 1_800_000;
+    provenance.frameworks[0].effective_timeout_ms = Some(180_000);
+    let (_root, path) = write_aggregate(&aggregate);
+
+    assert_err_contains(
+        validate(&aggregate_args(Cohort::Native, path)),
+        "effective timeout mismatch",
     );
 }
 

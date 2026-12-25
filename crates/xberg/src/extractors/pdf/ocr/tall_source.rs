@@ -124,7 +124,7 @@ impl<'a> Attempt<'a> {
             read_width: raster.map(|raster| raster.0),
             byte_limit,
             max_strips,
-            cancel: config.cancel_token.as_ref(),
+            cancel: config.runtime.cancel_token.as_ref(),
         }
     }
 }
@@ -243,7 +243,7 @@ pub(in crate::extractors::pdf) fn with_document_region_ocr_budget(
                 .map_or(MAX_STRIPS, |limits| limits.max_iterations),
         );
     let mut scoped = config.clone();
-    scoped.pdf_region_ocr_calls = Some(Arc::new(std::sync::atomic::AtomicUsize::new(limit)));
+    scoped.runtime.pdf_region_ocr_calls = Some(Arc::new(std::sync::atomic::AtomicUsize::new(limit)));
     Cow::Owned(scoped)
 }
 
@@ -264,7 +264,7 @@ pub(super) async fn probe_anchored_occurrences(
     {
         return Ok(());
     }
-    let Some(budget) = config.pdf_region_ocr_calls.as_deref() else {
+    let Some(budget) = config.runtime.pdf_region_ocr_calls.as_deref() else {
         return Ok(());
     };
     let Some(read) = selected.retained_hocr_read.as_ref() else {
@@ -1092,7 +1092,6 @@ impl TextAccumulator {
             || !result.tables.is_empty()
             || !result.formulas.is_empty()
             || !result.processing_warnings.is_empty()
-            || result.metadata.error.is_some()
             || result
                 .metadata
                 .image_preprocessing

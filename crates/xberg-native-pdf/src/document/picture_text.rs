@@ -3,10 +3,8 @@
 //! The `impl` is the same inherent `impl PdfDocument`. ~keep
 
 use super::*;
+use crate::content::parser::parse_content_stream_for;
 use crate::content::{Matrix, Operator, TextElement};
-
-/// Deepest chain of form XObjects this walk follows.
-const MAX_FORM_DEPTH: usize = 100;
 
 /// Glyph bytes a page shows, counted by [`PdfDocument::glyphs_over_covering_image`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +18,7 @@ pub struct GlyphsOverPicture {
 }
 
 /// Most operators one page walk reads, its own and those of every form it paints. A form painted
-/// twice by each of a chain of forms is walked 2^depth times; the walk stops at this bound.
+/// n times by each of a chain of forms is walked n^depth times; the walk stops at this bound.
 const MAX_WALK_OPERATORS: usize = 1_000_000;
 
 /// The running counts of one page walk.
@@ -46,7 +44,8 @@ impl PdfDocument {
         let _warnings = self.warning_scope();
         let (x0, y0, x1, y1) = self.get_page_media_box(page_index).ok()?;
         let resources = self.get_page_resources_shared(page_index).ok()?;
-        let operators = crate::content::parse_content_stream(&self.get_page_content_shared(page_index).ok()?).ok()?;
+        let content = self.get_page_content_shared(page_index).ok()?;
+        let operators = parse_content_stream_for(&content, self.limits()).ok()?;
         let mut walk = PictureTextWalk {
             page: (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)),
             min_coverage,
@@ -158,13 +157,13 @@ impl PdfDocument {
                 let Some(form) = entry.as_reference() else {
                     return Some(());
                 };
-                if walk.forms.contains(&form) || walk.forms.len() >= MAX_FORM_DEPTH {
+                if walk.forms.contains(&form) || walk.forms.len() >= self.limits().max_form_depth as usize {
                     return Some(());
                 }
                 let Ok(data) = self.decode_stream_with_encryption(&xobject, form) else {
                     return Some(());
                 };
-                let Ok(operators) = crate::content::parse_content_stream(&data) else {
+                let Ok(operators) = parse_content_stream_for(&data, self.limits()) else {
                     return Some(());
                 };
                 let form_resources = match dict.get("Resources") {

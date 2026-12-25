@@ -58,15 +58,18 @@ pub(crate) fn launcher_env(is_set: impl Fn(&str) -> bool) -> Vec<(String, String
     }
 }
 /// Xberg's own extraction limit stays this far below the harness `--timeout`, so Xberg reports
-/// its timeout before the harness kills the process (1800 s keeps the historical 1740 s).
+/// its timeout before the harness kills the process (1800 s keeps the historical 1740 s). A run
+/// timeout under twice the margin is passed on whole, so a short run is not cut to a few seconds.
 const EXTRACTION_TIMEOUT_MARGIN_SECS: u64 = 60;
 
 /// `extraction_timeout_secs` passed to Xberg for a run whose per-invocation limit is `run_timeout`.
 pub(crate) fn extraction_timeout_secs(run_timeout: Duration) -> u64 {
-    run_timeout
-        .as_secs()
-        .saturating_sub(EXTRACTION_TIMEOUT_MARGIN_SECS)
-        .max(1)
+    let run_secs = run_timeout.as_secs();
+    if run_secs >= 2 * EXTRACTION_TIMEOUT_MARGIN_SECS {
+        run_secs - EXTRACTION_TIMEOUT_MARGIN_SECS
+    } else {
+        run_secs.max(1)
+    }
 }
 
 fn native_benchmark_config_json(extraction_timeout_secs: u64) -> String {
@@ -126,11 +129,7 @@ fn base_args_with_config(batch: bool, content_format: &str, config_json: &str) -
 }
 
 fn push_layout_args(args: &mut Vec<String>) {
-    args.extend([
-        "--layout".to_string(),
-        "true".to_string(),
-        "--use-layout-for-markdown".to_string(),
-    ]);
+    args.extend(["--layout".to_string(), "--use-layout-for-markdown".to_string()]);
 }
 
 fn push_layout_v3_args(args: &mut Vec<String>) {
@@ -144,11 +143,9 @@ fn push_layout_v3_args(args: &mut Vec<String>) {
 fn push_ocr_args(args: &mut Vec<String>, backend: &str) {
     args.extend([
         "--ocr".to_string(),
-        "true".to_string(),
         "--ocr-backend".to_string(),
         backend.to_string(),
         "--force-ocr".to_string(),
-        "true".to_string(),
     ]);
 }
 
@@ -224,11 +221,9 @@ pub fn xberg_steady_framework_name(
 /// Push the flags that force OCR through one named backend.
 fn push_forced_ocr_args(args: &mut Vec<String>, backend: &str) {
     args.push("--ocr".to_string());
-    args.push("true".to_string());
     args.push("--ocr-backend".to_string());
     args.push(backend.to_string());
     args.push("--force-ocr".to_string());
-    args.push("true".to_string());
 }
 
 /// Append the CLI flags that distinguish one pipeline from the baseline.
@@ -249,7 +244,7 @@ fn push_pipeline_args(args: &mut Vec<String>, pipeline: XbergPipeline) {
         }
         XbergPipeline::SceptreOrtAutoRotate => {
             push_sceptre_args(args, SCEPTRE_ORT_OPTIONS_JSON);
-            args.extend(["--ocr-auto-rotate".to_string(), "true".to_string()]);
+            args.push("--ocr-auto-rotate".to_string());
         }
         XbergPipeline::SceptreTract => push_sceptre_args(args, SCEPTRE_TRACT_OPTIONS_JSON),
         XbergPipeline::CandleTrocr => push_forced_ocr_args(args, "candle-trocr"),
@@ -435,18 +430,11 @@ pub fn create_xberg_steady_adapter(
         )));
     }
 
-    let config = steady_extraction_config(
-        pipeline,
-        output_format,
-        ocr_enabled,
-        pdf_backend,
-        max_threads,
-        run_timeout,
-    )?;
+    let config = steady_extraction_config(pipeline, output_format, ocr_enabled, pdf_backend, run_timeout)?;
     let name = xberg_steady_framework_name(pipeline, output_format, batch, pdf_backend);
     let reject_layout_failures = pipeline_runs_layout(pipeline);
     if batch {
-        let adapter = NativeAdapter::with_identity(name, config);
+        let adapter = NativeAdapter::with_identity(name, config).with_max_threads(max_threads);
         return Ok(if reject_layout_failures {
             adapter.reject_layout_failures()
         } else {
@@ -458,7 +446,8 @@ pub fn create_xberg_steady_adapter(
         Some(max_threads) => cold_adapter.with_xberg_max_threads(max_threads),
         None => cold_adapter,
     };
-    let adapter = NativeAdapter::with_identity_and_cold_adapter(name, config, cold_adapter);
+    let adapter =
+        NativeAdapter::with_identity_and_cold_adapter(name, config, cold_adapter).with_max_threads(max_threads);
     Ok(if reject_layout_failures {
         adapter.reject_layout_failures()
     } else {
@@ -471,7 +460,6 @@ fn steady_extraction_config(
     output_format: OutputFormat,
     ocr_enabled: bool,
     pdf_backend: XbergPdfBackend,
-    max_threads: Option<usize>,
     run_timeout: Duration,
 ) -> Result<xberg::ExtractionConfig> {
     // The in-process adapter builds its own config, so it needs the same guard the subprocess
@@ -497,9 +485,6 @@ fn steady_extraction_config(
         XbergPdfBackend::Native => xberg::PdfBackend::Native,
         XbergPdfBackend::Pdfium => xberg::PdfBackend::Pdfium,
     };
-    if let Some(max_threads) = max_threads {
-        config.concurrency.get_or_insert_with(Default::default).max_threads = Some(max_threads);
-    }
     match pipeline {
         XbergPipeline::Layout => {
             config.layout = Some(xberg::LayoutDetectionConfig::default());

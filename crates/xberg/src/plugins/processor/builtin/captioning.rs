@@ -23,7 +23,8 @@ use crate::RegionKind;
 use crate::Result;
 use crate::core::config::{CaptionAltTextMode, CaptioningConfig, ExtractionConfig};
 use crate::llm::region_extractor::extract_region_with_vlm_usage;
-use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+use crate::plugins::processor::replace_builtin_post_processor;
+use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::types::{ExtractedDocument, ExtractedImage};
 
 type CaptionOutcome = crate::Result<(String, Option<crate::types::LlmUsage>)>;
@@ -108,11 +109,11 @@ fn spawn_caption_task(
     prompt: Option<String>,
     (idx, data, mime): PendingCaptionTask,
 ) {
-    join_set.spawn(async move {
+    join_set.spawn(crate::llm::transport::inherit(async move {
         let outcome =
             extract_region_with_vlm_usage(data.as_ref(), mime, RegionKind::Caption, &llm, prompt.as_deref()).await;
         (idx, outcome)
-    });
+    }));
 }
 
 /// Record one finished caption call against `images` and `result`.
@@ -141,6 +142,7 @@ fn apply_caption_outcome(
             }
         }
         Err(error) => {
+            captured_usage.extend(crate::llm::usage::failed_caption_usage(&error));
             crate::core::extractor::cacheability::block_publication_after_stage_failure(&error);
             tracing::warn!(
                 target: "xberg::captioning",
@@ -194,7 +196,7 @@ async fn caption_images_with_vlm(
     // falling back to the configured thread budget for backward compatibility.
     // Mirrors the image-OCR path's replenished task set (#1378).
     let max_tasks =
-        crate::core::config::concurrency::resolve_llm_concurrency(&caption_config.llm, config.concurrency.as_ref());
+        crate::core::config::concurrency::resolve_llm_concurrency(&caption_config.llm, config.thread_budget());
 
     let mut join_set: JoinSet<(usize, CaptionOutcome)> = JoinSet::new();
     let mut pending: VecDeque<PendingCaptionTask> = VecDeque::with_capacity(images.len());
@@ -204,6 +206,19 @@ async fn caption_images_with_vlm(
             continue;
         }
         pending.push_back((idx, image.data.clone(), mime_for_format(image.format.as_ref())));
+    }
+    if let Some(max_images) = caption_config.max_images
+        && pending.len() > max_images
+    {
+        crate::core::diagnostics::push_warning(
+            &mut result.processing_warnings,
+            "captioning",
+            format!(
+                "captioned {max_images} of {} images (max_images = {max_images})",
+                pending.len()
+            ),
+        );
+        pending.truncate(max_images);
     }
 
     while join_set.len() < max_tasks {
@@ -263,9 +278,11 @@ fn image_is_caption_candidate(image: &ExtractedImage, min_area: u64) -> bool {
 }
 
 /// Register the default captioning post-processor with the global registry.
+///
+/// Replaces any post-processor registered under the same name.
 #[cfg_attr(alef, alef(skip))]
 pub fn register() -> Result<()> {
-    register_post_processor(Arc::new(CaptioningProcessor))
+    replace_builtin_post_processor(Arc::new(CaptioningProcessor))
 }
 
 #[cfg(test)]
@@ -284,6 +301,7 @@ mod tests {
             prompt: None,
             min_image_area,
             alt_text: CaptionAltTextMode::Preserve,
+            max_images: None,
         }
     }
 
@@ -393,6 +411,103 @@ mod tests {
             assert_eq!(image.description.as_deref(), Some("VLM caption"));
             assert_eq!(image.caption.as_deref(), Some("VLM caption"));
         }
+    }
+
+    #[test]
+    fn a_failed_caption_call_keeps_its_usage() {
+        let billed = crate::types::LlmUsage {
+            source: "vlm_ocr".to_owned(),
+            input_tokens: Some(7),
+            ..Default::default()
+        };
+        let error = crate::llm::usage::with_usage(
+            crate::XbergError::ocr_with_source("no content", std::io::Error::other("cause")),
+            Some(billed),
+        );
+        let mut images = [image_with(None, None, false)];
+        let mut usage = Vec::new();
+
+        apply_caption_outcome(
+            &mut ExtractedDocument::default(),
+            &mut images,
+            &mut usage,
+            0,
+            Err(error),
+            CaptionAltTextMode::Preserve,
+        );
+
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0].source, "captioning");
+        assert_eq!(usage[0].input_tokens, Some(7));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn caption_tasks_use_the_operation_client() {
+        use crate::llm::transport::scoped;
+        use crate::llm::transport::test_client::{RecordingClient, provider};
+
+        let client = RecordingClient::new("A red square");
+        let (_server, llm) = provider("unused", 0).await;
+        let mut config = caption_config(1000);
+        config.llm = llm;
+        let config = ExtractionConfig {
+            captioning: Some(config),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            images: Some(vec![image_with(Some(64), Some(64), false)]),
+            ..Default::default()
+        };
+
+        scoped(client.slot(), CaptioningProcessor.process(&mut result, &config))
+            .await
+            .expect("captioning succeeds");
+
+        assert_eq!(client.sources(), ["vlm_ocr"]);
+        let images = result.images.expect("images are kept");
+        assert_eq!(images[0].caption.as_deref(), Some("A red square"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn max_images_limits_the_calls_and_says_what_was_skipped() {
+        use crate::llm::transport::scoped;
+        use crate::llm::transport::test_client::{RecordingClient, provider};
+
+        let client = RecordingClient::new("A red square");
+        let (_server, llm) = provider("unused", 0).await;
+        let mut config = caption_config(1000);
+        config.llm = llm;
+        config.max_images = Some(2);
+        let config = ExtractionConfig {
+            captioning: Some(config),
+            ..Default::default()
+        };
+        let small = image_with(Some(4), Some(4), false);
+        let large = image_with(Some(64), Some(64), false);
+        let mut result = ExtractedDocument {
+            images: Some(vec![small, large.clone(), large.clone(), large]),
+            ..Default::default()
+        };
+
+        scoped(client.slot(), CaptioningProcessor.process(&mut result, &config))
+            .await
+            .expect("captioning succeeds");
+
+        assert_eq!(client.sources().len(), 2);
+        let captioned: Vec<bool> = result
+            .images
+            .expect("images are kept")
+            .iter()
+            .map(|image| image.caption.is_some())
+            .collect();
+        assert_eq!(captioned, [false, true, true, false]);
+        assert_eq!(result.processing_warnings.len(), 1);
+        assert_eq!(
+            result.processing_warnings[0].message,
+            "captioned 2 of 3 images (max_images = 2)"
+        );
     }
 
     #[tokio::test]

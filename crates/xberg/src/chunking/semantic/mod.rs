@@ -11,14 +11,16 @@ pub mod topic;
 use crate::chunking::HeadingScope;
 use crate::chunking::boundaries::PageIndex;
 use crate::chunking::boundary_detection::detect_plain_text_boundaries;
-use crate::chunking::builder::{heading_path_from_context, resolve_token_counter};
+use crate::chunking::builder::{
+    chunk_measure, heading_path_from_context, new_chunk, number_chunks, resolve_token_counter,
+};
 use crate::chunking::classifier::classify_chunk;
 use crate::chunking::config::{ChunkingConfig, ChunkingResult};
 use crate::chunking::headings::{build_heading_map, resolve_heading_context};
 use crate::chunking::text_splitter::{MarkdownSplitter, TextSplitter};
 use crate::chunking::vectors::EmbeddingMemo;
 use crate::error::Result;
-use crate::types::{Chunk, ChunkMetadata, PageBoundary};
+use crate::types::{Chunk, PageBoundary};
 use merge::Segment;
 
 /// Default segment size (characters) for the initial fine-grained split.
@@ -88,8 +90,12 @@ pub(crate) fn chunk_semantic_until(
 
     let boundaries = compute_boundaries(&segments, &forced, config, stop, memo)?;
 
-    let ceiling = resolve_ceiling(config);
-    let merged = merge::merge_segments(text, &segments, &boundaries, ceiling, config.overlap);
+    let sizing_config = ChunkingConfig {
+        max_size: resolve_ceiling(config),
+        ..config.clone()
+    };
+    let measure = chunk_measure(&sizing_config)?;
+    let merged = merge::merge_segments(text, &segments, &boundaries, &sizing_config, &measure)?;
 
     let chunks = build_chunks(text, merged, page_boundaries, heading_scope, config)?;
 
@@ -112,13 +118,13 @@ fn build_chunks(
         Some(boundaries) if !merged.is_empty() => Some(PageIndex::new(boundaries)?),
         _ => None,
     };
-    let total_chunks = merged.len();
-    let mut chunks = Vec::with_capacity(total_chunks);
+    let mut chunks = Vec::with_capacity(merged.len());
     let token_counter = resolve_token_counter(&config.sizing);
 
-    for (index, mc) in merged.into_iter().enumerate() {
+    for mc in merged {
+        // Overlap reaches into the previous group, whose heading is not this chunk's.
         let heading_ctx = resolve_heading_context(
-            mc.byte_start,
+            mc.own_start,
             &heading_map,
             page_index.as_ref().filter(|_| heading_scope == HeadingScope::Page),
         );
@@ -129,29 +135,17 @@ fn build_chunks(
 
         let heading_path = heading_path_from_context(&heading_ctx);
         let token_count = token_counter.as_ref().and_then(|counter| counter(&mc.text));
-        chunks.push(Chunk {
-            content: mc.text,
-            chunk_type,
-            embedding: None,
-            sparse_embedding: None,
-            late_interaction: None,
-            metadata: ChunkMetadata {
-                byte_start: mc.byte_start,
-                byte_end: mc.byte_end,
-                token_count,
-                chunk_index: index,
-                total_chunks,
-                first_page,
-                last_page,
-                heading_context: heading_ctx,
-                heading_path,
-                image_indices: Vec::new(),
-                node_ids: Vec::new(),
-                page_spans,
-                classifications: Vec::new(),
-            },
-        });
+        let mut chunk = new_chunk(mc.text, mc.byte_start, mc.byte_end);
+        chunk.chunk_type = chunk_type;
+        chunk.metadata.token_count = token_count;
+        chunk.metadata.first_page = first_page;
+        chunk.metadata.last_page = last_page;
+        chunk.metadata.heading_context = heading_ctx;
+        chunk.metadata.heading_path = heading_path;
+        chunk.metadata.page_spans = page_spans;
+        chunks.push(chunk);
     }
+    number_chunks(&mut chunks);
 
     Ok(chunks)
 }
@@ -305,11 +299,12 @@ fn warn_if_fallback_path(config: &ChunkingConfig) {
 /// Resolve the size ceiling for merged chunks.
 ///
 /// When an embedding preset is configured, use its `chunk_size` so chunks fit
-/// in the model's context window. Otherwise honor the caller's configured
-/// `max_size`.
+/// in the model's context window. The preset size counts characters, so under
+/// tokenizer sizing, and without a preset, the configured `max_size` applies.
 fn resolve_ceiling(config: &ChunkingConfig) -> usize {
     #[cfg(feature = "embeddings")]
-    if let Some(ref emb) = config.embedding
+    if matches!(config.sizing, crate::core::config::ChunkSizing::Characters)
+        && let Some(ref emb) = config.embedding
         && let crate::EmbeddingModelType::Preset { ref name } = emb.model
         && let Some(size) = crate::embeddings::preset_chunk_size(name)
     {
@@ -694,5 +689,96 @@ mod tests {
             err.to_string().contains("Invalid boundary range"),
             "unexpected error message: {err}"
         );
+    }
+
+    #[cfg(all(feature = "embeddings", feature = "chunking-tokenizers"))]
+    #[test]
+    fn preset_chunk_size_caps_chunks_only_under_character_sizing() {
+        let preset_size = crate::embeddings::preset_chunk_size("balanced").expect("preset exists");
+        let by_characters = ChunkingConfig {
+            max_size: 77,
+            chunker_type: ChunkerType::Semantic,
+            embedding: Some(crate::core::config::EmbeddingConfig {
+                model: crate::EmbeddingModelType::Preset {
+                    name: "balanced".to_string(),
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let by_tokens = ChunkingConfig {
+            sizing: crate::core::config::ChunkSizing::Tokenizer {
+                model: "unused".to_string(),
+                cache_dir: None,
+            },
+            ..by_characters.clone()
+        };
+
+        assert_eq!(resolve_ceiling(&by_characters), preset_size);
+        assert_eq!(resolve_ceiling(&by_tokens), 77);
+    }
+
+    /// Every semantic chunk is the source span it reports and fits the token budget.
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn semantic_chunks_are_source_spans_within_the_token_budget() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+        use std::sync::Arc;
+
+        struct WordTokenizer;
+        impl Plugin for WordTokenizer {
+            fn name(&self) -> &str {
+                "chunking-semantic-span-tokenizer"
+            }
+            fn version(&self) -> String {
+                "1.0.0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+        impl TokenizerBackend for WordTokenizer {
+            fn count_tokens(&self, text: &str) -> usize {
+                text.split_whitespace().count()
+            }
+        }
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        register_tokenizer_backend(Arc::new(WordTokenizer)).unwrap();
+
+        let body = "Die Gr\u{fc}\u{df}e \u{65e5}\u{672c}\u{8a9e} \u{1f980} word. ".repeat(20);
+        let text = format!("FIRST PART\n\n{body}\n\nSECOND PART\n\n{body}");
+        for (max_size, overlap) in [(5, 0), (12, 3), (40, 10), (200, 20)] {
+            let config = ChunkingConfig {
+                max_size,
+                overlap,
+                chunker_type: ChunkerType::Semantic,
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "chunking-semantic-span-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            };
+
+            let result = chunk_semantic(&text, &config, None).unwrap();
+
+            assert!(result.chunks.len() > 1, "{max_size}/{overlap}");
+            for chunk in &result.chunks {
+                assert_eq!(
+                    text.get(chunk.metadata.byte_start..chunk.metadata.byte_end),
+                    Some(chunk.content.as_str()),
+                    "{max_size}/{overlap}"
+                );
+                assert!(
+                    chunk.content.split_whitespace().count() <= max_size,
+                    "{max_size}/{overlap}: {:?}",
+                    chunk.content
+                );
+            }
+        }
     }
 }

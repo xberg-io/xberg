@@ -1639,8 +1639,7 @@ impl FontInfo {
                         .ok()
                 })
         } else {
-            object
-                .decode_stream_data()
+            doc.decode_stream(object)
                 .inspect_err(|error| crate::error::trace_recovery("decode_type3_charproc", error))
                 .ok()
         };
@@ -1648,8 +1647,9 @@ impl FontInfo {
             return false;
         };
         let _warnings = doc.warning_scope();
-        let Ok(operators) = crate::content::parse_content_stream(&decoded)
-            .inspect_err(|error| crate::error::trace_recovery("parse_type3_charproc", error))
+        let Ok(operators) =
+            crate::content::parser::parse_content_stream_with_limit(&decoded, doc.limits().max_operators)
+                .inspect_err(|error| crate::error::trace_recovery("parse_type3_charproc", error))
         else {
             return false;
         };
@@ -1762,8 +1762,7 @@ impl FontInfo {
             // reports that as an empty map, and an empty map is treated
             // identically to "no embedded map" by every caller. ~keep
             embedded_cid_map = if matches!(resolved_enc_obj, Object::Stream { .. }) {
-                resolved_enc_obj
-                    .decode_stream_data()
+                doc.decode_stream(&resolved_enc_obj)
                     .ok()
                     .and_then(|bytes| super::cid_cmap::parse_cid_cmap(&bytes).ok())
                     .filter(|cid_map| !cid_map.is_empty())
@@ -2552,7 +2551,7 @@ impl FontInfo {
         // logs a spurious "dictionary used where stream expected" WARN for
         // a perfectly valid encoding dictionary. ~keep
         let stream_wmode = if matches!(enc_obj, Object::Stream { .. }) {
-            match enc_obj.decode_stream_data() {
+            match doc.decode_stream(enc_obj) {
                 Ok(bytes) => {
                     let content = String::from_utf8_lossy(&bytes);
                     crate::fonts::cmap::parse_wmode_directive_public(&content)

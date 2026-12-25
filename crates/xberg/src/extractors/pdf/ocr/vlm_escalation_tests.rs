@@ -181,6 +181,7 @@ fn a_document_budget_is_installed_from_the_limit_and_replaces_an_inherited_one()
     let unlimited = ExtractionConfig::default();
     assert!(
         with_document_vlm_escalation_budget(&unlimited)
+            .runtime
             .vlm_escalation_budget
             .is_none()
     );
@@ -193,12 +194,17 @@ fn a_document_budget_is_installed_from_the_limit_and_replaces_an_inherited_one()
         ..Default::default()
     };
     let parent = with_document_vlm_escalation_budget(&limited).into_owned();
-    let parent_budget = parent.vlm_escalation_budget.clone().expect("a limit installs a budget");
+    let parent_budget = parent
+        .runtime
+        .vlm_escalation_budget
+        .clone()
+        .expect("a limit installs a budget");
     assert_eq!(parent_budget.limit(), 2);
     assert!(parent_budget.try_admit(0));
 
     let child = with_document_vlm_escalation_budget(&parent);
     let child_budget = child
+        .runtime
         .vlm_escalation_budget
         .as_ref()
         .expect("the child gets its own budget");
@@ -211,6 +217,7 @@ fn a_document_budget_is_installed_from_the_limit_and_replaces_an_inherited_one()
     };
     assert!(
         with_document_vlm_escalation_budget(&unset_child)
+            .runtime
             .vlm_escalation_budget
             .is_none(),
         "a document without a limit drops an inherited budget"
@@ -330,7 +337,7 @@ fn a_frame_config_shares_the_budget_of_its_document() {
     let document = with_document_vlm_escalation_budget(&config).into_owned();
     let frame_two = for_frame(&document, 1);
     let frame_three = for_frame(&document, 2);
-    let budget = |config: &crate::core::config::ExtractionConfig| config.vlm_escalation_budget.clone().unwrap();
+    let budget = |config: &crate::core::config::ExtractionConfig| config.runtime.vlm_escalation_budget.clone().unwrap();
     assert!(admitted(Some(&budget(&frame_two)), false, "vlm", 0));
     assert!(!admitted(Some(&budget(&frame_three)), false, "vlm", 0));
     assert_eq!(budget(&document).admitted_pages(), 1);

@@ -176,9 +176,13 @@ The three stages execute in fixed order:
 | `Middle` | Second | Analyze content      | Extract named entities, detect language, classify document type |
 | `Late`   | Third  | Final output shaping | Format output, generate summaries, redact PII                   |
 
-**Error handling:** Post-processor errors do not fail the extraction. Errors are
-logged and the pipeline continues unchanged, ensuring no processor can take down
-extraction.
+**Error handling:** Each post-processor declares a failure policy, and the error it
+returns plays no part. Under `FailurePolicy::Warn`, the default, the error is
+recorded in `processing_warnings` and the pipeline continues. Under
+`FailurePolicy::Fatal` the extraction fails with that error; the built-in redaction
+processor uses it, so unredacted output is never returned. A Rust processor
+overrides `PostProcessor::failure_policy()`. Processors registered from other
+languages always use `Warn`.
 
 ---
 

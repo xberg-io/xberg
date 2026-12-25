@@ -60,25 +60,12 @@ fn test_ocr_language_german() {
         ..Default::default()
     };
 
-    let result = extract_uri_document_blocking(&file_path, None, &config);
+    let result = extract_uri_document_blocking(&file_path, None, &config).expect("German OCR");
 
-    match result {
-        Ok(extraction_result) => {
-            assert_mime_type(&extraction_result, "image/png");
+    assert_mime_type(&result, "image/png");
 
-            assert!(
-                extraction_result.chunks.is_none(),
-                "Chunks should be None without chunking config"
-            );
-            assert!(
-                extraction_result.detected_languages.is_none(),
-                "Language detection not enabled"
-            );
-        }
-        Err(e) => {
-            tracing::debug!("German OCR failed (language pack may not be installed): {}", e);
-        }
-    }
+    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
+    assert!(result.detected_languages.is_none(), "Language detection not enabled");
 }
 
 #[test]
@@ -97,25 +84,12 @@ fn test_ocr_language_multiple() {
         ..Default::default()
     };
 
-    let result = extract_uri_document_blocking(&file_path, None, &config);
+    let result = extract_uri_document_blocking(&file_path, None, &config).expect("Multi-language OCR");
 
-    match result {
-        Ok(extraction_result) => {
-            assert_mime_type(&extraction_result, "image/png");
+    assert_mime_type(&result, "image/png");
 
-            assert!(
-                extraction_result.chunks.is_none(),
-                "Chunks should be None without chunking config"
-            );
-            assert!(
-                extraction_result.detected_languages.is_none(),
-                "Language detection not enabled"
-            );
-        }
-        Err(e) => {
-            tracing::debug!("Multi-language OCR failed (language pack may not be installed): {}", e);
-        }
-    }
+    assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
+    assert!(result.detected_languages.is_none(), "Language detection not enabled");
 }
 
 #[test]

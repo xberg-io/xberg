@@ -409,7 +409,7 @@ async fn cancelled_detached_page_recovery_does_not_call_the_backend() {
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
     let result = recover_pipeline_page_from_image_xobjects(&doc, 0, &config, &OcrConfig::default(), BACKEND).await;
@@ -430,7 +430,7 @@ async fn assert_cancellation_during_recovery(return_content: bool) {
     let _guard = BackendGuard;
     let doc = xberg_native_pdf::PdfDocument::from_bytes(embedded_image_pdf()).unwrap();
     let config = ExtractionConfig {
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ..Default::default()
     };
     let result = recover_pipeline_page_from_image_xobjects(&doc, 0, &config, &OcrConfig::default(), BACKEND).await;
@@ -818,7 +818,7 @@ async fn cancelled_whole_document_recovery_does_not_call_the_backend() {
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
     let pdf = embedded_image_pdf();

@@ -59,6 +59,14 @@ impl Output {
     }
 }
 
+/// The canonical type of the content the markdown route reports.
+fn markdown_read_mime_type(extraction_config: Option<&ExtractionConfig>) -> &'static str {
+    match extraction_config.map(|config| &config.output_format) {
+        Some(OutputFormat::Djot) => "text/x-djot",
+        _ => "text/markdown",
+    }
+}
+
 pub(super) fn read(request: Request<'_>) -> Result<Output, OcrError> {
     let api = request.api;
     let config = request.config;
@@ -166,16 +174,9 @@ fn read_markdown(request: &Request<'_>) -> Result<Output, OcrError> {
     };
     let content = flatten_hocr_elements_to_text(&parse_result.document.elements);
 
-    let mime_type = extraction_config
-        .map(|c| match c.output_format {
-            OutputFormat::Djot => "text/djot",
-            _ => "text/markdown",
-        })
-        .unwrap_or("text/markdown");
-
     Ok(Output {
         raw_content: content,
-        mime_type: mime_type.to_string(),
+        mime_type: markdown_read_mime_type(extraction_config).to_string(),
         hocr_for_tables,
         dictionary_filtered_line_count,
         dictionary_kept_numeral_line_count: parse_result.dictionary_kept_numeral_line_count,
@@ -187,4 +188,24 @@ fn read_markdown(request: &Request<'_>) -> Result<Output, OcrError> {
         merge_inputs: None,
         hocr_document: Some(parse_result.document),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_report_the_canonical_type_of_the_output_format() {
+        for (output_format, expected) in [
+            (OutputFormat::Djot, "text/x-djot"),
+            (OutputFormat::Markdown, "text/markdown"),
+        ] {
+            let config = ExtractionConfig {
+                output_format,
+                ..Default::default()
+            };
+            assert_eq!(markdown_read_mime_type(Some(&config)), expected);
+        }
+        assert_eq!(markdown_read_mime_type(None), "text/markdown");
+    }
 }

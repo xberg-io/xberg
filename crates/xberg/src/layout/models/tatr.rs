@@ -17,22 +17,17 @@
 use crate::fork_safety::PidSession;
 use image::RgbImage;
 use ndarray::Array4;
-use ort::{inputs, session::Session, value::Tensor};
+use ort::{inputs, value::Tensor};
 
 use crate::layout::error::LayoutError;
-use crate::layout::session::build_session;
+use crate::layout::models::normalize::{IMAGENET_MEAN, IMAGENET_STD, softmax_argmax};
+use crate::layout::session::build_session_with_cpu_retry;
 
 /// DETR standard shortest-edge target.
 const DETR_SHORT_EDGE: u32 = 800;
 
 /// DETR standard longest-edge cap.
 const DETR_LONG_EDGE: u32 = 1000;
-
-/// ImageNet normalization mean (RGB channel order).
-const IMAGENET_MEAN_RGB: [f32; 3] = [0.485, 0.456, 0.406];
-
-/// ImageNet normalization std (RGB channel order).
-const IMAGENET_STD_RGB: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// Number of TATR output classes (including NoObject).
 const NUM_CLASSES: usize = 7;
@@ -133,6 +128,15 @@ pub struct TatrResult {
     /// The model's own detected `Table` bbox (highest-confidence one), in
     /// crop-pixel coordinates. `None` if the model produced no `Table`
     /// detection above threshold (xberg-io/xberg#193).
+    // Only layout assembly reads it. ~keep
+    #[cfg_attr(
+        not(any(
+            feature = "ocr",
+            feature = "ocr-wasm",
+            all(feature = "pdf", feature = "ocr-pipeline")
+        )),
+        allow(dead_code)
+    )]
     pub table_bbox: Option<[f32; 4]>,
 }
 /// A cell bounding box within the reconstructed table grid (pixel coordinates in the crop).
@@ -162,41 +166,18 @@ pub struct TatrModel {
 impl TatrModel {
     /// Load a TATR ONNX model from a file path.
     ///
-    /// Uses the default execution provider selection from `build_session`
-    /// with a CPU-only fallback if the platform EP fails.
+    /// An auto-detected execution provider that fails to build is retried CPU-only; an explicitly
+    /// requested one returns its error.
     pub(crate) fn from_file(
         path: &str,
         accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
         thread_budget: usize,
     ) -> Result<Self, LayoutError> {
         let thread_budget = thread_budget.max(1);
-        let session = match build_session(path, accel, thread_budget) {
-            Ok(s) => s,
-            Err(first_err) => {
-                tracing::warn!("TATR: platform EP failed ({first_err}), retrying with CPU-only");
-                match Self::build_cpu_session(path, thread_budget) {
-                    Ok(s) => s,
-                    Err(cpu_err) => {
-                        tracing::warn!("TATR: CPU-only also failed: {cpu_err}");
-                        return Err(cpu_err);
-                    }
-                }
-            }
-        };
+        let session = build_session_with_cpu_retry(path, accel, thread_budget, "TATR")?;
         let input_name = session.inputs()[0].name().to_string();
 
         Ok(Self { session, input_name })
-    }
-
-    /// Build a CPU-only ORT session (no CoreML/CUDA).
-    fn build_cpu_session(path: &str, thread_budget: usize) -> Result<PidSession, LayoutError> {
-        use ort::session::builder::GraphOptimizationLevel;
-        let builder =
-            Session::builder(crate::ort_discovery::ort_environment().map_err(LayoutError::from_ort_session)?)?
-                .with_optimization_level(GraphOptimizationLevel::All)
-                .map_err(|e| LayoutError::Ort(ort::Error::new(e.message())))?;
-        let mut builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
-        Ok(PidSession::new(builder.commit_from_file(path)?))
     }
 
     /// Recognize table structure from a cropped table image.
@@ -350,9 +331,9 @@ fn preprocess_detr(img: &RgbImage) -> (Array4<f32>, u32, u32) {
     let h = new_h as usize;
     let hw = h * w;
 
-    let inv_std_r = 1.0 / IMAGENET_STD_RGB[0];
-    let inv_std_g = 1.0 / IMAGENET_STD_RGB[1];
-    let inv_std_b = 1.0 / IMAGENET_STD_RGB[2];
+    let inv_std_r = 1.0 / IMAGENET_STD[0];
+    let inv_std_g = 1.0 / IMAGENET_STD[1];
+    let inv_std_b = 1.0 / IMAGENET_STD[2];
 
     let mut data = vec![0.0f32; 3 * hw];
     let pixels = resized.as_raw();
@@ -364,9 +345,9 @@ fn preprocess_detr(img: &RgbImage) -> (Array4<f32>, u32, u32) {
             let r = pixels[src_idx] as f32 * (1.0 / 255.0);
             let g = pixels[src_idx + 1] as f32 * (1.0 / 255.0);
             let b = pixels[src_idx + 2] as f32 * (1.0 / 255.0);
-            data[dst_idx] = (r - IMAGENET_MEAN_RGB[0]) * inv_std_r;
-            data[hw + dst_idx] = (g - IMAGENET_MEAN_RGB[1]) * inv_std_g;
-            data[2 * hw + dst_idx] = (b - IMAGENET_MEAN_RGB[2]) * inv_std_b;
+            data[dst_idx] = (r - IMAGENET_MEAN[0]) * inv_std_r;
+            data[hw + dst_idx] = (g - IMAGENET_MEAN[1]) * inv_std_g;
+            data[2 * hw + dst_idx] = (b - IMAGENET_MEAN[2]) * inv_std_b;
         }
     }
 
@@ -406,32 +387,6 @@ fn compute_detr_resize(orig_w: u32, orig_h: u32) -> (u32, u32) {
     } else {
         (new_long.max(1) as u32, new_short.max(1) as u32)
     }
-}
-
-/// Softmax over a slice, returning `(argmax_index, max_probability)`.
-fn softmax_argmax(logits: &[f32]) -> (usize, f32) {
-    let max_val = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-
-    let mut sum = 0.0f32;
-    let mut probs = Vec::with_capacity(logits.len());
-    for &v in logits {
-        let e = (v - max_val).exp();
-        probs.push(e);
-        sum += e;
-    }
-
-    let inv_sum = 1.0 / sum;
-    let mut best_idx = 0;
-    let mut best_prob = 0.0f32;
-    for (i, p) in probs.iter().enumerate() {
-        let prob = p * inv_sum;
-        if prob > best_prob {
-            best_prob = prob;
-            best_idx = i;
-        }
-    }
-
-    (best_idx, best_prob)
 }
 
 /// Convert normalized center-format box `(cx, cy, w, h)` to pixel `[x1, y1, x2, y2]`.

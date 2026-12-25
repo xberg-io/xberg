@@ -1,5 +1,13 @@
 use super::*;
-use elements::extract_jats_all_in_one;
+use elements::extract_jats_metadata;
+
+fn jats_metadata(jats: &str) -> metadata::JatsMetadataExtracted {
+    extract_jats_metadata(jats, &mut SecurityBudget::with_defaults()).expect("Metadata extraction failed")
+}
+
+fn jats_document(jats: &str) -> InternalDocument {
+    build_jats_internal_document(jats, &mut SecurityBudget::with_defaults()).expect("parse")
+}
 
 fn element_texts(jats: &str) -> Vec<(String, String)> {
     let mut budget = SecurityBudget::with_defaults();
@@ -9,6 +17,36 @@ fn element_texts(jats: &str) -> Vec<(String, String)> {
         .iter()
         .map(|e| (format!("{:?}", e.kind), e.text.clone()))
         .collect()
+}
+
+#[tokio::test]
+async fn should_compose_the_publication_date_from_its_parts() {
+    for (parts, created_at, source_date) in [
+        (
+            "<day>5</day><month>3</month><year>2024</year>",
+            Some("2024-03-05T00:00:00Z"),
+            None,
+        ),
+        ("<year>2024</year>", None, Some("2024")),
+    ] {
+        let jats =
+            format!("<article><front><article-meta><pub-date>{parts}</pub-date></article-meta></front></article>");
+        let document = JatsExtractor::new()
+            .extract_content(jats.as_bytes(), "application/x-jats+xml", &ExtractionConfig::default())
+            .await
+            .expect("extraction should succeed");
+
+        assert_eq!(document.metadata.created_at.as_deref(), created_at, "{parts}");
+        assert_eq!(
+            document
+                .metadata
+                .additional
+                .get("source_date")
+                .and_then(|value| value.as_str()),
+            source_date,
+            "{parts}"
+        );
+    }
 }
 
 #[test]
@@ -91,10 +129,7 @@ fn test_jats_extractor_plugin_interface() {
 #[test]
 fn test_jats_extractor_supported_mime_types() {
     let extractor = JatsExtractor::new();
-    let mime_types = extractor.supported_mime_types();
-    assert_eq!(mime_types.len(), 2);
-    assert!(mime_types.contains(&"application/x-jats+xml"));
-    assert!(mime_types.contains(&"text/jats"));
+    assert_eq!(extractor.supported_mime_types(), &["application/x-jats+xml"]);
 }
 
 #[test]
@@ -117,11 +152,9 @@ fn test_parse_simple_jats_article() {
   </body>
 </article>"#;
 
-    let (metadata, content, title, _tables) = extract_jats_all_in_one(jats).expect("Parse failed");
-    assert_eq!(title, "Test Article Title");
-    assert_eq!(metadata.title, "Test Article Title");
-    assert!(content.contains("Test Article Title"));
-    assert!(content.contains("Test content"));
+    assert_eq!(jats_metadata(jats).title, "Test Article Title");
+    let texts: Vec<String> = element_texts(jats).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(texts, ["Test Article Title", "Test content paragraph."]);
 }
 
 #[test]
@@ -135,7 +168,7 @@ fn test_extract_jats_title() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.title, "Effects of Caffeine on Human Health");
 }
 
@@ -151,7 +184,7 @@ fn test_extract_jats_subtitle() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.title, "Main Title");
     assert_eq!(metadata.subtitle, Some("A Systematic Review".to_string()));
 }
@@ -180,7 +213,7 @@ fn test_extract_jats_authors() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.authors.len(), 2);
     assert!(metadata.authors[0].contains("Smith"));
     assert!(metadata.authors[1].contains("Johnson"));
@@ -198,7 +231,7 @@ fn test_extract_jats_affiliations() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.affiliations.len(), 2);
     assert!(metadata.affiliations[0].contains("Harvard"));
     assert!(metadata.affiliations[1].contains("Boston"));
@@ -216,7 +249,7 @@ fn test_extract_jats_doi_and_pii() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.doi, Some("10.1371/journal.pmed.0020124".to_string()));
     assert_eq!(metadata.pii, Some("05-PLME-RA-0071R2".to_string()));
 }
@@ -236,7 +269,7 @@ fn test_extract_jats_keywords() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.keywords.len(), 3);
     assert!(metadata.keywords.contains(&"caffeine".to_string()));
     assert!(metadata.keywords.contains(&"meta-analysis".to_string()));
@@ -261,7 +294,7 @@ fn test_extract_jats_publication_info() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert!(metadata.publication_date.is_some());
     assert_eq!(metadata.volume, Some("2".to_string()));
     assert_eq!(metadata.issue, Some("4".to_string()));
@@ -288,7 +321,7 @@ fn test_extract_jats_abstract() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert!(metadata.abstract_text.is_some());
     let abstract_text = metadata.abstract_text.expect("abstract_text should be present");
     assert!(abstract_text.contains("background"));
@@ -323,9 +356,12 @@ fn test_extract_jats_tables_basic() {
   </body>
 </article>"#;
 
-    let (_metadata, _content, _title, tables) = extract_jats_all_in_one(jats).expect("Table extraction failed");
+    let tables = jats_document(jats).tables;
     assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].cells.len(), 3);
+    assert_eq!(
+        tables[0].cells,
+        vec![vec!["Study", "Year"], vec!["Study A", "2003"], vec!["Study B", "2004"]]
+    );
 }
 
 #[test]
@@ -341,7 +377,7 @@ fn test_extract_jats_corresponding_author() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert!(metadata.corresponding_author.is_some());
     let corresp = metadata
         .corresponding_author
@@ -374,10 +410,10 @@ fn test_extract_jats_section_hierarchy() {
   </body>
 </article>"#;
 
-    let (_metadata, content, _title, _tables) = extract_jats_all_in_one(jats).expect("Parse failed");
-    assert!(content.contains("Introduction"));
-    assert!(content.contains("Methods"));
-    assert!(content.contains("Results"));
+    let texts: Vec<String> = element_texts(jats).into_iter().map(|(_, text)| text).collect();
+    for heading in ["Introduction", "Methods", "Results"] {
+        assert!(texts.iter().any(|text| text == heading), "missing {heading}: {texts:?}");
+    }
 }
 
 #[test]
@@ -409,8 +445,7 @@ fn test_jats_extractor_full_metadata_extraction() {
   </body>
 </article>"#;
 
-    let (metadata_extracted, _content, _title, _tables) =
-        extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata_extracted = jats_metadata(jats);
     assert_eq!(metadata_extracted.title, "Sample Article");
     assert_eq!(metadata_extracted.authors.len(), 1);
     assert_eq!(metadata_extracted.doi, Some("10.1234/test".to_string()));
@@ -430,9 +465,8 @@ fn test_jats_extractor_empty_article() {
   </body>
 </article>"#;
 
-    let (metadata, content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
-    assert!(metadata.title.is_empty());
-    assert!(content.is_empty() || content.trim().is_empty());
+    assert!(jats_metadata(jats).title.is_empty());
+    assert_eq!(element_texts(jats), Vec::<(String, String)>::new());
 }
 
 #[test]
@@ -447,7 +481,7 @@ fn test_extract_jats_journal_title() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.journal_title, Some("Nature Medicine".to_string()));
 }
 
@@ -462,7 +496,7 @@ fn test_extract_jats_article_type() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.article_type, Some("research-article".to_string()));
 }
 
@@ -510,7 +544,7 @@ fn test_extract_all_13_metadata_fields() {
   </body>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Metadata extraction failed");
+    let metadata = jats_metadata(jats);
 
     assert_eq!(metadata.title, "Full Metadata Test");
     assert_eq!(metadata.subtitle, Some("A Complete Example".to_string()));
@@ -554,7 +588,7 @@ fn test_extract_jats_history_dates() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Parse failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.history_dates.len(), 2);
     assert_eq!(metadata.history_dates[0].0, "received");
     assert!(metadata.history_dates[0].1.contains("2024"));
@@ -578,7 +612,7 @@ fn test_extract_jats_permissions() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Parse failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(
         metadata.copyright_statement,
         Some("Copyright 2024 The Authors".to_string())
@@ -606,8 +640,13 @@ fn test_extract_jats_inline_formula() {
   </body>
 </article>"#;
 
-    let (_metadata, content, _title, _tables) = extract_jats_all_in_one(jats).expect("Parse failed");
-    assert!(content.contains("E = mc^2"), "expected inline formula, got: {content}");
+    let formulas: Vec<String> = jats_document(jats)
+        .elements
+        .into_iter()
+        .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Formula))
+        .map(|element| element.text)
+        .collect();
+    assert_eq!(formulas, ["E = mc^2"]);
 }
 
 #[test]
@@ -635,7 +674,7 @@ fn test_extract_jats_contributor_roles() {
   </front>
 </article>"#;
 
-    let (metadata, _content, _title, _tables) = extract_jats_all_in_one(jats).expect("Parse failed");
+    let metadata = jats_metadata(jats);
     assert_eq!(metadata.contributor_roles.len(), 2);
 
     let author_role = metadata
@@ -651,4 +690,21 @@ fn test_extract_jats_contributor_roles() {
         .find(|(_, role)| role == "editor")
         .expect("expected editor role");
     assert!(editor_role.0.contains("Jones"));
+}
+
+#[test]
+fn should_report_a_header_row_only_for_tables_that_mark_one() {
+    let jats = "<article><body>\
+        <table><thead><tr><td>a</td></tr></thead><tbody><tr><td>1</td></tr></tbody></table>\
+        <table><tr><th>b</th></tr><tr><td>2</td></tr></table>\
+        <table><tbody><tr><td>c</td></tr><tr><td>3</td></tr></tbody></table>\
+        </body></article>";
+
+    let headers: Vec<bool> = jats_document(jats)
+        .tables
+        .iter()
+        .map(|table| table.has_header)
+        .collect();
+
+    assert_eq!(headers, [true, true, false]);
 }

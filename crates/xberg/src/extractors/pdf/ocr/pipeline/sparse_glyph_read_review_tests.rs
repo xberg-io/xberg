@@ -48,6 +48,8 @@ async fn assert_tesseract_raster(expected: (usize, usize), configure: impl FnOnc
 fn test_config(ocr: OcrConfig) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
+        // The trial runs for plain output only, and the default is Markdown. ~keep
+        output_format: crate::core::config::OutputFormat::Plain,
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()

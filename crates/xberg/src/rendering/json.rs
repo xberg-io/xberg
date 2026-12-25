@@ -5,16 +5,31 @@
 //! of typed nodes. Every non-container [`ElementKind`] maps to a node whose
 //! `type` tag is that kind's [`ElementKind::discriminant`] string, so no body
 //! content is silently discarded.
+//!
+//! Lists and blockquotes nest: a list item carries the content that belongs to it
+//! in its `body`. A heading inside a list or blockquote is a `heading` node there
+//! and opens no section.
+//!
+//! Inline formatting and links are listed beside the string they apply to, as
+//! `annotations` whose `start` and `end` are UTF-8 byte offsets into that string.
 
 use serde::Serialize;
 
 use crate::types::annotations::PdfAnnotation;
+use crate::types::document_structure::TextAnnotation;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::tables::TableCellAnnotation;
 
 use super::common::{
-    FootnoteCollector, NestingKind, RenderState, get_admonition_kind, get_admonition_title, get_language,
-    handle_container_end, is_body_element, is_container_end, parse_metadata_entries,
+    FootnoteCollector, get_admonition_kind, get_admonition_title, get_language, is_body_element, is_container_end,
+    parse_metadata_entries, valid_math_annotation,
 };
+use super::table_math::validated_annotations;
+
+/// Deepest list/blockquote nesting that the tree reproduces; content nested further
+/// stays in the innermost open container. Keeps the output shallow enough to serialize
+/// recursively and to parse with the default limit of common JSON parsers.
+const MAX_CONTAINER_DEPTH: usize = 24;
 
 /// Top-level JSON document.
 #[cfg_attr(alef, alef(skip))]
@@ -23,6 +38,9 @@ pub struct JsonDocument {
     /// Document title, if found.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Inline formatting and links of `title`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub title_annotations: Vec<TextAnnotation>,
     /// Body content nodes.
     pub body: Vec<JsonNode>,
     /// PDF annotations extracted from the document (issue #63), if any.
@@ -41,17 +59,34 @@ pub enum JsonNode {
         heading: String,
         level: u8,
         body: Vec<JsonNode>,
+        /// Inline formatting and links of `heading`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
+    },
+    /// A heading inside a list or blockquote, where no section can open.
+    #[serde(rename = "heading")]
+    Heading {
+        text: String,
+        level: u8,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
     },
     /// A text paragraph.
     #[serde(rename = "paragraph")]
-    Paragraph { text: String },
+    Paragraph {
+        text: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
+    },
     /// A table with headers and rows.
     #[serde(rename = "table")]
     Table {
         headers: Vec<String>,
         rows: Vec<Vec<String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        caption: Option<String>,
+        /// Inline formatting and links inside cells. `row` counts the header row, when
+        /// `headers` is not empty, as row 0.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        cell_annotations: Vec<TableCellAnnotation>,
     },
     /// A code block with optional language.
     #[serde(rename = "code")]
@@ -59,13 +94,19 @@ pub enum JsonNode {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         language: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
     },
     /// A mathematical formula.
     #[serde(rename = "formula")]
-    Formula { text: String },
+    Formula {
+        text: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
+    },
     /// An ordered or unordered list.
     #[serde(rename = "list")]
-    List { ordered: bool, items: Vec<String> },
+    List { ordered: bool, items: Vec<JsonListItem> },
     /// An image reference.
     #[serde(rename = "image")]
     Image {
@@ -99,6 +140,8 @@ pub enum JsonNode {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
     },
     /// A reviewer/editor comment reference marker occurring in body text (e.g.
     /// DOCX comments). Distinct from `FootnoteRef` (xberg-io/xberg#300).
@@ -115,6 +158,8 @@ pub enum JsonNode {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
     },
     /// A citation or bibliographic reference.
     #[serde(rename = "citation")]
@@ -122,6 +167,8 @@ pub enum JsonNode {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
     },
     /// A presentation slide marker with an optional title.
     #[serde(rename = "slide")]
@@ -129,13 +176,23 @@ pub enum JsonNode {
         number: u32,
         #[serde(skip_serializing_if = "Option::is_none")]
         title: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
     },
     /// A definition-list term.
     #[serde(rename = "definition_term")]
-    DefinitionTerm { text: String },
+    DefinitionTerm {
+        text: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
+    },
     /// A definition-list description.
     #[serde(rename = "definition_description")]
-    DefinitionDescription { text: String },
+    DefinitionDescription {
+        text: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
+    },
     /// An admonition / callout (note, warning, tip, …).
     #[serde(rename = "admonition")]
     Admonition {
@@ -143,6 +200,8 @@ pub enum JsonNode {
         #[serde(skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         text: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
     },
     /// A raw block preserved verbatim.
     #[serde(rename = "raw_block")]
@@ -150,6 +209,8 @@ pub enum JsonNode {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
     },
     /// A structured metadata block (frontmatter, email headers).
     #[serde(rename = "metadata_block")]
@@ -158,7 +219,23 @@ pub enum JsonNode {
         /// Raw block text, present only when no `key: value` entries could be parsed.
         #[serde(skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        annotations: Vec<TextAnnotation>,
     },
+}
+
+/// One item of a [`JsonNode::List`].
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Default, Serialize)]
+pub struct JsonListItem {
+    /// The item's own text.
+    pub text: String,
+    /// Inline formatting and links of `text`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<TextAnnotation>,
+    /// Content that follows the text inside this item, such as a nested list.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub body: Vec<JsonNode>,
 }
 
 /// A single `key: value` pair inside a [`JsonNode::MetadataBlock`].
@@ -172,14 +249,38 @@ pub struct JsonMetadataEntry {
 /// An open section on the stack, accumulating child nodes.
 struct OpenSection {
     heading: String,
+    annotations: Vec<TextAnnotation>,
     level: u8,
     body: Vec<JsonNode>,
 }
 
-/// Tracks an open list being accumulated from ListStart..ListEnd markers.
-struct OpenList {
-    ordered: bool,
-    items: Vec<String>,
+/// A list or blockquote whose end marker has not been reached yet.
+enum Container {
+    List { ordered: bool, items: Vec<JsonListItem> },
+    Quote { body: Vec<JsonNode> },
+}
+
+impl Container {
+    /// Add a node that is not a list item. In a list it belongs to the latest item.
+    fn push(&mut self, node: JsonNode) {
+        match self {
+            Self::Quote { body } => body.push(node),
+            Self::List { items, .. } => match items.last_mut() {
+                Some(item) => item.body.push(node),
+                None => items.push(JsonListItem {
+                    body: vec![node],
+                    ..JsonListItem::default()
+                }),
+            },
+        }
+    }
+
+    fn into_node(self) -> JsonNode {
+        match self {
+            Self::List { ordered, items } => JsonNode::List { ordered, items },
+            Self::Quote { body } => JsonNode::Blockquote { body },
+        }
+    }
 }
 
 /// Render an `InternalDocument` as a JSON tree string.
@@ -197,47 +298,55 @@ pub fn render_json(doc: &InternalDocument) -> String {
 
 /// Accumulates the JSON section tree while walking `doc.elements`, holding all of the
 /// mutable state a single pass over the element list threads through: the in-progress
-/// title, the stack of open headings, the finished root-level nodes, the container-nesting
-/// tracker, and the in-progress list/blockquote accumulators.
+/// title, the stack of open headings, the finished root-level nodes, and the stack of
+/// open lists and blockquotes.
 struct TreeBuilder {
     title: Option<String>,
+    title_annotations: Vec<TextAnnotation>,
     section_stack: Vec<OpenSection>,
     root_body: Vec<JsonNode>,
-    state: RenderState,
-    open_list: Option<OpenList>,
-    open_blockquote: Option<Vec<JsonNode>>,
+    /// Open lists and blockquotes, innermost last, all inside the innermost section.
+    containers: Vec<Container>,
+    /// Container starts past [`MAX_CONTAINER_DEPTH`] whose end markers are still due.
+    flattened: usize,
 }
 
 impl TreeBuilder {
     fn new() -> Self {
         Self {
             title: None,
+            title_annotations: Vec::new(),
             section_stack: Vec::new(),
             root_body: Vec::new(),
-            state: RenderState::default(),
-            open_list: None,
-            open_blockquote: None,
+            containers: Vec::new(),
+            flattened: 0,
         }
     }
 
-    /// Push a node to the current target (innermost open section, or root body).
+    /// Push a node to the current target: the innermost open list or blockquote,
+    /// else the innermost open section, else the root body.
     fn push(&mut self, node: JsonNode) {
-        push_to_current(
-            &mut self.root_body,
-            &mut self.section_stack,
-            &mut self.open_blockquote,
-            node,
-        );
+        if let Some(container) = self.containers.last_mut() {
+            container.push(node);
+        } else if let Some(section) = self.section_stack.last_mut() {
+            section.body.push(node);
+        } else {
+            self.root_body.push(node);
+        }
     }
 
-    /// Flush an open list accumulator into the current target.
-    fn flush_list(&mut self) {
-        flush_list(
-            &mut self.open_list,
-            &mut self.root_body,
-            &mut self.section_stack,
-            &mut self.open_blockquote,
-        );
+    fn open_container(&mut self, container: Container) {
+        if self.containers.len() < MAX_CONTAINER_DEPTH {
+            self.containers.push(container);
+        } else {
+            self.flattened += 1;
+        }
+    }
+
+    fn close_innermost_container(&mut self) {
+        if let Some(container) = self.containers.pop() {
+            self.push(container.into_node());
+        }
     }
 
     /// Close all open sections whose level >= `target_level`.
@@ -245,27 +354,27 @@ impl TreeBuilder {
         close_sections_to_level(&mut self.section_stack, &mut self.root_body, target_level);
     }
 
-    /// Handle a `ListEnd`/`QuoteEnd`/other container-closing element.
+    /// Handle a `ListEnd`/`QuoteEnd`/other container-closing element. A container left
+    /// open inside the one that ends is closed with it; an unmatched end is ignored.
     fn close_open_container(&mut self, elem: &InternalElement) {
-        match elem.kind {
-            ElementKind::ListEnd => {
-                if let Some(list) = self.open_list.take() {
-                    let node = JsonNode::List {
-                        ordered: list.ordered,
-                        items: list.items,
-                    };
-                    self.push(node);
-                }
-            }
-            ElementKind::QuoteEnd => {
-                if let Some(bq_body) = self.open_blockquote.take() {
-                    let node = JsonNode::Blockquote { body: bq_body };
-                    push_to_current(&mut self.root_body, &mut self.section_stack, &mut None, node);
-                }
-            }
-            _ => {}
+        let is_list = match elem.kind {
+            ElementKind::ListEnd => true,
+            ElementKind::QuoteEnd => false,
+            _ => return,
+        };
+        if self.flattened > 0 {
+            self.flattened -= 1;
+            return;
         }
-        handle_container_end(&elem.kind, &mut self.state);
+        let matching = self
+            .containers
+            .iter()
+            .rposition(|container| matches!(container, Container::List { .. }) == is_list);
+        if let Some(position) = matching {
+            while self.containers.len() > position {
+                self.close_innermost_container();
+            }
+        }
     }
 
     /// Handle one non-container-end body element, updating the tree accordingly.
@@ -294,22 +403,28 @@ impl TreeBuilder {
         match elem.kind {
             ElementKind::Title if self.title.is_none() && !elem.text.is_empty() => {
                 self.title = Some(elem.text.clone());
+                self.title_annotations = inline_annotations(elem, 0);
             }
 
             ElementKind::Heading { level } => {
-                self.flush_list();
-
-                self.close_sections_to_level(level);
-
-                self.section_stack.push(OpenSection {
-                    heading: crate::rendering::common::heading_text_with_readable_xml_attributes(
-                        &doc.source_format,
-                        elem,
-                    )
-                    .into_owned(),
-                    level,
-                    body: Vec::new(),
-                });
+                let heading =
+                    crate::rendering::common::heading_text_with_attributes(&doc.source_format, elem).into_owned();
+                let annotations = inline_annotations(elem, source_label_prefix_len(elem));
+                if self.containers.is_empty() {
+                    self.close_sections_to_level(level);
+                    self.section_stack.push(OpenSection {
+                        heading,
+                        annotations,
+                        level,
+                        body: Vec::new(),
+                    });
+                } else {
+                    self.push(JsonNode::Heading {
+                        text: heading,
+                        level,
+                        annotations,
+                    });
+                }
             }
 
             ElementKind::Paragraph => {
@@ -318,43 +433,39 @@ impl TreeBuilder {
                 }
                 let node = JsonNode::Paragraph {
                     text: elem.text.clone(),
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
 
             ElementKind::ListStart { ordered } => {
-                self.flush_list();
-                self.state
-                    .push_container(NestingKind::List { ordered, item_count: 0 }, elem.depth);
-                self.open_list = Some(OpenList {
+                self.open_container(Container::List {
                     ordered,
                     items: Vec::new(),
                 });
             }
 
             ElementKind::ListItem { ordered } => {
-                // JSON list items are plain strings with no separate marker slot -- a
-                // literal source label (e.g. "B.", "(a)") is prefixed onto the item text,
-                // same convention the other text-based renderers use.
-                let item_text = match elem.list_item_source_label() {
-                    Some(label) if !label.is_empty() => format!("{label} {}", elem.text),
-                    _ => elem.text.clone(),
+                // A JSON list item has no separate marker field, so a literal source label
+                // (e.g. "B.", "(a)") is prefixed onto the item text, as the text-based
+                // renderers do.
+                let item = JsonListItem {
+                    text: elem.text_with_source_label().into_owned(),
+                    annotations: inline_annotations(elem, source_label_prefix_len(elem)),
+                    body: Vec::new(),
                 };
-                if let Some(ref mut list) = self.open_list {
-                    list.items.push(item_text);
+                if let Some(Container::List { items, .. }) = self.containers.last_mut() {
+                    items.push(item);
                 } else {
-                    let node = JsonNode::List {
+                    self.push(JsonNode::List {
                         ordered,
-                        items: vec![item_text],
-                    };
-                    self.push(node);
+                        items: vec![item],
+                    });
                 }
             }
 
             ElementKind::QuoteStart => {
-                self.flush_list();
-                self.state.push_container(NestingKind::BlockQuote, elem.depth);
-                self.open_blockquote = Some(Vec::new());
+                self.open_container(Container::Quote { body: Vec::new() });
             }
 
             _ => {}
@@ -366,19 +477,19 @@ impl TreeBuilder {
     fn handle_simple_element(&mut self, elem: &InternalElement) {
         match elem.kind {
             ElementKind::Code => {
-                self.flush_list();
                 let language = get_language(elem).map(|s| s.to_string());
                 let node = JsonNode::Code {
                     text: elem.text.clone(),
                     language,
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
 
             ElementKind::Formula => {
-                self.flush_list();
                 let node = JsonNode::Formula {
                     text: elem.text.clone(),
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
@@ -386,12 +497,12 @@ impl TreeBuilder {
             ElementKind::OcrText { .. } if !elem.text.is_empty() => {
                 let node = JsonNode::Paragraph {
                     text: elem.text.clone(),
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
 
             ElementKind::PageBreak => {
-                self.flush_list();
                 let node = JsonNode::PageBreak { page: elem.page };
                 self.push(node);
             }
@@ -416,16 +527,15 @@ impl TreeBuilder {
     fn handle_simple_text_element(&mut self, elem: &InternalElement) {
         match elem.kind {
             ElementKind::Citation => {
-                self.flush_list();
                 let node = JsonNode::Citation {
                     text: elem.text.clone(),
                     id: elem.anchor.clone(),
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
 
             ElementKind::Slide { number } => {
-                self.flush_list();
                 let node = JsonNode::Slide {
                     number,
                     title: if elem.text.is_empty() {
@@ -433,41 +543,42 @@ impl TreeBuilder {
                     } else {
                         Some(elem.text.clone())
                     },
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
 
             ElementKind::DefinitionTerm => {
-                self.flush_list();
                 let node = JsonNode::DefinitionTerm {
                     text: elem.text.clone(),
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
 
             ElementKind::DefinitionDescription => {
-                self.flush_list();
                 let node = JsonNode::DefinitionDescription {
                     text: elem.text.clone(),
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
 
             ElementKind::Admonition => {
-                self.flush_list();
                 let node = JsonNode::Admonition {
                     kind: get_admonition_kind(elem).to_string(),
                     title: get_admonition_title(elem).map(|t| t.to_string()),
                     text: elem.text.clone(),
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
 
             ElementKind::RawBlock => {
-                self.flush_list();
                 let node = JsonNode::RawBlock {
                     text: elem.text.clone(),
                     format: get_attribute(elem, "format"),
+                    annotations: inline_annotations(elem, 0),
                 };
                 self.push(node);
             }
@@ -486,26 +597,19 @@ impl TreeBuilder {
     ) {
         match elem.kind {
             ElementKind::Table { table_index } => {
-                self.flush_list();
                 if let Some(table) = doc.tables.get(table_index as usize) {
-                    let (headers, rows) = if table.cells.is_empty() {
-                        (Vec::new(), Vec::new())
-                    } else {
-                        let headers = table.cells[0].clone();
-                        let rows = table.cells[1..].to_vec();
-                        (headers, rows)
-                    };
+                    let header_rows = usize::from(table.has_header && !table.cells.is_empty());
+                    let (headers, rows) = table.cells.split_at(header_rows);
                     let node = JsonNode::Table {
-                        headers,
-                        rows,
-                        caption: None,
+                        headers: headers.first().cloned().unwrap_or_default(),
+                        rows: rows.to_vec(),
+                        cell_annotations: validated_annotations(&table.cells, table.cell_annotations.clone()),
                     };
                     self.push(node);
                 }
             }
 
             ElementKind::Image { image_index } => {
-                self.flush_list();
                 let image = doc.images.get(image_index as usize);
                 let alt = image.and_then(|img| img.description.clone());
                 let src = image.and_then(|img| {
@@ -543,25 +647,14 @@ impl TreeBuilder {
             }
 
             ElementKind::FootnoteDefinition => {
-                self.flush_list();
-                let node = JsonNode::FootnoteDefinition {
-                    text: elem.text.clone(),
-                    id: elem.anchor.clone(),
-                };
-                self.push(node);
+                self.push(footnote_definition_node(elem));
             }
 
             ElementKind::CommentDefinition => {
-                self.flush_list();
-                let node = JsonNode::CommentDefinition {
-                    text: elem.text.clone(),
-                    id: elem.anchor.clone(),
-                };
-                self.push(node);
+                self.push(comment_definition_node(elem));
             }
 
             ElementKind::MetadataBlock => {
-                self.flush_list();
                 let entries: Vec<JsonMetadataEntry> = parse_metadata_entries(&elem.text)
                     .into_iter()
                     .map(|(key, value)| JsonMetadataEntry {
@@ -574,7 +667,17 @@ impl TreeBuilder {
                 } else {
                     None
                 };
-                let node = JsonNode::MetadataBlock { entries, text };
+                // Offsets index the block text, so they are listed only beside it.
+                let annotations = if text.is_some() {
+                    inline_annotations(elem, 0)
+                } else {
+                    Vec::new()
+                };
+                let node = JsonNode::MetadataBlock {
+                    entries,
+                    text,
+                    annotations,
+                };
                 self.push(node);
             }
 
@@ -582,14 +685,11 @@ impl TreeBuilder {
         }
     }
 
-    /// Finish the tree: flush any still-open list/blockquote/sections, append footnote and
+    /// Finish the tree: close any still-open containers and sections, append footnote and
     /// comment definitions the per-element pass skipped, and build the final `JsonDocument`.
     fn finish(mut self, doc: &InternalDocument) -> JsonDocument {
-        self.flush_list();
-
-        if let Some(bq_body) = self.open_blockquote.take() {
-            let node = JsonNode::Blockquote { body: bq_body };
-            push_to_current(&mut self.root_body, &mut self.section_stack, &mut None, node);
+        while !self.containers.is_empty() {
+            self.close_innermost_container();
         }
 
         self.close_sections_to_level(0);
@@ -606,10 +706,7 @@ impl TreeBuilder {
         // definitions after the rest of the tree instead of inline. ~keep
         for elem in &doc.elements {
             if elem.kind == ElementKind::FootnoteDefinition && !is_body_element(elem) {
-                self.root_body.push(JsonNode::FootnoteDefinition {
-                    text: elem.text.clone(),
-                    id: elem.anchor.clone(),
-                });
+                self.root_body.push(footnote_definition_node(elem));
             }
         }
 
@@ -618,15 +715,13 @@ impl TreeBuilder {
         // them the same way instead of silently dropping the comment body. ~keep
         for elem in &doc.elements {
             if elem.kind == ElementKind::CommentDefinition && !is_body_element(elem) {
-                self.root_body.push(JsonNode::CommentDefinition {
-                    text: elem.text.clone(),
-                    id: elem.anchor.clone(),
-                });
+                self.root_body.push(comment_definition_node(elem));
             }
         }
 
         JsonDocument {
             title: self.title,
+            title_annotations: self.title_annotations,
             body: self.root_body,
             annotations: doc.annotations.clone(),
         }
@@ -659,21 +754,46 @@ fn get_attribute(elem: &InternalElement, key: &str) -> Option<String> {
     elem.attributes.as_ref().and_then(|attrs| attrs.get(key).cloned())
 }
 
-/// Push a node to the current target (innermost open section, or root body).
-fn push_to_current(
-    root_body: &mut Vec<JsonNode>,
-    section_stack: &mut [OpenSection],
-    open_blockquote: &mut Option<Vec<JsonNode>>,
-    node: JsonNode,
-) {
-    if let Some(bq) = open_blockquote {
-        bq.push(node);
-        return;
+/// The element's annotations whose range fits its text, moved past the `prefix_len` bytes
+/// written before that text.
+fn inline_annotations(elem: &InternalElement, prefix_len: usize) -> Vec<TextAnnotation> {
+    elem.annotations
+        .iter()
+        .filter(|annotation| {
+            elem.text
+                .get(annotation.start as usize..annotation.end as usize)
+                .is_some()
+                && (annotation.kind.math_display().is_none() || valid_math_annotation(&elem.text, annotation))
+        })
+        .map(|annotation| TextAnnotation {
+            start: annotation.start + prefix_len as u32,
+            end: annotation.end + prefix_len as u32,
+            kind: annotation.kind.clone(),
+        })
+        .collect()
+}
+
+/// Bytes that [`InternalElement::text_with_source_label`] writes before the element's text.
+fn source_label_prefix_len(elem: &InternalElement) -> usize {
+    match elem.list_item_source_label() {
+        Some(label) if !label.is_empty() => label.len() + 1,
+        _ => 0,
     }
-    if let Some(section) = section_stack.last_mut() {
-        section.body.push(node);
-    } else {
-        root_body.push(node);
+}
+
+fn footnote_definition_node(elem: &InternalElement) -> JsonNode {
+    JsonNode::FootnoteDefinition {
+        text: elem.text.clone(),
+        id: elem.anchor.clone(),
+        annotations: inline_annotations(elem, 0),
+    }
+}
+
+fn comment_definition_node(elem: &InternalElement) -> JsonNode {
+    JsonNode::CommentDefinition {
+        text: elem.text.clone(),
+        id: elem.anchor.clone(),
+        annotations: inline_annotations(elem, 0),
     }
 }
 
@@ -687,6 +807,7 @@ fn close_sections_to_level(section_stack: &mut Vec<OpenSection>, root_body: &mut
                 heading: section.heading,
                 level: section.level,
                 body: section.body,
+                annotations: section.annotations,
             };
             if let Some(parent) = section_stack.last_mut() {
                 parent.body.push(node);
@@ -699,232 +820,5 @@ fn close_sections_to_level(section_stack: &mut Vec<OpenSection>, root_body: &mut
     }
 }
 
-/// Flush an open list accumulator into the current target.
-fn flush_list(
-    open_list: &mut Option<OpenList>,
-    root_body: &mut Vec<JsonNode>,
-    section_stack: &mut [OpenSection],
-    open_blockquote: &mut Option<Vec<JsonNode>>,
-) {
-    if let Some(list) = open_list.take() {
-        let node = JsonNode::List {
-            ordered: list.ordered,
-            items: list.items,
-        };
-        push_to_current(root_body, section_stack, open_blockquote, node);
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::types::internal_builder::InternalDocumentBuilder;
-
-    #[test]
-    fn test_empty_document() {
-        let b = InternalDocumentBuilder::new("test");
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        assert!(parsed.get("title").is_none() || parsed["title"].is_null());
-        assert_eq!(parsed["body"], serde_json::json!([]));
-    }
-
-    #[test]
-    fn test_single_paragraph() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_paragraph("Hello world", vec![], None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        assert_eq!(parsed["body"].as_array().unwrap().len(), 1);
-        assert_eq!(parsed["body"][0]["type"], "paragraph");
-        assert_eq!(parsed["body"][0]["text"], "Hello world");
-    }
-
-    #[test]
-    fn test_heading_creates_section() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_heading(1, "Chapter 1", None, None);
-        b.push_paragraph("Chapter content", vec![], None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        assert_eq!(parsed["body"].as_array().unwrap().len(), 1);
-        let section = &parsed["body"][0];
-        assert_eq!(section["type"], "section");
-        assert_eq!(section["heading"], "Chapter 1");
-        assert_eq!(section["level"], 1);
-        assert_eq!(section["body"][0]["type"], "paragraph");
-        assert_eq!(section["body"][0]["text"], "Chapter content");
-    }
-
-    #[test]
-    fn test_nested_sections() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_heading(1, "Chapter 1", None, None);
-        b.push_paragraph("Intro", vec![], None, None);
-        b.push_heading(2, "Section 1.1", None, None);
-        b.push_paragraph("Sub content", vec![], None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        let section = &parsed["body"][0];
-        assert_eq!(section["type"], "section");
-        assert_eq!(section["heading"], "Chapter 1");
-        assert_eq!(section["level"], 1);
-        assert_eq!(section["body"].as_array().unwrap().len(), 2);
-        assert_eq!(section["body"][0]["type"], "paragraph");
-        let sub_section = &section["body"][1];
-        assert_eq!(sub_section["type"], "section");
-        assert_eq!(sub_section["heading"], "Section 1.1");
-        assert_eq!(sub_section["level"], 2);
-        assert_eq!(sub_section["body"][0]["text"], "Sub content");
-    }
-
-    #[test]
-    fn test_table_in_json() {
-        let mut b = InternalDocumentBuilder::new("test");
-        let cells = vec![
-            vec!["A".to_string(), "B".to_string()],
-            vec!["1".to_string(), "2".to_string()],
-            vec!["3".to_string(), "4".to_string()],
-        ];
-        b.push_table_from_cells(&cells, None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        let table = &parsed["body"][0];
-        assert_eq!(table["type"], "table");
-        assert_eq!(table["headers"], serde_json::json!(["A", "B"]));
-        assert_eq!(table["rows"], serde_json::json!([["1", "2"], ["3", "4"]]));
-    }
-
-    #[test]
-    fn test_code_block() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_code("print('hello')", Some("python"), None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        let code = &parsed["body"][0];
-        assert_eq!(code["type"], "code");
-        assert_eq!(code["text"], "print('hello')");
-        assert_eq!(code["language"], "python");
-    }
-
-    #[test]
-    fn test_code_block_no_language() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_code("some code", None, None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        let code = &parsed["body"][0];
-        assert_eq!(code["type"], "code");
-        assert_eq!(code["text"], "some code");
-        assert!(code.get("language").is_none() || code["language"].is_null());
-    }
-
-    #[test]
-    fn test_list() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_list(false);
-        b.push_list_item("Item 1", false, vec![], None, None);
-        b.push_list_item("Item 2", false, vec![], None, None);
-        b.end_list();
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        let list = &parsed["body"][0];
-        assert_eq!(list["type"], "list");
-        assert_eq!(list["ordered"], false);
-        assert_eq!(list["items"], serde_json::json!(["Item 1", "Item 2"]));
-    }
-
-    #[test]
-    fn test_ordered_list() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_list(true);
-        b.push_list_item("First", true, vec![], None, None);
-        b.push_list_item("Second", true, vec![], None, None);
-        b.end_list();
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        let list = &parsed["body"][0];
-        assert_eq!(list["type"], "list");
-        assert_eq!(list["ordered"], true);
-        assert_eq!(list["items"], serde_json::json!(["First", "Second"]));
-    }
-
-    #[test]
-    fn test_formula() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_formula("E = mc^2", None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        let formula = &parsed["body"][0];
-        assert_eq!(formula["type"], "formula");
-        assert_eq!(formula["text"], "E = mc^2");
-    }
-
-    #[test]
-    fn test_title_from_title_element() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_title("My Document", None, None);
-        b.push_paragraph("Content", vec![], None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        assert_eq!(parsed["title"], "My Document");
-        assert_eq!(parsed["body"].as_array().unwrap().len(), 1);
-        assert_eq!(parsed["body"][0]["type"], "paragraph");
-    }
-
-    #[test]
-    fn test_blockquote() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_quote_start();
-        b.push_paragraph("Quoted text", vec![], None, None);
-        b.push_quote_end();
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        let bq = &parsed["body"][0];
-        assert_eq!(bq["type"], "blockquote");
-        assert_eq!(bq["body"][0]["type"], "paragraph");
-        assert_eq!(bq["body"][0]["text"], "Quoted text");
-    }
-
-    #[test]
-    fn test_sibling_sections() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_heading(1, "Chapter 1", None, None);
-        b.push_paragraph("Content 1", vec![], None, None);
-        b.push_heading(1, "Chapter 2", None, None);
-        b.push_paragraph("Content 2", vec![], None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        assert_eq!(parsed["body"].as_array().unwrap().len(), 2);
-        assert_eq!(parsed["body"][0]["heading"], "Chapter 1");
-        assert_eq!(parsed["body"][1]["heading"], "Chapter 2");
-    }
-
-    #[test]
-    fn test_valid_json_output() {
-        let mut b = InternalDocumentBuilder::new("test");
-        b.push_title("Test", None, None);
-        b.push_heading(1, "H1", None, None);
-        b.push_paragraph("Para", vec![], None, None);
-        b.push_heading(2, "H2", None, None);
-        b.push_code("code", Some("rust"), None, None);
-        b.push_formula("x^2", None, None);
-        let doc = b.build();
-        let json_str = render_json(&doc);
-        let result: Result<serde_json::Value, _> = serde_json::from_str(&json_str);
-        assert!(result.is_ok(), "JSON output is not valid: {}", json_str);
-    }
-}
+mod tests;

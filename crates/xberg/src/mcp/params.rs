@@ -3,6 +3,31 @@
 //! This module defines the parameter structures for all MCP tool calls.
 
 use rmcp::schemars;
+
+/// Wire format of a tool response.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ResponseFormat {
+    /// Compact JSON.
+    Json,
+    /// TOON.
+    Toon,
+}
+
+impl ResponseFormat {
+    /// Every format, in the order completions offer them.
+    pub(super) const ALL: [Self; 2] = [Self::Json, Self::Toon];
+
+    /// The name the `response_format` parameter takes.
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Toon => "toon",
+        }
+    }
+}
+
 #[cfg_attr(alef, alef(skip))]
 /// Request parameters for unified extraction.
 #[derive(Debug, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
@@ -18,7 +43,10 @@ pub struct ExtractParams {
     pub pdf_password: Option<String>,
     /// Wire format for the response: "json" (default) or "toon"
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_format: Option<String>,
+    pub response_format: Option<ResponseFormat>,
+    /// Most characters of the text block to return (default 100000, at most 1000000)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output_chars: Option<usize>,
 }
 #[cfg_attr(alef, alef(skip))]
 /// Request parameters for unified batch extraction.
@@ -35,7 +63,10 @@ pub struct ExtractBatchParams {
     pub pdf_password: Option<String>,
     /// Wire format for the response: "json" (default) or "toon"
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub response_format: Option<String>,
+    pub response_format: Option<ResponseFormat>,
+    /// Most characters of the text block to return (default 100000, at most 1000000)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output_chars: Option<usize>,
 }
 
 /// Request parameters for MIME type detection.
@@ -67,7 +98,7 @@ pub struct CacheWarmParams {
     /// Download all embedding model presets
     #[serde(default)]
     pub all_embeddings: bool,
-    /// Specific embedding preset name to download (e.g. "balanced", "speed", "quality")
+    /// Specific embedding preset name to download (e.g. "balanced", "fast", "quality")
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embedding_model: Option<String>,
     /// Download the default GLiNER NER model into the standard Hugging Face cache
@@ -93,9 +124,11 @@ fn extract_input_schema(_generator: &mut schemars::SchemaGenerator) -> schemars:
                 "description": "Input source kind."
             },
             "bytes": {
-                "type": "array",
-                "items": { "type": "integer", "minimum": 0, "maximum": 255 },
-                "description": "Raw bytes for kind=bytes."
+                "anyOf": [
+                    { "type": "string", "contentEncoding": "base64" },
+                    { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 } }
+                ],
+                "description": "Raw bytes for kind=bytes, preferably as a base64 string."
             },
             "uri": {
                 "type": "string",
@@ -112,6 +145,11 @@ fn extract_input_schema(_generator: &mut schemars::SchemaGenerator) -> schemars:
             "config": {
                 "type": "object",
                 "description": "Optional per-input extraction overrides."
+            },
+            "pdf_page_limit": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Extract at most this many physical pages of this PDF input."
             }
         }
     })
@@ -123,10 +161,6 @@ fn extract_inputs_schema(generator: &mut schemars::SchemaGenerator) -> schemars:
         .ensure_object()
         .get_mut("properties")
         .expect("input properties exist");
-    properties["pdf_page_limit"] = serde_json::json!({
-        "type": "integer", "minimum": 1,
-        "description": "Extract at most this many physical pages of this PDF input."
-    });
     properties["use_layout_for_markdown"] = serde_json::json!({
         "type": "boolean",
         "description": "Override native PDF layout for Markdown for this input. Omit to inherit the batch setting."
@@ -205,6 +239,7 @@ mod tests {
             config: Some(serde_json::json!({"use_cache": false})),
             pdf_password: None,
             response_format: None,
+            max_output_chars: None,
         };
 
         let json = serde_json::to_string(&params).unwrap();
@@ -223,6 +258,47 @@ mod tests {
     }
 
     #[test]
+    fn single_and_batch_schemas_accept_base64_or_an_integer_array_as_bytes() {
+        let single = serde_json::to_value(schemars::schema_for!(ExtractParams)).unwrap();
+        let batch = serde_json::to_value(schemars::schema_for!(ExtractBatchParams)).unwrap();
+        for item in [&single["properties"]["input"], &batch["properties"]["inputs"]["items"]] {
+            let forms = &item["properties"]["bytes"]["anyOf"];
+            assert_eq!(
+                forms[0],
+                serde_json::json!({"type": "string", "contentEncoding": "base64"})
+            );
+            assert_eq!(forms[1]["type"], "array");
+        }
+    }
+
+    #[test]
+    fn response_format_takes_only_the_lowercase_format_names() {
+        let params = |format: &str| {
+            serde_json::from_value::<ExtractParams>(serde_json::json!({
+                "input": {"kind": "uri", "uri": "/test.pdf"},
+                "response_format": format,
+            }))
+        };
+
+        for format in ResponseFormat::ALL {
+            let parsed = params(format.as_str()).expect("a known format");
+            assert_eq!(parsed.response_format, Some(format));
+        }
+        assert!(params("xml").is_err());
+        assert!(params("TOON").is_err());
+    }
+
+    #[test]
+    fn single_and_batch_schemas_accept_a_pdf_page_limit() {
+        let single = serde_json::to_value(schemars::schema_for!(ExtractParams)).unwrap();
+        let batch = serde_json::to_value(schemars::schema_for!(ExtractBatchParams)).unwrap();
+        for item in [&single["properties"]["input"], &batch["properties"]["inputs"]["items"]] {
+            assert_eq!(item["properties"]["pdf_page_limit"]["type"], "integer");
+            assert_eq!(item["properties"]["pdf_page_limit"]["minimum"], 1);
+        }
+    }
+
+    #[test]
     fn test_extract_batch_params_serialization() {
         let params = ExtractBatchParams {
             inputs: vec![
@@ -232,6 +308,7 @@ mod tests {
             config: Some(serde_json::json!({"use_cache": true})),
             pdf_password: None,
             response_format: None,
+            max_output_chars: None,
         };
 
         let json = serde_json::to_string(&params).unwrap();

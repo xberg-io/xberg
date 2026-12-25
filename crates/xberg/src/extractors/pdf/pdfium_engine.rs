@@ -70,6 +70,7 @@ use crate::pdf::metadata::PdfMetadata as PdfSpecificMetadata;
 use crate::pdf::native::metadata::{parse_authors, parse_keywords, parse_pdf_date};
 use crate::pdf::native::text::PageMarginFractions;
 use crate::types::internal::InternalDocument;
+use crate::types::metadata_keys;
 use crate::types::{ExtractionMethod, Metadata, PageBoundary, PageStructure, PageUnitType, ProcessingWarning};
 
 /// Value of the `pdf_backend` metadata key on every document this engine produces.
@@ -189,6 +190,11 @@ fn bind_once() -> Result<&'static Pdfium> {
         .get_or_init(bind_process_global)
         .as_ref()
         .map_err(|message| XbergError::MissingDependency(format!("pdfium: {message}")))
+}
+
+/// Binds pdfium if it is not bound yet and reports why it cannot be.
+pub(crate) fn probe_binding() -> std::result::Result<(), String> {
+    bind_once().map(drop).map_err(|error| error.to_string())
 }
 
 fn panic_message(payload: &(dyn Any + Send)) -> String {
@@ -364,7 +370,7 @@ impl EngineOptions {
             budget: SecurityBudget::from_config(config),
             ocr_disabled: config.effective_disable_ocr(),
             option_warnings: warnings::unsupported_option_warnings(config),
-            cancel_token: config.cancel_token.clone(),
+            cancel_token: config.runtime.cancel_token.clone(),
         }
     }
 }
@@ -519,11 +525,11 @@ fn extract_blocking_serialized(
         };
     }
     doc.metadata.additional.insert(
-        Cow::Borrowed("extraction_method"),
+        Cow::Borrowed(metadata_keys::EXTRACTION_METHOD),
         serde_json::Value::String(ExtractionMethod::Native.as_str().to_string()),
     );
     doc.metadata.additional.insert(
-        Cow::Borrowed("pdf_backend"),
+        Cow::Borrowed(metadata_keys::PDF_BACKEND),
         serde_json::Value::String(PDF_BACKEND_NAME.to_string()),
     );
 
@@ -562,7 +568,7 @@ fn extract_blocking_serialized(
 /// inside `spawn_blocking`, since pdfium's C API is synchronous and CPU-bound
 /// and must never block the async runtime.
 pub(super) async fn extract(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-    check_cancelled(config.cancel_token.as_ref())?;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     let options = EngineOptions::from_config(config);
     let content = content.to_vec();
     let mime_type = mime_type.to_string();
@@ -589,7 +595,7 @@ mod tests {
         let token = CancellationToken::new();
         token.cancel();
         let config = ExtractionConfig {
-            cancel_token: Some(token),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token),
             ..Default::default()
         };
 

@@ -1,8 +1,8 @@
 //! The shared-bytes hand-off reaches the extractor through the real bytes route.
 //!
-//! An upload is an `ExtractInput` holding `Bytes`; the engine selects an extractor from the global
-//! registry, which wraps it (and, with `otel`, wraps it again). Each test here goes through that
-//! selection, so a wrapper that drops `extract_shared` or a call site that borrows the buffer
+//! An upload is an `ExtractInput` holding `Bytes`; the engine takes the extractor candidates from
+//! the global registry, which wraps each (and, with `otel`, wraps it again). Each test here goes
+//! through that selection, so a wrapper that drops `extract_shared` or a call site that borrows the buffer
 //! changes the recorded entry point.
 
 use crate::core::config::{ExtractInput, ExtractionConfig};
@@ -14,7 +14,7 @@ use serial_test::serial;
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
-/// Claimed by no built-in extractor (an alias the format table accepts but nothing registers).
+/// An alias, so the probes are registered under its canonical type and outrank the built-in.
 const MIME: &str = "application/x-quarto";
 
 #[derive(Default)]
@@ -151,6 +151,88 @@ async fn an_upload_hands_a_public_plugin_the_callers_buffer() {
     );
 }
 
+const FAILING: &str = "bytes-route-failing-probe";
+
+/// A public plugin that outranks the built-in for [`MIME`] and always fails.
+struct Failing(fn() -> crate::XbergError);
+
+impl Plugin for Failing {
+    fn name(&self) -> &str {
+        FAILING
+    }
+}
+
+#[async_trait]
+impl DocumentExtractor for Failing {
+    async fn extract(&self, _: ExtractInput, _: &ExtractionConfig) -> crate::Result<ExtractedDocument> {
+        Err((self.0)())
+    }
+    fn supported_mime_types(&self) -> &[&str] {
+        &[MIME]
+    }
+    fn priority(&self) -> i32 {
+        100
+    }
+}
+
+const FALLBACK_PAYLOAD: &[u8] = b"# Title\n\nbody text\n";
+
+fn register_failing(error: fn() -> crate::XbergError) -> Registered {
+    crate::plugins::registry::get_document_extractor_registry()
+        .write()
+        .register(Arc::new(Failing(error)))
+        .unwrap();
+    Registered(FAILING)
+}
+
+#[tokio::test]
+#[serial]
+async fn bytes_fall_back_to_the_built_in_when_the_first_extractor_cannot_handle_them() {
+    crate::extractors::ensure_initialized().unwrap();
+    let built_in = crate::plugins::registry::get_document_extractor_registry()
+        .read()
+        .get_registered(MIME)
+        .unwrap()
+        .name()
+        .to_string();
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let expected = crate::core::extractor::extract_bytes(FALLBACK_PAYLOAD, MIME, &config)
+        .await
+        .unwrap();
+    let _registered = register_failing(|| crate::XbergError::UnsupportedFormat("probe".to_string()));
+
+    let result = crate::core::extractor::extract_bytes(FALLBACK_PAYLOAD, MIME, &config)
+        .await
+        .unwrap();
+
+    assert_eq!(result.content, expected.content);
+    let fallbacks: Vec<&str> = result
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.source == "extractor-fallback")
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert_eq!(fallbacks.len(), 1, "got: {fallbacks:?}");
+    assert!(fallbacks[0].contains(&format!("'{built_in}'")), "got: {fallbacks:?}");
+}
+
+#[tokio::test]
+#[serial]
+async fn a_hard_failure_on_bytes_is_returned_without_trying_the_built_in() {
+    crate::extractors::ensure_initialized().unwrap();
+    let _registered = register_failing(|| crate::XbergError::validation("probe"));
+
+    let result = crate::core::extractor::extract_bytes(FALLBACK_PAYLOAD, MIME, &ExtractionConfig::default()).await;
+
+    match result {
+        Err(crate::XbergError::Validation { message, .. }) => assert_eq!(message, "probe"),
+        other => panic!("expected the probe's own error, got: {other:?}"),
+    }
+}
+
 /// Hop copies made for a payload of exactly `len` bytes.
 fn copies_of(len: usize) -> usize {
     crate::core::io::COPIED_PAYLOAD_LENS
@@ -178,18 +260,19 @@ fn large_payload(unique: usize, line: &str) -> bytes::Bytes {
 /// the shared route must not.
 fn assert_upload_makes_no_hop_copy(mime: &'static str, unique: usize, line: &'static str) {
     // The blocking hop is taken only on the shared runtime, as in a served request.
-    crate::core::runtime::block_on_shared_runtime(upload_makes_no_hop_copy(mime, unique, line), None).unwrap();
+    crate::core::runtime::block_on_shared_runtime(upload_makes_no_hop_copy(mime, unique, line, true)).unwrap();
 }
 
-async fn upload_makes_no_hop_copy(mime: &str, unique: usize, line: &str) {
+/// `parses` is false for a format whose payload cannot be built by repeating a line: the parse
+/// then fails, after the hop whose copy is counted.
+async fn upload_makes_no_hop_copy(mime: &str, unique: usize, line: &str, parses: bool) {
     crate::extractors::ensure_initialized().unwrap();
     let config = ExtractionConfig::default();
 
     let control = large_payload(unique, line);
     let len = control.len();
-    crate::core::extractor::extract_bytes(&control, mime, &config)
-        .await
-        .unwrap();
+    let outcome = crate::core::extractor::extract_bytes(&control, mime, &config).await;
+    assert_eq!(outcome.is_ok(), parses, "{mime}: unexpected control outcome");
     assert_eq!(
         copies_of(len),
         1,
@@ -199,7 +282,10 @@ async fn upload_makes_no_hop_copy(mime: &str, unique: usize, line: &str) {
     let upload = large_payload(unique + 1, line);
     let len = upload.len();
     let input = ExtractInput::from_bytes(upload, mime, None);
-    crate::extract(input, &config).await.unwrap();
+    let outcome = crate::extract(input, &config).await;
+    if parses {
+        outcome.unwrap();
+    }
     assert_eq!(
         copies_of(len),
         0,
@@ -219,6 +305,26 @@ fn a_large_csv_upload_makes_no_hop_copy() {
     assert_upload_makes_no_hop_copy("text/csv", 13, "a,b,c\n");
 }
 
+#[cfg(feature = "email")]
+#[test]
+#[serial]
+fn a_large_email_upload_makes_no_hop_copy() {
+    assert_upload_makes_no_hop_copy("message/rfc822", 19, "Subject: hop copy\n\nbody line\n");
+}
+
+#[cfg(feature = "email")]
+#[test]
+#[serial]
+fn a_large_pst_upload_makes_no_hop_copy() {
+    crate::core::runtime::block_on_shared_runtime(upload_makes_no_hop_copy(
+        "application/vnd.ms-outlook-pst",
+        23,
+        "!BDN filler\n",
+        false,
+    ))
+    .unwrap();
+}
+
 #[cfg(feature = "html")]
 #[test]
 #[serial]
@@ -231,29 +337,26 @@ fn a_large_html_upload_makes_no_hop_copy() {
 #[serial]
 fn a_pdf_upload_makes_no_source_copy() {
     const PDF: &[u8] = include_bytes!("../../../tests/fixtures/ocr/rotated_financial_table.pdf");
-    crate::core::runtime::block_on_shared_runtime(
-        async {
-            crate::extractors::ensure_initialized().unwrap();
-            let config = ExtractionConfig::default();
-            let control: Vec<u8> = PDF.to_vec();
-            crate::core::extractor::extract_bytes(&control, "application/pdf", &config)
-                .await
-                .unwrap();
-            assert!(
-                copies_of(control.len()) >= 1,
-                "the borrowed route copies the source, so the copy is observable"
-            );
-            let upload = bytes::Bytes::from(PDF.to_vec());
-            let len = upload.len();
-            let before = copies_of(len);
-            crate::extract(ExtractInput::from_bytes(upload, "application/pdf", None), &config)
-                .await
-                .unwrap();
-            // The control run above used the same length, so compare against what it left.
-            assert_eq!(copies_of(len), before, "a PDF upload must not copy its source");
-        },
-        None,
-    )
+    crate::core::runtime::block_on_shared_runtime(async {
+        crate::extractors::ensure_initialized().unwrap();
+        let config = ExtractionConfig::default();
+        let control: Vec<u8> = PDF.to_vec();
+        crate::core::extractor::extract_bytes(&control, "application/pdf", &config)
+            .await
+            .unwrap();
+        assert!(
+            copies_of(control.len()) >= 1,
+            "the borrowed route copies the source, so the copy is observable"
+        );
+        let upload = bytes::Bytes::from(PDF.to_vec());
+        let len = upload.len();
+        let before = copies_of(len);
+        crate::extract(ExtractInput::from_bytes(upload, "application/pdf", None), &config)
+            .await
+            .unwrap();
+        // The control run above used the same length, so compare against what it left.
+        assert_eq!(copies_of(len), before, "a PDF upload must not copy its source");
+    })
     .unwrap();
 }
 
@@ -263,26 +366,55 @@ fn a_pdf_upload_makes_no_source_copy() {
 fn a_docx_upload_makes_no_source_copy() {
     const DOCX: &[u8] = include_bytes!("../../../tests/fixtures/office/merged_cells.docx");
     const MIME: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    crate::core::runtime::block_on_shared_runtime(
-        async {
-            crate::extractors::ensure_initialized().unwrap();
-            let config = ExtractionConfig::default();
-            let control = DOCX.to_vec();
-            crate::core::extractor::extract_bytes(&control, MIME, &config)
-                .await
-                .unwrap();
-            assert!(
-                copies_of(DOCX.len()) >= 1,
-                "the borrowed route copies, so the copy is observable"
-            );
-            let before = copies_of(DOCX.len());
-            let upload = bytes::Bytes::from(DOCX.to_vec());
-            crate::extract(ExtractInput::from_bytes(upload, MIME, None), &config)
-                .await
-                .unwrap();
-            assert_eq!(copies_of(DOCX.len()), before, "a DOCX upload must not copy its package");
-        },
-        None,
-    )
+    crate::core::runtime::block_on_shared_runtime(async {
+        crate::extractors::ensure_initialized().unwrap();
+        let config = ExtractionConfig::default();
+        let control = DOCX.to_vec();
+        crate::core::extractor::extract_bytes(&control, MIME, &config)
+            .await
+            .unwrap();
+        assert!(
+            copies_of(DOCX.len()) >= 1,
+            "the borrowed route copies, so the copy is observable"
+        );
+        let before = copies_of(DOCX.len());
+        let upload = bytes::Bytes::from(DOCX.to_vec());
+        crate::extract(ExtractInput::from_bytes(upload, MIME, None), &config)
+            .await
+            .unwrap();
+        assert_eq!(copies_of(DOCX.len()), before, "a DOCX upload must not copy its package");
+    })
     .unwrap();
+}
+
+#[cfg(feature = "office")]
+#[tokio::test]
+async fn bytes_and_paths_are_sniffed_under_the_configured_limits() {
+    use super::mime_resolution::{MimeSource, resolve_mime};
+    use crate::core::config::MimeDetectionPolicy;
+    use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
+    use crate::extractors::security::SecurityLimits;
+
+    let docx = docx_only_package_inspection_recognises();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("package.bin");
+    std::fs::write(&path, &docx).unwrap();
+    let one_file = SecurityLimits {
+        max_files_in_archive: 1,
+        ..Default::default()
+    };
+
+    for (security_limits, expected) in [(None, DOCX_MIME_TYPE), (Some(one_file), "application/zip")] {
+        let config = ExtractionConfig {
+            security_limits,
+            mime_detection_policy: MimeDetectionPolicy::ContentOnly,
+            ..Default::default()
+        };
+        let from_bytes = resolve_mime(MimeSource::Bytes(&docx), Some("application/octet-stream"), &config)
+            .await
+            .unwrap();
+        let from_path = resolve_mime(MimeSource::Path(&path), None, &config).await.unwrap();
+
+        assert_eq!((from_bytes.as_str(), from_path.as_str()), (expected, expected));
+    }
 }

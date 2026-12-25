@@ -6,13 +6,13 @@ import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 A map of what Xberg can do. Each section links to the guide or reference page with configuration details and code examples.
 
-![Xberg features overview -- 106 input formats flow through extraction, OCR, and processing to produce text, tables, chunks, and metadata](../../assets/feature-overview.png)
+![Xberg features overview -- 127 input formats flow through extraction, OCR, and processing to produce text, tables, chunks, and metadata](../../assets/feature-overview.png)
 
 ---
 
 ## Format Support
 
-116 file formats across 140 unique file extensions, with 53 compatibility MIME aliases, are handled by native Rust
+127 file formats across 158 unique file extensions, with 66 compatibility MIME aliases, are handled by native Rust
 extractors — no LibreOffice or other external tools required.
 
 <Tabs syncKey="lang">
@@ -83,9 +83,10 @@ AVIF works on every target via the pure-Rust `nom-exif` integration. See the
 <span class="format-chip">MP3 <code>.mp3 .mpga</code></span>
 <span class="format-chip">M4A <code>.m4a</code></span>
 <span class="format-chip">WAV <code>.wav</code></span>
+<span class="format-chip">Ogg Vorbis and Opus <code>.ogg .oga .opus</code></span>
 <span class="format-chip">WebM audio <code>.webm</code></span>
 <span class="format-chip">MP4 audio track <code>.mp4 .mpg4 .mp4v .m4v</code></span>
-<span class="format-chip">MPEG audio track <code>.mpeg .mpg .mpe .m1v .m2v</code></span>
+<span class="format-chip">MPEG audio track <code>.mpeg .mpg .mpe</code></span>
 <span class="format-chip">WebM audio track <code>.webm</code></span>
 </div>
 
@@ -197,7 +198,7 @@ OCR backends are usable individually or chained into a quality-driven fallback p
 | ------------------ | ---------------------------------------- | ---------------------------------------------------------- | ------- |
 | **Languages**      | 100+                                     | 80+ (11 script families)                                   | 8 EasyOCR Gen2 groups |
 | **Best for**       | General purpose, broad language coverage | CJK, complex scripts, high accuracy                        | CRAFT scene/document text with line geometry |
-| **Platform**       | Native and WASM targets                  | Native ONNX Runtime builds                                 | ORT desktop/server; tract Android/iOS; opt-in Sceptre worker API on WASM |
+| **Platform**       | Native and WASM targets                  | ORT desktop/server; tract Android/iOS                      | ORT desktop/server; tract Android/iOS; opt-in Sceptre worker API on WASM |
 | **Install**        | System package (`tesseract-ocr`)         | Cargo feature `paddle-ocr`                                 | `sceptre-ocr` or `sceptre-ocr-tract` |
 | **Runtime**        | C library (Tesseract 4.0+)               | ONNX Runtime                                               | ONNX Runtime or tract; CPU-only |
 | **Models**         | OS language packs                        | Downloaded on first use                                    | Desktop cache; required mobile asset paths; verified caller-supplied WASM bytes |
@@ -363,7 +364,7 @@ Provide a JSON schema and an optional Jinja2 prompt template in `ExtractionConfi
 <details>
 <summary><strong>VLM Embeddings</strong> -- Provider-hosted embedding models</summary>
 
-Use provider-hosted embedding models (for example, `openai/text-embedding-3-small`, `mistral/mistral-embed`) as an alternative to local ONNX models. Works through the existing `/embed` API endpoint, `embed_text` MCP tool, and `embed` CLI command with `--provider llm`.
+Use provider-hosted embedding models (for example, `openai/text-embedding-3-small`, `mistral/mistral-embed`) as an alternative to local ONNX models. Works through the `chunking.embedding` setting of an extraction (library, REST and MCP), the Rust `embed_texts` function, and the `embed` CLI command with `--provider llm`.
 
 </details>
 
@@ -374,7 +375,7 @@ Customize the prompts sent to LLMs with Minijinja templates. Available variables
 
 </details>
 
-`LlmConfig` and `StructuredExtractionConfig` are part of the generated binding surface. Use the per-language API reference to confirm representation and package support for your target. Five environment variables (`XBERG_LLM_MODEL`, `XBERG_LLM_API_KEY`, `XBERG_LLM_BASE_URL`, `XBERG_VLM_OCR_MODEL`, `XBERG_VLM_EMBEDDING_MODEL`) provide zero-code configuration.
+`LlmConfig` and `StructuredExtractionConfig` are part of the generated binding surface. Use the per-language API reference to confirm representation and package support for your target. Five environment variables override the config of `xberg serve` and `xberg mcp` without code. Each sets a value in a section the loaded config already has and never creates one: `XBERG_LLM_MODEL` in `structured_extraction`, `XBERG_VLM_OCR_MODEL` in `ocr`, `XBERG_VLM_EMBEDDING_MODEL` in `chunking.embedding`, and `XBERG_LLM_API_KEY` and `XBERG_LLM_BASE_URL` in `structured_extraction` or `ocr.vlm_config`.
 
 ### Document Enrichment
 
@@ -505,7 +506,7 @@ Rust builds are modular through Cargo features. The default feature set is `toki
 | **Format extractors** | `pdf`, `excel`, `office`, `hwp`, `hwpx`, `iwork`, `email`, `html`, `xml`, `archives`, `mdx`, `sqlite`, `svg`, `heic` |
 | **OCR and ML**        | `ocr`, `ocr-wasm`, `paddle-ocr`, `sceptre-ocr`, `sceptre-ocr-tract`, `layout-detection`, `embeddings`, `reranker`, `transcription`, `liter-llm` |
 | **Text analysis**     | `language-detection`, `chunking`, `quality`, `keywords`, `stopwords`, `diff`, `ner`, `redaction`, `summarization`, `translation`, `classification`, `captioning`, `qr-codes` |
-| **Servers**           | `api`, `mcp`, `mcp-http`, `otel`                                                                        |
+| **Servers**           | `api`, `api-compat`, `mcp`, `mcp-http`, `otel`                                                          |
 | **Bundles**           | `formats`, `analysis`, `services`, `full`, `server`, `cli`, `wasm-target`, `android-target`, `windows-target` |
 
 ### Additional Rust Feature Flags
@@ -521,7 +522,7 @@ dependency, platform restriction, or CI-untested status per Cargo.toml's own com
 | `bedrock`                                                     | Forwards to liter-llm's AWS Bedrock SigV4 model routing                 | Requires `liter-llm`; adds aws-credential-types + pure-Rust aws-sigv4 (no aws-sdk) |
 | `candle-cuda` / `candle-metal` / `candle-accelerate` / `candle-mkl` | GPU/accelerator backend for candle VLM OCR (`candle-ocr` family)   | Must be paired with a `candle-*` OCR backend; CPU-only decode of the larger VLM models is impractically slow without one |
 | `paddle-ocr-ort`                                              | PaddleOCR via ONNX Runtime (native default engine)                      | Pulls in `ort` + `ort-bundled` prebuilt runtime download |
-| `paddle-ocr-tract`                                            | PaddleOCR via the pure-Rust `tract` engine, no ORT                      | For no-ORT targets (Android x86_64 emulator); never enable alongside `paddle-ocr-ort` in the same build |
+| `paddle-ocr-tract`                                            | PaddleOCR via the pure-Rust `tract` engine, no ORT                      | For no-ORT targets (Android, iOS); never enable alongside `paddle-ocr-ort` in the same build |
 | `sceptre-ocr-ort` / `sceptre-ocr-tract`                       | Sceptre OCR's ORT and pure-Rust tract engine variants                   | `sceptre-ocr` aliases to `-ort`; the two are additive but only one is needed per target |
 | `sceptre-ocr-candle`                                          | Hand-written CRAFT/CRNN forward pass over candle tensors                | CPU-only by default (candle-core has default features off) |
 | `sceptre-ocr-candle-metal` / `sceptre-ocr-candle-cuda`        | Metal / CUDA acceleration for the sceptre candle backend                | **UNTESTED** -- Cargo.toml notes no CI leg builds or runs either combination |
@@ -531,8 +532,8 @@ dependency, platform restriction, or CI-untested status per Cargo.toml's own com
 | `coreml`                                                      | Explicit opt-in for the CoreML execution provider                       | macOS-only; not included in `default`, `full`, or any binding preset |
 | `cuda`                                                        | Explicit opt-in for the CUDA execution provider                         | Requires a CUDA-enabled ONNX Runtime build (the plain prebuilt has no CUDA support); not in `default`/`full` |
 | `tensorrt`                                                    | Explicit opt-in for the TensorRT execution provider                     | Requires a TensorRT-enabled ONNX Runtime build; not in `default`/`full` |
-| `auto-rotate` / `auto-rotate-tract`                           | PP-LCNet document-orientation detection (ORT and pure-Rust tract variants) | `-tract` is the no-ORT sibling for Android x86_64/WASM; never enable both together |
-| `tract`                                                       | Pure-Rust ONNX inference engine underlying every `*-tract` feature       | Additive alongside ORT on native targets; the sole inference engine on WASM and Android x86_64 |
+| `auto-rotate` / `auto-rotate-tract`                           | PP-LCNet document-orientation detection (ORT and pure-Rust tract variants) | `-tract` is the no-ORT sibling for Android, iOS and WASM; never enable both together |
+| `tract`                                                       | Pure-Rust ONNX inference engine underlying every `*-tract` feature       | Additive alongside ORT on native targets; the sole inference engine on WASM, Android and iOS |
 | `chunking-tokenizers`                                         | Token-count-based chunk sizing using any HuggingFace tokenizer          | Adds `tokenizers` + `hf-hub`/`reqwest` model download |
 | `static-embeddings`                                           | Pure-Rust static (model2vec) dense embeddings, no ORT                   | The only dense embedder available on WASM/Android; native-only model download |
 | `sparse-embeddings`                                           | SPLADE sparse embeddings for hybrid dense+sparse retrieval              | ORT-dependent, WASM-incompatible |
@@ -543,13 +544,14 @@ dependency, platform restriction, or CI-untested status per Cargo.toml's own com
 | `markdown-footnotes`                                          | Footnote and citation extraction (`FootnoteConfig`, `Citation`, etc.)   | Pure Rust, no deps |
 | `ner-llm`                                                     | Zero-shot NER via any configured liter-llm provider                     | Requires `liter-llm`; no ORT needed |
 | `ner-onnx`                                                    | NER via the `xberg-gliner` ONNX backend                                 | ORT-dependent; downloads models from Hugging Face on first use |
-| `presets`                                                     | Built-in extraction preset format, registry, and resolver               | Pure Rust, no native deps |
+| `presets`                                                     | JSON-schema validation and finalization for structured output               | Pure Rust, no native deps |
 | `structured`                                                  | Enables `ExtractionConfig.structured_extraction` (LLM-driven typed JSON extraction against a caller-supplied schema) | Requires `liter-llm` |
 | `redaction-rehydrate`                                         | Encrypted rehydration map capture for reversible PII redaction          | Requires `redaction`; adds `aes-gcm`, `scrypt`, `zeroize` |
 | `redaction-ml`                                                | Couples NER into redaction for PERSON/ORG/LOC pattern matching          | Requires `redaction` + `ner` |
 | `summarization-llm`                                           | Abstractive summarization via any liter-llm provider                    | Requires `summarization` + `liter-llm` (the base `summarization` feature is pure-Rust TextRank only) |
 | `url-ingestion` / `url-ingestion-browser`                     | Fetch and crawl remote URLs as extraction input via `crawlberg`         | `-browser` adds `crawlberg/browser` for in-browser fetch (WASM); native `url-ingestion` needs `crawlberg/native-runtime` |
-| `prometheus`                                                  | Opt-in Prometheus `/metrics` endpoint                                   | Requires both `api` and `otel` explicitly -- neither implies the other |
+| `api-compat`                                                  | The OpenWebUI and docling-serve routes of the REST server (`/process`, `/v1/*`) | Requires `api`; not part of `full` or `server` |
+| `prometheus`                                                  | Opt-in Prometheus `/admin/metrics` endpoint                                   | Requires both `api` and `otel` explicitly -- neither implies the other |
 | `mobile`                                                      | Deployment preset: `formats` + `analysis` + Tesseract `ocr` + `tree-sitter` + `api-types` | Excludes all ORT-dependent ML (paddle-ocr, layout-detection, embeddings, reranker, transcription, auto-rotate) |
 
 Skipped as internal plumbing (pure marker/aggregate features with no independent behavior, or types-only
@@ -582,7 +584,7 @@ npm install @xberg-io/xberg-wasm            # WASM (browser/edge)
 
 ```toml
 [dependencies]
-xberg = { version = "1", features = ["pdf", "ocr", "chunking"] }
+xberg = { version = "2", features = ["pdf", "ocr", "chunking"] }
 ```
 
 </TabItem>
@@ -610,7 +612,7 @@ Four configuration methods, checked in this order:
 3. **YAML** -- `xberg.yaml`
 4. **JSON** -- `xberg.json`
 
-Config files are auto-discovered from the current directory, `~/.config/xberg/`, and `/etc/xberg/`. Environment variables (`XBERG_CONFIG_PATH`, `XBERG_CACHE_DIR`, `XBERG_OCR_BACKEND`, `XBERG_OCR_LANGUAGE`) override file-based settings.
+Config files are auto-discovered from the current directory and its parents, then from the `xberg` directory of the user config directory; see [Automatic Discovery](/guides/configuration/#automatic-discovery). `XBERG_*` environment variables override file-based settings for `serve` and `mcp`; see the [Environment Variables Reference](/reference/environment-variables/). `XBERG_OCR_BACKEND` and `XBERG_OCR_LANGUAGE` apply only when the config has an `[ocr]` table.
 
 For the full configuration schema and examples, see the [Configuration Guide](/guides/configuration/).
 

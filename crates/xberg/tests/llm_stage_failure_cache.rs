@@ -347,26 +347,29 @@ async fn a_failed_batch_item_does_not_keep_the_other_item_out_of_the_cache() {
     assert_eq!(stub.requests(), 3, "both items are cached once complete");
 }
 
-/// The engine's cache stores a batch of byte inputs as one entry, which a failed item makes
-/// incomplete.
+/// The engine's cache stores each byte input of a batch on its own, so a failed item is left out
+/// without the other.
 #[cfg(feature = "summarization-llm")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_batch_with_a_failed_item_is_not_stored_as_a_whole() {
+async fn a_failed_item_of_a_bytes_batch_is_not_stored_in_the_engine_cache() {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    use xberg::engine::{Engine, seams::CacheBackend};
+    use xberg::engine::{
+        Engine,
+        seams::{CacheBackend, CacheKey},
+    };
 
     #[derive(Default)]
     struct MemoryCache(Mutex<HashMap<String, Vec<u8>>>);
 
     #[async_trait::async_trait]
     impl CacheBackend for MemoryCache {
-        async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
-            Ok(self.0.lock().unwrap().get(key).cloned().map(bytes::Bytes::from))
+        async fn get(&self, key: &CacheKey<'_>) -> xberg::Result<Option<bytes::Bytes>> {
+            Ok(self.0.lock().unwrap().get(key.digest).cloned().map(bytes::Bytes::from))
         }
 
-        async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
-            self.0.lock().unwrap().insert(key.to_string(), value);
+        async fn put(&self, key: &CacheKey<'_>, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+            self.0.lock().unwrap().insert(key.digest.to_string(), value);
         }
     }
 
@@ -385,15 +388,15 @@ async fn a_batch_with_a_failed_item_is_not_stored_as_a_whole() {
     let entries = || cache.0.lock().unwrap().len();
 
     run().await.expect("a provider failure is a warning");
+    assert_eq!((stub.requests(), entries()), (2, 1), "only the complete item is stored");
+    run().await.expect("the retry succeeds");
     assert_eq!(
         (stub.requests(), entries()),
-        (2, 0),
-        "the incomplete batch is not stored"
+        (3, 2),
+        "only the failed item is read again, then stored"
     );
-    run().await.expect("the retry succeeds");
-    assert_eq!((stub.requests(), entries()), (4, 1), "the complete batch is stored");
     run().await.expect("the cached batch succeeds");
-    assert_eq!(stub.requests(), 4, "the stored batch is served without a request");
+    assert_eq!(stub.requests(), 3, "both items are served without a request");
 }
 
 #[cfg(feature = "translation")]
@@ -404,6 +407,7 @@ async fn a_failed_translation_is_not_cached() {
     let stub = StubProvider::start("[\"Hallo Welt\"]").await;
     let config = ExtractionConfig {
         translation: Some(TranslationConfig {
+            max_segment_chars: 16_000,
             target_lang: "de".to_string(),
             source_lang: None,
             preserve_markup: false,
@@ -428,6 +432,7 @@ async fn a_failed_page_classification_is_not_cached() {
     let stub = StubProvider::start("{\"label\":\"invoice\",\"confidence\":0.9}").await;
     let config = ExtractionConfig {
         page_classification: Some(PageClassificationConfig {
+            max_pages: None,
             prompt_template: None,
             labels: vec!["invoice".to_string(), "memo".to_string()],
             multi_label: false,
@@ -591,7 +596,7 @@ async fn a_failed_structured_extraction_is_not_cached() {
     .await;
 }
 
-#[cfg(any(feature = "captioning", feature = "classification"))]
+#[cfg(any(feature = "captioning", feature = "classification", feature = "ocr"))]
 fn gradient_png() -> Vec<u8> {
     let image = image::RgbImage::from_fn(48, 48, |x, y| image::Rgb([(x * 5) as u8, (y * 5) as u8, 90]));
     let mut png = std::io::Cursor::new(Vec::new());
@@ -613,6 +618,7 @@ async fn a_failed_image_caption_is_not_cached() {
             ..Default::default()
         }),
         captioning: Some(CaptioningConfig {
+            max_images: None,
             llm: stub.llm(),
             prompt: None,
             min_image_area: 0,
@@ -717,4 +723,131 @@ async fn a_transient_or_credential_rejection_is_not_cached() {
             rejection.model
         );
     }
+}
+
+/// A provider that stops every answer with `reply` at the token limit.
+async fn cut_off_provider(reply: &str) -> (wiremock::MockServer, LlmConfig) {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::any())
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "chatcmpl-cut", "object": "chat.completion", "created": 0, "model": "cache-stub",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": reply},
+                "finish_reason": "length"
+            }],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 3, "total_tokens": 14}
+        })))
+        .mount(&server)
+        .await;
+    let llm = LlmConfig {
+        model: "openai/cache-stub".to_string(),
+        api_key: Some("test-key".to_string()),
+        base_url: Some(server.uri()),
+        load_env: Some(false),
+        max_retries: Some(0),
+        ..Default::default()
+    };
+    (server, llm)
+}
+
+#[cfg(feature = "structured")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_truncated_structured_answer_is_a_warning_without_output() {
+    use xberg::core::config::StructuredExtractionConfig;
+
+    let (_server, llm) = cut_off_provider("{\"title\":\"Fix\"}").await;
+    let config = ExtractionConfig {
+        use_cache: false,
+        structured_extraction: Some(StructuredExtractionConfig {
+            schema: serde_json::json!({"type": "object"}),
+            llm,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let input = ExtractInput::from_bytes(b"Title: Fixture".to_vec(), "text/plain", None);
+
+    let output = xberg::extract(input, &config).await.expect("a warning, not an error");
+    let document = &output.results[0];
+
+    assert_eq!(document.structured_output, None);
+    assert!(
+        warnings(document)
+            .iter()
+            .any(|warning| warning.contains("cut off at the token limit")),
+        "{:?}",
+        document.processing_warnings
+    );
+    let usage = document.llm_usage.as_deref().expect("the cut reply was billed");
+    assert_eq!(usage.len(), 1);
+    assert_eq!(usage[0].total_tokens, Some(14));
+}
+
+/// Extract `input` with VLM OCR against a provider that cuts its answer off.
+#[cfg(feature = "ocr")]
+async fn assert_truncated_vlm_ocr_warns_once(input: ExtractInput) {
+    use xberg::core::config::{OcrConfig, OcrMode};
+
+    let (_server, llm) = cut_off_provider("Scanned total: 1").await;
+    let config = ExtractionConfig {
+        use_cache: false,
+        ocr_mode: OcrMode::Force,
+        ocr: Some(OcrConfig {
+            backend: "vlm".to_string(),
+            vlm_config: Some(llm),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let output = xberg::extract(input, &config).await.expect("extraction succeeds");
+    let document = &output.results[0];
+
+    assert!(document.content.contains("Scanned total: 1"), "{}", document.content);
+    let cut_off: Vec<_> = document
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.source == "vlm_ocr")
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert_eq!(cut_off, ["VLM OCR text was cut off at the token limit"]);
+}
+
+#[cfg(feature = "ocr")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_truncated_vlm_read_of_an_image_is_kept_with_a_warning() {
+    let input = ExtractInput::from_bytes(gradient_png(), "image/png", None);
+    assert_truncated_vlm_ocr_warns_once(input).await;
+}
+
+#[cfg(all(feature = "ocr", feature = "pdf"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_truncated_vlm_read_of_a_pdf_page_is_kept_with_a_warning() {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut pdf = Document::with_version("1.5");
+    let pages = pdf.new_object_id();
+    let font = pdf.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let content = pdf.add_object(Stream::new(
+        dictionary! {},
+        b"BT /F1 12 Tf 72 720 Td (Invoice number INV-001) Tj ET".to_vec(),
+    ));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "Contents" => content,
+        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+    });
+    pdf.objects.insert(
+        pages,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }),
+    );
+    let catalog = pdf.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    pdf.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).expect("serialize PDF");
+
+    assert_truncated_vlm_ocr_warns_once(ExtractInput::from_bytes(bytes, "application/pdf", None)).await;
 }

@@ -1,6 +1,6 @@
-### Supported File Formats (116 formats · 152 file extensions · 56 MIME aliases)
+### Supported File Formats (127 formats · 158 file extensions · 66 MIME aliases)
 
-116 formats across 140 unique file extensions, with 56 compatibility MIME aliases, intelligent format detection, and comprehensive metadata extraction.
+127 formats across 158 unique file extensions, with 66 compatibility MIME aliases, intelligent format detection, and comprehensive metadata extraction.
 
 #### Office Documents
 
@@ -30,9 +30,9 @@
 
 | Category | Formats | Features |
 |----------|---------|----------|
-| **Audio** | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.webm` | Whisper transcription when native transcription is available |
+| **Audio** | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription when native transcription is available |
 | **MP4 audio track** | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | Audio-track transcription only |
-| **MPEG audio track** | `.mpeg`, `.mpg`, `.mpe`, `.m1v`, `.m2v` | Audio-track transcription only |
+| **MPEG audio track** | `.mpeg`, `.mpg`, `.mpe` | Audio-track transcription only |
 | **WebM audio track** | `.webm` | Audio-track transcription only |
 {% endif %}
 
@@ -82,7 +82,7 @@ Powered by [tree-sitter-language-pack](https://github.com/xberg-io/tree-sitter-l
 - **Table Extraction** - Parse tables with structure and cell content preservation
 - **Image Extraction** - Extract embedded images and render page previews
 {% if language != "r" and language != "wasm" %}
-- **Audio/Video Transcription** - Extract speech transcripts from MP3, M4A, WAV, WebM, and MP4 inputs when the native transcription feature is available
+- **Audio/Video Transcription** - Extract speech transcripts from MP3, M4A, WAV, Ogg, WebM, MPEG, and MP4 inputs when the native transcription feature is available
 {% endif %}
 - **OCR Support** - Integrate multiple OCR backends for scanned documents
 {% if features.async %}

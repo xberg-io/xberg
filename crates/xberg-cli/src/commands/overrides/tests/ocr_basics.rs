@@ -10,7 +10,7 @@ use xberg::{ExtractionConfig, OcrConfig};
 fn test_ocr_default_language_tesseract() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -24,7 +24,7 @@ fn test_ocr_default_language_tesseract() {
 fn test_ocr_default_language_paddleocr() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("paddle-ocr".to_string()),
         ..default_overrides()
     };
@@ -39,7 +39,7 @@ fn test_ocr_default_language_paddleocr() {
 fn test_ocr_default_language_sceptre() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("sceptre".to_string()),
         ..default_overrides()
     };
@@ -51,8 +51,8 @@ fn test_ocr_default_language_sceptre() {
 
 /// Regression test for the empirically observed CLI defect: running
 /// `xberg extract doc.pdf --ocr-scanned-pages --ocr-backend sceptre` (no
-/// `--ocr true`) silently ran tesseract instead of sceptre, because
-/// `apply_ocr` only materialised `config.ocr` on `--ocr true`, so
+/// `--ocr`) silently ran tesseract instead of sceptre, because
+/// `apply_ocr` only materialised `config.ocr` on `--ocr`, so
 /// `apply_ocr_fields` — which assigns `backend` — never ran, while
 /// `--ocr-scanned-pages` set `config.ocr_mode` unconditionally and
 /// triggered OCR to run anyway with the default backend. Before the fix
@@ -73,7 +73,7 @@ fn test_ocr_backend_flag_selects_backend_without_ocr_true_flag() {
 
     let ocr = config
         .ocr
-        .expect("--ocr-backend must materialise an OCR config even without --ocr true");
+        .expect("--ocr-backend must materialise an OCR config even without --ocr");
     assert_eq!(ocr.backend, "sceptre");
     assert_eq!(
         config.ocr_mode,
@@ -84,7 +84,7 @@ fn test_ocr_backend_flag_selects_backend_without_ocr_true_flag() {
 }
 
 /// Regression test for #656: `--ocr-scanned-pages` alone (no `--extract-pages`, no
-/// `--ocr true`, no other `--ocr-*` field flag) previously left `config.pages` as `None`.
+/// `--ocr`, no other `--ocr-*` field flag) previously left `config.pages` as `None`.
 /// The PDF backend only tracks per-page byte boundaries when `config.pages` is `Some`
 /// (`pdf::native::text::extract_text_from_native_document`'s `page_config` branch), and the
 /// mixed OCR route needs those boundaries to splice OCR text back into the native text
@@ -114,21 +114,21 @@ fn test_ocr_scanned_pages_alone_materialises_page_boundary_tracking() {
 }
 
 /// Companion guard: materialising `config.pages` for boundary tracking must not clobber an
-/// explicit `--extract-pages true` given alongside `--ocr-scanned-pages`.
+/// explicit `--extract-pages` given alongside `--ocr-scanned-pages`.
 #[cfg(feature = "ocr-surface")]
 #[test]
 fn test_ocr_scanned_pages_does_not_override_explicit_extract_pages_flag() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
         ocr_scanned_pages: true,
-        extract_pages: Some(true),
+        extract_pages: Some(true).into(),
         ..default_overrides()
     };
 
     overrides.apply(&mut config);
 
     let pages = config.pages.expect("pages config should be set");
-    assert!(pages.extract_pages, "--extract-pages true must still take effect");
+    assert!(pages.extract_pages, "--extract-pages must still take effect");
 }
 
 #[cfg(feature = "ocr-surface")]
@@ -147,7 +147,7 @@ fn test_validate_unknown_ocr_backend_rejected() {
 fn test_ocr_language_override_tesseract() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_language: Some("fra".to_string()),
         ..default_overrides()
     };
@@ -162,7 +162,7 @@ fn test_ocr_language_override_tesseract() {
 fn test_ocr_language_override_paddleocr() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
+        ocr: Some(true).into(),
         ocr_backend: Some("paddle-ocr".to_string()),
         ocr_language: Some("ch".to_string()),
         ..default_overrides()
@@ -173,7 +173,7 @@ fn test_ocr_language_override_paddleocr() {
     assert_eq!(ocr.language, vec!["ch".to_string()]);
 }
 
-/// `--ocr-language` alone (no `--ocr true`, no pre-existing `config.ocr`) must
+/// `--ocr-language` alone (no `--ocr`, no pre-existing `config.ocr`) must
 /// still materialise an OCR config carrying the requested language — naming a
 /// field is enough to select it, exactly like `--ocr-backend`. Before the fix,
 /// this flag was silently discarded whenever `config.ocr` was still `None`.
@@ -279,7 +279,7 @@ fn test_ocr_language_updates_existing_nested_tesseract_config() {
     assert!(!tesseract.use_cache);
 }
 
-/// `--ocr-no-cache` alone (no `--ocr true`, no pre-existing `config.ocr`) must be a
+/// `--ocr-no-cache` alone (no `--ocr`, no pre-existing `config.ocr`) must be a
 /// no-op: `config.ocr` must stay `None`.
 ///
 /// Regression test for #693. The flag's entire contract is "bypass the Tesseract OCR
@@ -303,7 +303,7 @@ fn test_ocr_language_updates_existing_nested_tesseract_config() {
 fn test_ocr_no_cache_alone_is_a_no_op_without_existing_tesseract_config() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr_no_cache: Some(true),
+        ocr_no_cache: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -318,24 +318,24 @@ fn test_ocr_no_cache_alone_is_a_no_op_without_existing_tesseract_config() {
 }
 
 /// Companion to the no-op test above for the case where `config.ocr` already exists
-/// (e.g. set by `--ocr true`) but `tesseract_config` itself does not. `--ocr-no-cache`
+/// (e.g. set by `--ocr`) but `tesseract_config` itself does not. `--ocr-no-cache`
 /// must still leave `tesseract_config` as `None` rather than materialising it.
 #[cfg(feature = "ocr-surface")]
 #[test]
 fn test_ocr_no_cache_leaves_tesseract_config_none_when_ocr_config_exists_without_it() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(true),
-        ocr_no_cache: Some(true),
+        ocr: Some(true).into(),
+        ocr_no_cache: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
 
-    let ocr = config.ocr.expect("--ocr true must materialise config.ocr");
+    let ocr = config.ocr.expect("--ocr must materialise config.ocr");
     assert!(
         ocr.tesseract_config.is_none(),
         "--ocr-no-cache must not materialise tesseract_config on its own, even when \
-             config.ocr already exists from --ocr true"
+             config.ocr already exists from --ocr"
     );
 }
 
@@ -357,7 +357,7 @@ fn test_ocr_no_cache_changes_only_use_cache_when_tesseract_config_already_set() 
     let non_default_tesseract_config = xberg::TesseractConfig {
         language: vec!["fra".to_string(), "deu".to_string()],
         psm: Some(11),
-        output_format: "hocr".to_string(),
+        output_format: xberg::TesseractOutputFormat::Hocr,
         oem: 1,
         min_confidence: 42.5,
         preprocessing: Some(xberg::ImagePreprocessingConfig {
@@ -415,13 +415,13 @@ fn test_ocr_no_cache_changes_only_use_cache_when_tesseract_config_already_set() 
         ..Default::default()
     };
     let overrides = ExtractionOverrides {
-        ocr_no_cache: Some(true),
+        ocr_no_cache: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
 
     let tesseract = config.ocr.unwrap().tesseract_config.unwrap();
-    assert!(!tesseract.use_cache, "--ocr-no-cache true must disable use_cache");
+    assert!(!tesseract.use_cache, "--ocr-no-cache must disable use_cache");
     assert_eq!(tesseract.language, non_default_tesseract_config.language);
     assert_eq!(tesseract.psm, non_default_tesseract_config.psm);
     assert_eq!(tesseract.output_format, non_default_tesseract_config.output_format);
@@ -528,7 +528,7 @@ fn test_ocr_no_cache_changes_only_use_cache_when_tesseract_config_already_set() 
     );
 }
 
-/// `--ocr-no-cache false` (explicitly re-enabling) must flip an already-disabled
+/// `--ocr-cache` (explicitly re-enabling) must flip an already-disabled
 /// `tesseract_config.use_cache` back to `true` rather than being a one-way switch.
 #[cfg(feature = "ocr-surface")]
 #[test]
@@ -565,7 +565,7 @@ fn test_ocr_no_cache_false_re_enables_an_already_disabled_cache() {
         ..Default::default()
     };
     let overrides = ExtractionOverrides {
-        ocr_no_cache: Some(false),
+        ocr_no_cache: Some(false).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -638,7 +638,7 @@ fn test_ocr_language_updates_tesseract_pipeline_stages() {
 fn test_ocr_disabled_ignores_language() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        ocr: Some(false),
+        ocr: Some(false).into(),
         ocr_language: Some("fra".to_string()),
         ..default_overrides()
     };

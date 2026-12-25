@@ -223,10 +223,10 @@ if ! {
   # ~180 MB model download stays `#[ignore]`d. ~keep
   # The optional local NLI tests use pinned toy graphs and require no model downloads. ~keep
   # The public OEM regression fixtures require bundled LSTM-only English tessdata. ~keep
-  xberg_test_features=full,formula-recognition,classification-onnx,bundle-tessdata-eng
+  xberg_test_features=full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
   if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
     echo "Linux aarch64: using full-no-candle (full pulls candle -> gemm-f16 needs fullfp16)"
-    xberg_test_features=full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng
+    xberg_test_features=full-no-candle,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
   fi
   if has_phase lib || has_phase integration; then
     if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then
@@ -265,9 +265,8 @@ if ! {
   # inference against real weights runs in the dedicated ci-gpu.yaml job
   # (workflow_dispatch), not here. ~keep
   extra_excludes+=(--exclude xberg-candle-ocr)
-  # xberg-gliner: its cuda/metal features cannot build on CI runners, so
-  # --all-features is unusable; tested separately below with an explicit
-  # feature list. ~keep
+  # xberg-gliner: --all-features would turn on both ort-bundled and ort-dynamic;
+  # tested separately below with an explicit feature list. ~keep
   extra_excludes+=(--exclude xberg-gliner)
   extra_excludes+=(--exclude xberg-cli)
   extra_excludes+=(--exclude benchmark-harness)
@@ -327,8 +326,8 @@ if ! {
   fi
 
   echo "=== cargo test -p xberg-gliner (explicit features) ==="
-  # cuda/metal cannot build on CPU-only runners, so xberg-gliner gets an
-  # explicit feature list instead of --all-features: the default ONNX
+  # --all-features would turn on both ort-bundled and ort-dynamic, so xberg-gliner
+  # gets an explicit feature list instead: the default ONNX
   # features everywhere, plus candle where it can build. Only Linux aarch64
   # drops candle: gemm-f16 (candle's matmul backend) carries aarch64 inline
   # asm that requires the fullfp16 target feature, which that runner's

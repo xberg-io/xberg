@@ -851,7 +851,12 @@ fn generic_stream_keeps_legacy_predictor_placement() {
     };
 
     assert_eq!(object.decode_stream_data().unwrap(), b"A");
-    assert_eq!(object.decode_image_stream_data(None).unwrap(), b"\0A");
+    assert_eq!(
+        object
+            .decode_image_stream_data(None, &crate::limits::ResourceLimits::default())
+            .unwrap(),
+        b"\0A"
+    );
 }
 
 #[test]
@@ -919,4 +924,32 @@ fn a_file_cannot_name_the_internal_late_change_lzw_filter() {
         matches!(&error, crate::error::Error::UnsupportedFilter(name) if name == "/LZWDecode/LateChange"),
         "{error:?}"
     );
+}
+
+#[test]
+fn form_filters_stop_at_the_lower_of_the_form_cap_and_the_size_limit() {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut encoder, b"q Q q Q").unwrap();
+    let encoded = encoder.finish().unwrap();
+    let filters = ["FlateDecode".to_string()];
+    let decode = |cap, size| {
+        let limits = crate::limits::ResourceLimits::default().with_max_decompressed_size(size);
+        decode_bounded_form_filters(&encoded, &filters, None, cap, &limits)
+    };
+
+    assert_eq!(decode(100, 0).unwrap(), b"q Q q Q");
+    for (cap, size) in [(100, 4), (4, 100), (4, 0)] {
+        let decoded = decode(cap, size);
+        assert!(
+            matches!(
+                decoded,
+                Err(crate::error::Error::LimitExceeded {
+                    limit: "decoded_bytes",
+                    max: 4,
+                    ..
+                })
+            ),
+            "cap {cap}, size {size}: {decoded:?}"
+        );
+    }
 }

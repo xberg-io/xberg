@@ -24,6 +24,7 @@ mod chunk_once_tests;
 
 pub use cache::clear_processor_cache;
 pub use format::apply_output_format;
+pub(crate) use initialization::ProcessorLifecycle;
 #[cfg(any(
     feature = "classification",
     feature = "summarization",
@@ -43,14 +44,190 @@ pub(crate) use initialization::{
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::plugins::extractor::BuiltinExtractor;
 use crate::types::ExtractedDocument;
 use crate::types::internal::InternalDocument;
 
 use execution::{execute_processor_stages, execute_validators};
-#[cfg(not(feature = "tokio-runtime"))]
-use features::execute_chunking;
 use features::{execute_language_detection, execute_token_reduction};
 use initialization::{builtin_registration_error, initialize_processor_cache_for_async_pipeline};
+
+/// Whether `len` bytes of text repay the thread hop to the blocking pool.
+fn worth_a_thread_hop(len: usize) -> bool {
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    {
+        len >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES
+    }
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+    {
+        let _ = len;
+        false
+    }
+}
+
+/// Whether chunking `result` is CPU work for the blocking pool: the text is large or a model runs.
+fn chunking_is_heavy(result: &ExtractedDocument, config: &ExtractionConfig) -> bool {
+    config.chunking.as_ref().is_some_and(|chunking| {
+        worth_a_thread_hop(result.content.len())
+            || chunking.embedding.is_some()
+            || chunking.sparse_embedding.is_some()
+            || chunking.late_interaction.is_some()
+    })
+}
+
+#[cfg(all(feature = "embeddings", not(target_arch = "wasm32")))]
+type LocalInferencePermit = tokio::sync::OwnedSemaphorePermit;
+#[cfg(any(not(feature = "embeddings"), target_arch = "wasm32"))]
+type LocalInferencePermit = std::convert::Infallible;
+
+/// How often a wait for an inference permit looks at the cancel token and the time limit.
+#[cfg(all(feature = "embeddings", not(target_arch = "wasm32")))]
+const PERMIT_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// The permit a chunking stage holds while it runs a local embedding model.
+///
+/// `None` as well once the time limit is reached: every model stage asks the token before each batch,
+/// and the limit never un-passes, so a stage that starts then runs no inference.
+async fn chunking_permit(config: &ExtractionConfig) -> Result<Option<LocalInferencePermit>> {
+    #[cfg(all(feature = "embeddings", not(target_arch = "wasm32")))]
+    if let Some(embedding) = config
+        .chunking
+        .as_ref()
+        .and_then(|chunking| chunking.embedding.as_ref())
+    {
+        let acquire = crate::embeddings::acquire_local_inference_permit(&embedding.model);
+        let Some(token) = config.runtime.cancel_token.as_ref() else {
+            return acquire.await;
+        };
+        let mut acquire = std::pin::pin!(acquire);
+        loop {
+            crate::cancellation::check_cancelled(Some(token))?;
+            if token.time_limit_reached() {
+                return Ok(None);
+            }
+            // A free permit is taken without arming a timer, which the caller's runtime may not have.
+            let first = std::future::poll_fn(|context| std::task::Poll::Ready(acquire.as_mut().poll(context))).await;
+            if let std::task::Poll::Ready(permit) = first {
+                return permit;
+            }
+            if let Ok(permit) = tokio::time::timeout(PERMIT_POLL, acquire.as_mut()).await {
+                return permit;
+            }
+        }
+    }
+    #[cfg(any(not(feature = "embeddings"), target_arch = "wasm32"))]
+    let _ = config;
+    Ok(None)
+}
+
+/// Run one chunking stage through [`run_stage`], holding the permit its local model needs.
+///
+/// The wait for the permit counts as a running page loop too, so a time limit that fires during it
+/// keeps the document.
+async fn run_chunking_stage<T, F>(
+    result: &mut ExtractedDocument,
+    config: &ExtractionConfig,
+    name: &'static str,
+    stage: F,
+) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut ExtractedDocument, &ExtractionConfig) -> Result<T> + Send + 'static,
+{
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let _stoppable = config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .map(crate::cancellation::CancellationToken::enter_page_loop);
+    let permit = chunking_permit(config).await?;
+    let offload = chunking_is_heavy(result, config);
+    run_stage(result, config, name, offload, move |result, config| {
+        let _permit = permit;
+        stage(result, config)
+    })
+    .await
+}
+
+/// The stages this thread sent to the blocking pool, each with whether a time limit would then have
+/// waited for the document.
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) mod offload_log {
+    use crate::core::config::ExtractionConfig;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static STAGES: RefCell<Vec<(&'static str, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn note(stage: &'static str, config: &ExtractionConfig) {
+        let stoppable = config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(crate::cancellation::CancellationToken::page_loop_running);
+        STAGES.with_borrow_mut(|stages| stages.push((stage, stoppable)));
+    }
+
+    #[cfg(any(feature = "chunking", feature = "summarization"))]
+    pub(crate) fn take() -> Vec<(&'static str, bool)> {
+        STAGES.take()
+    }
+}
+
+/// Run one synchronous pipeline stage: on the blocking pool when `offload` holds and the caller is on
+/// the shared runtime, else inline.
+///
+/// The stage keeps the caller's cacheability context and document slot. While it is off the async
+/// worker the time limit can fire, so it counts as a running page loop: the limit then asks the
+/// stages to stop and waits for the document instead of discarding it.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn run_stage<T, F>(
+    result: &mut ExtractedDocument,
+    config: &ExtractionConfig,
+    name: &'static str,
+    offload: bool,
+    stage: F,
+) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut ExtractedDocument, &ExtractionConfig) -> Result<T> + Send + 'static,
+{
+    let Some(runtime) = offload.then(crate::core::runtime::current_global_runtime).flatten() else {
+        return stage(result, config);
+    };
+    let token = config.runtime.cancel_token.as_ref();
+    let _stoppable = token.map(crate::cancellation::CancellationToken::enter_page_loop);
+    #[cfg(test)]
+    offload_log::note(name, config);
+    tracing::trace!(stage = name, "running a pipeline stage on the blocking pool");
+    let mut document = std::mem::take(result);
+    let owned = config.clone();
+    let work = crate::core::extractor::cacheability::inherit(async move {
+        let outcome = stage(&mut document, &owned);
+        (document, outcome)
+    });
+    let work = crate::core::extractor::inherit_slot(work);
+    let handle = runtime.clone();
+    let (document, outcome) =
+        crate::core::runtime::run_blocking(&runtime, token, move |_| Ok(handle.block_on(work))).await?;
+    *result = document;
+    outcome
+}
+
+#[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+async fn run_stage<T, F>(
+    result: &mut ExtractedDocument,
+    config: &ExtractionConfig,
+    _name: &'static str,
+    _offload: bool,
+    stage: F,
+) -> Result<T>
+where
+    F: FnOnce(&mut ExtractedDocument, &ExtractionConfig) -> Result<T>,
+{
+    stage(result, config)
+}
 
 const CAPTIONING_PROCESSOR_NAME: &str = "captioning";
 const BUILTIN_REGISTRATION_SOURCE: &str = "builtin_registration";
@@ -62,7 +239,7 @@ pub(crate) async fn prepare_extraction_cache_lifecycle(config: &ExtractionConfig
         .is_none_or(|processor_config| processor_config.enabled);
     if postprocessing_enabled {
         // ~keep Stabilize cold-start built-in registration before taking cache lifecycle snapshots.
-        drop(initialize_processor_cache_for_async_pipeline().await?);
+        drop(initialize_processor_cache_for_async_pipeline(config.plugins()).await?);
     }
     Ok(())
 }
@@ -81,12 +258,12 @@ const IMAGE_BUDGET_REFUSAL: &str = "image working budget";
 type PostProcessorHandle = std::sync::Arc<dyn crate::plugins::PostProcessor>;
 
 /// Where [`run_pipeline_impl`] reads its post-processor registry, cache and registration gate
-/// from. Production code always uses `Global`; `Isolated` exists only so a test that mutates a
+/// from. Production code always uses `Configured`, the config's plugin set; `Isolated` exists only so a test that mutates a
 /// registry and asserts on the outcome of that mutation can give itself a private
 /// `initialization::ProcessorRegistryState` instead of racing every other extraction in the
 /// binary against the process-wide statics (#1749). ~keep
 enum ProcessorSource {
-    Global,
+    Configured,
     #[cfg(test)]
     Isolated(std::sync::Arc<initialization::ProcessorRegistryState>),
 }
@@ -276,6 +453,21 @@ fn should_retain_images_after_ocr(config: &ExtractionConfig) -> bool {
     config.images.as_ref().is_some_and(|images| images.include_page_rasters)
 }
 
+/// Group the tiles of one figure among the images the caller asked to have extracted. It runs
+/// on the final image list, so a `cluster_id` never names a picture that left the result.
+fn cluster_extracted_image_tiles(result: &mut ExtractedDocument, config: &ExtractionConfig) {
+    let requested = config.images.as_ref().is_some_and(|images| images.extract_images);
+    #[cfg(feature = "pdf")]
+    let requested = requested
+        || config
+            .pdf_options
+            .as_ref()
+            .is_some_and(|options| options.extract_images);
+    if requested && let Some(images) = result.images.as_mut() {
+        crate::extraction::image_kind::cluster_tiles(images);
+    }
+}
+
 /// Drop `result.images` once OCR has consumed the bytes and rendering has folded any
 /// per-image OCR text into `content` (GH#1703), keeping `PageContent::image_indices`
 /// consistent with the now-empty `images` collection they index into. Returns how many
@@ -450,38 +642,7 @@ async fn run_captioning_prepass(
     if description_changed {
         doc.pre_rendered_content = None;
     }
-    // The derivation above consumed this from its copy only, and the final one needs it. ~keep
-    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-    let withheld_picture_text = doc
-        .metadata
-        .additional
-        .remove(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY);
     doc.metadata = std::mem::take(&mut caption_result.metadata);
-    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-    if let Some(withheld) = withheld_picture_text {
-        doc.metadata.additional.insert(
-            std::borrow::Cow::Borrowed(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY),
-            withheld,
-        );
-    }
-    // #355: the prepass derives a full `ExtractedDocument` from `doc` above, and that
-    // derivation destructively `.remove()`s `CODE_INTELLIGENCE_SCRATCH_KEY` from
-    // `metadata.additional` (see `derive::derive_extraction_result`) so the raw
-    // scratch payload never leaks into user-visible metadata. The `doc.metadata`
-    // assignment just above then overwrites `doc`'s metadata with that
-    // already-stripped copy, so the *second* derivation the pipeline runs later
-    // (after this prepass returns) finds no scratch key and falls back to a
-    // degraded `CodeMetadata`-only `code_intelligence` payload. Put the full
-    // payload the first derivation already computed back under the scratch key so
-    // the second derivation round-trips the same `.remove()` and reconstructs the
-    // identical, non-degraded result. ~keep
-    #[cfg(feature = "tree-sitter")]
-    if let Some(code_intelligence) = caption_result.code_intelligence.take() {
-        doc.metadata.additional.insert(
-            std::borrow::Cow::Borrowed(crate::extractors::code::CODE_INTELLIGENCE_SCRATCH_KEY),
-            code_intelligence,
-        );
-    }
     doc.uris = caption_result.uris.take().unwrap_or_default();
     doc.processing_warnings = std::mem::take(&mut caption_result.processing_warnings);
     doc.llm_usage = caption_result.llm_usage.take();
@@ -537,8 +698,8 @@ async fn run_captioning_prepass(
 /// # Errors
 ///
 /// - Validator errors bubble up immediately
-/// - Post-processor errors are caught and recorded in metadata
-/// - System errors (IO, RuntimeError equivalents) always bubble up
+/// - Post-processor errors are recorded in `processing_warnings`, unless the processor
+///   declares [`crate::plugins::FailurePolicy::Fatal`]
 #[cfg_attr(alef, alef(skip))]
 pub async fn run_pipeline(doc: InternalDocument, config: &ExtractionConfig) -> Result<ExtractedDocument> {
     run_pipeline_from_extractor(
@@ -567,7 +728,7 @@ pub async fn run_pipeline(doc: InternalDocument, config: &ExtractionConfig) -> R
 pub(crate) async fn run_pipeline_from_extractor(
     doc: InternalDocument,
     config: &ExtractionConfig,
-    builtin_extractor: Option<&str>,
+    builtin_extractor: Option<BuiltinExtractor>,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -581,7 +742,7 @@ pub(crate) async fn run_pipeline_from_extractor(
         run_pipeline_impl(
             doc,
             config,
-            ProcessorSource::Global,
+            ProcessorSource::Configured,
             builtin_extractor,
             #[cfg(all(
                 feature = "pdf",
@@ -626,6 +787,7 @@ fn config_without_chunk_vectors_after_time_limit(
     config: &ExtractionConfig,
 ) -> Option<(ExtractionConfig, Vec<&'static str>)> {
     let cut_short = config
+        .runtime
         .cancel_token
         .as_ref()
         .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit);
@@ -667,7 +829,7 @@ async fn run_pipeline_impl(
     mut doc: InternalDocument,
     config: &ExtractionConfig,
     processor_source: ProcessorSource,
-    builtin_extractor: Option<&str>,
+    builtin_extractor: Option<BuiltinExtractor>,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -676,8 +838,13 @@ async fn run_pipeline_impl(
     ))]
     placement: crate::extraction::image_ocr::pdf_gap::Published,
 ) -> Result<ExtractedDocument> {
-    let source_page_count = if builtin_extractor == Some("pdf-extractor")
+    #[cfg(not(feature = "redaction"))]
+    if config.redaction.is_some() {
+        return Err(crate::core::config::redaction::redaction_feature_missing_error());
+    }
+    let source_page_count = if builtin_extractor == Some(BuiltinExtractor::Pdf)
         && config
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(|token| token.pdf_page_limit.is_some())
@@ -708,7 +875,7 @@ async fn run_pipeline_impl(
         config
     };
     #[cfg(feature = "redaction")]
-    let replace_html_djot = builtin_extractor == Some("html-extractor")
+    let replace_html_djot = builtin_extractor == Some(BuiltinExtractor::Html)
         && config.output_format == crate::core::config::OutputFormat::Djot
         && crate::extraction::derive::surfaces::has_structured_html_djot_prerender(&doc);
 
@@ -884,6 +1051,7 @@ async fn run_pipeline_impl(
                         doc.images[position] = image;
                     }
                 }
+                Err(e @ crate::XbergError::Cancelled) => return Err(e),
                 Err(e) => {
                     crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                     doc.processing_warnings.push(crate::types::ProcessingWarning {
@@ -955,6 +1123,7 @@ async fn run_pipeline_impl(
 
     // After the fold: a marker follows each page break, and the fold removes the page break
     // of a page that held only a picture with no text. ~keep
+    page_markers::mark_verbatim_source_blocks(&mut doc, config.allow_raw_html);
     if let Some(format) = doc.page_marker_format.clone() {
         page_markers::inject_page_marker_elements(&mut doc, &format);
     }
@@ -966,9 +1135,9 @@ async fn run_pipeline_impl(
     let postprocessing_enabled = pp_config.is_none_or(|processor_config| processor_config.enabled);
     let processor_stages = if postprocessing_enabled {
         let processor_stages = match &processor_source {
-            ProcessorSource::Global => {
-                let snapshot = initialize_processor_cache_for_async_pipeline().await?;
-                push_builtin_registration_warning(&mut doc, builtin_registration_error());
+            ProcessorSource::Configured => {
+                let snapshot = initialize_processor_cache_for_async_pipeline(config.plugins()).await?;
+                push_builtin_registration_warning(&mut doc, builtin_registration_error(config.plugins()));
                 snapshot
             }
             #[cfg(test)]
@@ -1032,33 +1201,21 @@ async fn run_pipeline_impl(
     }
 
     #[cfg(feature = "html")]
-    let styled_html_prerender: Option<(String, Option<String>)> = {
-        use crate::plugins::InternalRenderer as _;
-        if config.output_format == crate::core::config::OutputFormat::Html {
-            config.html_output.as_ref().and_then(|html_cfg| {
-                match crate::rendering::StyledHtmlRenderer::new(html_cfg.clone()) {
-                    Ok(renderer) => match renderer.render(&doc) {
-                        Ok(html) => {
-                            #[cfg(feature = "redaction")]
-                            let verified_plain = capture_redaction.then(|| renderer.verified_plain(&doc)).flatten();
-                            #[cfg(not(feature = "redaction"))]
-                            let verified_plain = None;
-                            Some((html, verified_plain))
-                        }
-                        Err(e) => {
-                            tracing::warn!("StyledHtmlRenderer render failed, falling back to default HTML: {e}");
-                            None
-                        }
-                    },
-                    Err(e) => {
-                        tracing::warn!("StyledHtmlRenderer construction failed, falling back to default HTML: {e}");
-                        None
-                    }
-                }
-            })
-        } else {
-            None
+    let styled_html_prerender: Option<(String, Option<String>)> = match config.html_output.as_ref() {
+        Some(html_cfg)
+            if config.output_format == crate::core::config::OutputFormat::Html
+                && !config.output_format.uses_replaced_renderer() =>
+        {
+            // A rejected stylesheet is an error, not a reason to render without it.
+            let renderer = crate::rendering::StyledHtmlRenderer::new(html_cfg.clone())?;
+            #[cfg(feature = "redaction")]
+            let plain = capture_redaction.then(|| crate::rendering::render_plain(&doc));
+            #[cfg(not(feature = "redaction"))]
+            let plain: Option<String> = None;
+            let (html, verified) = renderer.render_checked(&doc, plain.as_deref());
+            Some((html, plain.filter(|_| verified)))
         }
+        _ => None,
     };
 
     let doc_for_elements = if config.result_format == crate::types::ResultFormat::ElementBased {
@@ -1066,6 +1223,7 @@ async fn run_pipeline_impl(
     } else {
         None
     };
+    let kept_in_rendering = spans_kept_in_rendering(&doc);
 
     #[cfg(feature = "redaction")]
     let mut result = crate::extraction::derive::surfaces::derive_with_configured_surfaces(
@@ -1088,6 +1246,7 @@ async fn run_pipeline_impl(
         result.annotations = unlisted_annotations;
     }
     result.internal_document = doc_for_elements;
+    let captioner_rewrote_content = captioning_carry_over.content.is_some();
     captioning_carry_over.apply(&mut result);
 
     // GH#1662 reads embedded-image bytes so OCR has something to decode; rendering above
@@ -1123,6 +1282,17 @@ async fn run_pipeline_impl(
         }
     }
 
+    // The rendering comes from the element tree, which never held the captioner's text, so it
+    // would replace that text in `apply_output_format`. ~keep
+    if captioner_rewrote_content && result.formatted_content.take().is_some() {
+        crate::core::diagnostics::push_warning(
+            &mut result.processing_warnings,
+            OUTPUT_FORMAT_WARNING_SOURCE,
+            "The captioning processor rewrote the document text, which the rendered output format does \
+             not hold, so the rewritten plain text is returned",
+        );
+    }
+
     // #331: same idea for the rendered output format, which `apply_output_format` swaps into
     // `content` at the very end. See `discard_diverged_formatted_content`.
     let formatted_content_source = result
@@ -1149,7 +1319,15 @@ async fn run_pipeline_impl(
         .await?;
     }
 
-    execute_language_detection(&mut result, config)?;
+    let offload = config.language_detection.is_some() && worth_a_thread_hop(result.content.len());
+    run_stage(
+        &mut result,
+        config,
+        "language detection",
+        offload,
+        execute_language_detection,
+    )
+    .await?;
 
     // Chunk here too (in addition to the corrective re-chunk near the end, after all
     // content-mutating steps — see the doc comment above and #213) so that Middle/Late
@@ -1163,12 +1341,15 @@ async fn run_pipeline_impl(
     let chunk_readers_active = processor_stages
         .as_ref()
         .is_some_and(|snapshot| chunk_readers_active(snapshot, &result, config, &pp_config));
-    let provisional_chunks = features::execute_provisional_chunking(
-        &mut result,
-        config,
-        chunker_heading_source.as_deref(),
-        chunk_readers_active,
-    )?;
+    let provisional_chunks = if chunk_readers_active {
+        let heading_source = chunker_heading_source.clone();
+        run_chunking_stage(&mut result, config, "provisional chunking", move |result, config| {
+            features::execute_provisional_chunking(result, config, heading_source.as_deref(), true)
+        })
+        .await?
+    } else {
+        None
+    };
 
     if let Some(snapshot) = &processor_stages {
         let middle_processors = if config.captioning.is_some() {
@@ -1193,9 +1374,22 @@ async fn run_pipeline_impl(
     }
     drop(processor_stages);
 
-    execute_token_reduction(&mut result, config)?;
+    cluster_extracted_image_tiles(&mut result, config);
+
+    // Ahead of token reduction, which handles both surfaces itself and leaves a rendering made
+    // only of structural lines unchanged: checked afterwards, that rendering would look stale. ~keep
+    let content_is_rendering = discard_diverged_formatted_content(&mut result, formatted_content_source.as_ref());
+    let offload = config.token_reduction.is_some() && worth_a_thread_hop(result.content.len());
+    run_stage(
+        &mut result,
+        config,
+        "token reduction",
+        offload,
+        move |result, config| execute_token_reduction(result, config, content_is_rendering),
+    )
+    .await?;
     let validator_registry = match &processor_source {
-        ProcessorSource::Global => None,
+        ProcessorSource::Configured => None,
         #[cfg(test)]
         ProcessorSource::Isolated(state) => Some(state.validator_registry()),
     };
@@ -1204,9 +1398,9 @@ async fn run_pipeline_impl(
     // NFC normalization moved ahead of the element transform so the divergence check below
     // sees the final plain-text `content`, and so the fallback element build reads the same
     // normalized text that `content` carries (#286).
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &kept_in_rendering);
     discard_diverged_internal_document(&mut result, internal_document_source_content.as_ref());
-    discard_diverged_formatted_content(&mut result, formatted_content_source.as_ref());
+    normalize_rendering_nfc(&mut result, &kept_in_rendering);
     apply_element_transform(&mut result, config);
 
     // ~keep Run LLM-based structured extraction BEFORE output formatting
@@ -1214,6 +1408,7 @@ async fn run_pipeline_impl(
     #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
     if let Some(ref structured_config) = config.structured_extraction {
         if config
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(crate::cancellation::CancellationToken::time_limit_reached)
@@ -1270,10 +1465,17 @@ async fn run_pipeline_impl(
     }
 
     #[cfg(feature = "redaction")]
-    let (result, output_format) = result.into_output(config.output_format.clone());
+    let mut result = {
+        let (result, output_format) = result.into_output(config.output_format.clone());
+        // `into_output` asks for `Plain` when the rendering is gone, which hides the downgrade
+        // from `apply_output_format`. ~keep
+        let rendering_lost = output_format != config.output_format;
+        let mut result = apply_output_format(result, output_format);
+        result.output_format_downgraded |= rendering_lost;
+        result
+    };
     #[cfg(not(feature = "redaction"))]
-    let output_format = config.output_format.clone();
-    let mut result = apply_output_format(result, output_format);
+    let mut result = apply_output_format(result, config.output_format.clone());
 
     // Chunking runs last, after every step above that rewrites `content` — see the
     // ordering note on this function's doc comment (#213).
@@ -1282,14 +1484,17 @@ async fn run_pipeline_impl(
     // redaction of the rendering can be trusted to find it. Once anything was masked, chunking
     // reads headings from the redacted content, which for plain text holds none.
     let redaction_masked = redaction_masked_text(&result);
-    let heading_source = chunker_heading_source.as_deref().filter(|_| !redaction_masked);
-    features::execute_final_chunking(
-        &mut result,
-        config,
-        heading_source,
-        provisional_chunks,
-        redaction_masked,
-    )?;
+    let heading_source = chunker_heading_source.filter(|_| !redaction_masked);
+    run_chunking_stage(&mut result, config, "chunking", move |result, config| {
+        features::execute_final_chunking(
+            result,
+            config,
+            heading_source.as_deref(),
+            provisional_chunks,
+            redaction_masked,
+        )
+    })
+    .await?;
 
     populate_document_counts(&mut result, images_dropped_after_ocr, source_page_count);
 
@@ -1342,189 +1547,6 @@ fn chunk_readers_active(
     })
 }
 
-/// Run the post-processing pipeline synchronously (WASM-compatible version).
-///
-/// This is a synchronous implementation for WASM and non-async contexts.
-/// It performs a subset of the full async pipeline, excluding async post-processors
-/// and validators.
-///
-/// # Arguments
-///
-/// * `doc` - The internal document produced by the extractor
-/// * `config` - Extraction configuration
-///
-/// # Returns
-///
-/// The processed extraction result.
-///
-/// # Notes
-///
-/// This function is only available when the `tokio-runtime` feature is disabled.
-/// It handles:
-/// - Language detection (if enabled)
-/// - Quality processing (token reduction, NFC normalization, output-format application)
-/// - Chunking (if enabled) — runs after the content-mutating steps above (#213)
-/// - Encoded output (DOCX), packaged last from the finished rendering
-///
-/// It does NOT handle:
-/// - Async post-processors
-/// - Async validators
-#[cfg(not(feature = "tokio-runtime"))]
-#[cfg_attr(feature = "otel", tracing::instrument(
-    skip(doc, config),
-    fields(
-        { crate::telemetry::conventions::OPERATION } = crate::telemetry::conventions::operations::PIPELINE,
-        content.element_count = doc.elements.len(),
-    )
-))]
-#[cfg_attr(alef, alef(skip))]
-pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -> Result<ExtractedDocument> {
-    // This path runs no post-processors, so configured redaction can never be applied.
-    #[cfg(feature = "redaction")]
-    if config.redaction.is_some() {
-        return Err(redaction_will_not_run_error());
-    }
-    (doc.ocr_text_only, doc.append_ocr_text) = image_ocr_text_rendering(config);
-    doc.escape_markdown = config.escape_markdown;
-    doc.include_watermarks = config
-        .content_filter
-        .as_ref()
-        .is_some_and(|filter| filter.include_watermarks);
-    let unlisted_annotations = take_unlisted_annotations(&mut doc, config);
-    doc.table_anchors = config.table_anchors;
-    doc.page_marker_format = config
-        .pages
-        .as_ref()
-        .filter(|p| p.insert_page_markers)
-        .map(|p| p.marker_format.clone());
-    if let Some(format) = doc.page_marker_format.clone() {
-        page_markers::inject_page_marker_elements(&mut doc, &format);
-    }
-
-    // Mirror `run_pipeline`'s embedded-image OCR text handling (#219): without these,
-    // `images.ocr_text_only` / `images.append_ocr_text` are silently ignored on the
-    // sync (non-tokio, WASM) path even though the fields above are now set.
-    let inline_images = images_without_an_element(&doc);
-    replace_embedded_image_markdown_with_ocr(&mut doc, &inline_images);
-    append_embedded_image_ocr_text(&mut doc, &inline_images);
-
-    // Computed once, up front, from `doc` (independent of the later derivation and
-    // content-mutating steps) and carried to the relocated `execute_chunking` call
-    // near the end of this function — see the ordering note on `run_pipeline` (#213).
-    #[cfg(feature = "chunking")]
-    let chunker_heading_source: Option<String> = {
-        let needs_markdown = config.chunking.as_ref().is_some_and(|c| {
-            c.chunker_type == crate::core::config::ChunkerType::Markdown
-                || c.resolve_preset().chunker_type == crate::core::config::ChunkerType::Markdown
-        }) && config.output_format == crate::core::config::OutputFormat::Plain;
-        if needs_markdown {
-            Some(crate::rendering::render_markdown(&doc))
-        } else {
-            None
-        }
-    };
-    #[cfg(not(feature = "chunking"))]
-    let chunker_heading_source: Option<String> = None;
-
-    #[cfg(feature = "html")]
-    let styled_html_prerender: Option<String> = {
-        use crate::plugins::InternalRenderer as _;
-        if config.output_format == crate::core::config::OutputFormat::Html {
-            config.html_output.as_ref().and_then(|html_cfg| {
-                match crate::rendering::StyledHtmlRenderer::new(html_cfg.clone()) {
-                    Ok(renderer) => match renderer.render(&doc) {
-                        Ok(html) => Some(html),
-                        Err(e) => {
-                            tracing::warn!("StyledHtmlRenderer render failed, falling back to default HTML: {e}");
-                            None
-                        }
-                    },
-                    Err(e) => {
-                        tracing::warn!("StyledHtmlRenderer construction failed, falling back to default HTML: {e}");
-                        None
-                    }
-                }
-            })
-        } else {
-            None
-        }
-    };
-
-    let doc_for_elements = if config.result_format == crate::types::ResultFormat::ElementBased {
-        Some(doc.clone())
-    } else {
-        None
-    };
-    let include_structure = config.include_document_structure;
-    let mut result =
-        crate::extraction::derive::derive_extraction_result(doc, include_structure, config.output_format.clone());
-    if unlisted_annotations.is_some() {
-        result.annotations = unlisted_annotations;
-    }
-
-    // GH#1703: mirror `run_pipeline` -- rendering above has consumed the OCR text, so the bytes
-    // read only for embedded-image OCR (GH#1662) go unless the caller asked for images. ~keep
-    let images_dropped_after_ocr = if should_retain_images_after_ocr(config) {
-        0
-    } else {
-        drop_ocr_only_images(&mut result)
-    };
-    result.internal_document = doc_for_elements;
-
-    // #286: mirrors `run_pipeline` — see `discard_diverged_internal_document`.
-    let internal_document_source_content = result
-        .internal_document
-        .is_some()
-        .then(|| TextFingerprint::of(&result.content));
-
-    #[cfg(feature = "html")]
-    if let Some(html) = styled_html_prerender {
-        result.formatted_content = Some(html);
-    }
-
-    // #331: same idea for the rendered output format, which `apply_output_format` swaps into
-    // `content` at the very end. See `discard_diverged_formatted_content`.
-    let formatted_content_source = result
-        .formatted_content
-        .as_ref()
-        .map(|formatted| FormattedSource::of(&result.content, formatted));
-
-    #[cfg(feature = "image-encode")]
-    if let Some(ref image_cfg) = config.images {
-        apply_output_format_pass_with_security_limits(&mut result, image_cfg, config.security_limits.as_ref());
-    }
-
-    execute_language_detection(&mut result, config)?;
-    execute_token_reduction(&mut result, config)?;
-
-    normalize_nfc(&mut result);
-    discard_diverged_internal_document(&mut result, internal_document_source_content.as_ref());
-    discard_diverged_formatted_content(&mut result, formatted_content_source.as_ref());
-    apply_element_transform(&mut result, config);
-
-    result = apply_output_format(result, config.output_format.clone());
-
-    // Chunking runs last, after every step above that rewrites `content` — see the
-    // ordering note on `run_pipeline`'s doc comment (#213).
-    execute_chunking(&mut result, config, chunker_heading_source.as_deref())?;
-
-    populate_document_counts(&mut result, images_dropped_after_ocr, None);
-
-    #[cfg(feature = "heuristics")]
-    {
-        use crate::heuristics::confidence::{ConfidenceSignals, ConfidenceWeights, score_confidence};
-        let text_coverage = measure_text_coverage(&result);
-        let schema_compliance = structured_extraction_compliance(config, &result);
-        let signals = ConfidenceSignals::from_extraction_result(&result, schema_compliance, text_coverage);
-        result.extraction_confidence = Some(score_confidence(signals, ConfidenceWeights::default()));
-    }
-
-    format::finish_output_format(&mut result, &config.output_format)?;
-    drop_unrequested_pages(&mut result, config);
-
-    Ok(result)
-}
-
 /// Populate [`ExtractedDocument::counts`] with cheap structural counts.
 ///
 /// The page count is read from the parse-time page inventory
@@ -1572,17 +1594,11 @@ fn populate_document_counts(
 /// Only PDF reports one this way today: `PdfMetadata::page_count` is read from the
 /// document's page tree during metadata extraction regardless of whether page
 /// boundaries were tracked (GH#1888).
-#[cfg(feature = "pdf")]
 fn format_metadata_page_count(metadata: &crate::types::Metadata) -> Option<usize> {
     match metadata.format.as_ref()? {
         crate::types::FormatMetadata::Pdf(pdf) => pdf.page_count.map(|n| n as usize),
         _ => None,
     }
-}
-
-#[cfg(not(feature = "pdf"))]
-fn format_metadata_page_count(_metadata: &crate::types::Metadata) -> Option<usize> {
-    None
 }
 
 /// Determine the [`SchemaCompliance`](crate::heuristics::confidence::SchemaCompliance) signal
@@ -1822,26 +1838,54 @@ const OUTPUT_FORMAT_WARNING_SOURCE: &str = "output_format";
 /// rendering that did *not* move while `content` did is stale, and only that one is
 /// dropped — correctness over presentation, with the caller told the requested format was
 /// downgraded rather than being handed text no processor ever saw.
-fn discard_diverged_formatted_content(result: &mut ExtractedDocument, source: Option<&FormattedSource>) {
+///
+/// Returns whether a step moved the rendering into `content`, which then holds no plain text.
+fn discard_diverged_formatted_content(result: &mut ExtractedDocument, source: Option<&FormattedSource>) -> bool {
     let Some(source) = source else {
-        return;
+        return false;
     };
+
+    // A step that took the rendering away leaves plain text in `content`, unless it moved the
+    // rendering there. `apply_output_format` reports `plain` only when this warning says so. ~keep
+    if result.formatted_content.is_none() {
+        let reported = result
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.source == OUTPUT_FORMAT_WARNING_SOURCE);
+        if reported {
+            return false;
+        }
+        if text_hash(&result.content) == source.formatted_hash {
+            // A custom format counts as produced only while a rendering is present. Copied, not
+            // moved: the steps before `apply_output_format` still read `content`. ~keep
+            result.formatted_content = Some(result.content.clone());
+            return true;
+        } else {
+            crate::core::diagnostics::push_warning(
+                &mut result.processing_warnings,
+                OUTPUT_FORMAT_WARNING_SOURCE,
+                "Post-processing removed the rendering in the requested output format, so plain text \
+                 is returned instead",
+            );
+        }
+        return false;
+    }
 
     // `content` never moved — the rendering still stands for it.
     if source.content.is_content(&result.content) {
-        return;
+        return false;
     }
     #[cfg(feature = "quality")]
     {
         // Terminal NFC changes the plain-text representation without making its rendering stale.
         // Compare only plain text: markup can contain byte-sensitive identifiers. ~keep
         if source.content.is_nfc_of_content(&result.content) {
-            return;
+            return false;
         }
     }
     // Both moved: a processor rewrote the rendering alongside the text, so it is current.
     if result.formatted_content.as_deref().map(text_hash) != Some(source.formatted_hash) {
-        return;
+        return false;
     }
 
     result.formatted_content = None;
@@ -1853,6 +1897,7 @@ fn discard_diverged_formatted_content(result: &mut ExtractedDocument, source: Op
          text is returned instead. Rendering it in the requested format would have undone \
          the post-processors' changes",
     );
+    false
 }
 
 /// Transform to element-based output if requested by the config.
@@ -1905,10 +1950,10 @@ fn page_picture_text(output_format: &crate::core::config::OutputFormat) -> PageP
     use crate::core::config::OutputFormat;
 
     match output_format {
-        OutputFormat::Json => PagePictureText::AnchoredOnly,
-        OutputFormat::Custom(name) => {
+        format if matches!(format, OutputFormat::Custom(_)) || format.uses_replaced_renderer() => {
             crate::plugins::ensure_renderers_initialized();
             let registry = crate::plugins::registry::get_renderer_registry();
+            let name = format.renderer_name().unwrap_or_default();
             // A name with no renderer gets the plain rendering, which the default describes.
             let keeps = registry.read().capabilities(name).unwrap_or_default();
             if keeps.page_content || (keeps.paragraph_text && keeps.picture_text) {
@@ -1919,6 +1964,7 @@ fn page_picture_text(output_format: &crate::core::config::OutputFormat) -> PageP
                 PagePictureText::None
             }
         }
+        OutputFormat::Json => PagePictureText::AnchoredOnly,
         _ => PagePictureText::Every,
     }
 }
@@ -2066,10 +2112,7 @@ fn fold_embedded_image_ocr_text_with_gap(
     // Only a format whose output keeps no picture words withholds text, and its derivation
     // reads this when a failed render falls back to plain. ~keep
     if !withheld.is_empty() {
-        doc.metadata.additional.insert(
-            std::borrow::Cow::Borrowed(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY),
-            serde_json::json!(withheld),
-        );
+        doc.withheld_picture_text = Some(serde_json::json!(withheld));
     }
 
     if keep.iter().all(|kept| *kept) {
@@ -2296,8 +2339,9 @@ fn is_markdown_image_reference(text: &str) -> bool {
 ///
 /// Page ranges in `metadata.pages.boundaries` and entity spans index the plain `content`, so
 /// they follow it through the normalization. A rendering swapped in later re-locates
-/// the page ranges itself.
-fn normalize_nfc(result: &mut ExtractedDocument) {
+/// the page ranges itself. Its page texts are normalized as `normalize_rendering_nfc` will
+/// normalize it, so that they can still be found in it.
+fn normalize_nfc(result: &mut ExtractedDocument, kept_in_rendering: &[String]) {
     #[cfg(feature = "quality")]
     {
         use unicode_normalization::UnicodeNormalization;
@@ -2313,10 +2357,16 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
                 }
             }
         }
+        let kept_in_pages = if result.formatted_content.is_some() {
+            kept_in_rendering
+        } else {
+            &[]
+        };
         if let Some(pages) = result.pages.as_mut() {
+            let kept = kept_matcher(kept_in_pages);
             for page in pages.iter_mut() {
                 if !unicode_normalization::is_nfc(&page.content) {
-                    page.content = page.content.nfc().collect();
+                    page.content = nfc_around(&page.content, kept.as_ref());
                 }
                 if let Some(native_content) = page.native_content.as_mut()
                     && !unicode_normalization::is_nfc(native_content)
@@ -2382,7 +2432,100 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
                 .for_each(nfc_in_place);
         }
     }
-    let _ = result;
+    let _ = (result, kept_in_rendering);
+}
+
+/// The byte sequences of a rendering of `doc` that NFC must not rewrite: the link and image
+/// targets the document holds, which are identifiers, and a markup delimiter followed by
+/// U+0338, which composes with it into one character and would break the markup.
+fn spans_kept_in_rendering(doc: &InternalDocument) -> Vec<String> {
+    #[cfg(feature = "quality")]
+    {
+        use crate::types::AnnotationKind;
+        let annotations = doc.elements.iter().flat_map(|element| &element.annotations).chain(
+            doc.tables
+                .iter()
+                .flat_map(|table| &table.cell_annotations)
+                .map(|record| &record.annotation),
+        );
+        let links = annotations.filter_map(|annotation| match &annotation.kind {
+            AnnotationKind::Link { url, .. } => Some(url),
+            _ => None,
+        });
+        let sources = doc
+            .elements
+            .iter()
+            .filter_map(|element| element.attributes.as_ref())
+            .flat_map(|attributes| ["src", "href"].into_iter().filter_map(move |key| attributes.get(key)));
+        let mut kept: Vec<String> = doc
+            .uris
+            .iter()
+            .map(|uri| &uri.url)
+            .chain(links)
+            .chain(sources)
+            .filter(|target| !unicode_normalization::is_nfc(target))
+            .cloned()
+            .collect();
+        kept.extend(["<\u{338}", "=\u{338}", ">\u{338}"].map(String::from));
+        // A target linked many times is searched for once. ~keep
+        kept.sort_unstable();
+        kept.dedup();
+        kept
+    }
+    #[cfg(not(feature = "quality"))]
+    {
+        let _ = doc;
+        Vec::new()
+    }
+}
+
+/// NFC the rendering that replaces `content` at the end of the pipeline, leaving every
+/// occurrence of a `kept` span as it is.
+///
+/// Runs after `discard_diverged_formatted_content`, which tells a rendering that a
+/// post-processor rewrote from a stale one by its bytes.
+fn normalize_rendering_nfc(result: &mut ExtractedDocument, kept: &[String]) {
+    #[cfg(feature = "quality")]
+    if let Some(formatted) = result.formatted_content.as_mut()
+        && !unicode_normalization::is_nfc(formatted)
+    {
+        *formatted = nfc_around(formatted, kept_matcher(kept).as_ref());
+    }
+    #[cfg(not(feature = "quality"))]
+    let _ = (result, kept);
+}
+
+/// One automaton over every kept span, so that the text is read once however many there are.
+#[cfg(feature = "quality")]
+fn kept_matcher(kept: &[String]) -> Option<aho_corasick::AhoCorasick> {
+    aho_corasick::AhoCorasick::new(kept.iter().filter(|span| !span.is_empty())).ok()
+}
+
+#[cfg(feature = "quality")]
+fn nfc_around(text: &str, kept: Option<&aho_corasick::AhoCorasick>) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    // Matches come in the order of their ends, so one that reaches back over earlier spans
+    // absorbs them. ~keep
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for found in kept.into_iter().flat_map(|kept| kept.find_overlapping_iter(text)) {
+        let (mut start, end) = (found.start(), found.end());
+        while let Some(&(earlier, earlier_end)) = spans.last()
+            && earlier_end > start
+        {
+            start = start.min(earlier);
+            spans.pop();
+        }
+        spans.push((start, end));
+    }
+    let mut normalized = String::with_capacity(text.len());
+    let mut done = 0;
+    for (start, end) in spans {
+        normalized.extend(text[done..start].nfc());
+        normalized.push_str(&text[start..end]);
+        done = end;
+    }
+    normalized.extend(text[done..].nfc());
+    normalized
 }
 
 /// Replace `text` with its NFC form unless it already is NFC.
@@ -2828,15 +2971,10 @@ mod issue_214_text_coverage_tests {
     }
 }
 
-/// Regression test for #219: `run_pipeline_sync` (the non-tokio/WASM path) omitted
-/// `doc.ocr_text_only` / `doc.append_ocr_text` and the corresponding embedded-image OCR
-/// text substitution the async `run_pipeline` performs, so `images.ocr_text_only` /
-/// `images.append_ocr_text` were silently ignored on that path.
-///
-/// Compiled only under `not(feature = "tokio-runtime")`, exactly like `run_pipeline_sync`
-/// itself — a `--features full` build never compiles this test (or the function).
-#[cfg(all(test, not(feature = "tokio-runtime")))]
-mod issue_219_sync_pipeline_ocr_text_options_tests {
+/// Regression test for #219: `images.ocr_text_only` / `images.append_ocr_text` must apply to
+/// embedded-image OCR text in builds without an async runtime too.
+#[cfg(test)]
+mod issue_219_pipeline_ocr_text_options_tests {
     use super::*;
     use crate::core::config::extraction::ImageExtractionConfig;
     use crate::types::ExtractedImage;
@@ -2855,8 +2993,8 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
         }
     }
 
-    #[test]
-    fn ocr_text_only_replaces_embedded_image_markdown_on_sync_pipeline() {
+    #[tokio::test]
+    async fn ocr_text_only_replaces_embedded_image_markdown_through_the_pipeline() {
         let mut doc = InternalDocument::new("pptx");
         doc.push_element(InternalElement::text(ElementKind::Paragraph, "![img](embedded)", 0));
         doc.images = vec![image_with_ocr_text("Recognized OCR text")];
@@ -2869,38 +3007,42 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
             ..Default::default()
         };
 
-        let result = run_pipeline_sync(doc, &config).unwrap();
+        let result = run_pipeline(doc, &config).await.unwrap();
 
         assert!(
             result.content.contains("Recognized OCR text"),
-            "sync pipeline must replace embedded image markdown with OCR text when \
+            "the pipeline must replace embedded image markdown with OCR text when \
              ocr_text_only=true, got: {:?}",
             result.content
         );
         assert!(
             !result.content.contains("![img]"),
-            "sync pipeline must not leave the markdown image placeholder when ocr_text_only=true, got: {:?}",
+            "the pipeline must not leave the markdown image placeholder when ocr_text_only=true, got: {:?}",
             result.content
         );
     }
 
     #[cfg(feature = "redaction")]
-    #[test]
-    fn configured_redaction_fails_closed_on_sync_pipeline() {
+    #[tokio::test]
+    async fn configured_redaction_fails_closed_without_post_processing() {
         let mut doc = InternalDocument::new("pptx");
         doc.push_element(InternalElement::text(ElementKind::Paragraph, "secret@example.com", 0));
         let config = ExtractionConfig {
             redaction: Some(Default::default()),
+            postprocessor: Some(crate::core::config::PostProcessorConfig {
+                enabled: false,
+                ..Default::default()
+            }),
             ..Default::default()
         };
 
-        let err = run_pipeline_sync(doc, &config).unwrap_err();
+        let err = run_pipeline(doc, &config).await.unwrap_err();
 
         assert!(matches!(err, crate::XbergError::Validation { .. }), "got: {err:?}");
     }
 
-    #[test]
-    fn append_ocr_text_appends_after_embedded_image_markdown_on_sync_pipeline() {
+    #[tokio::test]
+    async fn append_ocr_text_appends_after_embedded_image_markdown_through_the_pipeline() {
         let mut doc = InternalDocument::new("pptx");
         doc.push_element(InternalElement::text(ElementKind::Paragraph, "![img](embedded)", 0));
         doc.images = vec![image_with_ocr_text("Appended OCR text")];
@@ -2913,7 +3055,7 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
             ..Default::default()
         };
 
-        let result = run_pipeline_sync(doc, &config).unwrap();
+        let result = run_pipeline(doc, &config).await.unwrap();
 
         assert!(
             result.content.contains("![img]"),
@@ -2922,18 +3064,18 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
         );
         assert!(
             result.content.contains("Appended OCR text"),
-            "sync pipeline must append the OCR text when append_ocr_text=true, got: {:?}",
+            "the pipeline must append the OCR text when append_ocr_text=true, got: {:?}",
             result.content
         );
     }
 
-    #[test]
-    fn default_config_appends_after_embedded_image_markdown_on_sync_pipeline() {
+    #[tokio::test]
+    async fn default_config_appends_after_embedded_image_markdown_through_the_pipeline() {
         let mut doc = InternalDocument::new("pptx");
         doc.push_element(InternalElement::text(ElementKind::Paragraph, "![img](embedded)", 0));
         doc.images = vec![image_with_ocr_text("Recognized OCR text")];
 
-        let result = run_pipeline_sync(doc, &ExtractionConfig::default()).unwrap();
+        let result = run_pipeline(doc, &ExtractionConfig::default()).await.unwrap();
 
         assert!(
             result.content.contains("![img]"),
@@ -2948,8 +3090,8 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
         );
     }
 
-    #[test]
-    fn append_ocr_text_off_does_not_touch_embedded_image_markdown_on_sync_pipeline() {
+    #[tokio::test]
+    async fn append_ocr_text_off_does_not_touch_embedded_image_markdown_through_the_pipeline() {
         let mut doc = InternalDocument::new("pptx");
         doc.push_element(InternalElement::text(ElementKind::Paragraph, "![img](embedded)", 0));
         doc.images = vec![image_with_ocr_text("Should not appear")];
@@ -2962,7 +3104,7 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
             ..Default::default()
         };
 
-        let result = run_pipeline_sync(doc, &config).unwrap();
+        let result = run_pipeline(doc, &config).await.unwrap();
 
         assert!(
             result.content.contains("![img]"),
@@ -2977,15 +3119,15 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
     }
 }
 
-#[cfg(all(test, feature = "pdf", not(feature = "tokio-runtime")))]
-mod issue_4350_sync_pipeline_annotation_tests {
+#[cfg(all(test, feature = "pdf"))]
+mod issue_4350_pipeline_annotation_tests {
     use super::*;
     use crate::core::config::PdfConfig;
     use crate::types::annotations::{PdfAnnotation, PdfAnnotationType};
     use crate::types::internal::{ElementKind, InternalElement};
 
-    #[test]
-    fn annotations_in_content_false_keeps_them_out_of_content_on_sync_pipeline() {
+    #[tokio::test]
+    async fn annotations_in_content_false_keeps_them_out_of_content_through_the_pipeline() {
         let mut doc = InternalDocument::new("pdf");
         doc.push_element(InternalElement::text(ElementKind::Paragraph, "Body text.", 0));
         doc.annotations = Some(vec![PdfAnnotation {
@@ -3011,7 +3153,7 @@ mod issue_4350_sync_pipeline_annotation_tests {
             ..Default::default()
         };
 
-        let result = run_pipeline_sync(doc, &config).unwrap();
+        let result = run_pipeline(doc, &config).await.unwrap();
 
         assert!(!result.content.contains("Margin note"), "content: {:?}", result.content);
         let annotations = result.annotations.expect("annotations must still be returned");
@@ -3081,6 +3223,55 @@ mod issue_213_chunk_offset_ordering_tests {
     }
 }
 
+#[cfg(all(test, not(feature = "redaction")))]
+mod redaction_feature_tests {
+    use super::*;
+    use crate::types::internal::InternalDocument;
+
+    const MESSAGE: &str = "`redaction` requires a build with the `redaction` feature";
+
+    fn config() -> ExtractionConfig {
+        ExtractionConfig {
+            redaction: Some(Default::default()),
+            ..Default::default()
+        }
+    }
+
+    fn assert_feature_error(result: Result<impl std::fmt::Debug>) {
+        match result {
+            Err(crate::XbergError::Validation { message, .. }) => assert_eq!(message, MESSAGE),
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn redaction_feature_missing_fails_the_pipeline() {
+        assert_feature_error(run_pipeline(InternalDocument::new("plain"), &config()).await);
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn redaction_feature_missing_fails_extraction() {
+        let input = crate::ExtractInput::from_bytes(b"text".to_vec(), "text/plain", None);
+
+        assert_feature_error(crate::extract(input, &config()).await);
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn redaction_feature_missing_fails_a_per_input_override() {
+        let input = crate::ExtractInput {
+            config: Some(crate::FileExtractionConfig {
+                redaction: Some(Default::default()),
+                ..Default::default()
+            }),
+            ..crate::ExtractInput::from_bytes(b"text".to_vec(), "text/plain", None)
+        };
+
+        assert_feature_error(crate::extract(input, &ExtractionConfig::default()).await);
+    }
+}
+
 /// Regression tests for #271: `builtin_registration_error()` used to be dead code —
 /// nothing surfaced it, so a user whose e.g. `summarization` processor failed to
 /// register got a clean `Ok` with no output and no explanation. These test the pure
@@ -3128,10 +3319,7 @@ mod issue_271_builtin_registration_warning_tests {
     /// where `push_builtin_registration_warning` exists but nothing calls it — the
     /// exact shape of the bug #271 originally described.
     ///
-    /// `#[serial]`: `BUILTIN_REGISTRATION_ERROR` is a process-global static with no
-    /// injectable variant, so a concurrent pipeline run expecting `None` would race
-    /// this test — same reasoning as the other process-global-static tests in this
-    /// crate (see `initialization::tests::processor_cache_rebuilds_when_registry_changes_after_first_use`).
+    /// Runs in a child process because the default set's recorded registration error is process-global.
     #[test]
     fn run_pipeline_surfaces_a_forced_builtin_registration_failure() {
         run_global_state_child("run_pipeline_surfaces_a_forced_builtin_registration_failure_child");
@@ -3175,7 +3363,7 @@ mod time_limit_vector_tests {
 
     fn config_with(token: &CancellationToken, embedding: bool) -> ExtractionConfig {
         ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             chunking: Some(ChunkingConfig {
                 embedding: embedding.then(EmbeddingConfig::default),
                 max_size: 321,

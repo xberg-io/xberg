@@ -7,18 +7,22 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
-use xberg_gliner::{Gliner, Parameters, RuntimeConfig, TextInput};
+use xberg_gliner::{Gliner, Parameters, RuntimeConfig, SessionHook, TextInput};
 
 use crate::Result;
+use crate::core::config::AccelerationConfig;
 use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
+use crate::models::{ModelFamily, ModelManifestEntry};
+use crate::ort_options::OnnxAccelerationCacheKey;
 use crate::types::entity::{Entity, EntityCategory};
 
 use super::backend::NerBackend;
-use super::offsets;
+use super::current_cancel;
+use super::offsets::{self, checked_offset_to_u32};
 
 /// Hugging Face repository that stores xberg-managed GLiNER ONNX exports.
 pub const GLINER_MODELS_REPO: &str = "xberg-io/gliner-models";
@@ -106,24 +110,12 @@ struct GlinerModelFiles {
     tokenizer_path: PathBuf,
 }
 
-#[cfg_attr(alef, alef(skip))]
-/// A single GLiNER model artifact entry in the cache manifest.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct GlinerManifestEntry {
-    /// Relative path within the Hugging Face Hub cache directory.
-    pub relative_path: String,
-    /// Expected SHA-256 checksum from the pinned Hugging Face revision.
-    pub sha256: String,
-    /// Expected file size in bytes from the pinned Hugging Face revision.
-    pub size_bytes: u64,
-    /// Hugging Face source URL for downloading.
-    pub source_url: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct GlineBackendCacheKey {
     model_id: String,
+    cache_root: String,
     thread_budget: usize,
+    acceleration: OnnxAccelerationCacheKey,
 }
 
 /// Eagerly fetch a GLiNER model (ONNX + tokenizer) into the Hugging Face cache.
@@ -133,6 +125,20 @@ struct GlineBackendCacheKey {
 /// revision. `cache_dir`, when provided, overrides the Hugging Face cache root.
 pub fn download_model(name: &str, cache_dir: Option<PathBuf>) -> Result<PathBuf> {
     Ok(ensure_model(name, cache_dir)?.model_path)
+}
+
+/// Whether the model and tokenizer of `name`, or of the default model, are cached. Reads no
+/// network.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn model_cached(name: Option<&str>, cache_dir: Option<&std::path::Path>) -> Result<bool> {
+    let definition = resolve_model(&requested_model_name(name)?)?;
+    crate::model_download::hf_files_cached(
+        GLINER_MODELS_REPO,
+        &[definition.model_file, definition.tokenizer_file],
+        Some(GLINER_MODELS_REVISION),
+        cache_dir,
+    )
+    .map_err(|error| gliner_download_error(definition, "cache entry", &error))
 }
 
 fn ensure_model(name: &str, cache_dir: Option<PathBuf>) -> Result<GlinerModelFiles> {
@@ -147,7 +153,7 @@ fn ensure_model(name: &str, cache_dir: Option<PathBuf>) -> Result<GlinerModelFil
         cache_dir.as_deref(),
         Some(model_sha256),
     )
-    .map_err(|error| gliner_download_error(definition, "model", error))?;
+    .map_err(|error| gliner_download_error(definition, "model", &error))?;
     let tokenizer_path = crate::model_download::hf_resolve_file(
         GLINER_MODELS_REPO,
         definition.tokenizer_file,
@@ -155,7 +161,7 @@ fn ensure_model(name: &str, cache_dir: Option<PathBuf>) -> Result<GlinerModelFil
         cache_dir.as_deref(),
         Some(tokenizer_sha256),
     )
-    .map_err(|error| gliner_download_error(definition, "tokenizer", error))?;
+    .map_err(|error| gliner_download_error(definition, "tokenizer", &error))?;
 
     tracing::info!(
         model = definition.id,
@@ -172,46 +178,46 @@ fn ensure_model(name: &str, cache_dir: Option<PathBuf>) -> Result<GlinerModelFil
     })
 }
 
-fn gliner_download_error(definition: GlinerModelDefinition, artifact: &str, error: String) -> crate::XbergError {
-    crate::XbergError::Plugin {
-        message: format!(
+fn gliner_download_error(
+    definition: GlinerModelDefinition,
+    artifact: &str,
+    error: &dyn std::fmt::Display,
+) -> crate::XbergError {
+    crate::XbergError::model_load(
+        "ner-gliner",
+        format!(
             "Failed to resolve GLiNER {artifact} '{}' from {}@{}: {error}",
             definition.id, GLINER_MODELS_REPO, GLINER_MODELS_REVISION
         ),
-        plugin_name: "ner-gliner".to_string(),
-    }
+    )
 }
 
 /// Returns the GLiNER files expected by `xberg cache manifest`.
 #[cfg_attr(alef, alef(skip))]
-pub fn manifest() -> Vec<GlinerManifestEntry> {
+pub fn manifest() -> Vec<ModelManifestEntry> {
     let checksums = load_gliner_checksums().expect("vendored GLiNER checksum manifest must be valid");
     let mut entries = Vec::new();
 
     for definition in GLINER_MODELS {
-        let cache_prefix = format!("models--xberg-io--gliner-models/snapshots/{GLINER_MODELS_REVISION}");
-        entries.push(GlinerManifestEntry {
-            relative_path: format!("{cache_prefix}/{}", definition.model_file),
-            sha256: required_checksum(&checksums, definition.model_file)
-                .expect("declared GLiNER model must have a checksum")
-                .to_string(),
-            size_bytes: definition.model_size_bytes,
-            source_url: format!(
-                "https://huggingface.co/{GLINER_MODELS_REPO}/resolve/{GLINER_MODELS_REVISION}/{}",
-                definition.model_file
-            ),
-        });
-        entries.push(GlinerManifestEntry {
-            relative_path: format!("{cache_prefix}/{}", definition.tokenizer_file),
-            sha256: required_checksum(&checksums, definition.tokenizer_file)
-                .expect("declared GLiNER tokenizer must have a checksum")
-                .to_string(),
-            size_bytes: definition.tokenizer_size_bytes,
-            source_url: format!(
-                "https://huggingface.co/{GLINER_MODELS_REPO}/resolve/{GLINER_MODELS_REVISION}/{}",
-                definition.tokenizer_file
-            ),
-        });
+        let files = [
+            (definition.model_file, definition.model_size_bytes),
+            (definition.tokenizer_file, definition.tokenizer_size_bytes),
+        ];
+        for (file, size_bytes) in files {
+            entries.push(ModelManifestEntry {
+                family: ModelFamily::Gliner,
+                repo: GLINER_MODELS_REPO.to_string(),
+                revision: GLINER_MODELS_REVISION.to_string(),
+                relative_path: file.to_string(),
+                sha256: required_checksum(&checksums, file)
+                    .expect("declared GLiNER artifact must have a checksum")
+                    .to_string(),
+                size_bytes,
+                source_url: format!(
+                    "https://huggingface.co/{GLINER_MODELS_REPO}/resolve/{GLINER_MODELS_REVISION}/{file}"
+                ),
+            });
+        }
     }
     entries
 }
@@ -260,13 +266,53 @@ fn requested_model_name(model_name: Option<&str>) -> Result<String> {
     Ok(requested.to_string())
 }
 
-fn backend_cache_key(model_name: Option<&str>, thread_budget: usize) -> Result<GlineBackendCacheKey> {
+fn backend_cache_key(
+    model_name: Option<&str>,
+    cache_dir: Option<&Path>,
+    thread_budget: usize,
+    acceleration: Option<&AccelerationConfig>,
+) -> Result<GlineBackendCacheKey> {
     let requested = requested_model_name(model_name)?;
     let definition = resolve_model(&requested)?;
     Ok(GlineBackendCacheKey {
         model_id: definition.id.to_string(),
+        cache_root: crate::model_download::hf_cache_key(cache_dir),
         thread_budget,
+        acceleration: OnnxAccelerationCacheKey::new(acceleration),
     })
+}
+
+/// Whether a GLiNER session registers an execution provider: only when `acceleration` or
+/// `XBERG_ORT_EP` names one. Under `auto` it stays on ONNX Runtime's default CPU provider, because
+/// a platform GPU provider that cannot compile the graph would fail NER with no CPU retry.
+fn registers_execution_provider(acceleration: Option<&AccelerationConfig>) -> bool {
+    crate::ort_discovery::resolve_execution_provider(acceleration) != crate::ExecutionProviderType::Auto
+}
+
+/// Load a GLiNER model whose session uses the execution provider `acceleration` or `XBERG_ORT_EP`
+/// names and the process-wide memory options.
+fn load_gliner(
+    parameters: Parameters,
+    tokenizer_path: &Path,
+    model_path: &Path,
+    thread_budget: usize,
+    acceleration: Option<&AccelerationConfig>,
+) -> xberg_gliner::Result<Gliner> {
+    let acceleration = acceleration.cloned();
+    let hook = SessionHook::new(move |builder| {
+        crate::ort_discovery::validate_execution_provider_override()
+            .map_err(|error| ort::Error::new(error.to_string()))?;
+        let builder = if registers_execution_provider(acceleration.as_ref()) {
+            crate::ort_discovery::apply_execution_providers(builder, acceleration.as_ref())?
+        } else {
+            builder
+        };
+        crate::ort_options::apply_memory_options(builder, &crate::ort_options::ort_session_options())
+    });
+    let runtime = RuntimeConfig::default()
+        .with_intra_threads(thread_budget)
+        .with_session_hook(hook);
+    Gliner::with_runtime(parameters, runtime, tokenizer_path, model_path)
 }
 
 fn available_model_names() -> Vec<&'static str> {
@@ -317,24 +363,6 @@ fn default_labels() -> Vec<String> {
     DEFAULT_LABELS.iter().map(|label| (*label).to_string()).collect()
 }
 
-/// Narrow a GLiNER byte offset to the `u32` the entity type carries.
-///
-/// `text` is only used for its length: the matched span is the PII this
-/// pipeline exists to hide, so it must never reach an error message, a log
-/// line, or telemetry.
-fn checked_offset_to_u32(offset: usize, field: &str, text: &str, class: &str) -> Result<u32> {
-    u32::try_from(offset).map_err(|error| {
-        let span_len = text.len();
-        crate::XbergError::validation_with_source(
-            format!(
-                "GLiNER returned {field} offset {offset} for class '{class}' in a {span_len}-byte span, \
-                 which exceeds the u32 entity offset limit"
-            ),
-            error,
-        )
-    })
-}
-
 fn prepare_labels(categories: &[EntityCategory], custom_labels: &[String]) -> Vec<String> {
     if categories.is_empty() && custom_labels.is_empty() {
         return default_labels();
@@ -382,29 +410,39 @@ impl GlineBackend {
     /// further network I/O.
     pub fn new(model_name: Option<&str>) -> Result<Self> {
         let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
-        Self::new_with_thread_budget(model_name, thread_budget)
+        Self::new_with_options(model_name, None, thread_budget, None)
     }
 
-    fn new_with_thread_budget(model_name: Option<&str>, thread_budget: usize) -> Result<Self> {
+    fn new_with_options(
+        model_name: Option<&str>,
+        cache_dir: Option<&Path>,
+        thread_budget: usize,
+        acceleration: Option<&AccelerationConfig>,
+    ) -> Result<Self> {
         let requested = requested_model_name(model_name)?;
-        let files = ensure_model(&requested, None)?;
-        crate::ort_discovery::ort_environment().map_err(|error| crate::XbergError::Plugin {
-            message: format!("Failed to initialise ONNX Runtime for GLiNER: {error}"),
-            plugin_name: "ner-gliner".to_string(),
+        let files = ensure_model(&requested, cache_dir.map(Path::to_path_buf))?;
+        crate::ort_discovery::ort_environment().map_err(|error| {
+            crate::XbergError::model_load(
+                "ner-gliner",
+                format!("Failed to initialise ONNX Runtime for GLiNER: {error}"),
+            )
         })?;
         let parameters = Parameters::default();
         // `TokenizedInput::from` truncates the word stream at `max_length`, so this
         // is the hard ceiling a single inference call can actually see. ~keep
         let window_tokens = parameters.max_length.unwrap_or(offsets::GLINER_WINDOW_TOKENS);
-        let gliner = Gliner::with_runtime(
+        let gliner = load_gliner(
             parameters,
-            RuntimeConfig::default().with_intra_threads(thread_budget),
             &files.tokenizer_path,
             &files.model_path,
+            thread_budget,
+            acceleration,
         )
-        .map_err(|error| crate::XbergError::Plugin {
-            message: format!("Failed to initialise GLiNER model '{}': {error}", files.definition.id),
-            plugin_name: "ner-gliner".to_string(),
+        .map_err(|error| {
+            crate::XbergError::model_load(
+                "ner-gliner",
+                format!("Failed to initialise GLiNER model '{}': {error}", files.definition.id),
+            )
         })?;
         Ok(Self {
             repo_id: files.definition.id.to_string(),
@@ -416,21 +454,27 @@ impl GlineBackend {
     }
 }
 
-pub(crate) fn get_or_init_backend_blocking(model_name: Option<&str>) -> Result<Arc<GlineBackend>> {
+pub(crate) fn get_or_init_backend_blocking(
+    model_name: Option<&str>,
+    cache_dir: Option<&Path>,
+    acceleration: Option<&AccelerationConfig>,
+) -> Result<Arc<GlineBackend>> {
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
-    let key = backend_cache_key(model_name, thread_budget)?;
+    let key = backend_cache_key(model_name, cache_dir, thread_budget, acceleration)?;
     let model_id = key.model_id.clone();
 
     BACKEND_CACHE.get_or_try_init(key, || {
-        GlineBackend::new_with_thread_budget(Some(&model_id), thread_budget)
+        GlineBackend::new_with_options(Some(&model_id), cache_dir, thread_budget, acceleration)
     })
 }
 
 /// Return the process-wide cached GLiNER backend for the requested model. ~keep
 ///
 /// Model download and ONNX initialization run on Tokio's blocking pool. Concurrent
-/// callers requesting the same canonical model and runtime thread budget receive
-/// clones of the same Arc. Initialization errors are not cached, so a later call
+/// callers requesting the same canonical model, cache root, runtime thread budget and
+/// execution provider receive clones of the same Arc. `cache_dir` overrides the Hugging
+/// Face cache root the model is read from. `acceleration` selects the execution
+/// provider; `None` picks one for the platform. Initialization errors are not cached, so a later call
 /// can retry after a transient download or filesystem failure. Warm cache hits return
 /// immediately without scheduling work on the blocking pool.
 ///
@@ -439,20 +483,66 @@ pub(crate) fn get_or_init_backend_blocking(model_name: Option<&str>) -> Result<A
 /// Returns an error when the model name is invalid, its artifacts cannot be loaded,
 /// ONNX initialization fails, or the blocking initialization task cannot complete.
 #[cfg_attr(alef, alef(skip))]
-pub async fn get_or_init_backend(model_name: Option<&str>) -> Result<Arc<GlineBackend>> {
+pub async fn get_or_init_backend(
+    model_name: Option<&str>,
+    cache_dir: Option<&Path>,
+    acceleration: Option<&AccelerationConfig>,
+) -> Result<Arc<GlineBackend>> {
+    #[cfg(test)]
+    if backend_requests::record(cache_dir, acceleration) {
+        return Err(crate::XbergError::Other("GLiNER backend request recorded".to_string()));
+    }
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(None);
-    let key = backend_cache_key(model_name, thread_budget)?;
+    let key = backend_cache_key(model_name, cache_dir, thread_budget, acceleration)?;
     if let Some(backend) = BACKEND_CACHE.get(&key) {
         return Ok(backend);
     }
 
     let model_name = model_name.map(str::to_owned);
-    tokio::task::spawn_blocking(move || get_or_init_backend_blocking(model_name.as_deref()))
-        .await
-        .map_err(|error| crate::XbergError::Plugin {
-            message: format!("GLiNER initialization task failed: {error}"),
-            plugin_name: "ner-gliner".to_string(),
-        })?
+    let cache_dir = cache_dir.map(Path::to_path_buf);
+    let acceleration = acceleration.cloned();
+    tokio::task::spawn_blocking(move || {
+        get_or_init_backend_blocking(model_name.as_deref(), cache_dir.as_deref(), acceleration.as_ref())
+    })
+    .await
+    .map_err(|error| {
+        crate::XbergError::runtime_with_source(format!("GLiNER initialization task failed: {error}"), error)
+    })?
+}
+
+/// Records the cache directory and acceleration of each backend requested on an armed thread and fails the request, so a
+/// test can drive a caller of [`get_or_init_backend`] without loading a model.
+#[cfg(test)]
+pub(crate) mod backend_requests {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    use crate::core::config::AccelerationConfig;
+
+    type Request = (Option<PathBuf>, Option<AccelerationConfig>);
+
+    thread_local! {
+        static REQUESTS: RefCell<Option<Vec<Request>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn arm() {
+        REQUESTS.with(|requests| *requests.borrow_mut() = Some(Vec::new()));
+    }
+
+    /// Disarm, returning what was requested since [`arm`].
+    pub(crate) fn take() -> Vec<Request> {
+        REQUESTS.with(|requests| requests.borrow_mut().take().unwrap_or_default())
+    }
+
+    pub(super) fn record(cache_dir: Option<&Path>, acceleration: Option<&AccelerationConfig>) -> bool {
+        REQUESTS.with(|requests| match requests.borrow_mut().as_mut() {
+            Some(requests) => {
+                requests.push((cache_dir.map(Path::to_path_buf), acceleration.cloned()));
+                true
+            }
+            None => false,
+        })
+    }
 }
 
 #[async_trait]
@@ -505,46 +595,26 @@ impl GlineBackend {
         let per_window = tokio::task::spawn_blocking(move || -> Result<Vec<Vec<Entity>>> {
             let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
             infer_windows(&windows, &label_refs, cancel.as_ref(), &mut |input| {
-                backend
-                    .inference(input)
-                    .map(|output| output.spans)
-                    .map_err(|error| crate::XbergError::Plugin {
-                        message: format!(
+                backend.inference(input).map(|output| output.spans).map_err(|error| {
+                    crate::XbergError::inference(
+                        "ner-gliner",
+                        format!(
                             "GLiNER inference failed for model '{}' (tokenizer '{}'): {error}",
                             model_path.display(),
                             tokenizer_path.display()
                         ),
-                        plugin_name: "ner-gliner".to_string(),
-                    })
+                    )
+                })
             })
         })
         .await
-        .map_err(|error| crate::XbergError::Plugin {
-            message: format!("GLiNER spawn_blocking task panicked: {error}"),
-            plugin_name: "ner-gliner".to_string(),
+        .map_err(|error| {
+            crate::XbergError::runtime_with_source(format!("GLiNER spawn_blocking task panicked: {error}"), error)
         })??;
 
         let entities = offsets::merge_windowed_entities(&window_offsets, per_window);
         Ok(super::validation::drop_unanchored_emails(text, entities))
     }
-}
-
-tokio::task_local! {
-    static NER_CANCEL: Option<crate::cancellation::CancellationToken>;
-}
-
-/// Runs `future` so GLiNER inference stops between batches once `token` is cancelled or the
-/// extraction time limit is reached. A task-local keeps the public [`NerBackend`] methods
-/// unchanged.
-pub(crate) async fn with_cancel<F: std::future::Future>(
-    token: Option<crate::cancellation::CancellationToken>,
-    future: F,
-) -> F::Output {
-    NER_CANCEL.scope(token, future).await
-}
-
-fn current_cancel() -> Option<crate::cancellation::CancellationToken> {
-    NER_CANCEL.try_with(Clone::clone).ok().flatten()
 }
 
 /// Run `infer` over `windows` in batches of [`WINDOW_BATCH_SIZE`], asking `cancel` before each
@@ -560,9 +630,8 @@ fn infer_windows(
     for batch in windows.chunks(WINDOW_BATCH_SIZE) {
         crate::cancellation::check_stopped(cancel)?;
         let texts: Vec<&str> = batch.iter().map(|window| window.text.as_str()).collect();
-        let input = TextInput::from_str(&texts, labels).map_err(|error| crate::XbergError::Plugin {
-            message: format!("Failed to build GLiNER input: {error}"),
-            plugin_name: "ner-gliner".to_string(),
+        let input = TextInput::from_str(&texts, labels).map_err(|error| {
+            crate::XbergError::inference("ner-gliner", format!("Failed to build GLiNER input: {error}"))
         })?;
         let mut batch_spans = infer(input)?;
 
@@ -607,6 +676,20 @@ mod tests {
                 text: format!("window {index}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_model_download_failure_is_an_inference_error() {
+        let error = gliner_download_error(GLINER_MODELS[0], "model", &"connection refused");
+
+        assert_eq!(error.failure_kind(), Some(crate::error::FailureKind::ModelLoad));
+        assert!(matches!(
+            error,
+            crate::XbergError::Inference {
+                component: "ner-gliner",
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -655,15 +738,6 @@ mod tests {
 
         assert_eq!(calls, 3);
         assert_eq!(per_window.len(), windows.len());
-    }
-
-    #[tokio::test]
-    async fn with_cancel_exposes_the_token_to_the_running_future_only() {
-        assert!(current_cancel().is_none());
-        let token = crate::cancellation::CancellationToken::new();
-        token.cancel();
-        let seen = with_cancel(Some(token), async { current_cancel() }).await;
-        assert!(seen.is_some_and(|token| token.is_cancelled()));
     }
 
     #[test]
@@ -790,18 +864,14 @@ mod tests {
         );
         assert!(entries.iter().all(|entry| entry.size_bytes > 0));
         assert!(entries.iter().any(|entry| {
-            entry.relative_path
-                == format!(
-                    "models--xberg-io--gliner-models/snapshots/{GLINER_MODELS_REVISION}/models/gliner_medium-v2.5/span/fp32/model.onnx"
-                )
-                && entry.source_url.contains(GLINER_MODELS_REPO)
+            entry.relative_path == "models/gliner_medium-v2.5/span/fp32/model.onnx"
+                && entry.repo == GLINER_MODELS_REPO
+                && entry.revision == GLINER_MODELS_REVISION
         }));
         assert!(entries.iter().any(|entry| {
-            entry.relative_path
-                == format!(
-                    "models--xberg-io--gliner-models/snapshots/{GLINER_MODELS_REVISION}/models/gliner_medium-v2.5/span/fp32/tokenizer.json"
-                )
-                && entry.source_url.contains(GLINER_MODELS_REPO)
+            entry.relative_path == "models/gliner_medium-v2.5/span/fp32/tokenizer.json"
+                && entry.repo == GLINER_MODELS_REPO
+                && entry.revision == GLINER_MODELS_REVISION
         }));
         assert!(entries.iter().all(|entry| {
             !entry.sha256.is_empty()
@@ -826,7 +896,7 @@ mod tests {
         for (suffix, expected_size) in expected {
             let entry = entries
                 .iter()
-                .find(|entry| entry.relative_path.ends_with(suffix))
+                .find(|entry| entry.relative_path == suffix)
                 .unwrap_or_else(|| panic!("missing manifest entry for {suffix}"));
             assert_eq!(entry.size_bytes, expected_size, "incorrect pinned size for {suffix}");
         }
@@ -867,10 +937,10 @@ mod tests {
 
     #[test]
     fn backend_cache_key_uses_canonical_model_and_runtime_config() {
-        let default_key = backend_cache_key(None, 4).expect("default key");
-        let alias_key = backend_cache_key(Some("balanced"), 4).expect("alias key");
-        let id_key = backend_cache_key(Some("gliner_medium-v2.5"), 4).expect("id key");
-        let different_runtime_key = backend_cache_key(Some("balanced"), 2).expect("runtime key");
+        let default_key = backend_cache_key(None, None, 4, None).expect("default key");
+        let alias_key = backend_cache_key(Some("balanced"), None, 4, None).expect("alias key");
+        let id_key = backend_cache_key(Some("gliner_medium-v2.5"), None, 4, None).expect("id key");
+        let different_runtime_key = backend_cache_key(Some("balanced"), None, 2, None).expect("runtime key");
 
         assert_eq!(default_key, alias_key);
         assert_eq!(alias_key, id_key);
@@ -878,8 +948,57 @@ mod tests {
     }
 
     #[test]
+    fn the_backend_cache_key_separates_cache_roots() {
+        let key = |root: &str| backend_cache_key(Some("balanced"), Some(Path::new(root)), 4, None).expect("key");
+
+        assert_eq!(key("/models/a"), key("/models/a"));
+        assert_ne!(key("/models/a"), key("/models/b"));
+    }
+
+    const CACHE_DIR_TEST_ROOT: &str = "XBERG_GLINER_CACHE_DIR_TEST_ROOT";
+
+    #[test]
+    fn the_backend_reads_its_model_from_the_given_cache_dir() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let snapshot = root
+            .path()
+            .join("given/models--xberg-io--gliner-models/snapshots")
+            .join(GLINER_MODELS_REVISION)
+            .join("models/gliner_medium-v2.5/span/fp32");
+        std::fs::create_dir_all(&snapshot).expect("snapshot directory");
+        std::fs::write(snapshot.join("model.onnx"), b"not the model").expect("staged file");
+
+        crate::utils::test_support::run_child_test(
+            "text::ner::gline::tests::the_backend_reads_its_model_from_the_given_cache_dir_child",
+            CACHE_DIR_TEST_ROOT,
+            root.path(),
+            |command| {
+                command
+                    .env("HF_HUB_CACHE", root.path().join("default"))
+                    .env("XBERG_OFFLINE", "1")
+                    .env_remove("XBERG_MODEL_PATH");
+            },
+        );
+    }
+
+    #[test]
+    #[ignore = "spawned by the_backend_reads_its_model_from_the_given_cache_dir"]
+    fn the_backend_reads_its_model_from_the_given_cache_dir_child() {
+        let Some(root) = crate::utils::test_support::child_test_root(CACHE_DIR_TEST_ROOT) else {
+            return;
+        };
+
+        let result = get_or_init_backend_blocking(Some("balanced"), Some(&root.join("given")), None);
+
+        let Err(error) = result else {
+            panic!("a backend loaded from a file that is not the model");
+        };
+        assert!(error.to_string().contains("failed checksum verification"), "{error}");
+    }
+
+    #[test]
     fn backend_cache_key_rejects_empty_model_name_without_downloading() {
-        assert!(backend_cache_key(Some("   "), 4).is_err());
+        assert!(backend_cache_key(Some("   "), None, 4, None).is_err());
     }
 
     #[test]
@@ -910,7 +1029,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let cache = EngineCache::unbounded();
-        let key = backend_cache_key(Some("balanced"), 4).expect("key");
+        let key = backend_cache_key(Some("balanced"), None, 4, None).expect("key");
         let build_count = AtomicUsize::new(0);
 
         let first = cache
@@ -937,8 +1056,8 @@ mod tests {
         use std::time::Duration;
 
         let cache = Arc::new(EngineCache::<GlineBackendCacheKey, usize>::unbounded());
-        let slow_key = backend_cache_key(Some("fast"), 4).expect("key");
-        let fast_key = backend_cache_key(Some("balanced"), 4).expect("key");
+        let slow_key = backend_cache_key(Some("fast"), None, 4, None).expect("key");
+        let fast_key = backend_cache_key(Some("balanced"), None, 4, None).expect("key");
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let slow = {
@@ -983,7 +1102,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let cache = EngineCache::unbounded();
-        let key = backend_cache_key(Some("balanced"), 4).expect("key");
+        let key = backend_cache_key(Some("balanced"), None, 4, None).expect("key");
         let build_count = AtomicUsize::new(0);
 
         let first = cache.get_or_try_init(key.clone(), || {
@@ -1004,6 +1123,70 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
+    fn only_a_named_provider_is_registered() {
+        use crate::ExecutionProviderType::{Auto, CoreMl, Cpu, Cuda, TensorRt};
+        if std::env::var_os("XBERG_ORT_EP").is_some() {
+            return;
+        }
+        let with = |provider| AccelerationConfig { provider, device_id: 0 };
+
+        assert!(!registers_execution_provider(None));
+        assert!(!registers_execution_provider(Some(&with(Auto))));
+        for provider in [Cpu, CoreMl, Cuda, TensorRt] {
+            assert!(
+                registers_execution_provider(Some(&with(provider.clone()))),
+                "{provider:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_backend_cache_key_separates_accelerations() {
+        let with = |provider| AccelerationConfig { provider, device_id: 0 };
+        let key = |acceleration: &AccelerationConfig| {
+            backend_cache_key(Some("balanced"), None, 4, Some(acceleration)).expect("key")
+        };
+        let cpu = with(crate::ExecutionProviderType::Cpu);
+
+        assert_eq!(key(&cpu), key(&cpu.clone()));
+        assert_ne!(key(&cpu), key(&with(crate::ExecutionProviderType::Cuda)));
+    }
+
+    #[cfg(not(feature = "cuda"))]
+    #[test]
+    fn an_explicit_provider_this_build_lacks_fails_the_model_load() {
+        if let Err(error) = crate::ort_discovery::ort_environment() {
+            eprintln!("SKIP: ONNX Runtime not available ({error})");
+            return;
+        }
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let tokenizer_path = directory.path().join("tokenizer.json");
+        std::fs::write(
+            &tokenizer_path,
+            r#"{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],"normalizer":null,"pre_tokenizer":null,"post_processor":null,"decoder":null,"model":{"type":"WordLevel","vocab":{"[UNK]":0},"unk_token":"[UNK]"}}"#,
+        )
+        .expect("write tokenizer");
+        let cuda = AccelerationConfig {
+            provider: crate::ExecutionProviderType::Cuda,
+            device_id: 0,
+        };
+
+        let result = load_gliner(
+            Parameters::default(),
+            &tokenizer_path,
+            &directory.path().join("missing.onnx"),
+            1,
+            Some(&cuda),
+        );
+
+        let Err(error) = result else {
+            panic!("a CUDA request loaded on a build without CUDA");
+        };
+        assert!(error.to_string().contains("compiled without CUDA"), "{error}");
+    }
+
+    #[test]
     fn resolves_supported_model_aliases() {
         assert_eq!(resolve_model("fast").expect("fast").id, "gliner_small-v2.5");
         assert_eq!(resolve_model("balanced").expect("balanced").id, "gliner_medium-v2.5");
@@ -1012,21 +1195,6 @@ mod tests {
             "gliner-community/gliner_large-v2.5"
         );
         assert!(resolve_model("unknown/gliner-model").is_err());
-    }
-
-    #[test]
-    fn checked_offset_conversion_rejects_u32_overflow() {
-        let offset = u32::MAX as usize + 1;
-        let err = checked_offset_to_u32(offset, "start", "Alice", "person").expect_err("overflow must fail");
-
-        match err {
-            crate::XbergError::Validation { message, source } => {
-                assert!(message.contains("GLiNER returned start offset"));
-                assert!(message.contains("exceeds the u32 entity offset limit"));
-                assert!(source.is_some());
-            }
-            other => panic!("expected validation error, got {other:?}"),
-        }
     }
 
     #[test]
@@ -1060,7 +1228,7 @@ mod tests {
     /// Smoke test — downloads the real model and runs one inference.
     /// Excluded from normal CI; run with:
     ///   cargo test -p xberg --features ner-onnx,ner --lib ner::gline -- --ignored
-    #[ignore]
+    #[ignore = "downloads the real model and needs network access"]
     #[tokio::test]
     async fn smoke_test_real_inference() {
         let backend = GlineBackend::new(None).expect("GlineBackend::new failed");
@@ -1076,6 +1244,17 @@ mod tests {
         );
     }
 }
+
+/// Drop every resident GLiNER backend, so the next use builds its session anew.
+pub(crate) fn clear_engine_cache() -> usize {
+    #[cfg(test)]
+    ENGINE_CACHE_CLEARS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    BACKEND_CACHE.clear()
+}
+
+/// Number of times [`clear_engine_cache`] ran in this test binary.
+#[cfg(test)]
+pub(crate) static ENGINE_CACHE_CLEARS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Bound the resident engines of this module's cache, or lift the bound with `None`.
 pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {

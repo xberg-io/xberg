@@ -198,3 +198,36 @@ async fn the_flag_off_keeps_every_line_of_the_photograph() {
     );
     assert!(prune_warnings(&document).is_empty());
 }
+
+/// Symbol-noise pruning reads how the raster was preprocessed, on the PDF route and on the mixed
+/// route, so a read taken from the OCR cache must report the same facts as the read that filled it.
+#[tokio::test]
+async fn pruned_pages_are_identical_with_the_caches_cold_warm_and_off() {
+    // No extraction cache backend, so the second cached run reaches the warm OCR cache. ~keep
+    let engine = xberg::engine::Engine::builder()
+        .with_cache_backend(std::sync::Arc::new(xberg::engine::seams::NoopCache))
+        .build();
+    for (pdf, page) in [(PHOTO_PDF, 1), (MIXED_PDF, 2)] {
+        let read = async |use_cache: bool| {
+            let config = ExtractionConfig {
+                use_cache,
+                ..config(OutputFormat::Plain)
+            };
+            let input = ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None);
+            let mut batch = engine.extract(input, &config).await.expect("extract");
+            assert!(batch.errors.is_empty(), "{:?}", batch.errors);
+            let document = batch.results.remove(0);
+            let warnings = prune_warnings(&document);
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(
+                warnings[0].starts_with(&format!("Page {page}: removed ")),
+                "{}",
+                warnings[0]
+            );
+            (document.content, warnings)
+        };
+        let uncached = read(false).await;
+        assert_eq!(read(true).await, uncached, "cold, page {page}");
+        assert_eq!(read(true).await, uncached, "warm, page {page}");
+    }
+}

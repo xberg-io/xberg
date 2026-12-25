@@ -1,4 +1,4 @@
-use crate::content::{Matrix, Operator, parse_content_stream};
+use crate::content::{Matrix, Operator, parser::parse_content_stream_for};
 use crate::extractors::TextExtractor;
 use crate::geometry::{Point, Rect};
 use crate::layout::{TextChar, TextSpan};
@@ -62,7 +62,7 @@ fn page_paint(document: &crate::PdfDocument, page: usize) -> Option<Vec<Paint>> 
         return None;
     }
     let _warnings = document.warning_scope();
-    let operators = parse_content_stream(&data).ok()?;
+    let operators = parse_content_stream_for(&data, document.limits()).ok()?;
     if operators.len() > MAX_OPERATORS {
         return None;
     }

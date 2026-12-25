@@ -1,5 +1,7 @@
 //! # xberg-tesseract
 //!
+//! Implementation detail of `xberg`: no stability guarantee outside the items `xberg` uses.
+//!
 //! `xberg-tesseract` provides safe Rust bindings for Tesseract OCR with built-in compilation
 //! of Tesseract and Leptonica libraries. This crate aims to make OCR functionality
 //! easily accessible in Rust projects while handling the complexity of interfacing
@@ -168,6 +170,10 @@ macro_rules! ffi_extern {
     };
 }
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
 pub use error::{Result, TesseractError};
 mod error;
 
@@ -193,17 +199,13 @@ mod choice_iterator;
 pub use choice_iterator::ChoiceIterator;
 mod monitor;
 pub use monitor::TessMonitor;
-mod result_renderer;
-pub use result_renderer::TessResultRenderer;
-mod mutable_iterator;
-pub use mutable_iterator::MutableIterator;
 mod enums;
 pub use enums::{
     TessOrientation, TessPageIteratorLevel, TessPageSegMode, TessParagraphJustification, TessPolyBlockType,
     TessTextlineOrder, TessWritingDirection,
 };
 mod api;
-pub use api::{BoundingBoxArray, TesseractAPI};
+pub use api::TesseractAPI;
 pub mod leptonica;
 #[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
 pub use leptonica::Pix;

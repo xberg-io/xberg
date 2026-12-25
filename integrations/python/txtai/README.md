@@ -7,7 +7,7 @@
 
 # txtai-xberg
 
-Feed [Xberg](https://github.com/xberg-io/xberg) document extraction into [txtai](https://github.com/neuml/txtai). `XbergPipeline` is a plain callable that extracts text and metadata from 116 formats — running OCR where needed — and flattens the result into documents ready for `txtai.Embeddings.index`. When you enable Xberg's native chunking, each chunk becomes one embedding-sized segment instead of a single blob.
+Feed [Xberg](https://github.com/xberg-io/xberg) document extraction into [txtai](https://github.com/neuml/txtai). `XbergPipeline` is a plain callable that extracts text and metadata from 127 formats — running OCR where needed — and flattens the result into documents ready for `txtai.Embeddings.index`. When you enable Xberg's native chunking, each chunk becomes one embedding-sized segment instead of a single blob.
 
 ## Install
 
@@ -43,7 +43,7 @@ from txtai_xberg import XbergPipeline
 from xberg import ChunkingConfig, ExtractionConfig
 
 pipeline = XbergPipeline(
-    config=ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200)),
+    config=ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200)),
 )
 documents = pipeline.to_documents(["report.pdf", "notes.docx"])
 
@@ -66,8 +66,8 @@ from xberg import ExtractionConfig, OcrConfig
 pipeline = XbergPipeline(
     config=ExtractionConfig(
         output_format="markdown",
-        ocr=OcrConfig(language="eng"),
-        force_ocr=True,
+        ocr=OcrConfig(language=["eng"]),
+        ocr_mode="force",
         max_concurrent_extractions=8,
     ),
 )

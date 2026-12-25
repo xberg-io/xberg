@@ -159,7 +159,7 @@ fn should_cancel_before_source_admission_and_processor_initialization() {
     let (_root, mut config) = invalid_auxiliary_models();
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
-    config.cancel_token = Some(token);
+    config.runtime.cancel_token = Some(token);
     let document = matching_document();
     let run = Arc::new(Run::default());
     let events = FontEvents::default();
@@ -404,7 +404,7 @@ fn should_observe_cancellation_after_admission_before_engine_initialization() {
     ] {
         let (_root, mut config) = invalid_auxiliary_models();
         let token = crate::cancellation::CancellationToken::new();
-        config.cancel_token = Some(token.clone());
+        config.runtime.cancel_token = Some(token.clone());
         assert!(eligible(&config, 0), "admission starts before cancellation");
         let run = Arc::new(Run::default());
         let future = exercise_page(&document, 0, &config, &run);
@@ -555,7 +555,7 @@ fn should_observe_cancellation_during_shape_proof_before_native_engine_start() {
     }
     let (root, mut config) = invalid_auxiliary_models();
     let token = crate::cancellation::CancellationToken::new();
-    config.cancel_token = Some(token.clone());
+    config.runtime.cancel_token = Some(token.clone());
     let (raster, proof, _) = verifier_fixture();
     let run = Run::default();
     let allowance = run.budget.reserve_work(&config).unwrap();
@@ -1443,7 +1443,7 @@ fn should_not_settle_a_cancelled_measured_decline() {
     }
     let (_root, mut config) = invalid_auxiliary_models();
     let token = crate::cancellation::CancellationToken::new();
-    config.cancel_token = Some(token.clone());
+    config.runtime.cancel_token = Some(token.clone());
     let document = Arc::new(PdfDocument::from_bytes(two_late_then_supported_pages("inline_actual_text")).unwrap());
     let run = Arc::new(Run::default());
     assert!(run.budget.charge(proof_limits(&config).max_content_size / 2, &config));

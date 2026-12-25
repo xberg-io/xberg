@@ -7,9 +7,6 @@ use crate::core::config::LanguageDetectionConfig;
 use crate::types::LanguageConfidence;
 use whatlang::{Lang, detect};
 
-pub mod processor;
-pub use processor::LanguageDetector;
-
 /// Confidence threshold above which an aggregated (multi-chunk) per-language
 /// detection is considered reliable.
 ///
@@ -121,11 +118,7 @@ pub(crate) fn chunk_reliability(chunks: &[&str], stop_at_reliable: usize) -> Opt
 /// In `config.detect_multiple` mode, languages are ordered by descending
 /// chunk-share — the first entry is the language whatlang detected most
 /// often across the document's 200-character chunks, ties broken by ISO
-/// 639-3 code. This is a thin wrapper over [`detect_language_details`] that
-/// keeps `ExtractedDocument::detected_languages` backward compatible; callers
-/// that also need confidence, document share, script, and reliability should
-/// use [`detect_language_details`] / `ExtractedDocument::detected_language_confidences`
-/// instead (#261).
+/// 639-3 code. This is the codes-only view of [`detect_language_details`] (#261).
 ///
 /// # Arguments
 ///
@@ -151,6 +144,7 @@ pub(crate) fn chunk_reliability(chunks: &[&str], stop_at_reliable: usize) -> Opt
 /// let languages = detect_languages(text, &config).expect("language detection succeeded");
 /// println!("Detected languages: {:?}", languages);
 /// ```
+#[cfg(test)]
 pub(crate) fn detect_languages(text: &str, config: &LanguageDetectionConfig) -> Result<Option<Vec<String>>> {
     Ok(detect_language_details(text, config)?
         .map(|details| details.into_iter().map(|detail| detail.language).collect()))
@@ -158,11 +152,9 @@ pub(crate) fn detect_languages(text: &str, config: &LanguageDetectionConfig) -> 
 
 /// Detect languages in text using whatlang, returning structured per-language details.
 ///
-/// Unlike [`detect_languages`], this carries the confidence, document-share proportion,
-/// script, and reliability for every detected language, in the same order `detect_languages`
-/// would return their codes (#261). Returns `None` under the same conditions as
-/// `detect_languages`: detection disabled, empty input text, or no language meeting
-/// `config.min_confidence`.
+/// This carries the confidence, document-share proportion,
+/// script, and reliability for every detected language (#261). Returns `None` when detection
+/// is disabled, the input text is empty, or no language meets `config.min_confidence`.
 pub(crate) fn detect_language_details(
     text: &str,
     config: &LanguageDetectionConfig,

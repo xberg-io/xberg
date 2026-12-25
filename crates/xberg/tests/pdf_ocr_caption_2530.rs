@@ -50,6 +50,8 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
+        // The prefix digest and the six caption lines are the Plain rendering, not the Markdown default. ~keep
+        output_format: xberg::OutputFormat::Plain,
         include_document_structure: true,
         ocr: Some(OcrConfig {
             tessdata_path: Some(models.path().to_path_buf()),
@@ -111,4 +113,47 @@ fn preserves_the_full_docling_caption_as_prose_on_page_nine_and_in_structure() {
     let node = structure.nodes.last().expect("the caption is the last node");
     assert_eq!(node.page, Some(9));
     assert!(matches!(&node.content, NodeContent::Paragraph { text } if text == CAPTION));
+}
+
+#[tokio::test]
+async fn caption_prose_is_identical_with_the_caches_cold_warm_and_off() {
+    let path = helpers::get_test_file_path("pdf_scanned/docling_scanned.pdf");
+    let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("required scan {}: {error}", path.display()));
+    assert_eq!(hex::encode(Sha256::digest(&bytes)), SCAN_SHA256);
+    let models = tempfile::tempdir().expect("private test model directory");
+    let english = xberg_tesseract::bundled_eng_traineddata().expect("bundled English");
+    std::fs::write(models.path().join("eng.traineddata"), english).unwrap();
+    // No extraction cache backend, so the second cached run reaches the warm OCR cache. ~keep
+    let engine = xberg::engine::Engine::builder()
+        .with_cache_backend(std::sync::Arc::new(xberg::engine::seams::NoopCache))
+        .build();
+    let read = async |use_cache: bool| {
+        let config = ExtractionConfig {
+            use_cache,
+            include_document_structure: true,
+            ocr: Some(OcrConfig {
+                tessdata_path: Some(models.path().to_path_buf()),
+                ..Default::default()
+            }),
+            pages: Some(PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let output = engine
+            .extract(
+                xberg::ExtractInput::from_bytes(bytes.clone(), "application/pdf", None),
+                &config,
+            )
+            .await
+            .expect("extract the pinned scan");
+        assert!(output.errors.is_empty(), "{:?}", output.errors);
+        let [document] = <[_; 1]>::try_from(output.results).unwrap();
+        assert!(document.content.ends_with(CAPTION), "the caption is one prose block");
+        serde_json::to_value((&document.content, &document.tables, &document.pages, &document.document)).unwrap()
+    };
+    let uncached = read(false).await;
+    assert_eq!(read(true).await, uncached, "cold");
+    assert_eq!(read(true).await, uncached, "warm");
 }

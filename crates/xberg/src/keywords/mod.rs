@@ -53,7 +53,7 @@ use once_cell::sync::OnceCell;
 #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
 use std::sync::Arc;
 
-pub mod config;
+pub use crate::core::config::keywords as config;
 pub mod processor;
 pub mod types;
 
@@ -177,12 +177,17 @@ pub(crate) fn extract_keywords_with_coverage(
         #[cfg(feature = "keywords-yake")]
         KeywordAlgorithm::Yake => yake::extract_keywords_yake(scored, config),
 
+        #[cfg(not(feature = "keywords-yake"))]
+        KeywordAlgorithm::Yake => Err(crate::XbergError::validation(
+            "the `yake` keyword algorithm requires a build with the `keywords-yake` feature",
+        )),
+
         #[cfg(feature = "keywords-rake")]
         KeywordAlgorithm::Rake => rake::extract_keywords_rake(scored, config),
 
-        #[cfg(not(any(feature = "keywords-yake", feature = "keywords-rake")))]
-        _ => Err(crate::XbergError::Other(
-            "No keyword extraction algorithm feature enabled".to_string(),
+        #[cfg(not(feature = "keywords-rake"))]
+        KeywordAlgorithm::Rake => Err(crate::XbergError::validation(
+            "the `rake` keyword algorithm requires a build with the `keywords-rake` feature",
         )),
     };
 

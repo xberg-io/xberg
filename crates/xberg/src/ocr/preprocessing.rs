@@ -641,8 +641,41 @@ mod tests {
     }
 }
 
+/// What a read observed about its raster, kept with its cached result so that a hit reports the
+/// same facts to the caller as the read that filled the entry.
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ReadObservations {
+    /// One entry per deskew pass: whether it left the raster unrotated.
+    pub(crate) deskews: Vec<bool>,
+    /// One `(recognized, skipped)` word count per result-iterator walk.
+    pub(crate) word_inventories: Vec<(usize, usize)>,
+}
+
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
+impl ReadObservations {
+    /// Runs a read and returns what it observed. A surrounding observer is told as well.
+    pub(crate) fn recording<T>(read: impl FnOnce() -> T) -> (T, Self) {
+        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        {
+            crate::ocr::preprocessing::geometry_evidence::recording(read)
+        }
+        #[cfg(not(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+        {
+            (read(), Self::default())
+        }
+    }
+
+    /// Reports these observations to a surrounding observer, as the read itself would.
+    pub(crate) fn replay(&self) {
+        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        crate::ocr::preprocessing::geometry_evidence::replay(self);
+    }
+}
+
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) mod geometry_evidence {
+    use super::ReadObservations;
     use std::sync::Arc;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -668,6 +701,7 @@ pub(crate) mod geometry_evidence {
     struct ReadEvidence {
         geometry: Observation,
         inventory: InventoryObservation,
+        observations: ReadObservations,
     }
 
     #[derive(Clone)]
@@ -692,10 +726,7 @@ pub(crate) mod geometry_evidence {
         read: F,
         inventory: InventoryObservation,
     ) -> (F::Output, bool, Option<WordInventory>) {
-        let request = GeometryEvidence(Arc::new(parking_lot::Mutex::new(ReadEvidence {
-            geometry: Observation::Absent,
-            inventory,
-        })));
+        let request = GeometryEvidence::new(inventory);
         let result = REQUEST.scope(request.clone(), read).await;
         let state = request.0.lock();
         let inventory = match state.inventory {
@@ -705,9 +736,30 @@ pub(crate) mod geometry_evidence {
         (result, state.geometry == Observation::ScaleOnly, inventory)
     }
 
+    pub(crate) fn recording<T>(read: impl FnOnce() -> T) -> (T, ReadObservations) {
+        let request = GeometryEvidence::new(InventoryObservation::NotRequested);
+        let result = REQUEST.sync_scope(request.clone(), read);
+        let observations = std::mem::take(&mut request.0.lock().observations);
+        replay(&observations);
+        (result, observations)
+    }
+
+    pub(crate) fn replay(observations: &ReadObservations) {
+        for &unrotated in &observations.deskews {
+            record(unrotated);
+        }
+        for &(count, skipped) in &observations.word_inventories {
+            record_word_inventory(WordInventory { count, skipped });
+        }
+    }
+
     pub(crate) fn record_word_inventory(inventory: WordInventory) {
         let _ = REQUEST.try_with(|request| {
             let mut state = request.0.lock();
+            state
+                .observations
+                .word_inventories
+                .push((inventory.count, inventory.skipped));
             state.inventory = match state.inventory {
                 InventoryObservation::Absent => InventoryObservation::Recorded(inventory),
                 InventoryObservation::Recorded(_) => InventoryObservation::Refused,
@@ -718,6 +770,14 @@ pub(crate) mod geometry_evidence {
     }
 
     impl GeometryEvidence {
+        fn new(inventory: InventoryObservation) -> Self {
+            Self(Arc::new(parking_lot::Mutex::new(ReadEvidence {
+                geometry: Observation::Absent,
+                inventory,
+                observations: ReadObservations::default(),
+            })))
+        }
+
         pub(crate) fn requested() -> Option<Self> {
             REQUEST.try_with(Clone::clone).ok()
         }
@@ -731,6 +791,7 @@ pub(crate) mod geometry_evidence {
     pub(super) fn record(unrotated: bool) {
         let _ = REQUEST.try_with(|request| {
             let mut current = request.0.lock();
+            current.observations.deskews.push(unrotated);
             current.geometry = if unrotated && current.geometry == Observation::Absent {
                 Observation::ScaleOnly
             } else {

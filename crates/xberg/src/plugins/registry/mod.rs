@@ -6,6 +6,7 @@
 
 mod embedding;
 mod extractor;
+mod named;
 mod ocr;
 mod processor;
 mod renderer;
@@ -14,22 +15,29 @@ mod tokenizer;
 mod validator;
 
 pub use embedding::EmbeddingBackendRegistry;
+pub(crate) use embedding::RegisteredBackend;
 pub use extractor::DocumentExtractorRegistry;
 pub(crate) use extractor::RegisteredDocumentExtractor;
+pub(crate) use named::{
+    clear_gated, clear_unlocked, register_gated, register_unlocked, replace_gated, replace_unlocked, unregister_gated,
+    unregister_unlocked,
+};
 pub use ocr::OcrBackendRegistry;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::ocr_backend_answers_in_markdown;
 pub(crate) use ocr::{builtin_ocr_backend_names, canonical_ocr_backend_name};
 pub use processor::PostProcessorRegistry;
+pub(crate) use renderer::RegisteredRenderer;
 pub use renderer::RendererRegistry;
 // ~keep Read only by the redaction engine and the PDF extractor; see
 // `renderer::DOCX_RENDERER_NAME` (GH#1951).
 #[allow(unused_imports)]
-pub(crate) use renderer::{holds_encoded_package, renders_from_markdown, renders_structure};
+pub(crate) use renderer::{holds_encoded_package, renders_structure};
 pub use reranker::RerankerBackendRegistry;
 pub use tokenizer::TokenizerBackendRegistry;
 pub use validator::ValidatorRegistry;
 
+use crate::plugins::set::default_plugin_set;
 use crate::{Result, XbergError};
 use parking_lot::RwLock;
 use std::sync::Arc;
@@ -153,7 +161,7 @@ pub fn get_ocr_backend_registry() -> Arc<RwLock<OcrBackendRegistry>> {
     if let Ok(registry) = TEST_OCR_BACKEND_REGISTRY.try_with(Arc::clone) {
         return registry;
     }
-    OCR_BACKEND_REGISTRY.clone()
+    default_plugin_set().ocr()
 }
 
 /// Whether the OCR backend an AUTOMATIC trigger would use is actually registered.
@@ -193,44 +201,44 @@ pub(crate) fn automatic_ocr_backend_is_registered() -> bool {
 /// Get the global embedding backend registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_embedding_backend_registry() -> Arc<RwLock<EmbeddingBackendRegistry>> {
-    EMBEDDING_BACKEND_REGISTRY.clone()
+    default_plugin_set().embedding()
 }
 
 /// Get the global reranker backend registry.
 ///
 #[cfg_attr(alef, alef(skip))]
 pub fn get_reranker_backend_registry() -> Arc<RwLock<RerankerBackendRegistry>> {
-    RERANKER_BACKEND_REGISTRY.clone()
+    default_plugin_set().reranker()
 }
 
 /// Get the global tokenizer backend registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_tokenizer_backend_registry() -> Arc<RwLock<TokenizerBackendRegistry>> {
-    TOKENIZER_BACKEND_REGISTRY.clone()
+    default_plugin_set().tokenizer()
 }
 
 /// Get the global document extractor registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_document_extractor_registry() -> Arc<RwLock<DocumentExtractorRegistry>> {
-    DOCUMENT_EXTRACTOR_REGISTRY.clone()
+    default_plugin_set().extractors()
 }
 
 /// Get the global post-processor registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_post_processor_registry() -> Arc<RwLock<PostProcessorRegistry>> {
-    POST_PROCESSOR_REGISTRY.clone()
+    default_plugin_set().processors()
 }
 
 /// Get the global validator registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_validator_registry() -> Arc<RwLock<ValidatorRegistry>> {
-    VALIDATOR_REGISTRY.clone()
+    default_plugin_set().validators()
 }
 
 /// Get the global renderer registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_renderer_registry() -> Arc<RwLock<RendererRegistry>> {
-    RENDERER_REGISTRY.clone()
+    default_plugin_set().renderers()
 }
 
 /// Setup/teardown support for tests that exercise a process-global plugin registry.
@@ -282,7 +290,7 @@ pub(crate) mod test_support {
     pub(crate) fn retry_registry_clear(clear: impl Fn() -> crate::Result<()>) -> crate::Result<()> {
         for _ in 0..REGISTRY_CLEAR_ATTEMPTS {
             match clear() {
-                Err(crate::XbergError::Other(message)) if message.contains("retry the lifecycle mutation") => {
+                Err(crate::XbergError::RegistryBusy { .. }) => {
                     std::thread::sleep(REGISTRY_CLEAR_RETRY_DELAY);
                 }
                 other => return other,

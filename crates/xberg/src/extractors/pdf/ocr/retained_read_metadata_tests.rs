@@ -347,10 +347,7 @@ fn parsed_read(text: &str, heading: &str, boxed_table: bool) -> ExtractedDocumen
         builder.push_table(table, None, None);
     }
     let mut document = builder.build();
-    document.metadata.additional.insert(
-        crate::extraction::derive::ADOPTED_OCR_DOCUMENT_KEY.into(),
-        serde_json::Value::Bool(true),
-    );
+    document.adopted_ocr_document = true;
     read.ocr_internal_document = Some(document);
     read
 }

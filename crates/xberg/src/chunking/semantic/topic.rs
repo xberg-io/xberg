@@ -43,7 +43,8 @@ pub(crate) fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 ///   decided and should not be overridden
 /// * `memo` — receives the segment vectors, for chunks that are exactly one segment
 /// * `embedding_config` — model and batch-size configuration forwarded to
-///   [`crate::embeddings::embed_texts`]
+///   [`crate::embeddings::embed_texts_collecting`], which embeds the segments verbatim, as
+///   [`crate::core::config::EmbedRole::Raw`]; what a hosted model bills is recorded in `memo`
 /// * `threshold` — similarity below this value triggers a new boundary
 /// * `stop` — asked before every batch; once it answers `true` the detection ends with
 ///   [`crate::XbergError::Cancelled`], because boundaries from a prefix of the segments would
@@ -70,7 +71,11 @@ pub(crate) fn detect_topic_boundaries(
         window,
         sort_by_length,
         stop,
-        &mut |texts| memo.embed(texts, |texts| crate::embeddings::embed_texts(texts, embedding_config)),
+        &mut |texts| {
+            memo.embed(texts, |texts| {
+                memo.record_usage(|usages| crate::embeddings::embed_texts_collecting(texts, embedding_config, usages))
+            })
+        },
     )
 }
 
@@ -229,6 +234,8 @@ mod tests {
         assert!(opposite.is_finite() && (opposite + 1.0).abs() < 1e-6, "got {opposite}");
     }
 
+    // The length check is a `debug_assert`, so a release build has nothing to panic. ~keep
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "vectors must have equal length")]
     fn cosine_similarity_mismatched_lengths_panics() {

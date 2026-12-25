@@ -56,6 +56,7 @@ use crate::ocr::hocr_parser::{
     DictionaryLineFilter, RetainedWordConfidenceStats, parse_hocr_preserving_rejected_table_words,
     parse_hocr_without_claimed_table_rows,
 };
+use crate::ocr::preprocessing::ReadObservations;
 #[cfg(test)]
 use crate::ocr::preprocessing::preprocess_pix;
 #[cfg(test)]
@@ -621,7 +622,7 @@ fn native_ocr_stop_check_observes_expired_deadline_without_stop_flag() {
 }
 
 pub(super) fn recognize_until_stop(api: &TesseractAPI) -> xberg_tesseract::Result<()> {
-    let _span = tracing::trace_span!(target: "xberg::ocr", "xberg::ocr::recognize").entered();
+    let _span = tracing::trace_span!(target: "xberg::ocr", "xberg.ocr.recognize").entered();
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(token) = crate::core::extractor::cacheability::ocr_stop_token() {
         let stopped = || native_ocr_stopped(&token);
@@ -2813,7 +2814,8 @@ fn detect_rgb_orientation(
 
     let image = image::RgbImage::from_raw(width, height, std::mem::take(image_data))
         .expect("validated RGB buffer length must match dimensions");
-    let result = crate::doc_orientation::detector::tesseract_detector().detect(&image);
+    let acceleration = crate::doc_orientation::detector::scoped_orientation_acceleration();
+    let result = crate::doc_orientation::detector::tesseract_detector(acceleration.as_ref()).detect(&image);
     *image_data = image.into_raw();
     result.map(|orientation| (orientation.degrees as i32, orientation.confidence))
 }
@@ -2825,14 +2827,8 @@ fn auto_rotate_rgb(
     height: &mut u32,
     bytes_per_pixel: u32,
     ci_debug_enabled: bool,
-) -> Option<(i32, f32)> {
-    let (orient_deg, orient_conf) = match detect_rgb_orientation(image_data, *width, *height, bytes_per_pixel) {
-        Ok(orientation) => orientation,
-        Err(e) => {
-            tracing::warn!("Orientation detection failed, proceeding without rotation: {}", e);
-            return None;
-        }
-    };
+) -> crate::Result<(i32, f32)> {
+    let (orient_deg, orient_conf) = detect_rgb_orientation(image_data, *width, *height, bytes_per_pixel)?;
     log_ci_debug(ci_debug_enabled, "orientation_detection", || {
         format!("orientation={}° confidence={:.2}", orient_deg, orient_conf)
     });
@@ -2861,7 +2857,37 @@ fn auto_rotate_rgb(
             "auto_rotate: keeping original orientation"
         );
     }
-    Some((orient_deg, orient_conf))
+    Ok((orient_deg, orient_conf))
+}
+
+/// What the orientation stage did to a page.
+#[derive(Default)]
+struct PageOrientation {
+    /// Degrees and confidence, when the detector ran.
+    detected: Option<(i32, f32)>,
+    /// `auto_rotate` was requested but this build cannot detect orientation.
+    unavailable: bool,
+    /// Detection failed, so the page was read as it is.
+    failed: bool,
+}
+
+fn auto_rotate_requested(config: &TesseractConfig) -> bool {
+    config.preprocessing.as_ref().is_some_and(|p| p.auto_rotate) || config.auto_rotate
+}
+
+/// The part of the result cache key naming the provider that was asked to detect orientation, so a
+/// read is never served the rotation decision of another one. Empty for `auto`, which keeps the keys
+/// of reads that name no provider.
+#[cfg(auto_rotate)]
+fn orientation_key_suffix(config: &TesseractConfig) -> String {
+    use crate::core::config::acceleration::ExecutionProviderType;
+
+    match crate::doc_orientation::detector::scoped_orientation_acceleration() {
+        Some(acceleration) if auto_rotate_requested(config) && acceleration.provider != ExecutionProviderType::Auto => {
+            format!(":orientation={:?}-{}", acceleration.provider, acceleration.device_id)
+        }
+        _ => String::new(),
+    }
 }
 
 fn read_native_word_confidence_stats(api: &TesseractAPI, output_format: &str) -> Option<(i32, i32, usize, usize)> {
@@ -2956,7 +2982,7 @@ pub(super) fn perform_ocr_source(
         )
     });
 
-    let _span = tracing::debug_span!(target: "xberg::ocr", "xberg::ocr::tesseract_page",
+    let _span = tracing::debug_span!(target: "xberg::ocr", "xberg.ocr.tesseract_page",
         input_bytes = source.byte_len(),
         psm = config.psm,
         language = %config.language
@@ -2979,7 +3005,11 @@ pub(super) fn perform_ocr_source(
     let api = request.acquire_engine()?;
     let dictionary = api.word_dictionary();
 
-    let (detected_orientation, auto_rotate_unavailable) = request.orient_page(&mut image);
+    let PageOrientation {
+        detected: detected_orientation,
+        unavailable: auto_rotate_unavailable,
+        failed: auto_rotate_failed,
+    } = request.orient_page(&mut image);
     // An error is never cached, and the caller keeps the read it already has. ~keep
     if super::TURNED_PAGE_ONLY.try_with(|only| *only).unwrap_or(false) && !detected_orientation.is_some_and(turns_page)
     {
@@ -3063,6 +3093,7 @@ pub(super) fn perform_ocr_source(
         dimensions: (ocr_image_width, ocr_image_height),
         image_preprocessing: image.image_preprocessing,
         auto_rotate_unavailable,
+        auto_rotate_failed,
         dictionary_line_counts: (dictionary_filtered_line_count, dictionary_kept_numeral_line_count),
         retained_hocr_confidence_stats: retained_hocr_confidence_stats.as_ref(),
         mean_text_conf: recognition.mean_text_conf,
@@ -3193,7 +3224,7 @@ struct OcrRequest<'a> {
 impl OcrRequest<'_> {
     /// Prepare the raster Tesseract will recognize, under the request's security limits.
     fn prepare_page(&self) -> Result<PreparedOcrImage, OcrError> {
-        let span = tracing::trace_span!(target: "xberg::ocr", "xberg::ocr::prepare",
+        let span = tracing::trace_span!(target: "xberg::ocr", "xberg.ocr.prepare",
             width = tracing::field::Empty,
             height = tracing::field::Empty,
             source_dpi = tracing::field::Empty,
@@ -3294,19 +3325,17 @@ impl OcrRequest<'_> {
         Ok(api)
     }
 
-    /// Rotate the raster to the detected orientation when `auto_rotate` is on, and report whether
-    /// a build without the `auto-rotate` feature had to skip the request.
-    fn orient_page(&self, image: &mut PreparedOcrImage) -> (Option<(i32, f32)>, bool) {
+    /// Rotate the raster to the detected orientation when `auto_rotate` is on, and report what
+    /// happened.
+    fn orient_page(&self, image: &mut PreparedOcrImage) -> PageOrientation {
         let config = self.config;
         #[cfg(not(auto_rotate))]
         let _ = image;
         // Only (degrees, confidence): the ONNX PP-LCNet orientation classifier used
         // here has no script-detection capability, unlike Tesseract's own
         // `DetectOrientationScript()`/OSD, which this crate does not call (#184).
-        #[cfg_attr(not(auto_rotate), allow(unused_mut))]
-        let mut detected_orientation: Option<(i32, f32)> = None;
-        let auto_rotate_enabled =
-            config.preprocessing.as_ref().map(|p| p.auto_rotate).unwrap_or(false) || config.auto_rotate;
+        let mut orientation = PageOrientation::default();
+        let auto_rotate_enabled = auto_rotate_requested(config);
 
         // Recorded into `metadata` below (once `metadata` exists) under the
         // `auto_rotate_unavailable` key, mirroring `pre_formatted` and
@@ -3315,7 +3344,7 @@ impl OcrRequest<'_> {
         // it into a `ProcessingWarning` the caller actually sees (#309). Without
         // it, a user's explicit `auto_rotate = true` silently does nothing on a
         // build without the `auto-rotate` feature.
-        let auto_rotate_unavailable = is_auto_rotate_requested_but_unavailable(auto_rotate_enabled);
+        orientation.unavailable = is_auto_rotate_requested_but_unavailable(auto_rotate_enabled);
 
         #[cfg(not(auto_rotate))]
         if auto_rotate_enabled {
@@ -3326,16 +3355,22 @@ impl OcrRequest<'_> {
 
         #[cfg(auto_rotate)]
         if auto_rotate_enabled {
-            detected_orientation = auto_rotate_rgb(
+            match auto_rotate_rgb(
                 &mut image.data,
                 &mut image.width,
                 &mut image.height,
                 RGB_BYTES_PER_PIXEL,
                 self.ci_debug_enabled,
-            );
+            ) {
+                Ok(detected) => orientation.detected = Some(detected),
+                Err(error) => {
+                    tracing::warn!(%error, "Orientation detection failed, proceeding without rotation");
+                    orientation.failed = true;
+                }
+            }
         }
 
-        (detected_orientation, auto_rotate_unavailable)
+        orientation
     }
 
     /// Preprocess the page into the Leptonica image Tesseract reads, falling back to the raw
@@ -3346,7 +3381,7 @@ impl OcrRequest<'_> {
             return None;
         }
         let _span =
-            tracing::trace_span!(target: "xberg::ocr", "xberg::ocr::preprocess", width = image.width, height = image.height).entered();
+            tracing::trace_span!(target: "xberg::ocr", "xberg.ocr.preprocess", width = image.width, height = image.height).entered();
         // A gray raster on the contrast policy takes the 8-bit route, which frees the RGB (the
         // workspace model's `known_gray_phase_peak`); anything else keeps the colour path. ~keep
         if native_image_budget::releases_source_rgb(preprocessing)
@@ -3384,7 +3419,7 @@ impl OcrRequest<'_> {
     ) -> Result<Option<xberg_tesseract::Pix>, OcrError> {
         let processed_pix = self.process_pix(image);
         if let Some(ref pix) = processed_pix {
-            api.set_image_2(pix.as_ptr())
+            api.set_image_2(pix)
                 .map_err(|error| OcrError::ProcessingFailed(format!("Failed to set preprocessed image: {error}")))?;
         } else {
             let raw_peak =
@@ -4601,45 +4636,64 @@ fn process_source_resolved(
         #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
         ImageOcrPolicy::ImplicitStandaloneSparseRows => ":implicit-standalone-sparse-rows",
     });
+    #[cfg(auto_rotate)]
+    config_str.push_str(&orientation_key_suffix(config));
 
     // `output_format` is part of the cache identity: it selects the renderer and
     // therefore the `content` and `mime_type` of the result. Omitting it served a
     // document cached as one format for a request for another (#205).
+    // A read that counts only when the classifier turns the page cannot take an upright one from
+    // the cache. ~keep
     if config.use_cache
-        && let Some(cached_result) =
-            cache.get_cached_result(&image_hash, "tesseract", &config_str, output_format.as_ref())?
+        && !super::TURNED_PAGE_ONLY.try_with(|only| *only).unwrap_or(false)
+        && let Some((cached_result, observations)) =
+            cache.get_cached_read(&image_hash, "tesseract", &config_str, output_format.as_ref())?
         && models.if_result_current(config, || ()).is_some()
         && !crate::core::extractor::cacheability::ocr_stop_requested()
     {
         #[cfg(feature = "otel")]
-        tracing::Span::current().record("cache.hit", true);
+        tracing::Span::current().record(crate::telemetry::conventions::CACHE_HIT, true);
+        observations.replay();
         block_outer_cache_for_retry(&cached_result);
         return Ok(cached_result);
     }
 
     #[cfg(feature = "otel")]
-    tracing::Span::current().record("cache.hit", false);
+    tracing::Span::current().record(crate::telemetry::conventions::CACHE_HIT, false);
 
     let extraction_config = output_format.as_ref().map(|fmt| ExtractionConfig {
         output_format: fmt.clone(),
         ..Default::default()
     });
 
-    let result = perform_ocr_source(
-        image_bytes,
-        config,
-        api_pool,
-        extraction_config.as_ref(),
-        &models,
-        policy,
-    )?;
+    let (result, observations) = ReadObservations::recording(|| {
+        perform_ocr_source(
+            image_bytes,
+            config,
+            api_pool,
+            extraction_config.as_ref(),
+            &models,
+            policy,
+        )
+    });
+    let result = result?;
 
-    if config.use_cache && !crate::core::extractor::cacheability::ocr_stop_requested() {
+    // A failed detection can succeed next time, so its unrotated read is not kept. ~keep
+    let orientation_failed = result
+        .metadata
+        .contains_key(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY);
+    if orientation_failed {
+        crate::core::extractor::cacheability::block_outer_result_publication();
+    }
+    if config.use_cache && !orientation_failed && !crate::core::extractor::cacheability::ocr_stop_requested() {
         models.if_result_current(config, || {
             let cache = cache.clone();
             let result = result.clone();
             crate::core::extractor::cacheability::defer_ocr_cache_write(move || {
-                if let Err(error) = cache.set_cached_result(&image_hash, "tesseract", &config_str, output_format.as_ref(), &result) {
+                let format = output_format.as_ref();
+                let stored =
+                    cache.set_cached_read(&image_hash, "tesseract", &config_str, format, &result, &observations);
+                if let Err(error) = stored {
                     tracing::warn!(%error, "Failed to cache the OCR result; the next identical request will re-run OCR");
                 }
             });
@@ -4651,7 +4705,11 @@ fn process_source_resolved(
 }
 
 fn block_outer_cache_for_retry(result: &OcrExtractionResult) {
-    if result.metadata.contains_key(script_retry::METADATA_KEY) {
+    if result.metadata.contains_key(script_retry::METADATA_KEY)
+        || result
+            .metadata
+            .contains_key(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+    {
         crate::core::extractor::cacheability::block_outer_result_publication();
     }
 }
@@ -7911,6 +7969,86 @@ mod tests {
         );
     }
 
+    /// A cached read over `acceleration`, or `None` without an English Tesseract.
+    #[cfg(auto_rotate)]
+    fn auto_rotated_read(
+        cache: &OcrCache,
+        api_pool: &Arc<TesseractApiPool>,
+        acceleration: &crate::core::config::acceleration::AccelerationConfig,
+    ) -> Option<OcrExtractionResult> {
+        let api = xberg_tesseract::TesseractAPI::new().ok()?;
+        api.init("", "eng").ok()?;
+        let config = TesseractConfig {
+            output_format: "text".to_string(),
+            enable_table_detection: false,
+            auto_rotate: true,
+            use_cache: true,
+            ..TesseractConfig::default()
+        };
+        let read = || process_image_with_cache(&tiny_test_png_bytes(), &config, cache, api_pool, None);
+        let result =
+            crate::doc_orientation::detector::ORIENTATION_ACCELERATION.sync_scope(Some(acceleration.clone()), read);
+        Some(result.expect("OCR on a valid image must succeed"))
+    }
+
+    #[cfg(auto_rotate)]
+    fn cuda_device(device_id: u32) -> crate::core::config::acceleration::AccelerationConfig {
+        crate::core::config::acceleration::AccelerationConfig {
+            provider: crate::core::config::acceleration::ExecutionProviderType::Cuda,
+            device_id,
+        }
+    }
+
+    #[cfg(auto_rotate)]
+    #[test]
+    #[serial_test::serial]
+    fn a_cached_read_is_not_shared_between_orientation_accelerations() {
+        use crate::doc_orientation::detector::{clear_tesseract_detectors, install_upright_tesseract_detector};
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let cache_dir = tempdir().unwrap();
+        let cache = OcrCache::new(Some(cache_dir.path().to_path_buf())).unwrap();
+        let api_pool = TesseractApiPool::new();
+
+        let first = install_upright_tesseract_detector(&cuda_device(11));
+        if auto_rotated_read(&cache, &api_pool, &cuda_device(11)).is_none() {
+            return;
+        }
+        auto_rotated_read(&cache, &api_pool, &cuda_device(11)).expect("Tesseract is available");
+        assert_eq!(first.load(SeqCst), 1, "the repeated read must come from the cache");
+
+        let second = install_upright_tesseract_detector(&cuda_device(12));
+        auto_rotated_read(&cache, &api_pool, &cuda_device(12)).expect("Tesseract is available");
+        assert_eq!(second.load(SeqCst), 1);
+        clear_tesseract_detectors();
+    }
+
+    #[cfg(auto_rotate)]
+    #[test]
+    #[serial_test::serial]
+    fn a_read_whose_orientation_detection_failed_is_not_cached() {
+        use crate::doc_orientation::detector::{clear_tesseract_detectors, install_counting_tesseract_detector};
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let cache_dir = tempdir().unwrap();
+        let cache = OcrCache::new(Some(cache_dir.path().to_path_buf())).unwrap();
+        let api_pool = TesseractApiPool::new();
+
+        let runs = install_counting_tesseract_detector(&cuda_device(13));
+        let Some(first) = auto_rotated_read(&cache, &api_pool, &cuda_device(13)) else {
+            return;
+        };
+        assert_eq!(
+            first.metadata.get("auto_rotate_failed"),
+            Some(&serde_json::Value::Bool(true))
+        );
+        auto_rotated_read(&cache, &api_pool, &cuda_device(13)).expect("Tesseract is available");
+
+        assert_eq!(runs.load(SeqCst), 2);
+        assert_eq!(cache.get_stats().unwrap().total_files, 0);
+        clear_tesseract_detectors();
+    }
+
     /// Copies a real, working `eng.traineddata` (resolved the same way production OCR does)
     /// into a fresh temp directory, so tests can build two DIFFERENT resolved tessdata
     /// directories that both OCR successfully, without depending on any specific host path.
@@ -8015,6 +8153,80 @@ mod tests {
             stats.total_files, 1,
             "two calls resolving to the same tessdata directory must share one cache entry, \
              not write a second"
+        );
+    }
+
+    #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    #[serial]
+    async fn an_observed_read_is_identical_with_the_cache_cold_warm_and_off() {
+        use crate::ocr::preprocessing::geometry_evidence::observe_with_word_inventory;
+
+        let dir = tempdir().unwrap();
+        let cache = OcrCache::new(Some(dir.path().to_path_buf())).unwrap();
+        let pool = TesseractApiPool::new();
+        let image = include_bytes!("../../../tests/fixtures/ocr_dot_leader_2503/20.png");
+        let read = async |use_cache: bool| {
+            // An explicit policy binarizes and deskews, which is what records the evidence. ~keep
+            let config = TesseractConfig {
+                psm: crate::ocr::types::PSMMode::SingleBlock as u8,
+                use_cache,
+                preprocessing: Some(Default::default()),
+                ..Default::default()
+            };
+            let (result, scale_only, inventory) = observe_with_word_inventory(async {
+                process_image_with_cache(
+                    image,
+                    &config,
+                    &cache,
+                    &pool,
+                    Some(crate::core::config::OutputFormat::Plain),
+                )
+                .unwrap()
+            })
+            .await;
+            (
+                result.content,
+                scale_only,
+                inventory.map(|inventory| (inventory.count, inventory.skipped)),
+            )
+        };
+        let uncached = read(false).await;
+        let cold = read(true).await;
+        assert_eq!(cache.get_stats().unwrap().total_files, 1);
+        let entry = std::fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
+        let written = filetime::FileTime::from_unix_time(filetime::FileTime::now().unix_seconds() - 60, 0);
+        filetime::set_file_mtime(&entry, written).unwrap();
+        let warm = read(true).await;
+        let after = filetime::FileTime::from_last_modification_time(&std::fs::metadata(&entry).unwrap());
+        assert_eq!(after, written, "the warm read comes from the cache");
+        assert!(uncached.1, "an unrotated read is certified as scale-only");
+        assert_eq!(cold, uncached);
+        assert_eq!(warm, uncached);
+    }
+
+    #[test]
+    #[serial]
+    fn a_turned_page_only_read_does_not_take_an_upright_page_from_the_cache() {
+        let dir = tempdir().unwrap();
+        let cache = OcrCache::new(Some(dir.path().to_path_buf())).unwrap();
+        let pool = TesseractApiPool::new();
+        let image = include_bytes!("../../../tests/fixtures/ocr_dot_leader_2503/20.png");
+        let config = TesseractConfig {
+            use_cache: true,
+            ..Default::default()
+        };
+        let read = || process_image_with_cache(image, &config, &cache, &pool, None);
+        read().expect("a plain read fills the cache");
+        let turned_only = crate::ocr::processor::TURNED_PAGE_ONLY.sync_scope(true, read);
+        assert_eq!(
+            turned_only
+                .map(|result| result.content)
+                .map_err(|error| error.to_string()),
+            Err(
+                OcrError::ProcessingFailed("the page is upright, so it is not read a second time".to_string())
+                    .to_string()
+            )
         );
     }
 

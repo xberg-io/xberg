@@ -1,15 +1,17 @@
 use super::*;
 
+pub(super) fn build_document(doc: &WpdDocument) -> InternalDocument {
+    build_wordperfect_internal_document(doc, SecurityBudget::from_config(&ExtractionConfig::default()))
+        .expect("document within the default limits")
+}
+
 #[test]
 fn test_wordperfect_extractor_plugin_interface() {
     let extractor = WordPerfectExtractor::new();
     assert_eq!(extractor.name(), "wordperfect-extractor");
     assert_eq!(extractor.version(), env!("CARGO_PKG_VERSION"));
     assert_eq!(extractor.priority(), 50);
-    assert_eq!(
-        extractor.supported_mime_types(),
-        &["application/vnd.wordperfect", "application/wordperfect"]
-    );
+    assert_eq!(extractor.supported_mime_types(), &["application/vnd.wordperfect"]);
 }
 
 #[test]
@@ -39,7 +41,7 @@ fn test_build_document_simple_paragraph_with_bold() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     assert_eq!(internal_doc.elements.len(), 1);
     let elem = &internal_doc.elements[0];
     assert_eq!(elem.text, "Hello world");
@@ -61,7 +63,7 @@ fn test_build_document_heading() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     assert_eq!(internal_doc.elements.len(), 1);
     assert_eq!(
         internal_doc.elements[0].kind,
@@ -94,7 +96,7 @@ fn test_build_document_list() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     use crate::types::internal::ElementKind;
     assert_eq!(internal_doc.elements[0].kind, ElementKind::ListStart { ordered: true });
     assert_eq!(internal_doc.elements[1].kind, ElementKind::ListItem { ordered: true });
@@ -146,7 +148,7 @@ fn test_build_document_table() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     use crate::types::internal::ElementKind;
     assert_eq!(internal_doc.elements.len(), 1);
     assert!(matches!(internal_doc.elements[0].kind, ElementKind::Table { .. }));
@@ -176,7 +178,7 @@ fn test_build_document_footnote() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     use crate::types::internal::ElementKind;
 
     let ref_elem = internal_doc
@@ -204,7 +206,7 @@ fn test_build_document_footnote() {
 const NOTE_BODY: &str = "The determination coefficient R2 equals 0.87; café.";
 
 fn document_with_note(endnote: bool) -> InternalDocument {
-    build_wordperfect_internal_document(&WpdDocument {
+    build_document(&WpdDocument {
         events: vec![
             WpdEvent::Text("Before the note.".to_string()),
             WpdEvent::NoteStart { endnote },
@@ -300,7 +302,7 @@ fn test_build_document_header_and_footer_are_bracketed() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
 
     let header = internal_doc
         .elements
@@ -335,7 +337,7 @@ fn test_build_document_aside_tagged_and_kept_separate() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
 
     let aside = internal_doc
         .elements
@@ -365,7 +367,7 @@ fn test_build_document_metadata() {
         },
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     assert_eq!(internal_doc.metadata.title.as_deref(), Some("My Doc"));
     assert_eq!(internal_doc.metadata.authors, Some(vec!["Jane Doe".to_string()]));
     assert_eq!(internal_doc.metadata.subject.as_deref(), Some("A subject"));
@@ -391,7 +393,7 @@ fn test_formatting_spanning_a_footnote_anchor_is_preserved() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     let before = internal_doc
         .elements
         .iter()
@@ -433,7 +435,7 @@ fn test_table_cell_inline_formatting_rendered_as_markdown() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     assert_eq!(internal_doc.tables.len(), 1);
     assert_eq!(internal_doc.tables[0].cells, vec![vec!["**Hi**".to_string()]]);
 }
@@ -459,7 +461,7 @@ fn test_whitespace_list_item_does_not_leak_into_next_element() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     let hello = internal_doc
         .elements
         .iter()
@@ -502,7 +504,7 @@ fn test_nested_table_does_not_destroy_outer_table() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     assert_eq!(internal_doc.tables.len(), 1, "outer table must not be lost");
     assert!(internal_doc.tables[0].cells[0][0].contains("outer"));
 }
@@ -532,7 +534,7 @@ fn test_footnote_inside_table_cell_does_not_reorder_before_table() {
         metadata: WpdMetadata::default(),
     };
 
-    let internal_doc = build_wordperfect_internal_document(&doc);
+    let internal_doc = build_document(&doc);
     assert_eq!(internal_doc.tables.len(), 1);
     assert!(
         !internal_doc.elements.iter().any(|e| e.kind == ElementKind::FootnoteRef),
@@ -576,7 +578,7 @@ fn wordperfect_header_and_footer_text_renders_only_when_the_content_filter_inclu
     };
     for format in [OutputFormat::Markdown, OutputFormat::Plain] {
         for (headers, footers) in [(true, true), (true, false), (false, true), (false, false)] {
-            let mut internal = build_wordperfect_internal_document(&doc);
+            let mut internal = build_document(&doc);
             internal.apply_furniture_filter(&ContentFilterConfig {
                 include_headers: headers,
                 include_footers: footers,
@@ -606,7 +608,7 @@ fn wordperfect_header_and_footer_text_is_not_rendered_by_default() {
         metadata: WpdMetadata::default(),
     };
     let content = crate::extraction::derive::derive_extraction_result(
-        build_wordperfect_internal_document(&doc),
+        build_document(&doc),
         false,
         crate::core::config::OutputFormat::Plain,
     )
@@ -708,7 +710,7 @@ fn wordperfect_repeated_header_is_emitted_once_and_a_header_table_takes_the_head
         ],
         metadata: WpdMetadata::default(),
     };
-    let internal = build_wordperfect_internal_document(&doc);
+    let internal = build_document(&doc);
     let headers: Vec<_> = internal
         .elements
         .iter()
@@ -760,7 +762,7 @@ fn wordperfect_header_table_keeps_its_place_among_the_header_paragraphs() {
         ],
         metadata: WpdMetadata::default(),
     };
-    let internal = build_wordperfect_internal_document(&doc);
+    let internal = build_document(&doc);
     let order: Vec<bool> = internal
         .elements
         .iter()
@@ -835,4 +837,109 @@ async fn extract_path_enforces_the_size_limit_and_reports_a_missing_file() {
         )
         .await;
     assert!(matches!(missing, Err(crate::XbergError::Io(_))));
+}
+
+/// A table whose first cell holds `text`, followed by `rows` rows that the cell covers.
+fn covered_rows_document(text: &str, col_span: u32, rows: usize) -> WpdDocument {
+    let mut events = vec![
+        WpdEvent::TableStart,
+        WpdEvent::RowStart { header: false },
+        WpdEvent::CellStart {
+            column: 0,
+            col_span,
+            row_span: 1,
+        },
+        WpdEvent::Text(text.to_string()),
+        WpdEvent::CellEnd,
+        WpdEvent::RowEnd,
+    ];
+    for _ in 0..rows {
+        events.extend([
+            WpdEvent::RowStart { header: false },
+            WpdEvent::CoveredCell { column: 0 },
+            WpdEvent::RowEnd,
+        ]);
+    }
+    events.push(WpdEvent::TableEnd);
+    WpdDocument {
+        events,
+        metadata: WpdMetadata::default(),
+    }
+}
+
+fn limited_to(max_content_size: usize) -> ExtractionConfig {
+    ExtractionConfig {
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_content_size,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn should_stop_when_covered_cells_repeat_more_text_than_the_content_limit() {
+    for document in [
+        covered_rows_document("0123456789", 1, 11),
+        covered_rows_document("0123456789", 12, 0),
+    ] {
+        let error = finish_wordperfect_document(&document, "application/vnd.wordperfect", &limited_to(100))
+            .expect_err("110 repeated bytes exceed the limit");
+
+        assert!(error.to_string().contains("Content too large"), "{error}");
+    }
+}
+
+#[test]
+fn should_repeat_covered_cell_text_up_to_the_content_limit() {
+    let document = covered_rows_document("0123456789", 1, 10);
+
+    let internal = finish_wordperfect_document(&document, "application/vnd.wordperfect", &limited_to(100))
+        .expect("100 repeated bytes are within the limit");
+
+    assert_eq!(internal.tables[0].cells, vec![vec!["0123456789".to_string()]; 11]);
+}
+
+#[test]
+fn should_charge_spanned_cell_copies_before_making_them() {
+    let mut budget = SecurityBudget::from_config(&limited_to(100));
+    let mut table = TableBuilder::default();
+    table.start_cell(12);
+    table.cell_ctx.append("0123456789");
+
+    let error = table
+        .end_cell(&mut budget)
+        .expect_err("110 repeated bytes exceed the limit");
+
+    assert!(error.to_string().contains("Content too large"), "{error}");
+    assert_eq!(table.current_row, Vec::<String>::new());
+}
+
+#[test]
+fn should_render_cell_markers_closing_before_opening_at_one_position() {
+    let annotation = |start, end, kind| TextAnnotation { start, end, kind };
+    let annotations = [
+        annotation(2, 4, AnnotationKind::Italic),
+        annotation(0, 2, AnnotationKind::Bold),
+    ];
+
+    assert_eq!(annotations_to_markdown("abcde", &annotations), "**ab***cd*e");
+}
+
+#[test]
+fn should_render_a_cell_with_many_formatting_runs() {
+    let runs = 100_000u32;
+    let text = "ab".repeat(runs as usize);
+    let annotations: Vec<TextAnnotation> = (0..runs)
+        .map(|run| TextAnnotation {
+            start: run * 2,
+            end: run * 2 + 1,
+            kind: AnnotationKind::Bold,
+        })
+        .collect();
+
+    assert_eq!(
+        annotations_to_markdown(&text, &annotations),
+        "**a**b".repeat(runs as usize)
+    );
 }

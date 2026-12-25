@@ -19,7 +19,7 @@ use helpers::extract_bytes_document_blocking;
 use std::sync::Arc;
 use xberg::ExtractedDocument;
 use xberg::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 
 /// Page size in points.
 const PAGE_PT: u32 = 200;
@@ -179,7 +179,7 @@ fn per_page_config(with_pipeline: bool) -> ExtractionConfig {
 fn extract(render: RenderOutcome, config: &ExtractionConfig) -> ExtractedDocument {
     let pdf = pdf_with_image_on_page_two();
     let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(StubBackend { render })).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(StubBackend { render })).expect("the stub backend registers");
     let result = extract_bytes_document_blocking(&pdf, "application/pdf", config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     result.expect("the retry must recover the page, so extraction must not error")

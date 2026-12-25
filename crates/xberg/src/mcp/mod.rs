@@ -32,10 +32,14 @@ mod format;
 mod params;
 pub(crate) mod prompts;
 pub(crate) mod resources;
+mod roots;
 pub(crate) mod schema;
 mod server;
 
-pub use allowed_hosts::{MCP_ALLOWED_HOSTS_ENV, read_mcp_allowed_hosts_from_file, resolve_extra_allowed_hosts};
+pub use crate::core::mcp_config::McpConfig;
+pub use allowed_hosts::{
+    MCP_ALLOWED_HOSTS_ENV, read_mcp_allowed_hosts_from_file, read_mcp_config_from_file, resolve_extra_allowed_hosts,
+};
 
 #[allow(unused_imports)]
 pub use server::start_mcp_server;
@@ -45,7 +49,12 @@ pub use server::start_mcp_server_http;
 #[cfg(feature = "mcp-http")]
 #[allow(unused_imports)]
 pub use server::start_mcp_server_http_with_config;
+#[cfg(feature = "mcp-http")]
+#[allow(unused_imports)]
+pub use server::start_mcp_server_http_with_settings;
 #[allow(unused_imports)]
 pub use server::start_mcp_server_with_config;
+#[allow(unused_imports)]
+pub use server::start_mcp_server_with_settings;
 
-pub use params::{CacheWarmParams, DetectMimeTypeParams, ExtractBatchParams, ExtractParams};
+pub use params::{CacheWarmParams, DetectMimeTypeParams, ExtractBatchParams, ExtractParams, ResponseFormat};

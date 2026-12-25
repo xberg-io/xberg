@@ -7,8 +7,8 @@ packaged and compiled standalone from its tarball at default features, under
 so crates depending on unpublished workspace versions resolve them from cargo's local overlay
 instead of crates.io.
 
-The crate list is read from the publish-crates step in `.github/workflows/publish.yaml`, so this
-check and the release cannot disagree on what ships.
+The crate list is read from `env.PUBLISH_CRATES` in `.github/workflows/publish.yaml`, which the
+publish-crates job consumes, so this check and the release cannot disagree on what ships.
 """
 
 from __future__ import annotations
@@ -23,9 +23,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PUBLISH_WORKFLOW = REPO_ROOT / ".github/workflows/publish.yaml"
-PUBLISH_CRATES_STEP = re.compile(
-    r"uses: xberg-io/actions/publish-crates@\S+\s+with:\s+crates:\s*(?P<crates>[^\n]+)",
-)
+PUBLISH_CRATES_ENV = re.compile(r"(?m)^  PUBLISH_CRATES: >-\n(?P<crates>(?:    [^\n]*\n)+)")
 DEPENDENCY_SECTION = re.compile(r"^\[(?:target\..+\.)?(?:dev-|build-)?dependencies\]\s*$")
 PATH_DEP_START = re.compile(r"""^\s*[A-Za-z0-9_-]+\s*=\s*\{""")
 PATH_VALUE = re.compile(r"""path\s*=\s*"[^"]*\"""")
@@ -33,9 +31,9 @@ VERSION_KEY = re.compile(r"(?<![\w-])(?:version|workspace)\s*=")
 
 
 def publish_crates() -> list[str]:
-    match = PUBLISH_CRATES_STEP.search(PUBLISH_WORKFLOW.read_text(encoding="utf-8"))
+    match = PUBLISH_CRATES_ENV.search(PUBLISH_WORKFLOW.read_text(encoding="utf-8"))
     if match is None:
-        sys.exit(f"error: no publish-crates `crates:` input found in {PUBLISH_WORKFLOW}")
+        sys.exit(f"error: no `env.PUBLISH_CRATES` list found in {PUBLISH_WORKFLOW}")
     return match.group("crates").split()
 
 

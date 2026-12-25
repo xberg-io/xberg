@@ -143,6 +143,8 @@ impl PdfDocument {
             return Ok(vertical);
         }
         let text = self.assemble_text_from_spans(page_index, base_spans, options, &Default::default())?;
+        // Table and path recovery during assembly may have skipped work that was only cancelled. ~keep
+        self.limits().check_interrupt()?;
         Ok(Self::apply_mixed_rtl_line_pass(text))
     }
 
@@ -432,6 +434,8 @@ impl PdfDocument {
             // converters (to_markdown, to_html) opt in to text-only spatial fallback. ~keep
             self.extract_page_tables(page_index, &base_spans, options, false)
         });
+        // Table detection drops what it cannot read, a cancelled read included. ~keep
+        self.limits().check_interrupt()?;
         // Dominant text-matrix rotation (a landscape table typeset on a
         // portrait page): the row-major assembler groups lines in the
         // portrait frame and interleaves every rotated row. Assemble such
@@ -1429,6 +1433,7 @@ impl PdfDocument {
             }
             match self.extract_text(i) {
                 Ok(text) => result.push_str(&text),
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(error) => {
                     tracing::warn!(target: LOG_TARGET,
                         page_index = i,

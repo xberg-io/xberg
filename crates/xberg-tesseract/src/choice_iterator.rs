@@ -2,13 +2,15 @@ use crate::api::TesseractAPI;
 use crate::error::{Result, TesseractError};
 use crate::native_iterator::NativeIterator;
 use std::ffi::CStr;
-use std::os::raw::{c_char, c_float, c_int, c_void};
+use std::os::raw::{c_char, c_float, c_void};
 
 /// Owns a native choice iterator allocation, created by [`ResultIterator::choices`](crate::ResultIterator::choices).
 ///
 /// It borrows the [`TesseractAPI`](crate::TesseractAPI) that produced the source iterator and
 /// reads the same recognition result: once the engine replaces that result, every query returns
 /// [`TesseractError::StaleIterator`]. Choice text is copied before the engine lock is released.
+///
+/// xberg does not use it. It is public for the crate's native ownership tests.
 pub struct ChoiceIterator<'api> {
     inner: NativeIterator<'api>,
 }
@@ -25,17 +27,6 @@ impl<'api> ChoiceIterator<'api> {
             // SAFETY: forwarded from this function's contract. ~keep
             inner: unsafe { NativeIterator::new(api, epoch, raw) },
         }
-    }
-
-    /// Gets the next choice.
-    ///
-    /// # Returns
-    ///
-    /// Returns `true` if the next choice is successful, otherwise returns `false`.
-    pub fn next(&self) -> Result<bool> {
-        let handle = self.inner.lock()?;
-        // SAFETY: The guard serializes advancement on a live choice iterator whose source word is still valid. ~keep
-        Ok(unsafe { TessChoiceIteratorNext(*handle) != 0 })
     }
 
     /// Gets the UTF-8 text for the current choice.
@@ -81,7 +72,6 @@ impl Drop for ChoiceIterator<'_> {
 
 ffi_extern! {
     fn TessChoiceIteratorDelete(handle: *mut c_void);
-    fn TessChoiceIteratorNext(handle: *mut c_void) -> c_int;
     fn TessChoiceIteratorGetUTF8Text(handle: *mut c_void) -> *const c_char;
     fn TessChoiceIteratorConfidence(handle: *mut c_void) -> c_float;
 }

@@ -4,6 +4,7 @@
 //! configuration options for the extraction process.
 
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use super::super::acceleration::AccelerationConfig;
 use super::super::content_filter::ContentFilterConfig;
@@ -16,6 +17,7 @@ use super::file_config::FileExtractionConfig;
 use super::types::{
     ImageExtractionConfig, LanguageDetectionConfig, MimeDetectionPolicy, TokenReductionOptions, UrlExtractionConfig,
 };
+use crate::plugins::set::{PluginSet, default_plugin_set};
 
 /// Main extraction configuration.
 ///
@@ -41,8 +43,8 @@ pub struct ExtractionConfig {
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
     pub mime_detection_policy: MimeDetectionPolicy,
 
-    /// Enable caching of extraction results
-    #[serde(default = "default_true")]
+    /// Cache extraction and OCR results. Off by default, so nothing is written to disk unless asked.
+    #[serde(default)]
     pub use_cache: bool,
 
     /// Enable quality post-processing
@@ -150,7 +152,6 @@ pub struct ExtractionConfig {
     pub images: Option<ImageExtractionConfig>,
 
     /// PDF-specific options (None = use defaults)
-    #[cfg(feature = "pdf")]
     #[serde(default)]
     pub pdf_options: Option<super::super::pdf::PdfConfig>,
 
@@ -167,9 +168,8 @@ pub struct ExtractionConfig {
     pub pages: Option<PageConfig>,
 
     /// Keyword extraction configuration (None = no keyword extraction)
-    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
     #[serde(default)]
-    pub keywords: Option<crate::keywords::KeywordConfig>,
+    pub keywords: Option<crate::core::config::KeywordConfig>,
 
     /// Post-processor configuration (None = use defaults)
     #[serde(default)]
@@ -185,41 +185,40 @@ pub struct ExtractionConfig {
 
     /// Styled HTML output configuration.
     ///
-    /// When set alongside `output_format = OutputFormat::Html`, the extraction
-    /// pipeline uses [`StyledHtmlRenderer`](crate::rendering::StyledHtmlRenderer)
-    /// which emits stable `kb-*` CSS class hooks on every structural element
-    /// and optionally embeds theme CSS or user-supplied CSS in a `<style>` block.
+    /// When set alongside `output_format = OutputFormat::Html`, the HTML body
+    /// gets `kb-*` CSS class hooks and a wrapper, with theme CSS or
+    /// user-supplied CSS in an optional `<style>` block.
     ///
-    /// When `None`, the existing plain comrak-based HTML renderer is used.
-    #[cfg(feature = "html")]
+    /// When `None`, the HTML has no classes, wrapper or CSS.
     #[serde(default)]
     pub html_output: Option<crate::core::config::html_output::HtmlOutputConfig>,
 
     /// Default per-file timeout in seconds for batch extraction.
     ///
     /// When set, each file in a batch will be canceled after this duration
-    /// unless overridden by [`FileExtractionConfig::timeout_secs`].
+    /// unless overridden by [`FileExtractionConfig::extraction_timeout_secs`].
     ///
-    /// Defaults to `Some(600)` (10 minutes) to prevent pathological files
+    /// Defaults to `600` (10 minutes) to prevent pathological files
     /// (e.g. deeply nested archives, documents with millions of cells) from
     /// running indefinitely and exhausting caller resources, while still
     /// giving slow paths (VLM-based OCR, large scanned documents) enough
-    /// headroom to finish. Set to `None` to disable the timeout for trusted
+    /// headroom to finish. Set to `0` to disable the timeout for trusted
     /// input or long-running workloads.
     ///
     /// A PDF that hits the limit while reading pages returns the pages it
     /// finished with a `timeout` processing warning naming the first unread
     /// page, and may run up to 10 s past the limit. Otherwise (other formats,
-    /// or a PDF that does not return in time) the extraction fails with a
-    /// timeout error, which also cancels the caller's cancellation token.
+    /// or a PDF that does not return in time) the input fails with a timeout
+    /// error. The caller's cancellation token and the other inputs are not
+    /// cancelled.
     #[serde(default = "ExtractionConfig::default_extraction_timeout")]
-    pub extraction_timeout_secs: Option<u64>,
+    pub extraction_timeout_secs: u64,
 
     /// Maximum concurrent document extractions in batch operations.
     ///
     /// This is a ceiling within the configured total thread budget, not an
     /// independent pool size. When unset, the scheduler derives document and
-    /// per-document concurrency from `ConcurrencyConfig::max_threads`.
+    /// per-document concurrency from the thread budget.
     #[serde(default)]
     pub max_concurrent_extractions: Option<usize>,
 
@@ -334,24 +333,21 @@ pub struct ExtractionConfig {
     /// via ONNX Runtime. For PDFs, layout hints override paragraph classification
     /// in the markdown pipeline. For images, per-region OCR is performed with
     /// markdown formatting based on detected layout classes.
-    /// Requires the `layout-detection` feature to run inference; the field is
-    /// present whenever the `layout-types` feature is active (which includes
-    /// `layout-detection` as well as the no-ORT target groups).
-    #[cfg(feature = "layout-types")]
+    /// The field exists in every build. Validation rejects it unless the build has
+    /// `layout-detection`, which runs inference, or the no-ORT `layout-types`.
     #[serde(default)]
     pub layout: Option<super::super::layout::LayoutDetectionConfig>,
 
     /// Transcription (speech-to-text) configuration for audio/video files.
     ///
     /// When set and `enabled`, files with audio/video MIME types (mp3, mp4,
-    /// m4a, wav, webm, etc.) are routed to the Whisper-based transcription
+    /// m4a, wav, ogg, opus, webm, mpeg) are routed to the Whisper-based transcription
     /// pipeline. The actual heavy dependencies are only active under the
     /// `transcription` feature; the field is visible under `transcription-types`
     /// (including on WASM and Android targets that use the no-ORT preset).
     ///
     /// Default: `None` (transcription disabled). This is an additive,
     /// non-breaking change.
-    #[cfg(feature = "transcription-types")]
     #[serde(default)]
     pub transcription: Option<super::super::transcription::TranscriptionConfig>,
 
@@ -398,17 +394,25 @@ pub struct ExtractionConfig {
 
     /// Cache namespace for tenant isolation.
     ///
-    /// When set, cache entries are stored under `{cache_dir}/{namespace}/`.
-    /// Must be alphanumeric, hyphens, or underscores only (max 64 chars).
-    /// Different namespaces have isolated cache spaces on the same filesystem.
+    /// When set, cache entries are stored under `{cache_dir}/{namespace}/`, so different
+    /// namespaces have isolated cache spaces on the same filesystem. A namespace is 1 to 128
+    /// ASCII letters, digits, `-`, `_` or `.`, and does not start with `.`; anything else is a
+    /// validation error.
+    ///
+    /// Scopes the extraction result cache only. The OCR result cache has no namespace.
+    /// REST and MCP requests cannot set it; set it in the server's config.
     #[serde(default)]
     pub cache_namespace: Option<String>,
 
     /// Per-request cache TTL in seconds.
     ///
     /// Overrides the global `max_age_days` for this specific extraction.
-    /// When `0`, caching is completely skipped (no read or write).
+    /// When `0`, caching is completely skipped (no read or write), including the OCR result cache.
     /// When `None`, the global TTL applies.
+    ///
+    /// A non-zero value applies to the extraction result cache only; the OCR result cache has no
+    /// per-request TTL. The disk cache also deletes entries older than 30 days, so a longer value
+    /// does not keep them.
     #[serde(default)]
     pub cache_ttl_secs: Option<u64>,
 
@@ -438,14 +442,6 @@ pub struct ExtractionConfig {
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
     pub geojson: Option<super::super::geojson::GeoJsonExtractionConfig>,
 
-    /// Concurrency limits for constrained environments (None = use defaults).
-    ///
-    /// Controls Rayon thread pool size, ONNX Runtime intra-op threads, and the
-    /// combined document/inner-task budget for batch extraction. See
-    /// [`crate::core::config::ConcurrencyConfig`] for details.
-    #[serde(default)]
-    pub concurrency: Option<super::super::concurrency::ConcurrencyConfig>,
-
     /// URL ingestion and crawl configuration.
     #[serde(default)]
     pub url: UrlExtractionConfig,
@@ -459,7 +455,6 @@ pub struct ExtractionConfig {
     ///
     /// When set, enables code file extraction using tree-sitter parsers.
     /// Controls grammar download behavior and code analysis options.
-    #[cfg(feature = "tree-sitter")]
     #[serde(default)]
     pub tree_sitter: Option<super::super::tree_sitter::TreeSitterConfig>,
 
@@ -534,75 +529,24 @@ pub struct ExtractionConfig {
     /// `final_view` renders what a reader sees in the saved workbook instead of
     /// the raw saved cells; see [`SpreadsheetConfig`](super::super::extraction::SpreadsheetConfig).
     //
-    // Keep this field last: generated bindings build positional constructors in field
-    // order, so inserting a field before it would shift every later argument.
     #[serde(default)]
     pub spreadsheet_options: Option<super::types::SpreadsheetConfig>,
 
-    /// Cooperative cancellation handle (`None` = no caller-initiated cancellation).
+    /// Write HTML that the source document carries as raw blocks into HTML output as it is.
     ///
-    /// Deprecated for callers: pass the token per call through
-    /// [`ExtractOptions::with_cancel`](crate::cancellation::ExtractOptions::with_cancel). The engine
-    /// still carries the token here inside one call, for per-call tokens and extraction timeouts.
-    /// This field remains excluded from serialization and Alef-generated language bindings.
-    #[serde(skip)]
-    #[cfg_attr(alef, alef(skip))]
-    #[deprecated(
-        since = "2.0.0",
-        note = "pass the token per call through `ExtractOptions::with_cancel`; the field is removed in 3.0"
-    )]
-    pub cancel_token: Option<crate::cancellation::CancellationToken>,
+    /// Default `false`: HTML output escapes source markup. Enable it only for trusted
+    /// documents. A server operator sets it; request configs may not.
+    //
+    // Add new fields after this one: generated bindings build positional constructors in field
+    // order, so inserting a field would shift every later argument.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub allow_raw_html: bool,
 
-    #[doc(hidden)]
+    /// Engine state of the call this configuration runs in; not configuration.
     #[serde(skip)]
     #[cfg_attr(alef, alef(skip))]
-    pub pdf_region_ocr_calls: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
-
-    /// Work budget shared by every level of a nested archive extraction, installed by the
-    /// outermost archive extractor and inherited through the config each child is
-    /// extracted with, so `security_limits` bound the whole recursion rather than each
-    /// container separately. Internal state, not configuration.
-    #[doc(hidden)]
-    #[serde(skip)]
-    #[cfg_attr(alef, alef(skip))]
-    pub archive_budget: Option<std::sync::Arc<crate::extractors::security::ArchiveBudget>>,
-
-    /// Page allowance of automatic VLM escalation for one document, installed by the PDF and
-    /// image extractors from `ocr.vlm_escalation_max_pages` and inherited through the config each
-    /// OCR pass, retry and layout-region read of the document runs with. Internal state, not
-    /// configuration.
-    #[doc(hidden)]
-    #[serde(skip)]
-    #[cfg_attr(alef, alef(skip))]
-    pub vlm_escalation_budget: Option<std::sync::Arc<crate::extractors::security::VlmEscalationBudget>>,
-
-    /// Rust-only callback run before automatic mixed PDF OCR page rasterization with each page's
-    /// planned width and height in pixels.
-    ///
-    /// Return [`crate::core::config::RenderAdmissionDecision::Skip`] to omit the page from OCR
-    /// rendering, keeping any native text it already has. `None` renders every selected page as
-    /// before. Callers that budget memory can reserve only for pages the hook admits.
-    ///
-    /// Excluded from serialization and generated language bindings.
-    #[serde(skip)]
-    #[cfg_attr(alef, alef(skip))]
-    pub render_admission_hook: Option<super::super::render_admission::RenderAdmissionHook>,
-
-    /// Transient source-filename hint for extension-based language detection.
-    ///
-    /// Set internally during extraction (from `ExtractInput::filename` or a
-    /// downloaded document's filename) so extractors such as the tree-sitter
-    /// code extractor can fall back to extension-based detection when
-    /// content-based detection (e.g. shebang) is inconclusive. Excluded from
-    /// serialization and bindings — it is not a user-facing configuration value.
-    ///
-    /// `pub` (not `pub(crate)`) so binding crates can construct `ExtractionConfig`
-    /// via struct-update syntax (`..Default::default()`); a single private field
-    /// would make that construction illegal across crates (E0451), matching the
-    /// existing `cancel_token` precedent.
-    #[serde(skip)]
-    #[cfg_attr(alef, alef(skip))]
-    pub source_name: Option<String>,
+    pub runtime: super::runtime::ExtractionRuntime,
 }
 
 impl ExtractionConfig {
@@ -637,8 +581,8 @@ impl ExtractionConfig {
     ///
     /// Public and on the type rather than a free private `fn` because generated bindings
     /// have to call it to reproduce the default, and a private one is out of their reach.
-    pub fn default_extraction_timeout() -> Option<u64> {
-        Some(600)
+    pub fn default_extraction_timeout() -> u64 {
+        600
     }
 }
 
@@ -646,7 +590,7 @@ impl Default for ExtractionConfig {
     fn default() -> Self {
         Self {
             mime_detection_policy: MimeDetectionPolicy::default(),
-            use_cache: true,
+            use_cache: false,
             enable_quality_processing: true,
             ocr: None,
             tessdata_model: None,
@@ -658,26 +602,22 @@ impl Default for ExtractionConfig {
             chunking: None,
             content_filter: None,
             images: None,
-            #[cfg(feature = "pdf")]
             pdf_options: None,
             spreadsheet_options: None,
+            allow_raw_html: false,
             token_reduction: None,
             language_detection: None,
             pages: None,
-            #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
             keywords: None,
             postprocessor: None,
             #[cfg(feature = "html")]
             html_options: None,
-            #[cfg(feature = "html")]
             html_output: None,
             extraction_timeout_secs: ExtractionConfig::default_extraction_timeout(),
             max_concurrent_extractions: None,
             security_limits: None,
             max_embedded_file_bytes: ExtractionConfig::default_max_embedded_file_bytes(),
-            #[cfg(feature = "layout-types")]
             layout: None,
-            #[cfg(feature = "transcription-types")]
             transcription: None,
             use_layout_for_markdown: false,
             result_format: crate::types::ResultFormat::Unified,
@@ -694,10 +634,8 @@ impl Default for ExtractionConfig {
             email: None,
             csv: None,
             geojson: None,
-            concurrency: None,
             url: UrlExtractionConfig::default(),
             max_archive_depth: ExtractionConfig::default_archive_depth(),
-            #[cfg(feature = "tree-sitter")]
             tree_sitter: None,
             structured_extraction: None,
             ner: None,
@@ -709,12 +647,7 @@ impl Default for ExtractionConfig {
             captioning: None,
             image_classification: None,
             qr_codes: None,
-            cancel_token: None,
-            pdf_region_ocr_calls: None,
-            archive_budget: None,
-            vlm_escalation_budget: None,
-            render_admission_hook: None,
-            source_name: None,
+            runtime: super::runtime::ExtractionRuntime::default(),
         }
     }
 }
@@ -730,6 +663,45 @@ impl ExtractionConfig {
             .as_ref()
             .and_then(|layout| layout.acceleration.as_ref())
             .or(self.acceleration.as_ref())
+    }
+
+    /// The thread budget that sizes this extraction's fan-out: the call's or engine's
+    /// `max_threads`, else the one of [`configure_runtime`](crate::configure_runtime).
+    /// It never resizes a process-wide pool.
+    // Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+    #[allow(dead_code)]
+    pub(crate) fn thread_budget(&self) -> usize {
+        self.runtime
+            .max_threads
+            .unwrap_or_else(|| crate::core::config::concurrency::resolve_thread_budget(None))
+    }
+
+    /// The plugins this extraction resolves from: the set of the engine that runs it, else the
+    /// default set.
+    pub(crate) fn plugins(&self) -> &Arc<PluginSet> {
+        match &self.runtime.plugins {
+            Some(plugins) => plugins,
+            None => default_plugin_set(),
+        }
+    }
+
+    /// The configuration for extracting the children of a container: one nesting level less,
+    /// and one archive budget that every child and every deeper level charges.
+    ///
+    /// Call it once per container and use the result for all of its children; a second call on
+    /// a configuration without a budget would start a new one.
+    // Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+    #[allow(dead_code)]
+    pub(crate) fn child_for_container(&self) -> ExtractionConfig {
+        let mut child = self.clone();
+        child.max_archive_depth = self.max_archive_depth.saturating_sub(1);
+        if child.runtime.archive_budget.is_none() {
+            let limits = self.security_limits.clone().unwrap_or_default();
+            child.runtime.archive_budget = Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+                &limits,
+            )));
+        }
+        child
     }
 
     /// Resolve layout configuration with global acceleration as its fallback.
@@ -811,9 +783,8 @@ impl ExtractionConfig {
     /// Install an internal cancellation token when a timeout is configured but no
     /// caller supplied one.
     ///
-    /// `extraction_timeout_secs` fires `token.cancel()` at every timeout call site
-    /// (`core/extractor/{file,bytes,batch}.rs`, `engine/extract_impl.rs`). Binding-
-    /// driven and CLI-driven calls generally leave `cancel_token` as `None` unless
+    /// `extraction_timeout_secs` cancels the token when the time limit is reached. Binding-
+    /// driven and CLI-driven calls generally carry no token unless
     /// a Rust caller explicitly supplies one. Without this fallback, `token.cancel()`
     /// has nothing to signal: the timeout stops *waiting* and returns
     /// `XbergError::Timeout`, but spawned extraction work can continue running to
@@ -822,16 +793,15 @@ impl ExtractionConfig {
     /// A caller-supplied token is always left untouched, so Rust callers and the
     /// REST cancellation path continue observing the same shared token.
     ///
-    /// No-op when `extraction_timeout_secs` is `None`: without an internal timeout
+    /// No-op when `extraction_timeout_secs` is `0`: without an internal timeout
     /// path there is no need to allocate a fallback token. Callers may still supply
     /// their own token for explicit cancellation.
     ///
-    /// Unconditional on target/feature: the token and its atomic operations are
-    /// available on every target, including wasm32. Timeout call sites remain gated
-    /// independently where runtime support requires it.
+    /// Gated like the time limit itself, which needs a native Tokio runtime.
+    #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
     pub(crate) fn ensure_cancel_token(&mut self) {
-        if self.extraction_timeout_secs.is_some() && self.cancel_token.is_none() {
-            self.cancel_token = Some(crate::cancellation::CancellationToken::default());
+        if self.extraction_timeout_secs > 0 && self.runtime.cancel_token.is_none() {
+            self.runtime.cancel_token = Some(crate::cancellation::CancellationToken::default());
         }
     }
 
@@ -841,6 +811,11 @@ impl ExtractionConfig {
     ///
     /// Batch-level fields (`max_concurrent_extractions`, `use_cache`, `acceleration`,
     /// `security_limits`) are never affected by overrides.
+    ///
+    /// A `Some` section replaces the base section whole. JSON overrides from the REST API, MCP
+    /// and the CLI are first merged over the base section by
+    /// [`crate::core::config::merge::merge_file_override_json`], so they keep the fields they do
+    /// not name.
     ///
     /// # Example
     ///
@@ -865,29 +840,23 @@ impl ExtractionConfig {
             ref chunking,
             ref content_filter,
             ref images,
-            #[cfg(feature = "pdf")]
             ref pdf_options,
             ref spreadsheet_options,
             ref token_reduction,
             ref language_detection,
             ref pages,
-            #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
             ref keywords,
             ref postprocessor,
             #[cfg(feature = "html")]
             ref html_options,
-            #[cfg(feature = "html")]
             ref html_output,
             ref result_format,
             ref output_format,
             ref include_document_structure,
             ref strict_parse,
-            #[cfg(feature = "layout-types")]
             ref layout,
-            #[cfg(feature = "transcription-types")]
             ref transcription,
-            ref timeout_secs,
-            #[cfg(feature = "tree-sitter")]
+            ref extraction_timeout_secs,
             ref tree_sitter,
             ref structured_extraction,
             ref url,
@@ -899,6 +868,17 @@ impl ExtractionConfig {
             ref chunk_classification,
             ref captioning,
             ref qr_codes,
+            ref image_classification,
+            ref ocr_near_empty_fallback,
+            ref ocr_scanned_page_quality_gate,
+            ref ocr_embedded_images,
+            ref escape_markdown,
+            ref table_anchors,
+            ref jupyter_cell_rendering,
+            ref apply_notebook_cell_tags,
+            ref email,
+            ref csv,
+            ref geojson,
         } = *overrides;
 
         let mut config = self.clone();
@@ -934,7 +914,6 @@ impl ExtractionConfig {
         if let Some(v) = images {
             config.images = Some(v.clone());
         }
-        #[cfg(feature = "pdf")]
         if let Some(v) = pdf_options {
             config.pdf_options = Some(v.clone());
         }
@@ -950,7 +929,6 @@ impl ExtractionConfig {
         if let Some(v) = pages {
             config.pages = Some(v.clone());
         }
-        #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
         if let Some(v) = keywords {
             config.keywords = Some(v.clone());
         }
@@ -961,7 +939,6 @@ impl ExtractionConfig {
         if let Some(v) = html_options {
             config.html_options = Some(v.clone());
         }
-        #[cfg(feature = "html")]
         if let Some(v) = html_output {
             config.html_output = Some(v.clone());
         }
@@ -977,18 +954,15 @@ impl ExtractionConfig {
         if let Some(v) = strict_parse {
             config.strict_parse = *v;
         }
-        #[cfg(feature = "layout-types")]
         if let Some(v) = layout {
             config.layout = Some(v.clone());
         }
-        #[cfg(feature = "transcription-types")]
         if let Some(v) = transcription {
             config.transcription = Some(v.clone());
         }
-        if let Some(v) = timeout_secs {
-            config.extraction_timeout_secs = Some(*v);
+        if let Some(v) = extraction_timeout_secs {
+            config.extraction_timeout_secs = *v;
         }
-        #[cfg(feature = "tree-sitter")]
         if let Some(v) = tree_sitter {
             config.tree_sitter = Some(v.clone());
         }
@@ -1022,6 +996,39 @@ impl ExtractionConfig {
         if let Some(v) = qr_codes {
             config.qr_codes = Some(*v);
         }
+        if let Some(v) = image_classification {
+            config.image_classification = Some(v.clone());
+        }
+        if let Some(v) = ocr_near_empty_fallback {
+            config.ocr_near_empty_fallback = Some(*v);
+        }
+        if let Some(v) = ocr_scanned_page_quality_gate {
+            config.ocr_scanned_page_quality_gate = Some(*v);
+        }
+        if let Some(v) = ocr_embedded_images {
+            config.ocr_embedded_images = Some(*v);
+        }
+        if let Some(v) = escape_markdown {
+            config.escape_markdown = *v;
+        }
+        if let Some(v) = table_anchors {
+            config.table_anchors = *v;
+        }
+        if let Some(v) = jupyter_cell_rendering {
+            config.jupyter_cell_rendering = *v;
+        }
+        if let Some(v) = apply_notebook_cell_tags {
+            config.apply_notebook_cell_tags = *v;
+        }
+        if let Some(v) = email {
+            config.email = Some(v.clone());
+        }
+        if let Some(v) = csv {
+            config.csv = Some(v.clone());
+        }
+        if let Some(v) = geojson {
+            config.geojson = Some(v.clone());
+        }
 
         config
     }
@@ -1035,11 +1042,7 @@ impl ExtractionConfig {
     /// of each table, in the document.
     #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
     pub(crate) fn needs_page_tables(&self) -> bool {
-        self.page_tables_needed(
-            crate::plugins::registry::get_post_processor_registry()
-                .read()
-                .has_custom(),
-        )
+        self.page_tables_needed(self.plugins().processors().read().has_custom())
     }
 
     #[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office"))]
@@ -1189,6 +1192,91 @@ impl ExtractionConfig {
         Ok(())
     }
 
+    /// A custom prompt is the whole user message, so it has to place the document itself.
+    #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
+    fn reject_prompts_without_the_document(&self) -> Result<(), crate::XbergError> {
+        if let Some(prompt) = self
+            .structured_extraction
+            .as_ref()
+            .and_then(|config| config.prompt.as_deref())
+        {
+            crate::llm::structured::require_content_placeholder(prompt)?;
+        }
+        #[cfg(feature = "classification")]
+        {
+            if let Some(template) = self
+                .page_classification
+                .as_ref()
+                .and_then(|config| config.prompt_template.as_deref())
+            {
+                crate::classification::llm::require_page_text_placeholder(template)?;
+            }
+            if let Some(template) = self
+                .chunk_classification
+                .as_ref()
+                .and_then(|config| config.prompt_template.as_deref())
+            {
+                crate::classification::llm::require_chunks_placeholder(template)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Every config section deserializes in every build, so a section whose code this build
+    /// lacks is refused here instead of being ignored.
+    fn reject_sections_without_their_feature(&self) -> Result<(), crate::XbergError> {
+        let sections = [
+            (
+                "redaction",
+                "`redaction`",
+                cfg!(feature = "redaction"),
+                self.redaction.is_some(),
+            ),
+            (
+                "pdf_options",
+                "`pdf`",
+                cfg!(feature = "pdf"),
+                self.pdf_options.is_some(),
+            ),
+            (
+                "html_output",
+                "`html`",
+                cfg!(feature = "html"),
+                self.html_output.is_some(),
+            ),
+            (
+                "layout",
+                "`layout-detection`",
+                cfg!(feature = "layout-types"),
+                self.layout.is_some(),
+            ),
+            (
+                "transcription",
+                "`transcription`",
+                cfg!(feature = "transcription-types"),
+                self.transcription.is_some(),
+            ),
+            (
+                "tree_sitter",
+                "`tree-sitter`",
+                cfg!(feature = "tree-sitter"),
+                self.tree_sitter.is_some(),
+            ),
+            (
+                "keywords",
+                "`keywords-yake` or `keywords-rake`",
+                cfg!(any(feature = "keywords-yake", feature = "keywords-rake")),
+                self.keywords.is_some(),
+            ),
+        ];
+        match sections.into_iter().find(|&(_, _, built, set)| set && !built) {
+            Some((section, feature, ..)) => Err(crate::XbergError::validation(format!(
+                "`{section}` requires a build with the {feature} feature"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Validate the configuration, returning an error if any settings are invalid.
     ///
     /// Checks:
@@ -1196,7 +1284,13 @@ impl ExtractionConfig {
     ///   `vlm_fallback` quality threshold.
     /// - `chunking`: `max_size` is non-zero and `overlap` is smaller than it.
     ///   `topic_threshold`, when set, is a finite `[0.0, 1.0]` value.
-    /// - `token_reduction`: `mode` is one of the recognized reduction levels.
+    ///   `preset`, in a build with `embedding-presets`, names a known preset. The `batch_size` of
+    ///   `embedding`, `sparse_embedding` and `late_interaction` is non-zero, and so is
+    ///   `embedding.dimensions` when set.
+    /// - `max_concurrent_extractions`, when set, is non-zero.
+    /// - `page_classification.max_pages` and `captioning.max_images`, when set, and
+    ///   `translation.max_segment_chars` are non-zero.
+    /// - time limits (extraction, embedding, transcription and LLM) are at most seven days.
     /// - `images`: `target_dpi`, `min_dpi`, and `max_dpi` are all positive and within the
     ///   supported range; `max_image_dimension` and `text_layer_max_image_dimension`, when set,
     ///   are greater than zero.
@@ -1206,9 +1300,17 @@ impl ExtractionConfig {
     ///   finite `[0.0, 1.0]` value.
     /// - `layout`: `confidence_threshold`, when set, is a finite `[0.0, 1.0]` value, and the
     ///   selected `model` can run in this build (PP-DocLayout-V3 needs `layout-detection`).
-    /// - `redaction`: custom terms, patterns, and external findings are valid.
+    /// - `redaction`: custom terms, patterns, and external findings are valid, `ner` has its
+    ///   feature, and no name category is selected without `ner`.
+    /// - `url.document_url_pattern`, when set, is a valid regular expression.
+    /// - `cache_namespace`, when set, is 1 to 128 ASCII letters, digits, `-`, `_` or `.`, and does
+    ///   not start with `.`.
+    /// - `html_output`: inline `css` holds no `<`.
     /// - `pdf_options`: hierarchy cluster counts and margin fractions are in their supported ranges.
     /// - every nested LLM config: sampling ranges and target-specific authentication support.
+    /// - `structured_extraction.prompt`, `page_classification.prompt_template` and
+    ///   `chunk_classification.prompt_template`, when set in a build that runs them, use the
+    ///   variable that holds the document.
     ///
     /// Called automatically when a config is loaded from a file or built from a JSON override,
     /// and by every `Engine` extraction entry point (`extract`, `extract_batch` and their
@@ -1216,22 +1318,25 @@ impl ExtractionConfig {
     /// `FileExtractionConfig` overrides are checked separately by the engine. Call this method
     /// explicitly before passing a typed config to lower-level processing APIs.
     ///
+    /// A custom `output_format` name is not checked here, because a config can be loaded before
+    /// its renderer is registered. The `Engine` entry points reject an unregistered name.
+    ///
     /// # Errors
     ///
     /// Returns `XbergError::Validation` describing the first invalid setting found.
     pub fn validate(&self) -> Result<(), crate::XbergError> {
         use crate::core::config_validation::{
-            validate_chunking_params, validate_confidence, validate_csv_delimiter, validate_dpi,
-            validate_token_reduction_level,
+            validate_chunking_params, validate_confidence, validate_csv_delimiter, validate_dpi, validate_timeout_secs,
         };
 
+        self.reject_sections_without_their_feature()?;
+
         if let Some(ref ocr) = self.ocr {
-            ocr.validate()?;
+            ocr.validate_in(self.plugins())?;
         }
         self.ocr_mode.validate()?;
         self.requested_strategy_mode().validate()?;
 
-        #[cfg(feature = "pdf")]
         if let Some(ref pdf_options) = self.pdf_options {
             pdf_options.validate()?;
         }
@@ -1242,6 +1347,9 @@ impl ExtractionConfig {
 
         self.validate_nested_llm_configs(LlmConfig::validate)?;
 
+        #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
+        self.reject_prompts_without_the_document()?;
+
         if let Some(ref image_classification) = self.image_classification {
             validate_unit_interval(
                 "image_classification.classify_below_confidence",
@@ -1249,12 +1357,72 @@ impl ExtractionConfig {
             )?;
         }
 
-        #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
         if let Some(ref keywords) = self.keywords {
             keywords.validate()?;
         }
 
+        validate_nonzero("max_concurrent_extractions", self.max_concurrent_extractions)?;
+        validate_nonzero(
+            "page_classification.max_pages",
+            self.page_classification.as_ref().and_then(|config| config.max_pages),
+        )?;
+        validate_nonzero(
+            "captioning.max_images",
+            self.captioning.as_ref().and_then(|config| config.max_images),
+        )?;
+        validate_nonzero(
+            "translation.max_segment_chars",
+            self.translation.as_ref().map(|config| config.max_segment_chars),
+        )?;
+
+        validate_timeout_secs("extraction_timeout_secs", self.extraction_timeout_secs)?;
+        if let Some(ref transcription) = self.transcription {
+            validate_timeout_secs(
+                "transcription.transcription_timeout_secs",
+                transcription.transcription_timeout_secs,
+            )?;
+        }
+
         if let Some(ref chunking) = self.chunking {
+            validate_nonzero(
+                "chunking.embedding.batch_size",
+                chunking.embedding.as_ref().map(|config| config.batch_size),
+            )?;
+            validate_nonzero(
+                "chunking.embedding.dimensions",
+                chunking.embedding.as_ref().and_then(|config| config.dimensions),
+            )?;
+            validate_nonzero(
+                "chunking.sparse_embedding.batch_size",
+                chunking.sparse_embedding.as_ref().map(|config| config.batch_size),
+            )?;
+            validate_nonzero(
+                "chunking.late_interaction.batch_size",
+                chunking.late_interaction.as_ref().map(|config| config.batch_size),
+            )?;
+            if let Some(ref embedding) = chunking.embedding {
+                validate_timeout_secs("chunking.embedding.embed_timeout_secs", embedding.embed_timeout_secs)?;
+            }
+            if let Some(ref sparse) = chunking.sparse_embedding {
+                validate_timeout_secs(
+                    "chunking.sparse_embedding.embed_timeout_secs",
+                    sparse.embed_timeout_secs,
+                )?;
+            }
+            if let Some(ref late) = chunking.late_interaction {
+                validate_timeout_secs("chunking.late_interaction.embed_timeout_secs", late.embed_timeout_secs)?;
+            }
+
+            #[cfg(feature = "embedding-presets")]
+            if let Some(preset) = chunking.preset.as_deref()
+                && crate::embeddings::get_preset(preset).is_none()
+            {
+                return Err(crate::XbergError::validation(format!(
+                    "chunking.preset must be one of {}, got `{preset}`",
+                    crate::embeddings::list_presets().join(", ")
+                )));
+            }
+
             if let Some(topic_threshold) = chunking.topic_threshold {
                 validate_unit_interval("chunking.topic_threshold", topic_threshold)?;
             }
@@ -1268,10 +1436,6 @@ impl ExtractionConfig {
             }
         }
 
-        if let Some(ref token_reduction) = self.token_reduction {
-            validate_token_reduction_level(&token_reduction.mode)?;
-        }
-
         if let Some(ref images) = self.images {
             for dpi in [images.target_dpi, images.min_dpi, images.max_dpi]
                 .into_iter()
@@ -1279,9 +1443,7 @@ impl ExtractionConfig {
             {
                 validate_dpi(dpi)?;
             }
-            if let Some(dimension) = images.max_image_dimension
-                && dimension <= 0
-            {
+            if images.max_image_dimension == Some(0) {
                 return Err(crate::XbergError::validation(
                     "images.max_image_dimension must be greater than zero",
                 ));
@@ -1323,8 +1485,15 @@ impl ExtractionConfig {
             });
         }
 
+        if let Some(css) = self.html_output.as_ref().and_then(|html| html.css.as_deref())
+            && css.contains('<')
+        {
+            return Err(crate::XbergError::validation("html_output.css must not contain `<`"));
+        }
+
         if let Some(ref redaction) = self.redaction {
             redaction.validate()?;
+            redaction.require_ner_for_name_categories()?;
         }
 
         if let Some(ref csv) = self.csv
@@ -1333,17 +1502,35 @@ impl ExtractionConfig {
             validate_csv_delimiter(delimiter)?;
         }
 
+        if let Some(ref namespace) = self.cache_namespace {
+            crate::cache::validate_namespace(namespace)?;
+        }
+
+        if let Some(ref pattern) = self.url.document_url_pattern {
+            regex::Regex::new(pattern).map_err(|error| {
+                crate::XbergError::validation(format!("invalid document_url_pattern regex: {error}"))
+            })?;
+        }
+
         Ok(())
     }
 
     /// Prevent an input's PDF page limit from reaching PDFs embedded in a different input format.
     pub(crate) fn without_pdf_limit_for_other_formats(&self, mime: &str) -> Option<Box<Self>> {
-        if mime == "application/pdf" || self.cancel_token.as_ref()?.pdf_page_limit.is_none() {
+        if mime == "application/pdf" || self.runtime.cancel_token.as_ref()?.pdf_page_limit.is_none() {
             return None;
         }
         let mut config = Box::new(self.clone());
-        config.cancel_token.as_mut()?.pdf_page_limit = None;
+        config.runtime.cancel_token.as_mut()?.pdf_page_limit = None;
         Some(config)
+    }
+
+    /// Whether the output depends on external input that the cache keys do not cover: a findings
+    /// file is keyed by its path, not by its contents. Every extraction cache must be bypassed.
+    pub(crate) fn reads_uncached_external_input(&self) -> bool {
+        self.redaction
+            .as_ref()
+            .is_some_and(|redaction| redaction.findings_path.is_some())
     }
 
     /// Returns the effective disable-OCR value, accounting for both
@@ -1455,6 +1642,15 @@ impl ExtractionConfig {
     }
 }
 
+fn validate_nonzero(field: &str, value: Option<usize>) -> crate::Result<()> {
+    if value == Some(0) {
+        return Err(crate::XbergError::validation(format!(
+            "{field} must be greater than zero"
+        )));
+    }
+    Ok(())
+}
+
 fn validate_unit_interval(field: &str, value: f32) -> crate::Result<()> {
     if value.is_finite() && (0.0..=1.0).contains(&value) {
         return Ok(());
@@ -1493,6 +1689,38 @@ mod tests {
             .pages
             .as_ref()
             .is_some_and(|pages| pages.extract_pages)
+    }
+
+    #[test]
+    fn an_output_format_name_with_no_renderer_is_rejected_at_extraction_not_by_validate() {
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Custom("markdwon".to_string()),
+            ..Default::default()
+        };
+
+        config.validate().expect("the renderer may be registered later");
+        let error = config
+            .output_format
+            .require_renderer()
+            .expect_err("no renderer is named `markdwon`");
+
+        assert!(
+            matches!(error, crate::XbergError::Validation { ref message, .. }
+                if message.starts_with("unknown output format `markdwon`; ") && message.contains("markdown")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn require_renderer_accepts_every_built_in_renderer_name() {
+        for name in ["markdown", "html", "djot", "doctags", "json", "dot", "plain"] {
+            let config = ExtractionConfig {
+                output_format: OutputFormat::Custom(name.to_string()),
+                ..Default::default()
+            };
+
+            config.output_format.require_renderer().expect(name);
+        }
     }
 
     #[test]
@@ -1802,15 +2030,58 @@ mod tests {
     #[test]
     fn ensure_cancel_token_installs_a_token_when_a_timeout_is_configured_and_none_was_supplied() {
         let mut config = ExtractionConfig {
-            extraction_timeout_secs: Some(30),
-            cancel_token: None,
+            extraction_timeout_secs: 30,
             ..Default::default()
         };
         config.ensure_cancel_token();
         assert!(
-            config.cancel_token.is_some(),
+            config.runtime.cancel_token.is_some(),
             "a timeout without a caller-supplied token must get an internal fallback"
         );
+    }
+
+    #[test]
+    fn validate_rejects_an_invalid_document_url_pattern() {
+        let mut config = ExtractionConfig::default();
+        config.url.document_url_pattern = Some("(".to_string());
+
+        let error = config.validate().expect_err("an unclosed group must be rejected");
+
+        assert!(
+            matches!(error, crate::XbergError::Validation { ref message, .. }
+                if message.starts_with("invalid document_url_pattern regex: ")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn validate_rejects_a_cache_namespace_the_disk_cache_would_refuse() {
+        for namespace in ["", "../x", ".hidden", &"a".repeat(129)] {
+            let config = ExtractionConfig {
+                cache_namespace: Some(namespace.to_string()),
+                ..Default::default()
+            };
+
+            let error = config.validate().expect_err(namespace);
+
+            assert!(
+                matches!(error, crate::XbergError::Validation { ref message, .. }
+                    if message.starts_with("Cache namespace ")),
+                "{namespace:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_accepts_a_cache_namespace_at_the_length_limit() {
+        let config = ExtractionConfig {
+            cache_namespace: Some(format!("acme.{}", "a".repeat(123))),
+            ..Default::default()
+        };
+
+        config
+            .validate()
+            .expect("128 bytes with a dot inside is a valid namespace");
     }
 
     /// A caller-supplied token, whether retained by a Rust caller or the REST job
@@ -1821,15 +2092,19 @@ mod tests {
     fn ensure_cancel_token_preserves_a_caller_supplied_token() {
         let supplied = crate::cancellation::CancellationToken::new();
         let mut config = ExtractionConfig {
-            extraction_timeout_secs: Some(30),
-            cancel_token: Some(supplied.clone()),
+            extraction_timeout_secs: 30,
+            runtime: crate::core::config::ExtractionRuntime::with_token(supplied.clone()),
             ..Default::default()
         };
         config.ensure_cancel_token();
 
         supplied.cancel();
         assert!(
-            config.cancel_token.expect("token must still be present").is_cancelled(),
+            config
+                .runtime
+                .cancel_token
+                .expect("token must still be present")
+                .is_cancelled(),
             "ensure_cancel_token must keep the SAME token (a clone of the same Arc), not \
              install an unrelated one that never observes the caller's cancel() call"
         );
@@ -1842,12 +2117,15 @@ mod tests {
         let mut token = crate::cancellation::CancellationToken::new();
         token.pdf_page_limit = Some(2);
         let mut config = ExtractionConfig {
-            extraction_timeout_secs: Some(30),
-            cancel_token: Some(token),
+            extraction_timeout_secs: 30,
+            runtime: crate::core::config::ExtractionRuntime::with_token(token),
             ..Default::default()
         };
         config.ensure_cancel_token();
-        assert_eq!(config.cancel_token.as_ref().and_then(|t| t.pdf_page_limit), Some(2));
+        assert_eq!(
+            config.runtime.cancel_token.as_ref().and_then(|t| t.pdf_page_limit),
+            Some(2)
+        );
     }
 
     #[test]
@@ -1855,13 +2133,19 @@ mod tests {
         let mut token = crate::cancellation::CancellationToken::new();
         token.pdf_page_limit = Some(2);
         let config = ExtractionConfig {
-            cancel_token: Some(token),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token),
             ..Default::default()
         };
         assert!(config.without_pdf_limit_for_other_formats("application/pdf").is_none());
         let scoped = config.without_pdf_limit_for_other_formats("application/zip").unwrap();
-        assert_eq!(scoped.cancel_token.as_ref().and_then(|t| t.pdf_page_limit), None);
-        assert_eq!(config.cancel_token.as_ref().and_then(|t| t.pdf_page_limit), Some(2));
+        assert_eq!(
+            scoped.runtime.cancel_token.as_ref().and_then(|t| t.pdf_page_limit),
+            None
+        );
+        assert_eq!(
+            config.runtime.cancel_token.as_ref().and_then(|t| t.pdf_page_limit),
+            Some(2)
+        );
     }
 
     /// Without a configured timeout, no internal timeout path needs an automatically
@@ -1869,13 +2153,12 @@ mod tests {
     #[test]
     fn ensure_cancel_token_is_a_noop_without_a_configured_timeout() {
         let mut config = ExtractionConfig {
-            extraction_timeout_secs: None,
-            cancel_token: None,
+            extraction_timeout_secs: 0,
             ..Default::default()
         };
         config.ensure_cancel_token();
         assert!(
-            config.cancel_token.is_none(),
+            config.runtime.cancel_token.is_none(),
             "no timeout means no internal fallback token is needed"
         );
     }
@@ -2128,6 +2411,23 @@ mod tests {
         config.validate().expect("markdown keeps the layout structure");
     }
 
+    #[cfg(not(feature = "redaction"))]
+    #[test]
+    fn redaction_feature_missing_fails_validation() {
+        let config = ExtractionConfig {
+            redaction: Some(RedactionConfig::default()),
+            ..Default::default()
+        };
+
+        match config.validate() {
+            Err(crate::XbergError::Validation { message, .. }) => {
+                assert_eq!(message, "`redaction` requires a build with the `redaction` feature");
+            }
+            other => panic!("expected a validation error, got {other:?}"),
+        }
+    }
+
+    #[cfg(feature = "redaction")]
     #[test]
     fn should_reject_invalid_nested_redaction_pattern() {
         let config = ExtractionConfig {
@@ -2340,30 +2640,29 @@ mod tests {
     fn test_default_extraction_timeout_is_six_hundred_seconds() {
         let config = ExtractionConfig::default();
         assert_eq!(
-            config.extraction_timeout_secs,
-            Some(600),
-            "default timeout must be Some(600) to bound unbounded extraction while leaving headroom for slow (VLM) paths"
+            config.extraction_timeout_secs, 600,
+            "default timeout must be 600 to bound unbounded extraction while leaving headroom for slow (VLM) paths"
         );
     }
 
     #[test]
-    fn test_extraction_timeout_can_be_disabled_by_setting_none() {
+    fn test_extraction_timeout_can_be_disabled_by_setting_zero() {
         let config = ExtractionConfig {
-            extraction_timeout_secs: None,
+            extraction_timeout_secs: 0,
             ..Default::default()
         };
-        assert_eq!(config.extraction_timeout_secs, None);
+        assert_eq!(config.extraction_timeout_secs, 0);
     }
 
     #[test]
     fn test_extraction_timeout_serde_round_trip() {
         let config = ExtractionConfig {
-            extraction_timeout_secs: Some(120),
+            extraction_timeout_secs: 120,
             ..Default::default()
         };
         let json = serde_json::to_string(&config).unwrap();
         let deserialized: ExtractionConfig = serde_json::from_str(&json).unwrap();
-        assert_eq!(deserialized.extraction_timeout_secs, Some(120));
+        assert_eq!(deserialized.extraction_timeout_secs, 120);
     }
 
     #[test]
@@ -2371,9 +2670,8 @@ mod tests {
         let json = r#"{}"#;
         let config: ExtractionConfig = serde_json::from_str(json).unwrap();
         assert_eq!(
-            config.extraction_timeout_secs,
-            Some(600),
-            "absent field must use default_extraction_timeout() -> Some(600)"
+            config.extraction_timeout_secs, 600,
+            "absent field must use default_extraction_timeout()"
         );
     }
 
@@ -2425,6 +2723,29 @@ mod tests {
     }
 
     #[test]
+    fn validate_rejects_zero_llm_caps() {
+        let llm = serde_json::json!({ "model": "openai/m" });
+        for (field, json) in [
+            (
+                "page_classification.max_pages",
+                serde_json::json!({ "page_classification": { "labels": ["a"], "max_pages": 0, "llm": llm } }),
+            ),
+            (
+                "captioning.max_images",
+                serde_json::json!({ "captioning": { "max_images": 0, "llm": llm } }),
+            ),
+            (
+                "translation.max_segment_chars",
+                serde_json::json!({ "translation": { "target_lang": "de", "max_segment_chars": 0, "llm": llm } }),
+            ),
+        ] {
+            let config: ExtractionConfig = serde_json::from_value(json).expect("config");
+            let error = config.validate().expect_err(field).to_string();
+            assert!(error.contains(&format!("{field} must be greater than zero")), "{error}");
+        }
+    }
+
+    #[test]
     fn test_with_file_overrides_applies_enrichment_fields() {
         let llm = LlmConfig {
             model: "test/model".to_string(),
@@ -2444,18 +2765,21 @@ mod tests {
                 ..Default::default()
             }),
             translation: Some(TranslationConfig {
+                max_segment_chars: 16_000,
                 target_lang: "de".to_string(),
                 source_lang: Some("en".to_string()),
                 preserve_markup: true,
                 llm: llm.clone(),
             }),
             page_classification: Some(PageClassificationConfig {
+                max_pages: None,
                 prompt_template: None,
                 labels: vec!["invoice".to_string()],
                 multi_label: false,
                 llm: llm.clone(),
             }),
             captioning: Some(CaptioningConfig {
+                max_images: None,
                 llm,
                 prompt: Some("caption".to_string()),
                 min_image_area: 42,
@@ -2493,6 +2817,24 @@ mod tests {
 
     #[cfg(feature = "html")]
     #[test]
+    fn should_reject_inline_css_holding_an_angle_bracket() {
+        let config = ExtractionConfig {
+            html_output: Some(crate::core::config::html_output::HtmlOutputConfig {
+                css: Some("p {} </STYLE>".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let error = config.validate().expect_err("CSS with `<` must be rejected");
+        assert!(
+            matches!(&error, crate::XbergError::Validation { message, .. }
+                if message == "html_output.css must not contain `<`"),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
     fn test_with_file_overrides_applies_html_output() {
         let overrides = FileExtractionConfig {
             html_output: Some(crate::core::config::html_output::HtmlOutputConfig {
@@ -2522,18 +2864,119 @@ mod tests {
     }
 
     #[test]
+    fn should_deserialize_every_config_section_in_every_build() {
+        let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
+            "pdf_options": {}, "keywords": {}, "html_output": {}, "layout": {},
+            "transcription": {}, "tree_sitter": {}
+        }))
+        .expect("every section deserializes");
+
+        assert!(config.pdf_options.is_some() && config.keywords.is_some() && config.html_output.is_some());
+        assert!(config.layout.is_some() && config.transcription.is_some() && config.tree_sitter.is_some());
+    }
+
+    #[cfg(not(feature = "pdf"))]
+    #[test]
+    fn should_reject_the_pdf_options_section_without_its_feature() {
+        let config: ExtractionConfig =
+            serde_json::from_value(serde_json::json!({ "pdf_options": {} })).expect("the section deserializes");
+
+        let error = config.validate().expect_err("the build cannot run the section");
+
+        assert!(
+            error
+                .to_string()
+                .contains("`pdf_options` requires a build with the `pdf` feature"),
+            "{error}"
+        );
+    }
+
+    #[cfg(not(feature = "html"))]
+    #[test]
+    fn should_reject_the_html_output_section_without_its_feature() {
+        let config: ExtractionConfig =
+            serde_json::from_value(serde_json::json!({ "html_output": {} })).expect("the section deserializes");
+
+        let error = config.validate().expect_err("the build cannot run the section");
+
+        assert!(
+            error
+                .to_string()
+                .contains("`html_output` requires a build with the `html` feature"),
+            "{error}"
+        );
+    }
+
+    #[cfg(not(feature = "layout-types"))]
+    #[test]
+    fn should_reject_the_layout_section_without_its_feature() {
+        let config: ExtractionConfig =
+            serde_json::from_value(serde_json::json!({ "layout": {} })).expect("the section deserializes");
+
+        let error = config.validate().expect_err("the build cannot run the section");
+
+        assert!(
+            error
+                .to_string()
+                .contains("`layout` requires a build with the `layout-detection` feature"),
+            "{error}"
+        );
+    }
+
+    #[cfg(not(feature = "transcription-types"))]
+    #[test]
+    fn should_reject_the_transcription_section_without_its_feature() {
+        let config: ExtractionConfig =
+            serde_json::from_value(serde_json::json!({ "transcription": {} })).expect("the section deserializes");
+
+        let error = config.validate().expect_err("the build cannot run the section");
+
+        assert!(
+            error
+                .to_string()
+                .contains("`transcription` requires a build with the `transcription` feature"),
+            "{error}"
+        );
+    }
+
+    #[cfg(not(feature = "tree-sitter"))]
+    #[test]
+    fn should_reject_the_tree_sitter_section_without_its_feature() {
+        let config: ExtractionConfig =
+            serde_json::from_value(serde_json::json!({ "tree_sitter": {} })).expect("the section deserializes");
+
+        let error = config.validate().expect_err("the build cannot run the section");
+
+        assert!(
+            error
+                .to_string()
+                .contains("`tree_sitter` requires a build with the `tree-sitter` feature"),
+            "{error}"
+        );
+    }
+
+    #[cfg(not(any(feature = "keywords-yake", feature = "keywords-rake")))]
+    #[test]
+    fn should_reject_the_keywords_section_without_its_feature() {
+        let config: ExtractionConfig =
+            serde_json::from_value(serde_json::json!({ "keywords": {} })).expect("the section deserializes");
+
+        let error = config.validate().expect_err("the build cannot run the section");
+
+        assert!(
+            error
+                .to_string()
+                .contains("`keywords` requires a build with the `keywords-yake` or `keywords-rake` feature"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn validate_rejects_nonpositive_image_dimension_bounds() {
         for (images, field) in [
             (
                 ImageExtractionConfig {
                     max_image_dimension: Some(0),
-                    ..Default::default()
-                },
-                "max_image_dimension",
-            ),
-            (
-                ImageExtractionConfig {
-                    max_image_dimension: Some(-1),
                     ..Default::default()
                 },
                 "max_image_dimension",
@@ -2820,5 +3263,46 @@ mod tests {
             err.to_string(),
             "Validation error: Invalid CSV delimiter '::'. Must be exactly one ASCII character (e.g. ',', ';', '\\t', '|')."
         );
+    }
+}
+
+#[cfg(test)]
+mod removed_concurrency_field_tests {
+    use super::ExtractionConfig;
+
+    #[test]
+    fn a_concurrency_section_is_an_unknown_field() {
+        let error = serde_json::from_str::<ExtractionConfig>(r#"{"concurrency":{}}"#)
+            .expect_err("thread limits are not part of the extraction configuration");
+
+        assert!(error.to_string().contains("unknown field `concurrency`"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod child_for_container_tests {
+    use super::ExtractionConfig;
+
+    #[test]
+    fn should_take_one_nesting_level_from_each_child() {
+        let config = ExtractionConfig {
+            max_archive_depth: 2,
+            ..Default::default()
+        };
+        let child = config.child_for_container();
+        let grandchild = child.child_for_container();
+
+        assert_eq!((child.max_archive_depth, grandchild.max_archive_depth), (1, 0));
+        assert_eq!(grandchild.child_for_container().max_archive_depth, 0);
+    }
+
+    #[test]
+    fn should_share_one_archive_budget_with_every_deeper_level() {
+        let child = ExtractionConfig::default().child_for_container();
+        let grandchild = child.child_for_container();
+
+        let budget = child.runtime.archive_budget.expect("a container installs a budget");
+        let inherited = grandchild.runtime.archive_budget.expect("a nested container keeps it");
+        assert!(std::sync::Arc::ptr_eq(&budget, &inherited));
     }
 }

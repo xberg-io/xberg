@@ -184,7 +184,9 @@ impl<'a> DensityProbe<'a> {
         let mut in_text = false;
         let mut marked_depth = 0usize;
         let mut saw_small_text = false;
-        let complete = visit_strict_content_stream(data, MAX_OPERATORS, |op| {
+        let document = self.document;
+        let limits = document.limits();
+        let complete = visit_strict_content_stream(data, MAX_OPERATORS, limits, |op| {
             (|| {
                 match &op {
                     Operator::ClipNonZero | Operator::ClipEvenOdd => return None,
@@ -515,6 +517,16 @@ mod tests {
             None
         );
         assert!(doc.has_small_painted_text_for_ocr());
+    }
+
+    #[test]
+    fn density_probe_stops_at_the_document_operator_limit() {
+        let source = page(SMALL_TEXT, "").source_bytes.to_vec();
+        for (max_operators, expected) in [(5, true), (4, false)] {
+            let limits = crate::ResourceLimits::default().with_max_operators(max_operators);
+            let document = PdfDocument::from_bytes_with_limits(source.clone(), limits).unwrap();
+            assert_eq!(document.has_small_painted_text_for_ocr(), expected, "{max_operators}");
+        }
     }
 
     #[test]

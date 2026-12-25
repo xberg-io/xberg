@@ -331,7 +331,10 @@ async fn run_layout_for_pdf_pages_async(
             images_config,
         },
         None,
-        crate::pdf::native::PdfReopen::default(),
+        crate::pdf::native::PdfReopen {
+            limits: crate::pdf::native::limits::native_limits(Some(security_limits), None),
+            ..Default::default()
+        },
         None,
     )
     .await
@@ -1812,7 +1815,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
             Vec::new(),
         );
     }
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let thread_budget = config.thread_budget();
     let default_security_limits = crate::extractors::security::SecurityLimits::default();
     let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
     let outcome = run_layout_for_pdf_pages_async_with_pages(
@@ -1826,7 +1829,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         },
         pages,
         super::pdf_reopen(config),
-        config.cancel_token.as_ref(),
+        config.runtime.cancel_token.as_ref(),
     )
     .await;
 
@@ -3664,7 +3667,7 @@ mod tests {
     #[test]
     fn layout_render_rejects_over_budget_raster_at_final_dpi() {
         let security_limits = crate::extractors::security::SecurityLimits {
-            max_content_size: 2 << 20,
+            max_content_size: 1 << 20,
             ..Default::default()
         };
         let budget = RenderBudget {
@@ -3680,8 +3683,8 @@ mod tests {
             .as_deref()
             .expect("budget must reject the raster");
         assert!(
-            failure.contains("PDF raster 20000x8 exceeds security_limits.max_content_size"),
-            "native render must reject the exact raster at the 72 DPI floor: {failure}"
+            failure.contains("PDF raster 16112x7 exceeds security_limits.max_content_size"),
+            "native render must reject the exact raster at the safeguard DPI: {failure}"
         );
         assert!(pages[0].image.is_none());
     }

@@ -4,7 +4,23 @@
 //! and their specific parameters. Each function validates a specific aspect of
 //! the configuration and returns detailed error messages when validation fails.
 
+use std::sync::Arc;
+
+use crate::plugins::set::{PluginSet, default_plugin_set};
 use crate::{Result, XbergError};
+
+/// Longest configurable time limit: seven days.
+pub(crate) const MAX_TIMEOUT_SECS: u64 = 604_800;
+
+/// Reject a time limit above [`MAX_TIMEOUT_SECS`]. `0` means no limit and passes.
+pub(crate) fn validate_timeout_secs(field: &str, value: u64) -> Result<()> {
+    if value > MAX_TIMEOUT_SECS {
+        return Err(XbergError::validation(format!(
+            "{field} must be at most {MAX_TIMEOUT_SECS} seconds (0 disables the limit), got {value}"
+        )));
+    }
+    Ok(())
+}
 
 /// Valid binarization methods for image preprocessing.
 const VALID_BINARIZATION_METHODS: &[&str] = &["none", "off", "otsu", "adaptive", "sauvola"];
@@ -354,8 +370,13 @@ pub(crate) fn validate_token_reduction_level(level: &str) -> Result<()> {
 /// assert!(validate_ocr_backend("invalid").is_err());
 /// ```
 pub(crate) fn validate_ocr_backend(backend: &str) -> Result<()> {
+    validate_ocr_backend_in(backend, default_plugin_set())
+}
+
+/// [`validate_ocr_backend`] against the backends registered in `plugins`.
+pub(crate) fn validate_ocr_backend_in(backend: &str, plugins: &Arc<PluginSet>) -> Result<()> {
     let normalized = backend.to_lowercase();
-    if VALID_OCR_BACKENDS.contains(&normalized.as_str()) || is_registered_ocr_backend(backend) {
+    if VALID_OCR_BACKENDS.contains(&normalized.as_str()) || is_registered_ocr_backend(backend, plugins) {
         Ok(())
     } else {
         Err(XbergError::Validation {
@@ -377,8 +398,14 @@ pub(crate) fn validate_ocr_backend(backend: &str) -> Result<()> {
 /// `extract`/`extract_batch`, which made the plugin OCR backend feature unusable: a registered
 /// custom backend was refused before extraction ever started. Matched case-insensitively so a
 /// registered name behaves like the built-in list. ~keep
-fn is_registered_ocr_backend(backend: &str) -> bool {
-    crate::plugins::registry::get_ocr_backend_registry()
+fn is_registered_ocr_backend(backend: &str, plugins: &Arc<PluginSet>) -> bool {
+    // The default set's handle comes from the getter, which honours the test override.
+    let registry = if Arc::ptr_eq(plugins, default_plugin_set()) {
+        crate::plugins::registry::get_ocr_backend_registry()
+    } else {
+        plugins.ocr()
+    };
+    registry
         .read()
         .list()
         .iter()

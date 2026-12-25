@@ -5,8 +5,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tempfile::{NamedTempFile, TempPath};
-use xberg::{ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, ExtractionResult};
+use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, ExtractionResult};
 
+use crate::exit::{CliError, CliExit};
 use crate::{WireFormat, output::BatchEnvelope};
 
 use super::images::write_extracted_images;
@@ -19,8 +20,8 @@ pub fn batch_command(
     file_configs_map: Option<std::collections::HashMap<String, serde_json::Value>>,
     config: ExtractionConfig,
     format: WireFormat,
+    image_dir: Option<PathBuf>,
     output_dir: Option<PathBuf>,
-    content_output_dir: Option<PathBuf>,
     stream: bool,
 ) -> Result<()> {
     if stream {
@@ -29,39 +30,33 @@ pub fn batch_command(
             file_configs_map.as_ref(),
             &config,
             format,
+            image_dir.as_deref(),
             output_dir.as_deref(),
-            content_output_dir.as_deref(),
         );
     }
     match format {
         WireFormat::Json => {
-            let inputs = build_batch_inputs(&uris, file_configs_map.as_ref())?;
-            if let Some(dir) = &content_output_dir {
+            let inputs = build_batch_inputs(&uris, file_configs_map.as_ref(), &config)?;
+            if let Some(dir) = &output_dir {
                 check_output_destinations(&uris, &inputs, &config, dir)?;
             }
             let input_count = inputs.len();
-            super::stream::write_json_envelope(
-                std::io::stdout(),
-                &uris,
-                inputs,
-                &config,
-                content_output_dir.as_deref(),
-            )
-            .with_context(|| format!("Failed to batch extract {input_count} inputs"))?;
+            super::stream::write_json_envelope(std::io::stdout(), &uris, inputs, &config, output_dir.as_deref())
+                .with_context(|| format!("Failed to batch extract {input_count} inputs"))?;
         }
         WireFormat::Text => batch_text_output(
             &uris,
             file_configs_map.as_ref(),
             &config,
+            image_dir.as_deref(),
             output_dir.as_deref(),
-            content_output_dir.as_deref(),
         )?,
         WireFormat::Toon => batch_toon_output(
             &uris,
             file_configs_map.as_ref(),
             &config,
+            image_dir.as_deref(),
             output_dir.as_deref(),
-            content_output_dir.as_deref(),
         )?,
     }
 
@@ -72,15 +67,15 @@ fn batch_text_output(
     uris: &[String],
     file_configs_map: Option<&std::collections::HashMap<String, serde_json::Value>>,
     config: &ExtractionConfig,
+    image_dir: Option<&Path>,
     output_dir: Option<&Path>,
-    content_output_dir: Option<&Path>,
 ) -> Result<()> {
-    let inputs = build_batch_inputs(uris, file_configs_map)?;
-    refuse_binary_text_output(config, &inputs, content_output_dir.is_some())?;
+    let inputs = build_batch_inputs(uris, file_configs_map, config)?;
+    refuse_binary_text_output(config, &inputs, output_dir.is_some())?;
     // Items are written as they finish (in input order), so peak memory is the inputs in flight
     // plus any out-of-order backlog rather than the whole batch.
     let input_count = inputs.len();
-    super::stream::stream_text(uris, inputs, config, output_dir, content_output_dir, true)
+    super::stream::stream_text(uris, inputs, config, image_dir, output_dir, true)
         .with_context(|| format!("Failed to batch extract {input_count} inputs"))
 }
 
@@ -92,20 +87,20 @@ fn batch_toon_output(
     uris: &[String],
     file_configs_map: Option<&std::collections::HashMap<String, serde_json::Value>>,
     config: &ExtractionConfig,
+    image_dir: Option<&Path>,
     output_dir: Option<&Path>,
-    content_output_dir: Option<&Path>,
 ) -> Result<()> {
     let total_t0 = Instant::now();
-    let inputs = build_batch_inputs(uris, file_configs_map)?;
-    if let Some(dir) = content_output_dir {
+    let inputs = build_batch_inputs(uris, file_configs_map, config)?;
+    if let Some(dir) = output_dir {
         check_output_destinations(uris, &inputs, config, dir)?;
     }
     let (output, per_file_ms) = run_json_batch_sync(inputs, config)?;
     let total_ms = total_t0.elapsed().as_secs_f64() * 1000.0;
-    if let Some(dir) = content_output_dir {
+    if let Some(dir) = output_dir {
         write_batch_documents(uris, &output.results, config, dir)?;
     }
-    let dir = output_dir.unwrap_or(Path::new("."));
+    let dir = image_dir.unwrap_or(Path::new("."));
     for result in &output.results {
         if let Some(images) = &result.images {
             write_extracted_images(images, dir)?;
@@ -123,18 +118,18 @@ fn batch_toon_output(
     );
     let mut diagnostics = std::io::stderr().lock();
     write_batch_errors(&envelope.errors, &mut diagnostics).context("Failed to write batch errors")?;
-    fail_batch_errors(&envelope.errors)?;
+    fail_batch_errors(envelope.errors.len(), envelope.results.len())?;
     Ok(())
 }
 
 /// The batch text output joins documents under headers, which a binary document cannot be.
 pub(super) fn refuse_binary_text_output<'a>(
     config: &'a ExtractionConfig,
-    inputs: &'a [ExtractInputWithOptions],
+    inputs: &'a [ExtractInput],
     writes_files: bool,
 ) -> Result<()> {
     let per_file_binary_format = inputs.iter().find_map(|input| {
-        let xberg::OutputFormat::Custom(name) = input.input.config.as_ref()?.output_format.as_ref()? else {
+        let xberg::OutputFormat::Custom(name) = input.config.as_ref()?.output_format.as_ref()? else {
             return None;
         };
         (name == super::DOCX_CONTENT_FORMAT || name == super::PDF_CONTENT_FORMAT).then_some(name.as_str())
@@ -142,12 +137,15 @@ pub(super) fn refuse_binary_text_output<'a>(
     if let Some(binary_format) = super::requested_binary_format(config).or(per_file_binary_format)
         && !writes_files
     {
-        anyhow::bail!(
-            "--content-format {binary_format} produces one binary document per file, which the text \
-             output cannot hold; use --format json, where each result's `content` is the \
-             base64-encoded {}",
-            binary_format.to_uppercase()
-        );
+        return Err(CliError::tagged(
+            CliExit::Usage,
+            anyhow::anyhow!(
+                "--content-format {binary_format} produces one binary document per file, which the text \
+                 output cannot hold; use --format json, where each result's `content` is the \
+                 base64-encoded {}",
+                binary_format.to_uppercase()
+            ),
+        ));
     }
     Ok(())
 }
@@ -162,7 +160,7 @@ fn write_batch_documents(
     files.write(uris, results, config, output_dir)
 }
 
-/// Content files of a batch written under `--content-output-dir`.
+/// Content files of a batch written under `--output-dir`.
 ///
 /// Every destination of a call is validated before its first byte is written, and `seen` carries
 /// across calls so a streamed batch detects collisions between windows. With `defer` set the files
@@ -405,12 +403,12 @@ impl ContentFiles {
     /// Write extracted images. A deferred batch stages them, so an image is only put in place
     /// (replacing what is there) once the whole batch committed; otherwise a later rejection would
     /// leave images behind or overwrite existing ones.
-    pub(super) fn write_images(&mut self, images: &[xberg::ExtractedImage], output_dir: &Path) -> Result<()> {
+    pub(super) fn write_images(&mut self, images: &[xberg::ExtractedImage], image_dir: &Path) -> Result<()> {
         if !self.defer {
-            return write_extracted_images(images, output_dir);
+            return write_extracted_images(images, image_dir);
         }
         for image in images.iter().filter(|image| !image.data.is_empty()) {
-            let destination = output_dir.join(format!("image_{}.{}", image.image_index, image.format));
+            let destination = image_dir.join(format!("image_{}.{}", image.image_index, image.format));
             // A rename would replace a symlink itself rather than write through it, as a direct
             // write does, so a symlinked destination is refused instead of silently swapped out.
             if std::fs::symlink_metadata(&destination).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
@@ -431,7 +429,7 @@ impl ContentFiles {
             }
             // The staging file removes itself if permission setup or writing fails; it is
             // registered only once fully written.
-            let mut staging = Staging::create(output_dir, &destination)?;
+            let mut staging = Staging::create(image_dir, &destination)?;
             // The staged file is created with the umask's mode; publishing it over an existing
             // image would loosen that image's permissions, so it takes the destination's instead.
             match std::fs::metadata(&destination) {
@@ -471,10 +469,9 @@ impl ContentFiles {
         for result in results {
             let source_index = result
                 .metadata
-                .additional
-                .get("source_index")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|index| usize::try_from(index).ok())
+                .source
+                .as_ref()
+                .and_then(|source| usize::try_from(source.index).ok())
                 .context("Batch extraction result has no valid source_index for file output")?;
             let stem = output_stem(uris, source_index)?;
             let extension = content_extension(result, config);
@@ -683,7 +680,7 @@ fn output_stem(uris: &[String], index: usize) -> Result<std::borrow::Cow<'_, str
 }
 
 /// Reject, before anything is extracted or written, two inputs that would write the same
-/// `--content-output-dir` file, and a destination that already exists. The extension is predicted
+/// `--output-dir` file, and a destination that already exists. The extension is predicted
 /// from each input's `output_format` (else the batch's); the writer re-checks the real names, which
 /// also covers documents found by following links.
 ///
@@ -694,14 +691,13 @@ fn output_stem(uris: &[String], index: usize) -> Result<std::borrow::Cow<'_, str
 /// be derived at all is skipped here.
 pub(super) fn check_output_destinations(
     uris: &[String],
-    inputs: &[ExtractInputWithOptions],
+    inputs: &[ExtractInput],
     config: &ExtractionConfig,
     output_dir: &Path,
 ) -> Result<()> {
     let mut seen = std::collections::HashSet::with_capacity(inputs.len());
     for (index, input) in inputs.iter().enumerate() {
         let format = input
-            .input
             .config
             .as_ref()
             .and_then(|file| file.output_format.as_ref())
@@ -732,10 +728,7 @@ mod binary_output_tests {
 
     #[test]
     fn output_destinations_reject_colliding_stems_before_any_extraction() {
-        let inputs = vec![
-            ExtractInputWithOptions::new(ExtractInput::default()),
-            ExtractInputWithOptions::new(ExtractInput::default()),
-        ];
+        let inputs = vec![ExtractInput::default(), ExtractInput::default()];
         let uris = vec!["a/report.pdf".to_string(), "b/report.docx".to_string()];
         let dir = std::env::temp_dir().join("xberg-collision-test-nonexistent");
         let error = check_output_destinations(&uris, &inputs, &ExtractionConfig::default(), &dir)
@@ -745,10 +738,7 @@ mod binary_output_tests {
 
     #[test]
     fn output_destinations_skip_an_input_with_no_usable_name() {
-        let inputs = vec![
-            ExtractInputWithOptions::new(ExtractInput::default()),
-            ExtractInputWithOptions::new(ExtractInput::default()),
-        ];
+        let inputs = vec![ExtractInput::default(), ExtractInput::default()];
         let uris = vec!["..".to_string(), "a/report.pdf".to_string()];
         let dir = std::env::temp_dir().join("xberg-collision-test-nonexistent");
         check_output_destinations(&uris, &inputs, &ExtractionConfig::default(), &dir)
@@ -792,10 +782,10 @@ mod binary_output_tests {
     }
 
     fn indexed(mut document: ExtractedDocument, index: u64) -> ExtractedDocument {
-        document
-            .metadata
-            .additional
-            .insert("source_index".into(), serde_json::json!(index));
+        document.metadata.source = Some(xberg::SourceInfo {
+            index,
+            ..Default::default()
+        });
         document
     }
 
@@ -1103,14 +1093,12 @@ mod binary_output_tests {
 
     #[test]
     fn output_destinations_allow_same_stem_with_different_formats() {
-        let with_format = |format| {
-            ExtractInputWithOptions::new(ExtractInput {
-                config: Some(FileExtractionConfig {
-                    output_format: Some(format),
-                    ..Default::default()
-                }),
+        let with_format = |format| ExtractInput {
+            config: Some(FileExtractionConfig {
+                output_format: Some(format),
                 ..Default::default()
-            })
+            }),
+            ..Default::default()
         };
         let inputs = vec![with_format(OutputFormat::Markdown), with_format(OutputFormat::Html)];
         let uris = vec!["a/report.pdf".to_string(), "b/report.docx".to_string()];
@@ -1120,13 +1108,13 @@ mod binary_output_tests {
 
     #[test]
     fn batch_text_output_rejects_a_per_file_docx_override() {
-        let inputs = vec![ExtractInputWithOptions::new(ExtractInput {
+        let inputs = vec![ExtractInput {
             config: Some(FileExtractionConfig {
                 output_format: Some(OutputFormat::Custom(super::super::DOCX_CONTENT_FORMAT.to_string())),
                 ..Default::default()
             }),
             ..Default::default()
-        })];
+        }];
 
         let error = refuse_binary_text_output(&ExtractionConfig::default(), &inputs, false)
             .expect_err("a per-file DOCX result cannot be joined into text output");
@@ -1135,13 +1123,13 @@ mod binary_output_tests {
 
     #[test]
     fn batch_text_output_rejects_a_per_file_pdf_override() {
-        let inputs = vec![ExtractInputWithOptions::new(ExtractInput {
+        let inputs = vec![ExtractInput {
             config: Some(FileExtractionConfig {
                 output_format: Some(OutputFormat::Custom(super::super::PDF_CONTENT_FORMAT.to_string())),
                 ..Default::default()
             }),
             ..Default::default()
-        })];
+        }];
 
         let error = refuse_binary_text_output(&ExtractionConfig::default(), &inputs, false)
             .expect_err("a per-file PDF result cannot be joined into text output");
@@ -1159,7 +1147,7 @@ mod binary_output_tests {
     }
 }
 
-/// Return one timing per input, keyed by the core engine's `source_index` metadata.
+/// Return one timing per input, keyed by the core engine's `metadata.source.index`.
 ///
 /// A source can yield multiple documents (for example, recursive URL extraction).
 /// The first result carrying a source index defines that input's timing; later
@@ -1179,13 +1167,11 @@ pub(super) fn batch_per_file_timings(
         *failed = true;
     }
     for result in results {
-        let Some(source_index) = result.metadata.additional.get("source_index") else {
+        let Some(source) = result.metadata.source.as_ref() else {
             continue;
         };
-        let source_index = source_index
-            .as_u64()
-            .and_then(|index| usize::try_from(index).ok())
-            .context("Batch extraction result has an invalid source_index")?;
+        let source_index =
+            usize::try_from(source.index).context("Batch extraction result has an invalid source_index")?;
         let slot = timings
             .get_mut(source_index)
             .with_context(|| format!("Batch extraction returned invalid source index {source_index}"))?;
@@ -1213,7 +1199,7 @@ pub(super) fn batch_per_file_timings(
 }
 
 fn run_json_batch_sync(
-    inputs: Vec<ExtractInputWithOptions>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
 ) -> Result<(ExtractionResult, Vec<Option<f64>>)> {
     let input_count = inputs.len();
@@ -1235,17 +1221,39 @@ pub(super) fn write_batch_errors<W: Write>(errors: &[ExtractionErrorItem], out: 
     Ok(())
 }
 
-pub(super) fn fail_batch_errors(errors: &[ExtractionErrorItem]) -> Result<()> {
-    if errors.is_empty() {
+/// Fail a batch that had errors. It is a partial failure when it also produced a result.
+pub(super) fn fail_batch_errors(error_count: usize, succeeded: usize) -> Result<()> {
+    if error_count == 0 {
         return Ok(());
     }
-    anyhow::bail!("Batch extraction completed with {} error(s).", errors.len())
+    let code = if succeeded > 0 {
+        CliExit::PartialBatch
+    } else {
+        CliExit::Failure
+    };
+    Err(CliError::tagged(
+        code,
+        anyhow::anyhow!("Batch extraction completed with {error_count} error(s)."),
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn should_report_a_partial_batch_only_when_a_result_was_produced() {
+        let code = |errors, succeeded| {
+            fail_batch_errors(errors, succeeded)
+                .err()
+                .map(|error| crate::exit::exit_code(&error))
+        };
+
+        assert_eq!(code(0, 2), None);
+        assert_eq!(code(1, 1), Some(CliExit::PartialBatch));
+        assert_eq!(code(2, 0), Some(CliExit::Failure));
+    }
 
     #[derive(Default)]
     struct CountingWriter {
@@ -1307,7 +1315,8 @@ mod tests {
         uris.push(dir.path().join("missing.txt").display().to_string());
         let config = ExtractionConfig::default();
 
-        let (output, per_file_ms) = run_json_batch_sync(build_batch_inputs(&uris, None).unwrap(), &config).unwrap();
+        let (output, per_file_ms) =
+            run_json_batch_sync(build_batch_inputs(&uris, None, &config).unwrap(), &config).unwrap();
         let envelope = BatchEnvelope {
             results: output.results,
             total_ms: 0.0,
@@ -1321,11 +1330,12 @@ mod tests {
         let outcome = super::super::stream::write_json_envelope(
             &mut sink,
             &uris,
-            build_batch_inputs(&uris, None).unwrap(),
+            build_batch_inputs(&uris, None, &config).unwrap(),
             &config,
             None,
         );
-        assert!(outcome.is_err(), "the missing input must still fail the command");
+        let error = outcome.expect_err("the missing input must still fail the command");
+        assert_eq!(crate::exit::exit_code(&error), CliExit::PartialBatch);
         // Serialised through a BufWriter: far fewer writes than one per token.
         assert!(
             sink.writes <= sink.bytes.len() / 8192 + 2,
@@ -1359,11 +1369,12 @@ mod tests {
         );
     }
 
-    fn timed_batch_result(source_index: Option<serde_json::Value>, duration_ms: Option<u64>) -> ExtractedDocument {
+    fn timed_batch_result(source_index: Option<u64>, duration_ms: Option<u64>) -> ExtractedDocument {
         let mut result = ExtractedDocument::default();
-        if let Some(source_index) = source_index {
-            result.metadata.additional.insert("source_index".into(), source_index);
-        }
+        result.metadata.source = source_index.map(|index| xberg::SourceInfo {
+            index,
+            ..Default::default()
+        });
         result.metadata.extraction_duration_ms = duration_ms;
         result
     }
@@ -1376,7 +1387,7 @@ mod tests {
         std::fs::write(&first, "first document").unwrap();
         std::fs::write(&second, "second document").unwrap();
         let uris = vec![first.display().to_string(), second.display().to_string()];
-        let inputs = build_batch_inputs(&uris, None).unwrap();
+        let inputs = build_batch_inputs(&uris, None, &ExtractionConfig::default()).unwrap();
         let config = ExtractionConfig {
             max_concurrent_extractions: Some(2),
             ..ExtractionConfig::default()
@@ -1394,7 +1405,7 @@ mod tests {
         );
         let source_indices: Vec<u64> = results
             .iter()
-            .map(|result| result.metadata.additional["source_index"].as_u64().unwrap())
+            .map(|result| result.metadata.source.as_ref().unwrap().index)
             .collect();
         assert_eq!(source_indices, vec![0, 1]);
 
@@ -1424,31 +1435,28 @@ mod tests {
 
     #[test]
     fn batch_per_file_timings_rejects_invalid_source_index() {
-        let error = batch_per_file_timings(&[timed_batch_result(Some(serde_json::json!("zero")), Some(1))], &[], 1)
-            .unwrap_err();
-        assert!(error.to_string().contains("invalid source_index"));
+        let error = batch_per_file_timings(&[timed_batch_result(Some(u64::MAX), Some(1))], &[], 1).unwrap_err();
+        assert!(error.to_string().contains("invalid source"));
     }
 
     #[test]
     fn batch_per_file_timings_rejects_out_of_range_source_index() {
-        let error =
-            batch_per_file_timings(&[timed_batch_result(Some(serde_json::json!(2)), Some(1))], &[], 1).unwrap_err();
+        let error = batch_per_file_timings(&[timed_batch_result(Some(2), Some(1))], &[], 1).unwrap_err();
         assert!(error.to_string().contains("invalid source index 2"));
     }
 
     #[test]
     fn batch_per_file_timings_rejects_missing_duration() {
-        let error =
-            batch_per_file_timings(&[timed_batch_result(Some(serde_json::json!(0)), None)], &[], 1).unwrap_err();
+        let error = batch_per_file_timings(&[timed_batch_result(Some(0), None)], &[], 1).unwrap_err();
         assert!(error.to_string().contains("missing extraction_duration_ms"));
     }
 
     #[test]
     fn batch_per_file_timings_uses_first_result_for_each_source() {
         let results = vec![
-            timed_batch_result(Some(serde_json::json!(1)), Some(30)),
-            timed_batch_result(Some(serde_json::json!(0)), Some(10)),
-            timed_batch_result(Some(serde_json::json!(0)), None),
+            timed_batch_result(Some(1), Some(30)),
+            timed_batch_result(Some(0), Some(10)),
+            timed_batch_result(Some(0), None),
             timed_batch_result(None, None),
         ];
 
@@ -1460,9 +1468,9 @@ mod tests {
 
     #[test]
     fn json_batch_preserves_partial_batch_errors() {
-        let inputs = vec![ExtractInputWithOptions::new(xberg::ExtractInput::from_uri(
+        let inputs = vec![xberg::ExtractInput::from_uri(
             "/definitely/missing/xberg-batch-input.txt",
-        ))];
+        )];
 
         let (output, per_file_ms) = run_json_batch_sync(inputs, &ExtractionConfig::default()).unwrap();
 
@@ -1559,7 +1567,7 @@ mod tests {
                 use_cache: false,
                 ..Default::default()
             };
-            let inputs = build_batch_inputs(&uris, Some(&overrides)).unwrap();
+            let inputs = build_batch_inputs(&uris, Some(&overrides), &config).unwrap();
             let (output, _) = run_json_batch_sync(inputs, &config).unwrap();
 
             assert!(output.errors.is_empty(), "{:?}", output.errors);
@@ -1584,7 +1592,7 @@ mod tests {
             serde_json::json!({"chunking": {"max_chars": 12, "max_overlap": 0}}),
         )]);
 
-        let inputs = build_batch_inputs(&uris, Some(&file_configs)).unwrap();
+        let inputs = build_batch_inputs(&uris, Some(&file_configs), &ExtractionConfig::default()).unwrap();
         let (output, _) = run_json_batch_sync(inputs, &ExtractionConfig::default()).unwrap();
         let results = output.results;
 

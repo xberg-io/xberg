@@ -6,7 +6,6 @@ use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::types::ClassificationLabel;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use async_trait::async_trait;
-use serial_test::serial;
 use std::sync::Arc;
 #[cfg(feature = "embeddings")]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -96,7 +95,6 @@ async fn run_doc_with_processor(
 }
 
 #[tokio::test]
-#[serial]
 async fn middle_stage_chunk_classifications_reach_the_result() {
     let result = run_with_processor(
         ChunkEditor {
@@ -121,7 +119,6 @@ async fn middle_stage_chunk_classifications_reach_the_result() {
 }
 
 #[tokio::test]
-#[serial]
 async fn middle_stage_chunk_text_edits_reach_the_result() {
     let result = run_with_processor(
         ChunkEditor {
@@ -139,7 +136,6 @@ async fn middle_stage_chunk_text_edits_reach_the_result() {
 }
 
 #[tokio::test]
-#[serial]
 async fn classifications_follow_their_text_when_content_changes_after_the_first_pass() {
     let result = run_with_processor(
         ChunkEditor {
@@ -170,6 +166,7 @@ mod vector_count {
     use super::*;
     use crate::plugins::EmbeddingBackend;
     use crate::plugins::embedding::{register_embedding_backend, unregister_embedding_backend};
+    use serial_test::serial;
 
     static EMBEDDED_TEXTS: AtomicUsize = AtomicUsize::new(0);
 
@@ -271,7 +268,6 @@ mod vector_count {
 
     /// Code chunks come from tree-sitter and are attached on a path of their own. With the semantic
     /// chunker configured both passes attach dense vectors, and the second takes them from the first.
-    #[cfg(feature = "tree-sitter")]
     #[tokio::test(flavor = "multi_thread")]
     #[serial]
     async fn code_chunk_vectors_are_reused_across_both_chunking_passes() {

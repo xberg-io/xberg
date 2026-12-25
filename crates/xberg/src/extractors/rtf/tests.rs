@@ -5,7 +5,7 @@ async fn test_rtf_extractor_plugin_interface() {
     let extractor = RtfExtractor::new();
     assert_eq!(extractor.name(), "rtf-extractor");
     assert_eq!(extractor.version(), env!("CARGO_PKG_VERSION"));
-    assert!(extractor.supported_mime_types().contains(&"application/rtf"));
+    assert_eq!(extractor.supported_mime_types(), &["application/rtf"]);
     assert_eq!(extractor.priority(), 50);
 }
 
@@ -169,7 +169,7 @@ fn test_plain_text_table_uses_pipes() {
 #[test]
 fn test_rtf_bold_formatting_extraction() {
     let rtf_content = r#"{\rtf1 Normal {\b Bold text} more normal}"#;
-    let formatting = extract_rtf_formatting(rtf_content);
+    let (_, _, _, _, formatting) = extract_text_from_rtf(rtf_content, false);
     let has_bold = formatting.spans.iter().any(|s| s.bold);
     assert!(has_bold, "Should detect bold formatting in RTF");
 }
@@ -177,7 +177,7 @@ fn test_rtf_bold_formatting_extraction() {
 #[test]
 fn test_rtf_italic_formatting_extraction() {
     let rtf_content = r#"{\rtf1 Normal {\i Italic text} more normal}"#;
-    let formatting = extract_rtf_formatting(rtf_content);
+    let (_, _, _, _, formatting) = extract_text_from_rtf(rtf_content, false);
     let has_italic = formatting.spans.iter().any(|s| s.italic);
     assert!(has_italic, "Should detect italic formatting in RTF");
 }
@@ -185,7 +185,7 @@ fn test_rtf_italic_formatting_extraction() {
 #[test]
 fn test_rtf_underline_formatting_extraction() {
     let rtf_content = r#"{\rtf1 Normal {\ul Underlined text} more normal}"#;
-    let formatting = extract_rtf_formatting(rtf_content);
+    let (_, _, _, _, formatting) = extract_text_from_rtf(rtf_content, false);
     let has_underline = formatting.spans.iter().any(|s| s.underline);
     assert!(has_underline, "Should detect underline formatting in RTF");
 }
@@ -193,7 +193,7 @@ fn test_rtf_underline_formatting_extraction() {
 #[test]
 fn test_rtf_color_table_extraction() {
     let rtf_content = r#"{\rtf1{\colortbl;\red255\green0\blue0;\red0\green255\blue0;}Normal {\cf1 Red text} more}"#;
-    let formatting = extract_rtf_formatting(rtf_content);
+    let (_, _, _, _, formatting) = extract_text_from_rtf(rtf_content, false);
     assert!(
         formatting.color_table.len() >= 2,
         "Should parse at least 2 color entries"
@@ -204,7 +204,7 @@ fn test_rtf_color_table_extraction() {
 #[test]
 fn test_rtf_header_footer_extraction() {
     let rtf_content = r#"{\rtf1{\header My Header Text}{\footer My Footer Text}Body text}"#;
-    let formatting = extract_rtf_formatting(rtf_content);
+    let (_, _, _, _, formatting) = extract_text_from_rtf(rtf_content, false);
     assert!(!formatting.header_texts.is_empty(), "Should extract header text");
     assert!(!formatting.footer_texts.is_empty(), "Should extract footer text");
     assert!(
@@ -734,10 +734,19 @@ fn should_pair_footnote_reference_with_its_own_definition_when_an_earlier_note_i
 
 #[test]
 fn should_not_emit_a_footnote_reference_for_hidden_chftn() {
-    let rtf_content = r"{\rtf1\ansi A{\v\chftn}B\chftn{\footnote\chftn Note}}";
-    let doc = RtfExtractor::build_internal_document(rtf_content, false);
-    let rendered = crate::rendering::render_markdown(&doc);
-    assert_eq!(rendered.trim(), "AB[^1]\n\n[^1]:\n    Note");
+    // A note anchors to the last marker before it, so the hidden marker takes it only when kept.
+    let rtf_content = r"{\rtf1\ansi A\chftn B{\v\chftn}{\footnote\chftn Note}}";
+    for (include_hidden_text, expected) in [
+        (false, "A[^1]B\n\n[^1]:\n    Note"),
+        (true, "AB[^1]\n\n[^1]:\n    Note"),
+    ] {
+        let doc = RtfExtractor::build_internal_document_from_parts(
+            extract_document_parts_from_rtf(rtf_content, false, include_hidden_text, true),
+            &SecurityLimits::default(),
+        );
+        let rendered = crate::rendering::render_markdown(&doc);
+        assert_eq!(rendered.trim(), expected, "include_hidden_text={include_hidden_text}");
+    }
 }
 
 fn rtf_list_with_footnote(note_in_item: usize) -> String {
@@ -862,10 +871,14 @@ async fn rtf_header_and_footer_text_is_not_rendered_by_default() {
     assert!(!content.contains("Running"), "{content}");
 }
 
+fn header_texts(rtf: &str) -> Vec<String> {
+    extract_text_from_rtf(rtf, false).4.header_texts
+}
+
 #[test]
 fn rtf_header_and_footer_keep_decoded_escapes_and_one_element_per_distinct_variant() {
     let rtf = r"{\rtf1{\headerl Caf\'e9\tab one}{\headerr Right \emdash two}{\footerl Same}{\footerr Same}{\footerf Same}Body}";
-    let formatting = extract_rtf_formatting(rtf);
+    let (_, _, _, _, formatting) = extract_text_from_rtf(rtf, false);
     assert_eq!(formatting.header_texts, vec!["Café\tone", "Right \u{2014}two"]);
     assert_eq!(formatting.footer_texts, vec!["Same"]);
 }
@@ -879,7 +892,7 @@ fn rtf_header_unicode_escape_skips_exactly_its_fallback() {
         (r"{\rtf1{\header Caf\uc0\u233 x}Body}", "Caféx"),
         (r"{\rtf1{\header Caf\u233\par x}Body}", "Café\nx"),
     ] {
-        assert_eq!(extract_rtf_formatting(rtf).header_texts, vec![expected], "{rtf}");
+        assert_eq!(header_texts(rtf), vec![expected], "{rtf}");
     }
 }
 
@@ -887,22 +900,19 @@ fn rtf_header_unicode_escape_skips_exactly_its_fallback() {
 fn rtf_header_table_layout_separates_cells_and_rows() {
     let rtf =
         r"{\rtf1{\header \trowd\cellx3000\cellx6000\cellx9000\intbl Acme\cell Confidential\cell Page 1\cell\row}Body}";
-    assert_eq!(
-        extract_rtf_formatting(rtf).header_texts,
-        vec!["Acme\tConfidential\tPage 1"]
-    );
+    assert_eq!(header_texts(rtf), vec!["Acme\tConfidential\tPage 1"]);
 }
 
 #[test]
 fn rtf_header_collapses_repeated_spaces_and_drops_hidden_text() {
     let rtf = r"{\rtf1{\header One   two {\v secret}three}Body}";
-    assert_eq!(extract_rtf_formatting(rtf).header_texts, vec!["One two three"]);
+    assert_eq!(header_texts(rtf), vec!["One two three"]);
 }
 
 #[test]
 fn rtf_header_plain_restores_text_hidden_by_v() {
     let rtf = r"{\rtf1{\header \v secret\plain Visible}Body}";
-    assert_eq!(extract_rtf_formatting(rtf).header_texts, vec!["Visible"]);
+    assert_eq!(header_texts(rtf), vec!["Visible"]);
 }
 
 #[test]
@@ -936,4 +946,145 @@ async fn extract_path_matches_extract_content() {
     };
     assert!(!from_bytes.elements.is_empty());
     assert_eq!(texts(&from_bytes), texts(&from_path));
+}
+
+#[test]
+fn should_keep_a_pipe_paragraph_that_precedes_a_table() {
+    let rtf_content = concat!(
+        r"{\rtf1\ansi a | b\'0ac | d\par",
+        r"\trowd\cellx3000\cellx6000\pard\intbl A\cell B\cell\row",
+        r"\pard After\par}"
+    );
+
+    let doc = RtfExtractor::build_internal_document(rtf_content, true);
+
+    let elements: Vec<_> = doc
+        .elements
+        .iter()
+        .map(|element| match element.kind {
+            crate::types::internal::ElementKind::Table { .. } => "<table>",
+            _ => element.text.as_str(),
+        })
+        .collect();
+    assert_eq!(elements, vec!["a|b\nc|d", "<table>", "After"]);
+    assert_eq!(doc.tables.len(), 1);
+    assert_eq!(doc.tables[0].cells, vec![vec!["A".to_string(), "B".to_string()]]);
+}
+
+#[test]
+fn should_examine_formatting_ranges_in_proportion_to_the_paragraph_count() {
+    for paragraphs in [200usize, 400] {
+        let rtf_content = format!("{{\\rtf1\\ansi {}}}", r"a {\b bold}\par ".repeat(paragraphs));
+        RANGE_VISITS.with(|visits| visits.set(0));
+
+        let doc = RtfExtractor::build_internal_document(&rtf_content, true);
+
+        let annotations: usize = doc.elements.iter().map(|element| element.annotations.len()).sum();
+        assert_eq!(annotations, paragraphs);
+        let visits = RANGE_VISITS.with(std::cell::Cell::get);
+        assert!(visits <= 4 * paragraphs, "{visits} visits for {paragraphs} paragraphs");
+    }
+}
+
+async fn filtered_text(rtf: &[u8], include_hidden_text: bool, include_comments: bool) -> String {
+    let config = ExtractionConfig {
+        content_filter: Some(crate::core::config::ContentFilterConfig {
+            include_hidden_text,
+            include_comments,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let doc = RtfExtractor::new()
+        .extract_content(rtf, "application/rtf", &config)
+        .await
+        .expect("valid RTF");
+    crate::rendering::render_plain(&doc).trim().to_string()
+}
+
+#[tokio::test]
+async fn should_follow_include_hidden_text_for_text_marked_hidden() {
+    let rtf = br"{\rtf1\ansi Shown {\v secret }text}";
+
+    assert_eq!(filtered_text(rtf, true, true).await, "Shown secret text");
+    assert_eq!(filtered_text(rtf, false, true).await, "Shown text");
+}
+
+#[tokio::test]
+async fn should_leave_index_and_contents_entries_out_of_the_body() {
+    let rtf = br"{\rtf1\ansi Shown{\xe {\v indexed}} {\tc {\v listed}}text}";
+
+    assert_eq!(filtered_text(rtf, true, true).await, "Shown text");
+    assert_eq!(filtered_text(rtf, false, true).await, "Shown text");
+}
+
+#[tokio::test]
+async fn should_follow_include_comments_for_annotations() {
+    let rtf = br"{\rtf1\ansi Body{\annotation Reviewer note}}";
+
+    assert_eq!(
+        filtered_text(rtf, true, true).await,
+        "Body\n\n[Comment 1]: Reviewer note"
+    );
+    assert_eq!(filtered_text(rtf, true, false).await, "Body");
+}
+
+#[tokio::test]
+async fn should_publish_info_dates_only_when_they_name_a_day() {
+    let rtf = br"{\rtf1{\info{\creatim\yr2024\mo3\dy5\hr10\min7}{\revtim\yr2024}}Body\par}";
+
+    let document = RtfExtractor::new()
+        .extract_content(rtf, "application/rtf", &ExtractionConfig::default())
+        .await
+        .expect("extraction should succeed");
+
+    assert_eq!(document.metadata.created_at.as_deref(), Some("2024-03-05T10:07:00Z"));
+    assert_eq!(document.metadata.modified_at, None);
+    assert_eq!(
+        document
+            .metadata
+            .additional
+            .get("source_modified_date")
+            .and_then(|value| value.as_str()),
+        Some("2024")
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+#[tokio::test]
+async fn should_classify_images_under_the_configured_limits() {
+    use crate::extractors::markdown_utils::classification_fixture;
+    use crate::plugins::InternalDocumentExtractor;
+    use crate::types::ImageKind;
+
+    let hex: String = classification_fixture::png()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let rtf = format!(r"{{\rtf1{{\pict\pngblip {hex}}}}}");
+
+    for (limits, expected) in [
+        (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+        (
+            classification_fixture::limits_refusing_the_image(),
+            (ImageKind::Unknown, 0.0),
+        ),
+    ] {
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::ImageExtractionConfig::default()),
+            use_cache: false,
+            ..limits
+        };
+        let document = RtfExtractor::new()
+            .extract_content(rtf.as_bytes(), "application/rtf", &config)
+            .await
+            .expect("extraction should succeed");
+
+        let kinds: Vec<_> = document
+            .images
+            .iter()
+            .map(|image| (image.image_kind, image.kind_confidence))
+            .collect();
+        assert_eq!(kinds, [(Some(expected.0), Some(expected.1))]);
+    }
 }

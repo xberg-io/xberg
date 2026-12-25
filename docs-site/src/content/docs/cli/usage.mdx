@@ -51,7 +51,7 @@ Command-line access to all Xberg extraction features.
 **Homebrew Installation:**
 :::
 
-- ✅ Text extraction (PDF, Office, images, 116 formats)
+- ✅ Text extraction (PDF, Office, images, 127 formats)
 - ✅ OCR with Tesseract
 - ✅ HTTP API server (`serve` command)
 - ✅ MCP protocol server (`mcp` command)
@@ -118,10 +118,10 @@ xberg batch documents/**/*.pdf
 ### Output Formats
 
 ```bash title="Terminal"
-# Output as plain text (default for extract)
+# Print as text (the default for extract); the content is Markdown unless --content-format says otherwise
 xberg extract document.pdf --format text
 
-# Output as JSON (default for batch)
+# Batch output as JSON (the default is text)
 xberg batch documents/*.pdf --format json
 
 # Extract single file as JSON
@@ -133,7 +133,7 @@ xberg extract document.pdf --format toon
 
 ### Content Output Format
 
-`--content-format` (alias: `--output-format`) sets the format of extracted text content:
+`--content-format` sets the format of extracted text content:
 
 ```bash title="Terminal"
 # Extract as plain text
@@ -170,10 +170,10 @@ For PDF bytes from stdin, use `xberg extract --stdin --mime-type application/pdf
 
 ```bash title="Terminal"
 # Enable OCR (overrides config file setting)
-xberg extract scanned.pdf --ocr true
+xberg extract scanned.pdf --ocr
 
 # Disable OCR
-xberg extract document.pdf --ocr false
+xberg extract document.pdf --no-ocr
 ```
 
 ### Force OCR
@@ -182,7 +182,7 @@ Force OCR even for PDFs with text layer:
 
 ```bash title="Terminal"
 # Force OCR to run regardless of existing text
-xberg extract document.pdf --force-ocr true
+xberg extract document.pdf --force-ocr
 ```
 
 ### OCR Language Selection
@@ -196,16 +196,16 @@ xberg extract document.pdf --force-ocr true
 
 ```bash title="Terminal"
 # French OCR with Tesseract (default backend)
-xberg extract --ocr true --ocr-language fra document.pdf
+xberg extract --ocr --ocr-language fra document.pdf
 
 # Chinese OCR with PaddleOCR
-xberg extract --ocr true --ocr-backend paddle-ocr --ocr-language ch document.pdf
+xberg extract --ocr --ocr-backend paddle-ocr --ocr-language ch document.pdf
 
 # Thai OCR with PaddleOCR
-xberg extract --ocr true --ocr-backend paddle-ocr --ocr-language thai document.pdf
+xberg extract --ocr --ocr-backend paddle-ocr --ocr-language thai document.pdf
 
 # German OCR with Tesseract
-xberg extract --ocr true --ocr-language deu document.pdf
+xberg extract --ocr --ocr-language deu document.pdf
 
 # Override config file language with Spanish
 xberg extract document.pdf --config xberg.toml --ocr-language spa
@@ -216,7 +216,7 @@ xberg extract document.pdf --config xberg.toml --ocr-language spa
 OCR options live in the config file; CLI flags override:
 
 ```bash title="Terminal"
-xberg extract scanned.pdf --config xberg.toml --ocr true
+xberg extract scanned.pdf --config xberg.toml --ocr
 ```
 
 See [Configuration Files](#configuration-files) for backend, language, and Tesseract options.
@@ -225,7 +225,7 @@ See [Configuration Files](#configuration-files) for backend, language, and Tesse
 
 ### Using Config Files
 
-Xberg auto-discovers `xberg.toml` by walking up from the current directory. For YAML or JSON, pass `--config` explicitly.
+Xberg discovers `xberg.toml`, `xberg.yaml`, `xberg.yml`, or `xberg.json` by walking up from the current directory to the repository root or your home directory. See [Automatic Discovery](/guides/configuration/#automatic-discovery) for the limits of the search. `--no-config-discovery` turns it off.
 
 ```bash title="Terminal"
 xberg extract document.pdf  # auto-discovers xberg.toml
@@ -254,6 +254,14 @@ xberg extract document.pdf --config-json-base64 eyJvY3IiOnsiYmFja2VuZCI6InRlc3Nl
 ```
 
 Both `extract` and `batch` support `--config-json` and `--config-json-base64`.
+
+Inline JSON is applied to the config file as a [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7386):
+
+- Objects merge recursively, so `{"chunking":{"overlap":50}}` keeps the file's `chunking.max_size`.
+- Arrays and scalars replace the file's value.
+- `null` removes a key, which restores its default. `{"ocr":null}` drops the `ocr` section, and `{"ocr":{}}` keeps it.
+- `ocr_mode`, `structured_extraction.schema`, `ocr.backend_options` and every LLM `extra_body` are replaced whole.
+- A tagged value such as an embedding `model` or `images.output_format` is replaced when its `type` (or `mode`) changes.
 
 ### Example Config Files
 
@@ -322,48 +330,48 @@ xberg batch documents/**/*.{pdf,docx,txt}
 ### Batch with Output Formats
 
 ```bash title="Terminal"
-# Output as JSON (default for batch command)
+# Output as JSON
 xberg batch documents/*.pdf --format json
 
-# Output as plain text
+# Print as text (default); the content is Markdown unless --content-format says otherwise
 xberg batch documents/*.pdf --format text
 ```
 
 ### Streaming Batch Output
 
-By default `batch` holds every result until the whole batch finishes, then writes one JSON envelope. `--stream` writes each input's result as soon as it finishes, so memory stays bounded by the inputs in flight. HTTP(S) URL inputs are fetched in windows of 16, and with recursive document-URL following each window of 16 inputs is extracted together, so those deliver per window. The default output is unchanged.
+By default `batch` holds every result until the whole batch finishes, then writes its output. `--stream` writes each input's result as soon as it finishes, so memory stays bounded by the inputs in flight. HTTP(S) URL inputs are fetched in windows of 16, and with recursive document-URL following each window of 16 inputs is extracted together, so those deliver per window. The default output is unchanged.
 
 ```bash title="Terminal"
 xberg batch documents/*.pdf --stream --format json
 xberg batch documents/*.pdf --stream --format text
 ```
 
-With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}` object per line, in completion order (not input order), then a final `{"summary": {"inputs", "results", "errors", "total_ms", "per_file_ms"}}` line. `source_index` and error `index` refer to the position in the whole input list. With `--output DIR`, files are written as each input finishes. `--format toon` is rejected under `--stream`.
+With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}` object per line, in completion order (not input order), then a final `{"summary": {"inputs", "results", "errors", "total_ms", "per_file_ms"}}` line. Each result's `metadata.source.index` and each error's `index` refer to the position in the whole input list. With `--output-dir DIR`, files are written as each input finishes. `--format toon` is rejected under `--stream`.
 
 ### Batch with OCR
 
 ```bash title="Terminal"
 # Batch extract with OCR enabled
-xberg batch scanned/*.pdf --ocr true
+xberg batch scanned/*.pdf --ocr
 
 # Batch extract with force OCR
-xberg batch documents/*.pdf --force-ocr true
+xberg batch documents/*.pdf --force-ocr
 
 # Batch extract with quality processing
-xberg batch documents/*.pdf --quality true
+xberg batch documents/*.pdf --quality
 ```
 
 ### Batch with Content Format
 
 ```bash title="Terminal"
 # Batch extract with djot formatting
-xberg batch documents/*.pdf --output-format djot --format json
+xberg batch documents/*.pdf --content-format djot --format json
 
 # Batch extract as Markdown
-xberg batch documents/*.pdf --output-format markdown --format json
+xberg batch documents/*.pdf --content-format markdown --format json
 
 # Batch extract as HTML
-xberg batch documents/*.pdf --output-format html --format json
+xberg batch documents/*.pdf --content-format html --format json
 ```
 
 ## Advanced Features
@@ -372,46 +380,46 @@ xberg batch documents/*.pdf --output-format html --format json
 
 ```bash title="Terminal"
 # Extract with automatic language detection
-xberg extract document.pdf --detect-language true
+xberg extract document.pdf --detect-language
 
 # Disable language detection
-xberg extract document.pdf --detect-language false
+xberg extract document.pdf --no-detect-language
 ```
 
 ### Content Chunking
 
 ```bash title="Terminal"
 # Split content into chunks for LLM processing
-xberg extract document.pdf --chunk true
+xberg extract document.pdf --chunk
 
 # Specify chunk size and overlap
-xberg extract document.pdf --chunk true --chunk-size 1000 --chunk-overlap 100
+xberg extract document.pdf --chunk --chunk-size 1000 --chunk-overlap 100
 
 # Output chunked content as JSON
-xberg extract document.pdf --chunk true --format json
+xberg extract document.pdf --chunk --format json
 ```
 
 ### Quality Processing
 
 ```bash title="Terminal"
 # Apply quality processing for improved formatting
-xberg extract document.pdf --quality true
+xberg extract document.pdf --quality
 
 # Disable quality processing
-xberg extract document.pdf --quality false
+xberg extract document.pdf --no-quality
 
 # Batch extraction with quality processing
-xberg batch documents/*.pdf --quality true
+xberg batch documents/*.pdf --quality
 ```
 
 ### Caching
 
 ```bash title="Terminal"
-# Extract with result caching enabled (default)
+# `extract` and `batch` cache results unless the config file sets use_cache = false
 xberg extract document.pdf
 
 # Extract without caching results
-xberg extract document.pdf --no-cache true
+xberg extract document.pdf --no-cache
 
 # Clear all cached results
 xberg cache clear
@@ -440,7 +448,7 @@ xberg tree-sitter clean
 
 ### Environment Diagnostics
 
-`doctor` checks whether the backends in your config will actually run on this machine, before the first document. Each check reports pass, warn, fail, or skip with a one-line reason; warnings are actionable but never fail the command, and it exits nonzero only on failures.
+`doctor` checks whether the backends in your config will actually run on this machine, before the first document. Each check reports pass, warn, fail, or skip with a one-line reason; warnings are actionable but never fail the command, and it exits nonzero only on failures: 5 for a failed configuration check, otherwise 4 (see [Error Handling](#error-handling)).
 
 ```bash title="Terminal"
 # Probe the backends from xberg.toml (or the discovered config)
@@ -453,7 +461,19 @@ xberg doctor --format json
 xberg doctor --clean
 ```
 
-Tesseract checks tessdata per configured language, PaddleOCR verifies model checksums, VLM checks the API key and endpoint reachability (no billable call), and layout detection runs one real RT-DETR inference. Models that aren't downloaded yet report `skip` rather than failing.
+Tesseract checks tessdata per configured language, PaddleOCR verifies model checksums, Sceptre and the Candle backends report whether their models are cached, VLM checks the API key and endpoint reachability (no billable call), and layout detection runs one real RT-DETR inference. Models that aren't downloaded yet report `skip` rather than failing.
+
+`doctor` also reports what the configuration needs from the host. A check whose feature the config does not use reports `skip`.
+
+| Check | Reports |
+| ----- | ------- |
+| `runtime.onnxruntime` | Whether ONNX Runtime loads, when a configured feature runs a model on it. |
+| `runtime.pdfium` | Whether pdfium binds, when the Pdfium backend is selected. |
+| `cache.writable` | Whether the cache base accepts writes. A temporary file is created and removed. |
+| `models.layout`, `models.table`, `models.formula`, `models.embedding`, `models.sparse_embedding`, `models.late_interaction`, `models.ner`, `models.transcription`, `models.orientation`, `models.chunk_tokenizer` | `pass` when the selected model is cached, `warn` when first use downloads it. An LLM or plugin backend downloads nothing and reports `skip`. `models.transcription` reports `fail` when the model is missing and `transcription.allow_network` is false. `models.orientation` is the classifier that `auto_rotate` loads for Tesseract and Sceptre. It does not cover the automatic orientation retry of PDF OCR, which can load the same classifier for a weakly read Tesseract page while `auto_rotate` is unset; `models.chunk_tokenizer` is the tokenizer of tokenizer-based chunk sizing. |
+| `ocr.<backend>` | Whether the backend the configuration selects can run, and for `sceptre` and the `candle-*` backends whether its models are cached. An unselected `sceptre` or `candle-*` backend reports `skip`. A configured local model path that does not exist reports `fail`. |
+| `llm.credentials.<stage>` | Whether each configured LLM stage has a key, and which variable it reads. Values are never printed. |
+| `server.auth` | Whether `serve` would start: `pass` with an API token or a loopback host, `warn` when `XBERG_ALLOW_UNAUTHENTICATED` opens another host, else `fail`. It reads `[server]` from a `--config` file and the environment; the token is never printed. |
 
 When `XBERG_CACHE_DIR` is set, cache inspection and `--clean` are disabled (reported as `skip`): the override is a raw path and xberg cannot verify it owns the directory.
 
@@ -461,36 +481,39 @@ When `XBERG_CACHE_DIR` is set, cache inspection and `--clean` are disabled (repo
 
 `extract` and `batch` accept the flags below; they take precedence over config-file settings.
 
+Each on/off flag takes no value: `--x` turns the setting on, `--no-x` turns it off, and leaving both out keeps the config's value. `--no-cache` and `--ocr-no-cache` are turned off with `--cache` and `--ocr-cache`. When both of a pair are given, the last one wins.
+
 ### OCR Flags
 
 | Flag                              | Description                                                                                                                  |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `--ocr <true\|false>`             | Enable or disable OCR. Defaults to tesseract backend when enabled.                                                           |
-| `--ocr-backend <BACKEND>`         | OCR backend: `tesseract`, `paddle-ocr`, `sceptre`, `candle-trocr`, `candle-paddleocr-vl`, `candle-paddleocr-vl-15`, `candle-glm-ocr`, `candle-deepseek-ocr`, or `vlm`. |
+| `--ocr`, `--no-ocr` | Enable or disable OCR. Defaults to tesseract backend when enabled. |
+| `--ocr-mode <MODE>` | When OCR runs: `auto`, `scanned-pages`, `force` or `disabled`. Replaces the config's selection; cannot be combined with `--force-ocr`, `--disable-ocr` or `--ocr-scanned-pages`. |
+| `--ocr-backend <BACKEND>`         | OCR backend: `tesseract`, `paddle-ocr`, `sceptre`, `candle-trocr`, `candle-paddleocr-vl`, `candle-glm-ocr`, `candle-deepseek-ocr`, or `vlm`. |
 | `--ocr-language <LANG>` | OCR language code. Sceptre accepts its eight group tokens or ISO aliases such as `eng`, `deu`, `tel`, and `kan`. |
-| `--force-ocr <true\|false>`       | Force OCR even if the document has an existing text layer.                                                                   |
-| `--ocr-auto-rotate <true\|false>` | Automatically rotate images before OCR based on detected orientation.                                                        |
+| `--force-ocr`, `--no-force-ocr`       | Force OCR even if the document has an existing text layer.                                                                   |
+| `--ocr-auto-rotate`, `--no-ocr-auto-rotate` | Automatically rotate images before OCR based on detected orientation.                                                        |
 | `--ocr-tessdata-model <fast\|best>` | Tesseract model set xberg resolves and downloads (default `fast`). A directory from `ocr.tessdata_path` or `TESSDATA_PREFIX` that holds every requested language is used as given. Sets the top-level `tessdata_model`, so it also applies to automatic OCR and does not enable OCR on its own. Overrides `XBERG_OCR_TESSDATA_MODEL`, which overrides the config file. |
-| `--disable-ocr <true\|false>` | Disable OCR entirely, even for images. |
+| `--disable-ocr`, `--no-disable-ocr` | Disable OCR entirely, even for images. |
 
-Candle-based backends (`candle-trocr`, `candle-paddleocr-vl`, `candle-paddleocr-vl-15`, `candle-glm-ocr`, `candle-deepseek-ocr`) are pure-Rust VLM and vision-transformer OCR engines. No ONNX Runtime required; GPU-accelerated on Metal (macOS) and CUDA (Linux). They ship compiled into the CLI/Docker image by default — no extra install or feature flag needed. Model weights download automatically from Hugging Face on first use.
+Candle-based backends (`candle-trocr`, `candle-paddleocr-vl`, `candle-glm-ocr`, `candle-deepseek-ocr`) are pure-Rust VLM and vision-transformer OCR engines. No ONNX Runtime required; GPU-accelerated on Metal (macOS) and CUDA (Linux). They ship compiled into the CLI/Docker image by default — no extra install or feature flag needed. Model weights download automatically from Hugging Face on first use.
 
 ```bash title="Terminal"
-xberg extract scanned.pdf --ocr true --ocr-backend paddle-ocr --ocr-language ch
-xberg extract document.pdf --force-ocr true --ocr-auto-rotate true
+xberg extract scanned.pdf --ocr --ocr-backend paddle-ocr --ocr-language ch
+xberg extract document.pdf --force-ocr --ocr-auto-rotate
 ```
 
 ### Chunking Flags
 
 | Flag                           | Description                                                                                                                                          |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--chunk <true\|false>`        | Enable or disable text chunking.                                                                                                                     |
+| `--chunk`, `--no-chunk`        | Enable or disable text chunking.                                                                                                                     |
 | `--chunk-size <N>`             | Maximum chunk size in characters (default: 1000).                                                                                                    |
 | `--chunk-overlap <N>`          | Overlap between consecutive chunks in characters (default: 200).                                                                                     |
 | `--chunking-tokenizer <MODEL>` | Tokenizer model for token-based chunk sizing (for example `Xenova/gpt-4o`). Implicitly enables chunking. Requires the `chunking-tokenizers` feature. |
 
 ```bash title="Terminal"
-xberg extract document.pdf --chunk true --chunk-size 512 --chunk-overlap 50
+xberg extract document.pdf --chunk --chunk-size 512 --chunk-overlap 50
 xberg extract document.pdf --chunking-tokenizer "Xenova/gpt-4o"
 ```
 
@@ -498,18 +521,18 @@ xberg extract document.pdf --chunking-tokenizer "Xenova/gpt-4o"
 
 | Flag                                | Description                                                                                                                                    |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--content-format <FORMAT>`         | Content output format: `plain`, `markdown`, `djot`, `html`, `json`, `doctags`, `docx`, or `pdf`. Controls how extracted text is formatted. `docx` and `pdf` write a Word or PDF file to stdout; redirect it to a file. (Deprecated alias: `--output-format`) |
-| `--include-structure <true\|false>` | Include hierarchical document structure in results.                                                                                            |
+| `--content-format <FORMAT>`         | Content output format: `plain`, `markdown`, `djot`, `html`, `json`, `doc-tags`, `docx`, or `pdf`. Controls how extracted text is formatted. `docx` and `pdf` write a Word or PDF file to stdout; redirect it to a file. |
+| `--include-structure`, `--no-include-structure` | Include hierarchical document structure in results.                                                                                            |
 
 ```bash title="Terminal"
-xberg extract document.pdf --content-format markdown --include-structure true
+xberg extract document.pdf --content-format markdown --include-structure
 ```
 
 ### Layout Detection Flags
 
 | Flag                           | Description                                                                                                                                      |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--layout`                     | Enable layout detection with default settings (RT-DETR v2). Use `--layout false` to explicitly disable. Requires the `layout-detection` feature. |
+| `--layout`                     | Enable layout detection with default settings (RT-DETR v2). Use `--no-layout` to explicitly disable. Requires the `layout-detection` feature. |
 | `--layout-confidence <FLOAT>`  | Layout detection confidence threshold (0.0 - 1.0).                                                                                               |
 | `--layout-model <MODEL>`       | Layout detection model: `rt_detr` (default), `pp_doc_layout_v3` (experimental, ONNX Runtime only, bounding boxes only, about 131 MB) or `pp_doc_layout_v4` (experimental, ONNX Runtime only, quads/reading order/page rectification, about 137 MB). |
 | `--layout-table-model <MODEL>` | Table structure model: `tatr` (default), `slanet_wired`, `slanet_wireless`, `slanet_plus`, `slanet_auto`, `disabled`.                            |
@@ -536,22 +559,22 @@ xberg extract document.pdf --acceleration cuda
 
 | Flag                            | Description                                               |
 | ------------------------------- | --------------------------------------------------------- |
-| `--extract-pages <true\|false>` | Extract pages as a separate array in results.             |
-| `--page-markers <true\|false>`  | Insert page marker comments into the main content string. |
+| `--extract-pages`, `--no-extract-pages` | Extract pages as a separate array in results.             |
+| `--page-markers`, `--no-page-markers`  | Insert page marker comments into the main content string. |
 
 ```bash title="Terminal"
-xberg extract document.pdf --extract-pages true --page-markers true --format json
+xberg extract document.pdf --extract-pages --page-markers --format json
 ```
 
 ### Image Flags
 
 | Flag                             | Description                                     |
 | -------------------------------- | ----------------------------------------------- |
-| `--extract-images <true\|false>` | Enable image extraction from documents.         |
+| `--extract-images`, `--no-extract-images` | Enable image extraction from documents.         |
 | `--target-dpi <N>`               | Target DPI for image normalisation (36 - 2400). |
 
 ```bash title="Terminal"
-xberg extract document.pdf --extract-images true --target-dpi 300
+xberg extract document.pdf --extract-images --target-dpi 300
 ```
 
 ### PDF Flags
@@ -559,12 +582,12 @@ xberg extract document.pdf --extract-images true --target-dpi 300
 | Flag                                   | Description                                                                          |
 | -------------------------------------- | ------------------------------------------------------------------------------------ |
 | `--pdf-password <PASSWORD>`            | Password for encrypted PDFs. Can be specified multiple times for multiple passwords. |
-| `--pdf-extract-images <true\|false>`   | Extract images embedded in PDF pages.                                                |
-| `--pdf-extract-metadata <true\|false>` | Extract PDF metadata (title, author, etc.). With the native PDF backend, setting this to `false` skips scan detection if OCR is disabled or the build has no OCR support. |
+| `--pdf-extract-images`, `--no-pdf-extract-images`   | Extract images embedded in PDF pages.                                                |
+| `--pdf-extract-metadata`, `--no-pdf-extract-metadata` | Extract PDF metadata (title, author, etc.). With the native PDF backend, turning this off skips scan detection if OCR is disabled or the build has no OCR support. |
 
 ```bash title="Terminal"
 xberg extract encrypted.pdf --pdf-password "secret"
-xberg extract document.pdf --pdf-extract-images true --pdf-extract-metadata true
+xberg extract document.pdf --pdf-extract-images --pdf-extract-metadata
 ```
 
 ### Token Reduction Flags
@@ -585,14 +608,16 @@ xberg extract document.pdf --token-reduction maximum
 
 | Flag                              | Description                                             |
 | --------------------------------- | ------------------------------------------------------- |
-| `--quality <true\|false>`         | Enable quality post-processing for improved formatting. |
-| `--detect-language <true\|false>` | Enable automatic language detection on extracted text.  |
+| `--quality`, `--no-quality`         | Enable quality post-processing for improved formatting. |
+| `--detect-language`, `--no-detect-language` | Enable automatic language detection on extracted text.  |
 
 ### Cache Flags
 
+`extract` and `batch` cache results by default. A config file that sets `use_cache`, `--config-json` or `--no-cache` overrides that. The library and the other commands default to `use_cache = false`.
+
 | Flag                            | Description                                        |
 | ------------------------------- | -------------------------------------------------- |
-| `--no-cache <true\|false>`      | Disable extraction result caching.                 |
+| `--no-cache`, `--cache`      | Disable extraction result caching.                 |
 | `--cache-namespace <NAMESPACE>` | Cache namespace for tenant isolation.              |
 | `--cache-ttl-secs <SECONDS>`    | Per-request cache TTL in seconds (0 = skip cache). |
 
@@ -620,6 +645,14 @@ xberg extract message.msg --msg-codepage 1251
 
 ## Output Options
 
+`extract` and `batch` both default to `--format text`.
+
+| Path flag | Command | Writes |
+| --------- | ------- | ------ |
+| `-o, --output <FILE>` | `extract` | The extracted document, to a new file. |
+| `--output-dir <DIR>` | `batch` | One file per extracted document, into an existing directory. |
+| `--image-dir <DIR>` | `extract`, `batch` | Extracted images (text and TOON output), into an existing directory. |
+
 ### Standard Output (Text Format)
 
 ```bash title="Terminal"
@@ -639,7 +672,7 @@ xberg batch documents/*.pdf --format text
 # Output as JSON
 xberg extract document.pdf --format json
 
-# Batch extract as JSON (default format)
+# Batch extract as JSON
 xberg batch documents/*.pdf --format json
 ```
 
@@ -656,7 +689,20 @@ xberg batch documents/*.pdf --format json
 
 ## Error Handling
 
-The CLI returns non-zero exit codes on error. Use shell idioms:
+The exit code says why a command failed:
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | Success |
+| 1 | Extraction or other failure |
+| 2 | Usage error: an unknown flag, a flag value the command does not accept, flags that contradict each other, or an unreadable or empty `--api-key-file` |
+| 3 | `batch` finished with some inputs failed and at least one result |
+| 4 | Missing runtime dependency or model |
+| 5 | Invalid configuration: config file, `--config-json`, server settings or environment variable |
+
+`batch` checks that every local input exists before it starts, so a missing file exits 1 and nothing is extracted. `doctor` exits 5 when a configuration, server settings or `server.auth` check fails, and 4 when only other checks fail.
+
+Use shell idioms:
 
 ```bash title="Terminal"
 # Check for extraction errors
@@ -685,19 +731,19 @@ xberg batch documents/*.pdf --format json
 ### OCR Scanned Documents
 
 ```bash title="OCR extraction from scanned documents"
-xberg batch scans/*.pdf --ocr true --format json
+xberg batch scans/*.pdf --ocr --format json
 ```
 
 ### Extract with Quality Processing
 
 ```bash title="Extract with quality processing enabled"
-xberg extract document.pdf --quality true --format json
+xberg extract document.pdf --quality --format json
 ```
 
 ### Extract with Chunking
 
 ```bash title="Extract with chunking for LLM processing"
-xberg extract document.pdf --config xberg.toml --chunk true --chunk-size 1000 --chunk-overlap 100 --format json
+xberg extract document.pdf --config xberg.toml --chunk --chunk-size 1000 --chunk-overlap 100 --format json
 ```
 
 ### Batch Extract Multiple File Types
@@ -739,7 +785,7 @@ docker run -v $(pwd):/data ghcr.io/xberg-io/xberg-cli:latest \
 ```bash title="Terminal"
 # Extract with OCR using Docker
 docker run -v $(pwd):/data ghcr.io/xberg-io/xberg-cli:latest \
-  extract /data/scanned.pdf --ocr true
+  extract /data/scanned.pdf --ocr
 ```
 
 ### Docker Compose
@@ -754,7 +800,7 @@ services:
     image: ghcr.io/xberg-io/xberg-cli:latest
     volumes:
       - ./documents:/input
-    command: extract /input/document.pdf --ocr true
+    command: extract /input/document.pdf --ocr
 ```
 
 Run:
@@ -769,7 +815,7 @@ docker-compose up
 
 ```bash title="Terminal"
 # Extract without quality processing for faster speed
-xberg extract large.pdf --quality false
+xberg extract large.pdf --no-quality
 
 # Use batch for processing multiple files
 xberg batch large_files/*.pdf --format json
@@ -779,7 +825,7 @@ xberg batch large_files/*.pdf --format json
 
 ```bash title="Terminal"
 # Disable caching to reduce memory footprint
-xberg extract large_file.pdf --no-cache true
+xberg extract large_file.pdf --no-cache
 
 # Compress output to save disk space
 xberg extract document.pdf | gzip > output.txt.gz
@@ -833,25 +879,33 @@ xberg extract /absolute/path/to/document.pdf
 # Start server on default host (127.0.0.1) and port (8000)
 xberg serve
 
-# Start server on specific host and port (-H / -p are short forms)
+# Start server on specific host and port (-H / -p are short forms).
+# A host beyond loopback needs a token.
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 xberg serve --host 0.0.0.0 --port 8000
 xberg serve -H 0.0.0.0 -p 8000
 
 # Start server with custom configuration file
 xberg serve --config xberg.toml --host 0.0.0.0 --port 8000
+
+# Start server from built-in defaults, without looking for a config file
+xberg serve --no-config-discovery
 ```
+
+`serve` reads the `[server]` table, and `mcp` the `[mcp]` table, only from a file passed with `--config`. When a
+discovered file sets something in the table of the command, the command stops and names the file.
 
 ### Server Endpoints
 
 The server provides the following endpoints:
 
-- `POST /extract` - Extract text from uploaded files
-- `POST /batch` - Batch extract from multiple files
-- `GET /detect` - Detect MIME type of file
+- `POST /v2/extract` - Extract text from one or more uploaded files
+- `POST /v2/extract-async` - Queue an extraction job; poll `GET /v2/jobs/{job_id}`
+- `POST /v2/detect` - Detect MIME type of a file
 - `GET /health` - Health check
-- `GET /info` - Server information
-- `GET /cache/stats` - Cache statistics
-- `POST /cache/clear` - Clear cache
+- `GET /v2/version` - Version
+- `GET /admin/cache/stats` - Cache statistics (needs `XBERG_ADMIN_TOKEN`)
+- `DELETE /admin/cache/clear` - Clear cache (needs `XBERG_ADMIN_TOKEN`)
 
 See [API Server Guide](/guides/api-server/) for full API details.
 
@@ -867,10 +921,15 @@ xberg mcp
 xberg mcp --transport http
 
 # Start MCP server on specific HTTP host and port
+# A host beyond loopback needs a token
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 xberg mcp --transport http --host 0.0.0.0 --port 8001
 
 # Start MCP server with custom configuration file
 xberg mcp --config xberg.toml --transport stdio
+
+# Start MCP server from built-in defaults, without looking for a config file
+xberg mcp --no-config-discovery
 ```
 
 The MCP server provides tools for AI agents:
@@ -903,6 +962,10 @@ xberg embed --text "hello" --preset balanced --format text
 ```
 
 Available presets: `fast`, `balanced` (default), `quality`, `multilingual`.
+
+The embedding call has a 60 second limit, which does not count a local model's download and load. For many or long texts, raise it with `--timeout-secs <N>` or disable it with `--timeout-secs 0`.
+
+With `--provider llm --model <id>`, the API key comes from the file named by `--api-key-file` or, when the flag is absent, from `XBERG_LLM_API_KEY`. No flag takes the key itself, so it does not appear in the process list or shell history.
 
 :::note[Feature Availability]
 The `embed` command requires the `embeddings` feature. It is available in Docker images but not in Homebrew installations.
@@ -987,6 +1050,11 @@ xberg formats --format json
 ```
 
 ## Cache Management
+
+`xberg cache stats` and `xberg cache clear` act on the cached extraction and OCR results under the
+Xberg cache directory: `XBERG_CACHE_DIR` if set, otherwise the platform cache directory (see
+[Warm Model Cache](#warm-model-cache)). `--cache-dir` names another base directory. Downloaded models
+are not counted or removed.
 
 ### View Cache Statistics
 

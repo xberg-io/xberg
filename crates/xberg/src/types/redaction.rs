@@ -8,8 +8,10 @@
 //! summarisation, translation, page classification, and captioning have populated
 //! their own fields. The processor rewrites `result.content`, `result.formatted_content`,
 //! every `result.chunks[i].content`, and the textual fields of `result.entities`,
-//! `summary`, `translation`, `page_classifications`. The original text never appears in
-//! the returned `ExtractedDocument` — this struct is the audit trail of what was found.
+//! `summary`, `translation`, `page_classifications`. Image bytes and map keys are left as
+//! they are, and a step that calls a model before redaction receives the original text; see
+//! [`RedactionConfig`](crate::core::config::redaction::RedactionConfig). This struct is the
+//! audit trail of what was found.
 
 use serde::{Deserialize, Serialize};
 
@@ -199,21 +201,11 @@ impl TryFrom<&str> for RedactionStrategy {
     }
 }
 
-#[doc = "Compatibility-only infallible conversion retained through Xberg 1.x."]
-#[doc = "Unknown values default to `Mask`; input boundaries must use `TryFrom<&str>`. This conversion is scheduled for removal in 2.0."]
-impl From<String> for RedactionStrategy {
-    fn from(s: String) -> Self {
-        Self::try_from(s.as_str()).unwrap_or_default()
-    }
-}
-
-#[doc = "Compatibility-only infallible parser retained through Xberg 1.x."]
-#[doc = "Unknown values default to `Mask`; input boundaries must use `TryFrom<&str>`. This parser is scheduled for removal in 2.0."]
 impl std::str::FromStr for RedactionStrategy {
-    type Err = std::convert::Infallible;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(Self::from(s.to_string()))
+        Self::try_from(s)
     }
 }
 
@@ -243,6 +235,24 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Validation error: invalid RedactionStrategy value `erase`; expected one of: mask, hash, token_replace, drop"
+        );
+    }
+
+    #[test]
+    fn should_reject_unknown_redaction_strategy_when_parsing_with_from_str() {
+        let error = "erase"
+            .parse::<RedactionStrategy>()
+            .expect_err("unknown strategies must not fall back to a default");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: invalid RedactionStrategy value `erase`; expected one of: mask, hash, token_replace, drop"
+        );
+        assert_eq!(
+            "drop"
+                .parse::<RedactionStrategy>()
+                .expect("known strategies must parse"),
+            RedactionStrategy::Drop
         );
     }
 

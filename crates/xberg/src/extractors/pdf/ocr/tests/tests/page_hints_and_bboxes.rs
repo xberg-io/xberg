@@ -1726,3 +1726,26 @@ fn heuristically_restructured_ocr_pages_rejects_mixed_document_when_one_page_los
         })
     );
 }
+
+/// `auto_rotate` chooses whether a page is turned, not whether a poor scan is read a second time.
+/// A request for rotation that cannot load its model must not read less than no request.
+#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
+#[test]
+fn should_keep_the_segmentation_retry_for_every_auto_rotate_setting() {
+    for auto_rotate in [None, Some(false), Some(true)] {
+        let config = crate::core::config::ocr::OcrConfig {
+            auto_rotate,
+            ..Default::default()
+        };
+        let hinted = ocr_config_with_page_rotation_hint(&config, 0, None, true, false, false);
+        assert_eq!(
+            hinted
+                .backend_options
+                .as_ref()
+                .and_then(|options| options.get("automatic_segmentation_retry"))
+                .and_then(serde_json::Value::as_bool),
+            Some(true),
+            "auto_rotate: {auto_rotate:?}"
+        );
+    }
+}

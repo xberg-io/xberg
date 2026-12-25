@@ -6,7 +6,10 @@
 //! [`crate::engine::Engine`].
 
 use crate::cancellation::check_cancelled;
-use crate::core::extractor::cache_context::{CacheDependency, apply_context, fingerprint};
+use crate::core::extractor::cache_context::{CacheDependency, apply_context, context_unchanged, fingerprint};
+use crate::core::extractor::cache_key::{
+    RegistryGenerations, config_fingerprint, lifecycle_registry_generations, plugins_unchanged_since,
+};
 use crate::core::extractor::{cacheability, validate_forced_ocr};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -18,13 +21,14 @@ use tracing::Instrument;
 use crate::core::extractor::time_limit;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use std::future::Future;
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use std::sync::Arc;
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+use std::time::Duration;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use web_time::Instant;
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-type PendingBatchItem<I = ExtractInput> = (usize, I, String);
+type PendingBatchItem = (usize, ExtractInput, String);
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 async fn scope_batch_input_progress<F, T>(
@@ -44,21 +48,19 @@ use crawlberg::{CrawlConfig, CrawlEngine, CrawlPageResult, DownloadedDocument, S
 #[cfg(feature = "url-ingestion")]
 use crate::core::config::UrlExtractionMode;
 use crate::core::config::{
-    ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionConfig, ExtractionErrorItem, ExtractionResult,
-    ExtractionSummary,
+    ExtractInput, ExtractInputKind, ExtractionConfig, ExtractionErrorItem, ExtractionResult, ExtractionSummary,
 };
 #[cfg(feature = "url-ingestion")]
+use crate::error::map_crawl_error;
+#[cfg(feature = "url-ingestion")]
 use crate::types::ExtractedUri;
-use crate::types::{ExtractedDocument, UriKind};
+use crate::types::{ExtractedDocument, SourceInfo, UriKind};
 use crate::{Result, XbergError};
 
 #[cfg(feature = "url-ingestion")]
 use crate::core::extractor::extract_bytes;
-use crate::core::extractor::extract_file;
-use crate::engine::seams::ProgressEvent;
-
-mod input_ref;
-pub(super) use input_ref::BatchInputRef;
+use crate::core::extractor::{PendingEntry, extract_file_deferring_write};
+use crate::engine::seams::{CacheBackend, CacheKey, ProgressEvent};
 
 const HTTP_SCHEME: &str = "http://";
 const HTTPS_SCHEME: &str = "https://";
@@ -80,31 +82,35 @@ const BATCH_PROGRESS_STAGE_ERROR: &str = "extract_batch_error";
 
 /// Namespace prefix mixed into the content-hash cache key so a future,
 /// incompatible key derivation can never collide with entries this version wrote.
-const CACHE_KEY_NAMESPACE: &[u8] = b"xberg-engine-extract-v2";
-const BATCH_CACHE_KEY_NAMESPACE: &[u8] = b"xberg-engine-extract-batch-v2";
+const CACHE_KEY_NAMESPACE: &[u8] = b"xberg-engine-extract-v3";
+const BATCH_CACHE_KEY_NAMESPACE: &[u8] = b"xberg-engine-extract-batch-item-v1";
 
 /// Extract content from a single bytes or URI input.
 ///
 /// Honours the injected [`CacheBackend`](crate::engine::seams::CacheBackend) and
 /// [`ProgressSink`](crate::engine::seams::ProgressSink) seams: a content-hash cache
-/// hit (bytes inputs only, keyed on the raw bytes plus the resolved
+/// hit for a bytes input (keyed on the raw bytes plus the resolved
 /// [`ExtractionConfig`]) returns the cached [`ExtractionResult`] and skips
 /// extraction entirely; a miss runs extraction as before and, on success,
-/// populates the cache for next time. Both seams default to no-ops
-/// ([`NoopCache`](crate::engine::seams::NoopCache),
-/// [`NoopProgressSink`](crate::engine::seams::NoopProgressSink)), so callers who
-/// inject nothing see byte-identical behavior.
+/// populates the cache for next time. A local path input is cached in the same
+/// backend, one document per file, by `extract_file_deferring_write`. The cache defaults to
+/// [`DiskCache`](crate::engine::seams::DiskCache) and is consulted only when
+/// [`ExtractionConfig::use_cache`] is set; progress defaults to
+/// [`NoopProgressSink`](crate::engine::seams::NoopProgressSink).
 pub(crate) async fn extract(
     inner: &super::EngineInner,
-    input: ExtractInputWithOptions,
+    input: ExtractInput,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
-    crate::core::runtime::pin_boxed(|| cacheability::scope(extract_scoped(inner, input, config))).await
+    let operation = crate::core::runtime::pin_boxed(|| cacheability::scope(extract_scoped(inner, input, config)));
+    #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
+    let operation = crate::llm::transport::scoped(inner.llm_client.clone(), operation);
+    operation.await
 }
 
 async fn extract_scoped(
     inner: &super::EngineInner,
-    input: ExtractInputWithOptions,
+    input: ExtractInput,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
     inner.progress.emit(ProgressEvent {
@@ -113,39 +119,39 @@ async fn extract_scoped(
         fraction: Some(0.0),
     });
 
-    if let Err(error) = config
+    // Every failure after the start event goes through here, so none ends without an error event. ~keep
+    match extract_started(inner, input, config).await {
+        Ok((output, stage)) => {
+            inner.progress.emit(ProgressEvent {
+                stage: stage.to_string(),
+                message: None,
+                fraction: Some(1.0),
+            });
+            Ok(output)
+        }
+        Err(error) => {
+            emit_error(inner, PROGRESS_STAGE_ERROR, &error);
+            Err(error)
+        }
+    }
+}
+
+/// [`extract_scoped`] between its progress events. A success carries the stage it is reported as.
+async fn extract_started(
+    inner: &super::EngineInner,
+    input: ExtractInput,
+    config: &ExtractionConfig,
+) -> Result<(ExtractionResult, &'static str)> {
+    config
         .validate()
         .and_then(|()| validate_input_options(std::iter::once(&input)))
-        .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
-        .and_then(|()| validate_effective_forced_ocr(std::iter::once(&input), config))
-    {
-        inner.progress.emit(ProgressEvent {
-            stage: PROGRESS_STAGE_ERROR.to_string(),
-            message: Some(error.to_string()),
-            fraction: None,
-        });
-        return Err(error);
-    }
+        .and_then(|()| check_cancelled(config.runtime.cancel_token.as_ref()))
+        .and_then(|()| validate_effective_inputs(std::iter::once(&input), config))?;
 
-    let cache_key = inner.cache_enabled.then(|| content_cache_key(&input, config)).flatten();
-    let dependencies = cache_key
-        .as_ref()
-        .map(|_| input_cache_dependency(&input, config))
-        .into_iter()
-        .collect::<Vec<_>>();
-    let context = fingerprint(&dependencies, config.cancel_token.as_ref()).await?;
-    let cache_key = apply_context(cache_key, &context);
-    if let Some(key) = cache_key.as_deref()
-        && let Some(cached_bytes) = cache_lookup(inner.cache.as_ref(), key).await
-        && let Ok(cached_result) = decode_cached_result(&cached_bytes)
-        && cacheability::is_cacheable()
-    {
-        inner.progress.emit(ProgressEvent {
-            stage: PROGRESS_STAGE_CACHE_HIT.to_string(),
-            message: None,
-            fraction: Some(1.0),
-        });
-        return Ok(cached_result);
+    prepare_cache_key_plugins(std::slice::from_ref(&input), config).await?;
+    let (hit, write) = lookup_cached_result(inner, &input, config, content_cache_key).await?;
+    if let Some(cached) = hit {
+        return Ok((cached, PROGRESS_STAGE_CACHE_HIT));
     }
 
     // Type-erased so `extract`'s future does not nest `extract_uncached`'s whole
@@ -161,39 +167,14 @@ async fn extract_scoped(
     // the bound there — mirrors the `extract_batch` split below. ~keep
     #[cfg(not(target_arch = "wasm32"))]
     let uncached: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>> + Send>> =
-        crate::core::runtime::pin_boxed(|| extract_uncached(input, config));
+        crate::core::runtime::pin_boxed(|| extract_uncached(input, config, &inner.cache));
     #[cfg(target_arch = "wasm32")]
     let uncached: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>>>> =
-        crate::core::runtime::pin_boxed(|| extract_uncached(input, config));
+        crate::core::runtime::pin_boxed(|| extract_uncached(input, config, &inner.cache));
     let result = uncached.await;
+    publish_result(inner.cache.as_ref(), write.as_ref(), &result, config).await;
 
-    match &result {
-        Ok(output) => {
-            if output.errors.is_empty()
-                && cacheability::can_publish_outer_result()
-                && let Some(key) = cache_key
-                && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
-                && cacheability::can_publish_outer_result()
-                && let Ok(serialized) = encode_cached_result(output)
-            {
-                inner.cache.put(&key, serialized, None).await;
-            }
-            inner.progress.emit(ProgressEvent {
-                stage: PROGRESS_STAGE_COMPLETE.to_string(),
-                message: None,
-                fraction: Some(1.0),
-            });
-        }
-        Err(error) => {
-            inner.progress.emit(ProgressEvent {
-                stage: PROGRESS_STAGE_ERROR.to_string(),
-                message: Some(error.to_string()),
-                fraction: None,
-            });
-        }
-    }
-
-    result
+    Ok((result?, PROGRESS_STAGE_COMPLETE))
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -208,7 +189,7 @@ pub(crate) async fn extract_with_layout_pages(
         message: None,
         fraction: Some(0.0),
     });
-    let result = async {
+    let operation = async {
         if input.kind != ExtractInputKind::Bytes {
             return Err(XbergError::validation(
                 "explicit layout-page selection accepts one PDF bytes input; read URI input first".to_string(),
@@ -220,8 +201,10 @@ pub(crate) async fn extract_with_layout_pages(
             resolved.pdf_options.get_or_insert_with(Default::default).reading_order = true;
         }
         extract_bytes_input_with_layout_pages(input, &resolved, 0, Some(pages)).await
-    }
-    .await;
+    };
+    #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
+    let operation = crate::llm::transport::scoped(inner.llm_client.clone(), operation);
+    let result = operation.await;
     inner.progress.emit(ProgressEvent {
         stage: if result.is_ok() {
             PROGRESS_STAGE_COMPLETE
@@ -238,9 +221,9 @@ pub(crate) async fn extract_with_layout_pages(
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &ExtractionConfig) -> Result<ExtractionConfig> {
     config.validate()?;
-    validate_input_overrides(std::slice::from_ref(input))?;
     let mut resolved = resolve_input_config(input, config)?;
     resolved.validate()?;
+    resolved.output_format.require_renderer()?;
     validate_forced_ocr(&resolved)?;
     // ~keep Explicit page selection opts into layout even when the ordinary native route leaves it disabled.
     // The injected layout is not validated: the plaintext-with-layout rejection is for a caller's own `layout`,
@@ -248,23 +231,27 @@ fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &Extraction
     resolved.use_layout_for_markdown = true;
     resolved.layout.get_or_insert_with(Default::default);
     resolved.use_cache = false;
-    check_cancelled(resolved.cancel_token.as_ref())?;
+    check_cancelled(resolved.runtime.cancel_token.as_ref())?;
     Ok(resolved)
 }
 
 /// The extraction path proper, unwrapped from cache/progress bookkeeping so
 /// [`extract`] can wrap it uniformly for both the cache-hit and cache-miss cases.
-async fn extract_uncached(input: ExtractInputWithOptions, config: &ExtractionConfig) -> Result<ExtractionResult> {
-    let mut state = RecursiveUrlState::from_inputs(std::iter::once(input.input()));
-    let mut output = crate::core::runtime::pin_boxed(|| extract_one(input, config, 0)).await?;
+async fn extract_uncached(
+    input: ExtractInput,
+    config: &ExtractionConfig,
+    path_cache: &Arc<dyn CacheBackend>,
+) -> Result<ExtractionResult> {
+    let mut state = RecursiveUrlState::from_inputs(std::iter::once(&input));
+    let mut output = crate::core::runtime::pin_boxed(|| extract_one(input, config, 0, Some(path_cache))).await?;
 
     follow_recursive_document_urls(&mut output, config, &mut state).await?;
 
     Ok(output)
 }
 
-fn input_cache_dependency<I: BatchInputRef>(input: &I, config: &ExtractionConfig) -> CacheDependency {
-    let mime = match input.input().mime_type.as_deref() {
+fn input_cache_dependency(input: &ExtractInput, config: &ExtractionConfig) -> CacheDependency {
+    let mime = match input.mime_type.as_deref() {
         Some(mime) if !crate::core::mime::is_generic_mime_type(mime) => {
             match crate::core::mime::validate_mime_type(mime) {
                 Ok(mime) => Some(mime),
@@ -279,83 +266,181 @@ fn input_cache_dependency<I: BatchInputRef>(input: &I, config: &ExtractionConfig
     CacheDependency::for_config(&config, mime.as_deref())
 }
 
+fn emit_error(inner: &super::EngineInner, stage: &str, error: &crate::XbergError) {
+    inner.progress.emit(ProgressEvent {
+        stage: stage.to_string(),
+        message: Some(error.to_string()),
+        fraction: None,
+    });
+}
+
+/// Register the built-in post-processors before a key that names them is derived. Only `bytes`
+/// inputs are keyed here.
+async fn prepare_cache_key_plugins(inputs: &[ExtractInput], config: &ExtractionConfig) -> Result<()> {
+    if config.use_cache && inputs.iter().any(|input| input.kind == ExtractInputKind::Bytes) {
+        crate::core::pipeline::prepare_extraction_cache_lifecycle(config).await?;
+    }
+    Ok(())
+}
+
 /// Derive a content-hash cache key for `input`, or `None` when the input is not
 /// eligible for caching.
 ///
-/// Only `bytes` inputs are cached, per the cache-key contract (content-hash of
-/// file bytes + config, never path-based): a `uri` input's content is not yet
-/// known at this point without fetching it, which would defeat the purpose of a
-/// pre-extraction cache check. The key mixes the byte length and content, the
-/// MIME/filename hints, and the fully-resolved [`ExtractionConfig`] (base config
-/// merged with any per-input override), so a config or override change is a
-/// guaranteed cache miss. The shared extraction cache version applies to both
-/// single and batch keys through this item key.
-fn content_cache_key<I: BatchInputRef>(item: &I, base_config: &ExtractionConfig) -> Option<String> {
-    let input = item.input();
-    if !base_config.use_cache || input.kind != ExtractInputKind::Bytes {
+/// Only `bytes` inputs have a key here: a `uri` input's content is not yet known
+/// at this point without reading it. A local path is keyed where it is read, by
+/// `extract_file_deferring_write`. The key mixes the byte length and content, the
+/// filename hint and the [`config_fingerprint`] of the fully-resolved
+/// [`ExtractionConfig`] (base config merged with any per-input override) and MIME
+/// hint, so a config or override change is a guaranteed cache miss. The shared
+/// extraction cache version applies to both single and batch keys through this
+/// item key.
+fn content_cache_key(input: &ExtractInput, base_config: &ExtractionConfig) -> Option<String> {
+    if !base_config.use_cache || base_config.cache_ttl_secs == Some(0) || input.kind != ExtractInputKind::Bytes {
         return None;
     }
     let bytes = input.bytes.as_deref()?;
-    let resolved_config = effective_input_config(item, base_config).ok()?;
-    // A findings file is mutable external input whose contents are absent from the cache key. ~keep
-    if resolved_config
-        .redaction
-        .as_ref()
-        .is_some_and(|redaction| redaction.findings_path.is_some())
-    {
-        return None;
-    }
-    let config_json = serde_json::to_vec(&resolved_config).ok()?;
+    let resolved_config = effective_input_config(input, base_config).ok()?;
+    let fingerprint = config_fingerprint(&resolved_config, input.mime_type.as_deref())?;
 
     let mut hasher = blake3::Hasher::new();
     hasher.update(CACHE_KEY_NAMESPACE);
     hasher.update(crate::cache::version::cache_version_tag().as_bytes());
     hasher.update(&(bytes.len() as u64).to_le_bytes());
     hasher.update(bytes);
-    hasher.update(input.mime_type.as_deref().unwrap_or_default().as_bytes());
-    hasher.update(b"\0");
     hasher.update(input.filename.as_deref().unwrap_or_default().as_bytes());
     hasher.update(b"\0");
-    hasher.update(&config_json);
-    if let Some(limit) = resolved_config
-        .cancel_token
-        .as_ref()
-        .and_then(|token| token.pdf_page_limit)
-    {
-        hasher.update(b"pdf_page_limit_v2");
-        hasher.update(&(limit as u64).to_le_bytes());
-    }
+    hasher.update(fingerprint.as_bytes());
     Some(hasher.finalize().to_hex().to_string())
 }
 
-fn batch_content_cache_key<I: BatchInputRef>(inputs: &[I], base_config: &ExtractionConfig) -> Option<String> {
-    if inputs.is_empty() {
-        return None;
-    }
-
+/// The key one input of a batch is cached under. It has a namespace of its own because the entry
+/// [`extract`] writes for the same input also holds the documents followed from its URLs, which a
+/// batch entry leaves out.
+fn batch_item_cache_key(input: &ExtractInput, base_config: &ExtractionConfig) -> Option<String> {
+    let item_key = content_cache_key(input, base_config)?;
     let mut hasher = blake3::Hasher::new();
     hasher.update(BATCH_CACHE_KEY_NAMESPACE);
-    hasher.update(&(inputs.len() as u64).to_le_bytes());
-    for input in inputs {
-        let item_key = content_cache_key(input, base_config)?;
-        hasher.update(&(item_key.len() as u64).to_le_bytes());
-        hasher.update(item_key.as_bytes());
-    }
+    hasher.update(item_key.as_bytes());
     Some(hasher.finalize().to_hex().to_string())
+}
+
+/// The cache state of one batch, per input position. Both vectors are empty for a batch that is not
+/// looked up, and an input that cannot be cached has neither a hit nor a write.
+#[derive(Default)]
+struct BatchCache {
+    /// The result the backend already holds.
+    hits: Vec<Option<ExtractionResult>>,
+    /// Where the result of an input that missed is published.
+    writes: Vec<Option<CacheWrite>>,
+}
+
+/// The entry one input missed, and the dependency state its key was derived under.
+struct CacheWrite {
+    digest: String,
+    dependency: CacheDependency,
+    context: Option<String>,
+    /// The plugin registrations the key was derived under.
+    plugins: RegistryGenerations,
+}
+
+/// Look up every input of a batch on its own.
+async fn lookup_batch_items(
+    inner: &super::EngineInner,
+    inputs: &[ExtractInput],
+    config: &ExtractionConfig,
+) -> Result<BatchCache> {
+    let mut cache = BatchCache::default();
+    prepare_cache_key_plugins(inputs, config).await?;
+    for (index, input) in inputs.iter().enumerate() {
+        let (mut hit, write) = lookup_cached_result(inner, input, config, batch_item_cache_key).await?;
+        // The entry may have been written at another position.
+        for result in hit.iter_mut().flat_map(|cached| &mut cached.results) {
+            if let Some(source) = result.metadata.source.as_mut() {
+                source.index = index as u64;
+            }
+        }
+        cache.hits.push(hit);
+        cache.writes.push(write);
+    }
+    Ok(cache)
+}
+
+/// The cached result of `input` under the key `cache_key` derives for it, or else where to publish
+/// the one extracted for it. Both are `None` for an input that cannot be cached.
+async fn lookup_cached_result(
+    inner: &super::EngineInner,
+    input: &ExtractInput,
+    config: &ExtractionConfig,
+    cache_key: fn(&ExtractInput, &ExtractionConfig) -> Option<String>,
+) -> Result<(Option<ExtractionResult>, Option<CacheWrite>)> {
+    let plugins = lifecycle_registry_generations(config.plugins());
+    let Some(key) = cache_key(input, config) else {
+        return Ok((None, None));
+    };
+    let dependency = input_cache_dependency(input, config);
+    let context = fingerprint(std::slice::from_ref(&dependency), config.runtime.cancel_token.as_ref()).await?;
+    let Some(digest) = apply_context(Some(key), &context) else {
+        return Ok((None, None));
+    };
+    if let Some(cached_bytes) = inner.cache.get_or_miss(&CacheKey::for_request(&digest, config)).await
+        && let Ok(cached) = decode_cached_result(&cached_bytes)
+        && cacheability::is_cacheable()
+    {
+        return Ok((Some(cached), None));
+    }
+    let write = CacheWrite {
+        digest,
+        dependency,
+        context,
+        plugins,
+    };
+    Ok((None, Some(write)))
+}
+
+/// Publish the result of one input under the key it missed. For a batch item, call it inside that
+/// input's own cacheability scope, so a failure in another input does not keep this one out of the
+/// cache.
+async fn publish_result(
+    backend: &dyn CacheBackend,
+    write: Option<&CacheWrite>,
+    result: &Result<ExtractionResult>,
+    config: &ExtractionConfig,
+) {
+    let (Some(write), Ok(output)) = (write, result) else {
+        return;
+    };
+    if output.errors.is_empty()
+        && cacheability::can_publish_outer_result()
+        && plugins_unchanged_since(config.plugins(), write.plugins)
+        && context_unchanged(
+            std::slice::from_ref(&write.dependency),
+            config.runtime.cancel_token.as_ref(),
+            &write.context,
+        )
+        .await
+        && cacheability::can_publish_outer_result()
+        && let Ok(serialized) = encode_cached_result(output)
+    {
+        let key = CacheKey::for_request(&write.digest, config);
+        backend.put(&key, serialized, key.max_age).await;
+    }
 }
 
 /// Extract content from multiple bytes or URI inputs.
-pub(super) async fn extract_batch<I: BatchInputRef>(
+pub(super) async fn extract_batch(
     inner: &super::EngineInner,
-    inputs: Vec<I>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
-    cacheability::scope(extract_batch_scoped(inner, inputs, config)).await
+    let operation = cacheability::scope(extract_batch_scoped(inner, inputs, config));
+    #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
+    let operation = crate::llm::transport::scoped(inner.llm_client.clone(), operation);
+    operation.await
 }
 
-async fn extract_batch_scoped<I: BatchInputRef>(
+async fn extract_batch_scoped(
     inner: &super::EngineInner,
-    inputs: Vec<I>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
     inner.progress.emit(ProgressEvent {
@@ -367,8 +452,8 @@ async fn extract_batch_scoped<I: BatchInputRef>(
     if let Err(error) = config
         .validate()
         .and_then(|()| validate_input_options(inputs.iter()))
-        .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
-        .and_then(|()| validate_effective_forced_ocr(inputs.iter(), config))
+        .and_then(|()| check_cancelled(config.runtime.cancel_token.as_ref()))
+        .and_then(|()| validate_effective_inputs(inputs.iter(), config))
     {
         inner.progress.emit(ProgressEvent {
             stage: BATCH_PROGRESS_STAGE_ERROR.to_string(),
@@ -378,47 +463,21 @@ async fn extract_batch_scoped<I: BatchInputRef>(
         return Err(error);
     }
 
-    let cache_key = inner
-        .cache_enabled
-        .then(|| batch_content_cache_key(&inputs, config))
-        .flatten();
-    let dependencies = if cache_key.is_some() {
-        inputs
-            .iter()
-            .map(|input| input_cache_dependency(input, config))
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    let context = fingerprint(&dependencies, config.cancel_token.as_ref()).await?;
-    let cache_key = apply_context(cache_key, &context);
-    if let Some(key) = cache_key.as_deref()
-        && let Some(cached_bytes) = cache_lookup(inner.cache.as_ref(), key).await
-        && let Ok(cached_result) = decode_cached_result(&cached_bytes)
-        && cacheability::is_cacheable()
-    {
-        inner.progress.emit(ProgressEvent {
-            stage: BATCH_PROGRESS_STAGE_CACHE_HIT.to_string(),
-            message: None,
-            fraction: Some(1.0),
-        });
-        return Ok(cached_result);
-    }
+    let cache = lookup_batch_items(inner, &inputs, config)
+        .await
+        .inspect_err(|error| emit_error(inner, BATCH_PROGRESS_STAGE_ERROR, error))?;
+    let all_cached = !cache.hits.is_empty() && cache.hits.iter().all(Option::is_some);
 
-    let result = extract_batch_uncached(inner, inputs, config).await;
+    let result = extract_batch_items(inner, inputs, config, cache).await;
     match &result {
-        Ok(output) => {
-            if output.errors.is_empty()
-                && cacheability::can_publish_outer_result()
-                && let Some(key) = cache_key
-                && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
-                && cacheability::can_publish_outer_result()
-                && let Ok(serialized) = encode_cached_result(output)
-            {
-                inner.cache.put(&key, serialized, None).await;
-            }
+        Ok(_) => {
+            let stage = if all_cached {
+                BATCH_PROGRESS_STAGE_CACHE_HIT
+            } else {
+                BATCH_PROGRESS_STAGE_COMPLETE
+            };
             inner.progress.emit(ProgressEvent {
-                stage: BATCH_PROGRESS_STAGE_COMPLETE.to_string(),
+                stage: stage.to_string(),
                 message: None,
                 fraction: Some(1.0),
             });
@@ -438,34 +497,36 @@ async fn extract_batch_scoped<I: BatchInputRef>(
 /// collecting the whole batch.
 ///
 /// Outputs arrive in completion order, so a consumer maps them back to inputs through each
-/// result's `source_index` and each error's `index`. Nothing is read from or written to the
+/// result's `metadata.source.index` and each error's `index`. Nothing is read from or written to the
 /// batch cache. Shared-URL inputs are fetched in windows and a window is delivered together, so
 /// a URL can wait for the others in its window. A config that follows document URLs recursively
 /// needs every result of a pass in hand to find the next URLs, so inputs run in windows of
 /// [`RECURSIVE_STREAM_WINDOW`] and each window is delivered as one combined output; URLs found
 /// by a window are numbered after the original inputs.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-pub(super) async fn extract_batch_streaming<I: BatchInputRef>(
+pub(super) async fn extract_batch_streaming(
     inner: &super::EngineInner,
-    inputs: Vec<I>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
     mut on_item: Box<BatchItemSink>,
 ) -> Result<()> {
-    cacheability::scope(async {
+    let operation = cacheability::scope(async {
         config
             .validate()
             .and_then(|()| validate_input_options(inputs.iter()))
-            .and_then(|()| check_cancelled(config.cancel_token.as_ref()))
-            .and_then(|()| validate_effective_forced_ocr(inputs.iter(), config))?;
+            .and_then(|()| check_cancelled(config.runtime.cancel_token.as_ref()))
+            .and_then(|()| validate_effective_inputs(inputs.iter(), config))?;
         if follow_document_urls(config) && document_url_depth(config) > 0 {
             return extract_batch_streaming_in_windows(inner, inputs, config, on_item).await;
         }
         let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> = Box::pin(
-            extract_batch_concurrent(inner, inputs, config, Some(&mut *on_item), None),
+            extract_batch_concurrent(inner, inputs, config, Some(&mut *on_item), None, BatchCache::default()),
         );
         batch.await.map(drop)
-    })
-    .await
+    });
+    #[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
+    let operation = crate::llm::transport::scoped(inner.llm_client.clone(), operation);
+    operation.await
 }
 
 /// Inputs extracted per buffered pass when document URLs are followed recursively, which needs
@@ -476,9 +537,9 @@ const RECURSIVE_STREAM_WINDOW: usize = 16;
 /// Run the buffered path over windows of [`RECURSIVE_STREAM_WINDOW`] inputs and deliver each
 /// window's combined output, with indices rewritten to positions in the whole input list.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-async fn extract_batch_streaming_in_windows<I: BatchInputRef>(
+async fn extract_batch_streaming_in_windows(
     inner: &super::EngineInner,
-    inputs: Vec<I>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
     mut on_item: Box<BatchItemSink>,
 ) -> Result<()> {
@@ -488,33 +549,26 @@ async fn extract_batch_streaming_in_windows<I: BatchInputRef>(
     // they never share an index with an original input.
     let mut state = RecursiveUrlState {
         next_index: Some(total),
-        ..RecursiveUrlState::from_inputs(inputs.iter().map(BatchInputRef::input))
+        ..RecursiveUrlState::from_inputs(inputs.iter())
     };
     let mut remaining = inputs.into_iter();
     let mut offset = 0;
     loop {
-        let window: Vec<I> = remaining.by_ref().take(RECURSIVE_STREAM_WINDOW).collect();
+        let window: Vec<ExtractInput> = remaining.by_ref().take(RECURSIVE_STREAM_WINDOW).collect();
         if window.is_empty() {
             return Ok(());
         }
         let count = window.len();
-        check_cancelled(config.cancel_token.as_ref())?;
-        let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
-            Box::pin(extract_batch_concurrent(inner, window, config, None, Some(&mut state)));
+        check_cancelled(config.runtime.cancel_token.as_ref())?;
+        let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> = Box::pin(
+            extract_batch_concurrent(inner, window, config, None, Some(&mut state), BatchCache::default()),
+        );
         let mut output = batch.await?;
         for result in &mut output.results {
-            let shifted = result
-                .metadata
-                .additional
-                .get("source_index")
-                .and_then(serde_json::Value::as_u64)
-                .filter(|index| *index < count as u64)
-                .map(|index| index + offset as u64);
-            if let Some(index) = shifted {
-                result
-                    .metadata
-                    .additional
-                    .insert("source_index".into(), serde_json::json!(index));
+            if let Some(source) = result.metadata.source.as_mut()
+                && source.index < count as u64
+            {
+                source.index += offset as u64;
             }
         }
         for error in output.errors.iter_mut().filter(|error| error.index < count) {
@@ -525,10 +579,12 @@ async fn extract_batch_streaming_in_windows<I: BatchInputRef>(
     }
 }
 
-async fn extract_batch_uncached<I: BatchInputRef>(
+/// Extract the inputs of a batch that `cache` has no result for and merge them with those it has.
+async fn extract_batch_items(
     inner: &super::EngineInner,
-    inputs: Vec<I>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
+    cache: BatchCache,
 ) -> Result<ExtractionResult> {
     #[cfg(feature = "otel")]
     let batch_span = crate::telemetry::spans::batch_span(inputs.len());
@@ -550,14 +606,12 @@ async fn extract_batch_uncached<I: BatchInputRef>(
     // `#![recursion_limit]` of its own because it is regenerated from scratch. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let batch: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>> + Send>> =
-        Box::pin(extract_batch_concurrent(inner, inputs, config, None, None));
+        Box::pin(extract_batch_concurrent(inner, inputs, config, None, None, cache));
 
     // No `+ Send` on wasm32: extractor futures are `!Send` there (async_trait(?Send)). ~keep
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-    let batch: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>>>> = {
-        let _ = inner;
-        Box::pin(extract_batch_sequential(inputs, config))
-    };
+    let batch: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>>>> =
+        Box::pin(extract_batch_sequential(inner, inputs, config, cache));
 
     #[cfg(feature = "otel")]
     let result = batch.instrument(batch_span).await;
@@ -587,11 +641,14 @@ fn record_batch_metrics(elapsed: std::time::Duration, result: &Result<Extraction
 }
 
 #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-async fn extract_batch_sequential<I: BatchInputRef>(
-    inputs: Vec<I>,
+async fn extract_batch_sequential(
+    inner: &super::EngineInner,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
+    cache: BatchCache,
 ) -> Result<ExtractionResult> {
-    let mut state = RecursiveUrlState::from_inputs(inputs.iter().map(BatchInputRef::input));
+    let BatchCache { mut hits, writes } = cache;
+    let mut state = RecursiveUrlState::from_inputs(inputs.iter());
     let mut output = ExtractionResult {
         summary: ExtractionSummary {
             inputs: inputs.len(),
@@ -601,13 +658,23 @@ async fn extract_batch_sequential<I: BatchInputRef>(
     };
 
     for (index, input) in inputs.into_iter().enumerate() {
-        let source = input_source(input.input());
+        if let Some(hit) = hits.get_mut(index).and_then(Option::take) {
+            append_extraction_output(&mut output, hit);
+            continue;
+        }
+        let source = input_source(&input);
         let resolved_config = resolve_input_config(&input, config)?;
-        let item = Box::pin(cacheability::scope_batch_item(extract_one_resolved(
-            input.into_input(),
-            &resolved_config,
-            index,
-        )));
+        let write = writes.get(index).and_then(Option::as_ref);
+        let item = Box::pin(cacheability::scope_batch_item(async {
+            let mut unpublished = None;
+            let result =
+                extract_one_resolved(input, &resolved_config, index, Some(&inner.cache), &mut unpublished).await;
+            if let Some(entry) = unpublished {
+                entry.publish(&resolved_config).await;
+            }
+            publish_result(inner.cache.as_ref(), write, &result, config).await;
+            result
+        }));
 
         #[cfg(feature = "otel")]
         let item_result = item.instrument(crate::telemetry::spans::batch_item_span(index)).await;
@@ -626,13 +693,15 @@ async fn extract_batch_sequential<I: BatchInputRef>(
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-async fn extract_batch_concurrent<I: BatchInputRef>(
+async fn extract_batch_concurrent(
     inner: &super::EngineInner,
-    inputs: Vec<I>,
+    inputs: Vec<ExtractInput>,
     config: &ExtractionConfig,
     sink: Option<&mut BatchItemSink>,
     shared_state: Option<&mut RecursiveUrlState>,
+    cache: BatchCache,
 ) -> Result<ExtractionResult> {
+    let BatchCache { mut hits, writes } = cache;
     let streaming = sink.is_some();
     let sink = sink.map(std::sync::Mutex::new);
     let sink = sink.as_ref();
@@ -641,7 +710,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     let state = match shared_state {
         Some(state) => state,
         None => {
-            own_state = RecursiveUrlState::from_inputs(inputs.iter().map(BatchInputRef::input));
+            own_state = RecursiveUrlState::from_inputs(inputs.iter());
             &mut own_state
         }
     };
@@ -660,9 +729,9 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     // Batch workers each receive a divided per-document budget, but Rayon is global and
     // immutable after first initialization, so the pools take the whole batch budget here
     // rather than the smaller share the first worker to start would otherwise install.
-    crate::core::config::concurrency::init_thread_pools(config.concurrency.as_ref());
+    crate::core::config::concurrency::init_thread_pools(None);
     let base_config = Arc::new(config.clone());
-    let mut pending: VecDeque<PendingBatchItem<I>> = VecDeque::with_capacity(input_count);
+    let mut pending: VecDeque<PendingBatchItem> = VecDeque::with_capacity(input_count);
 
     let mut items: Vec<Option<BatchItemResult>> = Vec::with_capacity(input_count);
     items.resize_with(input_count, || None);
@@ -673,11 +742,20 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     let base_crawl_fingerprint = super::crawl_handle::crawl_fingerprint(&base_config.url.crawl);
 
     for (index, input) in inputs.into_iter().enumerate() {
-        let source = input_source(input.input());
+        let source = input_source(&input);
+
+        if let Some(hit) = hits.get_mut(index).and_then(Option::take) {
+            items[index] = Some(BatchItemResult {
+                index,
+                source,
+                result: Ok(hit),
+            });
+            continue;
+        }
 
         #[cfg(feature = "url-ingestion")]
         {
-            if let Some(uri) = shared_group_uri(input.input()) {
+            if let Some(uri) = shared_group_uri(&input) {
                 let resolved_config = resolve_input_config(&input, &base_config)?;
                 if resolved_config.url.mode == base_config.url.mode
                     && super::crawl_handle::crawl_fingerprint(&resolved_config.url.crawl) == base_crawl_fingerprint
@@ -686,7 +764,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                         index,
                         source,
                         uri,
-                        config: Arc::unwrap_or_clone(scope_item_timer(Arc::new(resolved_config))),
+                        config: resolved_config,
                     });
                     continue;
                 }
@@ -714,13 +792,18 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     #[cfg(feature = "url-ingestion")]
     url_items.resize_with(input_count, || None);
     let item_budget = Arc::clone(&budget);
+    let writes = Arc::new(writes);
+    let backend = Arc::clone(&inner.cache);
     let per_item_phase = run_bounded_batch_tasks_with(
         pending,
         execution_plan.workers,
+        |(index, _, source): &PendingBatchItem| (*index, source.clone()),
         move |(index, input, source)| {
             let base_config = Arc::clone(&task_config);
             let progress = Arc::clone(&progress);
             let budget = Arc::clone(&item_budget);
+            let writes = Arc::clone(&writes);
+            let backend = Arc::clone(&backend);
             async move {
                 let _permit = acquire_budget_permit(&budget).await;
                 let resolved_config =
@@ -734,9 +817,13 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                             };
                         }
                     };
-                let resolved_config = scope_item_timer(resolved_config);
                 let timeout_secs = resolved_config.extraction_timeout_secs;
-                let cancel_token = resolved_config.cancel_token.clone();
+                let cancel_token = resolved_config.runtime.cancel_token.clone();
+                let path_cache = Arc::clone(&backend);
+                let item_config = Arc::clone(&resolved_config);
+                // A path input's write waits here, outside the item's timer. ~keep
+                let mut unpublished = None;
+                let unpublished_slot = &mut unpublished;
                 let item = run_batch_item(index, source, timeout_secs, cancel_token, || async move {
                     // Type-erased, not merely boxed. `run_bounded_batch_tasks` requires the
                     // enclosing async block to be `Send`, and proving that walks the whole
@@ -747,18 +834,34 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                     // so the concrete type stays in the proof. Coercing to `dyn Future` cuts
                     // the chain here. ~keep
                     let extraction: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
-                        Box::pin(extract_one_resolved(input.into_input(), &resolved_config, index));
+                        Box::pin(extract_one_resolved(
+                            input,
+                            &item_config,
+                            index,
+                            Some(&path_cache),
+                            unpublished_slot,
+                        ));
                     scope_batch_input_progress(progress, index, extraction).await
                 });
 
                 #[cfg(feature = "otel")]
-                {
-                    item.instrument(crate::telemetry::spans::batch_item_span(index)).await
-                }
+                let item = item.instrument(crate::telemetry::spans::batch_item_span(index)).await;
                 #[cfg(not(feature = "otel"))]
+                let item = item.await;
+
+                // Type-erased for the `Send` proof, like the extraction above. ~keep
+                let write = writes.get(index).and_then(Option::as_ref);
+                let publication: std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> =
+                    Box::pin(publish_result(backend.as_ref(), write, &item.result, &base_config));
+                publication.await;
+                if let Some(entry) = unpublished
+                    && item.result.is_ok()
                 {
-                    item.await
+                    let publication: std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> =
+                        Box::pin(entry.publish(&resolved_config));
+                    publication.await;
                 }
+                item
             }
         },
         sink,
@@ -779,7 +882,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                         let rest = shared_items.split_off(SHARED_URL_STREAM_WINDOW.min(shared_items.len()));
                         let window = std::mem::replace(&mut shared_items, rest);
                         let indices: Vec<usize> = window.iter().map(|shared| shared.index).collect();
-                        if check_cancelled(base_config.cancel_token.as_ref()).is_err() {
+                        if check_cancelled(base_config.runtime.cancel_token.as_ref()).is_err() {
                             for shared in window {
                                 deliver_to_sink(
                                     sink,
@@ -829,30 +932,24 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     #[cfg(not(feature = "url-ingestion"))]
     let _ = inner;
 
-    for item in items.into_iter().flatten() {
-        match item.result {
-            Ok(item_output) => append_extraction_output(&mut output, item_output),
-            Err(error) => output.errors.push(error_item(item.index, item.source, &error)),
-        }
-    }
-
+    append_batch_items(&mut output, items);
     output.refresh_counts();
     follow_recursive_document_urls(&mut output, config, state).await?;
     Ok(output)
 }
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn resolve_engine_batch_execution_plan<I: BatchInputRef>(
+fn resolve_engine_batch_execution_plan(
     config: &ExtractionConfig,
-    inputs: &[I],
+    inputs: &[ExtractInput],
 ) -> crate::core::config::concurrency::BatchExecutionPlan {
     resolve_engine_batch_execution_plan_for(config, classify_layout_batch(config, inputs), inputs.len())
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn resolve_pending_batch_execution_plan<I: BatchInputRef>(
+fn resolve_pending_batch_execution_plan(
     config: &ExtractionConfig,
-    pending: &VecDeque<PendingBatchItem<I>>,
+    pending: &VecDeque<PendingBatchItem>,
 ) -> crate::core::config::concurrency::BatchExecutionPlan {
     resolve_engine_batch_execution_plan_for(
         config,
@@ -867,27 +964,27 @@ fn should_prioritize_pending_batch_items(pending_count: usize, workers: usize) -
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-async fn prioritize_pending_batch_items<I: BatchInputRef>(
-    pending: VecDeque<PendingBatchItem<I>>,
+async fn prioritize_pending_batch_items(
+    pending: VecDeque<PendingBatchItem>,
     base_config: &ExtractionConfig,
-) -> VecDeque<PendingBatchItem<I>> {
+) -> VecDeque<PendingBatchItem> {
     const MAX_CONCURRENT_SIZE_HINTS: usize = 16;
     const SIZE_HINT_BUDGET: std::time::Duration = std::time::Duration::from_millis(25);
 
     let mut costs = vec![None; pending.len()];
     let mut local_paths = Vec::new();
 
-    for (position, (_, item, _)) in pending.iter().enumerate() {
-        let input = item.input();
+    for (position, (_, input, _)) in pending.iter().enumerate() {
         match input.kind {
             ExtractInputKind::Bytes => {
                 costs[position] = input.bytes.as_ref().map(|bytes| bytes.len() as u64);
             }
             ExtractInputKind::Uri => {
-                let Ok(effective_config) = effective_input_config(item, base_config) else {
+                let Ok(effective_config) = effective_input_config(input, base_config) else {
                     continue;
                 };
                 let cancelled = effective_config
+                    .runtime
                     .cancel_token
                     .as_ref()
                     .is_some_and(crate::cancellation::CancellationToken::is_cancelled);
@@ -953,10 +1050,10 @@ fn local_batch_path(input: &ExtractInput, config: &ExtractionConfig) -> Option<P
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn reorder_pending_batch_items<I>(
-    pending: VecDeque<PendingBatchItem<I>>,
+fn reorder_pending_batch_items(
+    pending: VecDeque<PendingBatchItem>,
     costs: &[Option<u64>],
-) -> VecDeque<PendingBatchItem<I>> {
+) -> VecDeque<PendingBatchItem> {
     let mut prioritized = Vec::new();
     let mut prioritized_positions = Vec::new();
     let mut scheduled = Vec::with_capacity(pending.len());
@@ -980,9 +1077,9 @@ fn reorder_pending_batch_items<I>(
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn classify_layout_batch<'a, I: BatchInputRef + 'a>(
+fn classify_layout_batch<'a>(
     config: &ExtractionConfig,
-    inputs: impl IntoIterator<Item = &'a I>,
+    inputs: impl IntoIterator<Item = &'a ExtractInput>,
 ) -> crate::core::config::concurrency::LayoutBatchWorkload {
     #[cfg(layout_detection)]
     {
@@ -996,7 +1093,7 @@ fn classify_layout_batch<'a, I: BatchInputRef + 'a>(
             let Ok(effective) = effective_input_config(input, config) else {
                 continue;
             };
-            let pdf_evidence = pdf_batch_evidence(input.input());
+            let pdf_evidence = pdf_batch_evidence(input);
             let markdown_pdf = effective.layout.is_some()
                 && effective.use_layout_for_markdown
                 && pdf_evidence == PdfBatchEvidence::Likely;
@@ -1092,7 +1189,7 @@ fn resolve_engine_batch_execution_plan_for(
     input_count: usize,
 ) -> crate::core::config::concurrency::BatchExecutionPlan {
     crate::core::config::concurrency::resolve_batch_execution_plan(
-        config.concurrency.as_ref(),
+        config.thread_budget(),
         layout_workload,
         input_count,
         config.max_concurrent_extractions,
@@ -1107,17 +1204,23 @@ async fn acquire_budget_permit(budget: &tokio::sync::Semaphore) -> Option<tokio:
 }
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
-async fn run_bounded_batch_tasks<T, F, Fut>(
-    pending: VecDeque<T>,
+async fn run_bounded_batch_tasks<F, Fut>(
+    pending: VecDeque<usize>,
     max_concurrent: usize,
     task: F,
 ) -> Result<Vec<BatchItemResult>>
 where
-    T: Send + 'static,
-    F: FnMut(T) -> Fut,
+    F: FnMut(usize) -> Fut,
     Fut: Future<Output = BatchItemResult> + Send + 'static,
 {
-    run_bounded_batch_tasks_with(pending, max_concurrent, task, None).await
+    run_bounded_batch_tasks_with(
+        pending,
+        max_concurrent,
+        |item: &usize| (*item, item.to_string()),
+        task,
+        None,
+    )
+    .await
 }
 
 /// Per-item sink of a streamed batch: receives each item's output the moment it completes.
@@ -1155,49 +1258,64 @@ fn deliver_to_sink(sink: &std::sync::Mutex<&mut BatchItemSink>, item: BatchItemR
 }
 
 /// Like [`run_bounded_batch_tasks`], but when `sink` is set each item is handed to it as it
-/// completes and is not retained, so the returned vector is empty.
+/// completes and is not retained, so the returned vector is empty. `identity` names the index and
+/// source of an item, which report its task when the task itself fails to join.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-async fn run_bounded_batch_tasks_with<T, F, Fut>(
+async fn run_bounded_batch_tasks_with<T, I, F, Fut>(
     mut pending: VecDeque<T>,
     max_concurrent: usize,
+    identity: I,
     mut task: F,
     sink: Option<&std::sync::Mutex<&mut BatchItemSink>>,
 ) -> Result<Vec<BatchItemResult>>
 where
     T: Send + 'static,
+    I: Fn(&T) -> (usize, String),
     F: FnMut(T) -> Fut,
     Fut: Future<Output = BatchItemResult> + Send + 'static,
 {
     use tokio::task::JoinSet;
 
     let mut tasks = JoinSet::new();
+    let mut identities = HashMap::new();
     let max_concurrent = max_concurrent.max(1);
-    while tasks.len() < max_concurrent {
-        let Some(item) = pending.pop_front() else {
+    let mut completed = Vec::with_capacity(pending.len());
+    loop {
+        while tasks.len() < max_concurrent {
+            let Some(item) = pending.pop_front() else {
+                break;
+            };
+            let identity = identity(&item);
+            let future = task(item);
+            #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
+            let future = crate::plugins::registry::inherit_test_ocr_backend(future);
+            let handle = tasks.spawn(cacheability::inherit_batch_item(crate::core::extractor::inherit_slot(
+                future,
+            )));
+            identities.insert(handle.id(), identity);
+        }
+        let Some(joined) = tasks.join_next_with_id().await else {
             break;
         };
-        let future = task(item);
-        #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
-        let future = crate::plugins::registry::inherit_test_ocr_backend(future);
-        tasks.spawn(cacheability::inherit_batch_item(crate::core::extractor::inherit_slot(
-            future,
-        )));
-    }
-
-    let mut completed = Vec::with_capacity(tasks.len() + pending.len());
-    while let Some(task_result) = tasks.join_next().await {
-        let item = task_result.map_err(|error| XbergError::Other(format!("batch task failed to join: {error}")))?;
+        let item = match joined {
+            Ok((id, item)) => {
+                identities.remove(&id);
+                item
+            }
+            Err(error) => {
+                let Some((index, source)) = identities.remove(&error.id()) else {
+                    return Err(XbergError::Other(format!("batch task failed to join: {error}")));
+                };
+                BatchItemResult {
+                    index,
+                    source,
+                    result: Err(XbergError::Other(format!("batch task failed to join: {error}"))),
+                }
+            }
+        };
         match sink {
             Some(sink) => deliver_to_sink(sink, item),
             None => completed.push(item),
-        }
-        if let Some(next) = pending.pop_front() {
-            let future = task(next);
-            #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
-            let future = crate::plugins::registry::inherit_test_ocr_backend(future);
-            tasks.spawn(cacheability::inherit_batch_item(crate::core::extractor::inherit_slot(
-                future,
-            )));
         }
     }
     Ok(completed)
@@ -1273,6 +1391,7 @@ async fn run_shared_url_group(
     }
     let urls: Vec<&str> = shared_items.iter().map(|shared| shared.uri.as_str()).collect();
 
+    let request_timeout = base_config.url.crawl.request_timeout;
     let mut unmatched_errors: VecDeque<XbergError> = VecDeque::new();
     let batch_started = Instant::now();
 
@@ -1281,7 +1400,7 @@ async fn run_shared_url_group(
             for (url, result) in engine.batch_scrape(&urls).await {
                 let Some(position) = positions_for_url.get_mut(url.as_str()).and_then(VecDeque::pop_front) else {
                     if let Err(error) = result {
-                        unmatched_errors.push_back(map_crawl_error(error));
+                        unmatched_errors.push_back(map_crawl_error(error, request_timeout));
                     }
                     continue;
                 };
@@ -1289,7 +1408,7 @@ async fn run_shared_url_group(
                 let conversion = async {
                     match result {
                         Ok(scrape) => output_from_scrape(scrape, &shared.config, shared.index).await,
-                        Err(error) => Err(map_crawl_error(error)),
+                        Err(error) => Err(map_crawl_error(error, request_timeout)),
                     }
                 };
                 let _permit = acquire_budget_permit(budget).await;
@@ -1307,7 +1426,7 @@ async fn run_shared_url_group(
             for (url, result) in engine.batch_crawl(&urls).await {
                 let Some(position) = positions_for_url.get_mut(url.as_str()).and_then(VecDeque::pop_front) else {
                     if let Err(error) = result {
-                        unmatched_errors.push_back(map_crawl_error(error));
+                        unmatched_errors.push_back(map_crawl_error(error, request_timeout));
                     }
                     continue;
                 };
@@ -1315,7 +1434,7 @@ async fn run_shared_url_group(
                 let conversion = async {
                     match result {
                         Ok(crawl) => output_from_crawl(crawl, &shared.config, shared.index).await,
-                        Err(error) => Err(map_crawl_error(error)),
+                        Err(error) => Err(map_crawl_error(error, request_timeout)),
                     }
                 };
                 let _permit = acquire_budget_permit(budget).await;
@@ -1375,22 +1494,16 @@ where
     let conversion_started = Instant::now();
     let mut future = Box::pin(crate::core::batch_mode::with_batch_mode(conversion));
 
-    let mut result = match shared.config.extraction_timeout_secs {
-        Some(secs) => match time_limit::await_outer(
-            &mut future,
-            std::time::Duration::from_secs(secs),
-            shared.config.cancel_token.as_ref(),
-        )
-        .await
-        {
+    let mut result = match crate::core::config::timeout::timeout_from_secs(shared.config.extraction_timeout_secs) {
+        Some(limit) => match tokio::time::timeout(outer_limit(limit), &mut future).await {
             Ok(inner) => inner,
             Err(_elapsed) => {
-                if let Some(ref token) = shared.config.cancel_token {
+                if let Some(ref token) = shared.config.runtime.cancel_token {
                     token.cancel();
                 }
                 Err(XbergError::Timeout {
                     elapsed_ms: conversion_started.elapsed().as_millis() as u64,
-                    limit_ms: secs * 1000,
+                    limit_ms: limit.as_millis() as u64,
                 })
             }
         },
@@ -1418,6 +1531,12 @@ fn duplicate_construction_error(error: &XbergError) -> XbergError {
     match error {
         XbergError::Validation { message, .. } => XbergError::validation(message.clone()),
         XbergError::UnsupportedFormat(message) => XbergError::UnsupportedFormat(message.clone()),
+        XbergError::Security { message, .. } => XbergError::security(message.clone()),
+        XbergError::Network { message, status, .. } => XbergError::Network {
+            message: message.clone(),
+            status: *status,
+            source: None,
+        },
         other => XbergError::Other(other.to_string()),
     }
 }
@@ -1429,11 +1548,19 @@ struct BatchItemResult {
     result: Result<ExtractionResult>,
 }
 
+/// The wait of a batch timer around one input. The extraction runs under the same `limit` and
+/// returns the pages it holds within the grace, so this timer is only the backstop for work that
+/// limit does not reach, such as a URL fetch.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn outer_limit(limit: Duration) -> Duration {
+    limit.saturating_add(time_limit::PARTIAL_RESULT_GRACE)
+}
+
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 async fn run_batch_item<F, Fut>(
     index: usize,
     source: String,
-    timeout_secs: Option<u64>,
+    timeout_secs: u64,
     cancel_token: Option<crate::cancellation::CancellationToken>,
     extract_fn: F,
 ) -> BatchItemResult
@@ -1444,14 +1571,8 @@ where
     let start = Instant::now();
     let mut extraction_future = Box::pin(crate::core::batch_mode::with_batch_mode(Box::pin(extract_fn())));
 
-    let mut result = match timeout_secs {
-        Some(secs) => match time_limit::await_outer(
-            &mut extraction_future,
-            std::time::Duration::from_secs(secs),
-            cancel_token.as_ref(),
-        )
-        .await
-        {
+    let mut result = match crate::core::config::timeout::timeout_from_secs(timeout_secs) {
+        Some(limit) => match tokio::time::timeout(outer_limit(limit), &mut extraction_future).await {
             Ok(inner) => inner,
             Err(_elapsed) => {
                 if let Some(ref token) = cancel_token {
@@ -1459,7 +1580,7 @@ where
                 }
                 Err(XbergError::Timeout {
                     elapsed_ms: start.elapsed().as_millis() as u64,
-                    limit_ms: secs * 1000,
+                    limit_ms: limit.as_millis() as u64,
                 })
             }
         },
@@ -1476,6 +1597,17 @@ where
     BatchItemResult { index, source, result }
 }
 
+/// Merge the finished items of a batch into `output` in input order.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn append_batch_items(output: &mut ExtractionResult, items: Vec<Option<BatchItemResult>>) {
+    for item in items.into_iter().flatten() {
+        match item.result {
+            Ok(item_output) => append_extraction_output(output, item_output),
+            Err(error) => output.errors.push(error_item(item.index, item.source, &error)),
+        }
+    }
+}
+
 fn append_extraction_output(output: &mut ExtractionResult, mut item_output: ExtractionResult) {
     output.summary.remote_urls += item_output.summary.remote_urls;
     output.summary.pages_crawled += item_output.summary.pages_crawled;
@@ -1490,19 +1622,24 @@ fn append_extraction_output(output: &mut ExtractionResult, mut item_output: Extr
     );
 }
 
-async fn extract_one<I: BatchInputRef>(
-    input: I,
+async fn extract_one(
+    input: ExtractInput,
     base_config: &ExtractionConfig,
     index: usize,
+    path_cache: Option<&Arc<dyn CacheBackend>>,
 ) -> Result<ExtractionResult> {
     let config = resolve_input_config(&input, base_config)?;
-    extract_one_resolved(input.into_input(), &config, index).await
+    let mut unpublished = None;
+    let result = extract_one_resolved(input, &config, index, path_cache, &mut unpublished).await;
+    if let Some(entry) = unpublished {
+        entry.publish(&config).await;
+    }
+    result
 }
 
-fn validate_input_options<'a, I: BatchInputRef>(inputs: impl IntoIterator<Item = &'a I>) -> Result<()> {
+fn validate_input_options<'a>(inputs: impl IntoIterator<Item = &'a ExtractInput>) -> Result<()> {
     for input in inputs {
-        validated_pdf_page_limit(input.pdf_page_limit())?;
-        validate_input_overrides(std::iter::once(input.input()))?;
+        validated_pdf_page_limit(input.pdf_page_limit)?;
     }
     Ok(())
 }
@@ -1519,60 +1656,59 @@ fn validated_pdf_page_limit(limit: Option<i64>) -> Result<Option<usize>> {
         .map_err(|_| XbergError::validation("pdf_page_limit exceeds the supported page range"))
 }
 
-/// Validate the page settings and layout model of each input that overrides them.
+/// Validate the config each input resolves to, so an override cannot bring in a setting that the
+/// batch config would be rejected for.
 ///
-/// An override replaces the page settings of the base config as a whole, so its own values decide.
-fn validate_input_overrides<'a>(inputs: impl IntoIterator<Item = &'a ExtractInput>) -> Result<()> {
-    for input in inputs {
-        if let Some(pages) = input.config.as_ref().and_then(|overrides| overrides.pages.as_ref()) {
-            pages.validate()?;
-        }
-        #[cfg(feature = "layout-types")]
-        if let Some(layout) = input.config.as_ref().and_then(|overrides| overrides.layout.as_ref()) {
-            layout.validate_backend()?;
-        }
-    }
-    Ok(())
-}
-
-fn validate_effective_forced_ocr<'a, I: BatchInputRef>(
-    inputs: impl IntoIterator<Item = &'a I>,
+/// The renderer of the output format is required here and not by `ExtractionConfig::validate`, which
+/// also runs when a config is loaded, before the renderer may be registered.
+fn validate_effective_inputs<'a>(
+    inputs: impl IntoIterator<Item = &'a ExtractInput>,
     base_config: &ExtractionConfig,
 ) -> Result<()> {
     for input in inputs {
         let resolved = effective_input_config(input, base_config)?;
+        if input.config.is_some() {
+            resolved.validate()?;
+        }
+        resolved.output_format.require_renderer()?;
         validate_forced_ocr(&resolved)?;
     }
     Ok(())
 }
 
-fn resolve_input_config<I: BatchInputRef>(input: &I, base_config: &ExtractionConfig) -> Result<ExtractionConfig> {
+fn resolve_input_config(input: &ExtractInput, base_config: &ExtractionConfig) -> Result<ExtractionConfig> {
     let mut resolved = effective_input_config(input, base_config)?.into_owned();
-    // Install a token here, before this item's own timeout wrapper (`run_batch_item`,
-    // `finalize_shared_item`) races against `extract_file`/`extract_bytes`'s inner
-    // timeout — the outer wrapper starts first and has the same duration, so it always
-    // wins that race, and its `token.cancel()` needs the SAME token this config's
-    // extractor checkpoints observe. See `ExtractionConfig::ensure_cancel_token`.
-    resolved.ensure_cancel_token();
+    scope_item_token(&mut resolved);
     Ok(resolved)
 }
 
-fn effective_input_config<'a, I: BatchInputRef>(
-    input: &'a I,
+/// Give one input a cancellation token of its own, so its time limit does not cancel the caller's
+/// token or the other inputs. The batch timers cancel this token too, so the extractor checkpoints
+/// under them must observe it; a timed input without a caller's token gets a fresh one.
+fn scope_item_token(config: &mut ExtractionConfig) {
+    config.runtime.cancel_token = match config.runtime.cancel_token.take() {
+        Some(parent) => Some(parent.child()),
+        None => (config.extraction_timeout_secs > 0).then(crate::cancellation::CancellationToken::new),
+    };
+}
+
+fn effective_input_config<'a>(
+    input: &'a ExtractInput,
     base_config: &'a ExtractionConfig,
 ) -> Result<Cow<'a, ExtractionConfig>> {
-    let mut resolved = match input.input().config.as_ref() {
+    let mut resolved = match input.config.as_ref() {
         Some(overrides) => Cow::Owned(base_config.with_file_overrides(overrides)),
         None => Cow::Borrowed(base_config),
     };
-    if let Some(limit) = validated_pdf_page_limit(input.pdf_page_limit())? {
+    if let Some(limit) = validated_pdf_page_limit(input.pdf_page_limit)? {
         resolved
             .to_mut()
+            .runtime
             .cancel_token
             .get_or_insert_with(Default::default)
             .pdf_page_limit = Some(limit);
     }
-    if let Some(use_layout_for_markdown) = input.use_layout_for_markdown() {
+    if let Some(use_layout_for_markdown) = input.use_layout_for_markdown {
         resolved.to_mut().use_layout_for_markdown = use_layout_for_markdown;
     }
     Ok(resolved)
@@ -1582,8 +1718,8 @@ fn effective_input_config<'a, I: BatchInputRef>(
 /// When there are no per-item overrides, this returns Arc::clone (cheap reference increment)
 /// rather than cloning the inner ExtractionConfig.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn resolve_input_config_arc<I: BatchInputRef>(
-    input: &I,
+fn resolve_input_config_arc(
+    input: &ExtractInput,
     base_config: &Arc<ExtractionConfig>,
 ) -> Result<Arc<ExtractionConfig>> {
     Ok(match effective_input_config(input, base_config)? {
@@ -1593,62 +1729,34 @@ fn resolve_input_config_arc<I: BatchInputRef>(
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn resolve_batch_input_config<I: BatchInputRef>(
-    input: &I,
+fn resolve_batch_input_config(
+    input: &ExtractInput,
     base_config: &Arc<ExtractionConfig>,
     thread_budget: usize,
 ) -> Result<Arc<ExtractionConfig>> {
     let resolved = resolve_input_config_arc(input, base_config)?;
-    let needs_thread_budget =
-        crate::core::config::concurrency::resolve_thread_budget(resolved.concurrency.as_ref()) != thread_budget;
-    // See `ExtractionConfig::ensure_cancel_token` and `resolve_input_config`: this
-    // item's `run_batch_item` timeout wrapper needs the same token its extractor
-    // checkpoints observe, installed before that wrapper races `extract_one_resolved`.
-    let needs_cancel_token = resolved.extraction_timeout_secs.is_some() && resolved.cancel_token.is_none();
-    if !needs_thread_budget && !needs_cancel_token {
+    let needs_thread_budget = resolved.thread_budget() != thread_budget;
+    let needs_cancel_scope = resolved.runtime.cancel_token.is_some() || resolved.extraction_timeout_secs > 0;
+    if !needs_thread_budget && !needs_cancel_scope {
         return Ok(resolved);
     }
 
     let mut resolved = Arc::unwrap_or_clone(resolved);
     if needs_thread_budget {
-        // Only the thread budget is divided across batch workers. A caller's
-        // `max_concurrent_ocr` is a memory bound on the host, not a per-document
-        // share, so it survives the rewrite; rebuilding the struct from scratch
-        // silently dropped it. ~keep
-        resolved.concurrency = Some(crate::core::config::ConcurrencyConfig {
-            max_threads: Some(thread_budget),
-            ..resolved.concurrency.unwrap_or_default()
-        });
+        resolved.runtime.max_threads = Some(thread_budget);
     }
-    resolved.ensure_cancel_token();
+    scope_item_token(&mut resolved);
     Ok(Arc::new(resolved))
-}
-
-/// The config of one batch input that has a timer of its own, with a token scoped to that timer.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn scope_item_timer(mut config: Arc<ExtractionConfig>) -> Arc<ExtractionConfig> {
-    if config.extraction_timeout_secs.is_some() {
-        let config = Arc::make_mut(&mut config);
-        config.cancel_token = config
-            .cancel_token
-            .as_ref()
-            .map(crate::cancellation::CancellationToken::timer_scope);
-    }
-    config
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn resolve_batch_base_config(base_config: &Arc<ExtractionConfig>, thread_budget: usize) -> Arc<ExtractionConfig> {
-    if crate::core::config::concurrency::resolve_thread_budget(base_config.concurrency.as_ref()) == thread_budget {
+    if base_config.thread_budget() == thread_budget {
         return Arc::clone(base_config);
     }
 
     let mut resolved = (**base_config).clone();
-    // As in `resolve_batch_input_config`: divide the thread budget, carry the rest. ~keep
-    resolved.concurrency = Some(crate::core::config::ConcurrencyConfig {
-        max_threads: Some(thread_budget),
-        ..resolved.concurrency.unwrap_or_default()
-    });
+    resolved.runtime.max_threads = Some(thread_budget);
     Arc::new(resolved)
 }
 
@@ -1656,6 +1764,8 @@ async fn extract_one_resolved(
     input: ExtractInput,
     config: &ExtractionConfig,
     index: usize,
+    path_cache: Option<&Arc<dyn CacheBackend>>,
+    unpublished: &mut Option<PendingEntry>,
 ) -> Result<ExtractionResult> {
     // Type-erased per arm. An inline `.await` embeds BOTH arms' coroutines in this
     // function's state, and that state is inlined into `extract_one`, which is
@@ -1668,13 +1778,17 @@ async fn extract_one_resolved(
     let resolved: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>> + Send + '_>> =
         match input.kind {
             ExtractInputKind::Bytes => crate::core::runtime::pin_boxed(|| extract_bytes_input(input, config, index)),
-            ExtractInputKind::Uri => crate::core::runtime::pin_boxed(|| extract_uri_input(input, config, index)),
+            ExtractInputKind::Uri => {
+                crate::core::runtime::pin_boxed(|| extract_uri_input(input, config, index, path_cache, unpublished))
+            }
         };
     #[cfg(target_arch = "wasm32")]
     let resolved: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>> + '_>> = match input.kind
     {
         ExtractInputKind::Bytes => crate::core::runtime::pin_boxed(|| extract_bytes_input(input, config, index)),
-        ExtractInputKind::Uri => crate::core::runtime::pin_boxed(|| extract_uri_input(input, config, index)),
+        ExtractInputKind::Uri => {
+            crate::core::runtime::pin_boxed(|| extract_uri_input(input, config, index, path_cache, unpublished))
+        }
     };
     resolved.await
 }
@@ -1696,7 +1810,7 @@ async fn extract_bytes_input_with_layout_pages(
         .ok_or_else(|| XbergError::validation("extract input kind 'bytes' requires the 'bytes' field".to_string()))?;
     let (bytes, mime_type) = resolve_owned_bytes_mime(bytes, mime_type, filename.clone(), config).await?;
     let mut cfg = config.clone();
-    cfg.source_name.clone_from(&filename);
+    cfg.runtime.source_name.clone_from(&filename);
     let mut result = Box::pin(crate::core::extractor::extract_shared_bytes_with_layout_pages(
         &bytes, &mime_type, &cfg, pages,
     ))
@@ -1711,7 +1825,13 @@ async fn extract_bytes_input_with_layout_pages(
     Ok(ExtractionResult::single(result))
 }
 
-async fn extract_uri_input(input: ExtractInput, config: &ExtractionConfig, index: usize) -> Result<ExtractionResult> {
+async fn extract_uri_input(
+    input: ExtractInput,
+    config: &ExtractionConfig,
+    index: usize,
+    path_cache: Option<&Arc<dyn CacheBackend>>,
+    unpublished: &mut Option<PendingEntry>,
+) -> Result<ExtractionResult> {
     let uri = input
         .uri
         .ok_or_else(|| XbergError::validation("extract input kind 'uri' requires the 'uri' field".to_string()))?;
@@ -1765,8 +1885,11 @@ async fn extract_uri_input(input: ExtractInput, config: &ExtractionConfig, index
         PathBuf::from(&uri)
     };
 
-    let mut result =
-        crate::core::runtime::pin_boxed(|| extract_file(&path, input.mime_type.as_deref(), config)).await?;
+    let mime_type = input.mime_type.as_deref();
+    let mut result = crate::core::runtime::pin_boxed(|| {
+        extract_file_deferring_write(&path, mime_type, config, path_cache, unpublished)
+    })
+    .await?;
     annotate_source(&mut result, "uri", &uri, path.to_string_lossy().as_ref(), index);
     Ok(ExtractionResult::single(result))
 }
@@ -1777,7 +1900,8 @@ async fn resolve_owned_bytes_mime(
     filename: Option<String>,
     config: &ExtractionConfig,
 ) -> Result<(bytes::Bytes, String)> {
-    crate::core::mime::resolve_owned_bytes_mime(bytes, filename, mime_type, config.mime_detection_policy).await
+    let limits = config.security_limits.clone().unwrap_or_default();
+    crate::core::mime::resolve_owned_bytes_mime(bytes, filename, mime_type, config.mime_detection_policy, limits).await
 }
 
 #[cfg(all(test, feature = "tokio-runtime"))]
@@ -1788,7 +1912,8 @@ fn resolve_bytes_mime_type(
     config: &ExtractionConfig,
 ) -> Result<String> {
     let explicit = mime_type.filter(|mime| *mime != "application/octet-stream");
-    crate::core::mime::detect_or_validate_bytes(bytes, filename, explicit, config.mime_detection_policy)
+    let limits = config.security_limits.clone().unwrap_or_default();
+    crate::core::mime::detect_or_validate_bytes(bytes, filename, explicit, config.mime_detection_policy, &limits)
 }
 
 fn file_uri_to_path(uri: &str) -> Result<PathBuf> {
@@ -1825,22 +1950,12 @@ fn file_uri_to_path(uri: &str) -> Result<PathBuf> {
 }
 
 fn annotate_source(result: &mut ExtractedDocument, source_kind: &str, source_uri: &str, final_uri: &str, index: usize) {
-    result
-        .metadata
-        .additional
-        .insert("source_kind".into(), serde_json::json!(source_kind));
-    result
-        .metadata
-        .additional
-        .insert("source_uri".into(), serde_json::json!(source_uri));
-    result
-        .metadata
-        .additional
-        .insert("final_uri".into(), serde_json::json!(final_uri));
-    result
-        .metadata
-        .additional
-        .insert("source_index".into(), serde_json::json!(index));
+    result.metadata.source = Some(SourceInfo {
+        index: index as u64,
+        uri: source_uri.to_string(),
+        kind: source_kind.to_string(),
+        final_uri: final_uri.to_string(),
+    });
 }
 
 fn input_source(input: &ExtractInput) -> String {
@@ -1853,18 +1968,17 @@ fn input_source(input: &ExtractInput) -> String {
 #[cfg(feature = "url-ingestion")]
 async fn extract_remote_uri(uri: &str, config: &ExtractionConfig, index: usize) -> Result<ExtractionResult> {
     let crawl_config = crawlberg_config(config)?;
-    let engine = CrawlEngine::builder()
-        .config(crawl_config)
-        .build()
-        .map_err(map_crawl_error)?;
+    let request_timeout = crawl_config.request_timeout;
+    let map_error = |error| map_crawl_error(error, request_timeout);
+    let engine = CrawlEngine::builder().config(crawl_config).build().map_err(map_error)?;
 
     match config.url.mode {
         UrlExtractionMode::Auto | UrlExtractionMode::Document => {
-            let scrape = engine.scrape(uri).await.map_err(map_crawl_error)?;
+            let scrape = engine.scrape(uri).await.map_err(map_error)?;
             output_from_scrape(scrape, config, index).await
         }
         UrlExtractionMode::Crawl => {
-            let crawl = engine.crawl(uri).await.map_err(map_crawl_error)?;
+            let crawl = engine.crawl(uri).await.map_err(map_error)?;
             output_from_crawl(crawl, config, index).await
         }
     }
@@ -1880,7 +1994,9 @@ async fn extract_remote_uri(uri: &str, _config: &ExtractionConfig, _index: usize
 #[cfg(feature = "url-ingestion")]
 fn crawlberg_config(config: &ExtractionConfig) -> Result<CrawlConfig> {
     let crawl_config = config.url.crawl.clone();
-    crawl_config.validate().map_err(map_crawl_error)?;
+    crawl_config
+        .validate()
+        .map_err(|error| map_crawl_error(error, crawl_config.request_timeout))?;
     Ok(crawl_config)
 }
 
@@ -2016,11 +2132,11 @@ async fn extract_downloaded_document(
     let (content, mime_type) = resolve_owned_bytes_mime(document.content, mime_hint, filename_hint, config).await?;
     let mut cfg = config.clone();
     if crawl_depth > 0
-        && let Some(token) = cfg.cancel_token.as_mut()
+        && let Some(token) = cfg.runtime.cancel_token.as_mut()
     {
         token.pdf_page_limit = None;
     }
-    cfg.source_name = document.filename.as_deref().map(str::to_string);
+    cfg.runtime.source_name = document.filename.as_deref().map(str::to_string);
     let mut result = Box::pin(crate::core::extractor::extract_shared_bytes_with_layout_pages(
         &content, &mime_type, &cfg, None,
     ))
@@ -2190,11 +2306,6 @@ fn links_to_uris<'a>(links: impl Iterator<Item = (&'a String, &'a String)>) -> V
         .collect()
 }
 
-#[cfg(feature = "url-ingestion")]
-pub(crate) fn map_crawl_error(error: crawlberg::CrawlError) -> XbergError {
-    XbergError::validation(format!("crawlberg URL extraction failed: {error}"))
-}
-
 async fn follow_recursive_document_urls(
     output: &mut ExtractionResult,
     config: &ExtractionConfig,
@@ -2232,7 +2343,8 @@ async fn follow_recursive_document_urls(
         });
         output.summary.inputs += 1;
 
-        match Box::pin(extract_one(ExtractInput::from_uri(uri.clone()), config, index)).await {
+        // Discovered URLs are remote, so there is no path to cache. ~keep
+        match Box::pin(extract_one(ExtractInput::from_uri(uri.clone()), config, index, None)).await {
             Ok(mut item_output) => {
                 record_fetched_links(state, &uri, &item_output, config);
                 if depth < max_depth {
@@ -2470,22 +2582,11 @@ fn error_item(index: usize, source: String, error: &XbergError) -> ExtractionErr
 }
 
 fn error_code(error: &XbergError) -> u32 {
-    error.extraction_error_code()
+    error.code()
 }
 
 fn error_type(error: &XbergError) -> &'static str {
-    error.extraction_error_type()
-}
-
-/// Look up `key`, treating a backend error as a miss so a faulty cache never fails an extraction.
-async fn cache_lookup(cache: &dyn super::seams::CacheBackend, key: &str) -> Option<bytes::Bytes> {
-    match cache.get(key).await {
-        Ok(hit) => hit,
-        Err(error) => {
-            tracing::warn!(%error, "cache backend read failed; treating as a miss");
-            None
-        }
-    }
+    error.error_type()
 }
 
 /// Encode a result for the engine cache as named-field msgpack, so image bytes stay binary
@@ -2499,7 +2600,11 @@ pub(super) fn encode_cached_result(
 /// Decode an engine-cache payload; a payload in any other encoding (such as a JSON entry written
 /// before this format) fails to decode and is treated as a miss by the callers.
 pub(super) fn decode_cached_result(bytes: &[u8]) -> std::result::Result<ExtractionResult, rmp_serde::decode::Error> {
-    rmp_serde::from_slice(bytes)
+    let mut output: ExtractionResult = rmp_serde::from_slice(bytes)?;
+    for result in &mut output.results {
+        crate::rendering::table_math::drop_invalid_cached_annotations(result);
+    }
+    Ok(output)
 }
 
 #[cfg(all(test, feature = "tokio-runtime"))]
@@ -2507,3 +2612,35 @@ mod tests;
 
 #[cfg(test)]
 mod input_options_tests;
+
+#[cfg(all(test, feature = "office", feature = "tokio-runtime"))]
+mod sniff_limit_tests {
+    use super::*;
+    use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
+    use crate::extractors::security::SecurityLimits;
+
+    #[tokio::test]
+    async fn owned_bytes_are_sniffed_under_the_configured_limits() {
+        let one_file = SecurityLimits {
+            max_files_in_archive: 1,
+            ..Default::default()
+        };
+
+        for (security_limits, expected) in [(None, DOCX_MIME_TYPE), (Some(one_file), "application/zip")] {
+            let config = ExtractionConfig {
+                security_limits,
+                ..Default::default()
+            };
+            let (_, mime_type) = resolve_owned_bytes_mime(
+                docx_only_package_inspection_recognises(),
+                Some("application/octet-stream".to_string()),
+                None,
+                &config,
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(mime_type, expected);
+        }
+    }
+}

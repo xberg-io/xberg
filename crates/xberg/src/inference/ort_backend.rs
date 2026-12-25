@@ -23,6 +23,8 @@ use parking_lot::Mutex;
 
 use crate::core::config::acceleration::AccelerationConfig;
 use crate::ort_discovery::OrtSessionError;
+pub(super) use crate::ort_session::session_builder;
+use crate::ort_session::should_retry_on_cpu;
 
 use super::backend::{InferenceBackend, InferenceError, InferenceSession};
 use super::tensor::InferenceTensor;
@@ -76,6 +78,9 @@ impl OrtBackend {
         accel: Option<&AccelerationConfig>,
         thread_budget: usize,
     ) -> Result<Box<dyn InferenceSession>, InferenceError> {
+        // Ahead of the first commit: the CPU retry skips the providers and would hide it. ~keep
+        crate::ort_discovery::validate_execution_provider_override()
+            .map_err(|error| InferenceError::Load(error.to_string()))?;
         crate::ort_discovery::ensure_ort_available();
         let thread_budget = thread_budget.max(1);
 
@@ -109,42 +114,6 @@ impl OrtBackend {
 /// whenever those options change in a way that can change the optimised graph.
 #[cfg(all(model_download, unix))]
 pub(super) const SESSION_RECIPE: &str = "inference::OrtBackend threads=budget/1 initializers=device v1";
-
-/// Everything but the optimisation level of the standard xberg session: thread budget, a single
-/// inter-op thread, initializers outside the arena and, when `with_eps`, the platform execution
-/// providers.
-pub(super) fn session_builder(
-    accel: Option<&AccelerationConfig>,
-    thread_budget: usize,
-    with_eps: bool,
-) -> Result<SessionBuilder, OrtSessionError> {
-    let mut builder = Session::builder(crate::ort_discovery::ort_environment()?)?
-        .with_device_allocated_initializers()
-        .map_err(|e| ort::Error::new(e.message()))?;
-    builder = crate::ort_discovery::with_session_threads(builder, thread_budget)?;
-    #[cfg(all(test, feature = "layout-detection"))]
-    if let Some(path) = super::recording::profile_prefix() {
-        builder = builder
-            .with_profiling(path)
-            .map_err(|error| ort::Error::new(error.message()))?;
-    }
-    if with_eps {
-        builder = crate::ort_discovery::apply_execution_providers(builder, accel)?;
-    }
-    Ok(builder)
-}
-
-/// Whether a session build that failed with the platform execution provider may retry
-/// CPU-only. Retrying is the desired best-effort behavior for an auto-detected provider that
-/// failed to build, but must NOT happen when the provider was explicitly requested: in that
-/// case `ort_discovery::apply_execution_providers` deliberately hard-errors, and retrying would
-/// silently swallow that error into a CPU session the caller never asked for.
-///
-/// Deciding this on `explicit_provider_request` alone (never on the error's message) keeps the
-/// decision independent of `ort`'s error text, which is not a stable contract to match on.
-fn should_retry_on_cpu(explicit_provider_request: bool) -> bool {
-    !explicit_provider_request
-}
 
 /// Where an ORT session's graph is read from — a cached file or an in-memory buffer.
 #[derive(Clone, Copy)]
@@ -324,6 +293,36 @@ mod tests {
         // request's error into a silent CPU fallback behind only a `tracing::warn!`, which is
         // exactly the HIGH-severity regression this fix closes.
         assert!(!should_retry_on_cpu(true));
+    }
+
+    #[test]
+    fn a_misspelled_provider_override_fails_the_session_load() {
+        const CHILD: &str = "XBERG_MISSPELLED_PROVIDER_CHILD";
+        let test = "a_misspelled_provider_override_fails_the_session_load";
+        if std::env::var_os(CHILD).is_some() {
+            let Err(error) = OrtBackend::new().load(Path::new("missing.onnx"), None) else {
+                panic!("a misspelled XBERG_ORT_EP loaded a session");
+            };
+            assert!(error.to_string().contains("'cudaa'"), "{error}");
+            return;
+        }
+
+        let output = std::process::Command::new(std::env::current_exe().expect("locate the test executable"))
+            .args([
+                "--exact",
+                &format!("inference::ort_backend::tests::{test}"),
+                "--nocapture",
+            ])
+            .env("XBERG_ORT_EP", "cudaa")
+            .env(CHILD, "1")
+            .output()
+            .expect("run the isolated provider override test");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+            "isolated test failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
     }
 
     #[test]

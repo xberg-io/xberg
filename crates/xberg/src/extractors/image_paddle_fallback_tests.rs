@@ -418,8 +418,18 @@ fn multi_backend_policies_layout_languages_and_tiff_keep_the_tesseract_read() {
 
 #[test]
 fn the_cache_key_depends_on_the_models_only_for_requests_the_fallback_may_serve() {
-    let config = ExtractionConfig::default();
-    for mime in [None, Some(""), Some("image/jpeg"), Some("image/webp; q=1")] {
+    let config = ExtractionConfig {
+        use_cache: true,
+        ..Default::default()
+    };
+    for mime in [
+        None,
+        Some(""),
+        Some("image/jpeg"),
+        Some("image/jpg"),
+        Some("image/pjpeg"),
+        Some("image/webp; q=1"),
+    ] {
         assert!(model_request(&config, mime).is_some(), "{mime:?}");
     }
     for mime in ["image/png", "application/pdf", "text/plain", "image/tiff"] {
@@ -431,6 +441,7 @@ fn the_cache_key_depends_on_the_models_only_for_requests_the_fallback_may_serve(
     };
     assert!(model_request(&no_cache, Some("image/jpeg")).is_none());
     let opted_out = ExtractionConfig {
+        use_cache: true,
         ocr: Some(OcrConfig {
             image_paddle_fallback: false,
             ..Default::default()
@@ -442,7 +453,10 @@ fn the_cache_key_depends_on_the_models_only_for_requests_the_fallback_may_serve(
 
 #[test]
 fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        use_cache: true,
+        ..Default::default()
+    };
     let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     for (mime, registered) in [
         ("application/zip", cfg!(feature = "archives")),
@@ -455,6 +469,7 @@ fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
         assert_eq!(model_request(&config, Some(mime)).is_some(), registered, "{mime}");
     }
     let flat = ExtractionConfig {
+        use_cache: true,
         max_archive_depth: 0,
         ..Default::default()
     };
@@ -463,6 +478,7 @@ fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
         "an Office file with no depth left extracts no children"
     );
     let disabled = ExtractionConfig {
+        use_cache: true,
         ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
@@ -792,7 +808,7 @@ async fn the_fallback_span_and_skip_event_use_the_ocr_target() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|(name, _)| *name == "xberg::ocr::paddle_fallback")
+        .filter(|(name, _)| *name == "xberg.ocr.paddle_fallback")
         .map(|(_, target)| *target)
         .collect();
     assert_eq!(fallback_targets, vec!["xberg::ocr"]);
@@ -933,7 +949,7 @@ fn only_the_two_builtin_backends_pair_up_on_a_photo() {
     );
 
     registry
-        .register(MockPaddle::new(PADDLE_BACKEND, None))
+        .replace(MockPaddle::new(PADDLE_BACKEND, None))
         .expect("register a replacement PaddleOCR");
     assert!(
         backend(&registry, &tesseract, (&config, &ocr), &photo, "image/jpeg").is_none(),
@@ -942,7 +958,7 @@ fn only_the_two_builtin_backends_pair_up_on_a_photo() {
 
     let mut registry = OcrBackendRegistry::new();
     registry
-        .register(Arc::new(crate::ocr::tesseract_backend::TesseractBackend::new()))
+        .replace(Arc::new(crate::ocr::tesseract_backend::TesseractBackend::new()))
         .expect("register a replacement Tesseract");
     let replaced = registry.get("tesseract").expect("replacement Tesseract");
     assert!(

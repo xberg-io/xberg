@@ -247,13 +247,13 @@ async fn replacement_tesseract_keeps_actual_source_render_at_150() {
     let original = registry.read().get("tesseract").unwrap();
     registry
         .write()
-        .register(std::sync::Arc::new(
+        .replace(std::sync::Arc::new(
             crate::ocr::tesseract_backend::TesseractBackend::new(),
         ))
         .unwrap();
     let direct = read_source_dimensions(&config, &bytes).await;
     let public = read_public_dimensions(&config, &bytes).await;
-    registry.write().register(original).unwrap();
+    registry.write().replace(original).unwrap();
     assert_eq!(
         direct,
         (900, 450),
@@ -303,10 +303,7 @@ fn prepared_layout_inputs(pdf: &[u8]) -> PreparedLayoutInputs {
 #[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
 async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&PreparedLayoutInputs>) -> MixedOcrRun {
     let mut config = configuration();
-    config.concurrency = Some(crate::core::config::ConcurrencyConfig {
-        max_threads: Some(2),
-        ..Default::default()
-    });
+    config.runtime.max_threads = Some(2);
     let models = tempfile::tempdir().unwrap();
     std::fs::write(
         models.path().join("eng.traineddata"),

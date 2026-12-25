@@ -319,6 +319,20 @@ Validation errors cause extraction to fail. Use validators for critical quality 
 
 ## Plugin Management
 
+### Registering and Replacing
+
+A plugin name can be registered only once in its registry, and registering a name that is already in use is an
+error. This includes the names of built-in plugins, such as the `tesseract` OCR backend and the `markdown` renderer.
+
+In Rust, the `replace_*` function of the plugin kind, such as `replace_ocr_backend` or `replace_post_processor`,
+swaps the plugin, shuts down the one it displaces, and returns whether there was one. In the other languages,
+unregister the name first and then register the new plugin.
+
+In the other languages, a built-in document extractor or post-processor that has not loaded yet does not hold its
+name: registering that name before the first extraction succeeds and takes the built-in's place.
+
+Clearing a registry shuts down every plugin in it and returns the first shutdown error.
+
 ### Listing
 
 Registry operations are type-specific. This example lists post-processors; the OCR, validator,
@@ -338,6 +352,35 @@ the removal has an observable target.
 Clear only the registry you intend to reset:
 
 <ApiSnippetGroup topic="plugin_api/post_processors_clear" />
+
+## Plugins per engine
+
+This applies to the Rust API. `register_*` and the other functions above act on the default plugin set,
+which every engine uses unless its builder gets another one.
+
+```rust
+use std::sync::Arc;
+use xberg::engine::Engine;
+use xberg::plugins::PluginSet;
+
+let plugins = PluginSet::new()?;
+plugins.register_post_processor(Arc::new(TenantProcessor))?;
+let engine = Engine::builder().with_plugins(Arc::new(plugins)).build();
+```
+
+`EngineBuilder::with_post_processor` does the same for a single post-processor.
+
+- A set built by `PluginSet::new` has its own document extractors, post-processors and validators, starting
+  from the built-ins. It does not see the ones registered in the default set.
+- OCR backends, renderers and embedding, reranker and tokenizer backends are shared by the whole process.
+- Extractions of such a set are not cached. `PluginSet::with_cache_identity` turns caching on; change the
+  identity whenever one of the set's plugins changes what it returns.
+- Dropping a set does not shut its plugins down. Call `shutdown_all`.
+- A set of its own does not get a built-in post-processor back after `shutdown_all` or
+  `unregister_post_processor` removes it, so the processing it did stops. Build a new set instead. The built-in
+  extractors are loaded again by an extraction that finds the set holding no extractor.
+- A plugin that passes the configuration it was given to `extract` stays on its set, so its plugins, the
+  caller among them, run again; a configuration built from scratch uses the default set.
 
 ## Thread Safety
 

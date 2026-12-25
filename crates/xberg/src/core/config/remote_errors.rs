@@ -1,4 +1,5 @@
-//! Error text shown to remote callers of the REST API and the MCP HTTP transport.
+//! Error text shown to remote callers of the REST API and the MCP HTTP transport, and recorded
+//! on telemetry spans.
 //!
 //! Errors backed by the server filesystem get a fixed public message, because their text can
 //! name a path in a form no scrubber reliably finds. Other errors keep their text with server
@@ -39,7 +40,7 @@ pub(crate) fn filesystem_error_message(error: &XbergError) -> Option<&'static st
 }
 
 /// [`filesystem_error_message`] for a per-input error, which carries only the kind's name from
-/// `XbergError::extraction_error_type`.
+/// `XbergError::error_type`.
 fn filesystem_error_type_message(error_type: &str) -> Option<&'static str> {
     match error_type {
         "io" => Some(IO_ERROR_MESSAGE),

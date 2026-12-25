@@ -58,5 +58,5 @@ jobs:
       - name: Check the shipped feature closure
         run: >-
           cargo clippy --all-targets -p xberg
-          --features full,formula-recognition,classification-onnx,bundle-tessdata-eng
+          --features full,api-compat,formula-recognition,classification-onnx,bundle-tessdata-eng
           -- -D warnings

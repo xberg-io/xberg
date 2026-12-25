@@ -155,7 +155,7 @@ fn should_return_an_error_when_geometry_cannot_apply_the_pdf_page_limit() {
     let mut token = crate::cancellation::CancellationToken::new();
     token.pdf_page_limit = Some(1);
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
     let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
@@ -171,7 +171,7 @@ fn should_not_open_geometry_after_cancellation() {
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
     assert_eq!(run_merge(&config, &[], false), 0);
@@ -231,7 +231,7 @@ fn should_stop_geometry_when_cancelled_between_pages() {
     let pages = source_pages(&bytes);
     let token = crate::cancellation::CancellationToken::new();
     let config = ExtractionConfig {
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ..Default::default()
     };
     let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
@@ -473,7 +473,7 @@ fn async_geometry_config(token: &crate::cancellation::CancellationToken) -> Extr
     ExtractionConfig {
         include_document_structure: true,
         use_cache: false,
-        cancel_token: Some(token.clone()),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
         ocr: Some(crate::core::config::OcrConfig {
             backend: "geometry-cancellation-control".into(),
             ..Default::default()

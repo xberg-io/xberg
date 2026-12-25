@@ -272,7 +272,7 @@ impl XmpExtractor {
         let xml_bytes = match &metadata_resolved {
             Object::Stream { .. } => match metadata_obj.as_reference() {
                 Some(metadata_ref) => doc.decode_stream_with_encryption(&metadata_resolved, metadata_ref)?,
-                None => metadata_resolved.decode_stream_data()?.to_vec(),
+                None => doc.decode_stream(&metadata_resolved)?,
             },
             _ => return Err(Error::InvalidPdf("Metadata is not a stream".to_string())),
         };

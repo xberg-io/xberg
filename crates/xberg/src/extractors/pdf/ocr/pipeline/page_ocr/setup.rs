@@ -286,7 +286,7 @@ pub(super) async fn prepare<'a>(
     #[allow(unused_imports)]
     use std::sync::Arc;
 
-    let configured_batch_size = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let configured_batch_size = config.thread_budget();
 
     let batch_size = if has_stored_scan {
         1
@@ -629,17 +629,14 @@ pub(super) async fn prepare<'a>(
     #[cfg(feature = "layout-detection")]
     let tatr_model = if pdf_ocr_needs_table_model(config, layout_detections) {
         let tatr_acceleration = config.resolved_layout_acceleration().cloned();
-        let tatr_thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+        let tatr_thread_budget = config.thread_budget();
         let span = tracing::Span::current();
         tokio::task::spawn_blocking(move || {
             let _entered = span.entered();
             crate::layout::take_or_create_tatr(tatr_acceleration.as_ref(), tatr_thread_budget)
         })
         .await
-        .map_err(|e| crate::XbergError::Plugin {
-            message: format!("TATR model checkout panicked: {}", e),
-            plugin_name: "layout".to_string(),
-        })?
+        .map_err(|e| crate::XbergError::runtime_with_source(format!("TATR model checkout panicked: {}", e), e))?
     } else {
         None
     };

@@ -68,6 +68,7 @@ pub(super) fn parse_doc(
     limits: &crate::extractors::security::SecurityLimits,
     images: bool,
     include_hidden_text: bool,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<DocWithImages> {
-    extract_doc_with_limits(content, images.then_some(limits), limits, include_hidden_text)
+    extract_doc_with_limits(content, images.then_some(limits), limits, include_hidden_text, cancel)
 }

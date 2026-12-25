@@ -141,7 +141,7 @@ fn read_and_merge(
                 .map_err(|error| engine_error("mode", error))?;
             apply_tesseract_variables(retry, source.config)?;
             retry
-                .set_image_2(image.as_ptr())
+                .set_image_2(&image)
                 .map_err(|error| engine_error("image", error))?;
             retry
                 .set_source_resolution(source.source_dpi)

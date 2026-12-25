@@ -18,7 +18,6 @@ impl PdfDocument {
             .push(rect);
         // Redaction changes a page's spans; drop the span cache. ~keep
         self.page_spans_cache.lock_or_recover().clear();
-        self.search_index.lock_or_recover().clear();
         Ok(())
     }
 
@@ -26,7 +25,6 @@ impl PdfDocument {
     pub fn clear_erase_regions(&self, page_index: usize) -> Result<()> {
         self.erase_regions.lock_or_recover().remove(&page_index);
         self.page_spans_cache.lock_or_recover().clear();
-        self.search_index.lock_or_recover().clear();
         Ok(())
     }
 

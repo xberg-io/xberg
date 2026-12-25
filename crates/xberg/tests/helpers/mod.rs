@@ -5,12 +5,18 @@
 
 #![allow(dead_code)]
 
+pub mod one_thread;
+
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use xberg::cancellation::ExtractOptions;
 use xberg::{
-    ErrorMetadata, ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, FileExtractionConfig,
-    Metadata, Result, XbergError, extract, extract_batch,
+    ExtractInput, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, FileExtractionConfig, Metadata, Result,
+    XbergError, extract, extract_batch, extract_with_options,
 };
+
+const ERROR_TYPE_KEY: &str = "test_error_type";
+const ERROR_MESSAGE_KEY: &str = "test_error_message";
 
 /// Batch URI input used by integration tests.
 #[derive(Debug, Clone)]
@@ -47,6 +53,17 @@ pub async fn extract_bytes_document(
     single_result(extract(ExtractInput::from_bytes(content.to_vec(), mime_type, None), config).await)
 }
 
+/// [`extract_bytes_document_blocking`] with per-call [`ExtractOptions`].
+pub fn extract_bytes_document_with_options_blocking(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+    options: &ExtractOptions,
+) -> Result<ExtractedDocument> {
+    let input = ExtractInput::from_bytes(content.to_vec(), mime_type, None);
+    single_result(runtime()?.block_on(extract_with_options(input, config, options)))
+}
+
 /// Blocking URI-backed extraction adapter for synchronous integration tests.
 pub fn extract_uri_document_blocking(
     path: impl AsRef<Path>,
@@ -54,6 +71,18 @@ pub fn extract_uri_document_blocking(
     config: &ExtractionConfig,
 ) -> Result<ExtractedDocument> {
     runtime()?.block_on(extract_uri_document(path, mime_type, config))
+}
+
+/// [`extract_uri_document_blocking`] with per-call [`ExtractOptions`].
+pub fn extract_uri_document_with_options_blocking(
+    path: impl AsRef<Path>,
+    mime_type: Option<&str>,
+    config: &ExtractionConfig,
+    options: &ExtractOptions,
+) -> Result<ExtractedDocument> {
+    let mut input = ExtractInput::from_uri(path.as_ref().to_string_lossy().into_owned());
+    input.mime_type = mime_type.map(Into::into);
+    single_result(runtime()?.block_on(extract_with_options(input, config, options)))
 }
 
 /// Blocking bytes extraction adapter for synchronous integration tests.
@@ -155,10 +184,9 @@ fn batch_results(output: xberg::ExtractionResult, input_count: usize) -> Result<
 fn source_index(result: &ExtractedDocument) -> Option<usize> {
     result
         .metadata
-        .additional
-        .get("source_index")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|value| usize::try_from(value).ok())
+        .source
+        .as_ref()
+        .and_then(|source| usize::try_from(source.index).ok())
 }
 
 fn first_empty_slot(slots: &[Option<ExtractedDocument>]) -> usize {
@@ -166,20 +194,31 @@ fn first_empty_slot(slots: &[Option<ExtractedDocument>]) -> usize {
 }
 
 fn error_extraction_result(error: &ExtractionErrorItem, elapsed_ms: Option<u64>) -> ExtractedDocument {
-    let metadata = Metadata {
-        error: Some(ErrorMetadata {
-            error_type: error.error_type.clone(),
-            message: error.message.clone(),
-        }),
+    let mut metadata = Metadata {
         extraction_duration_ms: elapsed_ms,
         ..Default::default()
     };
+    metadata
+        .additional
+        .insert(Cow::Borrowed(ERROR_TYPE_KEY), error.error_type.clone().into());
+    metadata
+        .additional
+        .insert(Cow::Borrowed(ERROR_MESSAGE_KEY), error.message.clone().into());
 
     let mut result = ExtractedDocument::default();
     result.content = format!("Error: {}", error.message);
     result.mime_type = Cow::Borrowed("text/plain");
     result.metadata = metadata;
     result
+}
+
+/// The error type and message of a batch input that failed, `None` for an extracted document.
+pub fn batch_error(document: &ExtractedDocument) -> Option<(&str, &str)> {
+    let additional = &document.metadata.additional;
+    Some((
+        additional.get(ERROR_TYPE_KEY)?.as_str()?,
+        additional.get(ERROR_MESSAGE_KEY)?.as_str()?,
+    ))
 }
 
 /// Get the test_documents directory path.
@@ -234,9 +273,27 @@ pub fn skip_if_missing(relative_path: &str) -> bool {
 }
 
 pub fn require_test_fixtures() -> bool {
-    std::env::var_os("XBERG_REQUIRE_TEST_FIXTURES").is_some_and(|value| value == "1")
+    env_requires("XBERG_REQUIRE_TEST_FIXTURES")
 }
 
+fn env_requires(env_var: &str) -> bool {
+    std::env::var_os(env_var).is_some_and(|value| value == "1")
+}
+
+/// Report a test whose input is absent. Panics when `env_var` is `1`; otherwise
+/// logs and returns `false`.
+pub fn require_or_skip(env_var: &str, what: &str) -> bool {
+    require_or_skip_when(env_requires(env_var), env_var, what)
+}
+
+#[allow(clippy::print_stderr)]
+pub fn require_or_skip_when(required: bool, env_var: &str, what: &str) -> bool {
+    assert!(!required, "{env_var}=1 but {what} is unavailable");
+    eprintln!("SKIP: {what} is unavailable (set {env_var}=1 to fail instead)");
+    false
+}
+
+#[allow(clippy::print_stderr)]
 fn fixture_available(path: &Path, required: bool) -> bool {
     let opened = std::fs::metadata(path).and_then(|metadata| {
         if !metadata.is_file() {
@@ -251,7 +308,7 @@ fn fixture_available(path: &Path, required: bool) -> bool {
         Ok(_) => true,
         Err(error) if required => panic!("required test fixture unavailable at {}: {error}", path.display()),
         Err(error) => {
-            tracing::debug!("SKIP: fixture {} not available ({error})", path.display());
+            eprintln!("SKIP: fixture {} not available ({error})", path.display());
             false
         }
     }
@@ -259,12 +316,17 @@ fn fixture_available(path: &Path, required: bool) -> bool {
 
 /// Check whether the corpus is present. In required runs, a missing corpus manifest
 /// fails instead of letting callers return before they reach their per-fixture checks.
+#[allow(clippy::print_stderr)]
 pub fn test_documents_available() -> bool {
     let dir = get_test_documents_dir();
     if require_test_fixtures() {
         return fixture_available(&dir.join("corpus.lock.json"), true);
     }
-    dir.exists() && dir.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false)
+    let available = dir.exists() && dir.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false);
+    if !available {
+        eprintln!("SKIP: test corpus not present at {}", dir.display());
+    }
+    available
 }
 
 /// Assert that content length is above a minimum threshold.

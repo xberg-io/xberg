@@ -24,6 +24,14 @@
 //! upstream project, its authors and its licence are named in the repository's
 //! `ATTRIBUTIONS.md`, which is the single place that record is kept.
 //!
+//! ## Support policy
+//!
+//! The supported API is the items re-exported at the crate root and the modules [`content`],
+//! [`document`], [`elements`], [`error`], [`extractors`], [`fonts`], [`geometry`], [`layout`],
+//! [`limits`], [`object`], [`optional_content`], [`pipeline`], [`rendering`], [`structure`],
+//! [`text`] and [`xfa`]. Semantic versioning covers these. `#[doc(hidden)]` modules and items are
+//! public for `xberg`, tests and fuzz targets, and can change in any release.
+//!
 //! ## Core Features
 //!
 //! ### Reading & Extraction
@@ -32,7 +40,6 @@
 //! - **Complex Scripts**: RTL (Arabic/Hebrew), CJK (Japanese/Korean/Chinese), Devanagari, Thai
 //! - **Image Extraction**: Content streams, Form XObjects, inline images
 //! - **Forms & Annotations**: Read form fields, all annotation types, bookmarks
-//! - **Text Search**: Regex and case-insensitive search with page-level results
 //!
 //! ## Quick Start
 //!
@@ -114,84 +121,73 @@ mod memcmpeq_shim {
     );
 }
 
-pub mod error;
-
-// Public only for the xberg crate, which calls it between extraction phases. ~keep
-#[doc(hidden)]
-pub mod release_memory;
-
-pub(crate) mod cache;
-
-pub mod document;
-pub(crate) mod lexer;
-mod nesting;
-pub mod object;
-pub mod objstm;
-pub(crate) mod parser;
-/// Parser configuration options
-pub mod parser_config;
-pub mod xref;
-pub mod xref_reconstruction;
-
-pub mod decoders;
-
-// PDF function evaluators (Type 4 PostScript calculator) ~keep
-pub mod functions;
-
-pub mod color;
-
-// Pluggable cryptographic backend (FIPS / sovereign-jurisdiction
-// providers). Issue #236. ~keep
-pub mod crypto;
-
-pub mod encryption;
-
-pub mod geometry;
-pub mod layout;
-
+// `doc(hidden)` modules are public for xberg, tests and fuzz targets; semver does not cover them. ~keep
 pub mod content;
-pub mod extractors;
-pub mod fonts;
-pub mod optional_content;
-pub mod text;
-
-/// Core annotation types and enums per PDF spec
-pub mod annotation_types;
-pub mod annotations;
+pub mod document;
 /// Content elements for PDF generation
 pub mod elements;
-pub mod outline;
-/// True/destructive redaction + document sanitization (#231).
-pub mod redaction;
+pub mod error;
+pub mod extractors;
+pub mod fonts;
+pub mod geometry;
+pub mod layout;
+pub mod limits;
+pub mod object;
+pub mod optional_content;
+pub mod pipeline;
+pub mod rendering;
 /// PDF logical structure (Tagged PDFs)
 pub mod structure;
-
-/// Structured per-page extraction (`extract_structured`, #536)
-pub mod structured;
-
-pub mod converters;
-
-pub mod pipeline;
-
-pub mod fdf;
-
+pub mod text;
 pub mod xfa;
 
-pub mod search;
+#[doc(hidden)]
+pub mod annotations;
+#[doc(hidden)]
+pub mod color;
+#[doc(hidden)]
+pub mod converters;
+// Cryptographic primitives behind the PDF Standard Security handler. ~keep
+#[doc(hidden)]
+pub mod crypto;
+#[doc(hidden)]
+pub mod decoders;
+#[doc(hidden)]
+pub mod encryption;
+// PDF function evaluators (Type 4 PostScript calculator) ~keep
+#[doc(hidden)]
+pub mod functions;
+#[doc(hidden)]
+pub mod objstm;
+#[doc(hidden)]
+pub mod outline;
+// xberg calls it between extraction phases. ~keep
+#[doc(hidden)]
+pub mod release_memory;
+/// Structured per-page extraction (`extract_structured`, #536)
+#[doc(hidden)]
+pub mod structured;
+#[doc(hidden)]
+pub mod xref;
+#[doc(hidden)]
+pub mod xref_reconstruction;
 
-pub mod rendering;
-
-pub mod api;
+pub(crate) mod annotation_types;
+pub(crate) mod cache;
+pub(crate) mod config;
+pub(crate) mod lexer;
+mod nesting;
+pub(crate) mod parser;
+pub(crate) mod redaction;
 
 pub use pipeline::XYCutStrategy;
 
-pub mod config;
-
 pub use annotation_types::{
-    AnnotationBorderStyle, AnnotationColor, AnnotationFlags, AnnotationSubtype, BorderEffectStyle, BorderStyleType,
-    CaretSymbol, FileAttachmentIcon, FreeTextIntent, HighlightMode, LineEndingStyle, QuadPoint, ReplyType, StampType,
-    TextAlignment, TextAnnotationIcon, TextMarkupType, WidgetFieldType,
+    AnnotationBorderStyle, AnnotationColor, AnnotationFlags, AnnotationSubtype, BorderEffect, BorderEffectStyle,
+    BorderStyleType, CaretSymbol, FileAttachmentIcon, FreeTextIntent, HighlightMode, LineEndingStyle, QuadPoint,
+    ReplyType, StampType, TextAlignment, TextAnnotationIcon, TextMarkupType, WidgetFieldType, quad_points,
 };
+#[doc(inline)]
 pub use annotations::{Annotation, LinkAction, LinkDestination, MeasureDictionary, PageViewport, PolygonAnnotation};
 pub use config::{DocumentType, ExtractionProfile};
 pub use document::{ExtractedImageRef, ImageFormat, PageRotation, PdfDocument, ReadingOrder};
@@ -199,10 +195,10 @@ pub use error::{Error, Result};
 pub use extractors::images::{PdfFilter, PdfImageHandle, SoftMaskedImage};
 pub use fonts::unicode_decode::{LOST_SYMBOL_GLYPH_MARKER, is_lost_glyph_marker};
 pub use layout::PageText;
+pub use limits::ResourceLimits;
+#[doc(inline)]
 pub use outline::{Destination, OutlineItem};
-pub use redaction::{
-    FontInfoMetrics, OcgPolicy, RedactionOptions, RedactionRegion, RedactionReport, RegionSet, redact_content_stream,
-};
+#[doc(inline)]
 pub use structured::{ColumnMode, RegionRole, StructuredPage, StructuredRegion};
 
 pub use fonts::global_cache::{clear_global_font_cache, global_font_cache_stats, set_global_font_cache_capacity};

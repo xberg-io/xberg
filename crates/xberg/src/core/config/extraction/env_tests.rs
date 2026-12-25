@@ -1,5 +1,7 @@
 use super::*;
-use crate::core::config::processing::EmbeddingModelType;
+use crate::core::config::csv::CsvConfig;
+use crate::core::config::ocr::OcrConfig;
+use crate::core::config::processing::{ChunkingConfig, EmbeddingConfig};
 use crate::utils::test_support::{child_test_root, run_child_test};
 
 const CHILD_CASE: &str = "XBERG_EXTRACTION_ENV_CHILD_CASE";
@@ -81,12 +83,22 @@ isolated_env_test! {
     fn embedding_plugin_env_sets_chunking_embedding_to_plugin_variant [
         "XBERG_EMBEDDING_PLUGIN_NAME" => "my-embedder",
     ] {
-        let mut config = ExtractionConfig::default();
+        let mut config = ExtractionConfig {
+            chunking: Some(ChunkingConfig {
+                embedding: Some(EmbeddingConfig {
+                    batch_size: 7,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         config
             .apply_env_overrides()
             .expect("should succeed with only plugin name set");
-        let chunking = config.chunking.as_ref().expect("chunking should be created");
-        let embedding = chunking.embedding.as_ref().expect("embedding should be set");
+        let chunking = config.chunking.as_ref().expect("chunking stays configured");
+        let embedding = chunking.embedding.as_ref().expect("embedding stays configured");
+        assert_eq!(embedding.batch_size, 7);
         match &embedding.model {
             EmbeddingModelType::Plugin { name } => {
                 assert_eq!(name, "my-embedder");
@@ -202,7 +214,10 @@ isolated_env_test! {
         "XBERG_OCR_MODEL_VERSION" => "pp-ocrv5",
         "XBERG_OCR_MODEL_TIER" => "server",
     ] {
-        let mut config = ExtractionConfig::default();
+        let mut config = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            ..Default::default()
+        };
         config
             .apply_env_overrides()
             .expect("paddle model env vars should apply");
@@ -248,7 +263,10 @@ isolated_env_test! {
     fn csv_delimiter_env_sets_csv_config [
         "XBERG_CSV_DELIMITER" => ";",
     ] {
-        let mut config = ExtractionConfig::default();
+        let mut config = ExtractionConfig {
+            csv: Some(CsvConfig::default()),
+            ..Default::default()
+        };
         config.apply_env_overrides().expect("valid delimiter should apply");
         assert_eq!(config.csv.as_ref().unwrap().delimiter.as_deref(), Some(";"));
     }
@@ -270,7 +288,10 @@ isolated_env_test! {
     fn csv_comment_prefixes_env_sets_csv_config [
         "XBERG_CSV_COMMENT_PREFIXES" => "#, //",
     ] {
-        let mut config = ExtractionConfig::default();
+        let mut config = ExtractionConfig {
+            csv: Some(CsvConfig::default()),
+            ..Default::default()
+        };
         config
             .apply_env_overrides()
             .expect("valid comment prefixes should apply");

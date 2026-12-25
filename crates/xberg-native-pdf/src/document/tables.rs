@@ -86,11 +86,12 @@ fn contains_nested_table(table: &crate::structure::StructElem) -> bool {
     false
 }
 
-/// Whether a declared table is a rectangular data grid. The lowercase-start prose signal is
-/// left out as for a closed ruled grid: the producer set these cell boundaries, so a value
-/// such as `ca. 6 Wochen` is a cell, not a clause cut by an inferred column (#3903).
+/// Whether a declared table is a rectangular data grid. Spans that stay on an extracted table fill
+/// a rectangle; without them every row holds one cell per column. The lowercase-start prose signal
+/// is left out as for a closed ruled grid: the producer set these cell boundaries, so a value such
+/// as `ca. 6 Wochen` is a cell, not a clause cut by an inferred column (#3903).
 fn is_tagged_data_table(table: &crate::structure::Table) -> bool {
-    table.rows.iter().all(|row| row.cells.len() == table.col_count)
+    (table.has_spans() || table.rows.iter().all(|row| row.cells.len() == table.col_count))
         && table.is_real_grid()
         && !looks_like_prose_closed_grid(table)
         && !holds_paragraphs(table)
@@ -720,10 +721,10 @@ impl PdfDocument {
     ///
     /// Empty for an untagged document, for one whose `/MarkInfo /Suspects` is true, and
     /// for a page with no `Table` element. A declared table is dropped when it holds a nested
-    /// table, when its rows differ in cell count (the structure parser does not read
-    /// `/ColSpan` or `/RowSpan`, so such a grid would misalign), and when it is no data grid:
-    /// fewer than two rows or columns, prose fragments, or a layout of paragraphs. Where the
-    /// tags leave out empty cells, the positions give each cell its column.
+    /// table, when its rows with their `/ColSpan` and `/RowSpan` do not fill one rectangle (such a
+    /// grid would misalign), and when it is no data grid: fewer than two rows or columns, prose
+    /// fragments, or a layout of paragraphs. Where the tags leave out empty cells, the positions
+    /// give each cell its column.
     pub fn extract_tagged_tables(&self, page_index: usize) -> Result<Vec<crate::structure::table_extractor::Table>> {
         let Some(struct_tree) = self.struct_tree_trustworthy() else {
             return Ok(Vec::new());

@@ -31,7 +31,7 @@ fn xberg_debug_binary() -> PathBuf {
 
 #[cfg(not(coverage))]
 #[test]
-#[ignore]
+#[ignore = "builds the CLI with all features and starts a server on fixed port 18000"]
 fn test_serve_command_starts() {
     let status = Command::new("cargo")
         .args(["build", "--bin", "xberg", "--features", "all"])
@@ -63,18 +63,18 @@ fn test_serve_command_starts() {
     assert_eq!(health_json["status"], "healthy");
     assert!(health_json["version"].is_string());
 
-    let mut info_response = ureq::get("http://127.0.0.1:18000/info")
+    let mut version_response = ureq::get("http://127.0.0.1:18000/v2/version")
         .call()
-        .expect("Failed to call info endpoint");
+        .expect("Failed to call version endpoint");
 
-    assert_eq!(info_response.status(), 200);
+    assert_eq!(version_response.status(), 200);
 
-    let info_json: serde_json::Value = info_response
+    let version_json: serde_json::Value = version_response
         .body_mut()
         .read_json()
-        .expect("Failed to parse info response");
+        .expect("Failed to parse version response");
 
-    assert!(info_json["rust_backend"].as_bool().unwrap_or(false));
+    assert_eq!(version_json["version"], env!("CARGO_PKG_VERSION"));
 
     child.kill().expect("Failed to kill server");
     child.wait().expect("Failed to wait for server");
@@ -82,7 +82,7 @@ fn test_serve_command_starts() {
 
 #[cfg(not(coverage))]
 #[test]
-#[ignore]
+#[ignore = "needs a prebuilt xberg binary and starts a server on fixed port 18001"]
 fn test_serve_command_with_config() {
     use std::fs;
 
@@ -290,7 +290,7 @@ fn test_serve_command_invalid_warm_names_the_flag() {
         (stdout_path.as_path(), stderr_path.as_path()),
         "serve --warm unknown-family",
     );
-    assert!(!status.success(), "an invalid --warm value must fail startup");
+    assert_eq!(status.code(), Some(2), "an invalid --warm value is a usage error");
     let stdout = std::fs::read_to_string(&stdout_path).unwrap_or_default();
     let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
     let output = format!("{stdout}\n{stderr}");
@@ -299,7 +299,58 @@ fn test_serve_command_invalid_warm_names_the_flag() {
         "the validation error must name --warm, got:\n{output}"
     );
     assert!(
-        !output.contains("XBERG_WARM: unknown model family"),
+        !output.contains("server.warm (XBERG_WARM)"),
         "the CLI value must win over the environment, got:\n{output}"
     );
+}
+
+/// `[server]` of a `--config` file sets the port, `localhost` is accepted as the bind host, and
+/// `--host` wins over the file.
+#[cfg(not(coverage))]
+#[test]
+fn test_serve_command_reads_the_server_table_of_the_named_config_file() {
+    ensure_serve_binary();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let port = free_loopback_port();
+    let config = dir.path().join("named.toml");
+    std::fs::write(&config, format!("[server]\nhost = \"192.0.2.1\"\nport = {port}\n")).expect("write config");
+    let stderr_path = dir.path().join("stderr");
+    let mut child = Command::new(xberg_debug_binary())
+        .current_dir(dir.path())
+        .env_remove("XBERG_HOST")
+        .env_remove("XBERG_PORT")
+        .env_remove("XBERG_WARM")
+        .arg("serve")
+        .args(["--host", "localhost", "--config"])
+        .arg(&config)
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(
+            std::fs::File::create(&stderr_path).expect("capture stderr"),
+        ))
+        .spawn()
+        .expect("Failed to start server");
+
+    let health_url = format!("http://localhost:{port}/health");
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().expect("poll server") {
+            let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+            panic!("serve exited before /health ({status})\n{stderr}");
+        }
+        if let Ok(response) = ureq::get(&health_url).call()
+            && response.status() == 200
+        {
+            break;
+        }
+        if started.elapsed() >= Duration::from_secs(30) {
+            child.kill().ok();
+            child.wait().ok();
+            let stderr = std::fs::read_to_string(&stderr_path).unwrap_or_default();
+            panic!("serve never answered /health on the configured port\n{stderr}");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    child.kill().expect("Failed to kill server");
+    child.wait().expect("Failed to wait for server");
 }

@@ -9,6 +9,20 @@ use xberg::{ExtractionConfig, LlmConfig, OcrConfig};
 
 use super::ExtractionOverrides;
 
+/// When OCR runs, for `--ocr-mode`.
+#[cfg(feature = "ocr-surface")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum OcrModeArg {
+    /// OCR only when the native text layer fails a quality check.
+    Auto,
+    /// Also OCR every page that looks like a scan.
+    ScannedPages,
+    /// OCR every page.
+    Force,
+    /// Never run OCR.
+    Disabled,
+}
+
 /// Accepted values for `--ocr-backend`.
 #[cfg(feature = "ocr-surface")]
 const VALID_OCR_BACKENDS: &[&str] = &[
@@ -51,28 +65,7 @@ impl ExtractionOverrides {
     /// Reject invalid or contradictory `--ocr*`/`--vlm-*` flag combinations.
     #[cfg(feature = "ocr-surface")]
     pub(super) fn validate_ocr(&self) -> Result<()> {
-        if self.ocr == Some(false) && self.ocr_scanned_pages {
-            bail!("--ocr false cannot be combined with --ocr-scanned-pages");
-        }
-        if self.ocr == Some(false) && self.force_ocr == Some(true) {
-            bail!("--ocr false cannot be combined with --force-ocr true");
-        }
-        if let (Some(ocr), Some(disable_ocr)) = (self.ocr, self.disable_ocr)
-            && ocr == disable_ocr
-        {
-            bail!("--ocr and --disable-ocr specify contradictory values");
-        }
-        if self.ocr_scanned_pages && self.disable_ocr == Some(true) {
-            bail!("--ocr-scanned-pages cannot be combined with --disable-ocr");
-        }
-        if let Some(confidence) = self.scanned_min_confidence
-            && !(0.0..=1.0).contains(&confidence)
-        {
-            bail!("Invalid scan confidence: {confidence}. Value must be between 0.0 and 1.0.");
-        }
-        if self.force_ocr == Some(true) && self.disable_ocr == Some(true) {
-            bail!("--force-ocr and --disable-ocr cannot both be true");
-        }
+        self.validate_ocr_switches()?;
 
         if let Some(ref backend) = self.ocr_backend
             && !VALID_OCR_BACKENDS.contains(&backend.as_str())
@@ -90,14 +83,51 @@ impl ExtractionOverrides {
         Ok(())
     }
 
-    /// Reject `--vlm-api-key`, `--vlm-prompt`, or `--ocr-backend vlm` given without
-    /// `--vlm-model`. Split out of `validate_ocr` to keep it under the cyclomatic
-    /// complexity limit; the three checks always ran as the tail of that function.
+    /// Reject OCR selection flags that contradict each other. Split out of `validate_ocr` to
+    /// keep it under the cyclomatic complexity limit.
+    #[cfg(feature = "ocr-surface")]
+    fn validate_ocr_switches(&self) -> Result<()> {
+        let ocr = self.ocr.value();
+        let force_ocr = self.force_ocr.value();
+        let disable_ocr = self.disable_ocr.value();
+        if ocr == Some(false) && self.ocr_scanned_pages {
+            bail!("--no-ocr cannot be combined with --ocr-scanned-pages");
+        }
+        if ocr == Some(false) && force_ocr == Some(true) {
+            bail!("--no-ocr cannot be combined with --force-ocr");
+        }
+        if ocr == Some(false) && !matches!(self.ocr_mode, None | Some(OcrModeArg::Disabled)) {
+            bail!("--no-ocr cannot be combined with an --ocr-mode that runs OCR");
+        }
+        if ocr == Some(true) && self.ocr_mode == Some(OcrModeArg::Disabled) {
+            bail!("--ocr cannot be combined with --ocr-mode disabled");
+        }
+        if let (Some(ocr), Some(disable_ocr)) = (ocr, disable_ocr)
+            && ocr == disable_ocr
+        {
+            bail!("--ocr and --disable-ocr specify contradictory values");
+        }
+        if self.ocr_scanned_pages && disable_ocr == Some(true) {
+            bail!("--ocr-scanned-pages cannot be combined with --disable-ocr");
+        }
+        if let Some(confidence) = self.scanned_min_confidence {
+            if !self.ocr_scanned_pages && self.ocr_mode != Some(OcrModeArg::ScannedPages) {
+                bail!("--scanned-min-confidence requires --ocr-scanned-pages or --ocr-mode scanned-pages");
+            }
+            if !(0.0..=1.0).contains(&confidence) {
+                bail!("Invalid scan confidence: {confidence}. Value must be between 0.0 and 1.0.");
+            }
+        }
+        if force_ocr == Some(true) && disable_ocr == Some(true) {
+            bail!("--force-ocr cannot be combined with --disable-ocr");
+        }
+        Ok(())
+    }
+
+    /// Reject `--vlm-prompt` or `--ocr-backend vlm` given without `--vlm-model`. Split out
+    /// of `validate_ocr` to keep it under the cyclomatic complexity limit.
     #[cfg(feature = "ocr-surface")]
     fn validate_vlm_model_required(&self) -> Result<()> {
-        if self.vlm_api_key.is_some() && self.vlm_model.is_none() {
-            bail!("--vlm-api-key requires --vlm-model to be specified");
-        }
         if self.vlm_prompt.is_some() && self.vlm_model.is_none() {
             bail!("--vlm-prompt requires --vlm-model to be specified");
         }
@@ -127,12 +157,13 @@ impl ExtractionOverrides {
         // ~keep Flags layer over the switches one by one, so a contradiction with the config
         // file survives to extraction, which rejects it.
         let mut switches = config.ocr_switches();
-        if self.ocr == Some(false) {
+        let ocr_flag = self.ocr.value();
+        if ocr_flag == Some(false) {
             config.ocr = None;
             switches = Default::default();
             switches.disable_ocr = true;
         } else {
-            if self.ocr == Some(true) {
+            if ocr_flag == Some(true) {
                 config.ocr.get_or_insert_with(OcrConfig::default).enabled = true;
                 switches.disable_ocr = false;
             } else if self.has_ocr_field_flag() {
@@ -151,24 +182,17 @@ impl ExtractionOverrides {
             }
         }
 
-        if self.ocr != Some(false)
-            && let Some(force_ocr_flag) = self.force_ocr
+        if ocr_flag != Some(false)
+            && let Some(force_ocr_flag) = self.force_ocr.value()
         {
             switches.force_ocr = force_ocr_flag;
         }
-        if self.ocr.is_none()
-            && let Some(disable_ocr_flag) = self.disable_ocr
+        if ocr_flag.is_none()
+            && let Some(disable_ocr_flag) = self.disable_ocr.value()
         {
             switches.disable_ocr = disable_ocr_flag;
         }
-        let scanned_pages = self.ocr != Some(false) && self.ocr_scanned_pages;
-        if scanned_pages {
-            switches.ocr_strategy = xberg::OcrStrategy::ScannedPages {
-                min_confidence: self
-                    .scanned_min_confidence
-                    .unwrap_or(xberg::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE),
-            };
-        }
+        let scanned_pages = self.apply_page_selection(&mut switches);
         config.set_ocr_switches(switches);
         if scanned_pages {
             // The mixed OCR route (`extract_mixed_ocr_native`) needs per-page byte boundaries
@@ -185,8 +209,36 @@ impl ExtractionOverrides {
         }
     }
 
+    /// Apply `--ocr-scanned-pages` or `--ocr-mode` to `switches` and return whether scanned
+    /// pages are to be detected.
+    #[cfg(feature = "ocr-surface")]
+    #[allow(deprecated)]
+    fn apply_page_selection(&self, switches: &mut xberg::core::config::extraction::OcrSwitches) -> bool {
+        let strategy = xberg::OcrStrategy::ScannedPages {
+            min_confidence: self
+                .scanned_min_confidence
+                .unwrap_or(xberg::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE),
+        };
+        let Some(mode) = self.ocr_mode else {
+            let scanned_pages = self.ocr.value() != Some(false) && self.ocr_scanned_pages;
+            if scanned_pages {
+                switches.ocr_strategy = strategy;
+            }
+            return scanned_pages;
+        };
+        // A mode names the whole selection, so nothing from the config's survives it.
+        *switches = Default::default();
+        match mode {
+            OcrModeArg::Auto => {}
+            OcrModeArg::ScannedPages => switches.ocr_strategy = strategy,
+            OcrModeArg::Force => switches.force_ocr = true,
+            OcrModeArg::Disabled => switches.disable_ocr = true,
+        }
+        mode == OcrModeArg::ScannedPages
+    }
+
     /// Whether any `--ocr-*` field flag (backend, backend options, auto-rotate,
-    /// language) was given, independent of `--ocr`/`--ocr true`.
+    /// language) was given, independent of `--ocr`.
     ///
     /// Deliberately excludes `--ocr-no-cache`: `apply_ocr_no_cache` only ever mutates an
     /// already-materialised `tesseract_config` (see its doc comment), so naming
@@ -200,7 +252,7 @@ impl ExtractionOverrides {
     fn has_ocr_field_flag(&self) -> bool {
         self.ocr_backend.is_some()
             || self.ocr_backend_options.is_some()
-            || self.ocr_auto_rotate.is_some()
+            || self.ocr_auto_rotate.value().is_some()
             || self.ocr_language.is_some()
     }
 
@@ -216,10 +268,10 @@ impl ExtractionOverrides {
         if let Some(options) = self.parsed_backend_options().ok().flatten() {
             ocr.backend_options = Some(options);
         }
-        if let Some(rotate) = self.ocr_auto_rotate {
+        if let Some(rotate) = self.ocr_auto_rotate.value() {
             ocr.auto_rotate = Some(rotate);
         }
-        if let Some(no_cache) = self.ocr_no_cache {
+        if let Some(no_cache) = self.ocr_no_cache.value() {
             apply_ocr_no_cache(ocr, no_cache);
         }
 
@@ -228,11 +280,11 @@ impl ExtractionOverrides {
             return;
         }
 
-        // No `--ocr-language`. When the caller selected a backend (via `--ocr true` or
+        // No `--ocr-language`. When the caller selected a backend (via `--ocr` or
         // `--ocr-backend`) and the config still carries the untouched default language,
         // substitute the code that backend expects. An explicitly configured language is
         // never rewritten, and a run with no OCR flags at all is a no-op.
-        let backend_selected = self.ocr == Some(true) || self.ocr_backend.is_some();
+        let backend_selected = self.ocr.value() == Some(true) || self.ocr_backend.is_some();
         let backend_default = default_language_for_backend(&ocr.backend);
         if backend_selected && backend_default != DEFAULT_OCR_LANGUAGE && is_default_ocr_language(&ocr.language) {
             ocr.language = vec![backend_default.to_string()];
@@ -244,7 +296,6 @@ impl ExtractionOverrides {
         if let Some(ref vlm_model) = self.vlm_model {
             let vlm_llm_config = LlmConfig {
                 model: vlm_model.clone(),
-                api_key: self.vlm_api_key.clone(),
                 ..Default::default()
             };
 

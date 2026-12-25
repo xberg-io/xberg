@@ -13,7 +13,7 @@ use crate::core::config::redaction::{ExternalRedactionFinding, RedactionOffsetEn
 use crate::types::redaction::PiiCategory;
 use crate::{Result, XbergError};
 
-use super::engine::literal_regex;
+use super::ner_terms::holds_boundaries;
 
 pub(crate) const DEFAULT_MAX_FINDINGS: u32 = 10_000;
 
@@ -175,7 +175,7 @@ pub(super) fn compile_external_findings(
     offset_encoding: RedactionOffsetEncoding,
     max_findings: u32,
     min_score: Option<f32>,
-) -> Result<Vec<(PiiCategory, regex::Regex)>> {
+) -> Result<Vec<(PiiCategory, String)>> {
     compile_findings(
         content,
         findings,
@@ -187,7 +187,7 @@ pub(super) fn compile_external_findings(
 }
 
 pub(super) struct CompiledConfiguredFindings {
-    pub(super) terms: Vec<(PiiCategory, regex::Regex)>,
+    pub(super) terms: Vec<(PiiCategory, String)>,
     pub(super) count: usize,
 }
 
@@ -272,7 +272,7 @@ fn compile_findings<F>(
     max_findings: usize,
     min_score: Option<f32>,
     location: F,
-) -> Result<Vec<(PiiCategory, regex::Regex)>>
+) -> Result<Vec<(PiiCategory, String)>>
 where
     F: Fn(usize) -> String,
 {
@@ -293,7 +293,6 @@ where
         .collect();
     let byte_offsets = byte_offsets(content, offset_encoding, &mut wanted);
 
-    let mut compiled: HashMap<&str, regex::Regex> = HashMap::new();
     let mut seen: HashSet<(PiiCategory, &str)> = HashSet::new();
     let mut output = Vec::new();
     for (index, finding) in findings.iter().enumerate() {
@@ -302,20 +301,8 @@ where
         }
         let location = location(index);
         let (literal, anchor) = resolve_literal(content, finding, &byte_offsets, offset_encoding, &location)?;
-        let regex = match compiled.get(literal) {
-            Some(regex) => regex.clone(),
-            None => {
-                let Some(regex) = literal_regex(literal) else {
-                    return Err(XbergError::validation(format!(
-                        "{location}: text cannot be compiled into a matcher"
-                    )));
-                };
-                compiled.insert(literal, regex.clone());
-                regex
-            }
-        };
         if let Some(anchor) = anchor
-            && regex.find_at(content, anchor).map(|found| found.start()) != Some(anchor)
+            && !holds_boundaries(content, anchor, literal)
         {
             return Err(XbergError::validation(format!(
                 "{location}: span {}..{} cuts a word under {}; check offset_encoding",
@@ -326,7 +313,7 @@ where
         }
         let category = PiiCategory::Custom(finding.label.trim().to_string());
         if seen.insert((category.clone(), literal)) {
-            output.push((category, regex));
+            output.push((category, literal.to_string()));
         }
     }
     Ok(output)

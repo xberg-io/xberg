@@ -6,7 +6,7 @@ use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::{Layer, Registry};
 
-use crate::core::config::{ConcurrencyConfig, ExtractionConfig, OcrConfig, OcrPipelineConfig, OcrQualityThresholds};
+use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig, OcrQualityThresholds};
 use crate::engine::seams::{ProgressEvent, ProgressSink, scope_progress};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 
@@ -227,10 +227,10 @@ fn text_only_pdf() -> Vec<u8> {
 fn config(backend: &str, pipeline: bool) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
-        concurrency: Some(ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(2),
             ..Default::default()
-        }),
+        },
         ocr: Some(OcrConfig {
             backend: backend.to_string(),
             pipeline: pipeline.then(|| OcrPipelineConfig {

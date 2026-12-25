@@ -113,15 +113,16 @@ fn blocking_threads_for_budget(thread_budget: usize) -> usize {
         .clamp(MIN_BLOCKING_THREADS, MAX_BLOCKING_THREADS)
 }
 
-/// Blocking-pool size (`max_blocking_threads`) for a runtime serving extraction under `concurrency`.
+/// Blocking-pool size (`max_blocking_threads`) for a runtime serving extraction.
 ///
 /// Tokio's default of 512 lets a request burst spawn hundreds of threads on top of the rayon and ORT
-/// pools. This bounds it to eight per thread of the process budget (`max_threads`, cgroup quota or
-/// default cap), at least 64 and at most 512; surplus blocking tasks queue instead of spawning threads.
+/// pools. This bounds it to eight per thread of the process budget
+/// ([`configure_runtime`](crate::configure_runtime), cgroup quota or default cap), at least 64 and
+/// at most 512; surplus blocking tasks queue instead of spawning threads.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[cfg_attr(alef, alef(skip))]
-pub fn blocking_thread_limit(concurrency: Option<&crate::core::config::ConcurrencyConfig>) -> usize {
-    blocking_threads_for_budget(crate::core::config::concurrency::active_thread_budget_for(concurrency))
+pub fn blocking_thread_limit() -> usize {
+    blocking_threads_for_budget(crate::core::config::concurrency::active_thread_budget_for(None))
 }
 
 /// Build a multi-thread runtime with exactly `workers` workers, `blocking` blocking threads at most
@@ -136,10 +137,7 @@ fn build_runtime(workers: usize, blocking: usize) -> crate::Result<tokio::runtim
         // tokio's ~2 MB default worker stack and aborts rather than panicking.
         .thread_stack_size(GLOBAL_RUNTIME_STACK_SIZE_BYTES)
         .build()
-        .map_err(|e| crate::XbergError::Plugin {
-            message: format!("Failed to create global Tokio runtime: {e}"),
-            plugin_name: "runtime".to_string(),
-        })
+        .map_err(|e| crate::XbergError::runtime_with_source(format!("Failed to create global Tokio runtime: {e}"), e))
 }
 
 /// Returns a reference to the shared multi-thread Tokio runtime, building it on
@@ -159,22 +157,8 @@ fn build_runtime(workers: usize, blocking: usize) -> crate::Result<tokio::runtim
 /// exhaustion).
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) fn global_runtime() -> crate::Result<&'static tokio::runtime::Runtime> {
-    global_runtime_for(None)
-}
-
-/// As [`global_runtime`], but a first call made before the thread pools are initialized sizes
-/// the runtime from `concurrency` rather than the automatic budget.
-///
-/// A host that drives extraction itself (see [`block_on_shared_runtime`]) builds the runtime before
-/// `init_thread_pools` installs its budget, so without its config a `max_threads` of 4 would still
-/// get a worker per default-cap thread. Extraction entry points keep the automatic budget: a
-/// server's first request must not fix the worker count for every later one.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-pub(crate) fn global_runtime_for(
-    concurrency: Option<&crate::core::config::ConcurrencyConfig>,
-) -> crate::Result<&'static tokio::runtime::Runtime> {
     runtime_for_pid(&GLOBAL_RUNTIME, std::process::id(), || {
-        let thread_budget = crate::core::config::concurrency::active_thread_budget_for(concurrency);
+        let thread_budget = crate::core::config::concurrency::active_thread_budget_for(None);
         build_runtime(
             resolve_worker_threads(
                 std::env::var("TOKIO_WORKER_THREADS").ok().as_deref(),
@@ -192,7 +176,7 @@ pub(crate) fn global_runtime_for(
 /// spawns, as the CLI does: the calling thread parks in `block_on` and the extraction runs on a
 /// worker of this same runtime, so no second runtime or worker thread exists. The runtime is
 /// multi-thread, so `block_in_place` stays available to the polled future. A first call sizes it
-/// from `concurrency` (see `global_runtime_for`).
+/// from [`configure_runtime`](crate::configure_runtime), so call that before.
 ///
 /// # Errors
 ///
@@ -203,11 +187,8 @@ pub(crate) fn global_runtime_for(
 /// Panics when called from inside a Tokio runtime, as [`tokio::runtime::Runtime::block_on`] does.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[cfg_attr(alef, alef(skip))]
-pub fn block_on_shared_runtime<F: std::future::Future>(
-    future: F,
-    concurrency: Option<&crate::core::config::ConcurrencyConfig>,
-) -> crate::Result<F::Output> {
-    Ok(global_runtime_for(concurrency)?.block_on(future))
+pub fn block_on_shared_runtime<F: std::future::Future>(future: F) -> crate::Result<F::Output> {
+    Ok(global_runtime()?.block_on(future))
 }
 
 /// Keep direct calls on foreign runtimes inline: they may already hold the only blocking worker.
@@ -585,25 +566,22 @@ mod large_stack_tests {
     // The CLI drives extraction through this; a current-thread driver would panic in `block_in_place`. ~keep
     #[test]
     fn shared_runtime_driver_allows_block_in_place() {
-        let value = super::block_on_shared_runtime(async { tokio::task::block_in_place(|| 7) }, None).unwrap();
+        let value = super::block_on_shared_runtime(async { tokio::task::block_in_place(|| 7) }).unwrap();
         assert_eq!(value, 7);
     }
 
     #[test]
     fn shared_runtime_driver_and_large_stack_task_share_one_runtime() {
-        let (outer, inner) = super::block_on_shared_runtime(
-            async {
-                let outer = tokio::runtime::Handle::current().id();
-                let inner = run_on_large_stack(async {
-                    deep(1024);
-                    tokio::runtime::Handle::current().id()
-                })
-                .await
-                .unwrap();
-                (outer, inner)
-            },
-            None,
-        )
+        let (outer, inner) = super::block_on_shared_runtime(async {
+            let outer = tokio::runtime::Handle::current().id();
+            let inner = run_on_large_stack(async {
+                deep(1024);
+                tokio::runtime::Handle::current().id()
+            })
+            .await
+            .unwrap();
+            (outer, inner)
+        })
         .unwrap();
         assert_eq!(
             outer, inner,
@@ -738,12 +716,11 @@ mod offload_tests {
 
     #[test]
     fn large_text_runs_on_the_blocking_pool_and_small_text_inline() {
-        let (caller, ran_on) =
-            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES).await }, None).unwrap();
+        let (caller, ran_on) = block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES).await }).unwrap();
         assert_ne!(caller, ran_on, "large text must leave the async worker");
 
         let (caller, ran_on) =
-            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES - 1).await }, None).unwrap();
+            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES - 1).await }).unwrap();
         assert_eq!(caller, ran_on, "small text stays on the caller");
     }
 

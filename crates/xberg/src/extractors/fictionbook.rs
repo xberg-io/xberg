@@ -231,9 +231,7 @@ impl FictionBookExtractor {
                         "date" if in_title_info => {
                             if let Ok(Event::Text(t)) = reader.read_event() {
                                 let date = std::borrow::Cow::Borrowed(t.as_ref());
-                                if !date.trim().is_empty() {
-                                    metadata.created_at = Some(date.trim().to_string());
-                                }
+                                crate::extractors::frontmatter_utils::set_created_date(&mut metadata, &date);
                             }
                         }
                         "lang" if in_title_info => {
@@ -382,7 +380,7 @@ impl FictionBookExtractor {
         };
         metadata.format = Some(crate::types::metadata::FormatMetadata::FictionBook(fb_metadata));
 
-        metadata.additional = additional;
+        metadata.additional.extend(additional);
 
         Ok(metadata)
     }
@@ -515,18 +513,6 @@ impl FictionBookExtractor {
 
                             let description = if id.is_empty() { None } else { Some(id) };
 
-                            let (image_kind, kind_confidence) = crate::extraction::image_kind::classify(
-                                crate::extraction::image_kind::ImageClassifyInput {
-                                    bytes: &decoded,
-                                    format: &format,
-                                    width: None,
-                                    height: None,
-                                    colorspace: None,
-                                    bits_per_component: None,
-                                    is_mask: false,
-                                },
-                            );
-
                             images.push(ExtractedImage {
                                 data: Bytes::from(decoded),
                                 format,
@@ -541,8 +527,8 @@ impl FictionBookExtractor {
                                 ocr_result: None,
                                 bounding_box: None,
                                 source_path: None,
-                                image_kind: Some(image_kind),
-                                kind_confidence: Some(kind_confidence),
+                                image_kind: None,
+                                kind_confidence: None,
                                 cluster_id: None,
                                 caption: None,
                                 qr_codes: None,
@@ -1111,14 +1097,6 @@ impl Plugin for FictionBookExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content and metadata from FictionBook documents (FB2 format)"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -1145,6 +1123,7 @@ impl InternalDocumentExtractor for FictionBookExtractor {
         let links = Self::extract_links(content, &mut budget)?;
 
         let mut doc = Self::build_internal_document(content, images, &mut budget)?;
+        crate::extractors::markdown_utils::classify_images(&mut doc.images, config);
         if decoded_lossily {
             crate::core::diagnostics::push_lossy_decode_warning(
                 &mut doc.processing_warnings,
@@ -1171,12 +1150,12 @@ impl InternalDocumentExtractor for FictionBookExtractor {
         Ok(doc)
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &[
-            "application/x-fictionbook+xml",
-            "text/x-fictionbook",
-            "application/x-fictionbook",
-        ]
+        &["application/x-fictionbook+xml"]
     }
 
     fn priority(&self) -> i32 {
@@ -1205,9 +1184,7 @@ mod tests {
     #[test]
     fn test_fictionbook_extractor_supported_mime_types() {
         let extractor = FictionBookExtractor::new();
-        let supported = extractor.supported_mime_types();
-        assert!(supported.contains(&"application/x-fictionbook+xml"));
-        assert!(supported.contains(&"text/x-fictionbook"));
+        assert_eq!(extractor.supported_mime_types(), &["application/x-fictionbook+xml"]);
     }
 
     #[tokio::test]
@@ -1261,6 +1238,26 @@ mod tests {
         assert_eq!(arr[0]["middle_name"], "Nikolaevich");
         assert_eq!(arr[0]["last_name"], "Tolstoy");
         assert_eq!(arr[0]["nickname"], "LNT");
+    }
+
+    #[test]
+    fn should_report_the_title_info_date_as_rfc3339_or_keep_its_text() {
+        for (date, created_at, source_date) in [
+            ("2005-03-07", Some("2005-03-07T00:00:00Z"), None),
+            ("2005", None, Some("2005")),
+        ] {
+            let fb2 = format!(
+                "<FictionBook><description><title-info><date>{date}</date></title-info></description></FictionBook>"
+            );
+            let metadata = FictionBookExtractor::extract_metadata(fb2.as_bytes(), &mut SecurityBudget::with_defaults())
+                .expect("Metadata extraction failed");
+            assert_eq!(metadata.created_at.as_deref(), created_at, "{date}");
+            assert_eq!(
+                metadata.additional.get("source_date").and_then(|value| value.as_str()),
+                source_date,
+                "{date}"
+            );
+        }
     }
 
     #[test]
@@ -1691,5 +1688,36 @@ mod tests {
             result.is_err(),
             "an over-limit paragraph must surface the security error"
         );
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::types::ImageKind;
+
+        let content = format!(
+            r#"<?xml version="1.0"?><FictionBook><body><section><p>a</p></section></body><binary id="x" content-type="image/png">{}</binary></FictionBook>"#,
+            classification_fixture::png_base64()
+        );
+
+        for (config, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.0),
+            ),
+        ] {
+            let document = FictionBookExtractor::new()
+                .extract_content(content.as_bytes(), "application/x-fictionbook+xml", &config)
+                .await
+                .expect("extraction should succeed");
+
+            let image = &document.images[0];
+            assert_eq!(
+                (image.image_kind, image.kind_confidence),
+                (Some(expected.0), Some(expected.1))
+            );
+        }
     }
 }

@@ -13,11 +13,11 @@
 //! ## Example
 //!
 //! ```ignore
-//! use xberg_native_pdf::api::Pdf;
-//! use xberg_native_pdf::rendering::{RenderOptions, ImageFormat};
+//! use xberg_native_pdf::PdfDocument;
+//! use xberg_native_pdf::rendering::{RenderOptions, render_page};
 //!
-//! let mut pdf = Pdf::open("document.pdf")?;
-//! let image = pdf.render_page(0, &RenderOptions::default())?;
+//! let doc = PdfDocument::open("document.pdf")?;
+//! let image = render_page(&doc, 0, &RenderOptions::default())?;
 //! image.save("page1.png")?;
 //! ```
 //!
@@ -51,10 +51,13 @@ mod text_rasterizer;
 
 pub(crate) use text_rasterizer::{clear_font_file_cache, set_font_file_cache_budget};
 
+#[doc(hidden)]
+pub use text_rasterizer::system_fontdb_initialized;
+
 #[cfg(feature = "budget-probe")]
 #[doc(hidden)]
 pub use page_renderer::budget_probe;
-pub use page_renderer::{ImageFormat, PageRenderer, RenderOptions, RenderedImage};
+pub use page_renderer::{FontSource, ImageFormat, PageRenderer, RenderOptions, RenderedImage};
 pub use separation_renderer::{SeparationPlate, render_separation, render_separations};
 
 use crate::content::GraphicsState;
@@ -505,8 +508,8 @@ pub struct Rgb8Raster {
 /// Internal Core bridge: [`render_png_page_with_dpi_budget`] without the PNG encode. The page is
 /// admitted under the same budget, so it renders at the same DPI, and the pixels equal the RGB
 /// channels of that PNG decoded to RGB8.
-#[doc(hidden)]
-pub fn render_rgb8_page_with_dpi_budget(
+#[cfg(test)]
+pub(crate) fn render_rgb8_page_with_dpi_budget(
     doc: &crate::document::PdfDocument,
     page_num: usize,
     dpi: u32,
@@ -547,7 +550,7 @@ pub fn render_rgb8_page_with_budget_evidence(
     Ok((raster, dpi, type0_ink_loss))
 }
 
-/// Internal Core bridge: [`render_rgb8_page_with_dpi_budget`] that leaves a page JPEG whose
+/// Internal Core bridge: an RGB8 page render under a DPI budget that leaves a page JPEG whose
 /// working set would exceed the budget unpainted instead of refusing the page, and returns how many
 /// images it left out. The budget is the caller's own and every other refusal still fails the page.
 #[doc(hidden)]

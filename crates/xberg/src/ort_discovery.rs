@@ -12,12 +12,13 @@ const XBERG_ORT_EP_ENV_VAR: &str = "XBERG_ORT_EP";
 /// Parse a value of the `XBERG_ORT_EP` environment variable.
 ///
 /// Accepts `cpu`, `coreml`, `cuda`, `tensorrt` and `auto`, ignoring case and surrounding
-/// whitespace. Returns `None` for any other value, which xberg treats as no override; a host that
-/// wants to reject a misspelled value checks it here before the first model loads.
+/// whitespace, and returns `None` for any other value. An unset or blank variable means no
+/// override; any other unrecognised value is an error when a model session is built. A host that
+/// wants to report a misspelled value before the first model loads checks it here.
 ///
 /// Available with any of the features for which the build script sets `ort_session_providers`:
-/// `layout-detection`, `embeddings`, `paddle-ocr-ort`, `auto-rotate`, `reranker`, `onnx-runtime`
-/// or `transcription`.
+/// `layout-detection`, `embeddings`, `paddle-ocr-ort`, `auto-rotate`, `reranker`, `onnx-runtime`,
+/// `transcription` or `ner-onnx`.
 #[cfg(any(test, ort_session_providers))]
 #[cfg_attr(alef, alef(skip))]
 pub fn parse_execution_provider_override(
@@ -40,6 +41,37 @@ pub(crate) fn execution_provider_override() -> Option<crate::core::config::accel
     std::env::var(XBERG_ORT_EP_ENV_VAR)
         .ok()
         .and_then(|value| parse_execution_provider_override(&value))
+}
+
+/// An `XBERG_ORT_EP` value that [`parse_execution_provider_override`] does not accept.
+///
+/// Not an [`ort::Error`]: building one needs a loaded runtime, and this is checked before the
+/// runtime is loaded.
+#[cfg(any(test, ort_session_providers))]
+#[derive(Debug, thiserror::Error)]
+#[error("XBERG_ORT_EP value '{value}' is not recognised; expected one of: cpu, coreml, cuda, tensorrt, auto")]
+pub(crate) struct InvalidProviderOverride {
+    value: String,
+}
+
+/// Reject a misspelled `XBERG_ORT_EP`. The session builders that honour the override call this,
+/// because [`execution_provider_override`] reads an unrecognised value as no override. Sceptre OCR
+/// builds its own sessions and does not read the variable.
+#[cfg(ort_session_providers)]
+pub(crate) fn validate_execution_provider_override() -> Result<(), InvalidProviderOverride> {
+    std::env::var_os(XBERG_ORT_EP_ENV_VAR).map_or(Ok(()), |value| {
+        check_execution_provider_override(&value.to_string_lossy())
+    })
+}
+
+#[cfg(any(test, ort_session_providers))]
+fn check_execution_provider_override(value: &str) -> Result<(), InvalidProviderOverride> {
+    if value.trim().is_empty() || parse_execution_provider_override(value).is_some() {
+        return Ok(());
+    }
+    Err(InvalidProviderOverride {
+        value: value.to_string(),
+    })
 }
 
 /// Note how this build obtains ONNX Runtime. A dynamic build loads it in [`ort_environment`],
@@ -491,6 +523,18 @@ pub(crate) fn session_threads_key(thread_budget: usize) -> usize {
 /// already off pool-wide. Without it (an environment xberg did not configure) the session gets its
 /// own `threads` intra-op threads, one inter-op thread and no spinning.
 #[cfg(ort_session_providers)]
+// GLiNER keeps its own thread settings, so an `ner-onnx`-only build registers providers without
+// calling this. ~keep
+#[cfg_attr(
+    not(any(
+        feature = "onnx-runtime",
+        feature = "layout-detection",
+        feature = "paddle-ocr-ort",
+        feature = "auto-rotate",
+        feature = "transcription"
+    )),
+    allow(dead_code)
+)]
 pub(crate) fn with_session_threads(
     builder: ort::session::builder::SessionBuilder,
     threads: usize,
@@ -535,6 +579,7 @@ fn adopt_environment_with(
     any(
         feature = "onnx-runtime",
         feature = "paddle-ocr-ort",
+        feature = "transcription",
         all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
     )
 ))]
@@ -562,12 +607,15 @@ pub(crate) fn test_ort_environment(test: &str) -> Option<&'static ort::environme
 /// explicit registrations are additionally marked `error_on_failure()`. When `auto` is used,
 /// unavailable or unloadable GPU providers fall back to CPU silently, with an info-level log.
 ///
+/// An unrecognised `XBERG_ORT_EP` value is an error.
+///
 /// [`AccelerationConfig`]: crate::core::config::acceleration::AccelerationConfig
 #[cfg(ort_session_providers)]
 pub(crate) fn apply_execution_providers(
     builder: ort::session::builder::SessionBuilder,
     accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
 ) -> Result<ort::session::builder::SessionBuilder, ort::Error> {
+    validate_execution_provider_override().map_err(|error| ort::Error::new(error.to_string()))?;
     apply_resolved_execution_provider(
         builder,
         resolve_execution_provider(accel),
@@ -1117,6 +1165,67 @@ mod tests {
     }
 
     #[test]
+    fn blank_and_recognised_provider_overrides_validate() {
+        for value in ["", "  ", " CUDA ", "cpu", "coreml", "tensorrt", "auto"] {
+            assert!(
+                super::check_execution_provider_override(value).is_ok(),
+                "value: {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_misspelled_provider_override_is_rejected_by_name() {
+        let error = super::check_execution_provider_override("cudaa").expect_err("misspelled");
+        assert_eq!(
+            error.to_string(),
+            "XBERG_ORT_EP value 'cudaa' is not recognised; expected one of: cpu, coreml, cuda, tensorrt, auto"
+        );
+    }
+
+    #[cfg(all(
+        ort_session_providers,
+        any(
+            feature = "onnx-runtime",
+            feature = "paddle-ocr-ort",
+            feature = "transcription",
+            all(inference_ort, any(layout_detection, auto_rotate), model_download, unix)
+        )
+    ))]
+    #[test]
+    fn a_misspelled_provider_override_fails_provider_registration() {
+        const CHILD: &str = "XBERG_MISSPELLED_REGISTRATION_CHILD";
+        let test = "a_misspelled_provider_override_fails_provider_registration";
+        if std::env::var_os(CHILD).is_some() {
+            let Some(environment) = super::test_ort_environment(test) else {
+                return;
+            };
+            let builder = ort::session::Session::builder(environment).expect("create a session builder");
+            let Err(error) = super::apply_execution_providers(builder, None) else {
+                panic!("a misspelled XBERG_ORT_EP registered providers");
+            };
+            assert_eq!(
+                error.to_string(),
+                "XBERG_ORT_EP value 'cudaa' is not recognised; expected one of: cpu, coreml, cuda, tensorrt, auto"
+            );
+            return;
+        }
+
+        let output = std::process::Command::new(std::env::current_exe().expect("locate the test executable"))
+            .args(["--exact", &format!("ort_discovery::tests::{test}"), "--nocapture"])
+            .env("XBERG_ORT_EP", "cudaa")
+            .env(CHILD, "1")
+            .output()
+            .expect("run the isolated provider override test");
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"),
+            "isolated test failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+
+    #[test]
     fn explicit_gpu_providers_resolve_to_explicit_request() {
         for provider in [
             ExecutionProviderType::CoreMl,
@@ -1286,13 +1395,16 @@ mod shared_environment_tests {
         let Some(environment) = super::test_ort_environment(name) else {
             return;
         };
-        assert!(super::shared_thread_pool_active());
+        // `sceptre-ocr-ort` supplies the environment, which has no shared pool. ~keep
+        let shared = cfg!(not(feature = "sceptre-ocr-ort"));
+        assert_eq!(super::shared_thread_pool_active(), shared);
         super::SESSION_THREADS_APPLIED.with(|cell| cell.set(None));
         let builder = ort::session::Session::builder(environment).expect("session builder");
         let builder = super::with_session_threads(builder, 4).expect("session threading");
-        assert!(
-            super::SESSION_THREADS_APPLIED.with(|cell| cell.get()).is_none(),
-            "a session under the shared pool must not set per-session threads"
+        assert_eq!(
+            super::SESSION_THREADS_APPLIED.with(|cell| cell.get()),
+            if shared { None } else { Some(4) },
+            "only a session without the shared pool sets per-session threads"
         );
         drop(builder);
     }

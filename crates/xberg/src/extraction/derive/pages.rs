@@ -26,11 +26,7 @@ pub(super) fn derive_pages(
 ) -> Option<Vec<PageContent>> {
     // ~keep Renderer spans own native page text and ranges. Adopted OCR documents can
     // declare any source format, so their transcripts follow the OCR page marks below.
-    let adopted_ocr = doc
-        .metadata
-        .additional
-        .remove(super::ADOPTED_OCR_DOCUMENT_KEY)
-        .is_some_and(|value| value.as_bool() == Some(true));
+    let adopted_ocr = doc.adopted_ocr_document;
     let native_ranges = spans
         .filter(|_| content_is_plain && !adopted_ocr && !source_short_circuits_ocr_page_text(&doc.source_format))
         .map(|spans| plain_page_ranges(doc, content, spans))
@@ -1140,15 +1136,16 @@ pub(super) fn apply_page_content_format(
     use crate::core::config::OutputFormat;
 
     let observe_markup = observer.captures_verified_markup()
-        && (matches!(output_format, OutputFormat::Html | OutputFormat::Djot)
-            || matches!(output_format, OutputFormat::Custom(name) if name == "html"));
+        && (matches!(output_format, OutputFormat::Djot)
+            || output_format.renderer_name() == OutputFormat::Html.renderer_name());
+    let builtin = !output_format.uses_replaced_renderer();
     let renderer: Option<fn(&InternalDocument) -> String> = match output_format {
-        OutputFormat::Markdown => Some(crate::rendering::render_markdown),
-        OutputFormat::Djot => Some(crate::rendering::render_djot),
-        OutputFormat::Html => Some(crate::rendering::render_html),
-        OutputFormat::DocTags => Some(crate::rendering::render_doctags),
-        OutputFormat::Custom(_) if observe_markup => None,
-        OutputFormat::Plain | OutputFormat::Json | OutputFormat::Custom(_) => return pages,
+        OutputFormat::Markdown if builtin => Some(crate::rendering::render_markdown),
+        OutputFormat::Djot if builtin => Some(crate::rendering::render_djot),
+        OutputFormat::Html if builtin => Some(crate::rendering::render_html),
+        OutputFormat::DocTags if builtin => Some(crate::rendering::render_doctags),
+        _ if observe_markup => None,
+        _ => return pages,
     };
 
     let pages = pages?;
@@ -2180,10 +2177,7 @@ mod plain_page_rerender_tests {
     #[test]
     fn an_adopted_ocr_document_takes_its_page_ranges_from_its_own_pages_not_from_renderer_spans() {
         let mut doc = office_doc_with(vec![page(1, "one"), page(2, "two\nnote")], &[(1, "one")]);
-        doc.metadata.additional.insert(
-            super::super::ADOPTED_OCR_DOCUMENT_KEY.into(),
-            serde_json::Value::Bool(true),
-        );
+        doc.adopted_ocr_document = true;
         let (content, pages) = derive_plain(&mut doc);
         assert_eq!(content, "one");
         assert_eq!(pages[1].content, "two\nnote");
@@ -2203,11 +2197,29 @@ mod plain_page_rerender_tests {
             ]
         );
         assert!(
-            !doc.metadata
-                .additional
-                .contains_key(super::super::ADOPTED_OCR_DOCUMENT_KEY),
-            "the internal marker must not reach the result metadata"
+            doc.metadata.additional.is_empty(),
+            "no internal marker may reach the result metadata"
         );
+    }
+
+    #[test]
+    fn a_metadata_key_taken_from_a_document_does_not_change_its_pages() {
+        let pages = || vec![page(1, "one"), page(2, "two\nnote")];
+        let mut plain = office_doc_with(pages(), &[(1, "one")]);
+        let mut keyed = office_doc_with(pages(), &[(1, "one")]);
+        keyed.metadata.additional.insert(
+            "xberg:internal:adopted-ocr-document".into(),
+            serde_json::Value::Bool(true),
+        );
+
+        let (plain_content, plain_pages) = derive_plain(&mut plain);
+        let (keyed_content, keyed_pages) = derive_plain(&mut keyed);
+
+        assert_eq!(keyed_content, plain_content);
+        assert_eq!(boundary_ranges(&keyed), boundary_ranges(&plain));
+        assert_eq!(boundary_ranges(&keyed), [(1, 0, 3)]);
+        let texts = |pages: &[PageContent]| pages.iter().map(|page| page.content.clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&keyed_pages), texts(&plain_pages));
     }
 
     #[test]

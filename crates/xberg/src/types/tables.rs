@@ -234,29 +234,6 @@ pub struct TableCellStyle {
     pub style_name: Option<String>,
 }
 
-/// Individual table cell with content and optional styling.
-///
-/// Future extension point for rich table support with cell-level metadata.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct TableCell {
-    /// Cell content as text
-    pub content: String,
-    /// Row span (number of rows this cell spans)
-    #[serde(default = "default_span")]
-    pub row_span: u32,
-    /// Column span (number of columns this cell spans)
-    #[serde(default = "default_span")]
-    pub col_span: u32,
-    /// Whether this is a header cell
-    #[serde(default)]
-    pub is_header: bool,
-}
-
-fn default_span() -> u32 {
-    1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -18,7 +18,7 @@
 //!
 //! # fn example() -> xberg::Result<()> {
 //! let pst_bytes = std::fs::read("archive.pst")?;
-//! let (messages, _warnings) = extract_pst_messages(&pst_bytes)?;
+//! let (messages, _warnings) = extract_pst_messages(&pst_bytes, &Default::default(), None)?;
 //!
 //! for msg in &messages {
 //!     println!("Subject: {:?}", msg.subject);
@@ -28,9 +28,15 @@
 //! ```
 
 use crate::error::{Result, XbergError};
-use crate::types::{EmailAttachment, EmailExtractionResult, ProcessingWarning};
+use crate::extractors::security::SecurityLimits;
+use crate::types::{EmailExtractionResult, ProcessingWarning};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+#[cfg(feature = "email")]
+mod budget;
+#[cfg(feature = "email")]
+use budget::{PstAttachmentRow, PstBudget, PstRecipientRow, admit_message, collect_recipients};
 
 #[cfg(feature = "email")]
 use outlook_pst::{
@@ -41,14 +47,14 @@ use outlook_pst::{
 #[cfg(feature = "email")]
 use std::rc::Rc;
 
-/// A folder queued for traversal: the folder handle itself, its recursion depth
+/// A folder queued for traversal: its node id, the folder handle, its recursion depth
 /// (0 at the top level), and its display path (used only for warning messages).
 ///
 /// Named to keep this shape out of `walk_folder_tree`'s signature and the seed
 /// lists built by [`extract_from_store`] and [`discover_non_ipm_top_level_folders`]
 /// (see issue #162), which otherwise trips clippy's `type_complexity` lint.
 #[cfg(feature = "email")]
-type PstFolderSeed = (Rc<dyn PstFolder>, u32, String);
+type PstFolderSeed = (u32, Rc<dyn PstFolder>, u32, String);
 
 /// Safety cap on rows read from a single PST contents/hierarchy table in one
 /// pass.
@@ -117,6 +123,7 @@ fn non_ipm_top_level_ids(top_level_ids: &[u32], ipm_node_id: Option<u32>) -> Vec
 #[cfg(all(feature = "email", not(target_arch = "wasm32")))]
 pub(crate) fn extract_pst_messages(
     pst_data: &[u8],
+    limits: &SecurityLimits,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
     use std::io::Write;
@@ -130,7 +137,7 @@ pub(crate) fn extract_pst_messages(
     temp_file.write_all(pst_data).map_err(crate::XbergError::from)?;
     temp_file.flush().map_err(crate::XbergError::from)?;
 
-    let (messages, warnings) = extract_from_path(temp_file.path(), cancel)?;
+    let (messages, warnings) = extract_from_path(temp_file.path(), limits, cancel)?;
     Ok((messages, warnings))
 }
 
@@ -138,6 +145,7 @@ pub(crate) fn extract_pst_messages(
 #[cfg(all(feature = "email", target_arch = "wasm32"))]
 pub(crate) fn extract_pst_messages(
     _pst_data: &[u8],
+    _limits: &SecurityLimits,
     _cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
     Err(XbergError::Validation {
@@ -154,14 +162,16 @@ pub(crate) fn extract_pst_messages(
 #[cfg(all(feature = "email", feature = "tokio-runtime"))]
 pub(crate) fn extract_pst_from_path(
     path: &std::path::Path,
+    limits: &SecurityLimits,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
-    extract_from_path(path, cancel)
+    extract_from_path(path, limits, cancel)
 }
 
 #[cfg(feature = "email")]
 fn extract_from_path(
     path: &std::path::Path,
+    limits: &SecurityLimits,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
     let store = outlook_pst::open_store(path).map_err(|e| XbergError::Validation {
@@ -169,7 +179,7 @@ fn extract_from_path(
         source: None,
     })?;
 
-    extract_from_store(store.as_ref(), cancel)
+    extract_from_store(store.as_ref(), limits, cancel)
 }
 
 /// Walk an already-opened PST `Store` and extract all messages, collecting
@@ -181,6 +191,7 @@ fn extract_from_path(
 #[cfg(feature = "email")]
 fn extract_from_store(
     store: &dyn outlook_pst::messaging::store::Store,
+    limits: &SecurityLimits,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
     let mut warnings = Vec::new();
@@ -212,13 +223,13 @@ fn extract_from_store(
         .display_name()
         .unwrap_or_else(|_| "Top of Personal Folders".to_string());
     let ipm_node_id = u32::from(ipm_entry.node_id());
-    let mut seeds: Vec<PstFolderSeed> = vec![(root_folder, 0, root_name)];
+    let mut seeds: Vec<PstFolderSeed> = vec![(ipm_node_id, root_folder, 0, root_name)];
 
     let (non_ipm_seeds, mut discovery_warnings) = discover_non_ipm_top_level_folders(store, ipm_node_id);
     seeds.extend(non_ipm_seeds);
     warnings.append(&mut discovery_warnings);
 
-    let (messages, mut traversal_warnings) = walk_folder_tree(store, seeds, cancel)?;
+    let (messages, mut traversal_warnings) = walk_folder_tree(store, seeds, limits, cancel)?;
     warnings.append(&mut traversal_warnings);
 
     Ok((messages, warnings))
@@ -322,7 +333,7 @@ fn open_non_ipm_top_level_folder(
         .properties()
         .display_name()
         .unwrap_or_else(|_| format!("(unnamed non-IPM folder, node {node:?})"));
-    Ok((top_folder, 0, top_name))
+    Ok((id, top_folder, 0, top_name))
 }
 
 fn discover_non_ipm_top_level_folders(
@@ -360,6 +371,249 @@ fn discover_non_ipm_top_level_folders(
     (seeds, warnings)
 }
 
+#[cfg(feature = "email")]
+/// Extract every message in one folder's contents table, appending any
+/// non-fatal failures (bad entry id, message open failure, row-limit
+/// truncation) to `warnings` rather than aborting the folder.
+fn extract_folder_messages(
+    store: &dyn outlook_pst::messaging::store::Store,
+    contents: &dyn TableContext,
+    folder_path: &str,
+    warnings: &mut Vec<ProcessingWarning>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+    budget: &mut PstBudget,
+) -> Result<Vec<EmailExtractionResult>> {
+    let mut messages = Vec::new();
+
+    let (ids, truncated) = collect_row_ids(contents);
+    if truncated {
+        warnings.push(ProcessingWarning {
+            source: Cow::Borrowed("pst_extraction"),
+            message: Cow::Owned(format!(
+                "Folder '{folder_path}' contents table exceeds the maximum row limit ({MAX_TABLE_ROWS}); remaining messages skipped"
+            )),
+        });
+    }
+    for id in ids {
+        crate::cancellation::check_stopped(cancel)?;
+        let node = NodeId::from(id);
+        let entry_id = match store.properties().make_entry_id(node) {
+            Ok(e) => e,
+            Err(e) => {
+                let message = format!("Failed to create entry ID for message node {:?}: {}", node, e);
+                if !budget.admit(message.len()) {
+                    break;
+                }
+                warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("pst_extraction"),
+                    message: Cow::Owned(message),
+                });
+                continue;
+            }
+        };
+        let msg = match store.open_message(&entry_id, None) {
+            Ok(m) => m,
+            Err(e) => {
+                let message = format!("Failed to open message {:?}: {}", entry_id, e);
+                if !budget.admit(message.len()) {
+                    break;
+                }
+                warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("pst_extraction"),
+                    message: Cow::Owned(message),
+                });
+                continue;
+            }
+        };
+        match extract_message_content(msg.as_ref(), &entry_id, folder_path, warnings, budget) {
+            Some(message) => messages.push(message),
+            None => break,
+        }
+    }
+
+    Ok(messages)
+}
+
+/// Folders nested deeper than this are not read.
+const MAX_FOLDER_DEPTH: u32 = 50;
+
+/// What the folder walk reads, so the walk can also run over a synthetic folder graph.
+trait FolderGraph {
+    type Folder;
+    /// Read the folder's messages; `false` ends the walk.
+    fn read_messages(&mut self, folder: &Self::Folder, path: &str) -> Result<bool>;
+    /// The node ids of the folder's subfolders.
+    fn child_ids(&mut self, folder: &Self::Folder, path: &str) -> Vec<u32>;
+    /// The folder at node `id` and its display name; `None` when it cannot be opened.
+    fn open_child(&mut self, id: u32) -> Option<(Self::Folder, String)>;
+    fn warn(&mut self, message: String);
+    /// Whether a limit was reached, which ends the walk.
+    fn exhausted(&self) -> bool {
+        false
+    }
+}
+
+/// Visit every folder reachable from `seeds`, each node once.
+fn walk_folder_graph<G: FolderGraph>(
+    graph: &mut G,
+    seeds: Vec<(u32, G::Folder, u32, String)>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<()> {
+    let mut visited = HashSet::from([u32::from(NID_ROOT_FOLDER)]);
+    let mut folder_stack: Vec<(G::Folder, u32, String)> = seeds
+        .into_iter()
+        .filter(|(id, ..)| visited.insert(*id))
+        .map(|(_, folder, depth, path)| (folder, depth, path))
+        .collect();
+    let mut repeated = false;
+
+    while let Some((folder, depth, folder_path)) = folder_stack.pop() {
+        crate::cancellation::check_stopped(cancel)?;
+        if depth > MAX_FOLDER_DEPTH {
+            graph.warn(format!(
+                "Folder '{folder_path}' exceeds maximum traversal depth ({MAX_FOLDER_DEPTH}); subtree truncated"
+            ));
+            continue;
+        }
+
+        if !graph.read_messages(&folder, &folder_path)? {
+            break;
+        }
+
+        for id in graph.child_ids(&folder, &folder_path) {
+            if !visited.insert(id) {
+                if !repeated {
+                    graph.warn(format!(
+                        "Folder '{folder_path}' lists a folder that was already listed; each folder is read once"
+                    ));
+                    repeated = true;
+                }
+                continue;
+            }
+            match graph.open_child(id) {
+                Some((child, name)) => folder_stack.push((child, depth + 1, format!("{folder_path}/{name}"))),
+                None if graph.exhausted() => return Ok(()),
+                None => {}
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// [`FolderGraph`] over an opened PST store.
+#[cfg(feature = "email")]
+struct PstWalk<'a> {
+    store: &'a dyn outlook_pst::messaging::store::Store,
+    cancel: Option<&'a crate::cancellation::CancellationToken>,
+    budget: PstBudget,
+    messages: Vec<EmailExtractionResult>,
+    warnings: Vec<ProcessingWarning>,
+}
+
+#[cfg(feature = "email")]
+impl<'a> PstWalk<'a> {
+    fn new(
+        store: &'a dyn outlook_pst::messaging::store::Store,
+        limits: &SecurityLimits,
+        cancel: Option<&'a crate::cancellation::CancellationToken>,
+    ) -> Self {
+        Self {
+            store,
+            cancel,
+            budget: PstBudget::new(limits),
+            messages: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+
+    /// Report a folder that could not be opened, charging the attempt to the budget.
+    fn warn_failed_open(&mut self, message: String) {
+        if self.budget.admit(message.len()) {
+            self.warn(message);
+        }
+    }
+
+    /// The collected messages and warnings, with one more warning when the budget ran out.
+    fn finish(mut self, limits: &SecurityLimits) -> (Vec<EmailExtractionResult>, Vec<ProcessingWarning>) {
+        if self.budget.exhausted {
+            self.warn(format!(
+                "PST extraction stopped at the security limits (max_iterations: {} messages and attachments, \
+                 max_archive_size: {} bytes); the remaining messages and attachments were skipped",
+                limits.max_iterations, limits.max_archive_size
+            ));
+        }
+        (self.messages, self.warnings)
+    }
+}
+
+#[cfg(feature = "email")]
+impl FolderGraph for PstWalk<'_> {
+    type Folder = Rc<dyn PstFolder>;
+
+    fn read_messages(&mut self, folder: &Self::Folder, path: &str) -> Result<bool> {
+        if let Some(contents) = folder.contents_table() {
+            let messages = extract_folder_messages(
+                self.store,
+                contents.as_ref(),
+                path,
+                &mut self.warnings,
+                self.cancel,
+                &mut self.budget,
+            )?;
+            self.messages.extend(messages);
+        }
+        Ok(!self.budget.exhausted)
+    }
+
+    fn child_ids(&mut self, folder: &Self::Folder, path: &str) -> Vec<u32> {
+        let Some(hierarchy) = folder.hierarchy_table() else {
+            return Vec::new();
+        };
+        let (ids, truncated) = collect_row_ids(hierarchy.as_ref());
+        if truncated {
+            self.warn(format!(
+                "Folder '{path}' hierarchy table exceeds the maximum row limit ({MAX_TABLE_ROWS}); remaining subfolders skipped"
+            ));
+        }
+        ids
+    }
+
+    fn open_child(&mut self, id: u32) -> Option<(Self::Folder, String)> {
+        let node = NodeId::from(id);
+        let entry_id = match self.store.properties().make_entry_id(node) {
+            Ok(e) => e,
+            Err(e) => {
+                self.warn_failed_open(format!("Failed to create entry ID for folder node {:?}: {}", node, e));
+                return None;
+            }
+        };
+        let folder = match self.store.open_folder(&entry_id) {
+            Ok(f) => f,
+            Err(e) => {
+                self.warn_failed_open(format!("Failed to open folder {:?}: {}", entry_id, e));
+                return None;
+            }
+        };
+        let name = folder
+            .properties()
+            .display_name()
+            .unwrap_or_else(|_| format!("(unnamed folder, node {node:?})"));
+        Some((folder, name))
+    }
+
+    fn warn(&mut self, message: String) {
+        self.warnings.push(ProcessingWarning {
+            source: Cow::Borrowed("pst_extraction"),
+            message: Cow::Owned(message),
+        });
+    }
+
+    fn exhausted(&self) -> bool {
+        self.budget.exhausted
+    }
+}
+
 /// Walk a set of already-opened top-level folders (and their subtrees),
 /// extracting every message and collecting non-fatal `ProcessingWarning`s.
 ///
@@ -368,12 +622,10 @@ fn discover_non_ipm_top_level_folders(
 /// synthetic folder tree, independent of how the seed folders were
 /// discovered (IPM sub-tree vs. non-IPM top-level folders).
 ///
-/// Termination is guaranteed by two independent bounds: `depth > 50` caps how
-/// deep (or how many times, for a cyclic tree) folders are nested, and
-/// [`collect_row_ids`] caps how many rows are read from any single table —
-/// without the latter, a table whose row iterator never terminates hangs this
-/// function forever regardless of the depth cap, because the hang happens
-/// while reading rows *within* one folder, before depth is ever considered.
+/// Termination is guaranteed by independent bounds: [`walk_folder_graph`] reads each folder
+/// node once and stops nesting at [`MAX_FOLDER_DEPTH`], [`collect_row_ids`] caps how many rows
+/// are read from any single table (without it a row iterator that never ends hangs inside one
+/// folder), and [`PstBudget`] caps what all folders together may collect or fail to open.
 ///
 /// # No de-duplication of messages across folders (investigated for issue #162)
 ///
@@ -400,150 +652,16 @@ fn discover_non_ipm_top_level_folders(
 /// redone and de-duplication (preferring the real IPM `folder_path` over the
 /// search folder's) added at that point.
 #[cfg(feature = "email")]
-/// Extract every message in one folder's contents table, appending any
-/// non-fatal failures (bad entry id, message open failure, row-limit
-/// truncation) to `warnings` rather than aborting the folder.
-fn extract_folder_messages(
-    store: &dyn outlook_pst::messaging::store::Store,
-    contents: &dyn TableContext,
-    folder_path: &str,
-    warnings: &mut Vec<ProcessingWarning>,
-    cancel: Option<&crate::cancellation::CancellationToken>,
-) -> Result<Vec<EmailExtractionResult>> {
-    let mut messages = Vec::new();
-
-    let (ids, truncated) = collect_row_ids(contents);
-    if truncated {
-        warnings.push(ProcessingWarning {
-            source: Cow::Borrowed("pst_extraction"),
-            message: Cow::Owned(format!(
-                "Folder '{folder_path}' contents table exceeds the maximum row limit ({MAX_TABLE_ROWS}); remaining messages skipped"
-            )),
-        });
-    }
-    for id in ids {
-        crate::cancellation::check_stopped(cancel)?;
-        let node = NodeId::from(id);
-        let entry_id = match store.properties().make_entry_id(node) {
-            Ok(e) => e,
-            Err(e) => {
-                warnings.push(ProcessingWarning {
-                    source: Cow::Borrowed("pst_extraction"),
-                    message: Cow::Owned(format!("Failed to create entry ID for message node {:?}: {}", node, e)),
-                });
-                continue;
-            }
-        };
-        let msg = match store.open_message(&entry_id, None) {
-            Ok(m) => m,
-            Err(e) => {
-                warnings.push(ProcessingWarning {
-                    source: Cow::Borrowed("pst_extraction"),
-                    message: Cow::Owned(format!("Failed to open message {:?}: {}", entry_id, e)),
-                });
-                continue;
-            }
-        };
-        messages.push(extract_message_content(msg.as_ref(), &entry_id, folder_path, warnings));
-    }
-
-    Ok(messages)
-}
-
-/// Enqueue every subfolder in one folder's hierarchy table onto
-/// `folder_stack` at `depth + 1`, appending any non-fatal failures (bad entry
-/// id, folder open failure, row-limit truncation) to `warnings`.
-fn enqueue_subfolders(
-    store: &dyn outlook_pst::messaging::store::Store,
-    hierarchy: &dyn TableContext,
-    folder_path: &str,
-    depth: u32,
-    folder_stack: &mut Vec<PstFolderSeed>,
-    warnings: &mut Vec<ProcessingWarning>,
-) {
-    let (ids, truncated) = collect_row_ids(hierarchy);
-    if truncated {
-        warnings.push(ProcessingWarning {
-            source: Cow::Borrowed("pst_extraction"),
-            message: Cow::Owned(format!(
-                "Folder '{folder_path}' hierarchy table exceeds the maximum row limit ({MAX_TABLE_ROWS}); remaining subfolders skipped"
-            )),
-        });
-    }
-    for id in ids {
-        let node = NodeId::from(id);
-        let entry_id = match store.properties().make_entry_id(node) {
-            Ok(e) => e,
-            Err(e) => {
-                warnings.push(ProcessingWarning {
-                    source: Cow::Borrowed("pst_extraction"),
-                    message: Cow::Owned(format!("Failed to create entry ID for folder node {:?}: {}", node, e)),
-                });
-                continue;
-            }
-        };
-        let sub_folder = match store.open_folder(&entry_id) {
-            Ok(f) => f,
-            Err(e) => {
-                warnings.push(ProcessingWarning {
-                    source: Cow::Borrowed("pst_extraction"),
-                    message: Cow::Owned(format!("Failed to open folder {:?}: {}", entry_id, e)),
-                });
-                continue;
-            }
-        };
-        let sub_name = sub_folder
-            .properties()
-            .display_name()
-            .unwrap_or_else(|_| format!("(unnamed folder, node {node:?})"));
-        let sub_path = format!("{folder_path}/{sub_name}");
-        folder_stack.push((sub_folder, depth + 1, sub_path));
-    }
-}
-
 fn walk_folder_tree(
     store: &dyn outlook_pst::messaging::store::Store,
-    mut folder_stack: Vec<PstFolderSeed>,
+    seeds: Vec<PstFolderSeed>,
+    limits: &SecurityLimits,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
-    let mut messages = Vec::new();
-    let mut warnings = Vec::new();
+    let mut walk = PstWalk::new(store, limits, cancel);
+    walk_folder_graph(&mut walk, seeds, cancel)?;
 
-    while let Some((folder, depth, folder_path)) = folder_stack.pop() {
-        crate::cancellation::check_stopped(cancel)?;
-        if depth > 50 {
-            warnings.push(ProcessingWarning {
-                source: Cow::Borrowed("pst_extraction"),
-                message: Cow::Owned(format!(
-                    "Folder '{folder_path}' exceeds maximum traversal depth (50); subtree truncated"
-                )),
-            });
-            continue;
-        }
-
-        if let Some(contents) = folder.contents_table() {
-            messages.extend(extract_folder_messages(
-                store,
-                contents.as_ref(),
-                &folder_path,
-                &mut warnings,
-                cancel,
-            )?);
-        }
-
-        if let Some(hierarchy) = folder.hierarchy_table() {
-            enqueue_subfolders(
-                store,
-                hierarchy.as_ref(),
-                &folder_path,
-                depth,
-                &mut folder_stack,
-                &mut warnings,
-            );
-        }
-    }
-
-    Ok((messages, warnings))
+    Ok(walk.finish(limits))
 }
 
 /// Format an `EntryId` as the 48-char MAPI hex string (4 zero bytes + 16-byte
@@ -565,7 +683,7 @@ fn format_entry_id_hex(entry_id: &EntryId) -> String {
 fn extract_message_date(props: &outlook_pst::messaging::message::MessageProperties) -> Option<String> {
     props.get(0x0E06).and_then(|v| {
         if let PropertyValue::Time(ft) = v {
-            Some(windows_filetime_to_string(*ft))
+            message_time_to_rfc3339(*ft)
         } else {
             None
         }
@@ -580,7 +698,7 @@ fn scan_recipient_row(
     table: &dyn TableContext,
     col_defs: &[(u16, outlook_pst::ltp::prop_type::PropertyType)],
     col_values: &[Option<outlook_pst::ltp::table_context::TableRowColumnValue>],
-) -> (i32, Option<String>, Option<String>) {
+) -> PstRecipientRow {
     let mut recipient_type: i32 = 1;
     let mut display_name: Option<String> = None;
     let mut smtp_email: Option<String> = None;
@@ -612,45 +730,26 @@ fn scan_recipient_row(
     (recipient_type, display_name, smtp_email)
 }
 
-/// Extract the To/Cc/Bcc recipient lists from a message's recipient table, in
-/// that order. A row with no usable display name or SMTP address is skipped
-/// (matches the original single-function behaviour).
+/// Extract the To/Cc/Bcc recipient lists from a message's recipient table.
 #[cfg(feature = "email")]
-fn extract_recipients(message: &dyn PstMessage) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let mut to_emails: Vec<String> = Vec::new();
-    let mut cc_emails: Vec<String> = Vec::new();
-    let mut bcc_emails: Vec<String> = Vec::new();
-
+fn extract_recipients(
+    message: &dyn PstMessage,
+    max_bytes: usize,
+    folder_path: &str,
+    warnings: &mut Vec<ProcessingWarning>,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
     let Some(recipient_table) = message.recipient_table() else {
-        return (to_emails, cc_emails, bcc_emails);
+        return Default::default();
     };
 
     let context = recipient_table.context();
     let col_defs: Vec<(u16, _)> = context.columns().iter().map(|c| (c.prop_id(), c.prop_type())).collect();
 
-    for row in recipient_table.rows_matrix() {
-        let Ok(col_values) = row.columns(context) else {
-            continue;
-        };
-
-        let (recipient_type, display_name, smtp_email) =
-            scan_recipient_row(recipient_table.as_ref(), &col_defs, &col_values);
-
-        let recipient = smtp_email.or(display_name).unwrap_or_default();
-        if recipient.is_empty() {
-            continue;
-        }
-        match recipient_type {
-            1 => to_emails.push(recipient),
-            2 => cc_emails.push(recipient),
-            3 => bcc_emails.push(recipient),
-            _ => {
-                tracing::warn!(recipient_type, "Unknown MAPI recipient type; skipping recipient");
-            }
-        }
-    }
-
-    (to_emails, cc_emails, bcc_emails)
+    let rows = recipient_table.rows_matrix().map(|row| {
+        let col_values = row.columns(context).ok()?;
+        Some(scan_recipient_row(recipient_table.as_ref(), &col_defs, &col_values))
+    });
+    collect_recipients(rows, max_bytes, folder_path, warnings)
 }
 
 /// Read one attachment row's relevant columns: long/short filename (`0x3707`/
@@ -688,45 +787,20 @@ fn scan_attachment_row(
     (long_filename, short_filename, attach_data)
 }
 
-/// Extract every attachment from a message's attachment table.
+/// The rows of a message's attachment table, read one at a time as they are asked for.
 #[cfg(feature = "email")]
-fn extract_attachments(message: &dyn PstMessage) -> Vec<EmailAttachment> {
-    let mut attachments: Vec<EmailAttachment> = Vec::new();
+fn attachment_rows(message: &dyn PstMessage) -> impl Iterator<Item = PstAttachmentRow> + '_ {
+    message.attachment_table().into_iter().flat_map(|attach_table| {
+        let context = attach_table.context();
+        let col_defs: Vec<(u16, _)> = context.columns().iter().map(|c| (c.prop_id(), c.prop_type())).collect();
 
-    let Some(attach_table) = message.attachment_table() else {
-        return attachments;
-    };
-
-    let context = attach_table.context();
-    let col_defs: Vec<(u16, _)> = context.columns().iter().map(|c| (c.prop_id(), c.prop_type())).collect();
-
-    for row in attach_table.rows_matrix() {
-        let Ok(col_values) = row.columns(context) else {
-            continue;
-        };
-
-        let (long_filename, short_filename, attach_data) =
-            scan_attachment_row(attach_table.as_ref(), &col_defs, &col_values);
-
-        let filename = long_filename.or(short_filename);
-        let size = attach_data.as_ref().map(|d| d.len());
-        let mime_type = filename
-            .as_deref()
-            .and_then(|f| mime_guess::from_path(f).first())
-            .map(|m| m.to_string());
-        let is_image = mime_type.as_deref().is_some_and(|m| m.starts_with("image/"));
-
-        attachments.push(EmailAttachment {
-            name: filename.clone(),
-            filename,
-            mime_type,
-            size,
-            is_image,
-            data: attach_data.map(bytes::Bytes::from),
-        });
-    }
-
-    attachments
+        attach_table.rows_matrix().filter_map(move |row| {
+            let col_values = row.columns(context).ok()?;
+            let (long_filename, short_filename, attach_data) =
+                scan_attachment_row(attach_table.as_ref(), &col_defs, &col_values);
+            Some((long_filename.or(short_filename), attach_data))
+        })
+    })
 }
 
 #[cfg(feature = "email")]
@@ -735,7 +809,8 @@ fn extract_message_content(
     entry_id: &EntryId,
     folder_path: &str,
     warnings: &mut Vec<ProcessingWarning>,
-) -> EmailExtractionResult {
+    budget: &mut PstBudget,
+) -> Option<EmailExtractionResult> {
     let props = message.properties();
 
     let subject = get_str_prop(props, 0x0037);
@@ -762,10 +837,8 @@ fn extract_message_content(
 
     let date = extract_message_date(props);
     let entry_id_hex = format_entry_id_hex(entry_id);
-    let (to_emails, cc_emails, bcc_emails) = extract_recipients(message);
-    let attachments = extract_attachments(message);
-
-    EmailExtractionResult {
+    let (to_emails, cc_emails, bcc_emails) = extract_recipients(message, budget.bytes, folder_path, warnings);
+    let result = EmailExtractionResult {
         subject,
         from_email,
         to_emails,
@@ -776,12 +849,13 @@ fn extract_message_content(
         plain_text,
         html_content,
         content,
-        attachments,
+        attachments: Vec::new(),
         metadata: HashMap::from([
             ("entry_id".to_string(), entry_id_hex),
             ("folder_path".to_string(), folder_path.to_string()),
         ]),
-    }
+    };
+    admit_message(budget, result, attachment_rows(message))
 }
 
 /// Get a string value from message properties by property ID.
@@ -832,19 +906,12 @@ fn prop_value_to_string(value: &PropertyValue) -> Option<String> {
     }
 }
 
+/// A `PtypTime` value as RFC 3339; `None` when it is unset or out of range.
 #[cfg(feature = "email")]
-fn windows_filetime_to_string(filetime: i64) -> String {
-    const EPOCH_DIFF_100NS: i64 = 116_444_736_000_000_000;
-    if filetime < EPOCH_DIFF_100NS {
-        return format!("(invalid timestamp: {})", filetime);
-    }
-    let unix_100ns = filetime - EPOCH_DIFF_100NS;
-    let unix_secs = unix_100ns / 10_000_000;
-    let nsecs = (unix_100ns % 10_000_000) * 100;
-
-    jiff::Timestamp::new(unix_secs, nsecs as i32)
-        .map(|ts| ts.strftime("%Y-%m-%dT%H:%M:%SZ").to_string())
-        .unwrap_or_else(|_| format!("(invalid timestamp: {})", filetime))
+fn message_time_to_rfc3339(filetime: i64) -> Option<String> {
+    u64::try_from(filetime)
+        .ok()
+        .and_then(crate::utils::datetime::filetime_to_rfc3339)
 }
 
 #[cfg(not(feature = "email"))]

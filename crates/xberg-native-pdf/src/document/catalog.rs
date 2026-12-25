@@ -387,7 +387,7 @@ impl PdfDocument {
                 Some(4) => 4u8, // only CMYK; ignore RGB/Gray output intents here ~keep
                 _ => continue,
             };
-            let bytes = match profile_stream.decode_stream_data() {
+            let bytes = match self.decode_stream(&profile_stream) {
                 Ok(b) => b,
                 Err(error) => {
                     crate::error::trace_recovery("decode_output_intent_profile", &error);

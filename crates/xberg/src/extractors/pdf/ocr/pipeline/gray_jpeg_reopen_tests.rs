@@ -129,7 +129,7 @@ async fn the_gray_jpeg_render_recovery_reads_a_user_password_pdf_only_with_the_c
     let mut token = crate::cancellation::CancellationToken::new();
     token.pdf_page_limit = Some(1);
     let limited = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..config(None)
     };
     let limited_text = try_gray_jpeg_render_recovery(Some(&two_page), &limited, &failed)

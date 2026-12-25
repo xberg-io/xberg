@@ -15,26 +15,13 @@ use crate::Result;
 use crate::core::config::{CodeContentMode, ExtractionConfig};
 use crate::core::mime::SOURCE_CODE_MIME_TYPE;
 use crate::extractors::security::SecurityBudget;
-use crate::internal_builder::InternalDocumentBuilder;
 use crate::plugins::InternalDocumentExtractor;
 use crate::plugins::Plugin;
 use crate::types::internal::InternalDocument;
+use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::{
     CodeChunkInfo, CodeDataAttribute, CodeDataNode, CodeDataNodeKind, CodeMetadata, FormatMetadata, Metadata,
 };
-
-/// `metadata.additional` scratch key carrying the full serialized
-/// `tree_sitter_language_pack::ProcessResult` — language, metrics, structure,
-/// imports, exports, comments, docstrings, symbols and diagnostics — from
-/// extraction through to `extraction::derive::derive_extraction_result`.
-///
-/// `CodeMetadata` (the typed, FFI-facing struct on `Metadata::format`)
-/// deliberately carries only `chunks`/`data`, so the rest of `ProcessResult`
-/// has nowhere else to travel without widening that type or `ExtractedDocument`
-/// itself. This key is removed from `metadata.additional` by the derivation
-/// step (see `extraction/derive.rs`), so it never leaks into the final
-/// `ExtractedDocument.metadata.additional` map.
-pub(crate) const CODE_INTELLIGENCE_SCRATCH_KEY: &str = "__xberg_code_intelligence_process_result";
 
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const CODE_WARNING_SOURCE: &str = "code";
@@ -189,8 +176,7 @@ impl CodeExtractor {
         // #259: `chunks`/`data` get lifted into the typed `CodeMetadata` below, but the
         // rest of `ProcessResult` (metrics, structure, imports, exports, comments,
         // docstrings, symbols, diagnostics) has no typed home. Serialize the whole
-        // result now, while it is still in scope, and stash it in the scratch slot so
-        // the derivation step can surface it as `code_intelligence` instead of losing it.
+        // result now, while it is still in scope, so derivation can publish it.
         let process_result_json = serde_json::to_value(&result).ok();
 
         let mut builder = InternalDocumentBuilder::new("code");
@@ -231,18 +217,13 @@ impl CodeExtractor {
             }
         }
 
-        let mut additional = ahash::AHashMap::default();
-        if let Some(json) = process_result_json {
-            additional.insert(Cow::Borrowed(CODE_INTELLIGENCE_SCRATCH_KEY), json);
-        }
-
         let mut doc = builder.build();
+        doc.code_intelligence = process_result_json;
         doc.metadata = Metadata {
             format: Some(FormatMetadata::Code(CodeMetadata {
                 chunks: code_chunks,
                 data: result.data.as_ref().map(convert_data_node),
             })),
-            additional,
             ..Default::default()
         };
         doc.mime_type = SOURCE_CODE_MIME_TYPE.to_string();
@@ -310,14 +291,6 @@ impl Plugin for CodeExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts content and structure from source code files using tree-sitter"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -383,7 +356,13 @@ fn extract_bytes_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig
     }
 
     let language = tslp::detect_language_from_content(&source)
-        .or_else(|| config.source_name.as_deref().and_then(tslp::detect_language_from_path))
+        .or_else(|| {
+            config
+                .runtime
+                .source_name
+                .as_deref()
+                .and_then(tslp::detect_language_from_path)
+        })
         .or_else(|| CodeExtractor::language_from_mime(mime_type))
         .ok_or_else(|| {
             crate::XbergError::UnsupportedFormat(
@@ -569,7 +548,10 @@ mod tests {
     /// instead of needing a shebang line in the (deliberately garbled) content.
     fn disabled_tree_sitter_config(source_name: &str) -> ExtractionConfig {
         ExtractionConfig {
-            source_name: Some(source_name.to_string()),
+            runtime: crate::core::config::ExtractionRuntime {
+                source_name: Some(source_name.to_string()),
+                ..Default::default()
+            },
             tree_sitter: Some(crate::core::config::TreeSitterConfig {
                 enabled: false,
                 ..Default::default()
@@ -589,16 +571,13 @@ mod tests {
             let source_len = source.len();
             let config = config.clone();
             let bytes_source = source.clone();
-            let (caller, from_bytes) = block_on_shared_runtime(
-                async move {
-                    let caller = std::thread::current().id();
-                    let doc = CodeExtractor::new()
-                        .extract_content(bytes_source.as_bytes(), SOURCE_CODE_MIME_TYPE, &config)
-                        .await;
-                    (caller, doc)
-                },
-                None,
-            )
+            let (caller, from_bytes) = block_on_shared_runtime(async move {
+                let caller = std::thread::current().id();
+                let doc = CodeExtractor::new()
+                    .extract_content(bytes_source.as_bytes(), SOURCE_CODE_MIME_TYPE, &config)
+                    .await;
+                (caller, doc)
+            })
             .unwrap();
             let from_bytes = from_bytes.expect("bytes extraction");
             let ran_on = offload_probe::thread_for(source_len).expect("extraction ran");
@@ -611,16 +590,13 @@ mod tests {
             std::io::Write::write_all(&mut file, source.as_bytes()).expect("write source fixture");
             let path = file.path().to_path_buf();
             let config = disabled_tree_sitter_config("big.py");
-            let (caller, from_path) = block_on_shared_runtime(
-                async move {
-                    let caller = std::thread::current().id();
-                    let doc = CodeExtractor::new()
-                        .extract_path(&path, SOURCE_CODE_MIME_TYPE, &config)
-                        .await;
-                    (caller, doc)
-                },
-                None,
-            )
+            let (caller, from_path) = block_on_shared_runtime(async move {
+                let caller = std::thread::current().id();
+                let doc = CodeExtractor::new()
+                    .extract_path(&path, SOURCE_CODE_MIME_TYPE, &config)
+                    .await;
+                (caller, doc)
+            })
             .unwrap();
             let from_path = from_path.expect("path extraction");
             let ran_on = offload_probe::thread_for(source_len).expect("path extraction ran");
@@ -675,6 +651,30 @@ mod tests {
             code_warnings(&doc).is_empty(),
             "valid UTF-8 source must not warn, got {:?}",
             code_warnings(&doc)
+        );
+    }
+
+    #[tokio::test]
+    async fn should_publish_the_whole_analysis_as_code_intelligence_and_no_metadata_key() {
+        let source = "def greet():\n    return 1\n";
+        let config = ExtractionConfig::default();
+        let expected = serde_json::to_value(
+            tslp::process(source, &CodeExtractor::build_process_config("python", &config))
+                .expect("the Python source parses"),
+        )
+        .expect("the analysis serializes");
+
+        let doc = CodeExtractor::new()
+            .extract_content(source.as_bytes(), "text/x-python", &config)
+            .await
+            .expect("extraction succeeds");
+        let result = crate::extraction::derive::derive_extraction_result(doc, false, Default::default());
+
+        assert_eq!(result.code_intelligence, Some(expected));
+        assert!(
+            result.metadata.additional.is_empty(),
+            "{:?}",
+            result.metadata.additional
         );
     }
 

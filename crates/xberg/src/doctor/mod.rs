@@ -9,13 +9,27 @@
 
 mod cache;
 mod config_lint;
+mod credentials;
 #[cfg(all(layout_detection, not(target_arch = "wasm32")))]
 mod layout;
 #[cfg(not(all(layout_detection, not(target_arch = "wasm32"))))]
 mod layout_unavailable;
+mod models;
 mod ocr;
+mod runtime;
+#[cfg(feature = "api-types")]
+mod server_auth;
+mod writable;
 
 pub use cache::{CleanOutcome, clean_obsolete};
+#[cfg(any(
+    sceptre_ocr,
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    feature = "candle-glm-ocr",
+    feature = "candle-deepseek-ocr"
+))]
+pub(crate) use models::ocr_backend_check;
 
 use crate::core::config::ExtractionConfig;
 use serde::{Deserialize, Serialize};
@@ -107,7 +121,9 @@ impl DoctorReport {
 /// Probe the backends and settings in `config` and report what will actually
 /// execute on this host.
 ///
-/// Runs no downloads and no billable API calls. Backends that are not compiled
+/// Also checks the runtime libraries, cached models and LLM credentials the
+/// configuration needs, and that the cache base is writable (a temporary file is
+/// created and removed). Runs no downloads and no billable API calls. Backends that are not compiled
 /// in or whose models are not cached report `Skip` rather than failing.
 pub fn doctor(config: &ExtractionConfig) -> DoctorReport {
     let mut checks = Vec::new();
@@ -118,7 +134,30 @@ pub fn doctor(config: &ExtractionConfig) -> DoctorReport {
     #[cfg(not(all(layout_detection, not(target_arch = "wasm32"))))]
     checks.extend(layout_unavailable::probe_layout(config));
     checks.extend(cache::check_cache(config));
+    checks.extend(writable::check(
+        &crate::cache_dir::resolve_cache_base(),
+        &writable::write_probe_file,
+    ));
+    checks.extend(runtime::check_onnxruntime(config, &runtime::bind_onnxruntime));
+    checks.extend(runtime::check_pdfium(config, &runtime::bind_pdfium));
+    checks.extend(models::check(config, &models::is_cached));
+    checks.extend(credentials::check(
+        config,
+        &credentials::provider_key,
+        &credentials::variable_is_set,
+    ));
     DoctorReport { checks }
+}
+
+/// [`doctor`], plus the `server.auth` check of the API server that `server` describes.
+///
+/// `server` is taken as it is: apply the environment overrides first, as `serve` does.
+#[cfg(feature = "api-types")]
+#[cfg_attr(alef, alef(skip))]
+pub fn doctor_with_server_config(config: &ExtractionConfig, server: &crate::core::ServerConfig) -> DoctorReport {
+    let mut report = doctor(config);
+    report.checks.push(server_auth::check(server));
+    report
 }
 
 #[cfg(test)]

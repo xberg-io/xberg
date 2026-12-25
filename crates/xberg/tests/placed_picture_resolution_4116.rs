@@ -22,7 +22,7 @@ use helpers::{extract_bytes_document_blocking, extract_uri_document_blocking};
 use std::sync::{Arc, Mutex};
 use xberg::ExtractedDocument;
 use xberg::core::config::{ExtractionConfig, OcrConfig};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ImagePreprocessingConfig, TesseractConfig};
 
 const PAGE_PT: u32 = 400;
@@ -199,7 +199,7 @@ fn recorded_dpis_with(
     );
     let dpis = Arc::new(Mutex::new(Vec::new()));
     let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(RecordingBackend { dpis: dpis.clone() })).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(RecordingBackend { dpis: dpis.clone() })).expect("the stub backend registers");
     let result = extract(pdf, config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     result.expect("extraction of the fixture must not error");

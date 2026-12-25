@@ -25,7 +25,7 @@ invalidated a run.
 ```sh
 cd=$(mktemp -d) || exit 90
 [ -n "$cd" ] && [ -d "$cd" ] || exit 90   # an empty XBERG_CACHE_DIR silently shares the global cache
-XBERG_CACHE_DIR="$cd" <bin> extract -c <cfg> --ocr-no-cache true --no-cache true <file>
+XBERG_CACHE_DIR="$cd" <bin> extract -c <cfg> --ocr-no-cache --no-cache <file>
 rm -rf "$cd"
 ```
 

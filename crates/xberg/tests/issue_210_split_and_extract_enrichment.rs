@@ -62,7 +62,6 @@ async fn whole_document(bytes: &[u8]) -> ExtractedDocument {
 
 fn read_fixture() -> Option<Vec<u8>> {
     if skip_if_missing(FIXTURE) {
-        eprintln!("skipping: fixture {FIXTURE} not found");
         return None;
     }
     Some(std::fs::read(get_test_file_path(FIXTURE)).expect("read multi_page.pdf"))
@@ -167,10 +166,24 @@ async fn should_partition_chunks_by_page_and_renumber_them_per_segment() {
             panic!("segment {index} must carry chunks");
         });
         assert_eq!(
-            actual.iter().map(|chunk| chunk.content.as_str()).collect::<Vec<_>>(),
-            expected,
+            actual.len(),
+            expected.len(),
             "segment {index} must carry exactly the chunks overlapping pages {start}..={end}"
         );
+        for (chunk, whole_content) in actual.iter().zip(&expected) {
+            assert!(
+                whole_content.contains(&chunk.content),
+                "segment {index} chunk must be a whole-document chunk, possibly cut at a segment edge"
+            );
+            assert_eq!(
+                segment
+                    .document
+                    .content
+                    .get(chunk.metadata.byte_start..chunk.metadata.byte_end),
+                Some(chunk.content.as_str()),
+                "segment {index} chunk offsets must index the segment content"
+            );
+        }
         assert_eq!(
             actual
                 .iter()

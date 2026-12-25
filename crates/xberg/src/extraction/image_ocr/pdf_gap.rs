@@ -238,7 +238,7 @@ pub(crate) async fn process(
     word_boxes: &mut super::WordBoxes,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<(ExtractedImage, Option<String>)> {
-    check_cancelled(config.cancel_token.as_ref())?;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
     let mut images = [image];
     let task =
@@ -264,7 +264,7 @@ pub(crate) async fn process(
         async move { backend.process_image(&bytes, primary_config).await }
     };
     let mut primary = reads.first(page, read).await;
-    check_cancelled(config.cancel_token.as_ref())?;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     let addition = if let Ok(primary) = &primary {
         Box::pin(retry(
             &placement,
@@ -295,7 +295,7 @@ pub(crate) async fn recover_addition(
     config: &ExtractionConfig,
     native: &str,
 ) -> crate::Result<Option<String>> {
-    check_cancelled(config.cancel_token.as_ref())?;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
     let mut retry_config = ocr.clone();
     if let Some(limits) = config.security_limits.clone() {
@@ -339,7 +339,7 @@ async fn retry(
     let limits = config.security_limits.clone().unwrap_or_default();
     let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&placement.bytes, &limits);
     let result = backend.process_image(&bytes, &config).await;
-    check_cancelled(extraction.cancel_token.as_ref())?;
+    check_cancelled(extraction.runtime.cancel_token.as_ref())?;
     match result {
         Ok(result) => Ok(occurrences::insert(primary, &result, placement, native, psm)),
         Err(error) => {

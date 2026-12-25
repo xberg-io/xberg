@@ -37,7 +37,7 @@ pub(super) struct ImageExtractionConfigWire {
     #[serde(default)]
     target_dpi: Option<i32>,
     #[serde(default)]
-    max_image_dimension: Option<i32>,
+    max_image_dimension: Option<u32>,
     #[serde(default = "default_true")]
     inject_placeholders: bool,
     #[serde(default)]
@@ -103,7 +103,7 @@ impl TryFrom<ImageExtractionConfigWire> for ImageExtractionConfig {
 pub(super) struct ExtractionConfigWire {
     #[serde(default)]
     pub(super) mime_detection_policy: MimeDetectionPolicy,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub(super) use_cache: bool,
     #[serde(default = "default_true")]
     pub(super) enable_quality_processing: bool,
@@ -123,7 +123,6 @@ pub(super) struct ExtractionConfigWire {
     pub(super) content_filter: Option<ContentFilterConfig>,
     #[serde(default)]
     pub(super) images: Option<ImageExtractionConfig>,
-    #[cfg(feature = "pdf")]
     #[serde(default)]
     pub(super) pdf_options: Option<super::super::pdf::PdfConfig>,
     #[serde(default)]
@@ -132,19 +131,20 @@ pub(super) struct ExtractionConfigWire {
     pub(super) language_detection: Option<LanguageDetectionConfig>,
     #[serde(default)]
     pub(super) pages: Option<PageConfig>,
-    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
     #[serde(default)]
-    pub(super) keywords: Option<crate::keywords::KeywordConfig>,
+    pub(super) keywords: Option<crate::core::config::KeywordConfig>,
     #[serde(default)]
     pub(super) postprocessor: Option<PostProcessorConfig>,
     #[cfg(feature = "html")]
     #[serde(default)]
     pub(super) html_options: Option<html_to_markdown_rs::ConversionOptions>,
-    #[cfg(feature = "html")]
     #[serde(default)]
     pub(super) html_output: Option<crate::core::config::html_output::HtmlOutputConfig>,
-    #[serde(default = "ExtractionConfig::default_extraction_timeout")]
-    pub(super) extraction_timeout_secs: Option<u64>,
+    #[serde(
+        default = "ExtractionConfig::default_extraction_timeout",
+        deserialize_with = "crate::core::config::timeout::null_as::<600, _>"
+    )]
+    pub(super) extraction_timeout_secs: u64,
     #[serde(default)]
     pub(super) max_concurrent_extractions: Option<usize>,
     #[serde(default)]
@@ -163,10 +163,8 @@ pub(super) struct ExtractionConfigWire {
     pub(super) jupyter_cell_rendering: JupyterCellRendering,
     #[serde(default = "default_true")]
     pub(super) apply_notebook_cell_tags: bool,
-    #[cfg(feature = "layout-types")]
     #[serde(default)]
     pub(super) layout: Option<super::super::layout::LayoutDetectionConfig>,
-    #[cfg(feature = "transcription-types")]
     #[serde(default)]
     pub(super) transcription: Option<super::super::transcription::TranscriptionConfig>,
     #[serde(default)]
@@ -188,12 +186,9 @@ pub(super) struct ExtractionConfigWire {
     #[serde(default)]
     pub(super) geojson: Option<super::super::geojson::GeoJsonExtractionConfig>,
     #[serde(default)]
-    pub(super) concurrency: Option<super::super::concurrency::ConcurrencyConfig>,
-    #[serde(default)]
     pub(super) url: UrlExtractionConfig,
     #[serde(default = "ExtractionConfig::default_archive_depth")]
     pub(super) max_archive_depth: usize,
-    #[cfg(feature = "tree-sitter")]
     #[serde(default)]
     pub(super) tree_sitter: Option<super::super::tree_sitter::TreeSitterConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,6 +214,8 @@ pub(super) struct ExtractionConfigWire {
     #[serde(default)]
     pub(super) spreadsheet_options: Option<super::types::SpreadsheetConfig>,
     #[serde(default)]
+    pub(super) allow_raw_html: bool,
+    #[serde(default)]
     pub(super) ocr_mode: Option<OcrMode>,
     #[serde(default)]
     pub(super) force_ocr: Option<bool>,
@@ -241,28 +238,22 @@ pub(super) struct FileExtractionConfigWire {
     pub(super) chunking: Option<ChunkingConfig>,
     pub(super) content_filter: Option<super::super::content_filter::ContentFilterConfig>,
     pub(super) images: Option<ImageExtractionConfig>,
-    #[cfg(feature = "pdf")]
     pub(super) pdf_options: Option<super::super::pdf::PdfConfig>,
     pub(super) token_reduction: Option<TokenReductionOptions>,
     pub(super) language_detection: Option<LanguageDetectionConfig>,
     pub(super) pages: Option<PageConfig>,
-    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-    pub(super) keywords: Option<crate::keywords::KeywordConfig>,
+    pub(super) keywords: Option<crate::core::config::KeywordConfig>,
     pub(super) postprocessor: Option<PostProcessorConfig>,
     #[cfg(feature = "html")]
     pub(super) html_options: Option<html_to_markdown_rs::ConversionOptions>,
-    #[cfg(feature = "html")]
     pub(super) html_output: Option<super::super::html_output::HtmlOutputConfig>,
     pub(super) result_format: Option<crate::types::ResultFormat>,
     pub(super) output_format: Option<OutputFormat>,
     pub(super) include_document_structure: Option<bool>,
     pub(super) strict_parse: Option<bool>,
-    #[cfg(feature = "layout-types")]
     pub(super) layout: Option<super::super::layout::LayoutDetectionConfig>,
-    #[cfg(feature = "transcription-types")]
     pub(super) transcription: Option<super::super::transcription::TranscriptionConfig>,
-    pub(super) timeout_secs: Option<u64>,
-    #[cfg(feature = "tree-sitter")]
+    pub(super) extraction_timeout_secs: Option<u64>,
     pub(super) tree_sitter: Option<super::super::tree_sitter::TreeSitterConfig>,
     pub(super) structured_extraction: Option<super::super::llm::StructuredExtractionConfig>,
     pub(super) url: Option<UrlExtractionConfig>,
@@ -275,6 +266,17 @@ pub(super) struct FileExtractionConfigWire {
     pub(super) captioning: Option<super::super::captioning::CaptioningConfig>,
     pub(super) qr_codes: Option<bool>,
     pub(super) spreadsheet_options: Option<super::types::SpreadsheetConfig>,
+    pub(super) image_classification: Option<super::super::image_classification::ImageClassificationConfig>,
+    pub(super) ocr_near_empty_fallback: Option<bool>,
+    pub(super) ocr_scanned_page_quality_gate: Option<bool>,
+    pub(super) ocr_embedded_images: Option<bool>,
+    pub(super) escape_markdown: Option<bool>,
+    pub(super) table_anchors: Option<bool>,
+    pub(super) jupyter_cell_rendering: Option<JupyterCellRendering>,
+    pub(super) apply_notebook_cell_tags: Option<bool>,
+    pub(super) email: Option<super::super::email::EmailConfig>,
+    pub(super) csv: Option<super::super::csv::CsvConfig>,
+    pub(super) geojson: Option<super::super::geojson::GeoJsonExtractionConfig>,
     #[serde(default)]
     pub(super) ocr_mode: Option<OcrMode>,
     #[serde(default)]
@@ -370,17 +372,14 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
             chunking: w.chunking,
             content_filter: w.content_filter,
             images: w.images,
-            #[cfg(feature = "pdf")]
             pdf_options: w.pdf_options,
             token_reduction: w.token_reduction,
             language_detection: w.language_detection,
             pages: w.pages,
-            #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
             keywords: w.keywords,
             postprocessor: w.postprocessor,
             #[cfg(feature = "html")]
             html_options: w.html_options,
-            #[cfg(feature = "html")]
             html_output: w.html_output,
             extraction_timeout_secs: w.extraction_timeout_secs,
             max_concurrent_extractions: w.max_concurrent_extractions,
@@ -392,9 +391,7 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
             table_anchors: w.table_anchors,
             jupyter_cell_rendering: w.jupyter_cell_rendering,
             apply_notebook_cell_tags: w.apply_notebook_cell_tags,
-            #[cfg(feature = "layout-types")]
             layout: w.layout,
-            #[cfg(feature = "transcription-types")]
             transcription: w.transcription,
             use_layout_for_markdown: w.use_layout_for_markdown,
             include_document_structure: w.include_document_structure,
@@ -405,10 +402,8 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
             email: w.email,
             csv: w.csv,
             geojson: w.geojson,
-            concurrency: w.concurrency,
             url: w.url,
             max_archive_depth: w.max_archive_depth,
-            #[cfg(feature = "tree-sitter")]
             tree_sitter: w.tree_sitter,
             structured_extraction: w.structured_extraction,
             ner: w.ner,
@@ -421,14 +416,10 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
             image_classification: w.image_classification,
             qr_codes: w.qr_codes,
             spreadsheet_options: w.spreadsheet_options,
+            allow_raw_html: w.allow_raw_html,
             ocr_mode,
             ocr_switches,
-            cancel_token: None,
-            pdf_region_ocr_calls: None,
-            archive_budget: None,
-            vlm_escalation_budget: None,
-            render_admission_hook: None,
-            source_name: None,
+            runtime: super::runtime::ExtractionRuntime::default(),
         })
     }
 }
@@ -464,28 +455,22 @@ impl TryFrom<FileExtractionConfigWire> for FileExtractionConfig {
             chunking: w.chunking,
             content_filter: w.content_filter,
             images: w.images,
-            #[cfg(feature = "pdf")]
             pdf_options: w.pdf_options,
             token_reduction: w.token_reduction,
             language_detection: w.language_detection,
             pages: w.pages,
-            #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
             keywords: w.keywords,
             postprocessor: w.postprocessor,
             #[cfg(feature = "html")]
             html_options: w.html_options,
-            #[cfg(feature = "html")]
             html_output: w.html_output,
             result_format: w.result_format,
             output_format: w.output_format,
             include_document_structure: w.include_document_structure,
             strict_parse: w.strict_parse,
-            #[cfg(feature = "layout-types")]
             layout: w.layout,
-            #[cfg(feature = "transcription-types")]
             transcription: w.transcription,
-            timeout_secs: w.timeout_secs,
-            #[cfg(feature = "tree-sitter")]
+            extraction_timeout_secs: w.extraction_timeout_secs,
             tree_sitter: w.tree_sitter,
             structured_extraction: w.structured_extraction,
             url: w.url,
@@ -498,6 +483,17 @@ impl TryFrom<FileExtractionConfigWire> for FileExtractionConfig {
             captioning: w.captioning,
             qr_codes: w.qr_codes,
             spreadsheet_options: w.spreadsheet_options,
+            image_classification: w.image_classification,
+            ocr_near_empty_fallback: w.ocr_near_empty_fallback,
+            ocr_scanned_page_quality_gate: w.ocr_scanned_page_quality_gate,
+            ocr_embedded_images: w.ocr_embedded_images,
+            escape_markdown: w.escape_markdown,
+            table_anchors: w.table_anchors,
+            jupyter_cell_rendering: w.jupyter_cell_rendering,
+            apply_notebook_cell_tags: w.apply_notebook_cell_tags,
+            email: w.email,
+            csv: w.csv,
+            geojson: w.geojson,
             ocr_mode,
             legacy_ocr_switches,
         })

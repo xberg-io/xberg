@@ -4,14 +4,14 @@ title: "Retrieval"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Pick a retrieval mode, generate the vectors it needs, and combine scores yourself — or let Reciprocal Rank Fusion do it for you. See [Retrieval Modes](/concepts/retrieval/) for when to use each primitive. Standalone functions shown below (`embed_texts`, `embed_sparse`, `embed_multi_vector`, `rerank`) are Rust-native entry points; consult each language's [API reference](/reference/) for the exact bound name in that language.
+Pick a retrieval mode, generate the vectors it needs, search them yourself, and merge the rankings. Xberg has no built-in hybrid mode; in Rust, `xberg::rrf_fuse` applies Reciprocal Rank Fusion to the ranked lists your code produced. See [Retrieval Modes](/concepts/retrieval/) for when to use each primitive. Standalone functions shown below (`embed_texts`, `embed_sparse`, `embed_multi_vector`, `rerank`) are Rust-native entry points; consult each language's [API reference](/reference/) for the exact bound name in that language.
 
 ## Dense embeddings
 
-Call `embed_texts` (or `embed_texts_async`) with an `EmbeddingConfig` to get one vector per input string.
+Call `embed_texts` (or `embed_texts_async`) with an `EmbeddingConfig` and an `EmbedRole` to get one vector per input string. The role is `Query` for search queries, `Document` for the texts you search (extraction embeds chunks this way) and `Raw` for text that goes to the model exactly as given.
 
 ```rust
-use xberg::{embed_texts, EmbeddingConfig, EmbeddingModelType};
+use xberg::{embed_texts, EmbedRole, EmbeddingConfig, EmbeddingModelType};
 
 let config = EmbeddingConfig {
     model: EmbeddingModelType::Preset { name: "gte-modernbert-base".to_string() },
@@ -19,13 +19,14 @@ let config = EmbeddingConfig {
 };
 
 let vectors = embed_texts(
-    vec!["first document".to_string(), "second document".to_string()],
+    &["first document".to_string(), "second document".to_string()],
     &config,
+    EmbedRole::Document,
 )?;
 # Ok::<(), xberg::XbergError>(())
 ```
 
-For asymmetric presets (`arctic-embed-m-v2.0`), call `embedding_query_prefix(&config)` and prepend the returned prefix to query text only — document text is embedded verbatim. Symmetric presets return `None`.
+Some presets are trained with an instruction prefix, and the role selects it: `multilingual` prepends `"query: "` or `"passage: "`, and `arctic-embed-m-v2.0` prepends `"query: "` to queries only. Do not add these prefixes yourself. Other presets and custom, LLM and plugin models receive the same text in every role.
 
 Compare two dense vectors by cosine similarity or dot product for ranking. See [Embeddings](/guides/embeddings/) for chunking integration, custom/LLM/plugin model variants, and language-specific examples.
 
@@ -42,7 +43,7 @@ let config = SparseEmbeddingConfig {
 };
 
 let sparse_vectors = embed_sparse(
-    vec!["first document".to_string(), "second document".to_string()],
+    &["first document".to_string(), "second document".to_string()],
     &config,
 )?;
 # Ok::<(), xberg::XbergError>(())
@@ -52,10 +53,10 @@ Score two sparse vectors with a dot product over their shared (overlapping) indi
 
 ## ColBERT late-interaction
 
-Call `embed_multi_vector` (or `embed_multi_vector_async`) with a `LateInteractionConfig`. Set `is_query` to `true` for query text (applies `[Q]` marker insertion and query-augmentation padding) and `false` for document text (`[D]` marker, no padding). Each result is a `MultiVectorEmbedding { num_tokens, dim, data }` — a row-major buffer of per-token vectors.
+Call `embed_multi_vector` (or `embed_multi_vector_async`) with a `LateInteractionConfig` and an `EmbedRole`. `Query` inserts the `[Q]` marker and applies query-augmentation padding, `Document` inserts the `[D]` marker, and `Raw` does neither. Each result is a `MultiVectorEmbedding { num_tokens, dim, data }` — a row-major buffer of per-token vectors.
 
 ```rust
-use xberg::{embed_multi_vector, LateInteractionConfig, LateInteractionModelType, max_sim_score};
+use xberg::{embed_multi_vector, EmbedRole, LateInteractionConfig, LateInteractionModelType, max_sim_score};
 
 let config = LateInteractionConfig {
     model: LateInteractionModelType::Preset { name: "gte-moderncolbert".to_string() },
@@ -63,14 +64,14 @@ let config = LateInteractionConfig {
 };
 
 let query_mv = &embed_multi_vector(
-    vec!["how to train a dog".to_string()],
+    &["how to train a dog".to_string()],
     &config,
-    true,
+    EmbedRole::Query,
 )?[0];
 let doc_mv = &embed_multi_vector(
-    vec!["dog training requires patience".to_string()],
+    &["dog training requires patience".to_string()],
     &config,
-    false,
+    EmbedRole::Document,
 )?[0];
 
 let score = max_sim_score(query_mv, doc_mv);
@@ -93,7 +94,7 @@ let config = RerankerConfig {
 
 let results = rerank(
     "how to train a dog".to_string(),
-    candidate_documents,
+    &candidate_documents,
     &config,
 )?;
 # Ok::<(), xberg::XbergError>(())
@@ -101,24 +102,43 @@ let results = rerank(
 
 See [Reranking](/guides/reranking/) for the full preset catalog, custom HuggingFace models, and Python/TypeScript/Go/Java examples.
 
-## Hybrid retrieval (manual RRF)
+## Hybrid retrieval (reciprocal rank fusion)
 
-Xberg's embedding, sparse, and late-interaction primitives are unopinionated about storage — bring your own vector index, inverted index, or database. To combine dense, full-text, and sparse rankings into one result set, apply Reciprocal Rank Fusion yourself over each arm's ranked candidate list:
+Xberg's embedding, sparse, and late-interaction primitives are unopinionated about storage — bring your own vector index, inverted index, or database. To combine dense, full-text, and sparse rankings into one result set, run each search yourself and apply Reciprocal Rank Fusion over each arm's ranked candidate list.
+
+In Rust, `xberg::rrf_fuse(ranked: &[&[usize]], k: f64)` merges those lists. It takes item indices, best first, such as positions in your chunk list, and returns `(index, score)` pairs, highest score first and ties by ascending index:
+
+```rust
+use xberg::rrf_fuse;
+
+let dense: &[usize] = &[3, 1, 7]; // from cosine similarity over dense vectors
+let sparse: &[usize] = &[1, 9, 3]; // from sparse dot product
+let fulltext: &[usize] = &[1, 3, 2]; // from your full-text index
+
+let fused = rrf_fuse(&[dense, sparse, fulltext], 60.0)?;
+let top_k: Vec<usize> = fused.iter().take(10).map(|&(index, _)| index).collect();
+# Ok::<(), xberg::XbergError>(())
+```
+
+The language bindings do not export `rrf_fuse`. In Python, a few lines compute the same scores over your own document ids:
 
 ```python
-def rrf_fuse(ranked_lists: list[list[str]], k: int = 60) -> dict[str, float]:
+def reciprocal_rank_scores(ranked_lists: list[list[str]], k: int = 60) -> dict[str, float]:
     """ranked_lists: one ranked list of document ids per retrieval arm."""
     scores: dict[str, float] = {}
     for ranked_ids in ranked_lists:
+        seen: set[str] = set()
         for rank, doc_id in enumerate(ranked_ids):
-            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank + 1)
+            if doc_id not in seen:
+                seen.add(doc_id)
+                scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank + 1)
     return scores
 
 dense_ranked = ["doc3", "doc1", "doc7"]      # from cosine similarity over dense vectors
 sparse_ranked = ["doc1", "doc9", "doc3"]     # from sparse dot product
 fulltext_ranked = ["doc1", "doc3", "doc2"]   # from your full-text index
 
-fused = rrf_fuse([dense_ranked, sparse_ranked, fulltext_ranked])
+fused = reciprocal_rank_scores([dense_ranked, sparse_ranked, fulltext_ranked])
 top_k = sorted(fused, key=fused.get, reverse=True)[:10]
 ```
 

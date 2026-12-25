@@ -243,12 +243,12 @@ fn single_file_tesseract_override_is_none_for_non_tesseract_backend() {
 
 #[test]
 fn single_file_tesseract_override_synthesizes_config_json_for_cli_only_ocr() {
-    // BLOCKER 1 regression: OCR enabled purely via `--ocr true` (e.g. `request_args_from`'s
+    // BLOCKER 1 regression: OCR enabled purely via `--ocr` (e.g. `request_args_from`'s
     // force-OCR upgrade path for an adapter whose base `--config-json` carries no `ocr` key
     // at all — see `forced_ocr_adds_cli_ocr_for_native_xberg_config`) must still get its
     // result cache disabled through the request-level `use_cache`, not just its language
     // forwarded via `--ocr-language`.
-    let args = vec!["--ocr".to_string(), "true".to_string()];
+    let args = vec!["--ocr".to_string()];
 
     let rewritten =
         apply_tesseract_ocr_override_to_args(&args, Some("deu")).expect("CLI-only tesseract OCR must be rewritten");
@@ -271,15 +271,13 @@ fn single_file_tesseract_override_synthesizes_config_json_for_cli_only_ocr() {
 #[test]
 fn single_file_tesseract_override_rewrites_config_json_with_no_preexisting_ocr_key() {
     // BLOCKER 1 regression: the base `--config-json` (e.g. the native benchmark config)
-    // has no `ocr` key at all, but `--ocr true` was force-upgraded in; the existing
+    // has no `ocr` key at all, but `--ocr` was force-upgraded in; the existing
     // `use_cache` field must survive the rewrite alongside the new materialized `ocr` key.
     let args = vec![
         "--config-json".to_string(),
         r#"{"extraction_timeout_secs":7140,"use_cache":false}"#.to_string(),
         "--ocr".to_string(),
-        "true".to_string(),
         "--force-ocr".to_string(),
-        "true".to_string(),
     ];
 
     let rewritten = apply_tesseract_ocr_override_to_args(&args, None).expect("CLI-only tesseract OCR to rewrite");
@@ -326,7 +324,6 @@ fn forced_ocr_without_nested_config_keeps_tesseract_config_implicit() {
         r#"{"use_cache":false}"#.to_string(),
         "--ocr".to_string(),
         "--force-ocr".to_string(),
-        "true".to_string(),
     ];
     let ocr = effective_ocr_config_from_args(&args).expect("forced Tesseract OCR config");
 
@@ -368,7 +365,6 @@ fn paddle_file_config_receives_fixture_language_without_tesseract_config() {
 fn paddle_single_file_receives_fixture_language() {
     let args = vec![
         "--ocr".to_string(),
-        "true".to_string(),
         "--ocr-backend".to_string(),
         "paddle-ocr".to_string(),
     ];
@@ -383,7 +379,6 @@ fn paddle_single_file_receives_fixture_language() {
 fn tesseract_single_file_language_forwarding_is_unchanged() {
     let args = vec![
         "--ocr".to_string(),
-        "true".to_string(),
         "--ocr-backend".to_string(),
         "tesseract".to_string(),
     ];
@@ -399,18 +394,17 @@ fn tesseract_single_file_language_forwarding_is_unchanged() {
 }
 
 #[test]
-fn forced_ocr_upgrades_xberg_boolean_args() {
+fn forced_ocr_upgrades_xberg_off_switches() {
     let adapter = SubprocessAdapter::new(
         "xberg-markdown-baseline",
         "echo",
-        vec!["--ocr".to_string(), "false".to_string()],
+        vec!["--no-ocr".to_string(), "--no-force-ocr".to_string()],
         vec![],
         vec!["pdf".to_string()],
     );
 
     let args = adapter.request_args(true);
-    assert_eq!(&args[..2], ["--ocr", "true"]);
-    assert!(args.windows(2).any(|pair| pair == ["--force-ocr", "true"]));
+    assert_eq!(&args[..2], ["--ocr", "--force-ocr"]);
 }
 
 #[test]
@@ -428,7 +422,7 @@ fn forced_ocr_preserves_enabled_xberg_json_config_without_cli_ocr_override() {
     let args = adapter.request_args(true);
     assert_eq!(args[1], config);
     assert!(!args.iter().any(|arg| arg == "--ocr"));
-    assert!(args.windows(2).any(|pair| pair == ["--force-ocr", "true"]));
+    assert!(args.iter().any(|arg| arg == "--force-ocr"));
 }
 
 #[test]
@@ -442,7 +436,7 @@ fn forced_ocr_adds_force_flag_to_xberg_json_ocr_config() {
     );
 
     let args = adapter.request_args(true);
-    assert!(args.windows(2).any(|pair| pair == ["--force-ocr", "true"]));
+    assert!(args.iter().any(|arg| arg == "--force-ocr"));
 }
 
 #[test]
@@ -453,17 +447,16 @@ fn forced_ocr_upgrades_explicit_xberg_cli_override_despite_json_config() {
         vec![
             "--config-json".to_string(),
             r#"{"ocr":{"enabled":true}}"#.to_string(),
-            "--ocr".to_string(),
-            "false".to_string(),
+            "--no-ocr".to_string(),
         ],
         vec![],
         vec!["pdf".to_string()],
     );
 
     let args = adapter.request_args(true);
-    let ocr_index = args.iter().position(|arg| arg == "--ocr").unwrap();
-    assert_eq!(args[ocr_index + 1], "true");
-    assert!(args.windows(2).any(|pair| pair == ["--force-ocr", "true"]));
+    assert!(args.iter().any(|arg| arg == "--ocr"));
+    assert!(!args.iter().any(|arg| arg == "--no-ocr"));
+    assert!(args.iter().any(|arg| arg == "--force-ocr"));
 }
 
 #[test]
@@ -478,7 +471,7 @@ fn forced_ocr_adds_cli_ocr_for_native_xberg_config() {
 
     let args = adapter.request_args(true);
     assert!(args.iter().any(|arg| arg == "--ocr"));
-    assert!(args.windows(2).any(|pair| pair == ["--force-ocr", "true"]));
+    assert!(args.iter().any(|arg| arg == "--force-ocr"));
 }
 
 #[test]
@@ -493,7 +486,7 @@ fn forced_ocr_uses_existing_behavior_for_malformed_xberg_config_json() {
 
     let args = adapter.request_args(true);
     assert!(args.iter().any(|arg| arg == "--ocr"));
-    assert!(args.windows(2).any(|pair| pair == ["--force-ocr", "true"]));
+    assert!(args.iter().any(|arg| arg == "--force-ocr"));
 }
 
 mod auto_ocr_force_ocr {

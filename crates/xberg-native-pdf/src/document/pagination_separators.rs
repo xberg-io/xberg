@@ -156,7 +156,8 @@ impl PdfDocument {
     pub(super) fn separator_operators(&self, page: &HashMap<String, Object>) -> Option<Vec<Operator>> {
         let content = self.complete_separator_content(page)?;
         let mut operators = Vec::new();
-        let complete = visit_strict_content_stream(&content, MAX_SEPARATOR_OPERATORS, |operator| {
+        let limits = self.limits();
+        let complete = visit_strict_content_stream(&content, MAX_SEPARATOR_OPERATORS, limits, |operator| {
             operators.push(operator);
             true
         });

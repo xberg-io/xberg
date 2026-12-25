@@ -99,7 +99,7 @@ function buildExtractionConfig(outputFormat: XbergOutputFormat, options: IDataOb
   }
   if (options.enableChunking === true) {
     config.chunking = {
-      maxCharacters: (options.chunkSize as number) || DEFAULT_CHUNK_SIZE,
+      maxSize: (options.chunkSize as number) || DEFAULT_CHUNK_SIZE,
       overlap: (options.chunkOverlap as number) ?? DEFAULT_CHUNK_OVERLAP,
     };
   }

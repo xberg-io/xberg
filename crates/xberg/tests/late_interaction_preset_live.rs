@@ -56,9 +56,9 @@ fn colbert_small_v1_multi_vector_embeds() {
         ..Default::default()
     };
     let out = xberg::embed_multi_vector(
-        vec!["the quick brown fox jumps over the lazy dog".to_string()],
+        &["the quick brown fox jumps over the lazy dog".to_string()],
         &config,
-        false,
+        xberg::EmbedRole::Document,
     )
     .expect("late-interaction embed must succeed");
 
@@ -100,12 +100,16 @@ fn colbert_small_v1_query_augmentation_pads_query_not_document() {
         ..Default::default()
     };
 
-    let query_out = xberg::embed_multi_vector(vec!["what is a late-interaction retriever".to_string()], &config, true)
-        .unwrap_or_else(|e| panic!("colbert query embed failed: {e}"));
-    let doc_out = xberg::embed_multi_vector(
-        vec!["ColBERT scores documents with the MaxSim late-interaction operator".to_string()],
+    let query_out = xberg::embed_multi_vector(
+        &["what is a late-interaction retriever".to_string()],
         &config,
-        false,
+        xberg::EmbedRole::Query,
+    )
+    .unwrap_or_else(|e| panic!("colbert query embed failed: {e}"));
+    let doc_out = xberg::embed_multi_vector(
+        &["ColBERT scores documents with the MaxSim late-interaction operator".to_string()],
+        &config,
+        xberg::EmbedRole::Document,
     )
     .unwrap_or_else(|e| panic!("colbert document embed failed: {e}"));
 
@@ -181,9 +185,9 @@ fn gte_moderncolbert_multi_vector_embeds() {
         ..Default::default()
     };
     let out = xberg::embed_multi_vector(
-        vec!["the quick brown fox jumps over the lazy dog".to_string()],
+        &["the quick brown fox jumps over the lazy dog".to_string()],
         &config,
-        false,
+        xberg::EmbedRole::Document,
     )
     .expect("late-interaction embed must succeed");
 

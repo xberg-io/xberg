@@ -14,9 +14,10 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use super::boundaries::PageIndex;
 #[cfg(feature = "chunking-tokenizers")]
-use super::builder::TokenizerBackendSizer;
+use super::builder::{TokenizerBackendSizer, load_sizing_tokenizer};
 use super::builder::{
-    build_chunk_config, build_chunks, resolve_token_counter, tokenizer_failure_mark, tokenizer_failure_since,
+    build_chunk_config, build_chunks, number_chunks, resolve_token_counter, tokenizer_failure_mark,
+    tokenizer_failure_since,
 };
 use super::classifier::classify_chunk;
 use super::config::{ChunkerType, ChunkingConfig, ChunkingResult, TableChunkingMode};
@@ -289,9 +290,9 @@ fn chunk_with_configured_sizing(
 }
 
 /// Chunk texts, with the sizes the splitter measured for them when `config.sizing` is a tokenizer.
-type SplitChunks<'a> = (Vec<&'a str>, Option<Vec<usize>>);
+pub(crate) type SplitChunks<'a> = (Vec<&'a str>, Option<Vec<usize>>);
 
-fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<SplitChunks<'a>> {
+pub(crate) fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<SplitChunks<'a>> {
     Ok(match &config.sizing {
         #[cfg(feature = "chunking-tokenizers")]
         crate::core::config::ChunkSizing::Tokenizer { model, .. } => {
@@ -306,17 +307,7 @@ fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<Sp
                     .map_err(|e| crate::XbergError::validation(format!("Invalid chunking configuration: {}", e)))?;
                 split_with_config_sized(text, &config.chunker_type, chunk_config)
             } else {
-                let tokenizer = super::tokenizer_cache::get_or_init_tokenizer(model).map_err(|e| match e {
-                    crate::XbergError::Validation { message, source } => crate::XbergError::Validation {
-                        message: format!(
-                            "{message}. No tokenizer backend is registered under '{model}' either; \
-                             use a HuggingFace model id, or register your own tokenizer with \
-                             register_tokenizer_backend."
-                        ),
-                        source,
-                    },
-                    other => other,
-                })?;
+                let tokenizer = load_sizing_tokenizer(model)?;
                 let chunk_config = ChunkConfig::new(ChunkCapacity::new(config.max_size))
                     .with_sizer(tokenizer)
                     .with_overlap(config.overlap)
@@ -580,11 +571,7 @@ fn inject_table_headers(
                 content_changed.remove(idx);
             }
         }
-        let total = chunks.len();
-        for (idx, chunk) in chunks.iter_mut().enumerate() {
-            chunk.metadata.chunk_index = idx;
-            chunk.metadata.total_chunks = total;
-        }
+        number_chunks(chunks);
     }
 }
 

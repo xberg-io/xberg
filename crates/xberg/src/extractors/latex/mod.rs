@@ -13,11 +13,9 @@
 //!
 //! Requires the `office` feature.
 
-mod commands;
 mod environments;
 pub(crate) use environments::is_math_environment;
 mod metadata;
-mod parser;
 mod utilities;
 
 use crate::Result;
@@ -29,12 +27,10 @@ use crate::types::internal::InternalDocument;
 use crate::types::internal::{RelationshipKind, RelationshipTarget};
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::uri::ExtractedUri;
-use crate::types::{Metadata, Table};
 use async_trait::async_trait;
 
 use std::sync::LazyLock;
 
-use parser::LatexParser;
 use utilities::{collect_environment, extract_env_name, extract_heading_title};
 
 /// Heading command → level map for documents that contain `\chapter` commands.
@@ -72,6 +68,13 @@ static HEADING_LEVELS_NO_CHAPTERS: LazyLock<ahash::AHashMap<&'static str, u8>> =
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const LATEX_WARNING_SOURCE: &str = "latex";
 
+/// Deepest nesting of environments, lists or inline commands that is parsed; the source of
+/// anything deeper is kept as written.
+const MAX_LATEX_NESTING: usize = 128;
+
+const LATEX_NESTING_WARNING: &str =
+    "LaTeX markup is nested too deeply; the source of the innermost content was kept as written";
+
 /// LaTeX document extractor
 #[cfg_attr(alef, alef(skip))]
 pub struct LatexExtractor;
@@ -82,10 +85,12 @@ impl LatexExtractor {
         Self
     }
 
-    /// Parse LaTeX content and extract text.
-    pub(crate) fn extract_from_latex(content: &str) -> (String, Metadata, Vec<Table>) {
-        let mut parser = LatexParser::new(content);
-        parser.parse()
+    /// The element texts, metadata and tables of `content`.
+    #[cfg(test)]
+    pub(crate) fn extract_from_latex(content: &str) -> (String, crate::types::Metadata, Vec<crate::types::Table>) {
+        let document = Self::build_internal_document(content, true);
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        (texts.join("\n"), metadata::extract_metadata(content), document.tables)
     }
 
     /// Strip inline LaTeX formatting commands from text, returning the plain text
@@ -93,10 +98,36 @@ impl LatexExtractor {
     ///
     /// Handles: `\textbf`, `\emph`, `\textit`, `\underline`, `\texttt`, `\href`.
     fn strip_inline_commands(input: &str) -> (String, Vec<TextAnnotation>) {
-        Self::strip_inline_commands_with_symbols(input, true)
+        Self::strip_inline_commands_with_symbols(input, true, 0, &mut false)
     }
 
-    fn strip_inline_commands_with_symbols(input: &str, decode_symbols: bool) -> (String, Vec<TextAnnotation>) {
+    /// [`Self::strip_inline_commands`] that records on `b` when the nesting limit was reached.
+    fn strip_inline_commands_into(b: &mut InternalDocumentBuilder, input: &str) -> (String, Vec<TextAnnotation>) {
+        let mut too_deep = false;
+        let stripped = Self::strip_inline_commands_with_symbols(input, true, 0, &mut too_deep);
+        if too_deep {
+            Self::warn_nesting(b);
+        }
+        stripped
+    }
+
+    fn warn_nesting(b: &mut InternalDocumentBuilder) {
+        b.add_warning(crate::core::diagnostics::warning(
+            LATEX_WARNING_SOURCE,
+            LATEX_NESTING_WARNING,
+        ));
+    }
+
+    fn strip_inline_commands_with_symbols(
+        input: &str,
+        decode_symbols: bool,
+        depth: usize,
+        too_deep: &mut bool,
+    ) -> (String, Vec<TextAnnotation>) {
+        if depth >= MAX_LATEX_NESTING {
+            *too_deep = true;
+            return (input.to_string(), Vec::new());
+        }
         let resolved = if decode_symbols {
             utilities::resolve_text_symbols(input)
         } else {
@@ -118,7 +149,7 @@ impl LatexExtractor {
                         (content, Vec::new())
                     } else {
                         let decode_inner = decode_symbols && !input[pos..].starts_with("\\url{");
-                        Self::strip_inline_commands_with_symbols(&content, decode_inner)
+                        Self::strip_inline_commands_with_symbols(&content, decode_inner, depth + 1, too_deep)
                     };
                     output.push_str(&inner_text);
                     let end = output.len() as u32;
@@ -142,7 +173,8 @@ impl LatexExtractor {
 
                 if let Some((plain, consumed)) = Self::try_skip_unknown_command(&input[pos..]) {
                     if !plain.is_empty() {
-                        let (inner_text, inner_anns) = Self::strip_inline_commands_with_symbols(&plain, decode_symbols);
+                        let (inner_text, inner_anns) =
+                            Self::strip_inline_commands_with_symbols(&plain, decode_symbols, depth + 1, too_deep);
                         let start = output.len() as u32;
                         output.push_str(&inner_text);
                         for mut ann in inner_anns {
@@ -531,6 +563,7 @@ impl LatexExtractor {
             &*HEADING_LEVELS_NO_CHAPTERS
         };
 
+        let macros = utilities::defined_macros(source);
         let mut metadata_entries: Vec<(String, String)> = Vec::new();
         for &cmd in &["title", "author", "date"] {
             if let Some(raw) = utilities::extract_braced_raw(source, cmd)
@@ -554,6 +587,16 @@ impl LatexExtractor {
             }
             if !is_plain_tex && trimmed.contains("\\begin{document}") {
                 in_document = true;
+
+                // A document opened and closed on one line holds its body between the two.
+                let body = trimmed
+                    .split_once("\\begin{document}")
+                    .and_then(|(_, rest)| rest.split_once("\\end{document}"));
+                if let Some((body, _)) = body {
+                    Self::build_internal_body(&mut b, &[body], heading_map, &macros, inject_placeholders, 1);
+                    break;
+                }
+
                 i += 1;
                 continue;
             }
@@ -573,18 +616,19 @@ impl LatexExtractor {
                         let ordered = env_name == "enumerate";
                         let (env_content, new_i) = collect_environment(&lines, i, &env_name);
                         b.push_list(ordered);
-                        Self::build_internal_list_items(&mut b, &env_content, ordered);
+                        Self::build_internal_list_items(&mut b, &env_content, ordered, 1);
                         b.end_list();
                         i = new_i;
                         continue;
                     }
                     "tabular" | "longtable" | "tabularx" | "tabulary" => {
                         let (env_content, new_i) = collect_environment(&lines, i, &env_name);
-                        let cells = Self::parse_tabular_cells(&env_content);
+                        let cells = utilities::split_table_rows(&env_content, &macros);
                         if !cells.is_empty() {
                             let caption = Self::extract_caption(&env_content);
                             let label = Self::extract_label(&env_content);
-                            let idx = b.push_table_from_cells(&cells, None, None);
+                            let has_header = Self::declares_header(&env_name, &env_content);
+                            let idx = b.push_table_from_cells_with_header(&cells, has_header, None, None, None);
                             if let Some(lbl) = label {
                                 b.set_anchor(idx, &lbl);
                             }
@@ -600,15 +644,8 @@ impl LatexExtractor {
                         let (env_content, new_i) = collect_environment(&lines, i, "table");
                         let caption = Self::extract_caption(&env_content);
                         let label = Self::extract_label(&env_content);
-                        let end_tag = "\\end{tabular}";
-                        if env_content.contains("\\begin{tabular}")
-                            && let Some(start) = env_content.find("\\begin{tabular}")
-                            && let Some(end) = env_content.find(end_tag)
-                        {
-                            let tabular_content = &env_content[start..end + end_tag.len()];
-                            let inner_lines: Vec<&str> = tabular_content.lines().collect();
-                            let (inner_content, _) = collect_environment(&inner_lines, 0, "tabular");
-                            let cells = Self::parse_tabular_cells(&inner_content);
+                        if let Some(inner_content) = utilities::captioned_tabular_body(&env_content) {
+                            let cells = utilities::split_table_rows(&inner_content, &macros);
                             if !cells.is_empty() {
                                 let idx = b.push_table_from_cells(&cells, None, None);
                                 if let Some(lbl) = label {
@@ -686,7 +723,7 @@ impl LatexExtractor {
                         let (env_content, new_i) = collect_environment(&lines, i, &env_name);
                         b.push_quote_start();
                         let inner_lines: Vec<&str> = env_content.lines().collect();
-                        Self::build_internal_body(&mut b, &inner_lines, heading_map, inject_placeholders);
+                        Self::build_internal_body(&mut b, &inner_lines, heading_map, &macros, inject_placeholders, 1);
                         b.push_quote_end();
                         i = new_i;
                         continue;
@@ -696,7 +733,7 @@ impl LatexExtractor {
                         for line in env_content.lines() {
                             let line_trimmed = line.trim();
                             if !line_trimmed.is_empty() {
-                                let (text, annotations) = Self::strip_inline_commands(line_trimmed);
+                                let (text, annotations) = Self::strip_inline_commands_into(&mut b, line_trimmed);
                                 if !text.is_empty() {
                                     b.push_paragraph(&text, annotations, None, None);
                                 }
@@ -712,7 +749,14 @@ impl LatexExtractor {
                             b.push_paragraph("---", vec![], None, None);
                         } else {
                             let inner_lines: Vec<&str> = env_content.lines().collect();
-                            Self::build_internal_body(&mut b, &inner_lines, heading_map, inject_placeholders);
+                            Self::build_internal_body(
+                                &mut b,
+                                &inner_lines,
+                                heading_map,
+                                &macros,
+                                inject_placeholders,
+                                1,
+                            );
                         }
                         i = new_i;
                         continue;
@@ -720,7 +764,7 @@ impl LatexExtractor {
                     _ => {
                         let (env_content, new_i) = collect_environment(&lines, i, &env_name);
                         let inner_lines: Vec<&str> = env_content.lines().collect();
-                        Self::build_internal_body(&mut b, &inner_lines, heading_map, inject_placeholders);
+                        Self::build_internal_body(&mut b, &inner_lines, heading_map, &macros, inject_placeholders, 1);
                         i = new_i;
                         continue;
                     }
@@ -732,7 +776,11 @@ impl LatexExtractor {
             i += 1;
         }
 
-        b.build()
+        let mut doc = b.build();
+        let mut warned = false;
+        doc.processing_warnings
+            .retain(|warning| warning.message != LATEX_NESTING_WARNING || !std::mem::replace(&mut warned, true));
+        doc
     }
 
     /// Process body lines (shared between top-level and recursive calls for environments like quote).
@@ -740,8 +788,19 @@ impl LatexExtractor {
         b: &mut InternalDocumentBuilder,
         lines: &[&str],
         heading_map: &ahash::AHashMap<&'static str, u8>,
+        macros: &utilities::DefinedMacros,
         inject_placeholders: bool,
+        depth: usize,
     ) {
+        if depth > MAX_LATEX_NESTING {
+            let rest = lines.join("\n");
+            if !rest.trim().is_empty() {
+                b.push_paragraph(rest.trim(), vec![], None, None);
+                Self::warn_nesting(b);
+            }
+            return;
+        }
+
         let mut i = 0;
         while i < lines.len() {
             let trimmed = lines[i].trim();
@@ -754,18 +813,19 @@ impl LatexExtractor {
                         let ordered = env_name == "enumerate";
                         let (env_content, new_i) = collect_environment(lines, i, &env_name);
                         b.push_list(ordered);
-                        Self::build_internal_list_items(b, &env_content, ordered);
+                        Self::build_internal_list_items(b, &env_content, ordered, depth + 1);
                         b.end_list();
                         i = new_i;
                         continue;
                     }
                     "tabular" | "longtable" | "tabularx" | "tabulary" => {
                         let (env_content, new_i) = collect_environment(lines, i, &env_name);
-                        let cells = Self::parse_tabular_cells(&env_content);
+                        let cells = utilities::split_table_rows(&env_content, macros);
                         if !cells.is_empty() {
                             let caption = Self::extract_caption(&env_content);
                             let label = Self::extract_label(&env_content);
-                            let idx = b.push_table_from_cells(&cells, None, None);
+                            let has_header = Self::declares_header(&env_name, &env_content);
+                            let idx = b.push_table_from_cells_with_header(&cells, has_header, None, None, None);
                             if let Some(lbl) = label {
                                 b.set_anchor(idx, &lbl);
                             }
@@ -799,7 +859,7 @@ impl LatexExtractor {
                         let (env_content, new_i) = collect_environment(lines, i, &env_name);
                         b.push_quote_start();
                         let inner_lines: Vec<&str> = env_content.lines().collect();
-                        Self::build_internal_body(b, &inner_lines, heading_map, inject_placeholders);
+                        Self::build_internal_body(b, &inner_lines, heading_map, macros, inject_placeholders, depth + 1);
                         b.push_quote_end();
                         i = new_i;
                         continue;
@@ -811,7 +871,14 @@ impl LatexExtractor {
                             b.push_paragraph("---", vec![], None, None);
                         } else {
                             let inner_lines: Vec<&str> = env_content.lines().collect();
-                            Self::build_internal_body(b, &inner_lines, heading_map, inject_placeholders);
+                            Self::build_internal_body(
+                                b,
+                                &inner_lines,
+                                heading_map,
+                                macros,
+                                inject_placeholders,
+                                depth + 1,
+                            );
                         }
                         i = new_i;
                         continue;
@@ -819,7 +886,7 @@ impl LatexExtractor {
                     _ => {
                         let (env_content, new_i) = collect_environment(lines, i, &env_name);
                         let inner_lines: Vec<&str> = env_content.lines().collect();
-                        Self::build_internal_body(b, &inner_lines, heading_map, inject_placeholders);
+                        Self::build_internal_body(b, &inner_lines, heading_map, macros, inject_placeholders, depth + 1);
                         i = new_i;
                         continue;
                     }
@@ -1055,7 +1122,7 @@ impl LatexExtractor {
                         Self::collect_heading_source(trimmed, lines, *i, cmd_name)
                 {
                     if let Some(title) = extract_heading_title(&heading_source, cmd_name) {
-                        let (title_text, title_anns) = Self::strip_inline_commands(&title);
+                        let (title_text, title_anns) = Self::strip_inline_commands_into(b, &title);
                         let idx = b.push_heading(level, &title_text, None, None);
                         if !title_anns.is_empty() {
                             for ann in &title_anns {
@@ -1138,7 +1205,7 @@ impl LatexExtractor {
 
         let line_text = line_text.trim();
         if !line_text.is_empty() {
-            let (text, annotations) = Self::strip_inline_commands(line_text);
+            let (text, annotations) = Self::strip_inline_commands_into(b, line_text);
             let text = text.trim();
             if !text.is_empty() {
                 for ann in &annotations {
@@ -1198,7 +1265,15 @@ impl LatexExtractor {
     }
 
     /// Build list items for InternalDocument.
-    fn build_internal_list_items(b: &mut InternalDocumentBuilder, content: &str, ordered: bool) {
+    fn build_internal_list_items(b: &mut InternalDocumentBuilder, content: &str, ordered: bool, depth: usize) {
+        if depth > MAX_LATEX_NESTING {
+            if !content.trim().is_empty() {
+                b.push_list_item(content.trim(), ordered, vec![], None, None);
+                Self::warn_nesting(b);
+            }
+            return;
+        }
+
         let all_lines: Vec<&str> = content.lines().collect();
         let mut i = 0;
 
@@ -1213,7 +1288,7 @@ impl LatexExtractor {
                 let nested_ordered = env_name == "enumerate";
                 let (env_content, new_i) = collect_environment(&all_lines, i, &env_name);
                 b.push_list(nested_ordered);
-                Self::build_internal_list_items(b, &env_content, nested_ordered);
+                Self::build_internal_list_items(b, &env_content, nested_ordered, depth + 1);
                 b.end_list();
                 i = new_i;
                 continue;
@@ -1260,7 +1335,7 @@ impl LatexExtractor {
 
                 let text = item_parts.join(" ");
                 if !text.is_empty() {
-                    let (stripped, annotations) = Self::strip_inline_commands(&text);
+                    let (stripped, annotations) = Self::strip_inline_commands_into(b, &text);
                     let stripped = stripped.trim();
                     if !stripped.is_empty() {
                         b.push_list_item(stripped, ordered, annotations, None, None);
@@ -1273,31 +1348,10 @@ impl LatexExtractor {
         }
     }
 
-    /// Parse table cells from `tabular`, `longtable`, `tabularx`, or
-    /// `tabulary` environment content.
-    ///
-    /// All four environments share the same `&`-separated cell / `\\`-terminated
-    /// row grid; they differ only in their column-spec argument syntax (already
-    /// stripped out by [`collect_environment`]) and in `longtable`'s extra
-    /// page-break markers (`\endhead`, `\endfoot`, ...), which are skipped via
-    /// [`utilities::is_table_structural_line`].
-    fn parse_tabular_cells(content: &str) -> Vec<Vec<String>> {
-        let mut rows = Vec::new();
-        for line in content.lines() {
-            let trimmed = line.trim();
-            if utilities::is_table_structural_line(trimmed) {
-                continue;
-            }
-            let row_str = trimmed.replace("\\\\", "").replace("\\hline", "");
-            let cells: Vec<String> = utilities::split_table_cells(&row_str)
-                .into_iter()
-                .map(|s| s.trim().replace("\\&", "&"))
-                .collect();
-            if cells.iter().any(|cell| !cell.is_empty()) {
-                rows.push(cells);
-            }
-        }
-        rows
+    /// Whether a table may have a header row. Only `longtable` has markup for one, so any other
+    /// environment keeps the default.
+    fn declares_header(env_name: &str, content: &str) -> bool {
+        env_name != "longtable" || content.contains("\\endhead") || content.contains("\\endfirsthead")
     }
 
     /// Extract language from code environment options.
@@ -1347,14 +1401,6 @@ impl Plugin for LatexExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Native Rust LaTeX document extractor with metadata and table support"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -1375,7 +1421,7 @@ impl InternalDocumentExtractor for LatexExtractor {
             .map(|img| img.inject_placeholders)
             .unwrap_or(true);
         let latex_str = String::from_utf8_lossy(content).into_owned();
-        let (_text, metadata, _tables) = Self::extract_from_latex(&latex_str);
+        let metadata = metadata::extract_metadata(&latex_str);
         let mut doc = Self::build_internal_document(&latex_str, inject_placeholders);
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
@@ -1396,8 +1442,12 @@ impl InternalDocumentExtractor for LatexExtractor {
         crate::core::path_resolver::extract_file_with_image_resolution(self, path, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/x-latex", "text/x-tex"]
+        &["application/x-latex"]
     }
 
     fn priority(&self) -> i32 {
@@ -1414,6 +1464,52 @@ mod tests {
         let latex = r#"\title{Hello World}"#;
         let (_, metadata, _) = LatexExtractor::extract_from_latex(latex);
         assert_eq!(metadata.title.as_deref(), Some("Hello World"));
+    }
+
+    #[test]
+    fn should_keep_the_body_of_a_document_written_on_one_line() {
+        let document =
+            LatexExtractor::build_internal_document(r#"\begin{document}\section{Introduction}\end{document}"#, false);
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, ["Introduction"]);
+    }
+
+    #[test]
+    fn should_report_no_header_row_for_a_longtable_without_a_head() {
+        let latex = "\\begin{document}\n\
+            \\begin{longtable}{l}\na \\\\\n\\endhead\nb \\\\\n\\end{longtable}\n\
+            \\begin{longtable}{l}\nc \\\\\nd \\\\\n\\end{longtable}\n\
+            \\begin{tabular}{l}\ne \\\\\n\\end{tabular}\n\
+            \\end{document}";
+
+        let document = LatexExtractor::build_internal_document(latex, false);
+        let headers: Vec<bool> = document.tables.iter().map(|table| table.has_header).collect();
+
+        assert_eq!(headers, [true, false, true]);
+    }
+
+    #[test]
+    fn should_keep_empty_cells_in_their_columns() {
+        let content = "item & jan & feb \\\\\nrent &  & 100 \\\\\nfood & 20 & \\\\\n & & \\\\\n";
+
+        assert_eq!(
+            utilities::split_table_rows(content, &Default::default()),
+            vec![
+                vec!["item", "jan", "feb"],
+                vec!["rent", "", "100"],
+                vec!["food", "20", ""],
+            ]
+        );
+    }
+
+    #[test]
+    fn should_keep_escaped_ampersands_in_their_cell() {
+        let content = "Johnson \\& Johnson & Research\\& \\\\\n\\& first & last \\\\\n";
+
+        assert_eq!(
+            utilities::split_table_rows(content, &Default::default()),
+            vec![vec!["Johnson & Johnson", "Research&"], vec!["& first", "last"]]
+        );
     }
 
     #[test]
@@ -2025,6 +2121,1215 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
                     RelationshipKind::CitationReference
                 ),
             ]
+        );
+    }
+
+    fn parse_on_a_small_stack(source: String) -> InternalDocument {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || LatexExtractor::build_internal_document(&source, false))
+            .expect("thread must start")
+            .join()
+            .expect("parsing must not overflow the stack")
+    }
+
+    fn assert_kept_with_one_warning(source: String) {
+        let doc = parse_on_a_small_stack(source);
+
+        assert!(
+            doc.elements.iter().any(|element| element.text.contains("INNERMOST")),
+            "the innermost text must be kept"
+        );
+        assert_eq!(latex_warnings(&doc), vec![LATEX_NESTING_WARNING.to_string()]);
+    }
+
+    #[test]
+    fn should_keep_the_source_of_deeply_nested_environments() {
+        let depth = 5_000;
+        assert_kept_with_one_warning(format!(
+            "\\begin{{document}}\n{}INNERMOST\n{}\\end{{document}}\n",
+            "\\begin{quote}\n".repeat(depth),
+            "\\end{quote}\n".repeat(depth)
+        ));
+    }
+
+    #[test]
+    fn should_keep_the_source_of_deeply_nested_lists() {
+        let depth = 5_000;
+        assert_kept_with_one_warning(format!(
+            "\\begin{{document}}\n{}\\item INNERMOST\n{}\\end{{document}}\n",
+            "\\begin{itemize}\n".repeat(depth),
+            "\\end{itemize}\n".repeat(depth)
+        ));
+    }
+
+    #[test]
+    fn should_keep_the_source_of_deeply_nested_inline_commands() {
+        let depth = 5_000;
+        assert_kept_with_one_warning(format!(
+            "\\begin{{document}}\n{}INNERMOST{}\n\\end{{document}}\n",
+            "\\textbf{".repeat(depth),
+            "}".repeat(depth)
+        ));
+    }
+
+    /// Cells of the only table in `source`.
+    fn table_cells_of(source: &str) -> Vec<Vec<String>> {
+        let document = LatexExtractor::build_internal_document(source, false);
+        assert_eq!(document.tables.len(), 1, "one table in {source}");
+        document.tables[0].cells.clone()
+    }
+
+    fn tabular_cells(body: &str) -> Vec<Vec<String>> {
+        table_cells_of(&format!(
+            "\\begin{{document}}\n\\begin{{tabular}}{{lll}}\n{body}\n\\end{{tabular}}\n\\end{{document}}"
+        ))
+    }
+
+    #[test]
+    fn should_end_table_rows_at_row_breaks_and_not_at_source_lines() {
+        assert_eq!(
+            tabular_cells(
+                "Name\n  & 2023\n  & 2024 \\\\\nA & 1 & 2 \\\\ B & 3 & 4 \\\\[2pt] C & 5 & 6 \\\\*\nD & 7 & 8"
+            ),
+            [
+                ["Name", "2023", "2024"],
+                ["A", "1", "2"],
+                ["B", "3", "4"],
+                ["C", "5", "6"],
+                ["D", "7", "8"]
+            ]
+        );
+        for row_break in ["\\tabularnewline", "\\cr", "\\crcr", "\\endline"] {
+            assert_eq!(
+                tabular_cells(&format!("A & 1 {row_break}\nB & 2 {row_break}")),
+                [["A", "1"], ["B", "2"]],
+                "{row_break}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_not_join_a_multiline_column_specification_to_the_first_cell() {
+        for (specification, row) in [
+            ("{\n  l\n  r\n}", "l r }"),
+            ("{@{}l\n  >{\\bfseries}r@{}}", ">{\\bfseries}r@{}}"),
+            ("\n{lr}", "{lr}"),
+            ("[t]\n  {@{}l\n  >{\\bfseries}r@{}}", "{@{}l >{\\bfseries}r@{}}"),
+            ("\n{lr} % columns", "{lr}"),
+            ("\n{\\linewidth}\n{Xr}", "{\\linewidth} {Xr}"),
+            ("\n{\\linewidth} % width\n{Xr}", "{\\linewidth} {Xr}"),
+        ] {
+            assert_eq!(
+                table_cells_of(&format!(
+                    "\\begin{{document}}\n\\begin{{tabular}}{specification}\nName & Qty \\\\\nA & 1 \\\\\n\\end{{tabular}}\n\\end{{document}}"
+                )),
+                [vec![row], vec!["Name", "Qty"], vec!["A", "1"]],
+                "{specification}"
+            );
+        }
+        assert_eq!(tabular_cells("A & 1 \\\\ b} c & 2 \\\\"), [["A", "1"], ["b} c", "2"]]);
+        assert_eq!(tabular_cells("A & b} c \\\\"), [["A", "b} c"]]);
+    }
+
+    #[test]
+    fn should_not_read_a_group_in_a_cell_as_a_column_specification() {
+        for (row, first) in [
+            ("{Name}\n& Qty", "{Name}"),
+            ("{Long} name & Qty", "{Long} name"),
+            ("{\\bf Long}\nname & Qty", "{\\bf Long} name"),
+            ("{\\bf Long} {x}\nname & Qty", "{\\bf Long} {x} name"),
+            ("Long\n{x}\nname & Qty", "Long {x} name"),
+            ("{Long {x}\nname} & Qty", "{Long {x} name}"),
+            (
+                "{\\bf Long}\n\\begin{tabular}\n{l}\nname\\end{tabular} & Qty",
+                "{\\bf Long} \\begin{tabular} {l} name\\end{tabular}",
+            ),
+        ] {
+            assert_eq!(tabular_cells(&format!("{row} \\\\")), [[first, "Qty"]], "{row}");
+        }
+        assert_eq!(
+            tabular_cells("A & 1 \\\\\n{x}\nb & 2 \\\\"),
+            [["A", "1"], ["{x} b", "2"]]
+        );
+        assert_eq!(tabular_cells("A & {x}\nb \\\\"), [["A", "{x} b"]]);
+    }
+
+    #[test]
+    fn should_keep_the_text_after_a_figure_whose_url_wraps() {
+        let figure =
+            "\\begin{figure}\n\\includegraphics{plot.png}\nSee \\url{https://example.test/a\nnext%20b} \\end{figure}";
+        let source = format!("\\begin{{document}}\n{figure}\n\nAfter.\n\\end{{document}}");
+        let document = LatexExtractor::build_internal_document(&source, false);
+        assert!(document.elements.iter().any(|e| e.text == "After."));
+        assert!(LatexExtractor::extract_from_latex(&source).0.contains("After."));
+
+        // A literal argument that is never closed ends at the blank line.
+        let source = "\\begin{document}\n\\begin{quote}\nSee \\url{a\n\nText % \\end{quote}\nLast.\n\\end{quote}\n\nAfter.\n\\end{document}";
+        let document = LatexExtractor::build_internal_document(source, false);
+        assert!(document.elements.iter().any(|e| e.text == "After."));
+    }
+
+    #[test]
+    fn should_read_a_literal_argument_that_starts_on_the_next_line() {
+        for command in [
+            "\\url\n{a%20b}",
+            "\\url \n  {a%20b}",
+            "\\url\n|a%20b|",
+            "\\verb\n|a%20b|",
+            "\\href\n{a%20b}{link}",
+            "\\lstinline\n[language=C]\n{a%b}",
+            "\\Verb*\n{a%b}",
+            "\\mintinline\n{c}\n{a%b}",
+        ] {
+            let source = format!(
+                "\\begin{{document}}\n\\begin{{figure}}\n\\includegraphics{{plot.png}}\nSee {command} \\end{{figure}}\n\nAfter.\n\\end{{document}}"
+            );
+            let document = LatexExtractor::build_internal_document(&source, false);
+            assert!(document.elements.iter().any(|e| e.text == "After."), "{command}");
+            assert!(
+                LatexExtractor::extract_from_latex(&source).0.contains("After."),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            tabular_cells("A & \\lstinline\n{\\label} \\\\\nB & 2 \\\\"),
+            [["A", "\\lstinline {\\label}"], ["B", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("A & \\verb\n|a & b| \\\\\nB & 2 \\\\"),
+            [["A", "\\verb |a & b|"], ["B", "2"]]
+        );
+        // A blank line ends the command, and a `%` in an option is a comment.
+        for (cell, text) in [
+            ("\\url\n\n{1 % \\end{tabular}\n}", "\\url {1 }"),
+            ("\\lstinline\n\n{1 % \\end{tabular}\n}", "\\lstinline {1 }"),
+            ("\\lstinline[a%b]\nc", "\\lstinline[ac"),
+        ] {
+            assert_eq!(
+                tabular_cells(&format!("A & {cell} \\\\\nB & 2 \\\\")),
+                [["A", text], ["B", "2"]],
+                "{cell}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_read_a_literal_argument_after_an_option_or_comment_that_ends_its_line() {
+        for command in [
+            "\\lstinline[language=C,\nbreaklines]{a%b}",
+            "\\lstinline\n[language=C,\nbreaklines,\ncolumns=flexible]\n{a%b}",
+            "\\lstinline[language=C, % note\nbreaklines]|a%b|",
+            "\\Verb[fontsize=\\small,\nshowspaces]{a%b}",
+            "\\Verb*\n[fontsize=\\small,\nshowspaces]{a%b}",
+            "\\mintinline[fontsize=\\small,\nshowspaces]{c}{a%b}",
+            "\\mintinline{c}%\n{a%b}",
+            "\\href[pdfnewwindow,\nismap]{a%20b}{link}",
+            "\\url%\n{a%20b}",
+            "\\url % note \\end{figure}\n% note\n{a%20b}",
+        ] {
+            let source = format!(
+                "\\begin{{document}}\n\\begin{{figure}}\n\\includegraphics{{plot.png}}\nSee {command} \\end{{figure}}\n\nAfter.\n\\end{{document}}"
+            );
+            let document = LatexExtractor::build_internal_document(&source, false);
+            assert!(document.elements.iter().any(|e| e.text == "After."), "{command}");
+        }
+        assert_eq!(
+            tabular_cells("A & \\lstinline[language=C,\nbreaklines]{a%b} \\\\\nB & 2 \\\\"),
+            [["A", "\\lstinline[language=C, breaklines]{a%b}"], ["B", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_read_an_option_with_brackets_or_braces_inside_before_a_literal_argument() {
+        for option in [
+            "[language={[LaTeX]TeX}]",
+            "[language={[LaTeX]TeX},\nbreaklines]",
+            "[breaklines,\nlanguage={[LaTeX]TeX}]",
+            "[emph={a,\nb},\nbreaklines]",
+            "[emph={a]\n[b}]",
+            "[moredelim=[l]{x},\nbreaklines]",
+            "[escapeinside={[}{]}]",
+            "[escapechar=\\],\nbreaklines]",
+        ] {
+            for command in [
+                format!("\\lstinline{option}{{a%b}}"),
+                format!("\\Verb{option}{{a%b}}"),
+                format!("\\Verb*{option}|a%b|"),
+                format!("\\mintinline{option}{{c}}{{a%b}}"),
+                format!("\\href{option}{{a%20b}}{{link}}"),
+            ] {
+                let row = format!("A & {command} \\\\ B & 2 \\\\");
+                for body in [
+                    format!("\\begin{{figure}}\nSee {command} \\end{{figure}}"),
+                    format!("\\begin{{itemize}}\n\\item See {command} \\end{{itemize}}"),
+                    format!("\\begin{{tabular}}{{ll}}\n{row} \\end{{tabular}}"),
+                    format!(
+                        "\\begin{{table}}\n\\caption{{Budget}}\n\\begin{{tabular}}{{ll}}\n{row} \\end{{tabular}}\n\\end{{table}}"
+                    ),
+                ] {
+                    let source = format!("\\begin{{document}}\n{body}\n\nAfter.\n\\end{{document}}");
+                    let document = LatexExtractor::build_internal_document(&source, false);
+                    assert!(document.elements.iter().any(|e| e.text == "After."), "{body}");
+                    if body.contains("{tabular}") {
+                        let rows = [
+                            ["A".to_string(), command.replace('\n', " ")],
+                            ["B".to_string(), "2".to_string()],
+                        ];
+                        assert_eq!(table_cells_of(&source), rows, "{body}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn should_read_repeated_unclosed_options_in_linear_time() {
+        for option in [
+            "\\hline\\cmidrule(",
+            "\\hdashline[",
+            "\\hdashline[{",
+            "{\\\\[}",
+            "\\lstinline[x=",
+        ] {
+            let body = format!("A & 1 \\\\\n{}", option.repeat(20_000));
+            let started = std::time::Instant::now();
+            assert_eq!(tabular_cells(&body)[0], ["A", "1"], "{option}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{option}");
+        }
+    }
+
+    #[test]
+    fn should_not_open_or_close_an_environment_in_literal_text() {
+        for (open, close) in [
+            ("\\verb|\\begin{tabular}|", "\\verb*|\\end{tabular}|"),
+            ("\\lstinline|\\begin{tabular}|", "\\Verb|\\end{tabular}|"),
+            ("\\lstinline{\\begin{tabular}}", "\\url{\\end{tabular}}"),
+        ] {
+            for rows in [
+                vec![[open, "opens"], ["B", "2"]],
+                vec![[close, "closes"], ["B", "2"]],
+                vec![[close, "closes"], [open, "opens"], ["B", "2"]],
+            ] {
+                let body: String = rows.iter().map(|[a, b]| format!("{a} & {b} \\\\\n")).collect();
+                let tabular = format!("\\begin{{tabular}}{{ll}}\n{body}\\end{{tabular}}");
+                for table in [
+                    tabular.clone(),
+                    format!("\\begin{{table}}\n\\caption{{Budget}}\n{tabular}\n\\end{{table}}"),
+                ] {
+                    let source = format!("\\begin{{document}}\n{table}\n\nAfter.\n\\end{{document}}");
+                    assert_eq!(table_cells_of(&source), rows, "{table}");
+                    let document = LatexExtractor::build_internal_document(&source, false);
+                    assert!(document.elements.iter().any(|e| e.text == "After."), "{table}");
+                }
+            }
+        }
+        let source = "\\begin{document}\nType \\verb|\\begin{center}| and \\verb|\\end{center}| here.\n\nAfter.\n\\end{document}";
+        let document = LatexExtractor::build_internal_document(source, false);
+        assert!(document.elements.iter().any(|e| e.text == "After."));
+    }
+
+    #[test]
+    fn should_keep_a_captioned_table_whose_nested_table_is_not_closed() {
+        let source = "\\begin{document}\n\\begin{table}\n\\caption{Budget}\n\\begin{tabular}{ll}\nA & \\begin{tabular}{l} x \\\\\nB & 2 \\\\\n\\end{tabular}\n\\end{table}\n\\end{document}";
+        assert_eq!(table_cells_of(source), [["A", "\\begin{tabular}{l} x B & 2"]]);
+        let document = LatexExtractor::build_internal_document(source, false);
+        assert!(document.elements.iter().any(|e| e.text == "Budget"));
+    }
+
+    #[test]
+    fn should_not_end_a_table_in_a_literal_argument_that_wraps() {
+        let rows = [["A", "\\url{x \\end{tabular}}"], ["B", "2"]];
+        let body = "A & \\url{x\n\\end{tabular}} \\\\\nB & 2 \\\\";
+        assert_eq!(tabular_cells(body), rows);
+        let source = format!(
+            "\\begin{{document}}\n\\begin{{table}}\n\\begin{{tabular}}{{ll}}\n{body}\n\\end{{tabular}}\n\\end{{table}}\n\\end{{document}}"
+        );
+        assert_eq!(table_cells_of(&source), rows);
+    }
+
+    #[test]
+    fn should_keep_the_rows_after_a_nested_table() {
+        let nested = "\\begin{tabular}{l} x \\\\ y \\end{tabular}";
+        let cell = "\\begin{tabular}{l} x y \\end{tabular}";
+        for (tabular, first) in [
+            (format!("{{ll}}\nA & {nested} \\\\\nB & 2 \\\\\n"), "A"),
+            (format!("{{ll}} A & {nested} \\\\\nB & 2 \\\\\n"), "{ll} A"),
+            (format!("{{ll}} A & {nested} \\\\ B & 2 \\\\ "), "{ll} A"),
+            (
+                format!("{{ll}} A & {nested} \\\\\nB & 2 \\\\\n").replace("{l} x", "{l}\nx"),
+                "{ll} A",
+            ),
+        ] {
+            let tabular = format!("\\begin{{tabular}}{tabular}\\end{{tabular}}");
+            for body in [
+                tabular.clone(),
+                format!("\\begin{{table}}\n\\caption{{Budget}}\n{tabular}\n\\end{{table}}"),
+            ] {
+                assert_eq!(
+                    table_cells_of(&format!("\\begin{{document}}\n{body}\n\\end{{document}}")),
+                    [[first, cell], ["B", "2"]],
+                    "{body}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn should_find_the_table_after_a_url_that_wraps() {
+        assert_eq!(
+            table_cells_of(
+                "\\begin{document}\n\\begin{table}\nSee \\url{a\nb%20c} \\begin{tabular}{ll}\nA & 1 \\\\\n\\end{tabular}\n\\end{table}\n\\end{document}"
+            ),
+            [["A", "1"]]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_row_on_the_line_of_the_end_marker() {
+        let tabular = "\\begin{tabular}{ll}\nA & 1 \\\\\nB & 2 \\\\\\end{tabular}";
+        for source in [
+            format!("\\begin{{document}}\n{tabular}\n\\end{{document}}"),
+            format!("\\begin{{document}}\n\\begin{{table}}\n{tabular}\n\\end{{table}}\n\\end{{document}}"),
+            format!("\\begin{{document}}\n{tabular}\n\\end{{document}}").replace("\\end{tabular}", "\\end {tabular}"),
+        ] {
+            assert_eq!(table_cells_of(&source), [["A", "1"], ["B", "2"]], "{source}");
+        }
+    }
+
+    #[test]
+    fn should_copy_a_literal_argument_into_the_cell_as_written() {
+        for literal in [
+            "\\lstinline{\\label}",
+            "\\lstinline{a & b}",
+            "\\lstinline{a \\\\ b}",
+            "\\lstinline{\\}",
+            "\\lstinline{x  y}",
+            "\\verb|x  y|",
+        ] {
+            let source = format!("A  a & {literal} \\\\\nB & 2 \\\\");
+            let rows = utilities::split_table_rows(&source, &Default::default());
+            assert_eq!(rows, [["A a", literal], ["B", "2"]], "{literal}");
+        }
+        assert_eq!(
+            tabular_cells("A & \\url{a\nb%20c} \\\\ B & 2"),
+            [["A", "\\url{a b%20c}"], ["B", "2"]]
+        );
+        // An unclosed argument is an ordinary open group.
+        assert_eq!(
+            tabular_cells("A & 1 \\\\ B & \\url{a \\label{b}"),
+            [["A", "1"], ["B", "\\url{a"]]
+        );
+    }
+
+    #[test]
+    fn should_not_count_the_brace_of_a_character_code_as_a_group() {
+        for code in ["\\char`{", "\\char`}", "\\char `{", "\\char`\\{", "\\char`\\\\"] {
+            let cell = code.replace("\\char `", "\\char`");
+            let rows = utilities::split_table_rows(
+                &format!("{code} & Open \\\\\nClose & 2 \\\\\nTotal & 3 \\\\"),
+                &Default::default(),
+            );
+            assert_eq!(
+                rows,
+                [[cell.as_str(), "Open"], ["Close", "2"], ["Total", "3"]],
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_end_rows_at_source_lines_when_the_table_has_no_row_break() {
+        assert_eq!(
+            tabular_cells("\\hline\nAlpha & 1 \\nl % first\nBeta & {2\n3} \\nl% second\n\nGamma & 4 \\nl"),
+            [["Alpha", "1 \\nl"], ["Beta", "{2 3} \\nl"], ["Gamma", "4 \\nl"]]
+        );
+        // A row break inside a cell is not one of the table.
+        assert_eq!(
+            tabular_cells("Alpha & \\shortstack{a \\\\ b} \\nl\nBeta & 2 \\nl"),
+            [["Alpha", "\\shortstack{a b} \\nl"], ["Beta", "2 \\nl"]]
+        );
+        // One row break is enough to read the rows by their row breaks.
+        assert_eq!(
+            tabular_cells("Alpha\n& 1 \\\\\nBeta\n& 2"),
+            [["Alpha", "1"], ["Beta", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_end_rows_at_a_macro_the_document_defines_as_a_row_break() {
+        let table =
+            "\\begin{tabular}{ll}\nName & Year \\\\ \\hline\nA & 1 \\nl\nB & 2 \\nl\nC & 3 \\\\\n\\end{tabular}";
+        let cells = |definition: &str, table: &str| {
+            table_cells_of(&format!(
+                "{definition}\n\\begin{{document}}\n{table}\n\\end{{document}}"
+            ))
+        };
+        let rows = [["Name", "Year"], ["A", "1"], ["B", "2"], ["C", "3"]];
+        for definition in [
+            "\\newcommand{\\nl}{\\\\}",
+            "\\newcommand{\\nl}{\\\\[2pt] \\hline}",
+            "\\renewcommand*\\nl{\\tabularnewline}",
+            "\\def\\nl{\\cr}",
+        ] {
+            assert_eq!(cells(definition, table), rows, "{definition}");
+            // Inside a line, only the definition says that the macro ends a row.
+            assert_eq!(
+                cells(
+                    definition,
+                    "\\begin{tabular}{ll}\nA & 1 \\nl{} B & 2 \\\\\n\\end{tabular}"
+                ),
+                [["A", "1"], ["B", "2"]],
+                "{definition}"
+            );
+        }
+        for definition in ["\\newcommand{\\nl}{nautical}", "\\newcommand{\\nl}{\\\\ text}"] {
+            assert_eq!(cells(definition, table).len(), 2, "{definition}");
+        }
+        // A definition in a comment does not count.
+        assert_eq!(cells("% \\newcommand{\\nl}{nautical}", table), rows);
+    }
+
+    #[test]
+    fn should_not_count_an_escaped_brace_in_a_literal_argument() {
+        for command in ["\\lstinline", "\\url", "\\mintinline{c}"] {
+            let (open, close) = (format!("{command}{{\\{{}}"), format!("{command}{{\\}}}}"));
+            assert_eq!(
+                tabular_cells(&format!(
+                    "Open & {open} \\\\\nClose & {close} \\\\\nTotal & 3 \\\\ % old"
+                )),
+                [["Open", open.as_str()], ["Close", close.as_str()], ["Total", "3"]],
+                "{command}"
+            );
+        }
+        assert_eq!(
+            tabular_cells("\\lstinline{\\{} & 1 \\\\\n\\lstinline{\\label} & 2 \\\\"),
+            [["\\lstinline{\\{}", "1"], ["\\lstinline{\\label}", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_rows_after_a_tabular_inside_a_cell_of_a_captioned_table() {
+        assert_eq!(
+            table_cells_of(concat!(
+                "\\begin{document}\n\\begin{table}\n\\caption{Budget}\n\\begin{tabular}{ll}\n",
+                "A & \\begin{tabular}{c}\nx\n\\end{tabular} \\\\\nB & 2 \\\\\n",
+                "\\end{tabular}\n\\end{table}\n\\end{document}",
+            )),
+            [["A", "\\begin{tabular}{c} x \\end{tabular}"], ["B", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_not_join_a_command_on_its_own_line_to_the_next_row() {
+        for command in ["\\rowgroup{Men}", "\\rowgroup*[2]{Men {x}}", "\\myrule"] {
+            for end in ["", " ", " % note"] {
+                assert_eq!(
+                    tabular_cells(&format!(
+                        "A & 1 \\\\\n{command}{end}\nB & 2 \\\\ {command}{end}\nC & 3 \\\\"
+                    )),
+                    [
+                        vec!["A", "1"],
+                        vec![command],
+                        vec!["B", "2"],
+                        vec![command],
+                        vec!["C", "3"]
+                    ],
+                    "{command}{end}"
+                );
+            }
+            assert_eq!(
+                tabular_cells(&format!("{command}\n& 1 \\\\")),
+                [[command, "1"]],
+                "{command}"
+            );
+            assert_eq!(
+                tabular_cells(&format!("{command}\n\\\\ A & 1 \\\\")),
+                [vec![command], vec!["A", "1"]]
+            );
+        }
+        // A command after the start of the row belongs to its cell, and `\ ` is a space.
+        assert_eq!(
+            utilities::split_table_rows("\\ \nname & 1 \\\\", &Default::default()),
+            [["\\ name", "1"]]
+        );
+        assert_eq!(
+            tabular_cells("A \\note{x}\nb & 1 \\\\\n& \\note{x}\nc \\\\"),
+            [["A \\note{x} b", "1"], ["", "\\note{x} c"]]
+        );
+        let styles = "\\textbf{Long} \\multicolumn{1}{l}{Long} \\ttfamily \\bfseries \\itshape \\bf \\it \\em \\tt \\sc \\rm \\sf \\sl \\emph{Long} \\underline{Long} \\mbox{Long} \\makecell{Long} \\thead{Long} \\shortstack{Long} \\parbox{2cm}{Long} \\cellcolor{gray} \\color{red} \\centering \\raggedright \\raggedleft \\normalfont \\tiny \\scriptsize \\footnotesize \\small \\normalsize \\large \\Large \\LARGE \\huge \\Huge";
+        for command in styles.split(' ') {
+            assert_eq!(
+                tabular_cells(&format!("{command}\nname & 1 \\\\")),
+                [[format!("{command} name"), "1".to_string()]],
+                "{command}"
+            );
+        }
+        for command in ["\\vspace{2pt}", "\\vspace*{2pt}", "\\rowcolor{gray}", "\\label{tab:a}"] {
+            assert_eq!(
+                tabular_cells(&format!("A & 1 \\\\\n{command}\nB {command} & 2 \\\\")),
+                [["A", "1"], ["B", "2"]],
+                "{command}"
+            );
+        }
+        for command in ["\\kill", "\\cr", "\\tabularnewline", "\\end{minipage}"] {
+            assert_eq!(
+                tabular_cells(&format!("A & 1 \\\\\n{command}\nB & 2 \\\\")),
+                [["A", "1"], ["B", "2"]],
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_not_read_a_killed_row_as_a_table_row() {
+        assert_eq!(
+            tabular_cells("Widest name & 0000 \\kill\nA & 1 \\\\ B & 2 \\kill C & 3 \\\\"),
+            [["A", "1"], ["C", "3"]]
+        );
+    }
+
+    #[test]
+    fn should_not_read_the_length_after_a_row_break_as_cell_text() {
+        for row_break in [
+            "\\\\[2pt]",
+            "\\\\ [2pt]",
+            "\\\\*\t[2pt]",
+            "\\tabularnewline[2pt]",
+            "\\tabularnewline [2pt]",
+        ] {
+            assert_eq!(
+                tabular_cells(&format!("A & 1 {row_break}\nB & 2 {row_break} C & 3")),
+                [["A", "1"], ["B", "2"], ["C", "3"]],
+                "{row_break}"
+            );
+        }
+        for row_break in ["\\\\", "\\tabularnewline"] {
+            assert_eq!(
+                tabular_cells(&format!("A & 1 {row_break}\n[b] & 2")),
+                [["A", "1"], ["[b]", "2"]],
+                "{row_break}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_keep_separators_inside_a_group_in_the_table_cell() {
+        assert_eq!(
+            tabular_cells("\\makecell{a & b \\\\ c} & q & \\verb|{&| \\\\\nx & y & z \\\\"),
+            [["\\makecell{a & b c}", "q", "\\verb|{&|"], ["x", "y", "z"]]
+        );
+        assert_eq!(
+            tabular_cells("\\url{https://a.example/?x=1&y=2} & 1 \\\\"),
+            [["\\url{https://a.example/?x=1&y=2}", "1"]]
+        );
+        assert_eq!(
+            tabular_cells("A & \\begin{array}{c}b & c\\\\ d\\end{array} & E \\\\\nx & y & z \\\\"),
+            [["A", "\\begin{array}{c}b & c d\\end{array}", "E"], ["x", "y", "z"]]
+        );
+        assert_eq!(
+            tabular_cells("A & \\begin{array}{c}b \\\\ \\hline c\\end{array} & E \\\\"),
+            [["A", "\\begin{array}{c}b \\hline c\\end{array}", "E"]]
+        );
+        assert_eq!(
+            tabular_cells("A & \\begin{array}{c}b \\tabularnewline c\\end{array} & E \\\\"),
+            [["A", "\\begin{array}{c}b \\tabularnewline c\\end{array}", "E"]]
+        );
+        assert_eq!(
+            tabular_cells("A & \\begin{tabbing}b \\= c \\kill d\\end{tabbing} & E \\\\"),
+            [["A", "\\begin{tabbing}b \\= c \\kill d\\end{tabbing}", "E"]]
+        );
+    }
+
+    #[test]
+    fn should_read_the_delimiter_of_a_starred_verb_after_the_star() {
+        assert_eq!(
+            tabular_cells("\\verb*|a&b| & 1 \\\\*\nB & 2 \\\\*\nC & 3 \\\\"),
+            [["\\verb*|a&b|", "1"], ["B", "2"], ["C", "3"]]
+        );
+        assert_eq!(
+            tabular_cells("\\verb*|a%b| & 1 \\\\\nB & 2 \\\\"),
+            [["\\verb*|a%b|", "1"], ["B", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_read_only_the_text_of_a_minipage_in_a_table_cell() {
+        for alignment in ["", "\\raggedright", "\\raggedleft", "\\centering"] {
+            let begin = format!("\\begin{{minipage}}[b]{{\\linewidth}}{alignment}");
+            assert_eq!(
+                tabular_cells(&format!(
+                    "\\toprule\\noalign{{}}\n{begin}\nName\n\\end{{minipage}} & {begin}\nQty \\\\ (kg)\n\\end{{minipage}} \\\\\n\\midrule\\noalign{{}}\nA & 1 \\\\"
+                )),
+                [["Name", "Qty (kg)"], ["A", "1"]],
+                "{alignment}"
+            );
+        }
+        assert_eq!(
+            tabular_cells("\\begin{minipage}[t][2cm][c]{3cm}a & b\\end{minipage} & 1 \\\\ B & 2 \\\\"),
+            [["a & b", "1"], ["B", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_rows_after_an_unclosed_option() {
+        assert_eq!(
+            tabular_cells("A & 1 \\\\[ B & 2 \\\\[2pt] C & 3 \\\\"),
+            [["A", "1"], ["[ B", "2"], ["C", "3"]]
+        );
+        assert_eq!(
+            tabular_cells("A & 1 \\\\[ B [x] & 2 \\\\ C ] & 3 \\\\"),
+            [["A", "1"], ["[ B [x]", "2"], ["C ]", "3"]]
+        );
+        assert_eq!(
+            tabular_cells("\\toprule[ A & 1 \\\\[2pt] B & 2 \\\\"),
+            [["[ A", "1"], ["B", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("\\cmidrule( A & 1 \\\\ \\cmidrule(lr){1-2} B & 2 \\\\"),
+            [["( A", "1"], ["B", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_not_read_commands_between_table_rows_as_cell_text() {
+        for command in [
+            "\\hline",
+            "\\hdashline[1pt/2pt]",
+            "\\hhline{|=|=|}",
+            "\\Xhline{1pt}",
+            "\\hlineB{3}",
+            "\\hlinewd{1pt}",
+            "\\firsthline",
+            "\\lasthline",
+            "\\thickhline",
+            "\\tophline",
+            "\\middlehline",
+            "\\bottomhline",
+            "\\svhline",
+            "\\colrule",
+            "\\botrule",
+            "\\tableline",
+            "\\cline{1-2}",
+            "\\clineB{1-2}{2}",
+            "\\tabucline{1-2}",
+            "\\tabucline[1pt]{1-2}",
+            "\\cdashline{1-2}",
+            "\\cdashline{1-2}[1pt/2pt]",
+            "\\Xcline{1-2}{1pt}",
+            "\\cmidrule(lr){1-2}",
+            "\\cmidrule (lr){1-2}",
+            "\\cmidrule[1pt] (lr) {1-2}",
+            "\\toprule[1pt]",
+            "\\toprule [1pt]",
+            "\\midrule",
+            "\\bottomrule",
+            "\\addlinespace[2pt]",
+            "\\specialrule{1pt}{2pt}{3pt}",
+            "\\morecmidrules",
+            "\\noalign{\\smallskip}",
+            "\\noalign{\\smallskip}\\hline\\noalign{\\smallskip}",
+            "\\arrayrulecolor[gray]{0.5}",
+            "\\pagebreak[4]",
+            "\\nopagebreak",
+            "\\newpage",
+            "\\endhead",
+            "\\endfirsthead",
+            "\\endfoot",
+            "\\endlastfoot",
+            "\\caption[Short]{A {long} \\} one} \\label{tab:a} \\\\",
+            "\\caption*{Budget} \\\\",
+            "\\captionof{table}[Short]{Budget}",
+            "\\captionof*{table}{Budget}",
+            "\\captionsetup{width=5cm}",
+            "\\captionsetup*[longtable]{width=5cm}",
+            "\\rowcolor[gray]{0.9}",
+            "\\rowcolor [gray]{0.9}",
+            "\\rowcolor{gray!10}[0pt][0pt]",
+            "\\rowcolors{2}{gray}{white}",
+            "\\rowcolors*[\\hline]{2}{gray}{white}",
+            "\\showrowcolors",
+            "\\hiderowcolors",
+        ] {
+            assert_eq!(
+                tabular_cells(&format!("{command}\nA & 1 \\\\ {command} B & 2 \\\\\n{command}")),
+                [["A", "1"], ["B", "2"]],
+                "{command}"
+            );
+        }
+        assert_eq!(tabular_cells("A & 1\n\\hline\nB & 2 \\\\"), [["A", "1"], ["B", "2"]]);
+        for command in ["\\hline ", "\\hline\n", "\\toprule\n", "\\rowcolor{gray}\n"] {
+            assert_eq!(
+                tabular_cells(&format!("{command}[b] & 2 \\\\")),
+                [["[b]", "2"]],
+                "{command}"
+            );
+        }
+        assert_eq!(tabular_cells("\\hline\n{\\bf Total} & 2 \\\\"), [["{\\bf Total}", "2"]]);
+        assert_eq!(tabular_cells("A \\label{row:a} & 1 \\\\"), [["A", "1"]]);
+        assert_eq!(tabular_cells("\\cline {1-2} A & 1 \\\\"), [["A", "1"]]);
+        assert_eq!(
+            tabular_cells("\\makecell{A \\label{a}} & 1 \\\\"),
+            [["\\makecell{A }", "1"]]
+        );
+    }
+
+    #[test]
+    fn should_not_read_comments_as_table_cells() {
+        assert_eq!(
+            tabular_cells("% Old & 0 \\\\\n\\hline% rule\nA & 5 \\\\ % note & more\nB & 6 \\\\"),
+            [["A", "5"], ["B", "6"]]
+        );
+        assert_eq!(tabular_cells("Rev%\n  enue & 5 \\\\"), [["Revenue", "5"]]);
+        assert_eq!(tabular_cells(&"a%\n".repeat(20_000)), [["a".repeat(20_000)]]);
+    }
+
+    #[test]
+    fn should_not_read_a_percent_sign_in_a_literal_argument_as_a_comment() {
+        for cell in [
+            "\\url{a%20b}",
+            "\\url {a%20b}",
+            "\\href{a%20b}{t}",
+            "\\href[page=2]{a%20b}{t}",
+            "\\path{a%b}",
+            "\\nolinkurl{a%20b}",
+            "\\lstinline{a%b}",
+            "\\lstinline[language=C]{a%b}",
+            "\\mintinline{c}{a%b}",
+            "\\mintinline[breaklines]{c}{a%b}",
+            "\\Verb{a%b}",
+            "\\url|a%20b|",
+            "\\path|a%b&c|",
+            "\\nolinkurl!a%20b!",
+            "\\lstinline|a%{b|",
+            "\\lstinline[language=C]|a%b|",
+            "\\mintinline{c}|a%b|",
+            "\\Verb|a%b|",
+            "\\Verb*[fontsize=\\small]|a%b|",
+        ] {
+            assert_eq!(
+                tabular_cells(&format!("{cell} & 1 \\\\ % old\nB & 2 \\\\")),
+                [[cell, "1"], ["B", "2"]],
+                "{cell}"
+            );
+        }
+        for after in ["(a)", "[a]", "\\a", "#1", "$", "}", "%", "|a"] {
+            let printed = after.trim_end_matches('%');
+            assert_eq!(
+                tabular_cells(&format!("1 & \\path{after} % ( [ \\ # $ }}\nB| \\\\")),
+                [["1".to_string(), format!("\\path{printed} B|")]],
+                "{after}"
+            );
+        }
+        assert_eq!(tabular_cells("\\path a% b\nB & 1 \\\\"), [["\\path aB", "1"]]);
+        assert_eq!(
+            tabular_cells("\\url|a & 1 \\\\\nB| & 2 \\\\"),
+            [["\\url|a", "1"], ["B|", "2"]]
+        );
+        assert_eq!(tabular_cells("\\path& 1 % &\nB \\\\"), [["\\path", "1 B"]]);
+        assert_eq!(
+            tabular_cells("A \\\\url{a % old\n} & 1 \\\\"),
+            [vec!["A"], vec!["url{a }", "1"]]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_text_after_a_literal_argument_in_a_paragraph() {
+        for command in ["\\path{a%b}", "\\nolinkurl|a%b|", "\\lstinline|a%b|"] {
+            let document = LatexExtractor::build_internal_document(
+                &format!("\\begin{{document}}\nSee {command} here. % old\nNext.\n\\end{{document}}"),
+                false,
+            );
+            let text = &document.elements[0].text;
+            assert!(
+                text.contains("a%b") && text.ends_with("here. Next."),
+                "{command}: {text}"
+            );
+        }
+    }
+
+    const COMMENTED_SPEC_TABLE: &str =
+        "%\\begin{tabular}{lll}\n\\begin{tabular}{ll}%\nA & 1 \\\\\nB & 2 \\\\\n\\end{tabular}";
+
+    #[test]
+    fn should_not_open_a_commented_out_table() {
+        let old = "%\\begin{tabular}{ll}\n% Old & 0 \\\\\n%\\end{tabular}\n";
+        for body in [
+            COMMENTED_SPEC_TABLE.to_string(),
+            format!("Note % \\begin{{tabular}}{{l}}\n{COMMENTED_SPEC_TABLE}"),
+            format!("{old}{COMMENTED_SPEC_TABLE}"),
+            format!("\\begin{{table}}\n{COMMENTED_SPEC_TABLE}\n\\end{{table}}"),
+            format!("\\begin{{table}}\n{old}{COMMENTED_SPEC_TABLE}\n\\end{{table}}"),
+        ] {
+            assert_eq!(
+                table_cells_of(&format!("\\begin{{document}}\n{body}\n\\end{{document}}")),
+                [["A", "1"], ["B", "2"]]
+            );
+        }
+        for environment in ["center", "table*"] {
+            let document = LatexExtractor::build_internal_document(
+                &format!(
+                    "\\begin{{document}}\n\\begin{{{environment}}}\n{COMMENTED_SPEC_TABLE}\n\\end{{{environment}}}\n\\end{{document}}"
+                ),
+                false,
+            );
+            assert_eq!(document.tables.len(), 1, "one table in {environment}");
+            assert_eq!(document.tables[0].cells, [["A", "1"], ["B", "2"]], "{environment}");
+        }
+    }
+
+    #[test]
+    fn should_keep_the_paragraphs_after_a_commented_out_begin() {
+        for body in [
+            COMMENTED_SPEC_TABLE,
+            "%\\begin{itemize}\n\\begin{itemize}\n\\item A\n\\end{itemize}",
+            "\\begin{itemize}\n\\item A\n%\\begin{enumerate}\n\\end{itemize}",
+        ] {
+            let source = format!("\\begin{{document}}\n{body}\n\nFirst after.\n\nSecond after.\n\\end{{document}}");
+            let document = LatexExtractor::build_internal_document(&source, false);
+            let texts: Vec<&str> = document.elements.iter().map(|e| e.text.as_str()).collect();
+            assert!(texts.ends_with(&["First after.", "Second after."]), "got: {texts:?}");
+        }
+    }
+
+    #[test]
+    fn should_not_end_a_table_at_a_commented_out_end() {
+        let table = "\\begin{tabular}{ll} % \\end{tabular}\nA & 1 \\\\\n%\\end{tabular}\n%\\begin{tabular}{l}\nB & 2 \\\\\n\\end{tabular}";
+        for body in [
+            table.to_string(),
+            format!("\\begin{{table}}\n{table}\n%\\end{{table}}\n\\end{{table}}"),
+        ] {
+            assert_eq!(
+                table_cells_of(&format!("\\begin{{document}}\n{body}\n\\end{{document}}")),
+                [["A", "1"], ["B", "2"]]
+            );
+        }
+    }
+
+    #[test]
+    fn should_end_verbatim_text_after_a_percent_sign() {
+        for environment in [
+            "lstlisting",
+            "verbatim",
+            "minted",
+            "Verbatim",
+            "alltt",
+            "verbatim*",
+            "Verbatim*",
+            "lstlisting*",
+            "BVerbatim",
+            "LVerbatim",
+            "SaveVerbatim",
+            "VerbatimOut",
+            "spverbatim",
+            "semiverbatim",
+            "Highlighting",
+            "comment",
+            "filecontents",
+            "filecontents*",
+        ] {
+            let source = format!(
+                "\\begin{{document}}\n\\begin{{{environment}}}\n50 %\\end{{{environment}}}\n\nAfter.\n\\end{{document}}"
+            );
+            let document = LatexExtractor::build_internal_document(&source, false);
+            let last = document.elements.last().map(|e| e.text.as_str());
+            assert_eq!(last, Some("After."), "{environment}");
+        }
+    }
+
+    #[test]
+    fn should_end_a_literal_argument_after_an_escaped_brace() {
+        for command in [
+            "\\lstinline",
+            "\\url",
+            "\\path",
+            "\\nolinkurl",
+            "\\Verb",
+            "\\mintinline{c}",
+            "\\lstinline[x=1]",
+        ] {
+            assert_eq!(
+                utilities::split_table_rows(
+                    &format!(
+                        "Open & {command}{{\\{{}} \\\\\nClose & {command}{{\\}}}} \\\\\nLabel & {command}{{\\}}\\label}} \\\\"
+                    ),
+                    &Default::default()
+                ),
+                [
+                    ["Open".to_string(), format!("{command}{{\\{{}}")],
+                    ["Close".to_string(), format!("{command}{{\\}}}}")],
+                    ["Label".to_string(), format!("{command}{{\\}}\\label}}")],
+                ]
+            );
+        }
+        assert_eq!(
+            utilities::split_table_rows(
+                "A & \\path{C:\\dir\\} \\\\\nB & {\\bf \\path{C:\\dir\\}} \\\\\nC & \\textbf{\\Verb{\\{}} \\\\\nD & 4 \\\\",
+                &Default::default()
+            ),
+            [
+                ["A", "\\path{C:\\dir\\}"],
+                ["B", "{\\bf \\path{C:\\dir\\}}"],
+                ["C", "\\textbf{\\Verb{\\{}}"],
+                ["D", "4"]
+            ]
+        );
+    }
+
+    #[test]
+    fn should_end_a_literal_argument_after_an_escaped_brace_in_a_paragraph() {
+        for (body, expected) in [
+            ("See \\url{\\{} here. % hidden", "here."),
+            ("See \\url{a\\{\nb} here. % hidden", "here."),
+            ("See \\path{C:\\dir\\} here. % hidden", "here."),
+            ("See \\url{\\{} in the caf\\'e", "in the caf\u{e9}"),
+            (
+                "\\begin{figure}\nSee \\lstinline{\\}%} \\end{figure}\n\nAfter.",
+                "After.",
+            ),
+        ] {
+            let source = format!("\\begin{{document}}\n{body}\n\\end{{document}}");
+            let document = LatexExtractor::build_internal_document(&source, false);
+            let last = document.elements.last().map_or("", |e| e.text.as_str());
+            assert!(last.ends_with(expected), "{body}: {last}");
+        }
+    }
+
+    #[test]
+    fn should_read_a_comment_after_a_literal_argument_that_ends_in_a_backslash() {
+        let source = "\\begin{document}\nSee \\path{C:\\dir\\} % closes }\n\\end{document}";
+        let document = LatexExtractor::build_internal_document(source, false);
+        let text = &document.elements[0].text;
+        assert!(text.starts_with("See") && !text.contains("closes"), "{text}");
+        assert_eq!(
+            tabular_cells("A & \\path{C:\\} \\\\ % } old\nB & 2 \\\\"),
+            [["A", "\\path{C:\\}"], ["B", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_text_after_an_escaped_brace_that_ends_a_line_of_a_literal_argument() {
+        let source = "\\begin{document}\n\\begin{figure}\n\\lstinline{a\\}\nb%c} \\end{figure}\n\nAfter the block.\n\\end{document}";
+        let document = LatexExtractor::build_internal_document(source, false);
+        let last = document.elements.last().map(|e| e.text.as_str());
+        assert_eq!(last, Some("After the block."));
+    }
+
+    #[test]
+    fn should_end_an_unclosed_literal_argument_at_a_blank_line() {
+        let lines = ["\\begin{figure}", "\\url{a", "", "%\\end{figure}", "B", "\\end{figure}"];
+        assert_eq!(utilities::collect_environment(&lines, 0, "figure").1, lines.len());
+    }
+
+    #[test]
+    fn should_read_repeated_escaped_closing_braces_in_linear_time() {
+        let source = "\\path{\\}".repeat(20_000);
+        let start = std::time::Instant::now();
+        assert_eq!(
+            utilities::split_table_rows(&format!("A & {source} \\\\"), &Default::default()).len(),
+            1
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn should_read_many_literal_arguments_on_one_line() {
+        for argument in ["\\lstinline{a}", "\\path{C:\\}"] {
+            let cell = argument.repeat(80_000);
+            let start = std::time::Instant::now();
+            assert_eq!(
+                utilities::split_table_rows(&format!("A & {cell} \\\\\nB & 2 \\\\"), &Default::default()),
+                [["A", cell.as_str()], ["B", "2"]],
+                "{argument}"
+            );
+            assert!(start.elapsed() < std::time::Duration::from_secs(10), "{argument}");
+        }
+    }
+
+    #[test]
+    fn should_skip_many_environment_markers_in_literal_text_on_one_line() {
+        let line = "\\verb|\\end{tabular}|".repeat(80_000);
+        let lines = ["\\begin{tabular}", line.as_str(), "\\end{tabular}", "After."];
+        let start = std::time::Instant::now();
+        let (content, next) = utilities::collect_environment(&lines, 0, "tabular");
+        assert_eq!((content, next), (format!("{line}\n"), 3));
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn should_end_rows_at_a_macro_when_the_header_ends_in_a_row_break() {
+        let rows = [["Name", "Qty"], ["A", "1 \\nl"], ["B", "2 \\nl"], ["C", "3 \\nl"]];
+        let table = "Name & Qty \\\\ \\hline\nA & 1 \\nl\nB & 2 \\nl \\hline\nC & 3 \\nl";
+        assert_eq!(tabular_cells(table), rows);
+        assert_eq!(
+            table_cells_of(&format!(
+                "\\begin{{document}}\n\\begin{{table}}\n\\caption{{T}}\n\\begin{{tabular}}{{ll}}\n{table}\n\\end{{tabular}}\n\\end{{table}}\n\\end{{document}}"
+            )),
+            rows
+        );
+        assert_eq!(
+            tabular_cells("Name & Qty \\\\\nA & 1 \\nl[2pt]\nB & 2 \\\\"),
+            [["Name", "Qty"], ["A", "1 \\nl[2pt]"], ["B", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("Name \\\\\nA \\nl\nB \\nl"),
+            [["Name"], ["A \\nl"], ["B \\nl"]]
+        );
+        for end in ["\\nl{}", "\\nl {}", "\\nl[2pt]", "\\nl*"] {
+            assert_eq!(
+                tabular_cells(&format!(
+                    "Name & Qty \\\\\nA & 1 {end}\nB & 2 {end} \\hline\nC & 3 \\\\"
+                )),
+                [
+                    ["Name", "Qty"],
+                    ["A", &format!("1 {end}")],
+                    ["B", &format!("2 {end}")],
+                    ["C", "3"]
+                ],
+                "{end}"
+            );
+            assert_eq!(
+                tabular_cells(&format!("Name \\\\\nA {end}\nB {end}")),
+                [["Name"], [&format!("A {end}")], [&format!("B {end}")]],
+                "{end}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_end_rows_at_a_macro_when_a_row_starts_with_an_empty_cell() {
+        for end in ["\\nl", "\\nl{}"] {
+            let (one, two, three) = (format!("1 {end}"), format!("2 {end}"), format!("3 {end}"));
+            let group = "\\multirow{2}{*}{A}";
+            assert_eq!(
+                tabular_cells(&format!("Name & Qty \\\\\n{group} & {one}\n & {two}")),
+                [["Name", "Qty"], [group, &one], ["", &two]]
+            );
+            assert_eq!(
+                tabular_cells(&format!(
+                    "\\hline\nName & Qty \\\\ \\hline\n{group} & {one}\n & {two} \\hline\nB & {three}"
+                )),
+                [["Name", "Qty"], [group, &one], ["", &two], ["B", &three]]
+            );
+            // The last row or the header may be the one that ends in a row break.
+            assert_eq!(
+                tabular_cells(&format!("Name & Qty {end}\nA & {one}\n & {two}\nB & 3 \\\\")),
+                [["Name", &format!("Qty {end}")], ["A", &one], ["", &two], ["B", "3"]]
+            );
+            // The first row may be a title with fewer cells.
+            assert_eq!(
+                tabular_cells(&format!(
+                    "\\multicolumn{{2}}{{c}}{{T}} \\\\\nA & {one}\n & {two}\nB & {three}"
+                )),
+                [
+                    vec!["\\multicolumn{2}{c}{T}"],
+                    vec!["A", &one],
+                    vec!["", &two],
+                    vec!["B", &three]
+                ]
+            );
+            // Each group of rows may end in a row break.
+            assert_eq!(
+                tabular_cells(&format!(
+                    "Name & Qty \\\\\nA & {one}\n & 2 \\\\\nB & {three}\n & 4 \\\\"
+                )),
+                [["Name", "Qty"], ["A", &one], ["", "2"], ["B", &three], ["", "4"]]
+            );
+            assert_eq!(
+                tabular_cells(&format!("\\multicolumn{{2}}{{c}}{{T}} \\\\\nA & {one}\n & 2 \\\\")),
+                [vec!["\\multicolumn{2}{c}{T}"], vec!["A", &one], vec!["", "2"]]
+            );
+            // A macro that ends one line of cell text does not hide the one that ends the rows.
+            assert_eq!(
+                tabular_cells(&format!(
+                    "Name & Text \\\\\nA & uses \\LaTeX\nand {one}\n & {two}\nB & {three}"
+                )),
+                [
+                    ["Name", "Text"],
+                    ["A", &format!("uses \\LaTeX and {one}")],
+                    ["", &two],
+                    ["B", &three]
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn should_end_rows_at_a_macro_that_also_stands_in_literal_text() {
+        for literal in ["\\verb|\\nl|", "\\lstinline{\\nl}"] {
+            assert_eq!(
+                tabular_cells(&format!("Name & Text \\\\\nA & {literal} \\nl\nB & 2 \\nl")),
+                [["Name", "Text"], ["A", &format!("{literal} \\nl")], ["B", "2 \\nl"]],
+                "{literal}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_not_end_a_row_at_a_macro_that_is_cell_text() {
+        for logo in ["\\LaTeX", "\\LaTeX{}"] {
+            assert_eq!(
+                tabular_cells(&format!("Name & Text \\\\\nA & uses {logo}\nand more \\\\\nB & 2 \\\\")),
+                [["Name", "Text"], ["A", &format!("uses {logo} and more")], ["B", "2"]]
+            );
+        }
+        assert_eq!(
+            tabular_cells("A & \\yes\n& 1 \\\\\nB & \\yes\n& 2 \\\\"),
+            [["A", "\\yes", "1"], ["B", "\\yes", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("Name & Ok & Qty \\\\\nA & \\yes\n& 1 \\\\\nB & \\yes\n& 2 \\\\"),
+            [["Name", "Ok", "Qty"], ["A", "\\yes", "1"], ["B", "\\yes", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("Name & Ok & New \\\\\nA & \\yes\n& \\yes"),
+            [["Name", "Ok", "New"], ["A", "\\yes", "\\yes"]]
+        );
+        let head = "\\multicolumn{2}{c}{Name}";
+        assert_eq!(
+            tabular_cells(&format!("{head} & Qty \\\\\nA & \\yes\n& 1 \\\\")),
+            [vec![head, "Qty"], vec!["A", "\\yes", "1"]]
+        );
+        assert_eq!(
+            tabular_cells("Group \\\\\nA & \\yes\n& 1 \\\\"),
+            [vec!["Group"], vec!["A", "\\yes", "1"]]
+        );
+        // Another macro ends the rows, on fewer source lines.
+        assert_eq!(
+            tabular_cells("Name & Ok & New & Qty \\\\\nA & \\yes\n& \\yes\n& 1 \\nl\nB & \\yes\n& \\yes\n& 2 \\nl"),
+            [
+                ["Name", "Ok", "New", "Qty"],
+                ["A", "\\yes", "\\yes", "1 \\nl"],
+                ["B", "\\yes", "\\yes", "2 \\nl"]
+            ]
+        );
+        let title = "\\multicolumn{3}{c}{T}";
+        assert_eq!(
+            tabular_cells(&format!("{title} \\\\\nA & \\yes\n& 1 \\\\\nB & \\yes\n& 2 \\\\")),
+            [vec![title], vec!["A", "\\yes", "1"], vec!["B", "\\yes", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("A & \\yes & 1 \\\\\nB & \\yes\nC & \\yes"),
+            [["A", "\\yes", "1"], ["B", "\\yes C", "\\yes"]]
+        );
+    }
+
+    #[test]
+    fn should_keep_empty_cells_of_a_captioned_table() {
+        assert_eq!(
+            table_cells_of(concat!(
+                "\\begin{document}\n\\begin{table}\n\\caption{Budget}\n\\begin{tabular}{lll}\n",
+                "Legal & & 7 \\\\\n\\end{tabular}\n\\end{table}\n\\end{document}",
+            )),
+            [["Legal", "", "7"]]
+        );
+    }
+
+    #[test]
+    fn should_keep_parenthesized_text_after_row_break() {
+        assert_eq!(
+            tabular_cells("\\makecell{Mean\\\\(SD)} & N \\\\\nA & 1 \\\\(a) & 2 \\\\"),
+            [["\\makecell{Mean (SD)}", "N"], ["A", "1"], ["(a)", "2"]]
         );
     }
 }

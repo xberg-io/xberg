@@ -338,7 +338,7 @@ impl From<&crate::types::TesseractConfig> for TesseractConfig {
         Self {
             psm: config.psm.map(|psm| psm as u8).unwrap_or(DEFAULT_ENGINE_PSM),
             language: config.language.join("+"),
-            output_format: config.output_format.clone(),
+            output_format: config.output_format.as_str().to_string(),
             oem: config.oem as u8,
             min_confidence: config.min_confidence,
             preprocessing: config.preprocessing.clone(),
@@ -638,7 +638,7 @@ mod tests {
         let public_config = crate::types::TesseractConfig {
             language: vec!["deu".to_string()],
             psm: Some(6),
-            output_format: "text".to_string(),
+            output_format: crate::types::TesseractOutputFormat::Text,
             oem: 1,
             min_confidence: 70.0,
             preprocessing: Some(ImagePreprocessingConfig::default()),

@@ -7,13 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use xberg::engine::Engine;
-use xberg::engine::seams::CacheBackend;
+use xberg::engine::seams::{CacheBackend, CacheKey};
 use xberg::plugins::{InternalDocumentExtractor, Plugin, register_document_extractor, unregister_document_extractor};
 use xberg::types::internal::InternalDocument;
 use xberg::types::internal_builder::InternalDocumentBuilder;
-use xberg::{
-    ConcurrencyConfig, ExtractInput, ExtractInputWithOptions, ExtractionConfig, FileExtractionConfig, OutputFormat,
-};
+use xberg::{ExtractInput, ExtractionConfig, FileExtractionConfig, OutputFormat};
 
 const PLUGIN: &str = "per-input-layout-2367";
 
@@ -116,6 +114,11 @@ impl Drop for Registered {
 }
 
 fn config(base: bool) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(4),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     ExtractionConfig {
         use_layout_for_markdown: base,
         use_cache: false,
@@ -123,20 +126,12 @@ fn config(base: bool) -> ExtractionConfig {
         enable_quality_processing: false,
         output_format: OutputFormat::Plain,
         max_concurrent_extractions: Some(2),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(4),
-            max_concurrent_ocr: None,
-        }),
         ..Default::default()
     }
 }
 
-fn item(identity: &str, setting: Option<bool>) -> ExtractInputWithOptions {
-    let mut item = ExtractInputWithOptions::new(ExtractInput::from_bytes(
-        identity.as_bytes().to_vec(),
-        "text/plain",
-        None,
-    ));
+fn item(identity: &str, setting: Option<bool>) -> ExtractInput {
+    let mut item = ExtractInput::from_bytes(identity.as_bytes().to_vec(), "text/plain", None);
     item.use_layout_for_markdown = setting;
     item
 }
@@ -160,7 +155,7 @@ async fn base_matrix(base: bool) {
     let registered = Registered::new(false);
     let config = config(base);
     let before = serde_json::to_value(&config).unwrap();
-    let output = xberg::extract_batch_with_input_options(
+    let output = xberg::extract_batch(
         vec![item("a", Some(true)), item("b", None), item("c", Some(false))],
         &config,
     )
@@ -227,7 +222,7 @@ async fn omitted_options_inherit_default_false_without_affecting_legacy_inputs()
     let config = config(false);
     assert!(!ExtractionConfig::default().use_layout_for_markdown);
     let output = Engine::new_default()
-        .extract_batch_with_input_options(vec![item("inherit", None)], &config)
+        .extract_batch(vec![item("inherit", None)], &config)
         .await
         .unwrap();
     assert_output(&output, &["inherit"]);
@@ -244,15 +239,12 @@ async fn layout_override_preserves_existing_file_override_precedence() {
     config.enable_quality_processing = true;
     let before = serde_json::to_value(&config).unwrap();
     let mut input = item("precedence", Some(false));
-    input.input.config = Some(FileExtractionConfig {
+    input.config = Some(FileExtractionConfig {
         enable_quality_processing: Some(false),
         strict_parse: Some(true),
         ..Default::default()
     });
-    let output = Engine::new_default()
-        .extract_batch_with_input_options(vec![input], &config)
-        .await
-        .unwrap();
+    let output = Engine::new_default().extract_batch(vec![input], &config).await.unwrap();
     assert_output(&output, &["precedence"]);
     let receipts = registered.receipts();
     assert_eq!(receipts.len(), 1);
@@ -272,7 +264,7 @@ async fn concurrent_mixed_options_remain_paired_with_the_original_input() {
     let operation = Engine::new_default();
     let output = tokio::time::timeout(
         Duration::from_secs(5),
-        operation.extract_batch_with_input_options(
+        operation.extract_batch(
             vec![
                 item("d", None),
                 item("a", Some(true)),
@@ -310,21 +302,27 @@ struct MemoryCache {
 
 #[async_trait::async_trait]
 impl CacheBackend for MemoryCache {
-    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
+    async fn get(&self, key: &CacheKey<'_>) -> xberg::Result<Option<bytes::Bytes>> {
         self.gets.fetch_add(1, Ordering::SeqCst);
-        Ok(self.values.lock().unwrap().get(key).cloned().map(bytes::Bytes::from))
+        Ok(self
+            .values
+            .lock()
+            .unwrap()
+            .get(key.digest)
+            .cloned()
+            .map(bytes::Bytes::from))
     }
 
-    async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<Duration>) {
+    async fn put(&self, key: &CacheKey<'_>, value: Vec<u8>, _ttl: Option<Duration>) {
         self.puts.fetch_add(1, Ordering::SeqCst);
-        self.values.lock().unwrap().insert(key.to_string(), value);
+        self.values.lock().unwrap().insert(key.digest.to_string(), value);
     }
 }
 
+// Runs the built-in text extractor: a caller-registered probe would bypass the cache. ~keep
 #[tokio::test]
 #[serial_test::serial]
 async fn batch_cache_distinguishes_effective_layout_options_before_lookup() {
-    let registered = Registered::new(false);
     let cache = Arc::new(MemoryCache::default());
     let engine = Engine::builder().with_cache_backend(cache.clone()).build();
     let namespace = tempfile::tempdir().unwrap();
@@ -334,30 +332,24 @@ async fn batch_cache_distinguishes_effective_layout_options_before_lookup() {
         "cfg2367-{}",
         namespace.path().file_name().unwrap().to_str().unwrap()
     ));
-    let output = engine
-        .extract_batch_with_input_options(vec![item("cache", Some(false))], &config)
-        .await
-        .unwrap();
-    assert_output(&output, &["cache"]);
-    assert_eq!(registered.receipts().len(), 1);
-    assert_eq!(cache.gets.load(Ordering::SeqCst), 1);
-    assert_eq!(cache.puts.load(Ordering::SeqCst), 1);
-    for _ in 0..2 {
+    let run = async |setting: bool| {
         let output = engine
-            .extract_batch_with_input_options(vec![item("cache", Some(true))], &config)
+            .extract_batch(vec![item("cache", Some(setting))], &config)
             .await
             .unwrap();
-        assert_output(&output, &["cache"]);
-    }
+        assert!(output.errors.is_empty(), "{:?}", output.errors);
+        assert_eq!(output.results.len(), 1);
+        assert_eq!(output.results[0].content.trim_end(), "cache");
+    };
+    run(false).await;
+    assert_eq!(cache.gets.load(Ordering::SeqCst), 1);
+    assert_eq!(cache.puts.load(Ordering::SeqCst), 1);
+    run(true).await;
+    run(true).await;
     assert_eq!(cache.gets.load(Ordering::SeqCst), 3);
     assert_eq!(
-        registered.receipts().len(),
+        cache.puts.load(Ordering::SeqCst),
         2,
         "a changed effective flag must miss; its repeat must hit"
-    );
-    assert_eq!(cache.puts.load(Ordering::SeqCst), 2);
-    assert_eq!(
-        registered.receipts().iter().map(|row| row.before).collect::<Vec<_>>(),
-        [false, true]
     );
 }

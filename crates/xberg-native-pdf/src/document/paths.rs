@@ -9,7 +9,7 @@ use super::*;
 
 // Apply these totals only to Form work. Page streams retain their existing parser limits. ~keep
 const MAX_FORM_VISITS_PER_PAGE: usize = 16_384;
-const MAX_FORM_BYTES_PER_PAGE: usize = 256 * 1024 * 1024;
+const MAX_FORM_BYTES_PER_PAGE: usize = crate::limits::DEFAULT_MAX_BYTES;
 const MAX_FORM_OPERATORS_PER_PAGE: usize = 1_000_000;
 
 pub(super) struct FormPathBudget {
@@ -72,9 +72,6 @@ enum PathKeep {
     /// The filled paths the page clip leaves visible.
     VisibleFills,
 }
-
-// A header form that paints a logo holds one image; a form inside a form is already unusual. ~keep
-const MAX_FOLLOWED_FORM_DEPTH: usize = 4;
 
 /// The resource scope that an XObject name resolves in, named by the object that holds the names: the
 /// page, a form with direct Resources, an indirect Resources dictionary, or an indirect XObject dictionary.
@@ -180,7 +177,7 @@ impl PdfDocument {
         clips: ClipRead,
     ) -> Result<bool> {
         use crate::content::Operator;
-        use crate::content::parser::visit_complete_content_stream;
+        use crate::content::parser::visit_complete_content_stream_with_limit;
 
         let content = self.get_page_content_shared(page_index)?;
         if content.len() > byte_limit {
@@ -189,7 +186,8 @@ impl PdfDocument {
         let mut has_curve = false;
         let mut page_scope = None;
         let mut forms = BoundedFormRead::new(byte_limit, operator_limit, read);
-        let supported = visit_complete_content_stream(&content, operator_limit, |op| {
+        let limits = self.limits();
+        let supported = visit_complete_content_stream_with_limit(&content, operator_limit, limits, |op| {
             has_curve |= matches!(
                 op,
                 Operator::CurveTo { .. } | Operator::CurveToV { .. } | Operator::CurveToY { .. }
@@ -279,7 +277,7 @@ impl PdfDocument {
             FormVerdict::Form(chain) => chain,
         };
         forms.budget.charge(1, 0, 0).ok()?;
-        (depth + chain <= MAX_FOLLOWED_FORM_DEPTH + 1).then_some(chain)
+        (depth + chain <= self.limits().max_form_depth as usize).then_some(chain)
     }
 
     /// Both reads pass an image and a Form whose own stream paints no path, shading, image or nested
@@ -294,7 +292,7 @@ impl PdfDocument {
         depth: usize,
     ) -> FormVerdict {
         use crate::content::Operator;
-        use crate::content::parser::visit_complete_content_stream;
+        use crate::content::parser::visit_complete_content_stream_with_limit;
 
         let Ok(object) = self.load_object_shared(reference) else {
             return FormVerdict::Refused;
@@ -304,7 +302,7 @@ impl PdfDocument {
         };
         match dict.get("Subtype").and_then(|subtype| subtype.as_name()) {
             Some("Image") => return FormVerdict::Image,
-            Some("Form") if depth <= MAX_FOLLOWED_FORM_DEPTH => {}
+            Some("Form") if depth < self.limits().max_form_depth as usize => {}
             _ => return FormVerdict::Refused,
         }
         let Ok(data) = self.decode_form_stream_with_limit(&object, reference, forms.budget.decoded_bytes) else {
@@ -315,7 +313,8 @@ impl PdfDocument {
         }
         let follow = forms.read == FormRead::FollowPainting;
         let (mut paints, mut clips, mut nested) = (false, false, Vec::new());
-        let complete = visit_complete_content_stream(&data, forms.operator_limit, |op| {
+        let limits = self.limits();
+        let complete = visit_complete_content_stream_with_limit(&data, forms.operator_limit, limits, |op| {
             match op {
                 Operator::Do { name } => {
                     paints = true;
@@ -516,6 +515,7 @@ impl PdfDocument {
         };
 
         let mut extractor = PathExtractor::new();
+        extractor.set_max_form_depth(self.limits().max_form_depth);
         let fills_only = keep == PathKeep::VisibleFills;
         match keep {
             PathKeep::All => {}
@@ -533,7 +533,13 @@ impl PdfDocument {
             extractor.set_shared_resources(resolved_resources);
         }
 
+        let interrupt = self.limits().interrupt();
+        let mut applied = 0_usize;
         let mut apply = |op: Operator| -> ControlFlow<Error> {
+            if let Err(error) = crate::limits::check_interrupt_at(interrupt, applied) {
+                return ControlFlow::Break(error);
+            }
+            applied += 1;
             if let Some(evidence) = bottom_pagination.as_deref_mut() {
                 evidence.observe(&op, &extractor);
             }
@@ -723,12 +729,15 @@ impl PdfDocument {
         };
         let flow = match (separator_ops, page_content) {
             (Some(operators), _) => operators.into_iter().try_for_each(&mut apply),
-            (None, Some(data)) => crate::content::parser::visit_page_path_operators(&data, &mut apply),
+            (None, Some(data)) => {
+                crate::content::parser::visit_page_path_operators(&data, self.limits().max_operators, &mut apply)
+            }
             (None, None) => ControlFlow::Continue(()),
         };
         if let ControlFlow::Break(error) = flow {
             return if refused { Ok(Vec::new()) } else { Err(error) };
         }
+        self.limits().check_interrupt()?;
 
         Ok(extractor.finish())
     }
@@ -1005,7 +1014,7 @@ impl PdfDocument {
 
         // Cached Forms consume the same traversal work on each painted occurrence. ~keep
         form_budget.charge(0, stream_data.len(), 0)?;
-        let operator_limit = form_budget.operators;
+        let operator_limit = form_budget.operators.min(self.limits().operator_cap());
         let Some(operator_count) = count_complete_form_path_operators(&stream_data, operator_limit) else {
             extractor.pop_xobject_failed();
             return Err(form_budget.incomplete("incomplete Form path parse".into()));

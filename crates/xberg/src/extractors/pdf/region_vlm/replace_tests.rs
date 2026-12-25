@@ -1102,12 +1102,71 @@ async fn a_task_prompt_table_is_asked_at_temperature_zero_and_refused_when_cut_o
         )
         .await;
         assert_eq!(reads.results.len(), kept, "finish_reason={finish_reason}");
+        let usage: Vec<_> = reads
+            .usage
+            .iter()
+            .map(|usage| {
+                (
+                    usage.source.as_str(),
+                    usage.finish_reason.as_deref(),
+                    usage.total_tokens,
+                )
+            })
+            .collect();
+        assert_eq!(usage, [("vlm_region", Some(finish_reason), Some(20))]);
         let requests = server.received_requests().await.unwrap_or_default();
         assert_eq!(requests.len(), 1);
         let sent: serde_json::Value = serde_json::from_slice(&requests[0].body).expect("a JSON request");
         assert_eq!(sent["temperature"], serde_json::json!(0.0));
         assert!(String::from_utf8_lossy(&requests[0].body).contains(DEFAULT_TABLE_PROMPT));
     }
+}
+
+/// A reply with no content fails the region, and its request is still billed.
+#[tokio::test]
+async fn a_region_reply_without_content_records_its_usage() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let mut answer = chat_answer("");
+    answer["choices"][0]["message"]["content"] = serde_json::Value::Null;
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let detection = DetectionResult::new(
+        1_275,
+        1_650,
+        vec![LayoutDetection::new(
+            LayoutClass::Table,
+            0.9,
+            BBox::new(100.0, 400.0, 1_100.0, 1_000.0),
+        )],
+    );
+
+    let reads = extract_vlm_regions(
+        &[std::sync::Arc::new(image::RgbImage::new(1_275, 1_650))],
+        &[vec![region_hint(LayoutHintClass::Table, 300.0, 600.0)]],
+        &[detection],
+        &fallback_plan(&table_region_llm_config(server.uri()), None),
+    )
+    .await;
+
+    assert_eq!(reads.results.len(), 0);
+    let usage: Vec<_> = reads
+        .usage
+        .iter()
+        .map(|usage| {
+            (
+                usage.source.as_str(),
+                usage.finish_reason.as_deref(),
+                usage.total_tokens,
+            )
+        })
+        .collect();
+    assert_eq!(usage, [("vlm_region", Some("stop"), Some(20))]);
 }
 
 /// `ocr.vlm_fallback`'s region selection over `llm`, drawing from `budget`.
@@ -1391,6 +1450,13 @@ async fn operator_regions_charge_distinct_source_pages_and_keep_the_denied_nativ
         [first_pixel, first_pixel],
         "both requests belong to the same admitted page"
     );
+    let sources: Vec<&str> = document
+        .llm_usage
+        .iter()
+        .flatten()
+        .map(|usage| usage.source.as_str())
+        .collect();
+    assert_eq!(sources, ["vlm_region", "vlm_region"]);
     assert!(
         texts(&document)
             .iter()

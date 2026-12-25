@@ -789,3 +789,61 @@ async fn test_embedded_objects_fall_back_to_default_max_files_in_archive_when_un
         warnings[0].message
     );
 }
+
+#[test]
+fn embedded_objects_are_sniffed_under_the_configured_limits() {
+    use crate::core::mime::{DOCX_MIME_TYPE, docx_only_package_inspection_recognises};
+    use crate::extractors::security::SecurityLimits;
+
+    let package = docx_only_package_inspection_recognises();
+    let ole = make_ole_with_stream("Package", &package);
+    let one_file = SecurityLimits {
+        max_files_in_archive: 1,
+        ..Default::default()
+    };
+
+    for (security_limits, expected) in [(None, DOCX_MIME_TYPE), (Some(one_file), "application/zip")] {
+        let config = ExtractionConfig {
+            security_limits,
+            ..Default::default()
+        };
+
+        let (_, ole_mime) = extract_ole_embedded_object(&ole, &config).unwrap();
+        let entry_mime = embedded_entry_mime(&package, "package.bin", &config);
+
+        assert_eq!((ole_mime.as_str(), entry_mime.as_deref()), (expected, Some(expected)));
+    }
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_charge_every_embedded_object_to_one_output_budget() {
+    let zip = make_zip_with_files(&[
+        ("word/embeddings/one.txt", b"First payload"),
+        ("word/embeddings/two.txt", b"Second payload"),
+    ]);
+    let limits = crate::extractors::security::SecurityLimits {
+        max_content_size: 20,
+        ..Default::default()
+    };
+    let config = ExtractionConfig {
+        runtime: crate::core::config::extraction::ExtractionRuntime {
+            archive_budget: Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+                &limits,
+            ))),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let (children, warnings) = extract_ooxml_embedded_objects(&zip, "word/embeddings/", "docx", &config).await;
+
+    let paths: Vec<&str> = children.iter().map(|child| child.path.as_str()).collect();
+    assert_eq!(paths, ["one.txt"]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0]
+            .message
+            .starts_with("Skipped 'two.txt' and the remaining embedded objects")
+    );
+}

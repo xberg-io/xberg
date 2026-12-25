@@ -20,6 +20,9 @@
 //! is left to the caller. WordPerfect support targets Linux, macOS and
 //! Windows; on other platforms [`extract_document`] returns
 //! [`WpdError::UnsupportedPlatform`].
+//!
+//! Implementation detail of `xberg`: no stability guarantee outside the items
+//! `xberg` uses.
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 #![allow(unsafe_code, reason = "libwpd is reached only through its C++ shim")]
@@ -48,6 +51,8 @@ mod imp {
         fn xberg_wpd_extract_document(
             data: *const c_uchar,
             len: c_ulong,
+            max_nodes: c_ulong,
+            max_text_bytes: c_ulong,
             out_buf: *mut *mut c_char,
             out_len: *mut c_ulong,
             out_err: *mut *mut c_char,
@@ -107,6 +112,20 @@ mod imp {
     /// Extract the structured document model of a WordPerfect document held
     /// entirely in memory.
     pub fn extract_document(data: &[u8]) -> Result<WpdDocument, WpdError> {
+        extract_document_with_limits(data, usize::MAX, usize::MAX)
+    }
+
+    /// [`extract_document`] that records at most `max_nodes` events and metadata entries
+    /// holding `max_text_bytes` bytes of text, and returns [`WpdError::LimitExceeded`] for a
+    /// document with more.
+    pub fn extract_document_with_limits(
+        data: &[u8],
+        max_nodes: usize,
+        max_text_bytes: usize,
+    ) -> Result<WpdDocument, WpdError> {
+        // `c_ulong` is 32 bits on Windows. ~keep
+        let max_nodes = c_ulong::try_from(max_nodes).unwrap_or(c_ulong::MAX);
+        let max_text_bytes = c_ulong::try_from(max_text_bytes).unwrap_or(c_ulong::MAX);
         if data.is_empty() || data.len() > u32::MAX as usize {
             return Err(WpdError::InvalidArgs);
         }
@@ -123,6 +142,8 @@ mod imp {
             xberg_wpd_extract_document(
                 data.as_ptr(),
                 data.len() as c_ulong,
+                max_nodes,
+                max_text_bytes,
                 &mut out,
                 &mut out_len,
                 &mut out_err,
@@ -235,6 +256,15 @@ mod imp {
     pub fn extract_document(_data: &[u8]) -> Result<super::WpdDocument, super::WpdError> {
         Err(super::WpdError::UnsupportedPlatform)
     }
+
+    /// WordPerfect extraction is desktop-only; unavailable on this target.
+    pub fn extract_document_with_limits(
+        _data: &[u8],
+        _max_nodes: usize,
+        _max_text_bytes: usize,
+    ) -> Result<super::WpdDocument, super::WpdError> {
+        Err(super::WpdError::UnsupportedPlatform)
+    }
 }
 
-pub use imp::{extract_document, is_supported};
+pub use imp::{extract_document, extract_document_with_limits, is_supported};

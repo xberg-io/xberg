@@ -107,11 +107,6 @@ impl PostProcessor for QualityProcessor {
         config.enable_quality_processing
     }
 
-    fn estimated_duration_ms(&self, result: &ExtractedDocument) -> u64 {
-        let text_length = result.content.len();
-        (text_length / 102400).max(1) as u64
-    }
-
     fn priority(&self) -> i32 {
         30
     }
@@ -571,28 +566,6 @@ mod tests {
     }
 
     #[test]
-    fn test_quality_processor_estimated_duration() {
-        let processor = QualityProcessor;
-
-        let short_result = ExtractedDocument {
-            content: "Short".to_string(),
-            mime_type: Cow::Borrowed("text/plain"),
-            ..Default::default()
-        };
-
-        let long_result = ExtractedDocument {
-            content: "a".repeat(1000000),
-            mime_type: Cow::Borrowed("text/plain"),
-            ..Default::default()
-        };
-
-        let short_duration = processor.estimated_duration_ms(&short_result);
-        let long_duration = processor.estimated_duration_ms(&long_result);
-
-        assert!(long_duration > short_duration);
-    }
-
-    #[test]
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn large_content_gives_the_same_result_on_the_blocking_pool() {
         let sentence = "The quick brown fox jumps over the lazy dog while the cat sleeps quietly. ";
@@ -608,7 +581,7 @@ mod tests {
             mime_type: Cow::Borrowed("text/plain"),
             ..Default::default()
         };
-        crate::core::runtime::block_on_shared_runtime(QualityProcessor.process(&mut result, &config), None)
+        crate::core::runtime::block_on_shared_runtime(QualityProcessor.process(&mut result, &config))
             .unwrap()
             .unwrap();
         assert_eq!(result.quality_score, Some(expected));

@@ -208,6 +208,11 @@ impl Charges {
     }
 }
 
+/// A budget for one preflight pass, which stops with the sheet loops of this thread.
+fn preflight_budget(limits: &SecurityLimits) -> SecurityBudget {
+    SecurityBudget::from_limits(limits).with_cancel(super::sheet_cancel_token().as_ref())
+}
+
 /// Run one worksheet's preflight against `budget`. When the sheet alone trips the cell limit and
 /// `recoverable` is set, its cell and text charges are rolled back and the sheet is recorded in
 /// `skipped`; otherwise (and for any other failure) the error aborts the workbook.
@@ -389,7 +394,7 @@ fn validate_xlsx_sequential<R: Read + Seek>(
     names: &[String],
     limits: &SecurityLimits,
 ) -> Result<SkippedSheets> {
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = preflight_budget(limits);
     let mut skipped = SkippedSheets::new(limits);
     let mut formula_text = FormulaText {
         used: 0,
@@ -432,7 +437,7 @@ impl<'a> XlsxPreflight<'a> {
         let charges_before = Charges::of(budget);
         let mut unavailable = UnavailableFormulas::default();
         preflight_sheet_rows(index, budget, skipped, |budget, progress| {
-            validate_xlsx_sheet(workbook, name, limits, budget, progress, formula_text, &mut unavailable)
+            validate_xlsx_sheet(workbook, name, limits, budget, progress, formula_text, &mut unavailable).map(drop)
         })?;
         // Formula text of rows and sheets the preflight dropped is not output, so it is not charged.
         if skipped.contains(index) {
@@ -452,7 +457,7 @@ impl<'a> XlsxPreflight<'a> {
                 ..Default::default()
             };
             preflight_sheet_rows(index, budget, skipped, |budget, progress| {
-                validate_xlsx_sheet(workbook, name, limits, budget, progress, formula_text, &mut unavailable)
+                validate_xlsx_sheet(workbook, name, limits, budget, progress, formula_text, &mut unavailable).map(drop)
             })?;
             skipped.suppressed_formulas.insert(index, count.max(unavailable.count));
         }
@@ -479,6 +484,18 @@ impl FormulaText {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The sheet of every read [`validate_xlsx_sheet`] started on this thread.
+    static SHEET_READS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+pub(super) fn take_sheet_reads() -> Vec<String> {
+    SHEET_READS.take()
+}
+
+/// Read one worksheet, charging its cells and text to `budget`, and return the text bytes charged.
 fn validate_xlsx_sheet<R: Read + Seek>(
     workbook: &mut calamine::Xlsx<R>,
     name: &str,
@@ -487,15 +504,18 @@ fn validate_xlsx_sheet<R: Read + Seek>(
     progress: &mut RowProgress,
     formula_text: &mut FormulaText,
     unavailable: &mut UnavailableFormulas,
-) -> Result<()> {
+) -> Result<usize> {
+    #[cfg(test)]
+    SHEET_READS.with_borrow_mut(|reads| reads.push(name.to_owned()));
+    let mut text = 0usize;
     let mut bounds = SheetAllocation::default();
     let mut shared_formula_capacity = 0usize;
-    let mut formula_budget = SecurityBudget::from_limits(limits);
+    let mut formula_budget = preflight_budget(limits);
     let mut nonempty_shared = ahash::AHashSet::new();
     let mut shared_templates = ahash::AHashMap::new();
     let mut reader = match workbook.worksheet_cells_reader(name) {
         Ok(reader) => reader,
-        Err(calamine::XlsxError::NotAWorksheet(_) | calamine::XlsxError::WorksheetNotFound(_)) => return Ok(()),
+        Err(calamine::XlsxError::NotAWorksheet(_) | calamine::XlsxError::WorksheetNotFound(_)) => return Ok(0),
         Err(error) => {
             return Err(XbergError::parsing(format!(
                 "Failed to read worksheet '{name}': {error}"
@@ -532,7 +552,7 @@ fn validate_xlsx_sheet<R: Read + Seek>(
         let formula_length = formula_text_len(cell.formula.as_ref(), cell.pos, &mut shared_templates);
         if !matches!(cell.value, DataRef::Empty) {
             bounds.value(cell.pos, budget)?;
-            account_xlsx_cell_text(&cell.value, budget)?;
+            text = text.saturating_add(account_xlsx_cell_text(&cell.value, budget)?);
         } else if let Some(length) = formula_length {
             // ~keep A cell with no saved result is output as its formula text. Text past the content limit
             // leaves such cells empty (and uncharged) instead of failing the workbook.
@@ -549,10 +569,10 @@ fn validate_xlsx_sheet<R: Read + Seek>(
             bounds.formula(cell.pos, budget)?;
         }
     }
-    Ok(())
+    Ok(text)
 }
 
-fn account_xlsx_cell_text(value: &DataRef<'_>, budget: &mut SecurityBudget) -> Result<()> {
+fn account_xlsx_cell_text(value: &DataRef<'_>, budget: &mut SecurityBudget) -> Result<usize> {
     let length = match value {
         DataRef::String(text) | DataRef::DateTimeIso(text) => text.len(),
         DataRef::SharedString(text) => text.len(),
@@ -560,7 +580,7 @@ fn account_xlsx_cell_text(value: &DataRef<'_>, budget: &mut SecurityBudget) -> R
         _ => super::format_cell_to_string(&super::owned_xlsx_cell_value(value)).len(),
     };
     budget.account_text(length)?;
-    Ok(())
+    Ok(length)
 }
 
 /// The formula cells of a sheet that have no saved result: how many there are, and whether showing
@@ -638,7 +658,7 @@ pub(super) fn validate_xlsb<R: Read + Seek>(
     workbook: &mut calamine::Xlsb<R>,
     limits: &SecurityLimits,
 ) -> Result<SkippedSheets> {
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = preflight_budget(limits);
     let mut skipped = SkippedSheets::new(limits);
     for (index, name) in workbook.sheet_names().into_iter().enumerate() {
         preflight_sheet(index, &mut budget, &mut skipped, true, |budget| {

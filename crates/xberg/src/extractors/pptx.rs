@@ -2,11 +2,14 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::core::diagnostics::push_warning;
+use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;
+use crate::types::metadata_keys;
 use crate::types::uri::ExtractedUri;
 use ahash::AHashMap;
 use async_trait::async_trait;
@@ -239,7 +242,9 @@ impl PptxExtractor {
         // Preserve the legacy all-untitled output shape: it contains one Slide
         // sentinel, while titled decks do not gain new thematic-break/JSON nodes.
         if !saw_title && slide_count > 0 {
-            builder.push_slide(1, None, Some(1));
+            // Slide 1 itself may be a hidden slide that was left out.
+            let first = slide_contents.first().map_or(1, |slide| slide.slide_number);
+            builder.push_slide(first, None, Some(first));
         }
 
         let mut document = builder.build();
@@ -264,7 +269,7 @@ impl PptxExtractor {
             }
         }
         let columns = first_row_is_header.then(|| cells.first().cloned()).flatten();
-        builder.push_table_from_cells_with_columns(cells, columns, Some(slide_num), None);
+        builder.push_table_from_cells_with_header(cells, first_row_is_header, columns, Some(slide_num), None);
         Ok(())
     }
 
@@ -365,14 +370,33 @@ impl PptxExtractor {
             if trimmed.contains("---") {
                 continue;
             }
-            let row: Vec<String> = trimmed
-                .trim_matches('|')
-                .split('|')
-                .map(|cell| cell.trim().to_string())
-                .collect();
+            let row = Self::split_table_row(trimmed);
             if !row.is_empty() {
                 cells.push(row);
             }
+        }
+        cells
+    }
+
+    /// The cells of one Markdown table row, with each escaped pipe restored.
+    fn split_table_row(line: &str) -> Vec<String> {
+        let line = line.strip_prefix('|').unwrap_or(line);
+        let mut cells = Vec::new();
+        let mut cell = String::new();
+        let mut characters = line.chars().peekable();
+        while let Some(character) = characters.next() {
+            match character {
+                '\\' if characters.peek() == Some(&'|') => {
+                    characters.next();
+                    cell.push('|');
+                }
+                '|' => cells.push(std::mem::take(&mut cell).trim().to_string()),
+                other => cell.push(other),
+            }
+        }
+        // The row's closing pipe ends the last cell; a row without one still has that cell. ~keep
+        if !cell.trim().is_empty() {
+            cells.push(cell.trim().to_string());
         }
         cells
     }
@@ -400,6 +424,8 @@ impl PptxExtractor {
             slide_contents,
             formulas,
             plain_output,
+            skipped_slides,
+            skipped_embeddings: _,
         } = pptx_internal;
         let mut additional: AHashMap<Cow<'static, str>, serde_json::Value> = AHashMap::new();
 
@@ -408,14 +434,14 @@ impl PptxExtractor {
         pptx_metadata.table_count = Some(pptx_result.table_count as u32);
 
         let office_meta = &pptx_result.office_metadata;
-        let title = office_meta.get("title").cloned();
-        let subject = office_meta.get("subject").cloned();
-        let created_by = office_meta.get("created_by").cloned();
-        let modified_by = office_meta.get("modified_by").cloned();
-        let created_at = office_meta.get("created_at").cloned();
-        let modified_at = office_meta.get("modified_at").cloned();
-        let authors = office_meta.get("author").map(|a| vec![a.clone()]);
-        let keywords = office_meta.get("keywords").map(|k| {
+        let title = office_meta.get(metadata_keys::TITLE).cloned();
+        let subject = office_meta.get(metadata_keys::SUBJECT).cloned();
+        let created_by = office_meta.get(metadata_keys::CREATED_BY).cloned();
+        let modified_by = office_meta.get(metadata_keys::MODIFIED_BY).cloned();
+        let created_at = office_meta.get(metadata_keys::CREATED_AT).cloned();
+        let modified_at = office_meta.get(metadata_keys::MODIFIED_AT).cloned();
+        let authors = office_meta.get(metadata_keys::AUTHOR).map(|a| vec![a.clone()]);
+        let keywords = office_meta.get(metadata_keys::KEYWORDS).map(|k| {
             k.split(',')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
@@ -424,10 +450,17 @@ impl PptxExtractor {
 
         for (key, value) in &pptx_result.office_metadata {
             match key.as_str() {
-                "title" | "subject" | "created_by" | "modified_by" | "created_at" | "modified_at" | "author"
-                | "keywords" => {}
-                "slide_count" => {}
-                "notes_count" | "hidden_slides" => {
+                metadata_keys::TITLE
+                | metadata_keys::SUBJECT
+                | metadata_keys::CREATED_BY
+                | metadata_keys::MODIFIED_BY
+                | metadata_keys::CREATED_AT
+                | metadata_keys::MODIFIED_AT
+                | metadata_keys::AUTHOR
+                | metadata_keys::KEYWORDS
+                | metadata_keys::SLIDE_COUNT => {}
+                key if crate::types::metadata_keys::is_reserved_metadata_key(key) => {}
+                metadata_keys::NOTES_COUNT | metadata_keys::HIDDEN_SLIDES => {
                     let json_value = value
                         .parse::<u64>()
                         .map(|n| serde_json::Value::Number(n.into()))
@@ -440,14 +473,22 @@ impl PptxExtractor {
             }
         }
 
+        // A deck whose every slide is left out gets no page at all.
+        let paged_slide_count = if skipped_slides.len() == pptx_result.slide_count {
+            0
+        } else {
+            pptx_result.slide_count as u32
+        };
         let mut doc = Self::build_internal_document(
             &slide_contents,
-            pptx_result.slide_count as u32,
+            paged_slide_count,
             &formulas,
             plain_output,
             ocr_text_anchors,
             budget,
         )?;
+        doc.page_numbers
+            .retain(|number| skipped_slides.binary_search(number).is_err());
         doc.mime_type = mime_type.to_string();
 
         let mut metadata = Metadata {
@@ -455,14 +496,18 @@ impl PptxExtractor {
             subject,
             authors,
             keywords,
-            created_at,
-            modified_at,
             created_by,
             modified_by,
             format: Some(crate::types::FormatMetadata::Pptx(pptx_metadata)),
             additional,
             ..Default::default()
         };
+        if let Some(raw) = &created_at {
+            set_created_date(&mut metadata, raw);
+        }
+        if let Some(raw) = &modified_at {
+            set_modified_date(&mut metadata, raw);
+        }
 
         if let Some(page_structure) = pptx_result.page_structure {
             metadata.pages = Some(page_structure);
@@ -528,11 +573,17 @@ impl PptxExtractor {
 
         let mut pptx_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
 
-        let pptx_internal = {
+        let mut pptx_internal = {
             #[cfg(feature = "tokio-runtime")]
             {
                 if crate::core::batch_mode::is_batch_mode() {
-                    if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+                    if config
+                        .runtime
+                        .cancel_token
+                        .as_ref()
+                        .map(|t| t.is_cancelled())
+                        .unwrap_or(false)
+                    {
                         return Err(crate::error::XbergError::Cancelled);
                     }
                     let content_owned = crate::core::io::owned_or_copy(owned, content);
@@ -540,12 +591,19 @@ impl PptxExtractor {
                         extract_images,
                         page_config: config.pages.clone(),
                         plain,
-                        include_structure: false,
                         inject_placeholders,
                         security_limits: security_limits.clone(),
                         max_pages,
+                        include_hidden_text: config
+                            .content_filter
+                            .as_ref()
+                            .is_none_or(|filter| filter.include_hidden_text),
+                        include_comments: config
+                            .content_filter
+                            .as_ref()
+                            .is_none_or(|filter| filter.include_comments),
                     };
-                    let cancel = config.cancel_token.clone();
+                    let cancel = config.runtime.cancel_token.clone();
                     let span = tracing::Span::current();
                     let (result, warnings) = tokio::task::spawn_blocking(move || {
                         let _guard = span.entered();
@@ -567,16 +625,23 @@ impl PptxExtractor {
                         extract_images,
                         page_config: config.pages.clone(),
                         plain,
-                        include_structure: false,
                         inject_placeholders,
                         security_limits: security_limits.clone(),
                         max_pages,
+                        include_hidden_text: config
+                            .content_filter
+                            .as_ref()
+                            .is_none_or(|filter| filter.include_hidden_text),
+                        include_comments: config
+                            .content_filter
+                            .as_ref()
+                            .is_none_or(|filter| filter.include_comments),
                     };
                     crate::extraction::pptx::extract_pptx_from_bytes_for_document(
                         content,
                         &options,
                         &mut pptx_warnings,
-                        config.cancel_token.as_ref(),
+                        config.runtime.cancel_token.as_ref(),
                     )?
                 }
             }
@@ -587,20 +652,28 @@ impl PptxExtractor {
                     extract_images,
                     page_config: config.pages.clone(),
                     plain,
-                    include_structure: false,
                     inject_placeholders,
                     security_limits: security_limits.clone(),
                     max_pages,
+                    include_hidden_text: config
+                        .content_filter
+                        .as_ref()
+                        .is_none_or(|filter| filter.include_hidden_text),
+                    include_comments: config
+                        .content_filter
+                        .as_ref()
+                        .is_none_or(|filter| filter.include_comments),
                 };
                 crate::extraction::pptx::extract_pptx_from_bytes_for_document(
                     content,
                     &options,
                     &mut pptx_warnings,
-                    config.cancel_token.as_ref(),
+                    config.runtime.cancel_token.as_ref(),
                 )?
             }
         };
 
+        let skipped_embeddings = std::mem::take(&mut pptx_internal.skipped_embeddings);
         let mut budget = SecurityBudget::from_config(config);
         let mut doc = Self::build_document_from_result(
             pptx_internal,
@@ -612,17 +685,31 @@ impl PptxExtractor {
         doc.processing_warnings.extend(pptx_warnings);
 
         if config.max_archive_depth > 0 {
-            let (children, embed_warnings) = crate::extraction::ooxml_embedded::extract_ooxml_embedded_objects(
-                content,
-                "ppt/embeddings/",
-                "pptx",
-                config,
-            )
-            .await;
-            if !children.is_empty() {
-                doc.children = Some(children);
+            use crate::extraction::ooxml_embedded::{extract_ooxml_embedded_objects_excluding, has_embedded_objects};
+            match skipped_embeddings {
+                Some(skipped) => {
+                    let (children, embed_warnings) = extract_ooxml_embedded_objects_excluding(
+                        std::io::Cursor::new(content),
+                        "ppt/embeddings/",
+                        "pptx",
+                        config,
+                        &skipped,
+                    )
+                    .await;
+                    if !children.is_empty() {
+                        doc.children = Some(children);
+                    }
+                    doc.processing_warnings.extend(embed_warnings);
+                }
+                None if has_embedded_objects(std::io::Cursor::new(content), "ppt/embeddings/") => push_warning(
+                    &mut doc.processing_warnings,
+                    "pptx",
+                    "Could not tell which embedded objects belong to hidden slides; no embedded objects \
+                     were extracted"
+                        .to_string(),
+                ),
+                None => {}
             }
-            doc.processing_warnings.extend(embed_warnings);
         }
 
         tracing::debug!(
@@ -659,7 +746,7 @@ impl InternalDocumentExtractor for PptxExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, path, config),
         fields(
-            extractor.name = self.name(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
         )
     ))]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
@@ -680,17 +767,24 @@ impl InternalDocumentExtractor for PptxExtractor {
             extract_images,
             page_config: config.pages.clone(),
             plain,
-            include_structure: false,
             inject_placeholders,
             security_limits: security_limits.clone(),
             max_pages: security_limits.max_pages,
+            include_hidden_text: config
+                .content_filter
+                .as_ref()
+                .is_none_or(|filter| filter.include_hidden_text),
+            include_comments: config
+                .content_filter
+                .as_ref()
+                .is_none_or(|filter| filter.include_comments),
         };
         let mut pptx_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
         let pptx_internal = crate::extraction::pptx::extract_pptx_from_path_for_document(
             path_str,
             &options,
             &mut pptx_warnings,
-            config.cancel_token.as_ref(),
+            config.runtime.cancel_token.as_ref(),
         )?;
 
         let mut budget = SecurityBudget::from_config(config);
@@ -703,6 +797,10 @@ impl InternalDocumentExtractor for PptxExtractor {
         )?;
         doc.processing_warnings.extend(pptx_warnings);
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -723,6 +821,335 @@ impl InternalDocumentExtractor for PptxExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_restore_escaped_pipes_when_reading_a_markdown_table_back() {
+        let cells = PptxExtractor::parse_markdown_table("| a\\|b |  |\n| --- | --- |\n| c | d\\| |");
+
+        assert_eq!(cells, vec![vec!["a|b", ""], vec!["c", "d|"]]);
+    }
+
+    #[test]
+    fn should_not_copy_a_reserved_office_property() {
+        let office_metadata = ["extraction_method", "xberg:internal:x", "slug"]
+            .into_iter()
+            .map(|key| (key.to_string(), "value".to_string()))
+            .collect();
+        let extraction = crate::extraction::pptx::PptxInternalExtraction {
+            result: crate::types::PptxExtractionResult {
+                content: String::new(),
+                metadata: Default::default(),
+                slide_count: 0,
+                image_count: 0,
+                table_count: 0,
+                images: Vec::new(),
+                page_structure: None,
+                page_contents: None,
+                hyperlinks: Vec::new(),
+                office_metadata,
+                revisions: None,
+            },
+            slide_contents: Vec::new(),
+            formulas: Vec::new(),
+            plain_output: false,
+            skipped_slides: Vec::new(),
+            skipped_embeddings: Some(Default::default()),
+        };
+        let mut budget = SecurityBudget::from_limits(&Default::default());
+
+        let doc = PptxExtractor::build_document_from_result(
+            extraction,
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            false,
+            false,
+            &mut budget,
+        )
+        .expect("an empty presentation builds");
+
+        let keys: Vec<&str> = doc.metadata.additional.keys().map(|key| key.as_ref()).collect();
+        assert_eq!(keys, ["slug"]);
+    }
+
+    /// Two slides, the second hidden, each with one comment.
+    fn deck_with_a_hidden_commented_slide(core_xml: Option<&str>) -> Vec<u8> {
+        let core = core_xml.map(|xml| ("docProps/core.xml", xml));
+        deck_with_parts(["", ""], core.as_slice())
+    }
+
+    /// [`deck_with_a_hidden_commented_slide`] with more relationships on each slide and more parts.
+    fn deck_with_parts(slide_relationships: [&str; 2], extra_parts: &[(&str, &str)]) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let mut part = |name: String, xml: String| {
+            zip.start_file(name, options).expect("part");
+            std::io::Write::write_all(&mut zip, xml.as_bytes()).expect("part bytes");
+        };
+        for (number, show, text) in [(1_usize, "", "Shown slide"), (2, r#" show="0""#, "Secret slide")] {
+            part(
+                format!("ppt/slides/slide{number}.xml"),
+                format!(
+                    r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"{show}><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
+                ),
+            );
+            part(
+                format!("ppt/slides/_rels/slide{number}.xml.rels"),
+                format!(
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment{number}.xml"/>{}</Relationships>"#,
+                    slide_relationships[number - 1]
+                ),
+            );
+            part(
+                format!("ppt/comments/comment{number}.xml"),
+                format!(
+                    r#"<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm authorId="0" idx="1"><p:text>Remark {number}</p:text></p:cm></p:cmLst>"#
+                ),
+            );
+        }
+        for (name, contents) in extra_parts {
+            part((*name).to_string(), (*contents).to_string());
+        }
+        zip.finish().expect("archive").into_inner()
+    }
+
+    async fn extract_filtered_deck(
+        include_hidden_text: bool,
+        include_comments: bool,
+    ) -> (Vec<String>, usize, Vec<u32>) {
+        let config = ExtractionConfig {
+            content_filter: Some(crate::core::config::ContentFilterConfig {
+                include_hidden_text,
+                include_comments,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let document = PptxExtractor::new()
+            .extract_content(
+                &deck_with_a_hidden_commented_slide(None),
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                &config,
+            )
+            .await
+            .expect("the deck extracts");
+        let texts = document
+            .elements
+            .iter()
+            .filter(|element| element.text.ends_with("slide"))
+            .map(|element| element.text.clone())
+            .collect();
+        let comments = document.revisions.map_or(0, |revisions| revisions.len());
+        (texts, comments, document.page_numbers)
+    }
+
+    #[tokio::test]
+    async fn should_follow_include_hidden_text_for_hidden_slides() {
+        let (texts, comments, pages) = extract_filtered_deck(true, true).await;
+        assert_eq!(texts, ["Shown slide", "Secret slide"]);
+        assert_eq!((comments, pages), (2, vec![1, 2]));
+
+        let (texts, comments, pages) = extract_filtered_deck(false, true).await;
+        assert_eq!(texts, ["Shown slide"]);
+        assert_eq!((comments, pages), (1, vec![1]));
+    }
+
+    async fn extract_deck_bytes(bytes: &[u8], include_hidden_text: bool) -> InternalDocument {
+        let config = ExtractionConfig {
+            content_filter: Some(crate::core::config::ContentFilterConfig {
+                include_hidden_text,
+                ..Default::default()
+            }),
+            use_cache: false,
+            ..Default::default()
+        };
+        PptxExtractor::new()
+            .extract_content(
+                bytes,
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                &config,
+            )
+            .await
+            .expect("the deck extracts")
+    }
+
+    #[tokio::test]
+    async fn should_not_name_a_hidden_slide_from_the_application_properties() {
+        let app_xml = |titles: &[&str]| {
+            let count = titles.len();
+            let titles: String = titles
+                .iter()
+                .map(|title| format!("<vt:lpstr>{title}</vt:lpstr>"))
+                .collect();
+            format!(
+                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Slide Titles</vt:lpstr></vt:variant><vt:variant><vt:i4>{count}</vt:i4></vt:variant></vt:vector></HeadingPairs><TitlesOfParts><vt:vector size="{count}" baseType="lpstr">{titles}</vt:vector></TitlesOfParts></Properties>"#
+            )
+        };
+        let one_per_slide: &[&str] = &["Shown title", "Secret title"];
+        let unmappable: &[&str] = &["Shown title", "Secret title", "Stale title"];
+        for (titles, include_hidden_text, expected) in [
+            (one_per_slide, true, &["Shown title", "Secret title"][..]),
+            (one_per_slide, false, &["Shown title"][..]),
+            (unmappable, false, &[][..]),
+        ] {
+            let app = app_xml(titles);
+            let bytes = deck_with_parts(["", ""], &[("docProps/app.xml", app.as_str())]);
+
+            let metadata = extract_deck_bytes(&bytes, include_hidden_text).await.metadata;
+
+            let Some(crate::types::FormatMetadata::Pptx(pptx)) = &metadata.format else {
+                panic!("PPTX format metadata");
+            };
+            assert_eq!(pptx.slide_names, expected, "{titles:?} {include_hidden_text}");
+            let joined = (!expected.is_empty()).then(|| expected.join(", "));
+            let published = metadata.additional.get("slide_titles").and_then(|value| value.as_str());
+            assert_eq!(published, joined.as_deref(), "{titles:?} {include_hidden_text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_leave_out_objects_only_a_hidden_slide_embeds() {
+        let relationship = |id: &str, kind: &str, target: &str| {
+            format!(
+                r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#
+            )
+        };
+        let shown = [
+            relationship("rId2", "package", "../embeddings/shown.txt"),
+            relationship("rId3", "package", "../embeddings/shared.txt"),
+        ]
+        .concat();
+        let hidden = [
+            relationship("rId2", "package", "../embeddings/Secret.txt"),
+            relationship("rId3", "package", "../embeddings/shared.txt"),
+            relationship("rId4", "chart", "../charts/chart1.xml"),
+        ]
+        .concat();
+        let chart_relationships = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{}</Relationships>"#,
+            relationship("rId1", "package", "../embeddings/chart-data.txt")
+        );
+        let bytes = deck_with_parts(
+            [&shown, &hidden],
+            &[
+                ("ppt/charts/chart1.xml", "<chart/>"),
+                ("ppt/charts/_rels/chart1.xml.rels", &chart_relationships),
+                ("ppt/embeddings/shown.txt", "shown object"),
+                ("ppt/embeddings/shared.txt", "shared object"),
+                ("ppt/embeddings/Secret.txt", "secret object"),
+                ("ppt/embeddings/chart-data.txt", "secret chart data"),
+                ("ppt/embeddings/unlinked.txt", "unlinked object"),
+            ],
+        );
+
+        for (include_hidden_text, expected) in [
+            (
+                true,
+                &[
+                    "Secret.txt",
+                    "chart-data.txt",
+                    "shared.txt",
+                    "shown.txt",
+                    "unlinked.txt",
+                ][..],
+            ),
+            (false, &["shared.txt", "shown.txt", "unlinked.txt"][..]),
+        ] {
+            let children = extract_deck_bytes(&bytes, include_hidden_text)
+                .await
+                .children
+                .expect("embedded objects");
+            let mut paths: Vec<&str> = children.iter().map(|child| child.path.as_str()).collect();
+            paths.sort_unstable();
+            assert_eq!(paths, expected, "include_hidden_text={include_hidden_text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_not_report_objects_only_a_hidden_slide_embeds() {
+        let relationship = |target: &str| {
+            format!(
+                r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="{target}"/>"#
+            )
+        };
+        let bytes = deck_with_parts(
+            [
+                &relationship("../embeddings/shown.txt"),
+                &relationship("../embeddings/Secret.txt"),
+            ],
+            &[
+                ("ppt/embeddings/shown.txt", "shown object"),
+                ("ppt/embeddings/Secret.txt", "a secret object over the cap"),
+            ],
+        );
+        let config = ExtractionConfig {
+            content_filter: Some(crate::core::config::ContentFilterConfig {
+                include_hidden_text: false,
+                ..Default::default()
+            }),
+            max_embedded_file_bytes: Some(16),
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let document = PptxExtractor::new()
+            .extract_content(
+                &bytes,
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                &config,
+            )
+            .await
+            .expect("the deck extracts");
+
+        let paths: Vec<String> = document
+            .children
+            .unwrap_or_default()
+            .into_iter()
+            .map(|child| child.path)
+            .collect();
+        assert_eq!(paths, ["shown.txt"]);
+        let warnings: Vec<&str> = document
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source == "pptx_embedded_objects")
+            .map(|warning| warning.message.as_ref())
+            .collect();
+        assert_eq!(warnings, Vec::<&str>::new());
+    }
+
+    #[tokio::test]
+    async fn should_follow_include_comments_for_slide_comments() {
+        let (_, comments, _) = extract_filtered_deck(true, false).await;
+        assert_eq!(comments, 0);
+    }
+
+    /// The dates a package states come out as RFC 3339, and text that is no date is kept apart.
+    #[tokio::test]
+    async fn should_publish_document_dates_as_rfc_3339_or_not_at_all() {
+        for (stated, published, kept) in [
+            ("2024-01-15T10:30:00", Some("2024-01-15T10:30:00Z"), None),
+            ("some Tuesday", None, Some("some Tuesday")),
+        ] {
+            let core_xml = format!(
+                r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/"><dcterms:created>{stated}</dcterms:created><dcterms:modified>{stated}</dcterms:modified></cp:coreProperties>"#
+            );
+            let bytes = deck_with_a_hidden_commented_slide(Some(&core_xml));
+            let document = PptxExtractor::new()
+                .extract_content(
+                    &bytes,
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    &ExtractionConfig::default(),
+                )
+                .await
+                .expect("extraction should succeed");
+
+            let metadata = document.metadata;
+            assert_eq!(metadata.created_at.as_deref(), published, "{stated}");
+            assert_eq!(metadata.modified_at.as_deref(), published, "{stated}");
+            for key in ["source_date", "source_modified_date"] {
+                let value = metadata.additional.get(key).and_then(|value| value.as_str());
+                assert_eq!(value, kept, "{stated} {key}");
+            }
+        }
+    }
 
     fn markdown_slides(contents: Vec<(u32, String)>) -> Vec<crate::extraction::pptx::PptxInternalSlide> {
         contents
@@ -1558,6 +1985,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Some(vec!["Name".to_string(), "Ort".to_string()]), None, None, None]
         );
+        assert_eq!(
+            result.tables.iter().map(|table| table.has_header).collect::<Vec<_>>(),
+            [true, false, false, false]
+        );
         let header_flags: Vec<Vec<bool>> = result
             .document
             .expect("document structure")
@@ -2148,5 +2579,50 @@ mod tests {
             .expect_err("the second picture is over a limit of one step")
             .to_string();
         assert!(error.contains("Too many iterations"), "{error}");
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::plugins::InternalDocumentExtractor;
+        use crate::types::ImageKind;
+
+        let slide = r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:spTree><p:pic><p:nvPicPr><p:cNvPr id="2" name="Picture"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="952500"/></a:xfrm></p:spPr></p:pic></p:spTree></p:cSld></p:sld>"#;
+        let relationships = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/></Relationships>"#;
+        let pptx = crate::extraction::pptx::tests::build_single_slide_pptx(
+            slide,
+            Some(relationships),
+            &[("ppt/media/image1.png", &classification_fixture::png())],
+        );
+
+        for (limits, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.50),
+            ),
+        ] {
+            let config = ExtractionConfig {
+                images: Some(crate::core::config::ImageExtractionConfig::default()),
+                use_cache: false,
+                ..limits
+            };
+            let document = PptxExtractor::new()
+                .extract_content(
+                    &pptx,
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    &config,
+                )
+                .await
+                .expect("extraction should succeed");
+
+            let kinds: Vec<_> = document
+                .images
+                .iter()
+                .map(|image| (image.image_kind, image.kind_confidence))
+                .collect();
+            assert_eq!(kinds, [(Some(expected.0), Some(expected.1))]);
+        }
     }
 }

@@ -66,15 +66,41 @@ impl PdfDocument {
     ///
     /// Returns an error if the PDF data is invalid, unsupported, or cannot be parsed.
     pub fn from_bytes(data: impl Into<bytes::Bytes>) -> Result<Self> {
-        let data = data.into();
-        Self::from_shared_bytes(data)
+        Self::from_bytes_with_limits(data, ResourceLimits::default())
+    }
+
+    /// [`Self::from_bytes`] with the resource limits the document applies to every stream it
+    /// decodes, from the cross-reference streams read while opening onwards.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the PDF data is invalid, unsupported, or cannot be parsed.
+    pub fn from_bytes_with_limits(data: impl Into<bytes::Bytes>, limits: ResourceLimits) -> Result<Self> {
+        Self::from_shared_bytes(data.into(), limits)
+    }
+
+    pub(crate) fn limits(&self) -> &ResourceLimits {
+        &self.limits
+    }
+
+    /// Decode a stream object under this document's [`ResourceLimits`].
+    ///
+    /// The bytes are decoded as they are held: nothing is decrypted here, since a stream loaded
+    /// from this document is already plain.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::LimitExceeded`] when the decoded data passes a limit, and the errors of
+    /// [`Object::decode_stream_data`] otherwise.
+    pub fn decode_stream(&self, stream_obj: &Object) -> Result<Vec<u8>> {
+        stream_obj.decode_stream_data_with_limits(&self.limits)
     }
 
     #[tracing::instrument(name = "pdf.from_bytes", skip_all, fields(bytes = data.len()))]
-    fn from_shared_bytes(data: bytes::Bytes) -> Result<Self> {
+    fn from_shared_bytes(data: bytes::Bytes, limits: ResourceLimits) -> Result<Self> {
         let warning_sink = crate::extractors::warnings::WarningSink::new();
         let _warnings = warning_sink.enter();
-        match Self::open_from_bytes_inner(data, warning_sink) {
+        match Self::open_from_bytes_inner(data, warning_sink, limits) {
             Ok(document) => Ok(document),
             Err(error) => {
                 trace_open_error(&error);
@@ -133,6 +159,7 @@ impl PdfDocument {
     fn open_from_bytes_inner(
         data: bytes::Bytes,
         warning_sink: crate::extractors::warnings::WarningSink,
+        limits: ResourceLimits,
     ) -> Result<Self> {
         let mut reader = PdfReader::Memory(BufReader::new(Cursor::new(data)));
         // Parse header with lenient mode by default (handle PDFs with binary prefixes) ~keep
@@ -140,7 +167,7 @@ impl PdfDocument {
         let version = (major, minor);
 
         let (mut xref, trailer, mut xref_reconstructed, mut synthetic_objects) =
-            Self::load_initial_xref_and_trailer(&mut reader)?;
+            Self::load_initial_xref_and_trailer(&mut reader, &limits)?;
 
         if header_offset > 0 {
             Self::adjust_xref_for_header_offset(&mut reader, &mut xref, &trailer, header_offset);
@@ -152,7 +179,7 @@ impl PdfDocument {
             (xref, trailer)
         } else {
             tracing::warn!(target: LOG_TARGET, "Root object not loadable after xref parse, falling back to xref reconstruction");
-            match Self::try_reconstruct_xref(&mut reader) {
+            match Self::try_reconstruct_xref(&mut reader, &limits) {
                 Ok((x, t, syn)) => {
                     xref_reconstructed = true;
                     synthetic_objects = syn;
@@ -176,6 +203,7 @@ impl PdfDocument {
             (source_bytes, version, xref, trailer),
             (header_offset, xref_reconstructed, prepopulated_scan),
             warning_sink,
+            limits,
         );
 
         // Seed any SYNTHETIC recovery objects (a Catalog / page-tree root rebuilt
@@ -224,11 +252,12 @@ impl PdfDocument {
 
     fn load_initial_xref_and_trailer<R: Read + Seek>(
         reader: &mut R,
+        limits: &ResourceLimits,
     ) -> Result<(CrossRefTable, Object, bool, Vec<(ObjectRef, Object)>)> {
         let mut xref_reconstructed = false;
         let mut synthetic_objects: Vec<(ObjectRef, Object)> = Vec::new();
 
-        let (xref, trailer) = match Self::try_open_regular(reader) {
+        let (xref, trailer) = match Self::try_open_regular(reader, limits) {
             Ok((xref, trailer)) => {
                 // Success with regular parsing
                 // However, if the xref is suspiciously small (< 5 entries), it's likely corrupted
@@ -236,7 +265,7 @@ impl PdfDocument {
                 if xref.is_empty() {
                     tracing::warn!(target: LOG_TARGET, "Regular xref parsing succeeded but table is empty, attempting reconstruction");
                     xref_reconstructed = true;
-                    let (x, t, syn) = Self::try_reconstruct_xref(reader)?;
+                    let (x, t, syn) = Self::try_reconstruct_xref(reader, limits)?;
                     synthetic_objects = syn;
                     (x, t)
                 } else {
@@ -248,7 +277,7 @@ impl PdfDocument {
             }
             Err(e) => {
                 trace_xref_parse_failure(&e);
-                match Self::try_reconstruct_xref(reader) {
+                match Self::try_reconstruct_xref(reader, limits) {
                     Ok((reconstructed_xref, reconstructed_trailer, syn)) => {
                         tracing::info!(target: LOG_TARGET, "Successfully reconstructed xref table");
                         xref_reconstructed = true;
@@ -314,6 +343,7 @@ impl PdfDocument {
         parsed: (bytes::Bytes, (u8, u8), CrossRefTable, Object),
         recovery: (u64, bool, Option<HashMap<u32, u64>>),
         warning_sink: crate::extractors::warnings::WarningSink,
+        limits: ResourceLimits,
     ) -> Self {
         let (source_bytes, version, xref, trailer) = parsed;
         let (header_offset, xref_reconstructed, prepopulated_scan) = recovery;
@@ -333,7 +363,7 @@ impl PdfDocument {
             )),
             encryption_handler: Mutex::new(None),
             encrypt_dict_ref: Mutex::new(None),
-            options: ParserOptions::default(),
+            limits: limits.clone(),
             header_offset,
             font_cache: Mutex::new(BoundedEntryCache::new(512)),
             font_set_cache: Mutex::new(BoundedEntryCache::new(256)),
@@ -372,7 +402,7 @@ impl PdfDocument {
             page_tree_reports: Mutex::new(HashSet::new()),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
             objstm_recovery_done: Mutex::new(false),
-            objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget::default(),
+            objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget::new(limits),
             xref_reconstructed,
             image_xobject_cache: Mutex::new(HashSet::new()),
             xobject_text_free_cache: Mutex::new(HashSet::new()),
@@ -399,7 +429,6 @@ impl PdfDocument {
             page_limit: None,
             dropped_white_text: Mutex::new(HashMap::new()),
             small_painted_text: std::sync::OnceLock::new(),
-            search_index: Mutex::new(HashMap::new()),
             page_chars_cache: Mutex::new(BoundedEntryCache::new(PAGE_CHARS_CACHE_ENTRIES)),
             running_artifact_signatures: Mutex::new(None),
             article_threads_cache: Mutex::new(None),
@@ -414,10 +443,10 @@ impl PdfDocument {
     }
 
     /// Try to open the PDF using regular xref parsing.
-    fn try_open_regular<R: Read + Seek>(reader: &mut R) -> Result<(CrossRefTable, Object)> {
+    fn try_open_regular<R: Read + Seek>(reader: &mut R, limits: &ResourceLimits) -> Result<(CrossRefTable, Object)> {
         let xref_offset = find_xref_offset(reader)?;
 
-        let xref = parse_xref(reader, xref_offset)?;
+        let xref = parse_xref_with_limits(reader, xref_offset, limits)?;
 
         let trailer = if let Some(trailer_dict) = xref.trailer() {
             Object::Dictionary(trailer_dict.clone())
@@ -435,8 +464,9 @@ impl PdfDocument {
     /// ordinary case.
     fn try_reconstruct_xref<R: Read + Seek>(
         reader: &mut R,
+        limits: &ResourceLimits,
     ) -> Result<(CrossRefTable, Object, Vec<(ObjectRef, Object)>)> {
-        crate::xref_reconstruction::reconstruct_xref(reader)
+        crate::xref_reconstruction::reconstruct_xref_with_limits(reader, limits)
     }
 
     /// Initialize encryption handler lazily if PDF is encrypted.
@@ -897,23 +927,23 @@ impl PdfDocument {
                 expected_filter_output_size,
                 image_stream,
                 byte_limit,
+                &self.limits,
             );
         }
         drop(handler_ref);
         if image_stream {
-            stream_obj.decode_image_stream_data(expected_filter_output_size)
+            stream_obj.decode_image_stream_data(expected_filter_output_size, &self.limits)
         } else {
-            stream_obj.decode_stream_data_with_decryption_and_expected_size(None, 0, 0, None, false, byte_limit)
+            stream_obj.decode_stream_data_with_decryption_and_expected_size(
+                None,
+                0,
+                0,
+                None,
+                false,
+                byte_limit,
+                &self.limits,
+            )
         }
-    }
-
-    /// Open with custom extraction profile.
-    ///
-    /// Currently, the profile is not used at the document level but is reserved
-    /// for future integration with document-type-specific extraction settings.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_with_config(path: impl AsRef<Path>, _config: impl std::any::Any) -> Result<Self> {
-        Self::open(path)
     }
 
     /// Authenticate with a password to decrypt encrypted PDFs.
@@ -993,7 +1023,6 @@ impl PdfDocument {
             self.page_spans_cache.lock_or_recover().clear();
             self.page_chars_cache.lock_or_recover().clear();
             self.page_annotations_cache.lock_or_recover().clear();
-            self.search_index.lock_or_recover().clear();
             tracing::debug!(target: LOG_TARGET,
                 "authenticate(): object cache cleared after successful authentication \
                      to force re-decryption of any pre-auth cached objects"

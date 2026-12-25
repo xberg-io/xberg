@@ -10,6 +10,7 @@ fn stage(language: &str, psm: i32) -> OcrPipelineStage {
 
 fn configuration(stages: Vec<OcrPipelineStage>) -> ExtractionConfig {
     ExtractionConfig {
+        use_cache: true,
         ocr: Some(OcrConfig {
             pipeline: Some(crate::core::config::OcrPipelineConfig {
                 stages,

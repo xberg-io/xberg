@@ -82,22 +82,25 @@ async fn test_latex_metadata_extraction() {
         .expect("Should extract LaTeX with metadata");
 
     assert_eq!(
-        result.metadata.additional.get("title").and_then(|v| v.as_str()),
+        result.metadata.title.as_deref(),
         Some("Test Document"),
         "FAIL: Should extract title 'Test Document' from \\title{{}} command"
     );
 
     assert_eq!(
-        result.metadata.additional.get("author").and_then(|v| v.as_str()),
+        result.metadata.created_by.as_deref(),
         Some("John Doe"),
         "FAIL: Should extract author 'John Doe' from \\author{{}} command"
     );
 
     assert_eq!(
-        result.metadata.additional.get("date").and_then(|v| v.as_str()),
-        Some("2025-12-07"),
+        result.metadata.created_at.as_deref(),
+        Some("2025-12-07T00:00:00Z"),
         "FAIL: Should extract date '2025-12-07' from \\date{{}} command"
     );
+    for key in ["title", "author", "date"] {
+        assert_eq!(result.metadata.additional.get(key), None, "{key} has a typed field");
+    }
 }
 
 #[tokio::test]
@@ -761,7 +764,11 @@ async fn test_latex_starred_line_break_skips_its_length() {
 #[tokio::test]
 async fn test_latex_date_markup_is_read_like_a_heading() {
     let result = latex_metadata(r"\date{\textbf{May} 2026\thanks{draft}}").await;
-    assert_eq!(result.metadata.created_at.as_deref(), Some("May 2026"));
+    assert_eq!(result.metadata.created_at, None);
+    assert_eq!(
+        result.metadata.additional.get("source_date").and_then(|v| v.as_str()),
+        Some("May 2026")
+    );
 }
 
 #[tokio::test]

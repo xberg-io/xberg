@@ -46,6 +46,28 @@ fn test_layout_table_model_applied() {
 
 #[cfg(feature = "layout-detection")]
 #[test]
+fn test_layout_table_model_rejects_unknown_value() {
+    let overrides = ExtractionOverrides {
+        layout_table_model: Some("slanet-wired".to_string()),
+        ..default_overrides()
+    };
+    let error = overrides.validate().expect_err("unknown table model must fail");
+    assert!(error.to_string().contains("Invalid layout table model"), "{error}");
+}
+
+#[cfg(feature = "formula-recognition")]
+#[test]
+fn test_layout_formula_model_rejects_unknown_value() {
+    let overrides = ExtractionOverrides {
+        layout_formula_model: Some("latexocr".to_string()),
+        ..default_overrides()
+    };
+    let error = overrides.validate().expect_err("unknown formula model must fail");
+    assert!(error.to_string().contains("Invalid layout formula model"), "{error}");
+}
+
+#[cfg(feature = "layout-detection")]
+#[test]
 fn test_layout_strategy_applied() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
@@ -72,7 +94,7 @@ fn test_layout_strategy_rejects_unknown_value() {
 #[test]
 fn test_layout_strategy_conflicts_with_layout_false() {
     let overrides = ExtractionOverrides {
-        layout: Some(false),
+        layout: Some(false).into(),
         layout_strategy: Some("auto".to_string()),
         ..default_overrides()
     };
@@ -124,7 +146,7 @@ fn test_layout_model_v4_applied() {
 fn test_layout_model_defaults_to_rtdetr() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        layout: Some(true),
+        layout: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -228,8 +250,8 @@ fn capture_logs<T>(body: impl FnOnce() -> T) -> (T, String) {
 fn test_warns_when_layout_enabled_with_plain_output_format() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        layout: Some(true),
-        output_format: Some(ContentOutputFormatArg::Plain),
+        layout: Some(true).into(),
+        content_format: Some(ContentOutputFormatArg::Plain),
         ..default_overrides()
     };
 
@@ -253,7 +275,7 @@ fn test_warns_when_layout_enabled_with_plain_output_format() {
 fn test_does_not_warn_when_layout_enabled_with_markdown_output_format() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        layout: Some(true),
+        layout: Some(true).into(),
         content_format: Some(ContentOutputFormatArg::Markdown),
         ..default_overrides()
     };

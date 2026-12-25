@@ -5,15 +5,17 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::office_metadata;
-use crate::extractors::security::{SecurityBudget, SecurityError, ZipBombValidator};
+use crate::extraction::package::{Package, optional};
+use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
+use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::Metadata;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
+use crate::types::metadata_keys;
 use crate::types::revisions::{DiffLine, DocumentRevision, RevisionAnchor, RevisionDelta, RevisionKind};
 use crate::types::uri::{ExtractedUri, UriKind};
-use crate::utils::xml_utils::read_package_xml;
 use ahash::AHashMap;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -23,43 +25,6 @@ use std::io::Cursor;
 
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const ODT_WARNING_SOURCE: &str = "odt";
-
-/// Maximum bytes read from any single ZIP member inside an ODT archive
-/// (`content.xml`, `styles.xml`, a `Pictures/*` image, or a formula
-/// sub-object's `content.xml`).
-///
-/// `ZipBombValidator::validate` (called at both archive opens in
-/// `OdtExtractor::extract_content`) already bounds every entry's *declared*
-/// uncompressed size via the central directory. That is not the same
-/// guarantee: the ZIP format's declared uncompressed-size field is metadata
-/// the decompressor never enforces while streaming (see
-/// `zip::read::find_content`, which bounds the reader by *compressed* size
-/// only), so a crafted entry can declare a tiny size while its real deflate
-/// stream expands far past it. This constant instead bounds the actual bytes
-/// pulled out via `Read::take` at every read site, independent of what the
-/// header claimed.
-///
-/// Matches DOCX's per-file cap (`crate::extraction::docx::MAX_UNCOMPRESSED_FILE_SIZE`,
-/// 100 MiB) for consistency across the codebase's ZIP-container extractors.
-/// Kept as its own constant rather than imported (mirroring EPUB's
-/// `MAX_EPUB_MEMBER_SIZE`) so this extractor does not take on a dependency on
-/// the `office`-gated `extraction::docx` module for an unrelated format.
-pub(crate) const MAX_ODT_MEMBER_SIZE: u64 = 100 * 1024 * 1024;
-
-/// Aggregate cap on bytes held resident at once across every image
-/// `pre_extract_images` reads out of `Pictures/`.
-///
-/// `MAX_ODT_MEMBER_SIZE` bounds a single entry, but every image is decoded
-/// and kept in the returned map *simultaneously* (the map is built once and
-/// handed to the whole document walk), so a `Pictures/` directory holding
-/// many images each just under the per-entry cap would otherwise have no
-/// aggregate ceiling of its own, unlike `ZipBombValidator`'s
-/// `max_archive_size`, which bounds the archive's *declared* total but not
-/// what a lying entry actually decompresses to. Once the running total of
-/// image bytes actually read exceeds this, extraction fails fast with a
-/// `SecurityError` instead of continuing to grow. Matches DOCX's aggregate
-/// cap (`crate::extraction::docx::MAX_TOTAL_UNCOMPRESSED_SIZE`, 500 MiB).
-pub(crate) const MAX_ODT_IMAGES_TOTAL_SIZE: u64 = 500 * 1024 * 1024;
 
 /// High-performance ODT extractor using native Rust XML parsing.
 ///
@@ -100,14 +65,6 @@ impl Plugin for OdtExtractor {
 
     fn shutdown(&self) -> Result<()> {
         Ok(())
-    }
-
-    fn description(&self) -> &str {
-        "Native Rust ODT (OpenDocument Text) extractor with metadata and table support"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
     }
 }
 
@@ -346,25 +303,20 @@ fn collect_region_text(node: roxmltree::Node) -> String {
 /// and builds a lookup map so that image references in content.xml can be resolved
 /// to binary data without re-borrowing the archive during XML walking.
 ///
-/// Every read is bounded per-entry by [`MAX_ODT_MEMBER_SIZE`] via `Read::take`, and
-/// the running total across every image is bounded by [`MAX_ODT_IMAGES_TOTAL_SIZE`]
-/// since all images are kept resident in the returned map at once. Exceeding the
-/// aggregate cap fails the whole extraction with a `SecurityError` rather than
-/// silently dropping the remaining images, matching how [`pre_extract_formulas`]
-/// aborts on budget exhaustion instead of truncating.
+/// Every member is read through [`Package`], so one over the configured limits fails the whole
+/// extraction with a `SecurityError` instead of being cut short or dropped. The package's total
+/// also bounds the images, which are all resident in the returned map at once.
 ///
 /// With `load_data == false` no member is inflated: each non-empty `Pictures/` member is
 /// recorded with empty bytes and its format from the extension, so image counts and
 /// descriptions match the loaded case.
 pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     load_data: bool,
 ) -> crate::error::Result<AHashMap<String, (Bytes, String)>> {
-    use std::io::Read;
-
     let mut images = AHashMap::new();
-    let mut total_bytes: u64 = 0;
-    let names: Vec<String> = archive
+    let names: Vec<String> = package
+        .archive_mut()
         .file_names()
         .filter_map(|name| name.ok())
         .filter(|name| name.starts_with("Pictures/"))
@@ -387,24 +339,15 @@ pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
             _ => "png",
         };
         if !load_data {
-            if archive.by_name(&name).is_ok_and(|file| file.size() > 0) {
+            if package.archive_mut().by_name(&name).is_ok_and(|file| file.size() > 0) {
                 images.insert(name, (Bytes::new(), format.to_string()));
             }
             continue;
         }
-        if let Ok(file) = archive.by_name(&name) {
-            let mut buf = Vec::new();
-            if file.take(MAX_ODT_MEMBER_SIZE).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
-                total_bytes = total_bytes.saturating_add(buf.len() as u64);
-                if total_bytes > MAX_ODT_IMAGES_TOTAL_SIZE {
-                    return Err(SecurityError::ContentTooLarge {
-                        size: usize::try_from(total_bytes).unwrap_or(usize::MAX),
-                        max: usize::try_from(MAX_ODT_IMAGES_TOTAL_SIZE).unwrap_or(usize::MAX),
-                    }
-                    .into());
-                }
-                images.insert(name, (Bytes::from(buf), format.to_string()));
-            }
+        if let Some(bytes) = optional(package.read_member(&name))?.flatten()
+            && !bytes.is_empty()
+        {
+            images.insert(name, (Bytes::from(bytes), format.to_string()));
         }
     }
     Ok(images)
@@ -420,13 +363,12 @@ pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
 /// formula (matching the OMML converter's untrusted-input handling); this
 /// aborts the whole extraction rather than silently truncating a formula.
 pub(crate) fn pre_extract_formulas<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     budget: &mut SecurityBudget,
 ) -> crate::error::Result<AHashMap<String, String>> {
-    use std::io::Read;
-
     let mut formulas = AHashMap::new();
-    let names: Vec<String> = archive
+    let names: Vec<String> = package
+        .archive_mut()
         .file_names()
         .filter_map(|name| name.ok())
         .filter(|name| name.ends_with("/content.xml") && name != "content.xml")
@@ -437,8 +379,7 @@ pub(crate) fn pre_extract_formulas<R: std::io::Read + std::io::Seek>(
         if !name.ends_with("/content.xml") || name == "content.xml" {
             continue;
         }
-        if let Ok(file) = archive.by_name(name)
-            && let Ok(xml) = read_package_xml(file.take(MAX_ODT_MEMBER_SIZE))
+        if let Some(xml) = optional(package.read_member_to_string(name))?.flatten()
             && xml.contains("math")
         {
             let text = crate::extraction::mathml::convert_mathml_str_to_latex(&xml, budget)?;
@@ -665,17 +606,6 @@ fn handle_odt_frame(
         let extracted = href.and_then(|h| image_data.get(h).map(|(data, format)| (data.clone(), format.clone())));
 
         if let Some((data, format)) = extracted {
-            let (image_kind, kind_confidence) =
-                crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                    bytes: &data,
-                    format: &format,
-                    width: None,
-                    height: None,
-                    colorspace: None,
-                    bits_per_component: None,
-                    is_mask: false,
-                });
-
             let image = ExtractedImage {
                 data,
                 format: Cow::Owned(format),
@@ -690,8 +620,8 @@ fn handle_odt_frame(
                 ocr_result: None,
                 bounding_box: None,
                 source_path: href.map(str::to_owned),
-                image_kind: Some(image_kind),
-                kind_confidence: Some(kind_confidence),
+                image_kind: None,
+                kind_confidence: None,
                 cluster_id: None,
                 caption: None,
                 qr_codes: None,
@@ -737,29 +667,23 @@ fn handle_odt_frame(
 /// `budget` enforces hostile-input limits (iteration count, cumulative content
 /// size). Any limit violation is converted into `XbergError::Security` via `?`.
 fn build_internal_document<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+    package: &mut Package<R>,
     budget: &mut SecurityBudget,
     load_image_data: bool,
+    include_comments: bool,
 ) -> crate::error::Result<InternalDocument> {
-    ensure_content_is_not_encrypted(archive)?;
-    let image_data = pre_extract_images(archive, load_image_data)?;
-    let formula_data = pre_extract_formulas(archive, budget)?;
+    ensure_content_is_not_encrypted(package, "odt", "OpenDocument Text")?;
+    let image_data = pre_extract_images(package, load_image_data)?;
+    let formula_data = pre_extract_formulas(package, budget)?;
 
-    let xml_content = match archive.by_name("content.xml") {
-        Ok(file) => {
-            use std::io::Read;
-            read_package_xml(file.take(MAX_ODT_MEMBER_SIZE))
-                .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read content.xml: {}", e)))?
-        }
-        Err(_) => {
-            // A ZIP without content.xml is not an ODF document at all (#112):
-            // there is no body to return, so `Ok` with an empty document would
-            // silently tell the caller "this is the document" for something
-            // that isn't one. Fail loudly instead.
-            return Err(crate::error::XbergError::parsing(
-                "ODT archive is missing content.xml; this is not a valid OpenDocument Text file",
-            ));
-        }
+    let Some(xml_content) = package.read_member_to_string("content.xml")? else {
+        // A ZIP without content.xml is not an ODF document at all (#112):
+        // there is no body to return, so `Ok` with an empty document would
+        // silently tell the caller "this is the document" for something
+        // that isn't one. Fail loudly instead.
+        return Err(crate::error::XbergError::parsing(
+            "ODT archive is missing content.xml; this is not a valid OpenDocument Text file",
+        ));
     };
 
     let doc = Document::parse(&xml_content)
@@ -773,7 +697,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     // (#104); merge them in without overriding a same-named style already
     // found in content.xml.
     // styles.xml is read once and shared with the header/footer pass below.
-    let styles_xml = read_styles_xml(archive);
+    let styles_xml = read_styles_xml(package)?;
     let styles_doc = match &styles_xml {
         StylesXml::Text(text) => Document::parse(text).ok(),
         _ => None,
@@ -805,6 +729,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                         budget,
                         &change_map,
                         &mut revisions,
+                        include_comments,
                     )?;
                 }
             }
@@ -820,35 +745,21 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     Ok(internal_doc)
 }
 
-fn ensure_content_is_not_encrypted<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+/// Fail with `Encrypted` when the package's `content.xml` is encrypted. `format` is the
+/// extension and `name` the format's full name.
+pub(crate) fn ensure_content_is_not_encrypted<R: std::io::Read + std::io::Seek>(
+    package: &mut Package<R>,
+    format: &str,
+    name: &str,
 ) -> crate::error::Result<()> {
-    use std::io::Read;
-
-    let Ok(file) = archive.by_name("META-INF/manifest.xml") else {
-        return Ok(());
-    };
-    let Ok(manifest_xml) = read_package_xml(file.take(MAX_ODT_MEMBER_SIZE)) else {
-        return Ok(());
-    };
-    let Ok(manifest) = Document::parse(&manifest_xml) else {
-        return Ok(());
-    };
-
-    let encrypted = manifest.descendants().any(|entry| {
-        entry.tag_name().name() == "file-entry"
-            && entry
-                .attribute(("urn:oasis:names:tc:opendocument:xmlns:manifest:1.0", "full-path"))
-                .or_else(|| entry.attribute("manifest:full-path"))
-                .is_some_and(|path| path.trim_start_matches('/') == "content.xml")
-            && entry
-                .descendants()
-                .any(|child| child.tag_name().name() == "encryption-data")
-    });
-
-    if encrypted {
-        return Err(crate::error::XbergError::parsing(
-            "ODT content.xml is encrypted; encrypted OpenDocument Text files are not supported",
+    // The probe cuts an over-limit manifest short, so the limit is checked first. ~keep
+    optional(package.read_member("META-INF/manifest.xml"))?;
+    let member_cap = package.member_cap();
+    if crate::core::mime::odf_content_is_encrypted(package.archive_mut(), member_cap) {
+        let extension = format.to_ascii_uppercase();
+        return Err(crate::error::XbergError::encrypted(
+            format,
+            format!("{extension} content.xml is encrypted; encrypted {name} files are not supported"),
         ));
     }
 
@@ -880,6 +791,7 @@ pub(crate) fn build_internal_elements(
     budget: &mut SecurityBudget,
     change_map: &AHashMap<String, OdtChangeRegion>,
     revisions: &mut Vec<DocumentRevision>,
+    include_comments: bool,
 ) -> crate::error::Result<()> {
     use crate::types::document_structure::ContentLayer;
 
@@ -953,6 +865,7 @@ pub(crate) fn build_internal_elements(
                         budget,
                         change_map,
                         revisions,
+                        include_comments,
                     )?;
                 }
             }
@@ -1027,7 +940,7 @@ pub(crate) fn build_internal_elements(
                 // is the same shape as a footnote (an inline marker plus an
                 // out-of-line body); reuse the footnote-ref/-definition
                 // machinery rather than adding a dedicated `ElementKind`.
-                for child in node.descendants() {
+                for child in node.descendants().filter(|_| include_comments) {
                     if child.tag_name().name() != "annotation" {
                         continue;
                     }
@@ -1112,7 +1025,7 @@ pub(crate) fn build_internal_elements(
                         ));
                     }
                     let columns = first_row_is_header.then(|| cells[0].clone());
-                    builder.push_table_from_cells_with_columns(&cells, columns, None, None);
+                    builder.push_table_from_cells_with_header(&cells, first_row_is_header, columns, None, None);
                 }
             }
             "list" => {
@@ -1129,6 +1042,7 @@ pub(crate) fn build_internal_elements(
                     budget,
                     change_map,
                     revisions,
+                    include_comments,
                 )?;
             }
             // Indexes (table of contents, illustration/table/object/user
@@ -1149,6 +1063,7 @@ pub(crate) fn build_internal_elements(
                         budget,
                         change_map,
                         revisions,
+                        include_comments,
                     )?;
                 }
             }
@@ -1216,6 +1131,7 @@ fn build_nested_internal_elements(
     budget: &mut SecurityBudget,
     change_map: &AHashMap<String, OdtChangeRegion>,
     revisions: &mut Vec<DocumentRevision>,
+    include_comments: bool,
 ) -> crate::error::Result<()> {
     with_nested_budget(budget, |budget| {
         build_internal_elements(
@@ -1228,6 +1144,7 @@ fn build_nested_internal_elements(
             budget,
             change_map,
             revisions,
+            include_comments,
         )
     })
 }
@@ -1310,15 +1227,12 @@ enum StylesXml {
     Text(String),
 }
 
-fn read_styles_xml<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>) -> StylesXml {
-    use std::io::Read;
-
-    let Ok(file) = archive.by_name("styles.xml") else {
-        return StylesXml::Missing;
-    };
-    match read_package_xml(file.take(MAX_ODT_MEMBER_SIZE)) {
-        Ok(styles_xml) => StylesXml::Text(styles_xml),
-        Err(_) => StylesXml::Unreadable,
+fn read_styles_xml<R: std::io::Read + std::io::Seek>(package: &mut Package<R>) -> crate::error::Result<StylesXml> {
+    match package.read_member_to_string("styles.xml") {
+        Ok(Some(styles_xml)) => Ok(StylesXml::Text(styles_xml)),
+        Ok(None) => Ok(StylesXml::Missing),
+        Err(error @ crate::error::XbergError::Security { .. }) => Err(error),
+        Err(_) => Ok(StylesXml::Unreadable),
     }
 }
 
@@ -1628,30 +1542,27 @@ fn is_odf_dropped_field(tag_name: &str) -> bool {
     matches!(tag_name, "page-number" | "page-count")
 }
 
-/// Extract table cells as `Vec<Vec<String>>` from an ODT table element.
-///
-/// Handles both direct `table:table-row` children and rows nested inside
-/// `table:table-header-rows` containers, which ODT uses for header rows.
-pub(crate) fn extract_table_cells(table_node: roxmltree::Node) -> Vec<Vec<String>> {
-    extract_table_rows(table_node).0
+/// The cells of an ODT table element, from its direct `table:table-row` children and the rows
+/// inside `table:table-header-rows`, and whether the first row lies inside the latter, i.e. the
+/// document declares it a header row.
+pub(crate) fn extract_table_rows(table_node: roxmltree::Node) -> (Vec<Vec<String>>, bool) {
+    table_rows_at(table_node, 0)
 }
 
-/// [`extract_table_cells`], and whether the first row lies inside `table:table-header-rows`,
-/// i.e. the document declares it a header row.
-fn extract_table_rows(table_node: roxmltree::Node) -> (Vec<Vec<String>>, bool) {
+fn table_rows_at(table_node: roxmltree::Node, depth: usize) -> (Vec<Vec<String>>, bool) {
     let mut rows = Vec::new();
     let mut first_row_is_header = false;
     for child in table_node.children() {
         match child.tag_name().name() {
             "table-row" => {
-                if let Some(row) = extract_row_cells(child) {
+                if let Some(row) = extract_row_cells(child, depth) {
                     rows.push(row);
                 }
             }
             "table-header-rows" => {
                 for row_node in child.children() {
                     if row_node.tag_name().name() == "table-row"
-                        && let Some(row) = extract_row_cells(row_node)
+                        && let Some(row) = extract_row_cells(row_node, depth)
                     {
                         first_row_is_header |= rows.is_empty();
                         rows.push(row);
@@ -1701,11 +1612,11 @@ fn table_has_lossy_repeated_cells(table_node: roxmltree::Node) -> bool {
 }
 
 /// Extract cell text values from a single table row node.
-fn extract_row_cells(row_node: roxmltree::Node) -> Option<Vec<String>> {
+fn extract_row_cells(row_node: roxmltree::Node, depth: usize) -> Option<Vec<String>> {
     let mut row_cells = Vec::new();
     for cell_node in row_node.children() {
         if cell_node.tag_name().name() == "table-cell" {
-            let cell_text = extract_node_text(cell_node).unwrap_or_default();
+            let cell_text = node_text_at(cell_node, depth).unwrap_or_default();
             row_cells.push(cell_text.trim().to_string());
         }
     }
@@ -1731,9 +1642,47 @@ fn extract_row_cells(row_node: roxmltree::Node) -> Option<Vec<String>> {
 /// # Arguments
 /// * `node` - The XML node to extract text from
 ///
+/// Elements nested past [`MAX_NODE_TEXT_NESTING`] contribute their text without its structure.
+///
 /// # Returns
 /// * `Option<String>` - The extracted text with formatting preserved
 pub(crate) fn extract_node_text(node: roxmltree::Node) -> Option<String> {
+    node_text_at(node, 0)
+}
+
+/// Deepest element nesting [`extract_node_text`] reads structurally.
+const MAX_NODE_TEXT_NESTING: usize = 128;
+
+/// Every descendant text node of `node`, one line per paragraph or heading, without recursing.
+pub(crate) fn descendant_text(node: roxmltree::Node) -> Option<String> {
+    let mut text = String::new();
+    let mut pending = vec![node];
+    while let Some(descendant) = pending.pop() {
+        // A comment's body is not document text.
+        if descendant.tag_name().name() == "annotation" {
+            continue;
+        }
+        pending.extend(descendant.children().rev());
+        if descendant.is_text() {
+            text.push_str(descendant.text().unwrap_or_default());
+            continue;
+        }
+        match descendant.tag_name().name() {
+            "p" | "h" if !text.is_empty() && !text.ends_with('\n') => text.push('\n'),
+            "s" => text.push_str(&" ".repeat(odf_space_run(descendant))),
+            "tab" => text.push('\t'),
+            "line-break" => text.push('\n'),
+            _ => {}
+        }
+    }
+    (!text.is_empty()).then_some(text)
+}
+
+fn node_text_at(node: roxmltree::Node, depth: usize) -> Option<String> {
+    if depth >= MAX_NODE_TEXT_NESTING {
+        return descendant_text(node);
+    }
+
     let mut text_parts: Vec<String> = Vec::new();
 
     for child in node.children() {
@@ -1755,17 +1704,17 @@ pub(crate) fn extract_node_text(node: roxmltree::Node) -> Option<String> {
                 // (#69).
             }
             "note" => {
-                if let Some(note_text) = extract_note_inline(child) {
+                if let Some(note_text) = extract_note_inline(child, depth + 1) {
                     push_block_text(&mut text_parts, note_text);
                 }
             }
             "p" | "h" | "list" | "list-item" => {
-                if let Some(text) = extract_node_text(child) {
+                if let Some(text) = node_text_at(child, depth + 1) {
                     push_block_text(&mut text_parts, text);
                 }
             }
             "table" => {
-                if let Some(text) = extract_table_inline(child) {
+                if let Some(text) = extract_table_inline(child, depth + 1) {
                     push_block_text(&mut text_parts, text);
                 }
             }
@@ -1773,7 +1722,7 @@ pub(crate) fn extract_node_text(node: roxmltree::Node) -> Option<String> {
                 if child.is_text() {
                     text_parts.push(child.text().unwrap_or_default().to_string());
                 } else if child.has_children()
-                    && let Some(text) = extract_node_text(child)
+                    && let Some(text) = node_text_at(child, depth + 1)
                 {
                     // A span or link is read whole: its first text node alone
                     // loses whatever follows a nested span, space or tab.
@@ -1809,19 +1758,19 @@ fn push_block_text(text_parts: &mut Vec<String>, text: String) {
 /// cell or list item (#117). Labels the aside by `text:note-class` so
 /// footnotes and endnotes remain distinguishable even when flattened
 /// (#118).
-fn extract_note_inline(note: roxmltree::Node) -> Option<String> {
+fn extract_note_inline(note: roxmltree::Node, depth: usize) -> Option<String> {
     let label = odt_note_label(note);
 
     let citation = note
         .children()
         .find(|n| n.tag_name().name() == "note-citation")
-        .and_then(extract_node_text)
+        .and_then(|n| node_text_at(n, depth))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let body = note
         .children()
         .find(|n| n.tag_name().name() == "note-body")
-        .and_then(extract_node_text)
+        .and_then(|n| node_text_at(n, depth))
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
@@ -1847,8 +1796,8 @@ fn odt_note_label(note: roxmltree::Node) -> &'static str {
 /// Flatten a nested `text:table` (a table inside a table cell or list item)
 /// into row-per-line, cell-joined inline text (#117). The outer flat-string
 /// contexts this feeds into cannot host a real nested `Table` element.
-fn extract_table_inline(table_node: roxmltree::Node) -> Option<String> {
-    let rows = extract_table_cells(table_node);
+fn extract_table_inline(table_node: roxmltree::Node, depth: usize) -> Option<String> {
+    let (rows, _) = table_rows_at(table_node, depth);
     if rows.is_empty() {
         return None;
     }
@@ -1859,135 +1808,176 @@ fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
     tracing::debug!(format = "odt", size_bytes = content.len(), "extraction starting");
     let limits = config.security_limits.clone().unwrap_or_default();
 
-    let cursor = Cursor::new(content);
-    let mut archive = zip::ZipArchive::new(cursor)
-        .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))?;
-    ZipBombValidator::new(limits).validate(&mut archive)?;
+    let mut package = Package::open(Cursor::new(content), &limits)?;
 
     let mut budget = SecurityBudget::from_config(config);
-    let mut doc = build_internal_document(&mut archive, &mut budget, config.needs_image_data())?;
+    let include_comments = config
+        .content_filter
+        .as_ref()
+        .is_none_or(|filter| filter.include_comments);
+    let mut doc = build_internal_document(&mut package, &mut budget, config.needs_image_data(), include_comments)?;
+    for image in &mut doc.images {
+        let (kind, confidence) = crate::extraction::image_kind::classify_extracted(
+            &image.data,
+            &image.format,
+            image.width,
+            image.height,
+            &limits,
+        );
+        image.image_kind = Some(kind);
+        image.kind_confidence = Some(confidence);
+    }
     doc.mime_type = mime_type.to_string();
 
     let mut metadata_map = AHashMap::new();
 
-    if let Ok(odt_props) = office_metadata::extract_odt_properties(&mut archive) {
+    let properties = office_metadata::read_properties(&mut package, "meta.xml", office_metadata::parse_odt_properties);
+    if let Some(odt_props) = optional(properties)? {
         if let Some(title) = odt_props.title {
-            metadata_map.insert(Cow::Borrowed("title"), serde_json::Value::String(title));
+            metadata_map.insert(Cow::Borrowed(metadata_keys::TITLE), serde_json::Value::String(title));
         }
         if let Some(creator) = odt_props.creator {
             metadata_map.insert(
-                Cow::Borrowed("authors"),
+                Cow::Borrowed(metadata_keys::AUTHORS),
                 serde_json::Value::Array(vec![serde_json::Value::String(creator.clone())]),
             );
-            metadata_map.insert(Cow::Borrowed("created_by"), serde_json::Value::String(creator));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::CREATED_BY),
+                serde_json::Value::String(creator),
+            );
         }
         if let Some(initial_creator) = odt_props.initial_creator {
             metadata_map.insert(
-                Cow::Borrowed("initial_creator"),
+                Cow::Borrowed(metadata_keys::INITIAL_CREATOR),
                 serde_json::Value::String(initial_creator),
             );
         }
         if let Some(subject) = odt_props.subject {
-            metadata_map.insert(Cow::Borrowed("subject"), serde_json::Value::String(subject));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::SUBJECT),
+                serde_json::Value::String(subject),
+            );
         }
         if let Some(keywords) = odt_props.keywords {
-            metadata_map.insert(Cow::Borrowed("keywords"), serde_json::Value::String(keywords));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::KEYWORDS),
+                serde_json::Value::String(keywords),
+            );
         }
         if let Some(description) = odt_props.description {
-            metadata_map.insert(Cow::Borrowed("description"), serde_json::Value::String(description));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::DESCRIPTION),
+                serde_json::Value::String(description),
+            );
         }
         if let Some(creation_date) = odt_props.creation_date {
-            metadata_map.insert(Cow::Borrowed("created_at"), serde_json::Value::String(creation_date));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::CREATED_AT),
+                serde_json::Value::String(creation_date),
+            );
         }
         if let Some(date) = odt_props.date {
-            metadata_map.insert(Cow::Borrowed("modified_at"), serde_json::Value::String(date));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::MODIFIED_AT),
+                serde_json::Value::String(date),
+            );
         }
         if let Some(language) = odt_props.language {
-            metadata_map.insert(Cow::Borrowed("language"), serde_json::Value::String(language));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::LANGUAGE),
+                serde_json::Value::String(language),
+            );
         }
         if let Some(generator) = odt_props.generator {
-            metadata_map.insert(Cow::Borrowed("generator"), serde_json::Value::String(generator));
+            metadata_map.insert(
+                Cow::Borrowed(metadata_keys::GENERATOR),
+                serde_json::Value::String(generator),
+            );
         }
         if let Some(editing_duration) = odt_props.editing_duration {
             metadata_map.insert(
-                Cow::Borrowed("editing_duration"),
+                Cow::Borrowed(metadata_keys::EDITING_DURATION),
                 serde_json::Value::String(editing_duration),
             );
         }
         if let Some(editing_cycles) = odt_props.editing_cycles {
             metadata_map.insert(
-                Cow::Borrowed("editing_cycles"),
+                Cow::Borrowed(metadata_keys::EDITING_CYCLES),
                 serde_json::Value::String(editing_cycles),
             );
         }
         if let Some(page_count) = odt_props.page_count {
             metadata_map.insert(
-                Cow::Borrowed("page_count"),
+                Cow::Borrowed(metadata_keys::PAGE_COUNT),
                 serde_json::Value::Number(page_count.into()),
             );
         }
         if let Some(word_count) = odt_props.word_count {
             metadata_map.insert(
-                Cow::Borrowed("word_count"),
+                Cow::Borrowed(metadata_keys::WORD_COUNT),
                 serde_json::Value::Number(word_count.into()),
             );
         }
         if let Some(character_count) = odt_props.character_count {
             metadata_map.insert(
-                Cow::Borrowed("character_count"),
+                Cow::Borrowed(metadata_keys::CHARACTER_COUNT),
                 serde_json::Value::Number(character_count.into()),
             );
         }
         if let Some(paragraph_count) = odt_props.paragraph_count {
             metadata_map.insert(
-                Cow::Borrowed("paragraph_count"),
+                Cow::Borrowed(metadata_keys::PARAGRAPH_COUNT),
                 serde_json::Value::Number(paragraph_count.into()),
             );
         }
         if let Some(table_count) = odt_props.table_count {
             metadata_map.insert(
-                Cow::Borrowed("table_count"),
+                Cow::Borrowed(metadata_keys::TABLE_COUNT),
                 serde_json::Value::Number(table_count.into()),
             );
         }
         if let Some(image_count) = odt_props.image_count {
             metadata_map.insert(
-                Cow::Borrowed("image_count"),
+                Cow::Borrowed(metadata_keys::IMAGE_COUNT),
                 serde_json::Value::Number(image_count.into()),
             );
         }
     }
 
     let title = metadata_map
-        .remove(&Cow::Borrowed("title"))
+        .remove(&Cow::Borrowed(metadata_keys::TITLE))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let subject = metadata_map
-        .remove(&Cow::Borrowed("subject"))
+        .remove(&Cow::Borrowed(metadata_keys::SUBJECT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
-    let authors = metadata_map.remove(&Cow::Borrowed("authors")).and_then(|v| {
-        v.as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-    });
+    let authors = metadata_map
+        .remove(&Cow::Borrowed(metadata_keys::AUTHORS))
+        .and_then(|v| {
+            v.as_array()
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+        });
     let created_by = metadata_map
-        .remove(&Cow::Borrowed("created_by"))
+        .remove(&Cow::Borrowed(metadata_keys::CREATED_BY))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let created_at = metadata_map
-        .remove(&Cow::Borrowed("created_at"))
+        .remove(&Cow::Borrowed(metadata_keys::CREATED_AT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let modified_at = metadata_map
-        .remove(&Cow::Borrowed("modified_at"))
+        .remove(&Cow::Borrowed(metadata_keys::MODIFIED_AT))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     let language = metadata_map
-        .remove(&Cow::Borrowed("language"))
+        .remove(&Cow::Borrowed(metadata_keys::LANGUAGE))
         .and_then(|v| v.as_str().map(|s| s.to_string()));
-    let keywords = metadata_map.remove(&Cow::Borrowed("keywords")).and_then(|v| {
-        v.as_str().map(|s| {
-            s.split(',')
-                .map(|k| k.trim().to_string())
-                .filter(|k| !k.is_empty())
-                .collect()
-        })
-    });
+    let keywords = metadata_map
+        .remove(&Cow::Borrowed(metadata_keys::KEYWORDS))
+        .and_then(|v| {
+            v.as_str().map(|s| {
+                s.split(',')
+                    .map(|k| k.trim().to_string())
+                    .filter(|k| !k.is_empty())
+                    .collect()
+            })
+        });
 
     doc.metadata = Metadata {
         title,
@@ -1995,12 +1985,16 @@ fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
         authors,
         keywords,
         language,
-        created_at,
-        modified_at,
         created_by,
         additional: metadata_map,
         ..Default::default()
     };
+    if let Some(raw) = &created_at {
+        set_created_date(&mut doc.metadata, raw);
+    }
+    if let Some(raw) = &modified_at {
+        set_modified_date(&mut doc.metadata, raw);
+    }
 
     if let Some(ref filter) = config.content_filter {
         doc.apply_furniture_filter(filter);
@@ -2022,8 +2016,8 @@ impl InternalDocumentExtractor for OdtExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -2067,6 +2061,10 @@ impl InternalDocumentExtractor for OdtExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn open_package(bytes: Vec<u8>) -> Package<Cursor<Vec<u8>>> {
+        Package::open(Cursor::new(bytes), &Default::default()).unwrap()
+    }
 
     #[tokio::test]
     async fn test_odt_extractor_plugin_interface() {
@@ -2128,9 +2126,9 @@ mod tests {
             writer.finish().unwrap();
         }
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(buffer)).unwrap();
+        let mut package = open_package(buffer);
         let mut budget = SecurityBudget::with_defaults();
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extracts");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extracts");
 
         let kinds: Vec<&crate::types::internal::ElementKind> = doc.elements.iter().map(|e| &e.kind).collect();
         let formula_at = kinds
@@ -2156,7 +2154,7 @@ mod tests {
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text>{body}</office:text></office:body></office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[
+        let mut package = build_odt_zip(&[
             ("content.xml", &content),
             (
                 "Object 1/content.xml",
@@ -2176,7 +2174,7 @@ mod tests {
             ),
         ]);
         let mut budget = SecurityBudget::with_defaults();
-        build_internal_document(&mut archive, &mut budget, true)
+        build_internal_document(&mut package, &mut budget, true, true)
     }
 
     fn formula_frame(anchor: &str, object: u8) -> String {
@@ -2409,8 +2407,9 @@ mod tests {
         let content = format!(
             r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text>{xml}</office:text></office:body></office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content)]);
-        let Err(error) = build_internal_document(&mut archive, &mut SecurityBudget::from_limits(&limits), true) else {
+        let mut package = build_odt_zip(&[("content.xml", &content)]);
+        let Err(error) = build_internal_document(&mut package, &mut SecurityBudget::from_limits(&limits), true, true)
+        else {
             panic!("nested past the cap");
         };
         assert!(error.to_string().contains("Nesting too deep"), "{error}");
@@ -2536,9 +2535,9 @@ mod tests {
             zip.finish().unwrap();
         }
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
+        let mut package = open_package(buf);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         use crate::types::internal::ElementKind;
 
@@ -2685,7 +2684,7 @@ mod tests {
 
     /// Build an in-memory ODT ZIP archive from named text members, always
     /// including `mimetype` and `content.xml`.
-    fn build_odt_zip(text_files: &[(&str, &str)]) -> zip::ZipArchive<Cursor<Vec<u8>>> {
+    fn build_odt_zip(text_files: &[(&str, &str)]) -> Package<Cursor<Vec<u8>>> {
         use std::io::Write;
 
         let mut buf = Vec::new();
@@ -2703,7 +2702,7 @@ mod tests {
             }
             zip.finish().unwrap();
         }
-        zip::ZipArchive::new(Cursor::new(buf)).unwrap()
+        open_package(buf)
     }
 
     const CONTENT_XML_NAMESPACES: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
@@ -2737,9 +2736,9 @@ mod tests {
   </office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         let mut previous = None;
         let mut cited = None;
@@ -2787,9 +2786,9 @@ mod tests {
   </office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         let warnings = odt_warnings(&doc);
         assert_eq!(warnings.len(), 1, "expected exactly one odt warning, got {warnings:?}");
@@ -2834,9 +2833,9 @@ mod tests {
             zip.write_all(&[0x89, b'P', b'N', b'G', 0, 0, 0, 0]).unwrap();
             zip.finish().unwrap();
         }
-        let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
+        let mut package = open_package(buf);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         assert!(
             odt_warnings(&doc).is_empty(),
@@ -2888,6 +2887,32 @@ mod tests {
         .expect("odt extracts")
     }
 
+    #[tokio::test]
+    async fn should_classify_the_pictures_it_extracts() {
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::ImageExtractionConfig::default()),
+            use_cache: false,
+            ..Default::default()
+        };
+
+        let document = OdtExtractor::new()
+            .extract_content(
+                &odt_with_picture(&[0x89, b'P', b'N', b'G', 1, 2, 3, 4]),
+                "application/vnd.oasis.opendocument.text",
+                &config,
+            )
+            .await
+            .expect("odt extracts");
+
+        // The payload has no readable image header, so no size rule applies to it.
+        let kinds: Vec<_> = document
+            .images
+            .iter()
+            .map(|image| (image.image_kind, image.kind_confidence))
+            .collect();
+        assert_eq!(kinds, [(Some(crate::types::ImageKind::Unknown), Some(0.0))]);
+    }
+
     /// GH#3890: without a request for image data the picture is listed (count, format,
     /// description) but its bytes are not inflated, and Markdown links the package path.
     #[tokio::test]
@@ -2919,12 +2944,12 @@ mod tests {
     #[test]
     fn should_record_pictures_with_empty_bytes_when_not_loading_data() {
         let payload = [0x89, b'P', b'N', b'G', 1, 2, 3, 4].repeat(32);
-        let mut archive = zip::ZipArchive::new(Cursor::new(odt_with_picture(&payload))).unwrap();
-        let skipped = pre_extract_images(&mut archive, false).unwrap();
+        let mut package = open_package(odt_with_picture(&payload));
+        let skipped = pre_extract_images(&mut package, false).unwrap();
         let (data, format) = skipped.get("Pictures/photo.png").expect("picture is still listed");
         assert!(data.is_empty());
         assert_eq!(format, "png");
-        let loaded = pre_extract_images(&mut archive, true).unwrap();
+        let loaded = pre_extract_images(&mut package, true).unwrap();
         assert_eq!(loaded["Pictures/photo.png"].0.as_ref(), payload.as_slice());
     }
 
@@ -2951,9 +2976,9 @@ mod tests {
         };
         assert!(config.needs_image_data());
         let doc = {
-            let mut archive = zip::ZipArchive::new(Cursor::new(odt_with_picture(b"\x89PNGxxxxxxxx"))).unwrap();
+            let mut package = open_package(odt_with_picture(b"\x89PNGxxxxxxxx"));
             let mut budget = SecurityBudget::from_config(&config);
-            build_internal_document(&mut archive, &mut budget, config.needs_image_data()).unwrap()
+            build_internal_document(&mut package, &mut budget, config.needs_image_data(), true).unwrap()
         };
         assert_eq!(doc.images.len(), 1);
         assert!(!doc.images[0].data.is_empty());
@@ -2990,9 +3015,9 @@ mod tests {
             zip.write_all(&payload).unwrap();
             zip.finish().unwrap();
         }
-        let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
+        let mut package = open_package(buf);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         assert_eq!(doc.images.len(), 2);
         assert_eq!(&doc.images[0].data[..], &payload[..]);
@@ -3002,6 +3027,77 @@ mod tests {
             doc.images[1].data.as_ptr(),
             "both frames must share the one extracted buffer"
         );
+    }
+
+    #[test]
+    fn a_member_over_the_configured_limit_is_a_security_error() {
+        let config = ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_content_size: 64,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let error = extract_odt_sync(
+            &odt_with_picture(&[0x89, b'P', b'N', b'G']),
+            "application/vnd.oasis.opendocument.text",
+            &config,
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
+    }
+
+    #[test]
+    fn an_oversized_optional_part_is_a_security_error() {
+        use crate::extraction::package::test_support::{pad_member, tight_limits};
+
+        let content_xml = format!(
+            r#"<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body><office:text>
+    <text:p>Body</text:p>
+    <draw:frame><draw:image xlink:href="Pictures/photo.png"/></draw:frame>
+  </office:text></office:body>
+</office:document-content>"#
+        );
+        let odt = build_odt_zip(&[
+            ("content.xml", &content_xml),
+            ("META-INF/manifest.xml", "<manifest/>"),
+            ("meta.xml", "<document-meta/>"),
+            ("styles.xml", "<document-styles/>"),
+            (
+                "Object 1/content.xml",
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>"#,
+            ),
+            ("Pictures/photo.png", "picture"),
+        ])
+        .into_archive()
+        .into_inner()
+        .into_inner();
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::ImageExtractionConfig::default()),
+            security_limits: Some(tight_limits()),
+            ..Default::default()
+        };
+        let extract = |data: &[u8]| extract_odt_sync(data, "application/vnd.oasis.opendocument.text", &config);
+        let intact = extract(&odt).expect("the document reads under the limit");
+        assert_eq!(intact.images.len(), 1);
+
+        for part in [
+            "META-INF/manifest.xml",
+            "meta.xml",
+            "styles.xml",
+            "Object 1/content.xml",
+            "Pictures/photo.png",
+        ] {
+            let result = extract(&pad_member(&odt, part));
+            assert!(
+                matches!(result, Err(crate::XbergError::Security { .. })),
+                "{part}: {:?}",
+                result.map(|document| document.elements.len())
+            );
+        }
     }
 
     /// The metadata pass reads `meta.xml` from the archive the body was parsed from.
@@ -3016,8 +3112,8 @@ mod tests {
         let meta_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
     xmlns:dc="http://purl.org/dc/elements/1.1/"><office:meta><dc:title>Single Pass Title</dc:title></office:meta></office:document-meta>"#;
-        let archive = build_odt_zip(&[("content.xml", &content_xml), ("meta.xml", meta_xml)]);
-        let bytes = archive.into_inner().into_inner();
+        let package = build_odt_zip(&[("content.xml", &content_xml), ("meta.xml", meta_xml)]);
+        let bytes = package.into_archive().into_inner().into_inner();
 
         let doc = extract_odt_sync(
             &bytes,
@@ -3040,9 +3136,9 @@ mod tests {
   <office:body><office:text><text:p>Body</text:p></office:text></office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml), ("styles.xml", "<not valid xml")]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml), ("styles.xml", "<not valid xml")]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         let warnings = odt_warnings(&doc);
         assert_eq!(warnings.len(), 1, "expected exactly one odt warning, got {warnings:?}");
@@ -3062,9 +3158,9 @@ mod tests {
   <office:body><office:text><text:p>Body</text:p></office:text></office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         assert!(
             odt_warnings(&doc).is_empty(),
@@ -3106,9 +3202,9 @@ mod tests {
   </office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
         let result =
             crate::extraction::derive::derive_extraction_result(doc, true, crate::core::config::OutputFormat::Plain);
 
@@ -3155,9 +3251,9 @@ mod tests {
   </office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         let warnings = odt_warnings(&doc);
         assert_eq!(warnings.len(), 1, "expected exactly one odt warning, got {warnings:?}");
@@ -3186,9 +3282,9 @@ mod tests {
   </office:body>
 </office:document-content>"#
         );
-        let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
+        let mut package = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extraction should succeed");
 
         assert!(
             odt_warnings(&doc).is_empty(),
@@ -3229,9 +3325,9 @@ mod tests {
             writer.finish().unwrap();
         }
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(buffer)).unwrap();
+        let mut package = open_package(buffer);
         let mut budget = SecurityBudget::with_defaults();
-        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extracts");
+        let doc = build_internal_document(&mut package, &mut budget, true, true).expect("extracts");
         let texts: Vec<&str> = doc.elements.iter().map(|e| e.text.as_str()).collect();
         let cells = format!("{:?}", doc.tables);
 
@@ -3286,6 +3382,7 @@ mod tests {
 </office:document-styles>"#
         );
         let bytes = build_odt_zip(&[("content.xml", &content_xml), ("styles.xml", &styles_xml)])
+            .into_archive()
             .into_inner()
             .into_inner();
         for format in [OutputFormat::Markdown, OutputFormat::Plain] {
@@ -3310,6 +3407,165 @@ mod tests {
                     assert!(at > content.find("Body text").unwrap(), "{content}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn should_leave_a_comment_body_out_of_text_past_the_nesting_limit() {
+        let depth = MAX_NODE_TEXT_NESTING + 1;
+        let xml = format!(
+            r#"<p xmlns="urn:text" xmlns:office="urn:office">{}Body<office:annotation><p>Reviewer note</p></office:annotation> tail{}</p>"#,
+            "<span>".repeat(depth),
+            "</span>".repeat(depth),
+        );
+        let document = roxmltree::Document::parse(&xml).expect("valid XML");
+
+        let text = extract_node_text(document.root_element());
+
+        assert_eq!(text.as_deref(), Some("Body tail"));
+    }
+
+    #[tokio::test]
+    async fn should_follow_include_comments_for_annotations() {
+        let content_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body><office:text><text:p>Body<office:annotation><text:p>Reviewer note</text:p></office:annotation></text:p></office:text></office:body>
+</office:document-content>"#
+        );
+        let bytes = build_odt_zip(&[("content.xml", &content_xml)])
+            .into_archive()
+            .into_inner()
+            .into_inner();
+        for (include_comments, expected) in [(true, 1), (false, 0)] {
+            let config = ExtractionConfig {
+                content_filter: Some(crate::core::config::ContentFilterConfig {
+                    include_comments,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let doc = OdtExtractor::new()
+                .extract_content(&bytes, "application/vnd.oasis.opendocument.text", &config)
+                .await
+                .expect("ODT extraction should succeed");
+
+            let comments = doc
+                .elements
+                .iter()
+                .filter(|element| element.text == "Reviewer note")
+                .count();
+            assert_eq!(comments, expected, "include_comments={include_comments}");
+            assert!(doc.elements.iter().any(|element| element.text == "Body"));
+        }
+    }
+
+    #[tokio::test]
+    async fn should_mark_a_header_row_only_when_the_table_declares_one() {
+        let row = |text: &str| {
+            format!("<table:table-row><table:table-cell><text:p>{text}</text:p></table:table-cell></table:table-row>")
+        };
+        let content_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body><office:text><table:table><table:table-header-rows>{}</table:table-header-rows>{}</table:table><table:table>{}{}</table:table></office:text></office:body>
+</office:document-content>"#,
+            row("Name"),
+            row("Anna"),
+            row("Ben"),
+            row("Cleo"),
+        );
+        let bytes = build_odt_zip(&[("content.xml", &content_xml)])
+            .into_archive()
+            .into_inner()
+            .into_inner();
+
+        let doc = OdtExtractor::new()
+            .extract_content(
+                &bytes,
+                "application/vnd.oasis.opendocument.text",
+                &ExtractionConfig::default(),
+            )
+            .await
+            .expect("ODT extraction should succeed");
+
+        assert_eq!(
+            doc.tables
+                .iter()
+                .map(|table| (table.has_header, table.columns.clone()))
+                .collect::<Vec<_>>(),
+            [(true, Some(vec!["Name".to_string()])), (false, None)]
+        );
+    }
+
+    /// The dates a package states come out as RFC 3339, and text that is no date is kept apart.
+    #[tokio::test]
+    async fn should_publish_document_dates_as_rfc_3339_or_not_at_all() {
+        for (stated, published, kept) in [
+            ("2024-01-15T10:30:00", Some("2024-01-15T10:30:00Z"), None),
+            ("some Tuesday", None, Some("some Tuesday")),
+        ] {
+            let meta_xml = format!(
+                r#"<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><office:meta><meta:creation-date>{stated}</meta:creation-date><dc:date>{stated}</dc:date></office:meta></office:document-meta>"#
+            );
+            let content_xml = format!(
+                r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text/></office:body></office:document-content>"#
+            );
+            let bytes = build_odt_zip(&[("content.xml", &content_xml), ("meta.xml", &meta_xml)])
+                .into_archive()
+                .into_inner()
+                .into_inner();
+            let document = OdtExtractor::new()
+                .extract_content(
+                    &bytes,
+                    "application/vnd.oasis.opendocument.text",
+                    &ExtractionConfig::default(),
+                )
+                .await
+                .expect("extraction should succeed");
+
+            let metadata = document.metadata;
+            assert_eq!(metadata.created_at.as_deref(), published, "{stated}");
+            assert_eq!(metadata.modified_at.as_deref(), published, "{stated}");
+            for key in ["source_date", "source_modified_date"] {
+                let value = metadata.additional.get(key).and_then(|value| value.as_str());
+                assert_eq!(value, kept, "{stated} {key}");
+            }
+        }
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::plugins::InternalDocumentExtractor;
+        use crate::types::ImageKind;
+
+        let odt = odt_with_picture(&classification_fixture::png());
+
+        for (limits, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.0),
+            ),
+        ] {
+            let config = ExtractionConfig {
+                images: Some(crate::core::config::ImageExtractionConfig::default()),
+                use_cache: false,
+                ..limits
+            };
+            let document = OdtExtractor::new()
+                .extract_content(&odt, "application/vnd.oasis.opendocument.text", &config)
+                .await
+                .expect("extraction should succeed");
+
+            let kinds: Vec<_> = document
+                .images
+                .iter()
+                .map(|image| (image.image_kind, image.kind_confidence))
+                .collect();
+            assert_eq!(kinds, [(Some(expected.0), Some(expected.1))]);
         }
     }
 }

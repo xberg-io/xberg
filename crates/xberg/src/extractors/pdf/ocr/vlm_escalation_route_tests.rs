@@ -261,7 +261,10 @@ async fn a_partial_budget_sends_its_pages_and_a_reread_page_counts_once() {
         ["VLM escalation skipped for page 5: the per-document limit of 1 pages was reached."]
     );
     assert!(refused_text.contains("Local read"), "{refused_text}");
-    assert_eq!(config.vlm_escalation_budget.as_ref().unwrap().admitted_pages(), 1);
+    assert_eq!(
+        config.runtime.vlm_escalation_budget.as_ref().unwrap().admitted_pages(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -295,7 +298,10 @@ async fn a_whole_document_call_is_sent_only_when_every_page_fits() {
           of 1 pages."
         ]
     );
-    assert_eq!(config.vlm_escalation_budget.as_ref().unwrap().admitted_pages(), 0);
+    assert_eq!(
+        config.runtime.vlm_escalation_budget.as_ref().unwrap().admitted_pages(),
+        0
+    );
 }
 
 #[tokio::test]

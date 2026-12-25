@@ -25,7 +25,7 @@ fn config(passwords: Option<&str>, page_limit: Option<usize>) -> ExtractionConfi
     if let Some(limit) = page_limit {
         let mut token = crate::cancellation::CancellationToken::new();
         token.pdf_page_limit = Some(limit);
-        config.cancel_token = Some(token);
+        config.runtime.cancel_token = Some(token);
     }
     config
 }

@@ -40,6 +40,106 @@ fn pb_varint(tag: u64, v: u64) -> Vec<u8> {
     o
 }
 
+/// An `INT` attribute.
+fn int_attribute(name: &str, value: u64) -> Vec<u8> {
+    const INT_ATTRIBUTE: u64 = 2;
+    [
+        pb_bytes(1, name.as_bytes()),
+        pb_varint(3, value),
+        pb_varint(20, INT_ATTRIBUTE),
+    ]
+    .concat()
+}
+
+/// An `INTS` attribute.
+fn ints_attribute(name: &str, values: &[u64]) -> Vec<u8> {
+    const INTS_ATTRIBUTE: u64 = 7;
+    let mut attribute = pb_bytes(1, name.as_bytes());
+    attribute.extend(values.iter().flat_map(|&value| pb_varint(8, value)));
+    attribute.extend(pb_varint(20, INTS_ATTRIBUTE));
+    attribute
+}
+
+/// A node with one output, named after it.
+fn node(op: &str, inputs: &[&str], output: &str, attribute: Option<Vec<u8>>) -> Vec<u8> {
+    let mut node: Vec<u8> = inputs.iter().flat_map(|input| pb_bytes(1, input.as_bytes())).collect();
+    node.extend(pb_bytes(2, output.as_bytes()));
+    node.extend(pb_bytes(3, output.as_bytes()));
+    node.extend(pb_bytes(4, op.as_bytes()));
+    if let Some(attribute) = attribute {
+        node.extend(pb_bytes(5, &attribute));
+    }
+    node
+}
+
+/// An opset 11 model over `input_ids` and `attention_mask` with the single float output `output`.
+fn token_model(nodes: &[Vec<u8>], output: &str) -> Vec<u8> {
+    let mut graph: Vec<u8> = nodes.iter().flat_map(|node| pb_bytes(1, node)).collect();
+    graph.extend(pb_bytes(2, b"computed-output"));
+    graph.extend(pb_bytes(11, &token_input("input_ids")));
+    graph.extend(pb_bytes(11, &token_input("attention_mask")));
+    graph.extend(pb_bytes(12, &float_output(output)));
+    [pb_varint(1, 8), pb_bytes(8, &pb_varint(2, 11)), pb_bytes(7, &graph)].concat()
+}
+
+/// A model whose `[batch, seq, 2]` output holds, for every position, the token id and the padded
+/// width of its batch, so a test can read from the result which texts shared a batch.
+#[cfg(any(feature = "embeddings", feature = "sparse-embeddings", feature = "late-interaction"))]
+pub(crate) fn token_id_and_width_model() -> Vec<u8> {
+    token_model(
+        &[
+            node("Cast", &["input_ids"], "ids", Some(int_attribute("to", FLOAT))),
+            node("Sub", &["ids", "ids"], "zeros", None),
+            constant("one", &[1], &[1.0]),
+            node("Add", &["zeros", "one"], "ones", None),
+            node("ReduceSum", &["ones"], "width", Some(ints_attribute("axes", &[1]))),
+            node("Add", &["zeros", "width"], "widths", None),
+            node("Unsqueeze", &["ids"], "id_column", Some(ints_attribute("axes", &[2]))),
+            node(
+                "Unsqueeze",
+                &["widths"],
+                "width_column",
+                Some(ints_attribute("axes", &[2])),
+            ),
+            node(
+                "Concat",
+                &["id_column", "width_column"],
+                "last_hidden_state",
+                Some(int_attribute("axis", 2)),
+            ),
+        ],
+        "last_hidden_state",
+    )
+}
+
+/// A model whose `[batch, 1]` output is the sum of each row's token ids, padding included, so a
+/// row's score changes with the width of its batch.
+#[cfg(feature = "reranker")]
+pub(crate) fn row_id_sum_model() -> Vec<u8> {
+    token_model(
+        &[
+            node("Cast", &["input_ids"], "ids", Some(int_attribute("to", FLOAT))),
+            node("ReduceSum", &["ids"], "logits", Some(ints_attribute("axes", &[1]))),
+        ],
+        "logits",
+    )
+}
+
+/// Four texts of 3, 6, 3 and 5 tokens under [`word_tokenizer`]. In batches of two, longest first
+/// pairs the second with the fourth and the first with the third.
+pub(crate) const LENGTH_ORDER_TEXTS: [&str; 4] = ["hello", "hello hello hello hello", "world", "world world world"];
+
+/// [`word_tokenizer`] padding each batch to its longest row with `[PAD]`.
+pub(crate) fn padded_word_tokenizer() -> Tokenizer {
+    let mut tokenizer = word_tokenizer();
+    tokenizer.with_padding(Some(tokenizers::PaddingParams {
+        pad_id: 3,
+        pad_token: "[PAD]".to_string(),
+        ..Default::default()
+    }));
+    tokenizer
+}
+
 /// `value_info` of a `[batch, seq]` int64 input.
 fn token_input(name: &str) -> Vec<u8> {
     let dims = [pb_bytes(1, &pb_bytes(2, b"batch")), pb_bytes(1, &pb_bytes(2, b"seq"))].concat();
@@ -177,4 +277,58 @@ pub(crate) fn model_files(dir: &std::path::Path, model: &[u8]) -> super::Downloa
     std::fs::write(&files.config, "{}").expect("write config.json");
     std::fs::write(&files.tokenizer_config, "{}").expect("write tokenizer_config.json");
     files
+}
+
+/// 96 texts of 3 to 291 words in a scattered order, for the tests that run a downloaded model.
+pub(crate) fn mixed_length_texts() -> Vec<String> {
+    const WORDS: [&str; 8] = [
+        "river",
+        "invoice",
+        "quarterly",
+        "engine",
+        "harbor",
+        "protein",
+        "contract",
+        "weather",
+    ];
+    (0..96_usize)
+        .map(|text| {
+            let words = 3 + (text * 37 % 97) * 3;
+            let picked: Vec<&str> = (0..words).map(|word| WORDS[(text + word * 3) % WORDS.len()]).collect();
+            picked.join(" ")
+        })
+        .collect()
+}
+
+/// Run both paths once to warm up, then three more times each in turn, print the fastest run of each
+/// and return the last results as `(unsorted, sorted)`.
+pub(crate) fn time_both_paths<O>(label: &str, unsorted: impl Fn() -> O, sorted: impl Fn() -> O) -> (O, O) {
+    fn timed<O>(run: &impl Fn() -> O, fastest: &mut std::time::Duration) -> O {
+        let started = std::time::Instant::now();
+        let output = run();
+        *fastest = (*fastest).min(started.elapsed());
+        output
+    }
+
+    let mut results = (unsorted(), sorted());
+    let (mut unsorted_time, mut sorted_time) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        results = (timed(&unsorted, &mut unsorted_time), timed(&sorted, &mut sorted_time));
+    }
+    println!(
+        "{label}: unsorted {unsorted_time:?}, length-ordered {sorted_time:?}, gain {:.1}%",
+        (1.0 - sorted_time.as_secs_f64() / unsorted_time.as_secs_f64()) * 100.0
+    );
+    results
+}
+
+/// Fails unless both hold the same number of values, each within 1e-5 of its counterpart.
+pub(crate) fn assert_close(expected: &[f32], actual: &[f32], item: usize) {
+    assert_eq!(expected.len(), actual.len(), "item {item}: value count");
+    for (position, (expected, actual)) in expected.iter().zip(actual).enumerate() {
+        assert!(
+            (expected - actual).abs() <= 1e-5,
+            "item {item}, value {position}: {expected} against {actual}"
+        );
+    }
 }

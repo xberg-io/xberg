@@ -159,6 +159,8 @@ Classify each chunk against a caller-supplied, description-backed label set — 
 | `max_concurrency` | `int` | `4` | Maximum number of in-flight batch requests, bounded to avoid rate-limiting the configured LLM provider. |
 | `prompt_template` | `str \| None` | `None` | Minijinja template. Receives `{{ definitions }}` (rendered label + description list) and `{{ chunks }}` (numbered chunk texts in the batch). `None` uses the built-in default. |
 
+A custom `prompt_template` must use `{{ chunks }}`; a template without it is a validation error.
+
 Unlike page classification, chunk classification is always multi-label — a chunk may match zero, one, or many definitions. Leaving `chunk_classification` unset (the default) disables the post-processor entirely and makes no LLM calls.
 
 <Tabs syncKey="lang">
@@ -245,6 +247,10 @@ for chunk in result.chunks.iter().flatten() {
 [chunking]
 chunker_type = "markdown"
 
+[chunk_classification]
+batch_size = 10
+max_concurrency = 4
+
 [[chunk_classification.definitions]]
 label = "pricing"
 description = "Discusses cost, fees, or subscription tiers."
@@ -255,9 +261,6 @@ description = "Discusses indemnification, warranties, or limitation of liability
 
 [chunk_classification.llm]
 model = "openai/gpt-4o-mini"
-
-batch_size = 10
-max_concurrency = 4
 ```
 
 </TabItem>

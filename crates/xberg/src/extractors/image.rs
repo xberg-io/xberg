@@ -547,18 +547,14 @@ fn source_image_is_proven_single_frame(content: &[u8], mime_type: &str) -> bool 
         "image/png" | "image/webp" => {
             crate::extraction::image_decode::standard_image_is_single_frame(content, mime_type)
         }
-        "image/jpeg" | "image/jpg" | "image/pjpeg" => !content.windows(4).any(|window| window == b"MPF\0"),
+        "image/jpeg" => !content.windows(4).any(|window| window == b"MPF\0"),
         "image/bmp"
-        | "image/x-bmp"
-        | "image/x-ms-bmp"
         | "image/x-portable-anymap"
         | "image/x-portable-bitmap"
         | "image/x-portable-graymap"
         | "image/x-portable-pixmap" => true,
         #[cfg(feature = "ocr")]
-        "image/tiff" | "image/x-tiff" => {
-            crate::extraction::image_decode::standard_image_is_single_frame(content, mime_type)
-        }
+        "image/tiff" => crate::extraction::image_decode::standard_image_is_single_frame(content, mime_type),
         _ => false,
     }
 }
@@ -811,6 +807,7 @@ fn finish_cached_layout_document(
         }
     }
     assembled.metadata = whole_image_doc.metadata.clone();
+    assembled.adopted_ocr_document = whole_image_doc.adopted_ocr_document;
     assembled.processing_warnings = whole_image_doc.processing_warnings.clone();
     let excluded = detections
         .iter()
@@ -1708,7 +1705,7 @@ async fn prepare_layout_ocr(
     let content = shared.as_slice();
     let whole_image_config = layout_route_whole_image_config(config);
     let whole_image_result = extractor.extract_with_ocr(shared, mime_type, &whole_image_config).await;
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let thread_budget = config.thread_budget();
     let security_limits = config.security_limits.clone().unwrap_or_default();
     let (rgb, detection) = match detect_image_layout(content, layout_config, thread_budget, security_limits).await {
         Ok(result) => result,
@@ -1762,7 +1759,7 @@ fn configured_region_ocr(
         // Layout assembly consumes region text only; skip redundant Tesseract hOCR and
         // document-level table reconstruction when region OCR is unavoidable. ~keep
         let tesseract_config = region_config.tesseract_config.get_or_insert_default();
-        tesseract_config.output_format = "text".to_string();
+        tesseract_config.output_format = crate::types::TesseractOutputFormat::Text;
         tesseract_config.enable_table_detection = false;
     }
     if region_config.acceleration.is_none() {
@@ -3747,7 +3744,7 @@ async fn recognize_cached_image_tables(
         deformation: None,
     };
     let acceleration = config.resolved_layout_acceleration().cloned();
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let thread_budget = config.thread_budget();
     let has_table_region = detections
         .iter()
         .any(|detection| detection.class_name == crate::layout::LayoutClass::Table);
@@ -3772,7 +3769,13 @@ async fn recognize_cached_image_tables(
         Ok(Some(tables)) => (tables, None),
         Ok(None) => (
             crate::ocr::layout_assembly::RecognizedTablesOutcome::default(),
-            has_table_region.then(|| crate::layout::table_model_unavailable_warning("image_tables", "TATR")),
+            has_table_region.then(|| {
+                crate::layout::table_model_unavailable_warning(
+                    "image_tables",
+                    "TATR",
+                    config.resolved_layout_acceleration(),
+                )
+            }),
         ),
         Err(error) => {
             crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
@@ -4089,7 +4092,7 @@ impl ImageExtractor {
     fn mark_ocr_extraction(doc: &mut InternalDocument) {
         doc.metadata.ocr_used = true;
         doc.metadata.additional.insert(
-            std::borrow::Cow::Borrowed("extraction_method"),
+            std::borrow::Cow::Borrowed(crate::types::metadata_keys::EXTRACTION_METHOD),
             serde_json::Value::String(crate::types::ExtractionMethod::Ocr.as_str().to_string()),
         );
     }
@@ -4401,7 +4404,7 @@ impl ImageExtractor {
                 whole_page_raster: true,
                 allow_standard_retry: true,
             },
-            config.cancel_token.as_ref(),
+            config.runtime.cancel_token.as_ref(),
             #[cfg(feature = "ocr")]
             StandaloneTesseract {
                 sparse_retry: standalone_tesseract.as_deref().filter(|_| {
@@ -4425,7 +4428,7 @@ impl ImageExtractor {
             ocr_page,
             mime_type,
             (ocr_config, &ocr_config_with_format),
-            config.cancel_token.as_ref(),
+            config.runtime.cancel_token.as_ref(),
             ocr_result,
         )
         .await?;
@@ -4434,7 +4437,7 @@ impl ImageExtractor {
             fallback_paddle,
             ocr_page,
             (ocr_config, &ocr_config_with_format),
-            config.cancel_token.as_ref(),
+            config.runtime.cancel_token.as_ref(),
             ocr_result,
         )
         .await?;
@@ -4468,7 +4471,7 @@ impl ImageExtractor {
             title_source,
             &ocr_config_with_format,
             &ocr_result,
-            config.cancel_token.as_ref(),
+            config.runtime.cancel_token.as_ref(),
         ))
         .await?;
         #[cfg(feature = "ocr")]
@@ -5044,8 +5047,14 @@ async fn finish_cached_layout_ocr(
     let mut structured = structured;
     #[cfg(feature = "formula-recognition")]
     if let Some(layout) = config.resolved_layout_config() {
-        recognize_assembled_formula_regions(&mut structured, rgb, detections, &layout, config.cancel_token.as_ref())
-            .await;
+        recognize_assembled_formula_regions(
+            &mut structured,
+            rgb,
+            detections,
+            &layout,
+            config.runtime.cancel_token.as_ref(),
+        )
+        .await;
     }
     #[cfg(not(feature = "formula-recognition"))]
     let _ = config;
@@ -5116,7 +5125,7 @@ async fn complete_region_layout_ocr(
         detections,
         &region_ocr_config,
         layout_context,
-        config.cancel_token.as_ref(),
+        config.runtime.cancel_token.as_ref(),
     )
     .await
     {
@@ -5313,40 +5322,112 @@ fn push_image_placeholder(builder: &mut InternalDocumentBuilder) {
 
 /// Dimensions and format of the first readable frame of a multi-frame TIFF whose first frame
 /// cannot be decoded, so the frames after it are still read instead of the whole file failing.
+/// Each frame tried is decoded in full, so large inputs run on the blocking pool.
 #[cfg(feature = "ocr")]
-fn metadata_from_a_later_tiff_frame(
+async fn metadata_from_a_later_tiff_frame(
     content: &[u8],
     walk: Option<&FrameWalk>,
     limits: &crate::extractors::security::SecurityLimits,
-    config: &ExtractionConfig,
+) -> Result<Option<crate::extraction::image::ExtractedImageMetadata>> {
+    let Some(walk) = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk)) else {
+        return Ok(None);
+    };
+    crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let content = content.to_vec();
+            let offsets = walk.offsets.clone();
+            let limits = limits.clone();
+            move || {
+                #[cfg(test)]
+                offload_probe::record(content.len());
+                Ok(first_readable_later_frame(&content, &offsets, &limits))
+            }
+        },
+        || Ok(first_readable_later_frame(content, &walk.offsets, limits)),
+    )
+    .await
+}
+
+#[cfg(feature = "ocr")]
+fn first_readable_later_frame(
+    content: &[u8],
+    offsets: &[u64],
+    limits: &crate::extractors::security::SecurityLimits,
 ) -> Option<crate::extraction::image::ExtractedImageMetadata> {
-    let walk = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk))?;
     let mut scratch = crate::extraction::image_tiff::SingleFrameScratch::new(content)?;
-    walk.offsets.iter().skip(1).find_map(|offset| {
+    offsets.iter().skip(1).find_map(|offset| {
         let frame = scratch.select(*offset)?;
-        metadata_for_ocr_route(frame, limits, config).ok()
+        extract_image_metadata_with_security_limits(frame, limits).ok()
     })
 }
 
+/// Metadata read from the header, for a route on which OCR decodes the pixels afterwards.
 fn metadata_for_ocr_route(
     content: &[u8],
     limits: &crate::extractors::security::SecurityLimits,
     config: &ExtractionConfig,
 ) -> Result<crate::extraction::image::ExtractedImageMetadata> {
     #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-    if !config.ocr_mode.is_disabled()
-        && config.ocr.as_ref().is_some_and(|ocr| {
-            (ocr.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled || ocr.pipeline.is_some())
-                && ocr.effective_pipeline().is_some()
-        })
-    {
+    if config.ocr.as_ref().is_some_and(|ocr| {
+        (ocr.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled || ocr.pipeline.is_some())
+            && ocr.effective_pipeline().is_some()
+    }) {
         return crate::extraction::image::extract_image_metadata_for_processing(content, limits, |width, height| {
             pipeline_encode_fits(width, height, limits)
         });
     }
     #[cfg(not(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))))]
     let _ = config;
-    extract_image_metadata_with_security_limits(content, limits)
+    crate::extraction::image::extract_image_metadata_for_processing(content, limits, |_, _| true)
+}
+
+/// Metadata read with a validating pixel decode, on the blocking pool when the input is large.
+async fn validated_image_metadata_offloaded(
+    content: &[u8],
+    limits: &crate::extractors::security::SecurityLimits,
+) -> Result<crate::extraction::image::ExtractedImageMetadata> {
+    crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let content = content.to_vec();
+            let limits = limits.clone();
+            move || extract_image_metadata_with_security_limits(&content, &limits)
+        },
+        || extract_image_metadata_with_security_limits(content, limits),
+    )
+    .await
+}
+
+/// Classify the image, which may decode it, on the blocking pool when the input is large.
+async fn classify_image_offloaded(
+    content: &[u8],
+    format: &str,
+    width: u32,
+    height: u32,
+    limits: &crate::extractors::security::SecurityLimits,
+) -> Result<(crate::types::ImageKind, f32)> {
+    use crate::extraction::image_kind::classify_extracted;
+
+    crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let content = content.to_vec();
+            let format = format.to_string();
+            let limits = limits.clone();
+            move || {
+                Ok(classify_extracted(
+                    &content,
+                    &format,
+                    Some(width),
+                    Some(height),
+                    &limits,
+                ))
+            }
+        },
+        || Ok(classify_extracted(content, format, Some(width), Some(height), limits)),
+    )
+    .await
 }
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
@@ -5494,14 +5575,6 @@ impl Plugin for ImageExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts dimensions, format, and EXIF data from images (PNG, JPEG, WebP, BMP, TIFF, GIF)"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 /// The frame directories of a TIFF, walked once per extraction.
@@ -5608,15 +5681,6 @@ fn enforce_image_page_limit_stub_with_guard(
     Ok(())
 }
 
-/// Record a TIFF's GeoTIFF georeferencing as `metadata.additional.geotiff_summary`.
-fn attach_geotiff(metadata: &mut Metadata, geotiff: Option<serde_json::Value>) {
-    if let Some(summary) = geotiff {
-        metadata
-            .additional
-            .insert(std::borrow::Cow::Borrowed("geotiff_summary"), summary);
-    }
-}
-
 /// Decode a HEIF container to PNG, on the blocking pool when the input is large.
 #[cfg(feature = "heic")]
 async fn decode_heic_to_png_offloaded(
@@ -5684,12 +5748,23 @@ impl InternalDocumentExtractor for ImageExtractor {
         };
         let default_security_limits = crate::extractors::security::SecurityLimits::default();
         let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
-        let extraction_metadata = match metadata_for_ocr_route(content, security_limits, config) {
+        // A later OCR decode validates the pixels. Without OCR nothing else does, and a
+        // multi-frame TIFF needs to know here whether its first frame decodes. ~keep
+        #[cfg(feature = "ocr")]
+        let reads_by_frame = tiff_walk.as_ref().is_some_and(image_tiff_frames::reads_by_frame);
+        #[cfg(not(feature = "ocr"))]
+        let reads_by_frame = false;
+        let read_metadata = if config.effective_disable_ocr() || reads_by_frame {
+            validated_image_metadata_offloaded(content, security_limits).await
+        } else {
+            metadata_for_ocr_route(content, security_limits, config)
+        };
+        let extraction_metadata = match read_metadata {
             Ok(metadata) => metadata,
             #[cfg(feature = "ocr")]
-            Err(error) => {
-                metadata_from_a_later_tiff_frame(content, tiff_walk.as_ref(), security_limits, config).ok_or(error)?
-            }
+            Err(error) => metadata_from_a_later_tiff_frame(content, tiff_walk.as_ref(), security_limits)
+                .await?
+                .ok_or(error)?,
             #[cfg(not(feature = "ocr"))]
             Err(error) => return Err(error),
         };
@@ -5716,18 +5791,17 @@ impl InternalDocumentExtractor for ImageExtractor {
             height: extraction_metadata.height,
             format: format_str.clone(),
             exif: extraction_metadata.exif_data,
+            georeferencing: geotiff,
         };
 
-        let (image_kind, kind_confidence) =
-            crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                bytes: content,
-                format: &format_str,
-                width: Some(extraction_metadata.width),
-                height: Some(extraction_metadata.height),
-                colorspace: None,
-                bits_per_component: None,
-                is_mask: false,
-            });
+        let (image_kind, kind_confidence) = classify_image_offloaded(
+            content,
+            &format_str,
+            extraction_metadata.width,
+            extraction_metadata.height,
+            security_limits,
+        )
+        .await?;
 
         let extracted_image = crate::types::ExtractedImage {
             data: bytes::Bytes::copy_from_slice(content),
@@ -5789,7 +5863,6 @@ impl InternalDocumentExtractor for ImageExtractor {
                 ..Default::default()
             };
             doc.mime_type = mime_type.to_string();
-            attach_geotiff(&mut doc.metadata, geotiff);
             #[cfg(feature = "ocr")]
             if let Some(walk) = tiff_walk
                 .as_ref()
@@ -5819,7 +5892,6 @@ impl InternalDocumentExtractor for ImageExtractor {
                 Self::mark_ocr_extraction(&mut doc);
                 doc.metadata.format = Some(crate::types::FormatMetadata::Image(image_metadata));
                 doc.mime_type = mime_type.to_string();
-                attach_geotiff(&mut doc.metadata, geotiff);
                 if config.wants_own_bytes_in_result() && !read_by_frame {
                     doc.images.push(extracted_image);
                 }
@@ -5842,7 +5914,6 @@ impl InternalDocumentExtractor for ImageExtractor {
                 Self::mark_ocr_extraction(&mut doc);
                 doc.metadata.format = Some(crate::types::FormatMetadata::Image(image_metadata));
                 doc.mime_type = mime_type.to_string();
-                attach_geotiff(&mut doc.metadata, geotiff);
                 if config.wants_own_bytes_in_result() && !read_by_frame {
                     doc.images.push(extracted_image);
                 }
@@ -5861,7 +5932,6 @@ impl InternalDocumentExtractor for ImageExtractor {
                 ..Default::default()
             };
             doc.mime_type = mime_type.to_string();
-            attach_geotiff(&mut doc.metadata, geotiff);
             if let Some(warning) = exif_warning.clone() {
                 doc.processing_warnings.push(warning);
             }
@@ -5875,18 +5945,18 @@ impl InternalDocumentExtractor for ImageExtractor {
         }
     }
 
+    // Tables recognised in images are not bounded by `max_table_cells`.
+    fn enforces_table_cell_limit(&self) -> bool {
+        false
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
         &[
             "image/png",
             "image/jpeg",
-            "image/jpg",
-            "image/pjpeg",
             "image/webp",
             "image/bmp",
-            "image/x-bmp",
-            "image/x-ms-bmp",
             "image/tiff",
-            "image/x-tiff",
             "image/gif",
             "image/jp2",
             "image/j2c",
@@ -6037,6 +6107,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_route_without_ocr_decodes_pixels_to_read_metadata() {
+        // The header declares 10x10 pixels, but the data holds one. ~keep
+        let content = crate::extraction::image_decode::bmp_with_declared_dimensions(10, 10);
+        let limits = crate::extractors::security::SecurityLimits::default();
+
+        let header = metadata_for_ocr_route(&content, &limits, &ExtractionConfig::default())
+            .expect("the OCR route reads the header only");
+        assert_eq!((header.width, header.height, header.format.as_str()), (10, 10, "BMP"));
+
+        let config = ExtractionConfig {
+            ocr_mode: crate::OcrMode::Disabled,
+            ..Default::default()
+        };
+        let error = ImageExtractor::new()
+            .extract_content(&content, "image/bmp", &config)
+            .await
+            .expect_err("without OCR the metadata read validates the pixels");
+        assert!(matches!(error, crate::XbergError::Parsing { .. }));
+    }
+
+    #[tokio::test]
     async fn rejects_declared_image_dimensions_over_configured_security_budget() {
         let content = crate::extraction::image_decode::bmp_with_declared_dimensions(100, 100);
         let config = ExtractionConfig {
@@ -6105,14 +6196,11 @@ mod tests {
         let ocr_config = crate::core::config::OcrConfig::default();
 
         let expected = normalize_image_bytes_for_ocr(&png, &images_config, &limits, &ocr_config).expect("inline");
-        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(
-            async {
-                let caller = std::thread::current().id();
-                let result = normalize_image_bytes_for_ocr_offloaded(&png, &images_config, &limits, &ocr_config).await;
-                (caller, result)
-            },
-            None,
-        )
+        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(async {
+            let caller = std::thread::current().id();
+            let result = normalize_image_bytes_for_ocr_offloaded(&png, &images_config, &limits, &ocr_config).await;
+            (caller, result)
+        })
         .expect("shared runtime");
         let offloaded = offloaded.expect("offloaded");
 
@@ -6139,13 +6227,10 @@ mod tests {
         let limits = crate::extractors::security::SecurityLimits::default();
         let expected = crate::extraction::heif::decode_heic_to_png(&heic, &limits).expect("inline decode");
 
-        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(
-            async {
-                let caller = std::thread::current().id();
-                (caller, decode_heic_to_png_offloaded(&heic, &limits).await)
-            },
-            None,
-        )
+        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(async {
+            let caller = std::thread::current().id();
+            (caller, decode_heic_to_png_offloaded(&heic, &limits).await)
+        })
         .expect("shared runtime");
 
         let ran_on = offload_probe::thread_for(heic.len()).expect("the large HEIC was offloaded");
@@ -6636,24 +6721,24 @@ mod tests {
             unregister_ocr_backend(NAME).unwrap();
         }
 
-        /// Negative control: a caller who leaves the top-level `use_cache` at its default
+        /// Negative control: a caller who turns the top-level `use_cache` on
         /// (`true`) must not have anything injected into `backend_options` — the OCR-specific
         /// cache setting they may have configured on `tesseract_config.use_cache` directly must
         /// keep governing, unmodified by this propagation.
         #[tokio::test]
-        async fn default_top_level_use_cache_leaves_backend_options_untouched() {
+        async fn enabled_top_level_use_cache_leaves_backend_options_untouched() {
             const NAME: &str = "capturing-1787a-default-cache-test";
             let backend = std::sync::Arc::new(CapturingBackend::new(NAME));
             register_ocr_backend(backend.clone()).unwrap();
 
             let config = ExtractionConfig {
+                use_cache: true,
                 ocr: Some(OcrConfig {
                     backend: NAME.to_string(),
                     ..Default::default()
                 }),
                 ..Default::default()
             };
-            assert!(config.use_cache, "test assumes the default is true");
 
             let extractor = ImageExtractor::new();
             extractor
@@ -6669,7 +6754,7 @@ mod tests {
                 .expect("backend must have been called");
             assert!(
                 use_cache_option_seen(&seen).is_none(),
-                "a default (non-disabling) top-level use_cache must not inject a backend_options \
+                "an enabled top-level use_cache must not inject a backend_options \
                  override, so the OCR cache still works as configured (negative control for #1787)"
             );
 
@@ -6878,7 +6963,7 @@ mod tests {
         let token = crate::cancellation::CancellationToken::new();
         token.cancel();
         let cancelled_config = ExtractionConfig {
-            cancel_token: Some(token),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token),
             ..Default::default()
         };
         let cancelled = ImageExtractor::new()
@@ -8917,7 +9002,10 @@ mod tests {
             region_config.output_format,
             Some(crate::core::config::OutputFormat::Plain)
         );
-        assert_eq!(tesseract_config.output_format, "text");
+        assert_eq!(
+            tesseract_config.output_format,
+            crate::types::TesseractOutputFormat::Text
+        );
         assert_eq!(tesseract_config.psm, Some(6));
         assert!(!tesseract_config.enable_table_detection);
         assert!(ocr_config.tesseract_config.is_none());
@@ -9052,6 +9140,33 @@ mod tests {
                 LayoutFurnitureRetention::default(),
             ));
             assert!(excluded_builder.build().elements.is_empty());
+        }
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[test]
+    fn cached_layout_assembly_keeps_the_adopted_ocr_mark() {
+        let detections = vec![crate::layout::LayoutDetection::new(
+            crate::layout::LayoutClass::Title,
+            0.98,
+            crate::layout::BBox::new(0.0, 0.0, 200.0, 30.0),
+        )];
+        for adopted in [true, false] {
+            let elements = vec![positioned_word("Annual Report", 10, 5)];
+            let mut whole = whole_image_doc_with_elements("Annual Report", elements, 200, 100);
+            whole.adopted_ocr_document = adopted;
+
+            let assembled = try_assemble_cached_layout_document(
+                &whole,
+                &detections,
+                &[],
+                200,
+                100,
+                LayoutFurnitureRetention::default(),
+            )
+            .expect("a title detection structures the cached OCR");
+
+            assert_eq!(assembled.adopted_ocr_document, adopted);
         }
     }
 
@@ -9798,6 +9913,52 @@ mod tests {
             }
         }
         cursor.into_inner()
+    }
+
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn later_tiff_frame_fallback_of_a_large_input_runs_off_the_async_worker() {
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        {
+            let mut encoder = tiff::encoder::TiffEncoder::new(&mut cursor).unwrap();
+            for (width, height) in [(307_u32, 311_u32), (313, 293)] {
+                let pixels = vec![0_u8; (width * height) as usize];
+                encoder
+                    .write_image::<tiff::encoder::colortype::Gray8>(width, height, &pixels)
+                    .unwrap();
+            }
+        }
+        let mut tiff = cursor.into_inner();
+        assert!(tiff.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
+        let walk = tiff_frame_walk(&tiff, "image/tiff", &ExtractionConfig::default())
+            .expect("walk")
+            .expect("a TIFF");
+        let first = usize::try_from(walk.offsets[0]).unwrap();
+        let entries = usize::from(u16::from_le_bytes([tiff[first], tiff[first + 1]]));
+        let compression = (0..entries)
+            .map(|entry| first + 2 + entry * 12)
+            .find(|at| u16::from_le_bytes([tiff[*at], tiff[*at + 1]]) == 259)
+            .expect("compression tag");
+        tiff[compression + 8..compression + 10].copy_from_slice(&9999_u16.to_le_bytes());
+        let limits = crate::extractors::security::SecurityLimits::default();
+        assert!(extract_image_metadata_with_security_limits(&tiff, &limits).is_err());
+
+        let (caller, found) = crate::core::runtime::block_on_shared_runtime(async {
+            let caller = std::thread::current().id();
+            (
+                caller,
+                metadata_from_a_later_tiff_frame(&tiff, Some(&walk), &limits).await,
+            )
+        })
+        .expect("shared runtime");
+
+        let metadata = found.expect("offloaded").expect("the second frame is readable");
+        assert_eq!(
+            (metadata.width, metadata.height, metadata.format.as_str()),
+            (313, 293, "TIFF")
+        );
+        let ran_on = offload_probe::thread_for(tiff.len()).expect("the large TIFF was offloaded");
+        assert_ne!(ran_on, caller);
     }
 
     #[cfg(feature = "ocr")]
@@ -10740,13 +10901,20 @@ mod tests {
     }
 
     #[test]
-    fn test_image_extractor_supports_alias_mime_types() {
+    fn should_claim_only_canonical_mime_types_that_cover_the_aliases() {
         let extractor = ImageExtractor::new();
         let supported = extractor.supported_mime_types();
-        assert!(supported.contains(&"image/pjpeg"));
-        assert!(supported.contains(&"image/x-bmp"));
-        assert!(supported.contains(&"image/x-ms-bmp"));
-        assert!(supported.contains(&"image/x-tiff"));
+        for alias in [
+            "image/jpg",
+            "image/pjpeg",
+            "image/x-bmp",
+            "image/x-ms-bmp",
+            "image/x-tiff",
+        ] {
+            let canonical = crate::core::mime::canonical_mime_type(alias).unwrap();
+            assert!(supported.contains(&canonical), "{alias}");
+            assert!(!supported.contains(&alias), "{alias}");
+        }
         assert!(supported.contains(&"image/x-portable-anymap"));
     }
 
@@ -10814,6 +10982,7 @@ mod tests {
                 ..Default::default()
             }),
             captioning: Some(CaptioningConfig {
+                max_images: None,
                 llm: LlmConfig {
                     model: "openai/gpt-4o-mini".to_string(),
                     ..Default::default()
@@ -10984,6 +11153,7 @@ mod tests {
                 ..Default::default()
             }),
             captioning: Some(CaptioningConfig {
+                max_images: None,
                 llm: LlmConfig {
                     model: "openai/gpt-4o-mini".to_string(),
                     ..Default::default()

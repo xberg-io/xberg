@@ -1,7 +1,7 @@
 //! Page raster sizing, working-memory checks, and PNG encoding.
 
 use super::{PageRenderer, knockout_resources};
-use crate::content::{operators::Operator, parser::parse_content_stream};
+use crate::content::{operators::Operator, parser::parse_content_stream_for};
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
@@ -116,9 +116,9 @@ struct ResourceScope<'a> {
 fn inherited_form_calls(doc: &PdfDocument, stream: &Object, reference: Option<ObjectRef>) -> HashSet<String> {
     let data = match reference {
         Some(reference) => doc.decode_stream_with_encryption(stream, reference),
-        None => stream.decode_stream_data(),
+        None => doc.decode_stream(stream),
     };
-    data.and_then(|data| parse_content_stream(&data))
+    data.and_then(|data| parse_content_stream_for(&data, doc.limits()))
         .unwrap_or_default()
         .into_iter()
         .filter_map(|op| match op {

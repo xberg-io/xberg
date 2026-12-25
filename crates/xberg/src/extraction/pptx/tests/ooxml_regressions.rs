@@ -122,8 +122,8 @@ fn test_math_runs_are_collected_beside_the_text() {
 
 /// The slide structure carries math as formula nodes, not as LaTeX buried in
 /// the text of a paragraph or a list item.
-#[test]
-fn test_slide_structure_emits_formula_nodes() {
+#[tokio::test]
+async fn test_slide_structure_emits_formula_nodes() {
     let slide_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
        xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -146,18 +146,28 @@ fn test_slide_structure_emits_formula_nodes() {
 </p:sld>"#;
 
     let pptx = build_single_slide_pptx(slide_xml, None, &[]);
-    let extraction = super::extract_pptx_from_bytes_with_slide_contents(
+    let config = crate::core::config::ExtractionConfig {
+        include_document_structure: true,
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ..Default::default()
+    };
+    let mime = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    let internal = crate::plugins::InternalDocumentExtractor::extract_content(
+        &crate::extractors::pptx::PptxExtractor::new(),
         &pptx,
-        &PptxExtractionOptions {
-            extract_images: false,
-            include_structure: true,
-            ..Default::default()
-        },
-        &mut Vec::new(),
+        mime,
+        &config,
     )
-    .unwrap();
+    .await
+    .expect("real PPTX extraction should succeed");
+    let structure = crate::extraction::derive::derive_extraction_result(
+        internal,
+        true,
+        crate::core::config::OutputFormat::Markdown,
+    )
+    .document
+    .expect("structure requested");
 
-    let structure = extraction.result.document.expect("structure requested");
     let math: Vec<&str> = structure
         .nodes
         .iter()
@@ -629,6 +639,12 @@ fn test_issue_238_warns_on_corrupt_metadata_and_comments() {
 </p:sld>"#,
     )
     .unwrap();
+
+    zip.start_file("ppt/slides/_rels/slide1.xml.rels", opts).unwrap();
+    zip.write_all(br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/>
+</Relationships>"#).unwrap();
 
     zip.start_file("ppt/comments/comment1.xml", opts).unwrap();
     zip.write_all(b"not valid xml content").unwrap();

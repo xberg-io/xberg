@@ -11,6 +11,7 @@
 //! applicable fastembed-rs fixes up to v7.7.1, which ATTRIBUTIONS.md lists. The Apache-2.0 text
 //! ships in `LICENSE-THIRD-PARTY`.
 
+use crate::deadline::Deadline;
 use ndarray::{Array2, ArrayView, Dim, Dimension, IxDynImpl, s};
 use ort::value::Value;
 use tokenizers::Tokenizer;
@@ -78,25 +79,37 @@ impl EmbeddingEngine {
         }
     }
 
-    /// Generate embeddings for a batch of texts.
+    /// Generate embeddings for a batch of texts, one per text in the order given.
     ///
     /// This method is **thread-safe** — multiple threads can call `embed()`
     /// concurrently on the same `EmbeddingEngine` instance.
-    pub(crate) fn embed<S: AsRef<str>>(&self, texts: &[S], batch_size: usize) -> Result<Vec<Vec<f32>>, EmbedError> {
+    pub(crate) fn embed<S: AsRef<str>>(
+        &self,
+        texts: &[S],
+        batch_size: usize,
+        deadline: &Deadline,
+    ) -> Result<Vec<Vec<f32>>, EmbedError> {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
 
         let batch_size = effective_batch_size(self.dynamic_quantized, batch_size);
 
-        let mut all_embeddings = Vec::with_capacity(texts.len());
-
-        for batch in texts.chunks(batch_size) {
-            let batch_embeddings = self.embed_batch(batch)?;
-            all_embeddings.extend(batch_embeddings);
-        }
-
-        Ok(all_embeddings)
+        let texts: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
+        crate::onnx::run_in_length_order(
+            &texts,
+            batch_size,
+            |batch| {
+                self.tokenizer
+                    .encode_batch_fast(batch.to_vec(), true)
+                    .map(|encodings| crate::onnx::token_counts(&encodings))
+                    .map_err(|e| EmbedError::Tokenizer(e.to_string()))
+            },
+            |batch| {
+                deadline.check().map_err(EmbedError::Deadline)?;
+                self.embed_batch(batch)
+            },
+        )
     }
 
     /// Embed a single batch of texts.
@@ -107,30 +120,14 @@ impl EmbeddingEngine {
             .encode_batch(inputs, true)
             .map_err(|e| EmbedError::Tokenizer(e.to_string()))?;
 
-        let encoding_length = encodings
-            .first()
-            .ok_or_else(|| EmbedError::Tokenizer("Empty encodings".to_string()))?
-            .len();
         let batch_size = batch.len();
-        let max_size = encoding_length * batch_size;
-
-        let mut ids_array = Vec::with_capacity(max_size);
-        let mut mask_array = Vec::with_capacity(max_size);
-        let mut type_ids_array = Vec::with_capacity(if self.need_token_type_ids { max_size } else { 0 });
-
-        for encoding in &encodings {
-            ids_array.extend(encoding.get_ids().iter().map(|&x| x as i64));
-            mask_array.extend(encoding.get_attention_mask().iter().map(|&x| x as i64));
-            if self.need_token_type_ids {
-                type_ids_array.extend(encoding.get_type_ids().iter().map(|&x| x as i64));
-            }
-        }
-
-        let ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), ids_array)
+        let crate::onnx::BatchTensors {
+            input_ids,
+            attention_mask: mask_nd,
+            token_type_ids,
+        } = crate::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
             .map_err(|e| EmbedError::Shape(e.to_string()))?;
 
-        let mask_nd = ndarray::Array::from_shape_vec((batch_size, encoding_length), mask_array)
-            .map_err(|e| EmbedError::Shape(e.to_string()))?;
         let attention_mask_for_pooling = if matches!(self.pooling, Pooling::Mean | Pooling::Last) {
             Some(mask_nd.clone())
         } else {
@@ -139,14 +136,12 @@ impl EmbeddingEngine {
         let mask_tensor = Value::from_array(mask_nd)?;
 
         let mut session_inputs = ort::inputs![
-            "input_ids" => Value::from_array(ids_tensor)?,
+            "input_ids" => Value::from_array(input_ids)?,
             "attention_mask" => mask_tensor,
         ];
 
-        if self.need_token_type_ids {
-            let type_ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), type_ids_array)
-                .map_err(|e| EmbedError::Shape(e.to_string()))?;
-            session_inputs.push(("token_type_ids".into(), Value::from_array(type_ids_tensor)?.into()));
+        if let Some(token_type_ids) = token_type_ids {
+            session_inputs.push(("token_type_ids".into(), Value::from_array(token_type_ids)?.into()));
         }
 
         let output_value = {
@@ -342,6 +337,8 @@ pub enum EmbedError {
     Shape(String),
     /// The model produced no output tensors.
     NoOutput,
+    /// The call's time limit ran out between batches.
+    Deadline(crate::XbergError),
 }
 
 impl From<ort::Error> for EmbedError {
@@ -357,6 +354,7 @@ impl std::fmt::Display for EmbedError {
             Self::Ort(e) => write!(f, "ONNX Runtime error: {e}"),
             Self::Shape(e) => write!(f, "Tensor shape error: {e}"),
             Self::NoOutput => write!(f, "Model produced no output tensors"),
+            Self::Deadline(e) => write!(f, "{e}"),
         }
     }
 }
@@ -366,6 +364,56 @@ impl std::error::Error for EmbedError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embed_batches_texts_by_length_and_returns_them_in_caller_order() {
+        use crate::onnx::test_models::{
+            LENGTH_ORDER_TEXTS, assert_close, padded_word_tokenizer, session, token_id_and_width_model,
+        };
+
+        let name = "embed_batches_texts_by_length_and_returns_them_in_caller_order";
+        let Some(session) = session(name, &token_id_and_width_model()) else {
+            return;
+        };
+        let engine = EmbeddingEngine::new(padded_word_tokenizer(), session, Pooling::Mean, false);
+
+        let embeddings = engine.embed(&LENGTH_ORDER_TEXTS, 2, &Deadline::start(0)).unwrap();
+
+        // The mean token id of each text, and the width of the batch it ran in.
+        let expected = [[7.0 / 3.0, 3.0], [19.0 / 6.0, 6.0], [8.0 / 3.0, 3.0], [18.0 / 5.0, 6.0]];
+        assert_eq!(embeddings.len(), expected.len());
+        for (item, (expected, actual)) in expected.iter().zip(&embeddings).enumerate() {
+            assert_close(expected, actual, item);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the default embedding model and ONNX Runtime; prints timings"]
+    fn length_order_keeps_default_model_vectors_and_prints_timings() {
+        use crate::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
+
+        let engine = super::super::onnx_engine(&crate::core::config::EmbeddingConfig::default()).unwrap();
+        let owned = mixed_length_texts();
+        let texts: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let batch_size = effective_batch_size(engine.dynamic_quantized, 16);
+
+        let (unsorted, sorted) = time_both_paths(
+            "dense embeddings",
+            || -> Vec<Vec<f32>> {
+                texts
+                    .chunks(batch_size)
+                    .flat_map(|batch| engine.embed_batch(batch).unwrap())
+                    .collect()
+            },
+            || engine.embed(&texts, 16, &Deadline::start(0)).unwrap(),
+        );
+
+        assert_eq!(sorted.len(), texts.len());
+        assert_eq!(unsorted.len(), texts.len());
+        for (item, (expected, actual)) in unsorted.iter().zip(&sorted).enumerate() {
+            assert_close(expected, actual, item);
+        }
+    }
 
     /// Engines are shared via `Arc` from a global cache, so they must be thread-safe
     /// without a manual `unsafe impl`.
@@ -430,10 +478,12 @@ mod tests {
         };
         let engine = EmbeddingEngine::new(word_tokenizer(), session, Pooling::Cls, false);
 
-        let rows = engine.embed(&["hello", "world", "hello"], 8).unwrap();
+        let rows = engine
+            .embed(&["hello", "world", "hello"], 8, &Deadline::start(0))
+            .unwrap();
         assert_eq!(rows, [vec![1.0, 0.0], vec![0.0, 1.0], vec![1.0, 1.0]]);
         let err = engine
-            .embed(&["hello", "world"], 8)
+            .embed(&["hello", "world"], 8, &Deadline::start(0))
             .expect_err("three pooled rows for two texts must error");
         assert!(matches!(err, EmbedError::Shape(_)), "got {err:?}");
     }
@@ -706,5 +756,28 @@ mod tests {
             let err = mean_pool(&tensor.view(), mask).expect_err("a mismatched mask must error, not panic");
             assert!(matches!(err, EmbedError::Shape(_)));
         }
+    }
+
+    #[test]
+    fn embed_stops_at_an_expired_deadline() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[("sentence_embedding", &[1, 2], &[1.0, 0.0])]);
+        let Some(session) = session("embed_stops_at_an_expired_deadline", &model) else {
+            return;
+        };
+        let engine = EmbeddingEngine::new(word_tokenizer(), session, Pooling::Cls, false);
+
+        let error = engine
+            .embed(&["hello"], 8, &Deadline::expired())
+            .expect_err("an expired deadline");
+
+        assert!(
+            matches!(
+                error,
+                EmbedError::Deadline(crate::XbergError::Timeout { limit_ms: 1000, .. })
+            ),
+            "got {error:?}"
+        );
     }
 }

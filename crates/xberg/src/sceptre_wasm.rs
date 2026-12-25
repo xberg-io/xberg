@@ -3,9 +3,48 @@
 use std::sync::Arc;
 
 use sceptre::{Backend, ModelRole, ReadOptions, Reader, VerifiedModelProvider};
+use serde::Serialize;
 
 use crate::sceptre_languages::language_group;
 use crate::{Result, XbergError};
+
+/// Text recognized in one image.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SceptreOcrOutput {
+    /// Recognized text lines, in reading order where determinable.
+    pub lines: Vec<SceptreTextLine>,
+}
+
+/// One recognized line of text with its location and confidence.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SceptreTextLine {
+    /// The quadrilateral bounding the text region.
+    pub quad: SceptreQuad,
+    /// The recognized text.
+    pub text: String,
+    /// Recognition confidence in `[0.0, 1.0]`.
+    pub confidence: f32,
+}
+
+/// The four corners of a text region, which may be rotated.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SceptreQuad {
+    /// The corners, clockwise from the top left.
+    pub points: [SceptrePoint; 4],
+}
+
+/// A point in pixel coordinates.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SceptrePoint {
+    /// Horizontal coordinate.
+    pub x: f32,
+    /// Vertical coordinate.
+    pub y: f32,
+}
 
 /// Reusable, filesystem-free Sceptre reader for a single Gen2 recognizer group.
 ///
@@ -60,15 +99,31 @@ impl SceptreWasmEngine {
     }
 
     /// Recognize an encoded image while reusing the warmed tract models.
-    pub fn recognize(&self, image_bytes: &[u8]) -> Result<sceptre::OcrResult> {
+    pub fn recognize(&self, image_bytes: &[u8]) -> Result<SceptreOcrOutput> {
         if image_bytes.is_empty() {
             return Err(XbergError::validation("Cannot run Sceptre OCR on empty image data"));
         }
         let image = decode_sceptre_wasm_image(image_bytes)?;
         self.reader
             .recognize(&image, &ReadOptions::default())
+            .map(into_output)
             .map_err(map_sceptre_error)
     }
+}
+
+fn into_output(result: sceptre::OcrResult) -> SceptreOcrOutput {
+    let lines = result
+        .lines
+        .into_iter()
+        .map(|line| SceptreTextLine {
+            quad: SceptreQuad {
+                points: line.quad.points.map(|point| SceptrePoint { x: point.x, y: point.y }),
+            },
+            text: line.text,
+            confidence: line.confidence,
+        })
+        .collect();
+    SceptreOcrOutput { lines }
 }
 
 fn decode_sceptre_wasm_image(image_bytes: &[u8]) -> Result<sceptre::Image> {
@@ -108,6 +163,38 @@ mod tests {
 
         let source = std::error::Error::source(&error).expect("Sceptre OCR error must preserve the decode source");
         assert!(source.to_string().contains("security_limits.max_content_size"));
+    }
+
+    #[test]
+    fn should_serialize_output_with_the_same_shape_as_the_engine_result() {
+        let point = |x, y| sceptre::Point { x, y };
+        let result = sceptre::OcrResult {
+            lines: vec![sceptre::TextLine {
+                quad: sceptre::Quad {
+                    points: [point(1.0, 2.0), point(3.0, 2.0), point(3.0, 4.0), point(1.0, 4.0)],
+                },
+                text: "Xberg".to_string(),
+                confidence: 0.5,
+            }],
+        };
+
+        let output = serde_json::to_value(into_output(result)).expect("output serializes");
+
+        assert_eq!(
+            output,
+            serde_json::json!({
+                "lines": [{
+                    "quad": {"points": [
+                        {"x": 1.0, "y": 2.0},
+                        {"x": 3.0, "y": 2.0},
+                        {"x": 3.0, "y": 4.0},
+                        {"x": 1.0, "y": 4.0}
+                    ]},
+                    "text": "Xberg",
+                    "confidence": 0.5
+                }]
+            })
+        );
     }
 
     #[test]

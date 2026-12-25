@@ -14,7 +14,7 @@ fn config(extraction_mib: usize, ocr_mib: usize) -> (ExtractionConfig, model::Mo
         "use_cache": false, "force_ocr": true,
         "ocr": {
             "backend": "tesseract", "language": ["eng"],
-            "backend_options": {"source_dpi":300, "use_cache":false},
+            "backend_options": {"source_dpi":300},
             "tesseract_config": {"psm":6,"preprocessing":{
                 "target_dpi":300,"auto_rotate":false,"deskew":true,"denoise":false,
                 "contrast_enhance":false,"binarization_method":"otsu","invert_colors":false,

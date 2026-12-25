@@ -175,7 +175,6 @@ impl SurfaceContext {
                         && page.native_content.is_none()
                 });
         markup.verified
-            && (markup.kind != VerifiedMarkup::Djot || document.djot_content.is_none())
             && self.plain_document.matches(&document.content)
             && document
                 .formatted_content
@@ -429,7 +428,6 @@ impl ProcessingDocument for DerivedResult {
         };
         let pages = self.document.pages.as_deref().unwrap_or_default();
         let unchanged = seal.plain.matches(&self.document.content)
-            && (markup.kind != VerifiedMarkup::Djot || self.document.djot_content.is_none())
             && match (&seal.formatted, self.document.formatted_content.as_deref()) {
                 (None, None) => true,
                 (Some(hash), Some(text)) => hash.matches(text),

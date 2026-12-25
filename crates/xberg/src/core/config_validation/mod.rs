@@ -29,11 +29,15 @@
 mod dependencies;
 mod sections;
 
+#[cfg(all(feature = "liter-llm", not(target_arch = "wasm32")))]
+pub(crate) use sections::MAX_TIMEOUT_SECS;
+pub(crate) use sections::validate_timeout_secs;
+
 #[cfg(feature = "api-types")]
 pub(crate) use dependencies::{validate_cors_origin, validate_host, validate_port, validate_upload_size};
 pub(crate) use sections::{
     validate_chunking_params, validate_confidence, validate_csv_delimiter, validate_dpi, validate_language_code,
-    validate_ocr_backend, validate_token_reduction_level, validate_vlm_backend_config,
+    validate_ocr_backend, validate_ocr_backend_in, validate_token_reduction_level, validate_vlm_backend_config,
 };
 // Re-exported only for `ocr::validation`, which is itself `#[cfg(feature = "ocr")]`. Without the
 // same gate the re-export is an unused import on every narrow leg, and CI builds with

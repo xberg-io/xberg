@@ -120,3 +120,38 @@ blake3 = "a6a8d2e76a78fd08e0bdf14322790c2bf19bc6e5c34db70551fe33373feb9fa6"
 number = 35
 status = "accepted"
 blake3 = "63ae312a4aaaa5f058479de373172358314210583503683d791819b4e56d718a"
+
+[adrs."adrs/0036-pin-the-swift-bundle-before-creating-the-release-tag.md"]
+number = 36
+status = "accepted"
+blake3 = "acbbe3d2f9664a6968e9cd044ce8c6d093ed020879e7b16132f4b9cc0d9520bd"
+
+[adrs."adrs/0037-require-a-green-dry-run-of-the-same-commit-before-publishing.md"]
+number = 37
+status = "accepted"
+blake3 = "cee881f8aa59452d60be7c07073b3799864f66a6974d1df1696f07d349bd26f9"
+
+[adrs."adrs/0038-declare-the-rust-version-the-toolchain-builds-with.md"]
+number = 38
+status = "accepted"
+blake3 = "98cc28134627e82ee4d62dcd65042f667680e130180ce46d524320fc313eb614"
+
+[adrs."adrs/0039-run-the-feature-matrix-as-a-local-gate-that-ci-reads-from-the-same-file.md"]
+number = 39
+status = "accepted"
+blake3 = "6a7a30fe711a7eaa7fded71718b0437b05a0b6ea71874ec9042542862c7d5e8e"
+
+[adrs."adrs/0040-keep-a-draft-release-on-re-run-and-never-replace-a-published-asset.md"]
+number = 40
+status = "accepted"
+blake3 = "80927feb048d3d9540763fb7a3be98492498c18f36eec522e8182ec3a76e9685"
+
+[adrs."adrs/0041-fail-the-helm-render-for-configurations-that-cannot-start-or-scale.md"]
+number = 41
+status = "accepted"
+blake3 = "fef439ade61f6ee58e98a5e4d0b88d52c42d579e71accf9a059d6b53d1d356b7"
+
+[adrs."adrs/0042-run-every-image-and-the-helm-chart-as-uid-and-gid-10001.md"]
+number = 42
+status = "accepted"
+blake3 = "f87a6cf348b7deb4591bd29276df9e1257f8731879706459d92d625770b7de82"

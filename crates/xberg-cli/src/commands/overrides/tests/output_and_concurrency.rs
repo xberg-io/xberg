@@ -18,8 +18,8 @@ fn test_acceleration_applied() {
 fn test_extract_pages_applied() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        extract_pages: Some(true),
-        page_markers: Some(true),
+        extract_pages: Some(true).into(),
+        page_markers: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -32,7 +32,7 @@ fn test_extract_pages_applied() {
 fn test_extract_images_applied() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        extract_images: Some(true),
+        extract_images: Some(true).into(),
         target_dpi: Some(150),
         ..default_overrides()
     };
@@ -66,7 +66,7 @@ fn test_token_reduction_applied() {
     };
     overrides.apply(&mut config);
     let reduction = config.token_reduction.unwrap();
-    assert_eq!(reduction.mode, "aggressive");
+    assert_eq!(reduction.mode, xberg::ReductionLevel::Aggressive);
 }
 
 #[test]
@@ -94,28 +94,26 @@ fn test_max_concurrent_applied() {
 
 #[test]
 fn test_max_threads_applied() {
-    let mut config = ExtractionConfig::default();
+    let mut runtime = xberg::ConcurrencyConfig::default();
     let overrides = ExtractionOverrides {
         max_threads: Some(2),
         ..default_overrides()
     };
-    overrides.apply(&mut config);
-    let concurrency = config.concurrency.unwrap();
-    assert_eq!(concurrency.max_threads, Some(2));
+    overrides.apply_runtime(&mut runtime);
+    assert_eq!(runtime.max_threads, Some(2));
 }
 
 #[test]
 fn test_max_concurrent_ocr_applied() {
-    let mut config = ExtractionConfig::default();
+    let mut runtime = xberg::ConcurrencyConfig::default();
     let overrides = ExtractionOverrides {
         max_threads: Some(16),
         max_concurrent_ocr: Some(4),
         ..default_overrides()
     };
-    overrides.apply(&mut config);
-    let concurrency = config.concurrency.unwrap();
-    assert_eq!(concurrency.max_threads, Some(16));
-    assert_eq!(concurrency.max_concurrent_ocr, Some(4));
+    overrides.apply_runtime(&mut runtime);
+    assert_eq!(runtime.max_threads, Some(16));
+    assert_eq!(runtime.max_concurrent_ocr, Some(4));
 }
 
 #[test]
@@ -123,7 +121,7 @@ fn test_include_structure_applied() {
     let mut config = ExtractionConfig::default();
     assert!(!config.include_document_structure);
     let overrides = ExtractionOverrides {
-        include_structure: Some(true),
+        include_structure: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -134,7 +132,7 @@ fn test_include_structure_applied() {
 fn test_spreadsheet_final_view_applied() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        spreadsheet_final_view: Some(true),
+        spreadsheet_final_view: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -146,7 +144,7 @@ fn test_strict_parse_applied() {
     let mut config = ExtractionConfig::default();
     assert!(!config.strict_parse);
     let overrides = ExtractionOverrides {
-        strict_parse: Some(true),
+        strict_parse: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -192,7 +190,7 @@ fn test_no_overrides_leaves_config_unchanged() {
 
     assert!(config.ocr.is_none());
     assert!(config.chunking.is_none());
-    assert!(config.use_cache);
+    assert!(!config.use_cache);
     assert!(config.enable_quality_processing);
     assert!(!config.ocr_mode.forces_all());
     assert!(config.language_detection.is_none());
@@ -201,6 +199,5 @@ fn test_no_overrides_leaves_config_unchanged() {
     assert!(config.token_reduction.is_none());
     assert!(config.email.is_none());
     assert!(config.acceleration.is_none());
-    assert!(config.concurrency.is_none());
     assert!(!config.include_document_structure);
 }

@@ -90,8 +90,8 @@ Prebuilt binaries (Homebrew, install.sh, Docker full) include the MCP server. If
 The bundled ONNX Runtime binaries require **AVX/AVX2** CPU instructions. CPUs without AVX support (e.g. Intel Atom, Celeron N5105/Jasper Lake, older pre-2011 processors) will crash with an `invalid opcode` trap when using ONNX-dependent features. The affected features are **PaddleOCR**, **layout detection**, **embeddings**, **reranking**, **auto-rotate**, and **transcription**. All other Xberg functionality (text extraction, Tesseract OCR, chunking, metadata, etc.) works normally on any x86_64 CPU. ARM platforms (aarch64) are unaffected.
 :::
 
-:::caution[Windows — ONNX Runtime required for Go, Elixir, and C/C++]
-Go, Elixir, and C/C++ bindings on Windows link against ONNX Runtime dynamically. You must have `onnxruntime.dll` on your `PATH` at runtime. Download it from the [ONNX Runtime releases](https://github.com/microsoft/onnxruntime/releases) (for example `onnxruntime-win-x64-1.24.1.zip`). Python, TypeScript, Java, C#, Ruby, PHP, and Wasm are unaffected.
+:::note[Windows — ONNX Runtime ships with Go, Elixir, and C/C++]
+The Windows release archives of the Go binding, the C FFI library and the Elixir NIF include `onnxruntime.dll`. There is nothing else to download. Go and C/C++ applications must be able to find the shipped DLLs at runtime: copy them beside your executable, or put their directory on `PATH`. Windows searches `System32` before `PATH`, and some Windows versions have an older `onnxruntime.dll` there, so beside the executable is the reliable choice.
 :::
 
 :::caution[C# / .NET in a Linux container — publish with a RID and set `LD_LIBRARY_PATH`]
@@ -169,7 +169,7 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
   ***
 
   ```groovy
-  implementation 'io.xberg:xberg:1.2.5'
+  implementation 'io.xberg:xberg:2.0.0'
   ```
 
   [API Reference](/reference/api-java/)
@@ -180,7 +180,7 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
   ***
 
   ```kotlin
-  implementation("io.xberg:xberg-android:1.2.5")
+  implementation("io.xberg:xberg-android:2.0.0")
   ```
 
   [API Reference](/reference/api-kotlin-android/)
@@ -202,7 +202,7 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
   ***
 
   ```swift
-  .package(url: "https://github.com/xberg-io/xberg.git", from: "1.2.5")
+  .package(url: "https://github.com/xberg-io/xberg.git", from: "2.0.0")
   ```
 
   [API Reference](/reference/api-swift/)
@@ -240,7 +240,7 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
   ***
 
   ```elixir
-  {:xberg, "~> 1.0"}
+  {:xberg, "~> 2.0"}
   ```
 
   [API Reference](/reference/api-elixir/)
@@ -273,7 +273,7 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
   ***
 
   ```bash
-  zig fetch --save https://github.com/xberg-io/xberg/archive/refs/tags/v1.2.5.tar.gz
+  zig fetch --save https://github.com/xberg-io/xberg/archive/refs/tags/v2.0.0.tar.gz
   ```
 
   [API Reference](/reference/api-zig/)
@@ -344,10 +344,10 @@ on PyPI, or a new release is available through the storage fallback, install fro
 permanent GitHub index:
 
 ```bash
-python -m pip install "xberg==1.2.1" \
+python -m pip install "xberg==2.0.0" \
   --extra-index-url https://xberg-io.github.io/python-wheels/simple/
 
-uv pip install "xberg==1.2.1" \
+uv pip install "xberg==2.0.0" \
   --index https://xberg-io.github.io/python-wheels/simple/
 ```
 
@@ -365,8 +365,6 @@ xberg = { index = "xberg-wheels" }
 
 We keep every release in the current minor on PyPI. For each older minor, we keep its
 latest stable patch, or its latest prerelease if that minor has no stable release.
-For the current **1.3** minor, that means all **1.3.x** releases plus **1.0.14**,
-**1.1.5**, and **1.2.9** remain on PyPI.
 
 Before removing a release from PyPI, we archive every wheel and source distribution
 as a public GitHub Release asset and verify its SHA-256 and byte size against PyPI.
@@ -401,7 +399,7 @@ to install on any platform.
 Enable the feature when building from source:
 
 ```toml
-xberg = { version = "1", features = ["heic", "ocr"] }
+xberg = { version = "2", features = ["heic", "ocr"] }
 ```
 
 `heic` is included in `full` and in every target aggregate (`windows-target`,
@@ -465,7 +463,7 @@ For GPU acceleration, install a GPU-enabled ONNX Runtime and set `ORT_DYLIB_PATH
 | Python (any OS) | `pip install onnxruntime-gpu`                                                            | Point at the pip package's `capi/` directory       |
 | macOS (CoreML)  | Works with bundled ORT — no extra setup needed                                           | —                                                  |
 
-A system ONNX Runtime loaded through `ort-dynamic` or `ORT_DYLIB_PATH` must be version 1.24 or newer from 2.0 on; older releases are not supported. The stable v1.5.5 artifacts are built against ONNX Runtime API 18, so a 1.18 or newer runtime is the minimum there. This applies to a runtime you supply yourself; it does not change the bundled CPU runtime.
+A system ONNX Runtime loaded through `ort-dynamic` or `ORT_DYLIB_PATH` must be version 1.24 or newer from 2.0 on; older releases are not supported. This applies to a runtime you supply yourself; it does not change the bundled CPU runtime.
 
 See [AccelerationConfig](/reference/configuration/#accelerationconfig) and [ORT_DYLIB_PATH](/reference/environment-variables/#ort_dylib_path) for details.
 
@@ -594,7 +592,7 @@ Layout detection (RT-DETR) and document-orientation detection **do** run in Wasm
 <dependency>
     <groupId>io.xberg</groupId>
     <artifactId>xberg</artifactId>
-    <version>1.2.5</version>
+    <version>2.0.0</version>
 </dependency>
 ```
 
@@ -602,7 +600,7 @@ Layout detection (RT-DETR) and document-orientation detection **do** run in Wasm
 <TabItem label="Gradle">
 
 ```groovy
-implementation 'io.xberg:xberg:1.2.5'
+implementation 'io.xberg:xberg:2.0.0'
 ```
 
 </TabItem>
@@ -617,7 +615,7 @@ Add to `mix.exs`:
 ```elixir
 def deps do
   [
-    {:xberg, "~> 1.0"}
+    {:xberg, "~> 2.0"}
   ]
 end
 ```
@@ -629,7 +627,7 @@ mix deps.get
 Ships prebuilt NIF binaries via RustlerPrecompiled. Falls back to compiling from source if no prebuilt matches your platform (requires Rust).
 
 :::caution[Windows]
-The Windows NIF links against ONNX Runtime dynamically. `onnxruntime.dll` must be on your `PATH` at runtime — see the note at the top of this page.
+The Windows NIF archive includes `onnxruntime.dll`. There is nothing else to download.
 :::
 
 ### Go
@@ -645,11 +643,7 @@ target the `/packages/go` subdirectory as shown above.
 :::
 
 :::caution[Windows]
-The Go binding links against ONNX Runtime dynamically on Windows. `onnxruntime.dll` must be on your `PATH` at runtime — see the note at the top of this page.
-:::
-
-:::note[Windows feature limitations]
-The Go and C/C++ bindings on Windows (MinGW/GNU target) do not include ORT-dependent inference features: **PaddleOCR**, **layout detection**, **embeddings**, **reranking**, **auto-rotate**, or **transcription**. Tesseract OCR and non-ORT features work normally. These limitations apply only to Windows; Linux and macOS builds include the full feature set.
+`cmd/setup` downloads `onnxruntime.dll` with the native library into its cache directory, but copies only `xberg_ffi.dll` next to your package. Keep the printed cache directory on `PATH`, or copy all its DLLs beside your executable.
 :::
 
 ### Rust
@@ -658,7 +652,7 @@ Enable features selectively in `Cargo.toml`:
 
 ```toml title="Cargo.toml"
 [dependencies]
-xberg = { version = "1", features = ["pdf", "ocr", "chunking"] }
+xberg = { version = "2", features = ["pdf", "ocr", "chunking"] }
 # Default features are tokio-runtime + simd-utf8; format and analysis features are opt-in.
 ```
 
@@ -690,7 +684,7 @@ my_app: my_app.c
 :::
 
 :::caution[Windows]
-The Windows FFI library links against ONNX Runtime dynamically. `onnxruntime.dll` must be on your `PATH` at runtime — see the note at the top of this page.
+The `xberg-ffi-windows-x86_64` release archive includes `onnxruntime.dll`. Copy the archive's DLLs beside your executable, or put their directory on `PATH`.
 :::
 
 [API Reference →](/reference/api-c/)
@@ -703,7 +697,7 @@ Pure-Dart and Flutter consumers share the same package. Dart SDK 3.0 or higher i
 
 Kotlin/JVM consumers use the Java artifact (`io.xberg:xberg`) directly; Kotlin interoperates with the generated Java records and static facade.
 
-Kotlin Android uses the Android AAR (`io.xberg:xberg-android`). It embeds JNI libraries for `arm64-v8a` and `x86_64`, targets Android API 21+, and uses the `android-target` feature set, which excludes most ORT-dependent inference features (PaddleOCR, layout detection, embeddings, reranking, transcription). Document-orientation detection runs through the pure-Rust `tract` engine (`auto-rotate-tract`) instead, so it is available on `x86_64` as well as `arm64-v8a`.
+Kotlin Android uses the Android AAR (`io.xberg:xberg-android`). It embeds JNI libraries for `arm64-v8a` and `x86_64`, targets Android API 21+, and uses the `android-target` feature set, which has no ONNX Runtime. PaddleOCR, RT-DETR layout detection and document-orientation detection run through the pure-Rust `tract` engine on both ABIs. ONNX Runtime embeddings, reranking, transcription, and the TATR, SLANeXT and PP-DocLayout models are not available.
 
 ### Swift
 

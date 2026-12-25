@@ -49,17 +49,12 @@ use xberg_native_pdf::pipeline::reading_order::{
     detect_narrow_tracked, detect_sub_super_glyphs,
 };
 
-/// Serialises tests that touch global state (`set_max_ops_per_stream`,
-/// `set_preserve_unmapped_glyphs`) so they don't race with concurrent
-/// behaviour tests that read those flags. cargo test runs tests in
-/// parallel by default; without this lock, a fixture-based test can
-/// observe a transient cap=1 or preserve=true from a sibling.
+/// Serialises tests that touch global state (`set_preserve_unmapped_glyphs`)
+/// so they don't race with concurrent behaviour tests that read those flags.
+/// cargo test runs tests in parallel by default; without this lock, a
+/// fixture-based test can observe a transient preserve=true from a sibling.
 static GLOBAL_FLAG_LOCK: Mutex<()> = Mutex::new(());
 
-/// `set_max_ops_per_stream(Option<usize>)`
-/// global setter at `src/content/parser.rs` overrides the hard-coded
-/// `MAX_OPERATORS = 1_000_000` cap via `AtomicUsize`. All 6 runtime
-/// cap-check sites route through `effective_max_operators()`.
 /// Every production source file of the `extractors::text` module.
 ///
 /// Test files are deliberately excluded, for the same reason as `DOCUMENT_SOURCES`.
@@ -131,16 +126,9 @@ fn document_source_contains(needle: &str) -> bool {
 }
 
 #[test]
-fn max_ops_per_stream_setter_round_trips() {
-    let _guard = GLOBAL_FLAG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let prev = xberg_native_pdf::content::parser::set_max_ops_per_stream(Some(2_000_000));
-    let returned = xberg_native_pdf::content::parser::set_max_ops_per_stream(None);
-    assert_eq!(
-        returned,
-        Some(2_000_000),
-        "round-trip: setter returns the override we set",
-    );
-    xberg_native_pdf::content::parser::set_max_ops_per_stream(prev);
+fn max_operators_builder_round_trips() {
+    let limits = xberg_native_pdf::ResourceLimits::default().with_max_operators(2_000_000);
+    assert_eq!(limits.max_operators, 2_000_000, "the limit holds the value we set");
 }
 
 /// `permissions()` accessor + verification
@@ -517,7 +505,7 @@ fn default_layout_falls_through_to_default_class() {
 /// additive — no existing fixture's output changes.
 #[test]
 fn tj_heavy_extraction_profile_available() {
-    use xberg_native_pdf::config::ExtractionProfile;
+    use xberg_native_pdf::ExtractionProfile;
     let profile = ExtractionProfile::TJ_HEAVY;
     assert_eq!(
         profile.tj_offset_threshold, -100.0,
@@ -728,22 +716,19 @@ fn has_text_layer_returns_true_for_text_pdf() {
     );
 }
 
-/// The global `set_max_ops_per_stream` override
-/// takes effect on the next document read. Verify by setting to 1
-/// (effectively-no-content), then a normal value, and observing
-/// that `extract_text` proceeds in both cases (the override is read
-/// at parse time).
+/// A document's `max_operators` limit applies to its reads and to no other
+/// document's. Verify with a limit of 1 (effectively-no-content), then the
+/// default, and observe that `extract_text` proceeds in both cases.
 #[test]
-fn max_ops_setter_affects_parse_runtime() {
-    let _guard = GLOBAL_FLAG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn max_operators_limit_affects_parse_runtime() {
     let path = "tests/fixtures/1008.3918v2.pdf";
-    let original = xberg_native_pdf::content::parser::set_max_ops_per_stream(Some(1));
-    let doc = xberg_native_pdf::document::PdfDocument::open(path).expect("open simple.pdf");
+    let bytes = std::fs::read(path).expect("read simple.pdf");
+    let limits = xberg_native_pdf::ResourceLimits::default().with_max_operators(1);
+    let doc = xberg_native_pdf::document::PdfDocument::from_bytes_with_limits(bytes, limits).expect("open simple.pdf");
     // With cap=1, only the first operator parses. extract_text
     // succeeds but may produce very little output (the API doesn't
     // error on truncation). ~keep
     let capped = doc.extract_text(0);
-    xberg_native_pdf::content::parser::set_max_ops_per_stream(original);
     capped.expect("cap truncation must leave an extractable page");
     assert!(
         doc.take_structured_warnings()

@@ -17,14 +17,13 @@ use ort::value::{Tensor, TensorRef};
 use crate::core::config::AccelerationConfig;
 use crate::fork_safety::PidSession;
 use crate::layout::error::LayoutError;
-#[cfg(not(paddle_ocr))]
-use crate::layout::model_manager::ModelManifestEntry;
 use crate::layout::session::build_session;
-#[cfg(paddle_ocr)]
-use crate::paddle_ocr::ModelManifestEntry;
+use crate::models::{ModelFamily, ModelManifestEntry};
 
 /// Upstream release that hosts the model files (MIT licensed).
 const RELEASE_BASE_URL: &str = "https://github.com/RapidAI/RapidLaTeXOCR/releases/download/v0.0.0";
+const RELEASE_REPO: &str = "RapidAI/RapidLaTeXOCR";
+const RELEASE_TAG: &str = "v0.0.0";
 
 /// Model files with their pinned checksums, verified after download.
 const MODEL_FILES: [(&str, &str, u64); 4] = [
@@ -143,7 +142,10 @@ pub fn manifest() -> Vec<ModelManifestEntry> {
     MODEL_FILES
         .iter()
         .map(|(name, sha256, size)| ModelManifestEntry {
-            relative_path: format!("formula-recognition/{name}"),
+            family: ModelFamily::FormulaRecognition,
+            repo: RELEASE_REPO.to_string(),
+            revision: RELEASE_TAG.to_string(),
+            relative_path: (*name).to_string(),
             sha256: (*sha256).to_string(),
             size_bytes: *size,
             source_url: format!("{RELEASE_BASE_URL}/{name}"),
@@ -214,39 +216,53 @@ pub(crate) fn cached_models_verified_in(dir: Option<&std::path::Path>) -> bool {
 /// Largest accepted model download; the encoder is ~89 MB.
 const MAX_MODEL_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Download a file to a process-unique staging path. Publication (verify +
-/// atomic rename under the in-process and cross-process locks, with the
-/// Windows replace fallback) is the layout model manager's `atomic_publish`.
-fn download_to_staging(url: &str, staging: &std::path::Path) -> Result<(), String> {
-    let result = (|| {
-        let response = ureq::get(url)
-            .call()
-            .map_err(|e| format!("download {url} failed: {e}"))?;
-        if response.status() != 200 {
-            return Err(format!("download {url} failed: HTTP {}", response.status()));
-        }
-        let bytes = response
-            .into_body()
-            .with_config()
-            .limit(MAX_MODEL_BYTES)
-            .read_to_vec()
-            .map_err(|e| format!("download {url} read failed: {e}"))?;
-        std::fs::write(staging, bytes).map_err(|e| format!("write {} failed: {e}", staging.display()))?;
-        Ok(())
-    })();
+/// Stream `reader` into `writer`, failing once it yields more than `limit` bytes.
+fn copy_bounded(reader: impl std::io::Read, writer: &mut impl std::io::Write, limit: u64) -> std::io::Result<()> {
+    use std::io::Read;
+
+    if std::io::copy(&mut reader.take(limit.saturating_add(1)), writer)? > limit {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("body exceeds the {limit} byte limit"),
+        ));
+    }
+    Ok(())
+}
+
+/// Write `reader` to `staging`, leaving no file behind on failure.
+fn stage_bounded(reader: impl std::io::Read, staging: &std::path::Path, limit: u64) -> Result<(), String> {
+    let result = std::fs::File::create(staging)
+        .and_then(|mut file| copy_bounded(reader, &mut file, limit))
+        .map_err(|e| format!("write {} failed: {e}", staging.display()));
     if result.is_err() {
         let _ = std::fs::remove_file(staging);
     }
     result
 }
 
+/// Download a file to a process-unique staging path. Publication (verify +
+/// atomic rename under the in-process and cross-process locks, with the
+/// Windows replace fallback) is the layout model manager's `atomic_publish`.
+fn download_to_staging(url: &str, staging: &std::path::Path) -> Result<(), String> {
+    let response = ureq::get(url)
+        .call()
+        .map_err(|e| format!("download {url} failed: {e}"))?;
+    if response.status() != 200 {
+        return Err(format!("download {url} failed: HTTP {}", response.status()));
+    }
+    stage_bounded(response.into_body().into_reader(), staging, MAX_MODEL_BYTES)
+        .map_err(|e| format!("download {url} failed: {e}"))
+}
+
 /// Download (if needed) and verify the model set in `dir` (default cache when
 /// `None`), returning the local paths. Per-file downloads serialize through
 /// the shared in-process download lock.
 #[cfg_attr(alef, alef(skip))]
-pub fn ensure_models_in(dir: Option<&std::path::Path>) -> Result<FormulaModelPaths, String> {
+pub fn ensure_models_in(dir: Option<&std::path::Path>) -> crate::Result<FormulaModelPaths> {
+    let load_error = |message: String| crate::XbergError::model_load("formula-recognition", message);
     let dir = dir.map(std::path::Path::to_path_buf).unwrap_or_else(default_cache_dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create model cache dir {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| load_error(format!("cannot create model cache dir {}: {e}", dir.display())))?;
 
     for (name, sha256, _) in MODEL_FILES {
         let target = dir.join(name);
@@ -255,13 +271,21 @@ pub fn ensure_models_in(dir: Option<&std::path::Path>) -> Result<FormulaModelPat
         if target.is_file() && crate::model_download::verify_sha256(&target, sha256, name).is_ok() {
             continue;
         }
+        if crate::cache_dir::offline_mode() {
+            return Err(load_error(format!(
+                "{}: formula model '{name}' is not cached at {}",
+                crate::cache_dir::OFFLINE_MODE_MESSAGE,
+                target.display()
+            )));
+        }
         let url = format!("{RELEASE_BASE_URL}/{name}");
         let staging = dir.join(format!(".{name}.{}.tmp", std::process::id()));
         let dl_staging = staging.clone();
-        crate::model_download::with_download_deadline(name, move || download_to_staging(&url, &dl_staging))?;
+        crate::model_download::with_download_deadline(name, move || download_to_staging(&url, &dl_staging))
+            .map_err(load_error)?;
         let published = crate::layout::model_manager::atomic_publish(&staging, &target, &dir, sha256, name);
         let _ = std::fs::remove_file(&staging);
-        published?;
+        published.map_err(load_error)?;
     }
 
     Ok(FormulaModelPaths {
@@ -274,7 +298,7 @@ pub fn ensure_models_in(dir: Option<&std::path::Path>) -> Result<FormulaModelPat
 
 /// Download (if needed) and verify the model set in the default location.
 #[cfg_attr(alef, alef(skip))]
-pub fn ensure_models() -> Result<FormulaModelPaths, String> {
+pub fn ensure_models() -> crate::Result<FormulaModelPaths> {
     ensure_models_in(None)
 }
 
@@ -326,7 +350,7 @@ fn models_for_load() -> Result<FormulaModelPaths, String> {
     if let Some(stub) = *STUB_MODELS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
         return stub();
     }
-    ensure_models()
+    ensure_models().map_err(|error| error.to_string())
 }
 
 /// Recognize one region crop with the pooled recognizer, initializing (model
@@ -987,6 +1011,70 @@ mod tests {
         }
     }
 
+    const OFFLINE_ROOT: &str = "XBERG_FORMULA_OFFLINE_TEST_ROOT";
+
+    #[test]
+    fn offline_mode_refuses_missing_formula_models() {
+        let directory = tempfile::tempdir().unwrap();
+
+        crate::utils::test_support::run_child_test(
+            "formula_recognition::tests::offline_missing_formula_models_child",
+            OFFLINE_ROOT,
+            directory.path(),
+            |command| {
+                // An unreachable proxy turns any request into a transport error.
+                command
+                    .env("XBERG_OFFLINE", "1")
+                    .env_remove("HF_HUB_OFFLINE")
+                    .env_remove("HUGGINGFACE_HUB_OFFLINE")
+                    .env("HTTPS_PROXY", "http://127.0.0.1:1");
+            },
+        );
+
+        assert_eq!(directory.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by offline_mode_refuses_missing_formula_models"]
+    fn offline_missing_formula_models_child() {
+        let Some(directory) = crate::utils::test_support::child_test_root(OFFLINE_ROOT) else {
+            return;
+        };
+
+        let error = ensure_models_in(Some(&directory)).expect_err("offline mode must not download");
+
+        let expected = format!(
+            "Inference error in 'formula-recognition': offline mode is enabled (XBERG_OFFLINE or HF_HUB_OFFLINE): \
+             formula model 'image_resizer.onnx' is not cached at {}",
+            directory.join("image_resizer.onnx").display()
+        );
+        assert_eq!(error.to_string(), expected);
+    }
+
+    #[test]
+    fn a_download_at_the_size_limit_is_staged_whole() {
+        let directory = tempfile::tempdir().unwrap();
+        let staging = directory.path().join("model.tmp");
+
+        stage_bounded(&b"12345678"[..], &staging, 8).unwrap();
+
+        assert_eq!(std::fs::read(&staging).unwrap(), b"12345678");
+    }
+
+    #[test]
+    fn a_download_over_the_size_limit_leaves_no_staging_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let staging = directory.path().join("model.tmp");
+
+        let error = stage_bounded(&b"12345678"[..], &staging, 7).unwrap_err();
+
+        assert_eq!(
+            error,
+            format!("write {} failed: body exceeds the 7 byte limit", staging.display())
+        );
+        assert!(!staging.exists());
+    }
+
     #[test]
     fn pad_up_rounds_to_divisor() {
         assert_eq!(pad_up(1, 32), 32);
@@ -1118,7 +1206,17 @@ mod tests {
     fn manifest_lists_every_model_file() {
         let m = manifest();
         assert_eq!(m.len(), 4);
-        assert!(m.iter().all(|e| e.source_url.starts_with(RELEASE_BASE_URL)));
+        for entry in &m {
+            assert_eq!(entry.family, ModelFamily::FormulaRecognition);
+            assert_eq!(entry.source_url, format!("{RELEASE_BASE_URL}/{}", entry.relative_path));
+            assert_eq!(
+                entry.source_url,
+                format!(
+                    "https://github.com/{}/releases/download/{}/{}",
+                    entry.repo, entry.revision, entry.relative_path
+                )
+            );
+        }
         assert!(m.iter().all(|e| e.sha256.len() == 64));
     }
 

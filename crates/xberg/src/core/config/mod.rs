@@ -12,12 +12,13 @@ pub mod content_filter;
 pub mod csv;
 pub(crate) mod download_progress;
 pub mod email;
+mod embed_role;
 pub mod extraction;
 pub mod formats;
 pub mod geojson;
-#[cfg(feature = "html")]
 pub mod html_output;
 pub mod image_classification;
+pub mod keywords;
 pub mod late_interaction;
 pub mod layout;
 pub mod llm;
@@ -26,21 +27,27 @@ pub mod ner;
 pub mod ocr;
 pub mod page;
 pub mod pdf;
+#[cfg(any(feature = "api", feature = "mcp"))]
+pub mod policy;
 pub mod processing;
 pub mod redaction;
-#[cfg(any(feature = "api", feature = "mcp"))]
+#[cfg(any(feature = "api", feature = "mcp", feature = "otel"))]
+#[cfg_attr(
+    not(any(feature = "api", feature = "mcp")),
+    allow(dead_code, reason = "telemetry uses only the single-message redaction")
+)]
 pub(crate) mod remote_errors;
 pub mod render_admission;
-#[cfg(any(feature = "api", feature = "mcp"))]
+#[cfg(feature = "api-types")]
 pub(crate) mod request_limits;
 #[cfg(any(feature = "api", feature = "mcp"))]
 pub(crate) mod request_security;
 pub mod reranker;
 pub mod sparse_embedding;
 pub mod summarization;
+pub(crate) mod timeout;
 pub mod transcription;
 pub mod translation;
-#[cfg(feature = "tree-sitter")]
 pub mod tree_sitter;
 
 pub use acceleration::{AccelerationConfig, ExecutionProviderType};
@@ -50,17 +57,18 @@ pub use csv::CsvConfig;
 #[allow(unused_imports)]
 pub(crate) use download_progress::DownloadProgress;
 pub use email::EmailConfig;
+pub use embed_role::EmbedRole;
 pub use extraction::{
-    ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionConfig, ExtractionErrorItem, ExtractionResult,
+    ExtractInput, ExtractInputKind, ExtractionConfig, ExtractionErrorItem, ExtractionResult, ExtractionRuntime,
     ExtractionSummary, FileExtractionConfig, ImageExtractionConfig, LanguageDetectionConfig, MimeDetectionPolicy,
-    SpreadsheetConfig, TextLayerImagePolicy, TokenReductionOptions, UrlExtractionConfig, UrlExtractionMode,
+    ReductionLevel, SpreadsheetConfig, TextLayerImagePolicy, TokenReductionOptions, UrlExtractionConfig,
+    UrlExtractionMode,
 };
 pub use formats::{JupyterCellRendering, OutputFormat};
 pub use geojson::GeoJsonExtractionConfig;
-#[cfg(feature = "html")]
 pub use html_output::{HtmlOutputConfig, HtmlTheme};
+pub use keywords::{KeywordConfig, NgramRange, RakeParams, YakeParams};
 pub use late_interaction::{LateInteractionConfig, LateInteractionModelType};
-#[cfg(feature = "layout-types")]
 pub use layout::{LayoutDetectionConfig, LayoutDetectionModel, LayoutStrategy, TableModel};
 pub use llm::{
     BedrockConfig, CallMode, CredentialProviderConfig, LlmBudgetConfig, LlmCacheConfig, LlmConfig, LlmProviderConfig,
@@ -76,7 +84,6 @@ pub use ocr::{
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(crate) use ocr::OcrPipelineSelection;
 pub use page::PageConfig;
-#[cfg(feature = "pdf")]
 pub use pdf::{HierarchyConfig, PdfBackend, PdfConfig, PlanRegionConfig};
 pub use processing::{
     ChunkSizing, ChunkerType, ChunkingConfig, EmbeddingConfig, EmbeddingModelType, PostProcessorConfig,
@@ -84,7 +91,6 @@ pub use processing::{
 };
 pub use reranker::{RerankerConfig, RerankerHead, RerankerModelType};
 pub use sparse_embedding::{SparseEmbeddingConfig, SparseEmbeddingModelType};
-#[cfg(feature = "tree-sitter")]
 pub use tree_sitter::{CodeContentMode, TreeSitterConfig, TreeSitterProcessConfig};
 
 pub use captioning::{CaptionAltTextMode, CaptioningConfig};
@@ -99,5 +105,4 @@ pub use render_admission::{RenderAdmissionDecision, RenderAdmissionHook, RenderA
 pub use summarization::SummarizationConfig;
 pub use translation::TranslationConfig;
 
-#[cfg(feature = "transcription-types")]
 pub use transcription::{TranscriptionConfig, WhisperModel};

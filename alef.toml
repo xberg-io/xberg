@@ -65,11 +65,7 @@ user_owned = [
   "crates/xberg-wasm/build.rs",
   "packages/dart/pubspec.yaml",
   "packages/elixir/lib/xberg/extract_input.ex",
-  # Preserve two-component Java record patterns. Per-input PDF limits use the JSON entry point.
-  "packages/java/io/xberg/ExtractInputWithOptions.java",
   "packages/kotlin-android/gradle/wrapper/gradle-wrapper.properties",
-  # Keep Kotlin constructor and copy references unambiguous. PDF limits use the JSON entry point.
-  "packages/kotlin-android/src/main/kotlin/io/xberg/ExtractInputWithOptions.kt",
   "packages/kotlin-android/src/test/kotlin/io/xberg/XbergScaffoldTest.kt",
   "packages/zig/test/xberg_test.zig",
 ]
@@ -382,101 +378,6 @@ extra_paths = [
   "cli-proxy/npm/package.json",
   "Cargo.toml",
 ]
-
-# Alef 0.135.5 returns -1 for a zero handle here without setting the last error.
-# Keep the presence check consistent with the other invalid-handle paths. ~keep
-[[workspace.sync.text_replacements]]
-path = "crates/xberg-ffi/src/lib.rs"
-search = '''(fn xberg_extract_input_with_options_has_pdf_page_limit\(handle: AlefHandle\) -> i32 \{\n    catch_ffi_panic\(-1, \|\| \{\n        if handle == 0 \{\n)(?:            set_handle_error\(&HandleError::InvalidZero\);\n)?(            return -1;)'''
-replace = '''${1}            set_handle_error(&HandleError::InvalidZero);
-${2}'''
-
-# Correct the page-limit entries whose public types differ from Alef's inferred types. ~keep
-[[workspace.sync.text_replacements]]
-path = "docs-site/src/content/docs/reference/api-c.md"
-search = '''(?m)^\| `pdf_page_limit` \| .*\n(?:\nSet `pdf_page_limit` in the options JSON.*\n)?'''
-replace = '''| `pdf_page_limit` | `int64_t` getter | Absent | Read this optional value with `xberg_extract_input_with_options_pdf_page_limit`. |
-
-Set `pdf_page_limit` in the options JSON passed to `xberg_extract_input_with_options_from_json` or `xberg_extract_batch_with_input_options_json`. Call `xberg_extract_input_with_options_has_pdf_page_limit` before reading it. The presence check returns `1` for present, `0` for absent, and `-1` for an invalid handle. Use `xberg_last_error_code` for details.
-'''
-
-[[workspace.sync.text_replacements]]
-path = "docs-site/src/content/docs/reference/api-dart.md"
-search = '''(?ms)(^#### extractWithInputOptions\(\)\n.*?\*\*Signature:\*\*\n\n)```dart\n.*?\n```\n\n\*\*Example:\*\*\n\n```dart\n.*?\n```'''
-replace = '''${1}```dart
-static Future<ExtractionResult> extractWithInputOptions(
-  ExtractInputWithOptions input, {
-  ExtractionConfig? config,
-})
-```
-
-**Example:**
-
-```dart
-// Call once at application startup before using XbergBridge.
-await RustLib.init();
-
-final input = ExtractInput(kind: ExtractInputKind.uri, uri: 'report.pdf');
-final result = await XbergBridge.extractWithInputOptions(
-  ExtractInputWithOptions(input: input, pdfPageLimit: 2),
-);
-```'''
-
-[[workspace.sync.text_replacements]]
-path = "docs-site/src/content/docs/reference/api-dart.md"
-search = '''(?ms)(^#### extractWithInputOptions\(\)\n.*?^\| `config` \| `ExtractionConfig\??` \| )(?:Yes|No)'''
-replace = '''${1}No'''
-
-[[workspace.sync.text_replacements]]
-path = "docs-site/src/content/docs/reference/api-go.md"
-search = '''(?ms)(?:^#### ExtractInputWithOptions\n.*?^---\n\n)?^#### ExtractedDocument$'''
-replace = '''#### ExtractInputWithOptions
-
-Input type accepted by `ExtractBatchWithInputOptions`.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `Input` | `*ExtractInput` | The bytes or URI input, including per-input overrides. |
-| `UseLayoutForMarkdown` | `*bool` | Optional override for PDF layout extraction. |
-
-For a page limit, use `ExtractBatchWithPageLimits` with `ExtractInputWithPageLimit`, which embeds the two-field type and adds `PdfPageLimit *int64`.
-
----
-
-#### ExtractedDocument'''
-
-[[workspace.sync.text_replacements]]
-path = "docs-site/src/content/docs/reference/api-java.md"
-search = '''(?m)^(?:\| `pdfPageLimit` \| `@Nullable Long` \| .*\n|\n?Set `pdf_page_limit` in each input's JSON.*\n)'''
-replace = '''
-
-Set `pdf_page_limit` in each input's JSON and call `Xberg.extractBatchWithInputOptionsJson`. See [the batch example](/reference/examples/batch/).
-'''
-
-[[workspace.sync.text_replacements]]
-path = "docs-site/src/content/docs/reference/api-kotlin-android.md"
-search = '''(?m)^(?:\| `pdfPageLimit` \| `Long\?` \| .*\n|\n?Set `pdf_page_limit` in each input's JSON.*\n)'''
-replace = '''
-
-Set `pdf_page_limit` in each input's JSON and call `Xberg.extractBatchWithInputOptionsJson`. See [the batch example](/reference/examples/batch/).
-'''
-
-[[workspace.sync.text_replacements]]
-path = "docs-site/src/content/docs/reference/api-rust.md"
-search = '''(?m)^(?:let mut input = ExtractInputWithOptions::new\(ExtractInput::from_uri\("document\.pdf"\)\);\ninput\.pdf_page_limit = Some\(2\);\n)?let result = extract_with_input_options\((?:ExtractInputWithOptions::default\(\)|input), &ExtractionConfig::default\(\)\)\.await\?;$'''
-replace = '''let mut input = ExtractInputWithOptions::new(ExtractInput::from_uri("document.pdf"));
-input.pdf_page_limit = Some(2);
-let result = extract_with_input_options(input, &ExtractionConfig::default()).await?;'''
-
-[[workspace.sync.text_replacements]]
-path = "docs-site/src/content/docs/reference/api-typescript.md"
-search = '''(?m)^(\| `pdfPageLimit` \| )`number(?: \\\| null)?` \| (?:`null`|Omitted)( \| .*)$'''
-replace = '''${1}`number` | Omitted${2}'''
-
-[[workspace.sync.text_replacements]]
-path = "docs-site/src/content/docs/reference/api-wasm.md"
-search = '''(?m)^Uses the same fields and semantics as (?:`ExtractInputWithOptions`|\[`ExtractInputWithOptions`\]\([^()\n]+#extractinputwithoptions\))\. This is$'''
-replace = '''Uses the same fields and semantics as [`ExtractInputWithOptions`](/reference/types/#extractinputwithoptions). This is'''
 
 [workspace.poly]
 exclude = [
@@ -1509,7 +1410,6 @@ sources = [
   "crates/xberg/src/types/ocr_elements.rs",
   "crates/xberg/src/types/formats.rs",
   "crates/xberg/src/types/uri.rs",
-  "crates/xberg/src/types/djot.rs",
   "crates/xberg/src/types/internal.rs",
   "crates/xberg/src/types/form_field.rs",
   "crates/xberg/src/types/formula.rs",
@@ -1546,8 +1446,6 @@ sources = [
   "crates/xberg/src/embeddings/mod.rs",
   "crates/xberg/src/language_detection/mod.rs",
   "crates/xberg/src/cache/core.rs",
-  "crates/xberg/src/presets/types.rs",
-  "crates/xberg/src/presets/resolve.rs",
   "crates/xberg/src/heuristics/structured.rs",
   "crates/xberg/src/core/extract/mod.rs",
   "crates/xberg/src/pdf/render.rs",
@@ -1691,20 +1589,13 @@ module_name = "_xberg"
 extra_init_imports = { ".progress" = ["ProgressEvent", "ProgressCallback", "extract", "extract_batch"] }
 exclude_types = ["PooledString"]
 exclude_functions = [
-  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "register_document_extractor",
   "register_renderer",
   "unregister_document_extractor",
@@ -1753,20 +1644,13 @@ package_name = "@xberg-io/xberg"
 exclude_platforms = ["darwin-x64", "win32-arm64-msvc"]
 exclude_types = ["StreamReader", "PooledString"]
 exclude_functions = [
-  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "embed_sparse",
   "embed_sparse_async",
   "embed_multi_vector",
@@ -1781,20 +1665,13 @@ default_features = false
 [crates.ruby]
 gem_name = "xberg"
 exclude_functions = [
-  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "embed_sparse",
   "embed_sparse_async",
   "embed_multi_vector",
@@ -1824,26 +1701,18 @@ exclude_types = [
   "UriKind",
   "ChunkType",
   # that trigger E0716/E0596/E0507 in the #[php_impl] macro expansion.
-  "PooledString",
   "ChunkSizing",
   "NodeContent",
   "OcrBoundingGeometry",
 ]
 exclude_functions = [
-  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   # conditions to work around ext-php-rs's #[php_impl] macro unconditional
   "embed_sparse",
   "embed_sparse_async",
@@ -1885,20 +1754,13 @@ nif_targets = [
   "x86_64-pc-windows-msvc",
 ]
 exclude_functions = [
-  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "register_document_extractor",
   "register_renderer",
   "unregister_document_extractor",
@@ -2002,14 +1864,13 @@ features = [
 # per-file cap when wasm-pack's default wasm-opt is off. Run wasm-opt -Oz to
 # claw the binary back under the cap. ~keep
 wasm_opt = ["-Oz"]
-# The OCR bridge, engine handle and BigInt-checked input options are implemented
-# in hand-written modules and re-exported by the generated lib.rs. ~keep
-custom_rust_modules = ["bridge", "engine", "input_options"]
+# The OCR bridge and engine handle are implemented in hand-written modules and
+# re-exported by the generated lib.rs. ~keep
+custom_rust_modules = ["bridge", "engine"]
 # Keep Sceptre out of the default browser artifact; consumers opt into the
 # byte-fed engine when their deployment can host the models. ~keep
 extra_features = ["sceptre-wasm"]
 exclude_types = [
-  "ExtractInputWithOptions",
   "OcrFallbackDecision",
   "OcrProcessor",
   "OcrCacheStats",
@@ -2017,21 +1878,16 @@ exclude_types = [
   "PageLayoutResult",
 ]
 exclude_functions = [
-  "extract_with_input_options",
   # Request-scoped extraction uses Tokio task-local state; browser callers can
   # apply owned findings with `redact_external` instead. ~keep
   "extract_with_external_redaction",
   "embed_texts",
-  "embed_text",
-  "detect_layout",
   "detect_orientation",
   "run_ocr_pipeline",
-  "process_ocr_element",
   "layout_runner",
   "record_success_on_current_span",
   "record_error_on_current_span",
   "compute_hash",
-  "assemble_ocr_markdown",
   "validate_tesseract_version",
   "is_language_supported",
   "language_to_script_family",
@@ -2041,16 +1897,11 @@ exclude_functions = [
   "calculate_optimal_dpi",
   "calculate_smart_dpi",
   "ensure_ort_available",
-  "run_layout_for_page",
-  "run_layout_for_pdf",
   "sanitize_path",
   "config_from_extraction",
-  "detect_layout_for_images",
-  "recognize_page_tables",
   "generate_embeddings_for_chunks",
   "apply_heuristics",
   "greedy_nms",
-  "detect_page_breaks_from_docx",
   "detect_table_page_numbers",
   "extract_ooxml_embedded_objects",
   "extract_and_process_embedded_files",
@@ -2061,26 +1912,15 @@ exclude_functions = [
   "build_cell_grid",
   "post_process_table",
   "is_well_formed_table",
-  "parse_jotdown_attributes",
-  "parse_jotdown_inline",
   "merge_segments",
   "start_mcp_server_http",
   "start_mcp_server_http_with_config",
-  "batch_reduce_tokens",
   "chunk_texts_batch",
-  "extract_structured_json",
-  "split_and_extract_json",
   "count_tokens",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "embed_sparse",
   "embed_sparse_async",
   "embed_multi_vector",
@@ -2259,7 +2099,6 @@ features = [
 plugin_error_constructor = "xberg::XbergError::Plugin { message: msg, plugin_name: String::new() }"
 exclude_types = []
 exclude_functions = [
-  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "find_all",
@@ -2267,15 +2106,10 @@ exclude_functions = [
   "scan_text_in",
   "embed_texts",
   "apply_strategy",
-  "analyze_document",
-  "analyze_with_user_chunks",
   "boundaries_from_extraction_result",
-  "calculate_chunk_plan",
-  "calculate_plan_from_overrides",
   "caption_image",
   "caption_image_file",
   "caption_images",
-  "check_format_limits",
   "choose_call_mode",
   "classify_document",
   "classify_one",
@@ -2296,18 +2130,10 @@ exclude_functions = [
   "extract_region_with_vlm",
   "extract_region_with_vlm_usage",
   "extract_structured",
-  "extract_structured_sync",
-  "extract_structured_json",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "fingerprint",
   "get_embedding_preset",
   "get_extensions_for_mime",
@@ -2327,8 +2153,6 @@ exclude_functions = [
   "resolve",
   "score_confidence",
   "split_and_extract",
-  "split_and_extract_sync",
-  "split_and_extract_json",
   "summarize",
   "summarize_with_llm",
   "token_count",
@@ -2425,20 +2249,14 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
-  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
   "apply_strategy",
-  "analyze_document",
-  "analyze_with_user_chunks",
   "boundaries_from_extraction_result",
-  "calculate_chunk_plan",
-  "calculate_plan_from_overrides",
   "caption_image",
   "caption_image_file",
   "caption_images",
-  "check_format_limits",
   "choose_call_mode",
   "classify_document",
   "classify_one",
@@ -2459,18 +2277,10 @@ exclude_functions = [
   "extract_region_with_vlm",
   "extract_region_with_vlm_usage",
   "extract_structured",
-  "extract_structured_sync",
-  "extract_structured_json",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "fingerprint",
   "get_embedding_preset",
   "get_extensions_for_mime",
@@ -2488,8 +2298,6 @@ exclude_functions = [
   "resolve",
   "score_confidence",
   "split_and_extract",
-  "split_and_extract_sync",
-  "split_and_extract_json",
   "summarize",
   "summarize_with_llm",
   "token_count",
@@ -2503,8 +2311,6 @@ exclude_functions = [
   "embed_multi_vector",
   "embed_multi_vector_async",
 ]
-# Keep the original two-field Go struct usable in positional literals.
-exclude_types = ["ExtractInputWithOptions"]
 
 [crates.java]
 package = "io.xberg"
@@ -2573,20 +2379,13 @@ features = [
 ]
 exclude_types = ["OcrBackendType", "ProcessingStage"]
 exclude_functions = [
-  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "embed_sparse",
   "embed_sparse_async",
   "embed_multi_vector",
@@ -2660,15 +2459,9 @@ exclude_functions = [
   "count_tokens",
   "embed_texts",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "embed_sparse",
   "embed_sparse_async",
   "embed_multi_vector",
@@ -2824,20 +2617,13 @@ features = [
 ]
 exclude_types = []
 exclude_functions = [
-  "extract_with_input_options",
   "embed_texts_async",
   "calculate_quality_score",
   "count_tokens",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "embed_sparse",
   "embed_sparse_async",
   "embed_multi_vector",
@@ -2933,18 +2719,14 @@ features = [
   "auto-rotate-types",
   "stopwords",
 ]
-exclude_types = ["ExtractInputWithOptions", "PolygonAnnotationInput", "PolygonAnnotationPlacement"]
+exclude_types = ["PolygonAnnotationInput", "PolygonAnnotationPlacement"]
 exclude_functions = [
-  "extract_with_input_options",
   # swift-bridge emits no binding for a `Result<Vec<u8>>` function, so the high-level wrapper
   # referenced a missing `RustBridge` member and the package did not compile. Drop it from
   # Swift until #3642 fixes the generator; every other language still exposes it. ~keep
   "append_polygon_annotation",
   "append_polygon_annotations",
 
-  # Swift's opaque vector bridge consumes its elements. The JSON entry point
-  # keeps Swift input values reusable, including repeated entries in a batch. ~keep
-  "extract_batch_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
@@ -2959,15 +2741,9 @@ exclude_functions = [
   "register_renderer",
   "unregister_renderer",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "embed_sparse",
   "embed_sparse_async",
   "embed_multi_vector",
@@ -3076,23 +2852,15 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
-  "extract_with_input_options",
   # The generated vector wrapper allocates unmanaged input memory before
   # validating the config. Expose the safe JSON entry point in C# instead. ~keep
-  "extract_batch_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "embed_sparse",
   "embed_sparse_async",
   "embed_multi_vector",
@@ -3164,20 +2932,13 @@ features = [
   "url-ingestion",
 ]
 exclude_functions = [
-  "extract_with_input_options",
   "calculate_quality_score",
   "count_tokens",
   "embed_texts",
   "extract_sync",
-  "extract_batch_sync",
   "extract_bytes",
   "extract_bytes_sync",
   "extract_file",
-  "extract_file_sync",
-  "batch_extract_bytes",
-  "batch_extract_bytes_sync",
-  "batch_extract_files",
-  "batch_extract_files_sync",
   "embed_sparse",
   "embed_sparse_async",
   "embed_multi_vector",
@@ -3226,11 +2987,6 @@ types = [
   "ClassificationEnrichmentConfig",
   "CaptioningEnrichmentConfig",
 
-  "xberg::enrichment::EnrichOptions",
-  "xberg::enrichment::EnrichResult",
-  "xberg::enrichment::EnrichStatus",
-  "ChunkPlan",
-  "ChunkingDecision",
   "ChunkingResult",
   "ConfidenceSignals",
   "ConfidenceWeights",
@@ -3239,18 +2995,27 @@ types = [
   "StructuredInput",
   "StructuredThresholds",
   "StructuredCallMode",
-  "xberg::text::classification::page_classifier::ClassifyContext",
+  "xberg::classification::llm::page_classifier::ClassifyContext",
 
   "xberg::engine::Engine",
   "xberg::engine::EngineBuilder",
 
   "xberg::engine::seams::CacheBackend",
   "xberg::engine::seams::NoopCache",
+  "xberg::engine::seams::DiskCache",
   "xberg::engine::seams::ProgressSink",
   "xberg::engine::seams::ProgressEvent",
   "xberg::engine::seams::NoopProgressSink",
   "xberg::engine::seams::LlmClient",
   "xberg::engine::seams::LiterLlmClient",
+  "xberg::engine::seams::ChatRequest",
+  "xberg::engine::seams::ChatPart",
+  "xberg::engine::seams::ChatResponseFormat",
+  "xberg::engine::seams::ChatResponse",
+  "xberg::engine::seams::EmbedRequest",
+  "xberg::engine::seams::EmbedResponse",
+  "xberg::engine::seams::RerankRequest",
+  "xberg::engine::seams::RerankResponse",
 
   "xberg::engine::structured::rasterize::PageImage",
   "xberg::engine::structured::rasterize::RasterizeError",
@@ -3271,13 +3036,11 @@ types = [
   "xberg::engine::structured::finalize::FinalizationRecovery",
   "xberg::engine::structured::finalize::CitationInputs",
 
-  "xberg::engine::parsed::ParsedDocument",
 ]
 methods = [
   "LayoutDetection.class",
   "LayoutRegion.class",
 
-  "MetricsLayer.layer",
   "MultipartApi.from_request",
 
   "TokenCounter.next_token",
@@ -3337,12 +3100,7 @@ functions = [
 
   "split_and_extract",
 
-  "analyze_document",
-  "analyze_with_user_chunks",
   "boundaries_from_extraction_result",
-  "calculate_chunk_plan",
-  "calculate_plan_from_overrides",
-  "check_format_limits",
   "choose_call_mode",
   "detect_boundaries",
   "score_confidence",
@@ -5560,7 +5318,7 @@ name = "Rust"
 package_name = "xberg"
 badge_url = "https://img.shields.io/crates/v/xberg?label=Rust&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "High-performance document intelligence library for Rust. Extract text, tables, metadata, and code intelligence from 116 file formats and 426 programming languages."
+description = "High-performance document intelligence library for Rust. Extract text, tables, metadata, and code intelligence from 127 file formats and 426 programming languages."
 package_manager = ["cargo"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5573,7 +5331,7 @@ name = "Python"
 package_name = "xberg"
 badge_url = "https://img.shields.io/pypi/v/xberg?label=Python&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Native Python bindings with async/await support, multiple OCR backends (Tesseract, PaddleOCR, Sceptre), and extensible plugin system."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Native Python bindings with async/await support, multiple OCR backends (Tesseract, PaddleOCR, Sceptre), and extensible plugin system."
 package_manager = ["pip"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5587,7 +5345,7 @@ name = "TypeScript (Node.js)"
 package_name = "@xberg-io/xberg"
 badge_url = "https://img.shields.io/npm/v/@xberg-io/xberg?label=TypeScript&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Native NAPI-RS bindings for Node.js with superior performance, async/await support, and TypeScript type definitions."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Native NAPI-RS bindings for Node.js with superior performance, async/await support, and TypeScript type definitions."
 package_manager = ["pnpm"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, config_discovery = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5601,7 +5359,7 @@ name = "Go"
 package_name = "github.com/xberg-io/xberg/packages/go/v2"
 badge_url = "https://img.shields.io/github/v/tag/xberg-io/xberg?label=Go&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Go bindings with context-aware async support, idiomatic Go API, and CGO-based native performance."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Go bindings with context-aware async support, idiomatic Go API, and CGO-based native performance."
 package_manager = ["go get"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5614,7 +5372,7 @@ name = "Java"
 package_name = "io.xberg:xberg"
 badge_url = "https://img.shields.io/maven-central/v/io.xberg/xberg?label=Java&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Java bindings with type-safe API, Foreign Function & Memory API integration, and native performance."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Java bindings with type-safe API, Foreign Function & Memory API integration, and native performance."
 package_manager = ["maven", "gradle"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5627,7 +5385,7 @@ name = "PHP"
 package_name = "xberg-io/xberg"
 badge_url = "https://img.shields.io/packagist/v/xberg-io/xberg?label=PHP&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. PHP bindings with modern PHP 8.3+ support and type-safe API."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. PHP bindings with modern PHP 8.3+ support and type-safe API."
 package_manager = ["composer"]
 features = { ocr = true, async = false, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5640,7 +5398,7 @@ name = "Ruby"
 package_name = "xberg"
 badge_url = "https://img.shields.io/gem/v/xberg?label=Ruby&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Ruby bindings with idiomatic Ruby API and native performance."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Ruby bindings with idiomatic Ruby API and native performance."
 package_manager = ["rubygems", "bundler"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5653,7 +5411,7 @@ name = "C#"
 package_name = "XbergIo.Xberg"
 badge_url = "https://img.shields.io/nuget/v/XbergIo.Xberg?label=C%23&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. .NET bindings with full type safety, async/await support, and .NET 10.0+ compatibility."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. .NET bindings with full type safety, async/await support, and .NET 10.0+ compatibility."
 package_manager = ["nuget"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5666,7 +5424,7 @@ name = "Elixir"
 package_name = "xberg"
 badge_url = "https://img.shields.io/hexpm/v/xberg?label=Elixir&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Elixir bindings with native BEAM concurrency, OTP integration, and idiomatic Elixir API."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Elixir bindings with native BEAM concurrency, OTP integration, and idiomatic Elixir API."
 package_manager = ["mix"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5680,7 +5438,7 @@ name = "WebAssembly"
 package_name = "@xberg-io/xberg-wasm"
 badge_url = "https://img.shields.io/npm/v/@xberg-io/xberg-wasm?label=WASM&color=007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, and metadata from 116 file formats including PDF, Office documents, and images. WebAssembly bindings for browsers, Deno, and Cloudflare Workers with a single-threaded synchronous core and an async JavaScript surface."
+description = "Extract text, tables, images, and metadata from 127 file formats including PDF, Office documents, and images. WebAssembly bindings for browsers, Deno, and Cloudflare Workers with a single-threaded synchronous core and an async JavaScript surface."
 package_manager = ["pnpm"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = false, code_intelligence = false }
 ocr_backends = ["tesseract-wasm", "sceptre (opt-in worker API)"]
@@ -5694,7 +5452,7 @@ name = "FFI (C/C++)"
 package_name = "xberg-ffi"
 badge_url = "https://img.shields.io/badge/C%2FC%2B%2B-xberg--ffi-007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. C/C++ FFI bindings providing a stable ABI for native integration, shared library distribution, and cross-language interop."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. C/C++ FFI bindings providing a stable ABI for native integration, shared library distribution, and cross-language interop."
 package_manager = ["cargo"]
 # `async = false`: the C ABI is synchronous, so the template's async section ("full
 # async/await support") would be untrue here, and there is deliberately no
@@ -5722,7 +5480,7 @@ name = "Kotlin (Android)"
 package_name = "io.xberg:xberg-android"
 badge_url = "https://img.shields.io/badge/Android-xberg-3DDC84"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Android library (AAR) with bundled jniLibs/arm64-v8a and jniLibs/x86_64 — Gradle automatically picks up the native cdylib for emulator and device builds. Server-side Kotlin/JVM consumers can use the Java binding directly via standard Kotlin/Java interop."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Android library (AAR) with bundled jniLibs/arm64-v8a and jniLibs/x86_64 — Gradle automatically picks up the native cdylib for emulator and device builds. Server-side Kotlin/JVM consumers can use the Java binding directly via standard Kotlin/Java interop."
 package_manager = ["gradle", "maven"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "sceptre-tract"]
@@ -5735,7 +5493,7 @@ name = "Swift"
 package_name = "Xberg"
 badge_url = "https://img.shields.io/badge/Swift-xberg-007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Swift bindings via swift-bridge for macOS and iOS, with native Swift types and async/await support."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Swift bindings via swift-bridge for macOS and iOS, with native Swift types and async/await support."
 package_manager = ["spm"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5748,7 +5506,7 @@ name = "Dart / Flutter"
 package_name = "xberg"
 badge_url = "https://img.shields.io/badge/Dart-xberg-007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Dart bindings via flutter_rust_bridge for both Flutter apps and pure-Dart server contexts, with isolate-safe Future/Stream APIs."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Dart bindings via flutter_rust_bridge for both Flutter apps and pure-Dart server contexts, with isolate-safe Future/Stream APIs."
 package_manager = ["pub"]
 features = { ocr = true, async = true, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]
@@ -5761,7 +5519,7 @@ name = "Zig"
 package_name = "xberg"
 badge_url = "https://img.shields.io/badge/Zig-xberg-007ec6"
 docs_url = "https://xberg.io/"
-description = "Extract text, tables, images, metadata, and code intelligence from 116 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Zig bindings consuming the C FFI surface via @cImport, idiomatic error sets, optional types, and slice-based memory management."
+description = "Extract text, tables, images, metadata, and code intelligence from 127 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Zig bindings consuming the C FFI surface via @cImport, idiomatic error sets, optional types, and slice-based memory management."
 package_manager = ["zig"]
 features = { ocr = true, async = false, plugin_system = true, embeddings = true, code_intelligence = true }
 ocr_backends = ["tesseract", "paddleocr", "sceptre"]

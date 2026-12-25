@@ -8,7 +8,7 @@
 use super::HOLD_PAGE_LOOP_MARKER;
 use super::tests::build_paged_text_pdf;
 use crate::XbergError;
-use crate::core::config::{ChunkingConfig, ConcurrencyConfig, ExtractionConfig, PageConfig};
+use crate::core::config::{ChunkingConfig, ExtractionConfig, PageConfig};
 use crate::core::extractor::extract_bytes;
 use crate::types::ExtractedDocument;
 use web_time::Instant;
@@ -43,11 +43,11 @@ fn held_pdf(held_page: usize) -> Vec<u8> {
 fn timed_config() -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
-        extraction_timeout_secs: Some(LIMIT_SECS),
-        concurrency: Some(ConcurrencyConfig {
+        extraction_timeout_secs: LIMIT_SECS,
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(1),
             ..Default::default()
-        }),
+        },
         pages: Some(PageConfig {
             extract_pages: true,
             ..Default::default()
@@ -115,7 +115,7 @@ fn assert_cut_short_after_the_first_page(result: &ExtractedDocument) {
 async fn native_pdf_read_to_the_end_is_scan_graded() {
     let pdf = build_paged_text_pdf(PAGE_COUNT, 10);
     let config = ExtractionConfig {
-        extraction_timeout_secs: None,
+        extraction_timeout_secs: 0,
         ..timed_config()
     };
 

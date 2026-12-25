@@ -1,19 +1,11 @@
-#![allow(deprecated)] // some cases cover the deprecated `ExtractionConfig::cancel_token`
-
-use xberg::ExtractionConfig;
-use xberg::cancellation::CancellationToken;
+use xberg::cancellation::{CancellationToken, ExtractOptions};
 #[cfg(feature = "tokio-runtime")]
-use xberg::{ExtractInput, XbergError, extract, extract_batch};
+use xberg::{ExtractInput, ExtractionConfig, XbergError, extract_batch_with_options, extract_with_options};
 
 #[test]
 fn rust_callers_can_request_and_observe_cooperative_cancellation() {
     let caller_token = CancellationToken::new();
-    let extraction_token = caller_token.clone();
-
-    let config = ExtractionConfig {
-        cancel_token: Some(extraction_token),
-        ..Default::default()
-    };
+    let options = ExtractOptions::new().with_cancel(caller_token.clone());
 
     assert!(
         !caller_token.is_cancelled(),
@@ -27,12 +19,12 @@ fn rust_callers_can_request_and_observe_cooperative_cancellation() {
         "the caller's token must observe its cancellation request"
     );
     assert!(
-        config
-            .cancel_token
+        options
+            .cancel
             .as_ref()
-            .expect("the extraction config should retain its token")
+            .expect("the options should retain their token")
             .is_cancelled(),
-        "the token stored in ExtractionConfig must share the same cancellation state"
+        "the token stored in ExtractOptions must share the same cancellation state"
     );
 }
 
@@ -41,14 +33,14 @@ fn rust_callers_can_request_and_observe_cooperative_cancellation() {
 async fn pre_cancelled_extraction_returns_cancelled_error() {
     let token = CancellationToken::new();
     token.cancel();
+    let options = ExtractOptions::new().with_cancel(token);
     let config = ExtractionConfig {
-        cancel_token: Some(token),
-        extraction_timeout_secs: None,
+        extraction_timeout_secs: 0,
         ..Default::default()
     };
 
     let input = ExtractInput::from_bytes(b"cancel me".to_vec(), "text/plain", None);
-    let result = extract(input, &config).await;
+    let result = extract_with_options(input, &config, &options).await;
 
     assert!(
         matches!(result, Err(XbergError::Cancelled)),
@@ -61,14 +53,14 @@ async fn pre_cancelled_extraction_returns_cancelled_error() {
 async fn pre_cancelled_batch_returns_cancelled_error() {
     let token = CancellationToken::new();
     token.cancel();
+    let options = ExtractOptions::new().with_cancel(token);
     let config = ExtractionConfig {
-        cancel_token: Some(token),
-        extraction_timeout_secs: None,
+        extraction_timeout_secs: 0,
         ..Default::default()
     };
     let inputs = vec![ExtractInput::from_bytes(b"cancel me".to_vec(), "text/plain", None)];
 
-    let result = extract_batch(inputs, &config).await;
+    let result = extract_batch_with_options(inputs, &config, &options).await;
 
     assert!(
         matches!(result, Err(XbergError::Cancelled)),
@@ -82,7 +74,7 @@ async fn pre_cancelled_batch_returns_cancelled_error() {
 mod per_call {
     use xberg::cancellation::{CancellationToken, ExtractOptions};
     use xberg::engine::Engine;
-    use xberg::{ExtractInput, ExtractInputWithOptions, ExtractionConfig, XbergError};
+    use xberg::{ExtractInput, ExtractionConfig, XbergError};
 
     fn cancelled_token() -> CancellationToken {
         let token = CancellationToken::new();
@@ -96,10 +88,6 @@ mod per_call {
 
     fn input() -> ExtractInput {
         ExtractInput::from_bytes(b"cancel me".to_vec(), "text/plain", None)
-    }
-
-    fn with_input_options() -> ExtractInputWithOptions {
-        ExtractInputWithOptions::new(input())
     }
 
     fn assert_cancelled<T: std::fmt::Debug>(entry_point: &str, result: xberg::Result<T>) {
@@ -131,15 +119,17 @@ mod per_call {
         extract_batch_with_options,
         |_e, c, o| xberg::extract_batch_with_options(vec![input()], c, o)
     );
-    entry_point!(extract_with_input_options_and_call_options, |_e, c, o| {
-        xberg::extract_with_input_options_and_call_options(with_input_options(), c, o)
+    entry_point!(extract_batch_json_with_options, |_e, c, o| {
+        let json = r#"[{"kind":"bytes","bytes":[97],"mime_type":"text/plain"}]"#;
+        xberg::extract_batch_json_with_options(json, c, o)
     });
-    entry_point!(extract_batch_with_input_options_and_call_options, |_e, c, o| {
-        xberg::extract_batch_with_input_options_and_call_options(vec![with_input_options()], c, o)
+    #[cfg(not(target_arch = "wasm32"))]
+    entry_point!(extract_batch_streaming, |_e, c, o| {
+        xberg::core::extract::extract_batch_streaming(vec![input()], c, |_| {}, o)
     });
-    entry_point!(extract_batch_with_input_options_json_and_call_options, |_e, c, o| {
-        let json = r#"[{"input":{"kind":"bytes","bytes":[97],"mime_type":"text/plain"}}]"#;
-        xberg::extract_batch_with_input_options_json_and_call_options(json, c, o)
+    #[cfg(not(target_arch = "wasm32"))]
+    entry_point!(engine_extract_batch_streaming, |e, c, o| {
+        e.extract_batch_streaming(vec![input()], c, |_| {}, o)
     });
     entry_point!(engine_extract_with_options, |e, c, o| e.extract_with_options(
         input(),
@@ -148,9 +138,6 @@ mod per_call {
     ));
     entry_point!(engine_extract_batch_with_options, |e, c, o| e
         .extract_batch_with_options(vec![input()], c, o));
-    entry_point!(engine_extract_batch_with_input_options_and_call_options, |e, c, o| {
-        e.extract_batch_with_input_options_and_call_options(vec![with_input_options()], c, o)
-    });
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
     fn pdf() -> ExtractInput {
@@ -158,25 +145,25 @@ mod per_call {
     }
 
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    entry_point!(extract_with_layout_pages_and_call_options, |_e, c, o| {
-        xberg::extract_with_layout_pages_and_call_options(pdf(), c, vec![1], o)
+    entry_point!(extract_with_layout_pages_with_options, |_e, c, o| {
+        xberg::extract_with_layout_pages_with_options(pdf(), c, vec![1], o)
     });
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    entry_point!(engine_extract_with_layout_pages_and_call_options, |e, c, o| {
-        e.extract_with_layout_pages_and_call_options(pdf(), c, vec![1], o)
+    entry_point!(engine_extract_with_layout_pages_with_options, |e, c, o| {
+        e.extract_with_layout_pages_with_options(pdf(), c, vec![1], o)
     });
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-    entry_point!(engine_extract_with_layout_region_text_and_call_options, |e, c, o| {
-        e.extract_with_layout_region_text_and_call_options(pdf(), c, vec![1], o)
+    entry_point!(engine_extract_with_layout_region_text, |e, c, o| {
+        e.extract_with_layout_region_text(pdf(), c, vec![1], o)
     });
 
     #[cfg(feature = "redaction")]
-    entry_point!(extract_with_external_redaction_and_call_options, |_e, c, o| {
-        xberg::extract_with_external_redaction_and_call_options(input(), c, "[]", None, None, o)
+    entry_point!(extract_with_external_redaction_with_options, |_e, c, o| {
+        xberg::extract_with_external_redaction_with_options(input(), c, "[]", None, None, o)
     });
     #[cfg(feature = "redaction")]
-    entry_point!(engine_extract_with_external_redaction_and_call_options, |e, c, o| {
-        e.extract_with_external_redaction_and_call_options(
+    entry_point!(engine_extract_with_external_redaction_with_options, |e, c, o| {
+        e.extract_with_external_redaction_with_options(
             input(),
             c,
             Vec::new(),

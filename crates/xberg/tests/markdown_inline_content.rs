@@ -4,12 +4,6 @@ use base64::Engine;
 use helpers::extract_bytes_document;
 use xberg::{ExtractedDocument, ExtractionConfig, OutputFormat};
 
-async fn extract_markdown(source: &str) -> ExtractedDocument {
-    extract_bytes_document(source.as_bytes(), "text/markdown", &ExtractionConfig::default())
-        .await
-        .expect("Markdown extraction should succeed")
-}
-
 async fn extract_plain_markdown(source: &str) -> ExtractedDocument {
     let config = ExtractionConfig {
         output_format: OutputFormat::Plain,
@@ -49,7 +43,7 @@ async fn should_preserve_paragraph_boundaries_inside_list_items() {
 
 #[tokio::test]
 async fn should_keep_image_alt_text_inline_without_its_destination() {
-    let result = extract_markdown("alpha ![Logo](https://example.com/i.png) omega").await;
+    let result = extract_plain_markdown("alpha ![Logo](https://example.com/i.png) omega").await;
     assert_eq!(result.content, "alpha Logo omega");
     let uris = result.uris.expect("Image destination should remain available");
     assert_eq!(uris.len(), 1);
@@ -61,7 +55,7 @@ async fn should_keep_image_alt_text_inline_without_its_destination() {
 #[tokio::test]
 async fn should_omit_empty_linked_image_without_joining_or_doubling_words() {
     let source = "alpha [![](https://example.com/i.png)](https://example.com/x) omega";
-    let result = extract_markdown(source).await;
+    let result = extract_plain_markdown(source).await;
     assert_eq!(result.content, "alpha omega");
     let uris = result
         .uris
@@ -116,7 +110,7 @@ async fn should_keep_genuine_wikilinks_alongside_bracketed_standard_links() {
 #[tokio::test]
 async fn should_keep_decoded_image_bytes_and_description_with_inline_alt_text() {
     let source = "alpha ![Logo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==) omega";
-    let result = extract_markdown(source).await;
+    let result = extract_plain_markdown(source).await;
     assert_eq!(result.content, "alpha Logo omega");
     let images = result.images.expect("The data URI should still decode");
     assert_eq!(images.len(), 1);
@@ -141,10 +135,45 @@ async fn should_keep_explicit_markdown_image_representation() {
     )
     .await
     .expect("Markdown output should succeed");
-    assert_eq!(
-        result.content,
-        "[Image: Logo (https://example.com/i.png)]\n\nalpha omega\n"
-    );
+    assert_eq!(result.content, "alpha ![Logo](https://example.com/i.png) omega\n");
+}
+
+#[tokio::test]
+async fn should_write_markdown_images_where_their_sentence_has_them() {
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ..Default::default()
+    };
+    for source in [
+        "![Logo](a.png) omega",
+        "alpha ![Logo](a.png)",
+        "![Logo](a.png) ![Mark](b.png)",
+        "**bold** ![Logo](a.png) **strong**",
+        "- alpha ![Logo](a.png) omega",
+    ] {
+        let result = extract_bytes_document(source.as_bytes(), "text/markdown", &config)
+            .await
+            .expect("Markdown output should succeed");
+        assert_eq!(result.content, format!("{source}\n"));
+    }
+}
+
+#[tokio::test]
+async fn should_keep_a_gfm_alert_body_inside_the_alert() {
+    let source: &[u8] = b"> [!WARNING]\n> Be careful.\n\nafter";
+    for (output_format, expected) in [
+        (OutputFormat::Markdown, "> [!WARNING]\n> Be careful.\n\nafter\n"),
+        (OutputFormat::Plain, "warning\n\nBe careful.\n\nafter"),
+    ] {
+        let config = ExtractionConfig {
+            output_format,
+            ..Default::default()
+        };
+        let result = extract_bytes_document(source, "text/markdown", &config)
+            .await
+            .expect("Alert extraction should succeed");
+        assert_eq!(result.content, expected);
+    }
 }
 
 #[tokio::test]
@@ -159,13 +188,14 @@ async fn should_keep_nested_list_paragraph_boundaries() {
 #[tokio::test]
 async fn should_preserve_spaces_around_visible_image_alt_text() {
     let source = "alpha  ![Logo](https://example.com/i.png)  omega";
-    assert_eq!(extract_markdown(source).await.content, "alpha  Logo  omega");
+    assert_eq!(extract_plain_markdown(source).await.content, "alpha  Logo  omega");
 }
 
 #[tokio::test]
 async fn should_keep_image_projection_internal_to_the_document() {
     let config = ExtractionConfig {
         include_document_structure: true,
+        output_format: OutputFormat::Plain,
         ..Default::default()
     };
     let result = extract_bytes_document(
@@ -224,6 +254,10 @@ async fn should_keep_adjacent_image_labels_and_empty_image_bridges_in_source_ord
         ("alpha![A](a)![B](b)omega", "alphaABomega"),
         ("alpha ![](a)![](b) omega", "alpha omega"),
     ] {
-        assert_eq!(extract_markdown(source).await.content, expected, "source: {source}");
+        assert_eq!(
+            extract_plain_markdown(source).await.content,
+            expected,
+            "source: {source}"
+        );
     }
 }

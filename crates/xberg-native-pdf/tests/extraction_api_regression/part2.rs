@@ -104,36 +104,30 @@ fn synthetic_pdf_extract_text_does_not_panic_with_flag_toggle() {
     assert_eq!(text_filtered, text_preserved);
 }
 
-/// The `set_max_ops_per_stream`
-/// setter affects parsing. With default cap, extract_text produces
-/// non-empty output.
+/// The `max_operators` limit affects parsing. With default cap, extract_text
+/// produces non-empty output.
 #[test]
-fn synthetic_pdf_max_ops_setter_affects_extraction() {
-    let _guard = GLOBAL_FLAG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn synthetic_pdf_max_operators_limit_affects_extraction() {
     let bytes = build_synthetic_pdf_with_text("Hello v0356 synthetic test");
 
-    let original = xberg_native_pdf::content::parser::set_max_ops_per_stream(Some(1));
-    let doc_capped = xberg_native_pdf::document::PdfDocument::from_bytes(bytes.clone()).expect("parse capped");
+    let limits = xberg_native_pdf::ResourceLimits::default().with_max_operators(1);
+    let doc_capped =
+        xberg_native_pdf::document::PdfDocument::from_bytes_with_limits(bytes.clone(), limits).expect("parse capped");
     let _ = doc_capped.extract_text(0);
 
-    xberg_native_pdf::content::parser::set_max_ops_per_stream(None);
     let doc_default = xberg_native_pdf::document::PdfDocument::from_bytes(bytes).expect("parse default");
     let text_default = doc_default.extract_text(0).expect("default extract");
     assert!(
         !text_default.trim().is_empty(),
         "default cap must produce non-empty output on synthetic PDF",
     );
-    xberg_native_pdf::content::parser::set_max_ops_per_stream(original);
 }
 
-/// The page path scan stops at the effective operator cap, keeping the operators before it.
+/// The page path scan stops at the operator cap, keeping the operators before it.
 #[test]
 fn page_path_scan_stops_at_the_operator_cap() {
     use xberg_native_pdf::content::Operator;
-    let _guard = GLOBAL_FLAG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let original = xberg_native_pdf::content::parser::set_max_ops_per_stream(Some(3));
-    let capped = xberg_native_pdf::content::parse_content_stream_paths_only(b"q 0 0 m 5 5 l S Q");
-    xberg_native_pdf::content::parser::set_max_ops_per_stream(original);
+    let capped = xberg_native_pdf::content::parser::parse_content_stream_paths_only_with_limit(b"q 0 0 m 5 5 l S Q", 3);
     assert_eq!(
         capped.expect("a capped scan still returns its operators"),
         vec![
@@ -209,12 +203,6 @@ fn build_pdf_with_page_entries(content: &str, page_entries: &str) -> Vec<u8> {
 /// first inherited a growing positional drift.
 #[test]
 fn span_bbox_x_matches_first_char_after_tj_word_boundary() {
-    // Sibling tests temporarily flip `set_max_ops_per_stream(Some(1))`,
-    // which would cap this extraction to a single operator and return
-    // zero spans. Serialise with the same guard the other synthetic-
-    // PDF tests use so we always see the full content stream. ~keep
-    let _guard = GLOBAL_FLAG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-
     // Content stream: place text origin at (100, 700) with 12pt
     // Helvetica, then emit `[(x)-2000(y)] TJ`. The -2000 offset is
     // well below any reasonable word-boundary threshold (Helvetica

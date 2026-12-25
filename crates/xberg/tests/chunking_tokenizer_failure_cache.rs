@@ -1,6 +1,6 @@
 //! A document chunked while a registered tokenizer backend failed is degraded: it carries a
-//! `chunking` warning and no token counts. It must not be served from the extraction cache once
-//! the backend works again.
+//! `chunking` warning and no token counts. It must not be served once the backend works again, and
+//! nothing chunked by a registered backend is written to the extraction cache.
 #![cfg(all(feature = "chunking-tokenizers", feature = "tokio-runtime"))]
 
 use std::sync::Arc;
@@ -106,6 +106,31 @@ async fn a_result_chunked_while_the_tokenizer_failed_is_not_served_from_the_cach
     failing.store(false, Ordering::SeqCst);
     let healed = extract().await;
     unregister_tokenizer_backend(BACKEND).unwrap();
+    let cache_root = temp.path().join("cache").join("extraction");
+    let entries = || {
+        std::fs::read_dir(&cache_root).map_or(0, |entries| {
+            entries
+                .filter(|entry| {
+                    entry
+                        .as_ref()
+                        .unwrap()
+                        .path()
+                        .extension()
+                        .is_some_and(|extension| extension == "msgpack")
+                })
+                .count()
+        })
+    };
+    assert_eq!(entries(), 0);
+    // The control: the same file without the backend is written where `entries` looks.
+    let plain = ExtractionConfig {
+        use_cache: true,
+        ..Default::default()
+    };
+    xberg::extract(ExtractInput::from_uri(source.to_string_lossy()), &plain)
+        .await
+        .expect("extraction succeeds");
+    assert_eq!(entries(), 1);
 
     assert!(
         healed.processing_warnings.iter().all(|w| w.source != "chunking"),

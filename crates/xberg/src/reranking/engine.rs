@@ -27,6 +27,7 @@
 //! in `LICENSE-THIRD-PARTY`; see also the repository ATTRIBUTIONS.md.
 //!
 
+use crate::deadline::Deadline;
 use ndarray::{ArrayView, ArrayView3, Dim, Dimension, IxDynImpl, s};
 use ort::value::Value;
 use thiserror::Error;
@@ -51,6 +52,9 @@ pub enum RerankError {
     /// The model produced no output tensors.
     #[error("Model produced no output tensors")]
     NoOutput,
+    /// The call's time limit ran out between batches.
+    #[error("{0}")]
+    Deadline(crate::XbergError),
 }
 
 /// Chat-template prefix prepended to the query for Qwen3 generative rerankers.
@@ -146,7 +150,13 @@ impl RerankerEngine {
     ///
     /// This method is **thread-safe** — multiple threads can call `rerank()`
     /// concurrently on the same `RerankerEngine` instance.
-    pub(crate) fn rerank(&self, query: &str, documents: &[&str], batch_size: usize) -> Result<Vec<f32>, RerankError> {
+    pub(crate) fn rerank(
+        &self,
+        query: &str,
+        documents: &[&str],
+        batch_size: usize,
+        deadline: &Deadline,
+    ) -> Result<Vec<f32>, RerankError> {
         if documents.is_empty() {
             return Ok(Vec::new());
         }
@@ -155,14 +165,18 @@ impl RerankerEngine {
         let max_length = self.tokenizer.get_truncation().map(|t| t.max_length);
         let batch_size = effective_batch_size(self.head, batch_size, max_length);
 
-        let mut all_scores = Vec::with_capacity(documents.len());
-
-        for batch in documents.chunks(batch_size) {
-            let batch_scores = self.rerank_batch(query, batch)?;
-            all_scores.extend(batch_scores);
-        }
-
-        Ok(all_scores)
+        crate::onnx::run_in_length_order(
+            documents,
+            batch_size,
+            |batch| {
+                self.encode_documents(query, batch)
+                    .map(|encodings| crate::onnx::token_counts(&encodings))
+            },
+            |batch| {
+                deadline.check().map_err(RerankError::Deadline)?;
+                self.rerank_batch(query, batch)
+            },
+        )
     }
 
     /// Tokenize one batch, wrapping each document in the Qwen3 chat template when
@@ -236,33 +250,13 @@ impl RerankerEngine {
     fn rerank_batch(&self, query: &str, documents: &[&str]) -> Result<Vec<f32>, RerankError> {
         let encodings = self.encode_documents(query, documents)?;
 
-        let encoding_length = encodings
-            .first()
-            .ok_or_else(|| RerankError::Tokenizer("Empty encodings".to_string()))?
-            .len();
-        let batch_size = documents.len();
-        let max_size = encoding_length * batch_size;
-
-        let mut ids_array = Vec::with_capacity(max_size);
-        let mut mask_array = Vec::with_capacity(max_size);
-        let mut type_ids_array = if self.need_token_type_ids {
-            Vec::with_capacity(max_size)
-        } else {
-            Vec::new()
-        };
-
-        for encoding in &encodings {
-            ids_array.extend(encoding.get_ids().iter().map(|&x| x as i64));
-            mask_array.extend(encoding.get_attention_mask().iter().map(|&x| x as i64));
-            if self.need_token_type_ids {
-                type_ids_array.extend(encoding.get_type_ids().iter().map(|&x| x as i64));
-            }
-        }
-
-        let ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), ids_array)
+        let crate::onnx::BatchTensors {
+            input_ids,
+            attention_mask: mask_tensor,
+            token_type_ids,
+        } = crate::onnx::encoding_tensors(&encodings, self.need_token_type_ids)
             .map_err(|e| RerankError::Shape(e.to_string()))?;
-        let mask_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), mask_array)
-            .map_err(|e| RerankError::Shape(e.to_string()))?;
+        let encoding_length = mask_tensor.ncols();
 
         let last_token_indices: Vec<usize> = mask_tensor
             .outer_iter()
@@ -274,14 +268,12 @@ impl RerankerEngine {
             .collect();
 
         let mut session_inputs = ort::inputs![
-            "input_ids" => Value::from_array(ids_tensor)?,
+            "input_ids" => Value::from_array(input_ids)?,
             "attention_mask" => Value::from_array(mask_tensor)?,
         ];
 
-        if self.need_token_type_ids {
-            let type_ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), type_ids_array)
-                .map_err(|e| RerankError::Shape(e.to_string()))?;
-            session_inputs.push(("token_type_ids".into(), Value::from_array(type_ids_tensor)?.into()));
+        if let Some(token_type_ids) = token_type_ids {
+            session_inputs.push(("token_type_ids".into(), Value::from_array(token_type_ids)?.into()));
         }
 
         let output_value = {
@@ -435,6 +427,65 @@ mod tests {
     }
 
     #[test]
+    fn rerank_batches_documents_by_length_and_returns_scores_in_caller_order() {
+        use crate::onnx::test_models::{LENGTH_ORDER_TEXTS, padded_word_tokenizer, row_id_sum_model, session};
+
+        let name = "rerank_batches_documents_by_length_and_returns_scores_in_caller_order";
+        let Some(session) = session(name, &row_id_sum_model()) else {
+            return;
+        };
+        let engine = RerankerEngine::new(padded_word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
+
+        let scores = engine
+            .rerank("hello", &LENGTH_ORDER_TEXTS, 2, &Deadline::start(0))
+            .unwrap();
+
+        // The token ids of each pair, plus one `[PAD]` id of 3 for the fourth document.
+        assert_eq!(scores, [13.0, 25.0, 14.0, 27.0]);
+    }
+
+    #[test]
+    #[ignore = "needs the default reranker model and ONNX Runtime; prints timings"]
+    fn length_order_keeps_default_model_scores_and_prints_timings() {
+        use crate::onnx::test_models::{assert_close, mixed_length_texts, time_both_paths};
+
+        let config = crate::core::config::RerankerConfig::default();
+        let (repo, model_file, additional_files, max_length, head) =
+            super::super::resolve_model_info(&config.model).unwrap();
+        let engine = super::super::get_or_init_engine(
+            &repo,
+            &model_file,
+            &additional_files,
+            None,
+            max_length,
+            None,
+            crate::core::config::DownloadProgress::SILENT,
+            None,
+            head,
+        )
+        .unwrap();
+        let owned = mixed_length_texts();
+        let documents: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let query = "which contract covers the harbor engine";
+        let max_length = engine.tokenizer.get_truncation().map(|t| t.max_length);
+        let batch_size = effective_batch_size(engine.head, 16, max_length);
+
+        let (unsorted, sorted) = time_both_paths(
+            "reranker",
+            || -> Vec<f32> {
+                documents
+                    .chunks(batch_size)
+                    .flat_map(|batch| engine.rerank_batch(query, batch).unwrap())
+                    .collect()
+            },
+            || engine.rerank(query, &documents, 16, &Deadline::start(0)).unwrap(),
+        );
+
+        assert_eq!(sorted.len(), documents.len());
+        assert_close(&unsorted, &sorted, 0);
+    }
+
+    #[test]
     fn reranker_engine_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<RerankerEngine>();
@@ -573,10 +624,12 @@ mod tests {
         };
         let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
 
-        let scores = engine.rerank("hello", &["hello", "world", "hello"], 8).unwrap();
+        let scores = engine
+            .rerank("hello", &["hello", "world", "hello"], 8, &Deadline::start(0))
+            .unwrap();
         assert_eq!(scores, [0.5, -1.0, 2.0]);
         let err = engine
-            .rerank("hello", &["hello", "world"], 8)
+            .rerank("hello", &["hello", "world"], 8, &Deadline::start(0))
             .expect_err("three logits for two documents must error");
         assert!(matches!(err, RerankError::Shape(_)), "got {err:?}");
     }
@@ -594,7 +647,12 @@ mod tests {
         };
         let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
 
-        assert_eq!(engine.rerank("hello", &["hello", "world"], 8).unwrap(), [0.5, -1.0]);
+        assert_eq!(
+            engine
+                .rerank("hello", &["hello", "world"], 8, &Deadline::start(0))
+                .unwrap(),
+            [0.5, -1.0]
+        );
     }
 
     #[test]
@@ -641,5 +699,121 @@ mod tests {
         let view = logits.view();
         let err = qwen3_scores(&view, 99, 2, &[0]).expect_err("out-of-range true_id must error");
         assert!(matches!(err, RerankError::Shape(_)));
+    }
+
+    #[test]
+    fn rerank_stops_at_an_expired_deadline() {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let model = constant_outputs_model(&[("logits", &[1], &[0.5])]);
+        let Some(session) = session("rerank_stops_at_an_expired_deadline", &model) else {
+            return;
+        };
+        let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
+
+        let error = engine
+            .rerank("hello", &["world"], 8, &Deadline::expired())
+            .expect_err("an expired deadline");
+
+        assert!(
+            matches!(
+                error,
+                RerankError::Deadline(crate::XbergError::Timeout { limit_ms: 1000, .. })
+            ),
+            "got {error:?}"
+        );
+    }
+
+    /// Keeps the only session of `engine` busy for longer than a one second limit.
+    fn occupy(engine: &std::sync::Arc<RerankerEngine>) -> std::thread::JoinHandle<()> {
+        let engine = std::sync::Arc::clone(engine);
+        let (held, is_held) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _session = engine.sessions.acquire();
+            held.send(()).expect("the test waits");
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+        });
+        is_held.recv().expect("the session is held");
+        holder
+    }
+
+    fn timed_engine(test: &str) -> Option<std::sync::Arc<RerankerEngine>> {
+        use crate::onnx::test_models::{constant_outputs_model, session, word_tokenizer};
+
+        let session = session(test, &constant_outputs_model(&[("logits", &[1], &[0.5])]))?;
+        let engine = RerankerEngine::new(word_tokenizer(), session, RerankerHead::CrossEncoder, None, None);
+        Some(std::sync::Arc::new(engine))
+    }
+
+    fn one_second_config() -> crate::core::config::RerankerConfig {
+        crate::core::config::RerankerConfig {
+            rerank_timeout_secs: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_result_that_finishes_past_the_deadline_is_a_timeout() {
+        let Some(engine) = timed_engine("a_result_that_finishes_past_the_deadline_is_a_timeout") else {
+            return;
+        };
+
+        let error = super::super::rerank_loaded(
+            &engine,
+            RerankerHead::CrossEncoder,
+            "hello",
+            &[],
+            &one_second_config(),
+            &Deadline::expired(),
+        )
+        .expect_err("an expired deadline");
+
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn the_configured_time_limit_applies_to_the_synchronous_call() {
+        let Some(engine) = timed_engine("the_configured_time_limit_applies_to_the_synchronous_call") else {
+            return;
+        };
+        let holder = occupy(&engine);
+
+        let error = super::super::rerank_local("hello", &["world".to_string()], &one_second_config(), |_| {
+            Ok((engine, RerankerHead::CrossEncoder))
+        })
+        .expect_err("the deadline");
+
+        holder.join().expect("holder");
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn the_configured_time_limit_applies_to_the_asynchronous_call() {
+        let Some(engine) = timed_engine("the_configured_time_limit_applies_to_the_asynchronous_call") else {
+            return;
+        };
+        let holder = occupy(&engine);
+
+        let error = super::super::rerank_local_async(
+            "hello".to_string(),
+            vec!["world".to_string()],
+            &one_second_config(),
+            |_| Ok((engine, RerankerHead::CrossEncoder)),
+        )
+        .await
+        .expect_err("the deadline");
+
+        holder.join().expect("holder");
+        assert!(
+            matches!(error, crate::XbergError::Timeout { limit_ms: 1000, .. }),
+            "{error:?}"
+        );
     }
 }

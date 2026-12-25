@@ -13,7 +13,7 @@ use crate::pdf::structure::constants::{COALESCE_THRESHOLD, MAX_GLYPH_JITTER_PT, 
 #[cfg(feature = "html")]
 use crate::pdf::text::contains_html_markup;
 use crate::pdf::text::fix_pdf_control_chars;
-use crate::types::{PageBoundary, PageContent};
+use crate::types::{PageBoundary, PageContent, ProcessingWarning};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use xberg_native_pdf::document::{PageRotation, RawPageSpans, ReadingOrder};
@@ -40,9 +40,11 @@ pub(crate) type NativeFinancialRows = std::collections::HashMap<u32, Vec<Vec<Str
 
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug))]
-struct NativeTextEvidence {
+pub(crate) struct NativeTextEvidence {
     provenance_counts: PageProvenanceCounts,
-    financial_rows: NativeFinancialRows,
+    pub(crate) financial_rows: NativeFinancialRows,
+    /// What the text pass left out of the pages it read.
+    pub(crate) warnings: Vec<ProcessingWarning>,
 }
 
 /// Result type for PDF text extraction with optional page tracking.
@@ -115,7 +117,7 @@ pub(crate) type NativeUnifiedExtractionResult = (
     Option<Vec<PageBoundary>>,
     Option<Vec<PageContent>>,
     PdfExtractionMetadata,
-    NativeFinancialRows,
+    NativeTextEvidence,
 );
 
 /// The scan-grade threshold: the one a scanned-pages request names, even when a stronger
@@ -137,7 +139,7 @@ pub(crate) fn extract_text_and_metadata(
     let page_config = extraction_config.and_then(|c| c.pages.as_ref());
     let margins = PageMarginFractions::from_extraction_config(extraction_config);
     let (text, boundaries, page_contents, evidence) = {
-        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::text_pass").entered();
+        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.text_pass").entered();
         extract_text_from_native_document(doc, page_config, extraction_config, margins)?
     };
 
@@ -147,7 +149,7 @@ pub(crate) fn extract_text_and_metadata(
         .and_then(|o| o.quality_thresholds.clone())
         .unwrap_or_default();
     let cut_short = extraction_config
-        .and_then(|config| config.cancel_token.as_ref())
+        .and_then(|config| config.runtime.cancel_token.as_ref())
         .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit);
     // The grade feeds OCR routing and published PDF metadata. Avoid the extra page
     // pass when neither can use it, while retaining the basic metadata used internally.
@@ -162,11 +164,11 @@ pub(crate) fn extract_text_and_metadata(
         provenance_counts: evidence.provenance_counts.as_deref(),
     });
     let metadata = {
-        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::metadata_pass", scan_grading = scan_grading.is_some()).entered();
+        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.metadata_pass", scan_grading = scan_grading.is_some()).entered();
         super::metadata::extract_metadata_from_native_document(doc, boundaries.as_deref(), &text, scan_grading)?
     };
 
-    Ok((text, boundaries, page_contents, metadata, evidence.financial_rows))
+    Ok((text, boundaries, page_contents, metadata, evidence))
 }
 
 /// Extract text spans with bounding boxes from a single page.
@@ -251,7 +253,7 @@ fn extract_text_from_native_document(
     margins: PageMarginFractions,
 ) -> Result<PdfTextExtractionResult> {
     let needs_boundaries = extraction_config.is_some_and(page_boundaries_required);
-    let cancel_token = extraction_config.and_then(|config| config.cancel_token.as_ref());
+    let cancel_token = extraction_config.and_then(|config| config.runtime.cancel_token.as_ref());
     let options = NativePageTextOptions {
         config: extraction_config,
         margins,
@@ -283,6 +285,7 @@ struct NativePageText {
     text: String,
     provenance_counts: Option<(usize, usize)>,
     financial_rows: Option<Vec<Vec<String>>>,
+    unread_form_fields: usize,
 }
 
 /// Extract and clean one page, retaining the evidence produced by the same span read.
@@ -363,8 +366,8 @@ fn extract_page_texts_until(
             break;
         }
         let page = {
-            let _span = tracing::trace_span!(target: "xberg::pdf", "xberg::pdf::text_pass_page", page_index = page_idx)
-                .entered();
+            let _span =
+                tracing::trace_span!(target: "xberg::pdf", "xberg.pdf.text_pass_page", page_index = page_idx).entered();
             extract_one_page_text(doc, page_idx, &excluded_layers, options)?
         };
         #[cfg(test)]
@@ -378,6 +381,17 @@ fn extract_page_texts_until(
         }
         if let Some(rows) = page.financial_rows {
             evidence.financial_rows.insert((page_idx + 1) as u32, rows);
+        }
+        if page.unread_form_fields > 0 {
+            evidence.warnings.push(ProcessingWarning {
+                source: Cow::Borrowed("pdf_forms"),
+                message: Cow::Owned(format!(
+                    "page {}: {} form field values past the limit of {} were left out of the page text",
+                    page_idx + 1,
+                    page.unread_form_fields,
+                    widget_values::MAX_WIDGETS_PER_PAGE
+                )),
+            });
         }
     }
 
@@ -571,39 +585,6 @@ fn collect_widget_field_values(
     widgets
 }
 
-/// Append Widget form-field values that are absent from `text`.
-///
-/// Handles interactive (non-flattened) PDFs where field values live only in Widget `/V`
-/// entries and are absent from the page content stream. Values already present in `text`
-/// (e.g. flattened PDFs where the appearance stream was rendered into the content stream)
-/// are skipped to prevent duplication.
-///
-/// Deduplication uses substring matching: if `value` appears anywhere in `text` the field
-/// is skipped. This is intentionally simple — the common case is a verbatim match between
-/// the rendered appearance text and the Widget `/V` string. It can produce false negatives
-/// when the field value is a substring of surrounding prose (e.g. value "Smith" suppressed
-/// when content already contains "John Smith"). This is an acceptable trade-off to avoid
-/// duplicating values in flattened PDFs; tighter word-boundary deduplication can be added
-/// when evidence of real-world false negatives is available.
-///
-/// Values are appended after all content-stream text, not interleaved at their bounding-box
-/// positions. This is the intended ordering for the initial implementation: interactive
-/// PDFs rarely have dense label+value proximity requirements, and span-level interleaving
-/// would require re-sorting the column-aware span list which is not guaranteed to be
-/// monotonically ordered by Y.
-///
-/// Appends in top-to-bottom page order (descending by annotation mid-Y).
-fn append_missing_widget_values(text: &mut String, widgets: &[(f64, String)]) {
-    for (_, value) in widgets {
-        if !text.contains(value.as_str()) {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(value);
-        }
-    }
-}
-
 /// Returns true when `spans` exhibits the glyph-fragmentation signature (issue #962).
 ///
 /// See `crate::pdf::structure::constants` for the threshold values and their justification.
@@ -620,8 +601,13 @@ fn append_missing_widget_values(text: &mut String, widgets: &[(f64, String)]) {
 ///    are zero, or < half the measured height otherwise) yet the x-coordinate resets
 ///    significantly leftward — indicating a new y-group started mid-reading-order.
 ///
-/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed.
+/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed, unless most of the
+/// page is turned: see `is_mostly_turned`.
 fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    if is_mostly_turned(spans) {
+        return false;
+    }
+
     let mut disorder_count = 0;
     for window in spans.windows(2) {
         let prev = &window[0];
@@ -655,6 +641,23 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
         }
     }
     false
+}
+
+/// Whether more of the page's characters are turned than level. The rebuild orders strings by their
+/// page x and y, which is not the reading order of a turned string, so on such a page it mixes the
+/// labels into each other (#5117). The disorder count reads level strings only and says nothing
+/// about the turned ones. ~keep
+fn is_mostly_turned(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    let (mut level, mut turned) = (0, 0);
+    for span in spans {
+        let ink = span.text.chars().filter(|c| !c.is_whitespace()).count();
+        if is_unrotated(span) {
+            level += ink;
+        } else {
+            turned += ink;
+        }
+    }
+    turned > level
 }
 
 /// Whether the strings of a page are words. A producer that places each glyph or letter group on its
@@ -1655,6 +1658,9 @@ const NO_WIDTH_FURNITURE: f32 = f32::INFINITY;
 // same density bar `MIN_DENSE_COLUMN_SPANS_PER_SIDE` applies to a column's
 // population, to the evidence for the gutter's existence.
 const MIN_DENSE_COLUMN_SPLIT_LINES: usize = MIN_DENSE_COLUMN_SPANS_PER_SIDE;
+/// A page with more spans than this keeps its order: the gutter recovery passes compare every
+/// candidate split with every line.
+const MAX_DENSE_COLUMN_SPANS: usize = 5_000;
 // GH#1603: a single outlier line (one long justified line, one stray word) can close
 // the true gutter as a page-wide corridor while a same-shaped-but-irrelevant corridor
 // sits elsewhere on the page -- on a hanging-number/list-label layout, that corridor
@@ -3740,6 +3746,15 @@ fn place_separate_rotated_spans(
 }
 
 fn dense_two_column_order(spans: &[xberg_native_pdf::layout::TextSpan], page_width: f32) -> Option<Vec<usize>> {
+    if spans.len() > MAX_DENSE_COLUMN_SPANS {
+        tracing::debug!(
+            target: "xberg::pdf::column_split",
+            span_count = spans.len(),
+            limit = MAX_DENSE_COLUMN_SPANS,
+            "dense two-column reorder skipped on a page above the span budget"
+        );
+        return None;
+    }
     let content_left = spans
         .iter()
         .map(|span| span.page_bbox().x)
@@ -4348,12 +4363,13 @@ fn extract_page_text_column_aware(
         captioned(assemble_page_text(&read), &read)
     };
 
-    append_missing_widget_values(&mut text, &widgets);
+    let unread_form_fields = widget_values::append_missing_widget_values(&mut text, &widgets);
 
     Ok(NativePageText {
         text,
         provenance_counts,
         financial_rows,
+        unread_form_fields,
     })
 }
 
@@ -4415,6 +4431,9 @@ pub(crate) mod line_wrap_hyphens;
 #[path = "text/margin_notes.rs"]
 mod margin_notes;
 
+#[path = "text/widget_values.rs"]
+mod widget_values;
+
 #[cfg(test)]
 #[path = "text/span_carrier_tests.rs"]
 mod span_carrier_tests;
@@ -4426,6 +4445,10 @@ mod script_break_tests;
 #[cfg(test)]
 #[path = "text/sheared_gutter_tests.rs"]
 mod sheared_gutter_tests;
+
+#[cfg(test)]
+#[path = "text/dense_column_limit_tests.rs"]
+mod dense_column_limit_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "text/time_limit_tests.rs"]
@@ -4912,7 +4935,7 @@ mod tests {
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         ];
         for (field, value) in values.iter().enumerate() {
-            let (x, y) = (72 + (field % 6) * 75, 110 - (field / 6) * 16);
+            let (x, y) = (72 + (field % 6) * 75, 110_usize.saturating_sub((field / 6) * 16));
             objects.push(format!(
                 "<< /Type /Annot /Subtype /Widget /FT /Tx /T (f{field}) /V ({value}) \
                  /Rect [{x} {y} {} {}] /P 3 0 R >>",
@@ -4936,6 +4959,32 @@ mod tests {
             "trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
         ));
         pdf.into_bytes()
+    }
+
+    #[test]
+    fn form_fields_past_the_page_limit_are_reported_as_a_warning() {
+        let read = |fields: usize| {
+            let values: Vec<String> = (0..fields).map(|field| format!("v{field}")).collect();
+            let pdf = pdf_of_content_and_fields("BT /F1 10 Tf 72 700 Td (Body) Tj ET", &values);
+            let mut document = NativeDocument {
+                doc: xberg_native_pdf::PdfDocument::from_bytes(pdf).expect("PDF fixture must parse"),
+            };
+            let (.., evidence) = extract_text_and_metadata(&mut document, None).expect("extraction");
+            evidence
+                .warnings
+                .into_iter()
+                .map(|warning| (warning.source.into_owned(), warning.message.into_owned()))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(read(widget_values::MAX_WIDGETS_PER_PAGE), Vec::new());
+        assert_eq!(
+            read(widget_values::MAX_WIDGETS_PER_PAGE + 2),
+            vec![(
+                "pdf_forms".to_owned(),
+                "page 1: 2 form field values past the limit of 10000 were left out of the page text".to_owned()
+            )]
+        );
     }
 
     /// Sixteen rows of words, one of each pair held by one string and the other drawn one glyph at
@@ -5303,6 +5352,32 @@ mod tests {
         text.strip_suffix("\nelsewhere")
             .expect("the long word keeps its line")
             .to_string()
+    }
+
+    /// Level letters far apart on one line count as disorder, but the rebuild cannot order the turned
+    /// labels of a map page that hold most of its characters (#5117).
+    #[test]
+    fn fragmentation_detection_leaves_a_mostly_turned_page_alone() {
+        let mut spans = Vec::new();
+        for y in [700.0, 600.0, 500.0] {
+            spans.push(span_with_width("O", 602.0, y + 1.0, 4.0, 5.5, 5.5));
+            spans.push(span_with_width("I60", 375.0, y, 18.0, 12.0, 12.0));
+        }
+        let label = |text: &str| {
+            let mut span = span_with_width(text, 279.0, 548.0, 20.0, 12.0, 12.0);
+            span.rotation_degrees = 61.0;
+            span
+        };
+        assert!(is_fragmented_span_list(&spans));
+
+        spans.extend(["C28", "U32", "U46", "I28"].map(label));
+        assert!(
+            is_fragmented_span_list(&spans),
+            "as many turned characters as level ones"
+        );
+
+        spans.push(label("A"));
+        assert!(!is_fragmented_span_list(&spans));
     }
 
     #[test]
@@ -6117,7 +6192,8 @@ mod tests {
         let mut spans = dense_two_column_spans();
         let band: Vec<usize> = (0..spans.len()).collect();
         for (index, span) in spans.iter_mut().enumerate() {
-            span.text = format!("שורה בטור של המסמך הזה {index}");
+            // Each column must average over 20 letters a line to classify as prose. ~keep
+            span.text = format!("שורה בטור הראשון של המסמך הזה {index}");
         }
         for row in 0..60 {
             let text = format!("a full width line of a page written left to right in English {row}");
@@ -10263,7 +10339,7 @@ mod tests {
     fn metadata_of_a_text_loop_cut_short_by_the_time_limit_skips_the_scan_grade() {
         let pdf = build_paged_text_pdf(3, 10);
         let config_with = |token: &crate::cancellation::CancellationToken| ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             ..Default::default()
         };
 

@@ -565,7 +565,12 @@ const MIN_TABLE_COVERAGE_AREA_RATIO: f32 = 0.5;
 /// Table cells are read from spans that compose a spacing accent drawn over a letter, while
 /// body text keeps it apart (`École` against `´Ecole`, `Fröhlich` against `Fro¨hlich`), so
 /// both are compared with their accents removed (#3979). ~keep
+///
+/// A grid can hold every letter and digit of a line and still lack a sign that changes what a
+/// value says, so those signs are tokens too. They are read before the accents are removed,
+/// which drops `~`. ~keep
 fn table_coverage_tokens(text: &str) -> Vec<String> {
+    let signs = value_sign_tokens(text);
     let text = &*xberg_native_pdf::text::without_accents(text);
     let mut tokens = Vec::new();
     let mut start = 0;
@@ -591,7 +596,34 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
     if start < text.len() {
         tokens.push(text[start..].to_lowercase());
     }
+    tokens.extend(signs);
     tokens
+}
+
+/// The signs of `text` that change what a value says. A dash counts only as a minus sign that
+/// opens a number: a dash apart from a number also marks a nil value, which a grid empties.
+/// A `~` after a letter is an accent. ~keep
+fn value_sign_tokens(text: &str) -> Vec<String> {
+    let is_currency = |c: char| matches!(c, '$' | '\u{a3}' | '\u{a5}' | '\u{20ac}');
+    let mut signs = Vec::new();
+    let mut before: Option<char> = None;
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        let sign = match character {
+            '-' | '\u{2212}' | '\u{2013}' | '\u{2014}' => (before
+                .is_none_or(|c| c.is_whitespace() || c == '(' || is_currency(c))
+                && characters
+                    .peek()
+                    .is_some_and(|&next| next.is_ascii_digit() || is_currency(next)))
+            .then_some('-'),
+            '~' => (!before.is_some_and(char::is_alphabetic)).then_some('~'),
+            '+' | '<' | '>' | '\u{b1}' | '\u{2264}' | '\u{2265}' => Some(character),
+            _ => None,
+        };
+        signs.extend(sign.map(String::from));
+        before = Some(character);
+    }
+    signs
 }
 
 /// Whether `following` opens with exactly three digits: the group after a thousands separator. ~keep
@@ -4574,6 +4606,33 @@ mod tests {
     }
 
     #[test]
+    fn annotated_word_over_a_run_of_its_own_size_is_a_label_only_past_one_glyph_or_off_the_baseline() {
+        let run = |text: &str, x: f32, width: f32, baseline_y: f32| SegmentData {
+            text: text.to_string(),
+            x,
+            y: baseline_y,
+            width,
+            height: 12.0,
+            font_size: 12.0,
+            baseline_y,
+            ..plain_segment("")
+        };
+        let joined = |first: &str, width: f32, second: &str, x: f32, baseline: f32| {
+            let prev = run(first, 100.0, width, 700.0);
+            let next = run(second, x, 40.0, baseline);
+            !annotated_segments_need_space(&prev, first, &next, second, &[], false, SegmentRelation::SameLine)
+        };
+        assert!(joined("Fro", 21.36, "\u{a8}hlich", 118.36, 700.0));
+        assert!(joined("\u{a7}", 6.67, "Department", 104.67, 700.0));
+        assert!(!joined("6502", 30.0, "SALLY", 105.0, 700.0));
+        assert!(!joined("6502", 30.0, "SALLY", 127.0, 697.0));
+        assert!(joined("S\u{b4}", 10.0, "anchez", 107.0, 700.0));
+        assert!(joined("\u{2c6}", 4.0, "Etre", 101.0, 700.0));
+        assert!(joined("https\u{200b}", 30.0, "publication", 127.0, 700.0));
+        assert!(!joined("Martinez", 40.0, "Sales", 137.0, 700.0));
+    }
+
+    #[test]
     fn annotated_vertical_label_is_not_a_script_of_horizontal_text() {
         let horizontal = SegmentData {
             text: "OS-5 Session layer".to_string(),
@@ -8441,6 +8500,26 @@ mod tests {
         let document = assemble_single_page_document(vec![paragraph()], tables, None);
         assert_eq!(page_element_labels(&document), ["<table>"]);
         assert_eq!(table.page_number, 3, "the caller's table keeps its number");
+    }
+
+    #[test]
+    fn should_keep_a_paragraph_whose_value_signs_the_table_lacks() {
+        for (paragraph_text, cells, suppressed) in [
+            ("> 2.45 8.71", &["2.45", "8.71"][..], false),
+            ("+2.45 8.71", &["2.45", "8.71"][..], false),
+            ("~ 2.45 8.71", &["2.45", "8.71"][..], false),
+            ("\u{2212}2.45 8.71", &["2.45", "8.71"][..], false),
+            ("> 2.45 8.71", &[">", "2.45", "8.71"][..], true),
+            ("\u{2212}2.45 8.71", &["-2.45", "8.71"][..], true),
+            ("- 2.45 8.71", &["2.45", "8.71"][..], true),
+        ] {
+            let table = cells_table(&[cells]);
+            let paragraph = make_paragraph_in_box(paragraph_text, 760.0, 40.0, 560.0);
+            let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+            let labels = page_element_labels(&document);
+            assert_eq!(labels.contains(&paragraph_text), !suppressed, "{labels:?}");
+            assert!(labels.contains(&"<table>"), "{labels:?}");
+        }
     }
 
     fn cells_table(rows: &[&[&str]]) -> crate::types::Table {

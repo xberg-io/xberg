@@ -270,18 +270,38 @@ const SVG_MAX_PIXELS: u64 = 16_384 * 16_384;
 #[cfg(feature = "svg")]
 const SVG_MAX_INPUT_BYTES: usize = 10 * 1024 * 1024;
 
+/// Refuse SVG bytes that must not reach the parser: too large, gzip-compressed (the expanded
+/// size and nesting cannot be checked here), or nested past the diagram parser's limit.
+#[cfg(feature = "svg")]
+fn admit_svg(data: &[u8]) -> Result<(), EncodeWarning> {
+    let refuse = |message: String| {
+        Err(EncodeWarning::DecodeFailed {
+            source_format: "svg".into(),
+            message,
+        })
+    };
+    if data.len() > SVG_MAX_INPUT_BYTES {
+        return refuse(format!(
+            "SVG input size {} exceeds {SVG_MAX_INPUT_BYTES}-byte cap",
+            data.len()
+        ));
+    }
+    if data.starts_with(&[0x1f, 0x8b]) {
+        return refuse("compressed SVG input is not supported".to_string());
+    }
+    if crate::extraction::diagram::svg::exceeds_max_nesting(data) {
+        return refuse("SVG elements are nested too deeply".to_string());
+    }
+    Ok(())
+}
+
 /// Returns the sanitized SVG as a `String`.  On parse failure returns
 /// `Err(EncodeWarning::DecodeFailed)`.
 #[cfg(feature = "svg")]
 fn sanitize_svg(data: &[u8]) -> Result<String, EncodeWarning> {
     use resvg::usvg;
 
-    if data.len() > SVG_MAX_INPUT_BYTES {
-        return Err(EncodeWarning::DecodeFailed {
-            source_format: "svg".into(),
-            message: format!("SVG input size {} exceeds {SVG_MAX_INPUT_BYTES}-byte cap", data.len()),
-        });
-    }
+    admit_svg(data)?;
 
     let opts = usvg::Options {
         resources_dir: None,
@@ -320,12 +340,7 @@ fn rasterize_svg(
 ) -> Result<(Vec<u8>, &'static str), EncodeWarning> {
     use resvg::{tiny_skia, usvg};
 
-    if data.len() > SVG_MAX_INPUT_BYTES {
-        return Err(EncodeWarning::DecodeFailed {
-            source_format: "svg".into(),
-            message: format!("SVG input size {} exceeds {SVG_MAX_INPUT_BYTES}-byte cap", data.len()),
-        });
-    }
+    admit_svg(data)?;
 
     let opts = usvg::Options {
         resources_dir: None,

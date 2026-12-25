@@ -1,6 +1,6 @@
 use super::super::document::{LineBox, processed_ocr_layout_dimensions};
 use super::super::native_word_coverage::{is_iterator_word, native_box, ocr_word_in_page_points, upright_media_box};
-use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrConfig, OutputFormat};
+use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrConfig};
 use crate::extractors::pdf::unmapped_glyphs::{LOST_GLYPH_MARKER, is_lost_glyph};
 use crate::plugins::OcrBackend;
 use crate::types::ExtractedDocument;
@@ -35,7 +35,6 @@ pub(super) fn eligible_pages(
     };
     if crate::image::dpi::images_block_is_set(config.images.as_ref())
         || margin_filtering_active(config)
-        || config.output_format != OutputFormat::Plain
         || config.include_document_structure
         || config.result_format == crate::types::ResultFormat::ElementBased
         || ocr
@@ -170,8 +169,9 @@ impl PipelineTrial {
         let limits = self.config.security_limits.clone().unwrap_or_default();
         let idx = self.index;
         let rotation = self.page.rotation;
-        let (((_, image), dpi), warnings) =
-            crate::extractors::pdf::spawn_pdf_blocking_until_stopped(self.config.cancel_token.as_ref(), move || {
+        let (((_, image), dpi), warnings) = crate::extractors::pdf::spawn_pdf_blocking_until_stopped(
+            self.config.runtime.cancel_token.as_ref(),
+            move || {
                 crate::pdf::render::capture_render_warnings(|| {
                     super::super::rendering::render_one_selected_page(
                         &pdf,
@@ -182,8 +182,9 @@ impl PipelineTrial {
                         None,
                     )
                 })
-            })
-            .await?;
+            },
+        )
+        .await?;
         self.check_stop()?;
         Ok((image, dpi, warnings))
     }
@@ -192,6 +193,7 @@ impl PipelineTrial {
         super::super::super::ensure_pdf_not_cancelled(&self.config)?;
         if self
             .config
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(|token| token.time_limit_reached())
@@ -790,6 +792,8 @@ async fn assert_sparse_glyph_attempts(case: usize) {
     .unwrap();
     let config = ExtractionConfig {
         use_cache: false,
+        // The trial runs for plain output only, and the default is Markdown. ~keep
+        output_format: crate::core::config::OutputFormat::Plain,
         security_limits: Some(crate::extractors::security::SecurityLimits {
             max_archive_size: case,
             ..Default::default()

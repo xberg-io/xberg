@@ -4,8 +4,11 @@
 /// parser/body_text.rs.
 use super::equation;
 use super::error::{HwpError, Result};
-use super::model::{CharShape, HwpTable, ParaText, Paragraph, Section, fill_next_equation_placeholder};
+use super::model::{
+    CharShape, EQUATION_PLACEHOLDER, HwpTable, ParaText, Paragraph, Section, fill_next_equation_placeholder,
+};
 use super::reader::{StreamReader, decompress_stream};
+use ahash::AHashSet;
 
 // ---------------------------------------------------------------------------
 
@@ -135,16 +138,6 @@ const TAG_EQEDIT: u16 = HWPTAG_BEGIN + 72;
 /// allocation in [`parse_table_at`] unbounded.
 const MAX_TABLE_DIMENSION: usize = 1_000;
 
-/// Maximum total cell count (`row_count * col_count`) accepted for a single table.
-///
-/// A per-dimension cap alone is not enough: two values each just under
-/// [`MAX_TABLE_DIMENSION`] (e.g. 999 x 999) would still allocate nearly a million
-/// cells. 100,000 bounds the grid to a few megabytes (each cell starts as an empty
-/// `String`, ~24 bytes on a 64-bit target) regardless of aspect ratio, while still
-/// comfortably fitting realistic table shapes (e.g. up to 1,000 columns by 100 rows,
-/// or a 316 x 316 square).
-const MAX_TABLE_CELLS: usize = 100_000;
-
 /// Deepest table nesting read as tables of their own. A table nested deeper than this
 /// keeps its text in the cell that holds it, so a crafted chain of nested controls
 /// cannot recurse without bound.
@@ -160,47 +153,17 @@ enum TablePlacement {
     Complete,
 }
 
-/// Paragraph-level tags below are **not** verified against a real document (neither
-/// available fixture contains a styled/outlined paragraph exercising them) and are
-/// left at their original, likely-incorrect values. They are dead code in practice
-/// either way — on a genuine document their old values never matched anything, same
-/// as `TAG_PARA_HEADER` before this fix — so leaving them unchanged introduces no
-/// regression. Fixing them is out of scope for the issues this module addresses;
-/// flagged here for whoever picks up heading/char-shape support next.
-const TAG_PARA_SHAPE: u16 = HWPTAG_BEGIN + 66;
-const TAG_CHAR_SHAPE: u16 = HWPTAG_BEGIN + 67;
+/// HWP 5.x body-text record tag: the paragraph's character-shape runs (HWPTAG_BEGIN + 52 = 0x44), each a
+/// `u32` start position in the UTF-16 code units of the `PARA_TEXT` record and a `u32` character shape ID.
+const TAG_PARA_CHAR_SHAPE: u16 = HWPTAG_BEGIN + 52;
 
-const TAG_CHAR_SHAPE_INFO: u16 = HWPTAG_BEGIN + 30;
+/// `HWPTAG_CHAR_SHAPE` in the DocInfo stream: one record for each character shape, in ID order.
+const TAG_CHAR_SHAPE_INFO: u16 = HWPTAG_BEGIN + 5;
+/// Offset of the attribute word in a `HWPTAG_CHAR_SHAPE` record: it follows seven per-language face IDs
+/// (`u16`), ratios, spacings, relative sizes and positions (one byte each) and the base size (`i32`).
+const CHAR_SHAPE_ATTRIBUTES_OFFSET: usize = 46;
 /// `HWPTAG_BIN_DATA` in the DocInfo stream: one record for each BinData item.
 pub(crate) const TAG_BIN_DATA: u16 = HWPTAG_BEGIN + 2;
-
-/// The compression setting of each embedded or storage BinData item that states one, by BinData ID, from the
-/// `HWPTAG_BIN_DATA` records of an (already inflated) DocInfo stream: `true` for compressed, `false` for stored.
-/// An item that follows the document's default (bits 4-5 of its properties are 0) is left out.
-pub(crate) fn parse_bin_data_compression(data: Vec<u8>) -> std::collections::HashMap<u16, bool> {
-    let mut reader = StreamReader::new(data);
-    let mut settings = std::collections::HashMap::new();
-    while reader.remaining() >= 4 {
-        let Ok(record) = Record::parse(&mut reader) else {
-            break;
-        };
-        if record.tag_id != TAG_BIN_DATA || record.data.len() < 4 {
-            continue;
-        }
-        let properties = u16::from_le_bytes([record.data[0], record.data[1]]);
-        // Type 1 (EMBEDDING) and 2 (STORAGE) carry a BinData ID; type 0 (LINK) has no stream.
-        if !matches!(properties & 0x000F, 1 | 2) {
-            continue;
-        }
-        let id = u16::from_le_bytes([record.data[2], record.data[3]]);
-        match (properties >> 4) & 0x3 {
-            1 => settings.insert(id, true),
-            2 => settings.insert(id, false),
-            _ => None,
-        };
-    }
-    settings
-}
 
 /// The BinData ID in a stream name such as `BIN000A.png`, which is the ID in hexadecimal.
 pub(crate) fn bin_data_id(stream_name: &str) -> Option<u16> {
@@ -209,27 +172,62 @@ pub(crate) fn bin_data_id(stream_name: &str) -> Option<u16> {
     u16::from_str_radix(digits, 16).ok()
 }
 
-pub(crate) fn parse_doc_info(data: Vec<u8>) -> Result<Vec<CharShape>> {
+/// What extraction reads from the DocInfo stream.
+pub(crate) struct DocInfo {
+    /// The character shapes, indexed by shape ID.
+    pub(crate) char_shapes: Vec<CharShape>,
+    /// The compression setting of each embedded or storage BinData item that states one, by BinData ID:
+    /// `true` for compressed, `false` for stored. An item that follows the document's default (bits 4-5
+    /// of its properties are 0) is left out.
+    pub(crate) bin_data_compression: std::collections::HashMap<u16, bool>,
+}
+
+/// Reads the records of an (already inflated) DocInfo stream, up to the first one that cannot be decoded.
+pub(crate) fn parse_doc_info(data: Vec<u8>) -> DocInfo {
     let mut reader = StreamReader::new(data);
-    let mut char_shapes = Vec::new();
+    let mut doc_info = DocInfo {
+        char_shapes: Vec::new(),
+        bin_data_compression: std::collections::HashMap::new(),
+    };
 
     while reader.remaining() >= 4 {
-        let record = match Record::parse(&mut reader) {
-            Ok(r) => r,
-            Err(_) => break,
+        let Ok(record) = Record::parse(&mut reader) else {
+            break;
         };
-
-        if record.tag_id == TAG_CHAR_SHAPE_INFO && record.data.len() >= 4 {
-            let font_attr = u32::from_le_bytes([record.data[0], record.data[1], record.data[2], record.data[3]]);
-            char_shapes.push(CharShape {
-                bold: (font_attr & 0x01) != 0,
-                italic: (font_attr & 0x02) != 0,
-                underline: (font_attr & 0x04) != 0,
-            });
+        match record.tag_id {
+            // A record too short to hold the attributes still takes its ID, so later shapes keep theirs.
+            TAG_CHAR_SHAPE_INFO => doc_info.char_shapes.push(parse_char_shape(&record.data)),
+            TAG_BIN_DATA if record.data.len() >= 4 => {
+                let properties = u16::from_le_bytes([record.data[0], record.data[1]]);
+                // Type 1 (EMBEDDING) and 2 (STORAGE) carry a BinData ID; type 0 (LINK) has no stream.
+                if !matches!(properties & 0x000F, 1 | 2) {
+                    continue;
+                }
+                let id = u16::from_le_bytes([record.data[2], record.data[3]]);
+                match (properties >> 4) & 0x3 {
+                    1 => doc_info.bin_data_compression.insert(id, true),
+                    2 => doc_info.bin_data_compression.insert(id, false),
+                    _ => None,
+                };
+            }
+            _ => {}
         }
     }
 
-    Ok(char_shapes)
+    doc_info
+}
+
+/// Attribute bit 0 is italic, bit 1 bold, bits 2-3 the underline kind (1 below the text, 3 above it).
+fn parse_char_shape(data: &[u8]) -> CharShape {
+    let Some(&[a, b, c, d]) = data.get(CHAR_SHAPE_ATTRIBUTES_OFFSET..CHAR_SHAPE_ATTRIBUTES_OFFSET + 4) else {
+        return CharShape::default();
+    };
+    let attributes = u32::from_le_bytes([a, b, c, d]);
+    CharShape {
+        italic: (attributes & 0x01) != 0,
+        bold: (attributes & 0x02) != 0,
+        underline: matches!((attributes >> 2) & 0x3, 1 | 3),
+    }
 }
 
 /// Decodes the script from a `HWPTAG_EQEDIT` record.
@@ -264,7 +262,8 @@ fn parse_eqedit_script(data: &[u8]) -> Option<String> {
 ///
 /// A compressed section may inflate to at most `section_limit` bytes and at most
 /// `*decompressed_budget` (the bytes still allowed across all sections); the budget is
-/// reduced by what this section inflated to.
+/// reduced by what this section inflated to. `cell_budget` is the table cells still allowed
+/// across all sections; a table that does not fit is skipped with a warning.
 pub(crate) fn parse_body_text(
     data: Vec<u8>,
     is_compressed: bool,
@@ -272,6 +271,7 @@ pub(crate) fn parse_body_text(
     warnings: &mut Vec<String>,
     section_limit: usize,
     decompressed_budget: &mut usize,
+    cell_budget: &mut usize,
 ) -> Result<Vec<Section>> {
     let data = if is_compressed {
         let out = decompress_stream(&data, section_limit.min(*decompressed_budget))?;
@@ -301,7 +301,7 @@ pub(crate) fn parse_body_text(
         }
     }
 
-    let (paragraphs, tables) = parse_records_into_paragraphs_and_tables(&records, warnings, stream_name);
+    let (paragraphs, tables) = parse_records_into_paragraphs_and_tables(&records, warnings, stream_name, cell_budget);
 
     Ok(vec![Section { paragraphs, tables }])
 }
@@ -313,10 +313,13 @@ fn parse_records_into_paragraphs_and_tables(
     records: &[Record],
     warnings: &mut Vec<String>,
     stream_name: &str,
+    cell_budget: &mut usize,
 ) -> (Vec<Paragraph>, Vec<HwpTable>) {
     let mut paragraphs: Vec<Paragraph> = Vec::new();
     let mut tables: Vec<HwpTable> = Vec::new();
     let mut current_paragraph: Option<Paragraph> = None;
+    // The open paragraph's `PARA_TEXT` record, against which its character-shape positions are counted.
+    let mut current_text_record: Option<&Record> = None;
 
     let mut idx = 0;
     while idx < records.len() {
@@ -328,34 +331,31 @@ fn parse_records_into_paragraphs_and_tables(
                     paragraphs.push(para);
                 }
                 current_paragraph = Some(Paragraph::default());
+                current_text_record = None;
             }
             TAG_PARA_TEXT => {
                 if let Some(ref mut para) = current_paragraph
                     && let Ok(text) = ParaText::from_record(record)
                 {
                     para.text = Some(text);
+                    current_text_record = Some(record);
                 }
             }
-            TAG_PARA_SHAPE => {
-                if let Some(ref mut para) = current_paragraph
-                    && record.data.len() > 18
-                {
-                    para.outline_level = record.data[18];
+            TAG_PARA_CHAR_SHAPE => {
+                if let (Some(para), Some(text_record)) = (current_paragraph.as_mut(), current_text_record) {
+                    para.char_shape_runs = parse_char_shape_runs(record, text_record);
                 }
             }
-            TAG_CHAR_SHAPE => apply_char_shape_record(record, &mut current_paragraph),
             TAG_EQEDIT => apply_eqedit_record(record, &mut current_paragraph, warnings, stream_name),
             TAG_TABLE => {
                 let table_level = record.level;
                 let table_end = find_block_end(records, idx, table_level);
                 let mut nested = Vec::new();
-                // A top-level table and the tables nested in it share one cell budget.
-                let mut cell_budget = MAX_TABLE_CELLS;
                 if let Some(mut table) = parse_table_at(
                     &records[idx..table_end],
                     0,
                     &mut nested,
-                    &mut cell_budget,
+                    cell_budget,
                     TablePlacement::BestEffort,
                 ) {
                     // The open paragraph anchors the table, so the table follows it.
@@ -366,6 +366,11 @@ fn parse_records_into_paragraphs_and_tables(
                         inner.paragraphs_before = paragraphs_before;
                     }
                     tables.push(table);
+                } else if let Some((rows, cols)) = table_dimensions(record) {
+                    warnings.push(format!(
+                        "HWP table of {rows} rows and {cols} columns in '{stream_name}' exceeds the table size \
+                         limits and was skipped"
+                    ));
                 }
                 // A table nested in a cell is read right after the table that holds it.
                 tables.append(&mut nested);
@@ -385,16 +390,25 @@ fn parse_records_into_paragraphs_and_tables(
     (paragraphs, tables)
 }
 
-/// Appends a `TAG_CHAR_SHAPE` record's `(position, shape_index)` runs onto the current paragraph,
-/// if one is open.
-fn apply_char_shape_record(record: &Record, current_paragraph: &mut Option<Paragraph>) {
-    if let Some(para) = current_paragraph {
-        let mut reader = record.data_reader();
-        while reader.remaining() >= 6 {
-            let pos = reader.read_u32().unwrap_or(0);
-            let shape_idx = reader.read_u16().unwrap_or(0);
-            para.char_shape_runs.push((pos, shape_idx));
-        }
+/// Reads a `PARA_CHAR_SHAPE` record as (byte offset in the decoded paragraph text, character shape ID)
+/// runs. `text_record` is the paragraph's `PARA_TEXT` record.
+fn parse_char_shape_runs(record: &Record, text_record: &Record) -> Vec<(u32, u16)> {
+    let mut runs: Vec<(u32, u16)> = record
+        .data
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&[p0, p1, p2, p3, s0, s1, s2, s3]| {
+            let shape_id = u32::from_le_bytes([s0, s1, s2, s3]);
+            // An ID past the table's range names no shape; the run still ends the one before it.
+            let shape_id = u16::try_from(shape_id).unwrap_or(u16::MAX);
+            (u32::from_le_bytes([p0, p1, p2, p3]), shape_id)
+        })
+        .collect();
+    runs.sort_by_key(|run| run.0);
+    match ParaText::map_to_byte_offsets(text_record, &mut runs) {
+        Ok(()) => runs,
+        Err(_) => Vec::new(),
     }
 }
 
@@ -418,11 +432,18 @@ fn apply_eqedit_record(
             // reserved in this paragraph's own text. Computed before the
             // branch because a pattern guard cannot borrow mutably.
             para.equations.push(latex.clone());
-            let filled = para
+            let filled_at = para
                 .text
                 .as_mut()
-                .is_some_and(|text| fill_next_equation_placeholder(&mut text.content, &replacement));
-            if !filled {
+                .and_then(|text| fill_next_equation_placeholder(&mut text.content, &replacement));
+            if let Some(position) = filled_at {
+                // Runs that start after the placeholder move with the text that follows it.
+                for (start, _) in &mut para.char_shape_runs {
+                    if *start as usize > position {
+                        *start = (*start as usize - EQUATION_PLACEHOLDER.len_utf8() + replacement.len()) as u32;
+                    }
+                }
+            } else {
                 let existing = para.text.take().map(|t| t.content).unwrap_or_default();
                 warnings.push(format!(
                     "HWP equation in '{stream_name}' had no reserved inline slot; \
@@ -471,6 +492,14 @@ fn find_cell_end(records: &[Record], start_idx: usize, cell_level: u16) -> usize
     records.len()
 }
 
+/// The row and column counts a `TAG_TABLE` record declares; `None` when it declares no grid.
+fn table_dimensions(record: &Record) -> Option<(usize, usize)> {
+    let data = record.data.get(..8)?;
+    let row_count = u16::from_le_bytes([data[4], data[5]]) as usize;
+    let col_count = u16::from_le_bytes([data[6], data[7]]) as usize;
+    (row_count > 0 && col_count > 0).then_some((row_count, col_count))
+}
+
 /// Parses a `TAG_TABLE` record and its nested `TAG_LIST_HEADER` cells (`records[0]`
 /// must be the `TAG_TABLE` record itself, as produced by [`find_block_end`]).
 ///
@@ -486,7 +515,8 @@ fn find_cell_end(records: &[Record], start_idx: usize, cell_level: u16) -> usize
 /// top-level table shares with every table nested in it, so nesting cannot multiply the
 /// per-table bound. With [`TablePlacement::Complete`] the table is refused (`None`) when
 /// a cell header is short, a cell is addressed outside the grid or twice, or text sits
-/// outside every cell, so the caller can keep that text in the holding cell instead.
+/// outside every cell, so the caller can keep that text in the holding cell instead. A
+/// refused table gets its own cells back; the grid is allocated only once it is accepted.
 fn parse_table_at(
     records: &[Record],
     depth: usize,
@@ -495,27 +525,19 @@ fn parse_table_at(
     placement: TablePlacement,
 ) -> Option<HwpTable> {
     let table_record = records.first()?;
-    if table_record.tag_id != TAG_TABLE || table_record.data.len() < 8 {
+    if table_record.tag_id != TAG_TABLE {
         return None;
     }
-
-    let row_count = u16::from_le_bytes([table_record.data[4], table_record.data[5]]) as usize;
-    let col_count = u16::from_le_bytes([table_record.data[6], table_record.data[7]]) as usize;
-    if row_count == 0 || col_count == 0 {
-        return None;
-    }
-    if row_count > MAX_TABLE_DIMENSION
-        || col_count > MAX_TABLE_DIMENSION
-        || row_count.saturating_mul(col_count) > MAX_TABLE_CELLS
-    {
+    let (row_count, col_count) = table_dimensions(table_record)?;
+    if row_count > MAX_TABLE_DIMENSION || col_count > MAX_TABLE_DIMENSION {
         // `row_count` and `col_count` are two independent u16 fields straight from the
         // file (up to 65,535 each), and the grid below allocates row_count * col_count
         // `String`s. Left unchecked, a crafted `tbl ` record with both fields near
         // u16::MAX (65,535 x 65,535 = ~4.29 billion cells, ~103 GB) forces an
         // allocation abort that kills the process — not a recoverable `Result::Err`.
         // A per-dimension cap alone is not sufficient (two values each just under
-        // MAX_TABLE_DIMENSION could still multiply past any sane budget), so both
-        // checks apply. Skip only this table and keep parsing the rest of the
+        // MAX_TABLE_DIMENSION could still multiply past any sane budget), so the
+        // cell budget below applies too. Skip only this table and keep parsing the rest of the
         // section/document, matching the `row_count == 0 || col_count == 0` guard
         // above and this crate's preserve-partial-results-on-failure rule: the
         // caller (`parse_body_text`, at the `TAG_TABLE` match arm) treats `None` as
@@ -528,11 +550,44 @@ fn parse_table_at(
     }
     *cell_budget -= cells;
 
-    let complete = placement == TablePlacement::Complete;
-    let mut grid: Vec<Vec<String>> = vec![vec![String::new(); col_count]; row_count];
-    let mut placed = vec![false; if complete { cells } else { 0 }];
     // Tables nested in this one join `nested` only once this table is accepted.
     let mut found = Vec::new();
+    let Some(texts) = read_table_cells(
+        records,
+        (row_count, col_count),
+        depth,
+        &mut found,
+        cell_budget,
+        placement,
+    ) else {
+        *cell_budget += cells;
+        return None;
+    };
+    let mut grid: Vec<Vec<String>> = vec![vec![String::new(); col_count]; row_count];
+    for (row, col, text) in texts {
+        grid[row][col] = text;
+    }
+
+    nested.append(&mut found);
+    Some(HwpTable {
+        rows: grid,
+        paragraphs_before: 0,
+    })
+}
+
+/// The address and text of every cell of the table at `records[0]` that falls inside its
+/// `(rows, columns)` grid, in record order; `None` when [`parse_table_at`] refuses the table.
+fn read_table_cells(
+    records: &[Record],
+    (row_count, col_count): (usize, usize),
+    depth: usize,
+    found: &mut Vec<HwpTable>,
+    cell_budget: &mut usize,
+    placement: TablePlacement,
+) -> Option<Vec<(usize, usize, String)>> {
+    let complete = placement == TablePlacement::Complete;
+    let mut texts = Vec::new();
+    let mut placed = AHashSet::new();
 
     let mut i = 1;
     while i < records.len() {
@@ -540,19 +595,15 @@ fn parse_table_at(
         if record.tag_id == TAG_LIST_HEADER {
             let cell_level = record.level;
             let cell_end = find_cell_end(records, i, cell_level);
-            match parse_cell_at(&records[i..cell_end], depth, &mut found, cell_budget) {
+            match parse_cell_at(&records[i..cell_end], depth, found, cell_budget) {
                 // Text before the cell's first paragraph header has no paragraph to join;
                 // the cell keeps it only as text in the cell that holds this table.
                 Some(cell) if complete && cell.unplaced_text => return None,
                 Some(CellText { row, col, text, .. }) if row < row_count && col < col_count => {
-                    if complete {
-                        let slot = &mut placed[row * col_count + col];
-                        if *slot {
-                            return None;
-                        }
-                        *slot = true;
+                    if complete && !placed.insert((row, col)) {
+                        return None;
                     }
-                    grid[row][col] = text;
+                    texts.push((row, col, text));
                 }
                 _ if complete => return None,
                 _ => {}
@@ -566,11 +617,7 @@ fn parse_table_at(
         }
     }
 
-    nested.append(&mut found);
-    Some(HwpTable {
-        rows: grid,
-        paragraphs_before: 0,
-    })
+    Some(texts)
 }
 
 /// Parses one table cell (`records[0]` must be its `TAG_LIST_HEADER`), returning its
@@ -665,6 +712,9 @@ struct CellText {
 mod tests {
     use super::*;
 
+    /// The default `max_table_cells`.
+    const MAX_TABLE_CELLS: usize = 100_000;
+
     #[test]
     fn test_hwp_extract_converted_output() {
         let path =
@@ -685,6 +735,7 @@ mod tests {
     fn test_hwp_tag_constants() {
         assert_eq!(super::TAG_PARA_HEADER, 0x42);
         assert_eq!(super::TAG_PARA_TEXT, 0x43);
+        assert_eq!(super::TAG_PARA_CHAR_SHAPE, 0x44);
         assert_eq!(super::TAG_LIST_HEADER, 0x48);
         assert_eq!(super::TAG_TABLE, 0x4D);
         assert_eq!(super::TAG_EQEDIT, 0x58);
@@ -715,9 +766,15 @@ mod tests {
         stream.extend_from_slice(&bad_header);
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .expect("parse must not error");
 
         assert_eq!(warnings.len(), 1);
@@ -734,9 +791,15 @@ mod tests {
         stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("Hello, HWP")));
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
 
         assert!(warnings.is_empty());
@@ -762,7 +825,10 @@ mod tests {
 
         let mut warnings = Vec::new();
         let mut budget = usize::MAX;
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, budget, &mut budget).unwrap();
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, budget, &mut budget, &mut {
+            MAX_TABLE_CELLS
+        })
+        .unwrap();
 
         assert!(warnings.is_empty());
         assert_eq!(
@@ -770,6 +836,137 @@ mod tests {
             "보고서-가나다라마바사 끝"
         );
         assert_eq!(sections[0].tables[0].rows, [["마감 오후 12:00"]]);
+    }
+
+    /// `HWPTAG_BEGIN + 67` is a curve drawing record, so its points are not character-shape runs.
+    #[test]
+    fn should_not_read_character_shape_runs_from_a_curve_record() {
+        let curve: Vec<u8> = [2u32, 0, 0, 1, 10, 10].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("Curved")));
+        stream.extend(make_record(HWPTAG_BEGIN + 67, 2, &curve));
+
+        let mut warnings = Vec::new();
+        let mut budget = usize::MAX;
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, budget, &mut budget, &mut {
+            MAX_TABLE_CELLS
+        })
+        .unwrap();
+
+        assert!(warnings.is_empty());
+        assert_eq!(sections[0].paragraphs.len(), 1);
+        assert_eq!(sections[0].paragraphs[0].char_shape_runs, []);
+    }
+
+    /// `HWPTAG_BEGIN + 66` is a polygon drawing record, so its points are not an outline level.
+    #[test]
+    fn should_not_read_an_outline_level_from_a_polygon_record() {
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("Polygon")));
+        stream.extend(make_record(HWPTAG_BEGIN + 66, 2, &[3u8; 20]));
+
+        let mut warnings = Vec::new();
+        let mut budget = usize::MAX;
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, budget, &mut budget, &mut {
+            MAX_TABLE_CELLS
+        })
+        .unwrap();
+
+        assert!(warnings.is_empty());
+        assert_eq!(sections[0].paragraphs.len(), 1);
+        assert_eq!(sections[0].paragraphs[0].outline_level, 0);
+    }
+
+    fn char_shape_run_data(runs: &[(u32, u32)]) -> Vec<u8> {
+        runs.iter()
+            .flat_map(|&(position, shape_id)| [position, shape_id])
+            .flat_map(u32::to_le_bytes)
+            .collect()
+    }
+
+    /// An eight-unit extended control with the given control ID bytes.
+    fn extended_control(id: &[u8; 4]) -> Vec<u8> {
+        let mut units = 0x000Bu16.to_le_bytes().to_vec();
+        units.extend_from_slice(id);
+        units.extend_from_slice(&[0u8; 8]);
+        units.extend_from_slice(&0x000Bu16.to_le_bytes());
+        units
+    }
+
+    fn annotations_of(stream: Vec<u8>) -> (String, Vec<(u32, u32)>) {
+        let mut warnings = Vec::new();
+        let mut budget = usize::MAX;
+        let sections = parse_body_text(stream, false, "Section0", &mut warnings, budget, &mut budget, &mut {
+            MAX_TABLE_CELLS
+        })
+        .unwrap();
+        let document = crate::extraction::hwp::model::HwpDocument {
+            sections,
+            char_shapes: vec![
+                CharShape::default(),
+                CharShape {
+                    bold: true,
+                    ..CharShape::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let internal = crate::extractors::hwp::build_hwp_internal_document(&document);
+        let element = &internal.elements[0];
+        assert!(
+            element
+                .annotations
+                .iter()
+                .all(|a| matches!(a.kind, crate::types::document_structure::AnnotationKind::Bold))
+        );
+        let ranges = element.annotations.iter().map(|a| (a.start, a.end)).collect();
+        (element.text.clone(), ranges)
+    }
+
+    #[test]
+    fn should_count_character_shape_positions_in_the_raw_text_units() {
+        // Units: "가 " at 0-1, a table control at 2-9, "bold" at 10-13, " tail" from 14.
+        let mut text = utf16le("가 ");
+        text.extend(extended_control(b" lbt"));
+        text.extend(utf16le("bold tail"));
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &text));
+        stream.extend(make_record(
+            TAG_PARA_CHAR_SHAPE,
+            1,
+            &char_shape_run_data(&[(0, 0), (10, 1), (14, 0)]),
+        ));
+
+        let (content, ranges) = annotations_of(stream);
+
+        assert_eq!(content, "가 bold tail");
+        assert_eq!(ranges, vec![(4, 8)]);
+    }
+
+    #[test]
+    fn should_keep_character_shape_runs_in_place_when_an_equation_is_filled_in() {
+        // Units: "a " at 0-1, the equation control at 2-9, " bold" at 10-14.
+        let mut text = utf16le("a ");
+        text.extend(extended_control(b"deqe"));
+        text.extend(utf16le(" bold"));
+        let script: Vec<u16> = "a OVER b".encode_utf16().collect();
+        let mut eqedit = 0u32.to_le_bytes().to_vec();
+        eqedit.extend_from_slice(&(script.len() as u16).to_le_bytes());
+        eqedit.extend(script.iter().flat_map(|u| u.to_le_bytes()));
+
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_PARA_TEXT, 1, &text));
+        stream.extend(make_record(
+            TAG_PARA_CHAR_SHAPE,
+            1,
+            &char_shape_run_data(&[(0, 0), (11, 1)]),
+        ));
+        stream.extend(make_record(TAG_EQEDIT, 2, &eqedit));
+
+        let (content, ranges) = annotations_of(stream);
+
+        assert_eq!(content, "a $\\frac{a}{b}$ bold");
+        assert_eq!(ranges, vec![(16, 20)]);
     }
 
     #[test]
@@ -793,9 +990,15 @@ mod tests {
         stream.extend(make_record(TAG_EQEDIT, 1, &eqedit_data));
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
 
         assert!(warnings.is_empty());
@@ -837,9 +1040,15 @@ mod tests {
         stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("After table")));
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
 
         assert!(warnings.is_empty());
@@ -880,9 +1089,15 @@ mod tests {
         stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("After table")));
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
 
         assert_eq!(sections[0].paragraphs.len(), 4);
@@ -922,9 +1137,15 @@ mod tests {
         stream.extend(paragraph_records("Outro"));
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
 
         let tables = &sections[0].tables;
@@ -948,9 +1169,15 @@ mod tests {
         stream.extend(paragraph_records("P4"));
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
         let document = crate::extraction::hwp::model::HwpDocument {
             sections,
@@ -1017,9 +1244,15 @@ mod tests {
         stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("After table")));
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
 
         let tables: Vec<&Vec<Vec<String>>> = sections[0].tables.iter().map(|t| &t.rows).collect();
@@ -1083,20 +1316,60 @@ mod tests {
         stream.extend(make_record(TAG_PARA_TEXT, 7, &utf16le("inner")));
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
 
         assert_eq!(sections[0].tables.len(), 1, "only the outer table is a table");
         assert_eq!(sections[0].tables[0].rows, vec![vec!["rejected\ninner".to_string()]]);
     }
 
+    #[test]
+    fn should_share_the_document_cell_limit_across_top_level_tables() {
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        for _ in 0..3 {
+            stream.extend(make_record(TAG_TABLE, 1, &table_record_data(2, 2)));
+        }
+        let mut warnings = Vec::new();
+        let mut table_cells = 8;
+
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut table_cells,
+        )
+        .expect("parse");
+
+        assert_eq!(sections[0].tables.len(), 2);
+        assert_eq!(table_cells, 0);
+        assert_eq!(
+            warnings,
+            ["HWP table of 2 rows and 2 columns in 'Section0' exceeds the table size limits and was skipped"]
+        );
+    }
+
     fn parse_tables(stream: Vec<u8>) -> Vec<HwpTable> {
         let mut warnings = Vec::new();
-        let mut sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let mut sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
         std::mem::take(&mut sections[0].tables)
     }
@@ -1243,6 +1516,68 @@ mod tests {
     }
 
     #[test]
+    fn should_return_the_cells_of_a_refused_nested_table_to_the_budget() {
+        // A 1 x 1 table whose cell holds a 1 x 3 table with no cell for its paragraph text,
+        // so it is refused, and then a 1 x 2 table that fits only in the three cells left.
+        let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+        stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 1)));
+        stream.extend(cell_header(1, 0, 0));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 3, &table_record_data(1, 3)));
+        stream.extend(make_record(TAG_PARA_TEXT, 4, &utf16le("loose")));
+        stream.extend(make_record(TAG_PARA_HEADER, 2, &[0u8; 24]));
+        stream.extend(make_record(TAG_TABLE, 3, &table_record_data(1, 2)));
+        let mut cell_budget = 4;
+
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut Vec::new(),
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut cell_budget,
+        )
+        .expect("parse must not error");
+
+        let widths: Vec<usize> = sections[0].tables.iter().map(|table| table.rows[0].len()).collect();
+        assert_eq!(widths, vec![1, 2]);
+        assert_eq!(cell_budget, 1);
+    }
+
+    #[test]
+    fn should_share_one_cell_budget_across_sections_and_warn_about_a_skipped_table() {
+        let section = || {
+            let mut stream = make_record(TAG_PARA_HEADER, 0, &[0u8; 24]);
+            stream.extend(make_record(TAG_TABLE, 1, &table_record_data(1, 2)));
+            stream
+        };
+        let mut warnings = Vec::new();
+        let mut cell_budget = 3;
+        let mut tables = Vec::new();
+
+        for name in ["Section0", "Section1"] {
+            let mut sections = parse_body_text(
+                section(),
+                false,
+                name,
+                &mut warnings,
+                usize::MAX,
+                &mut { usize::MAX },
+                &mut cell_budget,
+            )
+            .expect("parse must not error");
+            tables.append(&mut sections[0].tables);
+        }
+
+        assert_eq!(tables.len(), 1);
+        assert_eq!(
+            warnings,
+            vec!["HWP table of 1 rows and 2 columns in 'Section1' exceeds the table size limits and was skipped"]
+        );
+    }
+
+    #[test]
     fn should_reject_table_with_maximal_row_and_column_counts_without_allocating() {
         // The defect this guards: row_count and col_count are two independent u16
         // fields read straight from the file (parser.rs offsets 4..6 and 6..8), and
@@ -1267,7 +1602,7 @@ mod tests {
             &records,
             0,
             &mut Vec::new(),
-            &mut MAX_TABLE_CELLS.clone(),
+            &mut { MAX_TABLE_CELLS },
             TablePlacement::BestEffort,
         );
 
@@ -1293,9 +1628,15 @@ mod tests {
         stream.extend(make_record(TAG_PARA_TEXT, 1, &utf16le("After table")));
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .expect("parse must not error");
 
         assert!(sections[0].tables.is_empty(), "the oversized table must be dropped");
@@ -1329,7 +1670,7 @@ mod tests {
                 &records,
                 0,
                 &mut Vec::new(),
-                &mut MAX_TABLE_CELLS.clone(),
+                &mut { MAX_TABLE_CELLS },
                 TablePlacement::BestEffort
             )
             .is_none()
@@ -1355,7 +1696,7 @@ mod tests {
             &records,
             0,
             &mut Vec::new(),
-            &mut MAX_TABLE_CELLS.clone(),
+            &mut { MAX_TABLE_CELLS },
             TablePlacement::BestEffort,
         )
         .expect("a table at the cap must still parse");
@@ -1393,9 +1734,15 @@ mod tests {
         }
 
         let mut warnings = Vec::new();
-        let sections = parse_body_text(stream, false, "Section0", &mut warnings, usize::MAX, &mut {
-            usize::MAX
-        })
+        let sections = parse_body_text(
+            stream,
+            false,
+            "Section0",
+            &mut warnings,
+            usize::MAX,
+            &mut { usize::MAX },
+            &mut { MAX_TABLE_CELLS },
+        )
         .unwrap();
 
         assert!(warnings.is_empty());

@@ -20,21 +20,19 @@ pub mod pages;
 
 use crate::Result;
 use crate::error::XbergError;
+use crate::extraction::package::{Package, optional};
 use crate::extractors::security::{
     SecurityBudget, SecurityError, SecurityLimits, StringGrowthValidator, ZipBombValidator,
 };
 use crate::text::utf8_validation;
 use std::io::Cursor;
-use std::io::Read;
 
 /// Maximum size for an individual IWA file to guard against decompression bombs.
 const MAX_IWA_DECOMPRESSED_SIZE: usize = 64 * 1024 * 1024;
 
-/// Absolute read bound for the `Metadata/` members. These are read for every iWork document
-/// regardless of configuration and hold at most a few kilobytes in any real document, so the
-/// per-member bound is the smaller of the declared size and this ceiling -- the declared size
-/// alone is an archive-controlled claim, and this ceiling alone would let an honestly-declared
-/// member allocate far more than a plist ever needs. GHSA-85w9-wqcq-x48r. ~keep
+/// The largest `Metadata/` member that is read, when tighter than the configured
+/// `SecurityLimits::max_content_size`. These are read for every iWork document regardless of
+/// configuration and hold at most a few kilobytes in any real document.
 const MAX_METADATA_MEMBER_SIZE: u64 = 16 * 1024 * 1024;
 
 /// `ProcessingWarning::source` used for every degradation reported by the iWork extractors.
@@ -98,6 +96,17 @@ pub(crate) fn validate_iwork_zip(content: &[u8], limits: &SecurityLimits) -> Res
     Ok(())
 }
 
+/// An open iWork package, shared by the reads of all its members.
+pub(crate) type IworkArchive<'a> = Package<Cursor<&'a [u8]>>;
+
+/// Open the package once, after [`validate_iwork_zip`]; each open parses the whole central
+/// directory.
+pub(crate) fn open_iwork_zip<'a>(content: &'a [u8], limits: &SecurityLimits) -> Result<IworkArchive<'a>> {
+    let archive = zip::ZipArchive::new(Cursor::new(content))
+        .map_err(|e| XbergError::parsing(format!("Failed to open iWork ZIP: {e}")))?;
+    Ok(Package::validated(archive, limits))
+}
+
 /// Collects all .iwa file paths from a ZIP archive.
 ///
 /// Opens the ZIP from `content`, iterates every entry, and returns the names of
@@ -128,39 +137,18 @@ pub(crate) fn collect_iwa_paths(content: &[u8]) -> Result<Vec<String>> {
 /// - type `0x01`: Uncompressed block → use payload as-is
 ///
 /// Multiple blocks are concatenated to form the decompressed IWA stream.
-pub(crate) fn read_iwa_file(content: &[u8], path: &str, expansion: &mut IwaExpansionBudget) -> Result<Vec<u8>> {
-    use std::io::Read;
+pub(crate) fn read_iwa_file(
+    package: &mut IworkArchive<'_>,
+    path: &str,
+    expansion: &mut IwaExpansionBudget,
+) -> Result<Vec<u8>> {
+    let not_found = || XbergError::parsing(format!("IWA file not found in archive: {path}"));
 
-    let cursor = Cursor::new(content);
-    let mut archive =
-        zip::ZipArchive::new(cursor).map_err(|e| XbergError::parsing(format!("Failed to open iWork ZIP: {e}")))?;
-
-    let mut file = archive
-        .by_name(path)
-        .map_err(|_| XbergError::parsing(format!("IWA file not found in archive: {path}")))?;
-
-    let declared_size = file.size();
+    let declared_size = package.archive_mut().by_name(path).map_err(|_| not_found())?.size();
     expansion.validate_member_size(declared_size)?;
-    let declared_usize = usize::try_from(declared_size).map_err(|_| SecurityError::ContentTooLarge {
-        size: usize::MAX,
-        max: expansion.max_size.min(MAX_IWA_DECOMPRESSED_SIZE),
-    })?;
-    let mut raw = Vec::with_capacity(declared_usize.min(MAX_IWA_DECOMPRESSED_SIZE));
-    // `file.size()` is only the archive's *declared* uncompressed size, and the `zip` crate
-    // does not bound the decompressed side, so `validate_member_size` above constrains a claim
-    // rather than the read. Bound the read by that claim and reject a member that exceeds it.
+    // The declared size is only a claim about the member, so it is also the read's ceiling.
     // GHSA-85w9-wqcq-x48r. ~keep
-    let mut bounded = (&mut file).take(declared_size.saturating_add(1));
-    bounded
-        .read_to_end(&mut raw)
-        .map_err(|e| XbergError::parsing(format!("Failed to read IWA file {path}: {e}")))?;
-    if u64::try_from(raw.len()).unwrap_or(u64::MAX) > declared_size {
-        return Err(SecurityError::ContentTooLarge {
-            size: raw.len(),
-            max: declared_usize,
-        }
-        .into());
-    }
+    let raw = package.read_member_within(path, declared_size)?.ok_or_else(not_found)?;
 
     decode_iwa_stream(&raw, expansion)
 }
@@ -391,38 +379,33 @@ fn read_varint(data: &[u8], pos: usize) -> Option<(u64, usize)> {
 /// `Metadata/BuildVersionHistory.plist` from the ZIP. These files are XML plists
 /// containing authorship and creation information. If the files cannot be read
 /// or parsed, an empty `Metadata` is returned.
-pub(crate) fn extract_metadata_from_zip(content: &[u8]) -> crate::types::metadata::Metadata {
-    let cursor = Cursor::new(content);
-    let Ok(mut archive) = zip::ZipArchive::new(cursor) else {
-        return crate::types::metadata::Metadata::default();
+pub(crate) fn extract_metadata_from_zip(
+    content: &[u8],
+    limits: &SecurityLimits,
+) -> Result<crate::types::metadata::Metadata> {
+    let Ok(archive) = zip::ZipArchive::new(Cursor::new(content)) else {
+        return Ok(crate::types::metadata::Metadata::default());
+    };
+    let mut package = Package::validated(archive, limits);
+    let mut read = |name: &str| -> Result<Option<String>> {
+        let bytes = optional(package.read_member_within(name, MAX_METADATA_MEMBER_SIZE))?.flatten();
+        Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
     };
 
     let mut metadata = crate::types::metadata::Metadata::default();
 
-    if let Ok(file) = archive.by_name("Metadata/Properties.plist") {
-        let bound = file.size().saturating_add(1).min(MAX_METADATA_MEMBER_SIZE);
-        let mut buf = Vec::new();
-        if file.take(bound).read_to_end(&mut buf).is_ok()
-            && let Ok(text) = std::str::from_utf8(&buf)
-        {
-            parse_plist_metadata(text, &mut metadata);
+    if let Some(text) = read("Metadata/Properties.plist")? {
+        parse_plist_metadata(&text, &mut metadata);
+    }
+
+    if let Some(text) = read("Metadata/DocumentIdentifier")? {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() && metadata.title.is_none() {
+            metadata.title = Some(trimmed.to_string());
         }
     }
 
-    if let Ok(file) = archive.by_name("Metadata/DocumentIdentifier") {
-        let bound = file.size().saturating_add(1).min(MAX_METADATA_MEMBER_SIZE);
-        let mut buf = Vec::new();
-        if file.take(bound).read_to_end(&mut buf).is_ok()
-            && let Ok(text) = std::str::from_utf8(&buf)
-        {
-            let trimmed = text.trim();
-            if !trimmed.is_empty() && metadata.title.is_none() {
-                metadata.title = Some(trimmed.to_string());
-            }
-        }
-    }
-
-    metadata
+    Ok(metadata)
 }
 
 /// Parse metadata fields from an XML plist string.
@@ -485,15 +468,9 @@ fn merge_plist_keywords(value: String, metadata: &mut crate::types::metadata::Me
 
 /// Extract the text content of a simple XML tag, e.g. `<string>value</string>`.
 fn extract_plist_tag(line: &str, tag: &str) -> Option<String> {
-    let open = format!("<{tag}>");
-    let close = format!("</{tag}>");
-    if let Some(start) = line.find(&open)
-        && let Some(end) = line.find(&close)
-    {
-        let content = &line[start + open.len()..end];
-        return Some(content.to_string());
-    }
-    None
+    let (_, rest) = line.split_once(&format!("<{tag}>"))?;
+    let (content, _) = rest.split_once(&format!("</{tag}>"))?;
+    Some(content.to_string())
 }
 
 /// Deduplicate a list of text strings while preserving order.
@@ -579,7 +556,7 @@ mod tests {
     /// 1 MiB must be rejected, not read.
     ///
     /// Neutralisation that must break this test: restore `file.read_to_end(&mut raw)` in place
-    /// of the `take(declared_size + 1)` bound in `read_iwa_file`.
+    /// of the bounded package read in `read_iwa_file`.
     #[test]
     fn test_read_iwa_file_rejects_member_larger_than_its_declared_size() {
         let payload = uncompressed_iwa_block(&b"B".repeat(1024 * 1024));
@@ -590,7 +567,8 @@ mod tests {
         );
 
         let mut expansion = IwaExpansionBudget::from_limits(&SecurityLimits::default());
-        let result = read_iwa_file(&zipped, "Index/Document.iwa", &mut expansion);
+        let mut archive = open_iwork_zip(&zipped, &SecurityLimits::default()).expect("open");
+        let result = read_iwa_file(&mut archive, "Index/Document.iwa", &mut expansion);
 
         assert!(
             result.is_err(),
@@ -608,7 +586,8 @@ mod tests {
         let zipped = build_zip_with_member("Index/Document.iwa", &payload);
 
         let mut expansion = IwaExpansionBudget::from_limits(&SecurityLimits::default());
-        let decoded = read_iwa_file(&zipped, "Index/Document.iwa", &mut expansion)
+        let mut archive = open_iwork_zip(&zipped, &SecurityLimits::default()).expect("open");
+        let decoded = read_iwa_file(&mut archive, "Index/Document.iwa", &mut expansion)
             .expect("an honestly-declared IWA member must decode");
 
         assert_eq!(
@@ -623,29 +602,42 @@ mod tests {
   <string>Forged Size Fixture</string>
 </dict></plist>"#;
 
-    /// The `Metadata/` members are read for every iWork document with no configuration toggle,
-    /// and had no read bound at all. The bound is the smaller of the declared size and
-    /// `MAX_METADATA_MEMBER_SIZE`, so a member forging a tiny declared size is truncated at that
-    /// claim rather than inflated -- observable here as the title failing to parse out of the
-    /// truncated prefix, where the same bytes with an honest declaration parse fine.
-    ///
-    /// Neutralisation that must break this test: restore the unbounded
-    /// `file.read_to_end(&mut buf)` in `extract_metadata_from_zip`.
+    /// The `Metadata/` members are read for every iWork document with no configuration toggle.
+    /// A member forging a tiny declared size is rejected rather than inflated, so it adds no
+    /// metadata, where the same bytes with an honest declaration parse fine.
     #[test]
     fn test_metadata_plist_read_is_bounded_by_declared_member_size() {
         let honest = build_zip_with_member("Metadata/Properties.plist", TEST_PROPERTIES_PLIST.as_bytes());
         let forged = forge_declared_size(honest.clone(), "Metadata/Properties.plist", 8);
 
         assert_eq!(
-            extract_metadata_from_zip(&honest).title.as_deref(),
+            extract_metadata_from_zip(&honest, &SecurityLimits::default())
+                .unwrap()
+                .title
+                .as_deref(),
             Some("Forged Size Fixture"),
             "an honestly-declared plist must be read in full and parsed"
         );
         assert_eq!(
-            extract_metadata_from_zip(&forged).title,
+            extract_metadata_from_zip(&forged, &SecurityLimits::default())
+                .unwrap()
+                .title,
             None,
-            "a plist declaring 8 bytes must be truncated at that claim, not read in full"
+            "a plist declaring 8 bytes must not be read past that claim"
         );
+    }
+
+    #[test]
+    fn a_metadata_member_over_the_configured_limit_is_a_security_error() {
+        let zipped = build_zip_with_member("Metadata/Properties.plist", TEST_PROPERTIES_PLIST.as_bytes());
+        let limits = SecurityLimits {
+            max_content_size: 16,
+            ..SecurityLimits::default()
+        };
+
+        let error = extract_metadata_from_zip(&zipped, &limits).unwrap_err();
+
+        assert!(matches!(error, XbergError::Security { .. }), "{error:?}");
     }
 
     #[test]
@@ -826,6 +818,15 @@ mod tests {
             extracted.is_empty(),
             "punctuation-only noise should still be dropped: {extracted:?}"
         );
+    }
+
+    #[test]
+    fn should_read_a_plist_tag_only_when_it_closes_after_it_opens() {
+        assert_eq!(
+            extract_plist_tag("</key><key>title</key>", "key"),
+            Some("title".to_string())
+        );
+        assert_eq!(extract_plist_tag("</string><string>", "string"), None);
     }
 
     #[test]

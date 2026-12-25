@@ -7,7 +7,7 @@ impl PdfDocument {
     /// XObject makes the audit inconclusive.
     #[doc(hidden)]
     pub fn bounded_page_image_placements(&self, page_index: usize) -> Option<Vec<crate::geometry::Rect>> {
-        use crate::content::parser::visit_complete_content_stream;
+        use crate::content::parser::visit_complete_content_stream_with_limit;
         use crate::content::{Matrix, Operator};
         use crate::geometry::Rect;
 
@@ -17,7 +17,8 @@ impl PdfDocument {
         let mut ctm = Matrix::identity();
         let mut stack = Vec::new();
         let mut placements = Vec::new();
-        let complete = visit_complete_content_stream(&content, 32_768, |op| {
+        let limits = self.limits();
+        let complete = visit_complete_content_stream_with_limit(&content, 32_768, limits, |op| {
             match op {
                 Operator::SaveState => stack.push(ctm),
                 Operator::RestoreState => match stack.pop() {

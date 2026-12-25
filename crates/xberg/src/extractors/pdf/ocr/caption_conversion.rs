@@ -23,8 +23,7 @@ pub(super) fn eligible(config: &ExtractionConfig) -> bool {
     if config.layout.is_some() {
         return false;
     }
-    !config.use_cache
-        && config.output_format == OutputFormat::Plain
+    config.output_format == OutputFormat::Plain
         && config.redaction.is_none()
         && !crate::image::dpi::images_block_is_set(config.images.as_ref())
         && config.ocr.as_ref().is_some_and(|ocr| {
@@ -272,6 +271,18 @@ impl CaptionRewrite {
 mod tests {
     use super::*;
     use crate::types::internal::InternalElement;
+
+    #[test]
+    fn caching_does_not_change_whether_a_caption_can_be_rewritten() {
+        for use_cache in [false, true] {
+            let config = ExtractionConfig {
+                use_cache,
+                ocr: Some(OcrConfig::default()),
+                ..Default::default()
+            };
+            assert!(eligible(&config), "use_cache={use_cache}");
+        }
+    }
 
     fn document() -> (InternalDocument, CaptionRewrite, String) {
         let cells = vec![

@@ -32,9 +32,10 @@ impl PaddleOcrEngine {
         Ok(())
     }
 
-    /// [`Self::init_models_with_dict_custom`], loading the textline-orientation classifier only
-    /// when `cls_path` is given; see [`Self::init_models_with_optional_classifier_on`].
+    /// Load all three models on `ort` with a custom session builder, loading the
+    /// textline-orientation classifier only when `cls_path` is given; see [`Self::init_models_with_optional_classifier_on`].
     #[cfg(feature = "ort")]
+    #[doc(hidden)]
     pub fn init_models_with_optional_classifier_custom(
         &mut self,
         det_path: &str,

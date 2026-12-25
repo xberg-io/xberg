@@ -23,6 +23,7 @@ use regex::Regex;
 
 use crate::core::config::OcrConfig;
 use crate::extraction::ocr_markdown::extract_gfm_tables;
+use crate::text::language_codes::to_iso639_3;
 use crate::types::{ExtractedDocument, FormatMetadata, Formula, Metadata, OcrMetadata, ProcessingWarning};
 
 // Taken from the ungated `crate::ocr_metadata_keys` rather than `crate::ocr`, which is
@@ -155,7 +156,7 @@ pub(crate) fn build_ocr_document(
         mime_type,
         metadata,
         tables: tables.into_iter().map(std::sync::Arc::new).collect(),
-        detected_languages: Some(effective_languages(config)),
+        detected_languages: Some(to_iso639_3(&effective_languages(config))),
         processing_warnings,
         ocr_internal_document,
         ..Default::default()
@@ -575,6 +576,29 @@ mod tests {
             "auto_rotate defaults to false; no warning should be emitted, got: {:?}",
             doc.processing_warnings
         );
+    }
+
+    #[test]
+    fn should_report_detected_languages_as_iso_639_3() {
+        let config = OcrConfig {
+            language: vec!["en".to_string()],
+            ..Default::default()
+        };
+
+        let doc = build_ocr_document(
+            "text".to_string(),
+            Vec::new(),
+            &[],
+            &config,
+            OcrDocumentContext {
+                mime_type: Cow::Borrowed("text/plain"),
+                backend_name: "candle-trocr",
+                plain_text_task: true,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(doc.detected_languages, Some(vec!["eng".to_string()]));
     }
 
     /// #861: none of the four candle OCR backends (TrOCR, PaddleOCR-VL,

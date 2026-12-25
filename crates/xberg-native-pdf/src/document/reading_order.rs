@@ -1215,44 +1215,6 @@ impl PdfDocument {
         Ok(cached)
     }
 
-    /// Get (building and caching if needed) the lightweight search index for
-    /// one page. Backs `search()`/`search_page()` — see `search_index` field
-    /// docs for why this is a separate, unbounded cache from
-    /// `page_spans_cache`.
-    pub(crate) fn search_page_index(
-        &self,
-        page_index: usize,
-    ) -> Result<std::sync::Arc<crate::search::SearchPageIndex>> {
-        if let Some(cached) = self.search_index.lock_or_recover().get(&page_index) {
-            return Ok(std::sync::Arc::clone(cached));
-        }
-        let spans = self.shared_page_spans(page_index)?;
-        let index = std::sync::Arc::new(crate::search::SearchPageIndex::from_spans(&spans.0));
-        self.search_index
-            .lock_or_recover()
-            .insert(page_index, std::sync::Arc::clone(&index));
-        Ok(index)
-    }
-
-    /// Build the search index for every page up front.
-    ///
-    /// `search()` builds this lazily one page at a time as needed, so calling
-    /// this is optional — it exists for callers who want the first `search()`
-    /// call to be as fast as the rest, at the cost of paying full-document
-    /// extraction immediately instead of spread across the first sweep.
-    pub fn prepare_search(&self) -> Result<()> {
-        for page_index in 0..self.page_count()? {
-            self.search_page_index(page_index)?;
-        }
-        Ok(())
-    }
-
-    /// Drop the cached search index, if any, freeing its memory.
-    /// `search()`/`search_page()` will rebuild it lazily on next use.
-    pub fn clear_search_index(&self) {
-        self.search_index.lock_or_recover().clear();
-    }
-
     pub(super) fn extract_spans_filtered(
         &self,
         page_index: usize,

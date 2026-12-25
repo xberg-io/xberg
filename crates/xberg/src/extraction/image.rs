@@ -727,17 +727,34 @@ pub(crate) fn decode_image_with_security_limits(
     decode_standard_image_with_security_limits(image_bytes, limits)
 }
 
+/// Image metadata, with the pixels decoded to validate them.
 pub(crate) fn extract_image_metadata_with_security_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
 ) -> Result<ExtractedImageMetadata> {
-    extract_image_metadata_for_processing(bytes, limits, |_, _| true)
+    read_image_metadata(bytes, limits, |_, _| true, PixelCheck::Decode)
 }
 
+/// Image metadata from the header alone, for a caller whose later decode validates the pixels.
 pub(crate) fn extract_image_metadata_for_processing(
     bytes: &[u8],
     limits: &SecurityLimits,
     fits: impl Fn(u32, u32) -> bool,
+) -> Result<ExtractedImageMetadata> {
+    read_image_metadata(bytes, limits, fits, PixelCheck::Header)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PixelCheck {
+    Header,
+    Decode,
+}
+
+fn read_image_metadata(
+    bytes: &[u8],
+    limits: &SecurityLimits,
+    fits: impl Fn(u32, u32) -> bool,
+    pixel_check: PixelCheck,
 ) -> Result<ExtractedImageMetadata> {
     #[cfg(not(feature = "ocr"))]
     let _ = &fits;
@@ -752,7 +769,9 @@ pub(crate) fn extract_image_metadata_for_processing(
         )?;
         budget.validate(metadata.width, metadata.height, decoded_bytes)?;
         #[cfg(feature = "ocr")]
-        decode_jp2_to_rgb_with_security_limits(bytes, limits)?;
+        if pixel_check == PixelCheck::Decode {
+            decode_jp2_to_rgb_with_security_limits(bytes, limits)?;
+        }
         return Ok(metadata);
     }
 
@@ -791,12 +810,18 @@ pub(crate) fn extract_image_metadata_for_processing(
             exif_data: extract_exif_data(bytes),
         });
     }
-    let decoded = decode_standard_image_with_security_limits(bytes, limits)?;
-    let format = image::guess_format(bytes)
-        .map_err(|error| XbergError::parsing(format!("Failed to read image format: {error}")))?;
+    let (width, height, format) = match pixel_check {
+        PixelCheck::Header => crate::extraction::image_decode::admit_standard_image_decode(bytes, limits)?,
+        PixelCheck::Decode => {
+            let decoded = decode_standard_image_with_security_limits(bytes, limits)?;
+            let format = image::guess_format(bytes)
+                .map_err(|error| XbergError::parsing(format!("Failed to read image format: {error}")))?;
+            (decoded.width(), decoded.height(), format)
+        }
+    };
     Ok(ExtractedImageMetadata {
-        width: decoded.width(),
-        height: decoded.height(),
+        width,
+        height,
         format: format!("{format:?}").to_uppercase(),
         exif_data: extract_exif_data(bytes),
     })

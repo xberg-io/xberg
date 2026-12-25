@@ -10,25 +10,46 @@ pub use r#trait::Validator;
 use std::sync::Arc;
 
 /// Register a validator plugin with the global registry.
+///
+/// # Errors
+///
+/// - [`crate::XbergError::Validation`] for an invalid name.
+/// - [`crate::XbergError::Plugin`] if a validator with that name is already registered.
+///   Use [`replace_validator`] to swap it.
+/// - Any error returned by the validator's `initialize()` method.
 #[cfg_attr(alef, alef(skip))]
 pub fn register_validator(validator: Arc<dyn Validator>) -> crate::Result<()> {
-    use crate::plugins::registry::get_validator_registry;
+    use crate::plugins::registry::{get_validator_registry, register_unlocked};
 
-    let registry = get_validator_registry();
-    let mut registry = registry.write();
+    register_unlocked(&get_validator_registry(), validator)
+}
 
-    registry.register(validator)
+/// Register a validator, shutting down any registered under the same name.
+///
+/// [`register_validator`] rejects a name in use. Use this function to swap a plugin and
+/// release the old one's resources. The new plugin is initialized first; if that fails, the
+/// previous one stays registered. If the displaced plugin's `shutdown()` fails, the new one is
+/// already registered and the error is returned.
+///
+/// Returns `true` when a plugin was replaced and `false` when the name was free.
+///
+/// # Errors
+///
+/// - [`crate::XbergError::Validation`] for an invalid name.
+/// - Any error from the new plugin's `initialize()` or the displaced one's `shutdown()`.
+#[cfg_attr(alef, alef(skip))]
+pub fn replace_validator(validator: Arc<dyn Validator>) -> crate::Result<bool> {
+    use crate::plugins::registry::{get_validator_registry, replace_unlocked};
+
+    replace_unlocked(&get_validator_registry(), validator)
 }
 
 /// Unregister a validator by name.
 #[cfg_attr(alef, alef(skip))]
 pub fn unregister_validator(name: &str) -> crate::Result<()> {
-    use crate::plugins::registry::get_validator_registry;
+    use crate::plugins::registry::{get_validator_registry, unregister_unlocked};
 
-    let registry = get_validator_registry();
-    let mut registry = registry.write();
-
-    registry.remove(name)
+    unregister_unlocked(&get_validator_registry(), name)
 }
 
 /// List names of all registered validators.
@@ -43,12 +64,9 @@ pub fn list_validators() -> crate::Result<Vec<String>> {
 
 /// Remove all registered validators.
 pub fn clear_validators() -> crate::Result<()> {
-    use crate::plugins::registry::get_validator_registry;
+    use crate::plugins::registry::{clear_unlocked, get_validator_registry};
 
-    let registry = get_validator_registry();
-    let mut registry = registry.write();
-
-    registry.shutdown_all()
+    clear_unlocked(&get_validator_registry())
 }
 
 #[cfg(test)]

@@ -12,9 +12,10 @@
 use std::collections::VecDeque;
 
 use crate::error::Result;
-use crate::types::{Chunk, ChunkMetadata, PageBoundary};
+use crate::types::{Chunk, PageBoundary};
 
 use super::boundaries::PageIndex;
+use super::builder::{TokenCounter, new_chunk, number_chunks};
 use super::config::{ChunkingConfig, ChunkingResult};
 use super::section_spans::{Span, json_member_spans, yaml_member_spans};
 
@@ -46,12 +47,12 @@ pub(crate) fn chunk_yaml_by_sections(
     };
 
     if sections.is_empty() {
-        return fallback_to_text(text, config);
+        return fallback_to_text(text, config, page_boundaries);
     }
 
     assign_source_spans(text, is_json, &mut sections);
 
-    build_chunks_from_sections(&sections, config, page_boundaries)
+    build_chunks_from_sections(text, &sections, config, page_boundaries)
 }
 
 /// Locate each section in the source text, falling back to its nearest located ancestor.
@@ -175,26 +176,30 @@ fn format_yaml_value(value: &yaml_serde::Value) -> String {
 }
 
 /// Fall back to the plain text chunker.
-fn fallback_to_text(text: &str, config: &ChunkingConfig) -> Result<ChunkingResult> {
+fn fallback_to_text(
+    text: &str,
+    config: &ChunkingConfig,
+    page_boundaries: Option<&[PageBoundary]>,
+) -> Result<ChunkingResult> {
     let fallback_config = ChunkingConfig {
         chunker_type: super::config::ChunkerType::Text,
         ..config.clone()
     };
-    super::core::chunk_text_lenient(text, &fallback_config, None)
+    super::core::chunk_text_lenient(text, &fallback_config, page_boundaries)
 }
 
-/// Per-section page data derived from `page_boundaries`.
+/// Per-chunk page data derived from `page_boundaries`.
 struct SectionPageData {
     first_page: Option<u32>,
     last_page: Option<u32>,
     page_spans: Vec<crate::types::PageSpan>,
 }
 
-/// Compute the page data for a section from the pages its source range overlaps.
+/// Compute the page data for a source range from the pages it overlaps.
 ///
 /// A section the scanners could not place has an empty range at offset 0 and resolves to the
 /// page containing that offset.
-fn section_page_data(section: &Section, pages: Option<&PageIndex<'_>>) -> SectionPageData {
+fn section_page_data(byte_start: usize, byte_end: usize, pages: Option<&PageIndex<'_>>) -> SectionPageData {
     let Some(pages) = pages else {
         return SectionPageData {
             first_page: None,
@@ -202,103 +207,148 @@ fn section_page_data(section: &Section, pages: Option<&PageIndex<'_>>) -> Sectio
             page_spans: Vec::new(),
         };
     };
-    let end = section.byte_end.max(section.byte_start + 1);
-    let (first_page, last_page) = pages.range(section.byte_start, end);
+    let end = byte_end.max(byte_start + 1);
+    let (first_page, last_page) = pages.range(byte_start, end);
     SectionPageData {
         first_page,
         last_page,
-        page_spans: pages.spans(section.byte_start, end),
+        page_spans: pages.spans(byte_start, end),
     }
 }
 
-/// Build `ChunkMetadata` for a section (or sub-chunk) from its byte range, token count,
-/// and page data.
-fn section_chunk_metadata(
-    byte_start: usize,
-    byte_end: usize,
-    token_count: Option<usize>,
-    page_data: &SectionPageData,
-) -> ChunkMetadata {
-    ChunkMetadata {
-        byte_start,
-        byte_end,
-        token_count,
-        chunk_index: 0,
-        total_chunks: 0,
-        first_page: page_data.first_page,
-        last_page: page_data.last_page,
-        heading_context: None,
-        heading_path: Vec::new(),
-        image_indices: Vec::new(),
-        node_ids: Vec::new(),
-        page_spans: page_data.page_spans.clone(),
-        classifications: Vec::new(),
-    }
+/// Build the chunk of a section, or of one of its sub-chunks.
+fn section_chunk(
+    content: String,
+    (byte_start, byte_end): Span,
+    pages: Option<&PageIndex<'_>>,
+    token_counter: Option<&TokenCounter>,
+) -> Chunk {
+    let page_data = section_page_data(byte_start, byte_end, pages);
+    let token_count = token_counter.and_then(|counter| counter(&content));
+    let mut chunk = new_chunk(content, byte_start, byte_end);
+    chunk.metadata.token_count = token_count;
+    chunk.metadata.first_page = page_data.first_page;
+    chunk.metadata.last_page = page_data.last_page;
+    chunk.metadata.page_spans = page_data.page_spans;
+    chunk
 }
 
-/// Build a `Chunk` from its content and metadata.
-fn build_chunk(content: String, metadata: ChunkMetadata) -> Chunk {
-    Chunk {
-        content,
-        chunk_type: Default::default(),
-        embedding: None,
-        sparse_embedding: None,
-        late_interaction: None,
-        metadata,
+/// Source bytes the sub-chunk searches of one document may read, as a multiple of its length.
+const SCAN_BUDGET_PER_SOURCE_BYTE: usize = 32;
+
+/// Sub-chunks of one section that may be searched for and not found before its search stops.
+const MAX_MISSES_PER_SECTION: usize = 16;
+
+/// The sub-chunks of one section's source range, found again in the source text.
+///
+/// Values are re-serialised, so a sub-chunk is not always a slice of the source. One that is gets
+/// its exact range; any other keeps the section's.
+///
+/// A failed search reads the rest of the section, so the number of failures per section is capped.
+/// Several sections can share one source range, so the bytes read are also capped per document.
+/// Past either cap every sub-chunk keeps the section's range.
+struct SourceCursor<'a> {
+    source: &'a str,
+    section: Span,
+    from: usize,
+    overlapping: bool,
+    misses: usize,
+}
+
+impl<'a> SourceCursor<'a> {
+    fn new(source: &'a str, section: Span, overlapping: bool) -> Self {
+        Self {
+            source,
+            section,
+            from: section.0,
+            overlapping,
+            misses: 0,
+        }
+    }
+
+    fn locate(&mut self, sub_chunk: &str, scan_budget: &mut usize) -> Span {
+        if self.misses >= MAX_MISSES_PER_SECTION || *scan_budget == 0 {
+            return self.section;
+        }
+        let Some(rest) = self.source.get(self.from..self.section.1) else {
+            return self.section;
+        };
+        let found = rest.find(sub_chunk);
+        let read = found.map_or(rest.len(), |offset| offset + sub_chunk.len());
+        *scan_budget = scan_budget.saturating_sub(read);
+        let Some(offset) = found else {
+            self.misses += 1;
+            return self.section;
+        };
+        let start = self.from + offset;
+        let end = start + sub_chunk.len();
+        // Without overlap the next sub-chunk starts after this one; with it, anywhere past its start.
+        self.from = if self.overlapping {
+            start + sub_chunk.chars().next().map_or(0, char::len_utf8)
+        } else {
+            end
+        };
+        (start, end)
     }
 }
 
 /// Shared logic: convert Sections into Chunks, handling oversized splitting.
 fn build_chunks_from_sections(
+    text: &str,
     sections: &[Section],
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
 ) -> Result<ChunkingResult> {
     let mut chunks: Vec<Chunk> = Vec::new();
     let token_counter = super::builder::resolve_token_counter(&config.sizing);
+    let measure = super::builder::chunk_measure(config)?;
     let page_index = page_boundaries
         .filter(|b| !b.is_empty())
         .map(PageIndex::new)
         .transpose()?;
+    let mut scan_budget = text.len().saturating_mul(SCAN_BUDGET_PER_SOURCE_BYTE);
 
     for section in sections {
-        let prefix = format!("# {}", section.key);
-        let content = format!("{}\n\n{}", prefix, section.value.trim());
-        let page_data = section_page_data(section, page_index.as_ref());
+        let prefix = format!("# {}\n\n", section.key);
+        let value = section.value.trim();
+        let content = format!("{prefix}{value}");
 
-        if config.max_size == 0 || content.len() <= config.max_size {
-            let token_count = token_counter.as_ref().and_then(|counter| counter(&content));
-            let metadata = section_chunk_metadata(section.byte_start, section.byte_end, token_count, &page_data);
-            chunks.push(build_chunk(content, metadata));
-        } else {
-            let sub_result = super::core::chunk_text_lenient(
-                section.value.trim(),
-                &ChunkingConfig {
-                    chunker_type: super::config::ChunkerType::Text,
-                    ..config.clone()
-                },
-                None,
-            )?;
-            for sub_chunk in sub_result.chunks {
-                let metadata = section_chunk_metadata(
-                    section.byte_start,
-                    section.byte_end,
-                    sub_chunk.metadata.token_count,
-                    &page_data,
-                );
-                chunks.push(build_chunk(format!("{}\n\n{}", prefix, sub_chunk.content), metadata));
-            }
+        if config.max_size == 0 || measure(&content) <= config.max_size {
+            let range = (section.byte_start, section.byte_end);
+            chunks.push(section_chunk(
+                content,
+                range,
+                page_index.as_ref(),
+                token_counter.as_ref(),
+            ));
+            continue;
+        }
+
+        let budget = config.max_size.saturating_sub(measure(&prefix)).max(1);
+        let sub_config = ChunkingConfig {
+            chunker_type: super::config::ChunkerType::Text,
+            max_size: budget,
+            overlap: config.overlap.min(budget - 1),
+            ..config.clone()
+        };
+        let (sub_chunks, _) = super::core::split_text_by_sizing(value, &sub_config)?;
+        let mut cursor = SourceCursor::new(text, (section.byte_start, section.byte_end), sub_config.overlap > 0);
+        for sub_chunk in sub_chunks {
+            let range = cursor.locate(sub_chunk, &mut scan_budget);
+            let content = format!("{prefix}{sub_chunk}");
+            chunks.push(section_chunk(
+                content,
+                range,
+                page_index.as_ref(),
+                token_counter.as_ref(),
+            ));
         }
     }
 
-    let total = chunks.len();
-    for (i, chunk) in chunks.iter_mut().enumerate() {
-        chunk.metadata.chunk_index = i;
-        chunk.metadata.total_chunks = total;
-    }
+    number_chunks(&mut chunks);
 
     Ok(ChunkingResult {
-        chunk_count: total,
+        chunk_count: chunks.len(),
         chunks,
     })
 }
@@ -460,6 +510,184 @@ mod tests {
         };
         let result = chunk_yaml_by_sections(&yaml, &config, None).unwrap();
         assert!(result.chunk_count > 2);
+    }
+
+    #[test]
+    fn oversized_block_scalar_sub_chunks_report_their_own_source_ranges() {
+        let words: Vec<String> = (0..500).map(|i| format!("w{i}")).collect();
+        let yaml = format!("description: |\n  {}\nother: ok", words.join(" "));
+        let config = ChunkingConfig {
+            max_size: 100,
+            ..make_config()
+        };
+
+        let page_break = yaml.find("w250 ").unwrap();
+        let boundaries = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: page_break,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: page_break,
+                byte_end: yaml.len(),
+                page_number: 2,
+            },
+        ];
+
+        let result = chunk_yaml_by_sections(&yaml, &config, Some(&boundaries)).unwrap();
+
+        let description: Vec<_> = result
+            .chunks
+            .iter()
+            .filter(|c| c.content.starts_with("# description\n\n"))
+            .collect();
+        assert!(description.len() > 2);
+        let pages = |chunk: &Chunk| (chunk.metadata.first_page, chunk.metadata.last_page);
+        assert_eq!(pages(description[0]), (Some(1), Some(1)));
+        assert_eq!(pages(description[description.len() - 1]), (Some(2), Some(2)));
+        for pair in description.windows(2) {
+            assert!(pair[0].metadata.byte_start < pair[1].metadata.byte_start);
+        }
+        for chunk in &description {
+            let body = &chunk.content["# description\n\n".len()..];
+            assert_eq!(&yaml[chunk.metadata.byte_start..chunk.metadata.byte_end], body);
+            assert!(chunk.content.chars().count() <= 100);
+        }
+    }
+
+    #[test]
+    fn source_cursor_keeps_the_section_range_after_too_many_misses() {
+        let source = "key: target";
+        let section = (0, source.len());
+        let mut budget = usize::MAX;
+
+        let mut within = SourceCursor::new(source, section, false);
+        for _ in 1..MAX_MISSES_PER_SECTION {
+            assert_eq!(within.locate("absent", &mut budget), section);
+        }
+        assert_eq!(within.locate("target", &mut budget), (5, 11));
+
+        let mut past = SourceCursor::new(source, section, false);
+        for _ in 0..MAX_MISSES_PER_SECTION {
+            assert_eq!(past.locate("absent", &mut budget), section);
+        }
+        assert_eq!(past.locate("target", &mut budget), section);
+    }
+
+    #[test]
+    fn source_cursor_keeps_the_section_range_once_the_scan_budget_is_spent() {
+        let source = "key: target";
+        let section = (0, source.len());
+        let mut budget = source.len();
+
+        let mut cursor = SourceCursor::new(source, section, false);
+        assert_eq!(cursor.locate("absent", &mut budget), section);
+        assert_eq!(budget, 0);
+        assert_eq!(cursor.locate("target", &mut budget), section);
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn sections_are_sized_and_split_in_tokens() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+        use std::sync::Arc;
+
+        const NAME: &str = "chunking-yaml-section-budget-tokenizer";
+
+        struct WordCountTokenizer;
+        impl Plugin for WordCountTokenizer {
+            fn name(&self) -> &str {
+                NAME
+            }
+            fn version(&self) -> String {
+                "1.0.0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+        impl TokenizerBackend for WordCountTokenizer {
+            fn count_tokens(&self, text: &str) -> usize {
+                text.split_whitespace().count()
+            }
+        }
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        register_tokenizer_backend(Arc::new(WordCountTokenizer)).unwrap();
+        let config = |max_size| ChunkingConfig {
+            max_size,
+            sizing: crate::core::config::ChunkSizing::Tokenizer {
+                model: NAME.to_string(),
+                cache_dir: None,
+            },
+            ..make_config()
+        };
+
+        // Far more than 6 characters, but exactly 6 words with the key prefix.
+        let yaml = "title: alphabravo charliedelta echofoxtrot golfhotel";
+        let result = chunk_yaml_by_sections(yaml, &config(6), None).unwrap();
+        assert_eq!(result.chunk_count, 1);
+        assert_eq!(
+            result.chunks[0].content,
+            "# title\n\nalphabravo charliedelta echofoxtrot golfhotel"
+        );
+
+        let words: Vec<String> = (0..30).map(|i| format!("w{i}")).collect();
+        let yaml = format!("k: {}", words.join(" "));
+        let result = chunk_yaml_by_sections(&yaml, &config(10), None).unwrap();
+        assert!(result.chunk_count >= 4, "{}", result.chunk_count);
+        let mut bodies = Vec::new();
+        for chunk in &result.chunks {
+            assert!(chunk.content.split_whitespace().count() <= 10, "{:?}", chunk.content);
+            let body = chunk.content.strip_prefix("# k\n\n").expect("key prefix");
+            bodies.extend(body.split_whitespace());
+        }
+        assert_eq!(bodies, words);
+    }
+
+    #[test]
+    fn section_is_sized_in_characters_not_bytes() {
+        let yaml = format!("k: {}", "\u{65e5}".repeat(20));
+        let config = ChunkingConfig {
+            max_size: 30,
+            ..make_config()
+        };
+
+        let result = chunk_yaml_by_sections(&yaml, &config, None).unwrap();
+
+        assert_eq!(result.chunk_count, 1);
+        assert_eq!(result.chunks[0].content, format!("# k\n\n{}", "\u{65e5}".repeat(20)));
+    }
+
+    #[test]
+    fn text_fallback_keeps_page_numbers() {
+        let text = "- alpha\n- bravo\n";
+        let boundaries = vec![
+            PageBoundary {
+                byte_start: 0,
+                byte_end: 8,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: 8,
+                byte_end: text.len(),
+                page_number: 2,
+            },
+        ];
+        let config = ChunkingConfig {
+            max_size: 8,
+            ..make_config()
+        };
+
+        let result = chunk_yaml_by_sections(text, &config, Some(&boundaries)).unwrap();
+
+        let pages: Vec<_> = result.chunks.iter().map(|c| c.metadata.first_page).collect();
+        assert_eq!(pages, [Some(1), Some(2)]);
     }
 
     #[test]

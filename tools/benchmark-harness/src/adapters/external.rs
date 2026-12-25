@@ -11,25 +11,6 @@ use std::{
 
 use super::ocr_flag;
 
-/// Maximum per-extraction timeout for persistent adapters (seconds).
-const PERSISTENT_MAX_TIMEOUT_SECS: u64 = 180;
-
-/// Higher timeout for PyMuPDF4LLM, which can take longer on first extraction.
-const PYMUPDF4LLM_MAX_TIMEOUT_SECS: u64 = 300;
-/// MinerU can spend several minutes loading model weights on CPU-only runners.
-const MINERU_MAX_TIMEOUT_SECS: u64 = 900;
-
-/// Margin between the Python-side and Rust-side timeouts.
-/// The Python script handles timeouts internally (via multiprocessing fork),
-/// reporting the result as a JSON error. The Rust-side timeout is a safety net
-/// that only fires if the Python side fails to respond.
-const PYTHON_TIMEOUT_MARGIN_SECS: u64 = 30;
-
-/// Python-side extraction timeout passed via `--timeout=N` CLI arg.
-const PYTHON_EXTRACTION_TIMEOUT_SECS: u64 = PERSISTENT_MAX_TIMEOUT_SECS - PYTHON_TIMEOUT_MARGIN_SECS;
-const MINERU_EXTRACTION_TIMEOUT_SECS: u64 = MINERU_MAX_TIMEOUT_SECS - PYTHON_TIMEOUT_MARGIN_SECS;
-const _: () = assert!(MINERU_EXTRACTION_TIMEOUT_SECS + PYTHON_TIMEOUT_MARGIN_SECS == MINERU_MAX_TIMEOUT_SECS);
-const _: () = assert!(MINERU_MAX_TIMEOUT_SECS > PYMUPDF4LLM_MAX_TIMEOUT_SECS);
 const LITEPARSE_BINARY: &str = "lit";
 const LITEPARSE_VERSION_PREFIX: &str = "lit ";
 const LITEPARSE_REQUIRED_BATCH_OPTIONS: [&str; 5] = [
@@ -140,14 +121,21 @@ pub(crate) fn declared_supported_formats(framework_name: &str) -> Vec<String> {
     get_supported_formats(framework_name)
 }
 
+/// The Python wrappers' own deadline. Every adapter is killed at the run timeout; a wrapper stops
+/// by the same margin ahead of it as Xberg's own extraction limit, so no framework gets longer
+/// than another to report a result. Short runs have no margin.
+fn python_timeout_arg(run_timeout: Duration) -> String {
+    format!("--timeout={}", super::xberg::extraction_timeout_secs(run_timeout))
+}
+
 /// Creates a subprocess adapter for Docling.
 ///
 /// Uses wrapper script approach for extraction.
-pub fn create_docling_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
+pub fn create_docling_adapter(ocr_enabled: bool, run_timeout: Duration) -> Result<SubprocessAdapter> {
     let script_path = get_script_path("docling_extract.py")?;
     let (command, mut args) = find_python_with_framework("docling")?;
     args.push(script_path.to_string_lossy().to_string());
-    args.push(format!("--timeout={}", PYTHON_EXTRACTION_TIMEOUT_SECS));
+    args.push(python_timeout_arg(run_timeout));
     args.push(ocr_flag(ocr_enabled));
     let mut single_file_args = args.clone();
     single_file_args.push("sync".to_string());
@@ -187,18 +175,17 @@ pub fn create_docling_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
     // Docling maps the forwarded Tesseract codes to EasyOCR (kor->ko, jpn->ja, ~keep
     // chi_sim->ch_sim); the ko/ja/ch_sim EasyOCR weights are prefetched and cached in the docling job.
     .with_ocr_language_arg("--ocr-lang")
-    .with_ocr_language_policy(crate::adapter::declared_ocr_language_policy("docling"))
-    .with_max_timeout(Duration::from_secs(PERSISTENT_MAX_TIMEOUT_SECS)))
+    .with_ocr_language_policy(crate::adapter::declared_ocr_language_policy("docling")))
 }
 
 /// Creates a subprocess adapter for Unstructured.
 ///
 /// Uses wrapper script approach for extraction.
-pub fn create_unstructured_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
+pub fn create_unstructured_adapter(ocr_enabled: bool, run_timeout: Duration) -> Result<SubprocessAdapter> {
     let script_path = get_script_path("unstructured_extract.py")?;
     let (command, mut args) = find_python_with_framework("unstructured")?;
     args.push(script_path.to_string_lossy().to_string());
-    args.push(format!("--timeout={}", PYTHON_EXTRACTION_TIMEOUT_SECS));
+    args.push(python_timeout_arg(run_timeout));
     args.push(ocr_flag(ocr_enabled));
     args.push("sync".to_string());
 
@@ -210,26 +197,21 @@ pub fn create_unstructured_adapter(ocr_enabled: bool) -> Result<SubprocessAdapte
             .with_supported_output_formats(vec![crate::types::OutputFormat::Plaintext])
             // unstructured's partition(languages=[...]) forwards Tesseract codes directly; ~keep
             // so forward the fixture's OCR language instead of its hardcoded ["eng"].
-            .with_ocr_language_arg("--ocr-lang")
-            .with_max_timeout(Duration::from_secs(PERSISTENT_MAX_TIMEOUT_SECS)),
+            .with_ocr_language_arg("--ocr-lang"),
     )
 }
 
 /// Creates a subprocess adapter for MarkItDown
-pub fn create_markitdown_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
+pub fn create_markitdown_adapter(ocr_enabled: bool, run_timeout: Duration) -> Result<SubprocessAdapter> {
     let script_path = get_script_path("markitdown_extract.py")?;
     let (command, mut args) = find_python_with_framework("markitdown")?;
     args.push(script_path.to_string_lossy().to_string());
-    args.push(format!("--timeout={}", PYTHON_EXTRACTION_TIMEOUT_SECS));
+    args.push(python_timeout_arg(run_timeout));
     args.push(ocr_flag(ocr_enabled));
     args.push("sync".to_string());
 
     let supported_formats = get_supported_formats("markitdown");
-    Ok(
-        SubprocessAdapter::new("markitdown", command, args, vec![], supported_formats)
-            .with_configured_ocr(ocr_enabled)
-            .with_max_timeout(Duration::from_secs(PERSISTENT_MAX_TIMEOUT_SECS)),
-    )
+    Ok(SubprocessAdapter::new("markitdown", command, args, vec![], supported_formats).with_configured_ocr(ocr_enabled))
 }
 
 /// Creates a subprocess adapter for LiteParse (run-llama/liteparse) Rust CLI.
@@ -247,7 +229,12 @@ pub fn create_liteparse_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> 
         crate::Error::Config("lit (liteparse) not found. Install with: cargo install liteparse".to_string())
     })?;
     verify_liteparse_cli(&liteparse_command)?;
+    liteparse_adapter(liteparse_command, ocr_enabled)
+}
 
+/// The adapter for a verified `lit` binary; split from [`create_liteparse_adapter`] so its policy
+/// is testable without one.
+fn liteparse_adapter(liteparse_command: PathBuf, ocr_enabled: bool) -> Result<SubprocessAdapter> {
     let script_path = get_script_path("liteparse_extract.sh")?;
     let command = PathBuf::from("bash");
     let mut args = vec![script_path.to_string_lossy().to_string()];
@@ -275,7 +262,6 @@ pub fn create_liteparse_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> 
     // `lit` takes a Tesseract language per invocation, so one native batch carries one language. ~keep
     .with_ocr_language_arg("--ocr-language")
     .with_ocr_language_policy(crate::adapter::declared_ocr_language_policy("liteparse"))
-    .with_max_timeout(Duration::from_secs(PERSISTENT_MAX_TIMEOUT_SECS))
     .with_native_batch_command(liteparse_command)
     .with_format_aware(true))
 }
@@ -620,6 +606,12 @@ pub fn create_tika_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
     #[cfg(not(target_os = "windows"))]
     let classpath = format!("{}:{}", compile_dir.display(), jar_path.display());
 
+    Ok(tika_adapter(command, classpath, ocr_enabled))
+}
+
+/// The adapter for a located JVM and classpath; split from [`create_tika_adapter`] so its policy
+/// is testable without Java or the Tika jar.
+fn tika_adapter(command: PathBuf, classpath: String, ocr_enabled: bool) -> SubprocessAdapter {
     let args = vec![
         "-server".to_string(),
         "-Xms512m".to_string(),
@@ -633,40 +625,38 @@ pub fn create_tika_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
     ];
 
     let supported_formats = get_supported_formats("tika");
-    Ok(SubprocessAdapter::new("tika", command, args, vec![], supported_formats)
+    SubprocessAdapter::new("tika", command, args, vec![], supported_formats)
         .with_configured_ocr(ocr_enabled)
         .with_supported_output_formats(vec![crate::types::OutputFormat::Plaintext])
         // Tika's TesseractOCRConfig.setLanguage takes Tesseract codes directly,
         // so forward the fixture's OCR language instead of its hardcoded "eng".
         .with_ocr_language_arg("--ocr-lang")
-        .with_max_timeout(Duration::from_secs(180)))
 }
 
 /// Creates a subprocess adapter for PyMuPDF4LLM
-pub fn create_pymupdf4llm_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
+pub fn create_pymupdf4llm_adapter(ocr_enabled: bool, run_timeout: Duration) -> Result<SubprocessAdapter> {
     let script_path = get_script_path("pymupdf4llm_extract.py")?;
     let (command, mut args) = find_python_with_framework("pymupdf4llm")?;
     args.push(script_path.to_string_lossy().to_string());
-    args.push(format!("--timeout={}", PYTHON_EXTRACTION_TIMEOUT_SECS));
+    args.push(python_timeout_arg(run_timeout));
     args.push(ocr_flag(ocr_enabled));
     args.push("sync".to_string());
 
     let supported_formats = get_supported_formats("pymupdf4llm");
     Ok(
         SubprocessAdapter::new("pymupdf4llm", command, args, vec![], supported_formats)
-            .with_configured_ocr(ocr_enabled)
-            .with_max_timeout(Duration::from_secs(PYMUPDF4LLM_MAX_TIMEOUT_SECS)),
+            .with_configured_ocr(ocr_enabled),
     )
 }
 
 /// Creates a subprocess adapter for MinerU 4.2.3.
 ///
 /// Batch mode reuses one basic CPU parser for sequential documents.
-pub fn create_mineru_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
+pub fn create_mineru_adapter(ocr_enabled: bool, run_timeout: Duration) -> Result<SubprocessAdapter> {
     let script_path = get_script_path("mineru_extract.py")?;
     let (command, mut args) = find_python_with_framework("mineru")?;
     args.push(script_path.to_string_lossy().to_string());
-    args.push(format!("--timeout={}", MINERU_EXTRACTION_TIMEOUT_SECS));
+    args.push(python_timeout_arg(run_timeout));
     args.push(ocr_flag(ocr_enabled));
     let mut single_file_args = args.clone();
     single_file_args.push("sync".to_string());
@@ -686,8 +676,7 @@ pub fn create_mineru_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
     .with_single_file_args(single_file_args)
     // The public parser has no language selector; unsupported requests fail before model loading. ~keep
     .with_ocr_language_arg("--ocr-lang")
-    .with_ocr_language_policy(crate::adapter::declared_ocr_language_policy("mineru"))
-    .with_max_timeout(Duration::from_secs(MINERU_MAX_TIMEOUT_SECS)))
+    .with_ocr_language_policy(crate::adapter::declared_ocr_language_policy("mineru")))
 }
 
 #[cfg(test)]
@@ -706,6 +695,16 @@ mod tests {
         permissions.set_mode(0o755);
         std::fs::set_permissions(&command, permissions).expect("make fake CLI executable");
         (temp, command)
+    }
+
+    #[test]
+    fn tika_and_liteparse_get_the_whole_run_timeout() {
+        let run_timeout = std::time::Duration::from_secs(1800);
+        let tika = tika_adapter(PathBuf::from("java"), "classpath".to_string(), false);
+        let liteparse = liteparse_adapter(PathBuf::from("lit"), false).expect("the LiteParse wrapper is in the repo");
+
+        assert_eq!(tika.effective_timeout(run_timeout), run_timeout);
+        assert_eq!(liteparse.effective_timeout(run_timeout), run_timeout);
     }
 
     #[cfg(unix)]
@@ -926,7 +925,7 @@ exit 2
 
     #[tokio::test]
     async fn test_adapter_creation() {
-        if let Ok(docling) = create_docling_adapter(true) {
+        if let Ok(docling) = create_docling_adapter(true, Duration::from_secs(1800)) {
             assert_eq!(
                 docling.batch_capability(),
                 Some(BatchCapability {
@@ -936,19 +935,25 @@ exit 2
                 })
             );
         }
-        if let Ok(mineru) = create_mineru_adapter(true) {
+        if let Ok(mineru) = create_mineru_adapter(true, Duration::from_secs(1800)) {
             assert_eq!(mineru.batch_capability(), Some(MINERU_BATCH_CAPABILITY));
         }
-        if let Ok(unstructured) = create_unstructured_adapter(true) {
+        if let Ok(unstructured) = create_unstructured_adapter(true, Duration::from_secs(1800)) {
             assert_eq!(
                 unstructured.supported_output_formats(),
                 vec![crate::types::OutputFormat::Plaintext]
             );
         }
-        let _ = create_markitdown_adapter(true);
+        let _ = create_markitdown_adapter(true, Duration::from_secs(1800));
         let _ = create_tika_adapter(true);
-        let _ = create_pymupdf4llm_adapter(true);
+        let _ = create_pymupdf4llm_adapter(true, Duration::from_secs(1800));
         let _ = create_liteparse_adapter(true);
+    }
+
+    #[test]
+    fn python_wrapper_deadline_follows_the_run_timeout() {
+        assert_eq!(python_timeout_arg(Duration::from_secs(1800)), "--timeout=1740");
+        assert_eq!(python_timeout_arg(Duration::from_secs(10)), "--timeout=10");
     }
 
     #[test]

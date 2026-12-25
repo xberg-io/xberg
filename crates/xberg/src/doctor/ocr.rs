@@ -6,7 +6,6 @@ use std::sync::Arc;
 use super::DoctorCheck;
 use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineStage};
 use crate::plugins::OcrBackend;
-#[cfg(paddle_ocr)]
 use crate::plugins::OcrBackendType;
 
 #[derive(Clone)]
@@ -123,8 +122,9 @@ fn unregistered_backend_check(
 }
 
 /// Probe a registered backend with every configuration that selected it, falling back to a single
-/// default configuration when nothing did. A failing probe on an optional backend is downgraded to
-/// a warning so an uninstalled extra does not fail the whole doctor run. ~keep
+/// default configuration when nothing did. Sceptre and the Candle backends are probed only when
+/// selected: their probe reports the models a run would download. A failing probe on an optional
+/// backend is downgraded to a warning so an uninstalled extra does not fail the whole doctor run. ~keep
 fn probe_registered_backend(
     backend: &dyn OcrBackend,
     name: &str,
@@ -135,6 +135,9 @@ fn probe_registered_backend(
     #[cfg(paddle_ocr)]
     if backend.backend_type() == OcrBackendType::PaddleOCR && !required {
         return optional_paddle_check();
+    }
+    if !required && (name == "sceptre" || backend.backend_type() == OcrBackendType::Candle) {
+        return DoctorCheck::skip(format!("ocr.{name}"), "not selected by the configuration");
     }
 
     let default_config = [EffectiveProbeConfig {
@@ -441,6 +444,45 @@ mod tests {
             vec![backend("optional", crate::doctor::ProbeStatus::Fail)],
         );
         assert_eq!(required[0].status, crate::doctor::ProbeStatus::Fail);
+    }
+
+    #[test]
+    fn an_unselected_sceptre_or_candle_backend_is_not_probed() {
+        let selected = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: "configured".to_string(),
+                backend_options: Some(serde_json::json!({"task": "table"})),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let checks = audit_ocr_capabilities_from(
+            &selected,
+            &[],
+            vec![
+                backend_of_type("candle-x", crate::doctor::ProbeStatus::Fail, OcrBackendType::Candle),
+                backend("configured", crate::doctor::ProbeStatus::Pass),
+                backend("sceptre", crate::doctor::ProbeStatus::Fail),
+            ],
+        );
+
+        let reported: Vec<_> = checks
+            .iter()
+            .map(|check| (check.name.as_str(), check.status, check.message.as_str()))
+            .collect();
+        let unselected = "not selected by the configuration";
+        assert_eq!(
+            reported,
+            [
+                ("ocr.candle-x", crate::doctor::ProbeStatus::Skip, unselected),
+                (
+                    "ocr.configured",
+                    crate::doctor::ProbeStatus::Pass,
+                    "synthetic probe failure"
+                ),
+                ("ocr.sceptre", crate::doctor::ProbeStatus::Skip, unselected),
+            ]
+        );
     }
 
     #[test]

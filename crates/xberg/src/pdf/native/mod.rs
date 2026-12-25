@@ -10,6 +10,7 @@ pub(crate) mod forms;
 pub(crate) mod geometry;
 pub(crate) mod hierarchy;
 pub(crate) mod images;
+pub(crate) mod limits;
 pub(crate) mod math_latex;
 pub(crate) mod metadata;
 #[cfg(feature = "pdf")]
@@ -95,6 +96,7 @@ pub(crate) struct NativeDocument {
 pub(crate) struct PdfReopen {
     pub(crate) passwords: Vec<String>,
     pub(crate) page_limit: Option<usize>,
+    pub(crate) limits: xberg_native_pdf::ResourceLimits,
 }
 
 /// Prints how many passwords there are, never the passwords: a `{:?}` of a config that holds one
@@ -105,6 +107,7 @@ impl std::fmt::Debug for PdfReopen {
         f.debug_struct("PdfReopen")
             .field("passwords", &format_args!("[{} redacted]", self.passwords.len()))
             .field("page_limit", &self.page_limit)
+            .field("limits", &self.limits)
             .finish()
     }
 }
@@ -116,15 +119,19 @@ impl PdfReopen {
         Self {
             passwords: Vec::new(),
             page_limit,
+            limits: Default::default(),
         }
     }
 
     pub(crate) fn open(&self, bytes: impl Into<bytes::Bytes>) -> Result<xberg_native_pdf::PdfDocument> {
         configure_font_cache();
-        let mut doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).map_err(|e| XbergError::Parsing {
-            message: format!("xberg_native_pdf: failed to load bytes: {e}"),
-            source: None,
-        })?;
+        let mut doc =
+            xberg_native_pdf::PdfDocument::from_bytes_with_limits(bytes, self.limits.clone()).map_err(|e| {
+                XbergError::Parsing {
+                    message: format!("xberg_native_pdf: failed to load bytes: {e}"),
+                    source: None,
+                }
+            })?;
         authenticate_with_passwords(&doc, &self.passwords)?;
         if let Some(limit) = self.page_limit {
             doc.limit_pages(limit).map_err(|e| XbergError::Parsing {
@@ -211,11 +218,15 @@ impl NativeDocument {
     /// silently yielding empty text.
     #[cfg(test)]
     pub(crate) fn open_bytes_with_passwords(bytes: &[u8], passwords: &[String]) -> Result<Self> {
-        Self::open_owned_bytes_with_passwords(bytes::Bytes::copy_from_slice(bytes), passwords)
+        Self::open_owned_bytes_with_passwords(bytes::Bytes::copy_from_slice(bytes), passwords, Default::default())
     }
 
-    pub(crate) fn open_owned_bytes_with_passwords(bytes: bytes::Bytes, passwords: &[String]) -> Result<Self> {
-        Self::open_owned_bytes_with_passwords_counting(bytes, passwords).1
+    pub(crate) fn open_owned_bytes_with_passwords(
+        bytes: bytes::Bytes,
+        passwords: &[String],
+        limits: xberg_native_pdf::ResourceLimits,
+    ) -> Result<Self> {
+        Self::open_owned_bytes_with_passwords_counting(bytes, passwords, limits).1
     }
 
     /// Open an owned-byte document and also return the native page count observed with the same
@@ -228,6 +239,7 @@ impl NativeDocument {
     pub(crate) fn open_owned_bytes_with_passwords_counting(
         bytes: bytes::Bytes,
         passwords: &[String],
+        limits: xberg_native_pdf::ResourceLimits,
     ) -> (Option<usize>, Result<Self>) {
         configure_font_cache();
         #[cfg(test)]
@@ -239,7 +251,7 @@ impl NativeDocument {
                 .entry(native_document_open_key(&bytes))
                 .or_default() += 1;
         }
-        let opened = xberg_native_pdf::PdfDocument::from_bytes(bytes);
+        let opened = xberg_native_pdf::PdfDocument::from_bytes_with_limits(bytes, limits);
         let (native_count, auth) = match &opened {
             Ok(doc) => {
                 let auth = authenticate_with_passwords(doc, passwords);
@@ -293,6 +305,7 @@ mod reopen_tests {
         PdfReopen {
             passwords: passwords.iter().map(|p| (*p).to_string()).collect(),
             page_limit,
+            limits: Default::default(),
         }
     }
 

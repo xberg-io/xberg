@@ -1,5 +1,7 @@
 #[cfg(feature = "ort-backend")]
 use crate::{GlinerError, Result};
+#[cfg(feature = "ort-backend")]
+use ort::session::builder::SessionBuilder;
 
 /// Maximum batch size accepted by the span-mode runtime. Only used by
 /// [`crate::input::TextInput::new`]; dead weight without `ort-backend`.
@@ -59,8 +61,8 @@ impl Default for Parameters {
 }
 
 impl Parameters {
-    /// Only called by the ORT engines ([`crate::engine::Gliner`],
-    /// [`crate::v2::engine::Gliner2`]); dead weight without `ort-backend`.
+    /// Only called by the ORT engine ([`crate::engine::Gliner`]); dead weight without
+    /// `ort-backend`.
     #[cfg(feature = "ort-backend")]
     pub(crate) fn validate(&self) -> Result<()> {
         if !(0.0..=1.0).contains(&self.threshold) || !self.threshold.is_finite() {
@@ -131,16 +133,52 @@ impl Parameters {
     }
 }
 
+#[cfg(feature = "ort-backend")]
+type ConfigureSession = dyn Fn(SessionBuilder) -> ort::Result<SessionBuilder> + Send + Sync;
+
+/// Applies the host's session options, such as execution providers, before a model is loaded.
+#[cfg(feature = "ort-backend")]
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct SessionHook(std::sync::Arc<ConfigureSession>);
+
+#[cfg(feature = "ort-backend")]
+impl SessionHook {
+    /// Wrap a function that configures a session builder.
+    pub fn new(configure: impl Fn(SessionBuilder) -> ort::Result<SessionBuilder> + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(configure))
+    }
+
+    pub(crate) fn apply(&self, builder: SessionBuilder) -> ort::Result<SessionBuilder> {
+        (self.0)(builder)
+    }
+}
+
+#[cfg(feature = "ort-backend")]
+impl std::fmt::Debug for SessionHook {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SessionHook")
+    }
+}
+
 /// ONNX Runtime session configuration.
 #[derive(Debug, Clone)]
 pub struct RuntimeConfig {
     /// Intra-op thread count passed to ONNX Runtime.
     pub intra_threads: usize,
+    /// Further session options, applied after the thread settings.
+    #[cfg(feature = "ort-backend")]
+    #[doc(hidden)]
+    pub session_hook: Option<SessionHook>,
 }
 
 impl Default for RuntimeConfig {
     fn default() -> Self {
-        Self { intra_threads: 4 }
+        Self {
+            intra_threads: 4,
+            #[cfg(feature = "ort-backend")]
+            session_hook: None,
+        }
     }
 }
 
@@ -148,6 +186,14 @@ impl RuntimeConfig {
     /// Set the ONNX Runtime intra-op thread count.
     pub fn with_intra_threads(mut self, intra_threads: usize) -> Self {
         self.intra_threads = intra_threads.max(1);
+        self
+    }
+
+    /// Set the hook that applies further session options.
+    #[cfg(feature = "ort-backend")]
+    #[doc(hidden)]
+    pub fn with_session_hook(mut self, session_hook: SessionHook) -> Self {
+        self.session_hook = Some(session_hook);
         self
     }
 }

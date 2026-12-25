@@ -23,7 +23,7 @@ func main() {
 	io.Copy(part, file)
 	writer.Close()
 
-	resp, err := http.Post("http://localhost:8000/extract", writer.FormDataContentType(), body)
+	resp, err := http.Post("http://localhost:8000/v2/extract", writer.FormDataContentType(), body)
 	if err != nil {
 		log.Fatalf("request failed: %v", err)
 	}

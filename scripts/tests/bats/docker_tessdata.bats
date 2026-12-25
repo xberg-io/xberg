@@ -15,7 +15,7 @@ assert_tessdata_contract() {
 		printf '%s\n' 'a recursive chmod copies the tessdata into a second layer' >&2
 		return 1
 	fi
-	grep -q '^USER xberg$' "$dockerfile" || return 1
+	grep -q '^USER 10001:10001$' "$dockerfile" || return 1
 	grep -Fq 'chown -R xberg:xberg' "$dockerfile" || return 1
 	if grep -Eq 'tesseract-ocr/[45]/tessdata' "$dockerfile"; then
 		printf '%s\n' 'tessdata discovery must not depend on a Tesseract major version' >&2
@@ -125,7 +125,7 @@ assert_fast_langs_contract() {
 	grep -Fq 'tesseract-ocr-$(printf' <<<"$fast" || return 1
 	grep -Fq 'invalid tessdata language' <<<"$fast" || return 1
 	grep -Fq 'rm -rf /var/lib/apt/lists/*' <<<"$fast" || return 1
-	[ "$(tail -n 1 <<<"$fast")" = 'USER xberg' ] || {
+	[ "$(tail -n 1 <<<"$fast")" = 'USER 10001:10001' ] || {
 		printf '%s\n' 'the fast target must end as the nonroot user' >&2
 		return 1
 	}

@@ -196,7 +196,7 @@ mod tests {
             .registered_snapshot()
             .into_iter()
             .find(|(name, _)| name == "vlm");
-        registry.write().register(Arc::new(CustomDoctorBackend("vlm"))).unwrap();
+        registry.write().replace(Arc::new(CustomDoctorBackend("vlm"))).unwrap();
         let config = ExtractionConfig {
             ocr: Some(OcrConfig {
                 backend: "vlm".to_string(),
@@ -206,7 +206,7 @@ mod tests {
         };
         let report = crate::doctor::doctor(&config);
         if let Some((_, backend)) = original {
-            registry.write().register(backend).unwrap();
+            registry.write().replace(backend).unwrap();
         } else {
             registry.write().remove("vlm").unwrap();
         }

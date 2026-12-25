@@ -2,6 +2,7 @@
 ///
 /// Consolidated from hwpers reader/cfb.rs, reader/stream.rs, and utils/compression.rs.
 use super::error::{HwpError, Result};
+use crate::extraction::ole::{OleReader, StreamError};
 use crate::extractors::security::SecurityError;
 use cfb::CompoundFile;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
@@ -13,6 +14,7 @@ use std::io::{Cursor, Read, Seek};
 #[cfg_attr(alef, alef(skip))]
 pub struct CfbReader<F> {
     cfb: CompoundFile<F>,
+    ole: OleReader,
 }
 
 impl<'a> CfbReader<Cursor<&'a [u8]>> {
@@ -20,20 +22,26 @@ impl<'a> CfbReader<Cursor<&'a [u8]>> {
     pub(crate) fn from_bytes(bytes: &'a [u8]) -> Result<Self> {
         let cursor = Cursor::new(bytes);
         let cfb = CompoundFile::open(cursor).map_err(|e| HwpError::Cfb(format!("Failed to open CFB: {e}")))?;
-        Ok(Self { cfb })
+        // Streams are stored uncompressed and each is read once, so a sound file never holds
+        // more stream bytes than it has bytes.
+        Ok(Self {
+            cfb,
+            ole: OleReader::new(bytes.len()),
+        })
     }
 }
 
 impl<F: Read + Seek> CfbReader<F> {
     /// Read a named stream into a `Vec<u8>`.
     pub(crate) fn read_stream(&mut self, path: &str) -> Result<Vec<u8>> {
-        let mut stream = self
-            .cfb
-            .open_stream(path)
-            .map_err(|e| HwpError::NotFound(format!("Stream '{path}' not found: {e}")))?;
-        let mut buf = Vec::new();
-        stream.read_to_end(&mut buf)?;
-        Ok(buf)
+        self.ole.read_stream(&mut self.cfb, path).map_err(|error| match error {
+            StreamError::Open(e) => HwpError::NotFound(format!("Stream '{path}' not found: {e}")),
+            StreamError::Read(e) => e.into(),
+            StreamError::TooLarge { size, max } => HwpError::Security(SecurityError::ContentTooLarge {
+                size: usize::try_from(size).unwrap_or(usize::MAX),
+                max,
+            }),
+        })
     }
 
     /// Return `true` if the named stream exists in the compound file.
@@ -170,6 +178,38 @@ mod tests {
         let mut enc = DeflateEncoder::new(Vec::new(), Compression::best());
         enc.write_all(&vec![0u8; len]).expect("write zeros");
         enc.finish().expect("finish deflate")
+    }
+
+    #[test]
+    fn should_stop_reading_streams_that_together_exceed_the_file_size() {
+        let mut compound = CompoundFile::create(Cursor::new(Vec::new())).expect("create");
+        compound
+            .create_stream("a")
+            .expect("stream")
+            .write_all(&[1u8; 5000])
+            .expect("write");
+        compound.flush().expect("flush");
+        let bytes = compound.into_inner().into_inner();
+        let mut reader = CfbReader::from_bytes(&bytes).expect("open");
+
+        let mut read = 0;
+        let mut failure = None;
+        for _ in 0..10 {
+            match reader.read_stream("a") {
+                Ok(data) => read += data.len(),
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            }
+        }
+        let error = failure.expect("repeated reads are refused");
+
+        assert!(read <= bytes.len(), "read {read} of a {} byte file", bytes.len());
+        assert!(
+            matches!(error, HwpError::Security(SecurityError::ContentTooLarge { .. })),
+            "got {error:?}"
+        );
     }
 
     #[test]

@@ -136,6 +136,15 @@ async fn vlm_html_table_renders_as_one_markdown_table_with_merged_cells_flattene
 
 #[tokio::test]
 #[serial_test::serial]
+async fn vlm_structured_image_document_keeps_the_adopted_ocr_mark() {
+    let document = extract(LIST_PAGE, &OutputFormat::Markdown).await;
+
+    assert_eq!(&*document.source_format, "image");
+    assert!(document.adopted_ocr_document);
+}
+
+#[tokio::test]
+#[serial_test::serial]
 async fn vlm_gfm_table_renders_once_in_place_between_its_paragraphs() {
     // `escape_markdown` decides whether the `<` is escaped (#3805).
     for escape_markdown in [true, false] {

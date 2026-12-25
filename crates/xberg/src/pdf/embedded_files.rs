@@ -16,6 +16,8 @@ use crate::types::{ArchiveEntry, ProcessingWarning};
 use lopdf::{Document, Object};
 #[cfg(feature = "tokio-runtime")]
 use std::borrow::Cow;
+#[cfg(feature = "tokio-runtime")]
+use std::ops::ControlFlow;
 
 /// Maximum recursion depth when walking the `/EmbeddedFiles` name tree's `/Kids`
 /// chain. Mirrors `bookmarks.rs`'s `MAX_NAME_TREE_DEPTH`: without a depth cap, a
@@ -556,11 +558,10 @@ pub(crate) async fn extract_and_process_embedded_files(
         return (children, warnings);
     }
 
-    let mut child_config = config.clone();
-    if let Some(token) = child_config.cancel_token.as_mut() {
+    let mut child_config = config.child_for_container();
+    if let Some(token) = child_config.runtime.cancel_token.as_mut() {
         token.pdf_page_limit = None;
     }
-    child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
 
     let limits = AttachmentLimits {
         max_ratio: config
@@ -572,6 +573,14 @@ pub(crate) async fn extract_and_process_embedded_files(
     };
 
     for source in sources {
+        if crate::extractors::security::is_cancelled(config) {
+            warnings.push(ProcessingWarning {
+                source: Cow::Borrowed("pdf_embedded_files"),
+                message: Cow::Borrowed("Extraction cancelled; remaining embedded files were not processed"),
+            });
+            break;
+        }
+
         let name = source.name.clone();
         let decoded = match run_blocking_work(move || decode_attachment(source, &limits)).await {
             Ok(decoded) => decoded,
@@ -591,19 +600,26 @@ pub(crate) async fn extract_and_process_embedded_files(
             }
         };
 
-        process_attachment(file, &child_config, &mut children, &mut warnings).await;
+        if process_attachment(file, &child_config, &mut children, &mut warnings)
+            .await
+            .is_break()
+        {
+            break;
+        }
     }
 
     (children, warnings)
 }
 
+/// Extract one attachment into `children`. `Break` once the output budget the attachments
+/// share is exhausted.
 #[cfg(feature = "tokio-runtime")]
 async fn process_attachment(
     file: EmbeddedFile,
     child_config: &crate::core::config::ExtractionConfig,
     children: &mut Vec<ArchiveEntry>,
     warnings: &mut Vec<ProcessingWarning>,
-) {
+) -> ControlFlow<()> {
     let mime = file.mime_type.unwrap_or_else(|| {
         std::path::Path::new(&file.name)
             .extension()
@@ -614,11 +630,22 @@ async fn process_attachment(
     });
 
     if mime == "application/octet-stream" {
-        return;
+        return ControlFlow::Continue(());
     }
 
     match crate::core::extractor::extract_bytes(&file.data, &mime, child_config).await {
         Ok(result) => {
+            if let Err(error) = crate::extractors::security::charge_child_output(child_config, result.content.len()) {
+                warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("pdf_embedded_files"),
+                    message: Cow::Owned(format!(
+                        "Skipped '{}' and the remaining embedded files: extracted output across the container \
+                         exceeds the max_content_size budget ({error})",
+                        file.name
+                    )),
+                });
+                return ControlFlow::Break(());
+            }
             children.push(ArchiveEntry {
                 path: file.name,
                 mime_type: mime,
@@ -632,6 +659,7 @@ async fn process_attachment(
             });
         }
     }
+    ControlFlow::Continue(())
 }
 
 /// Run synchronous work on the blocking pool.

@@ -1,15 +1,9 @@
 //! Thread-safety tests: concurrent reads and renders of a shared document.
 //!
-//! This replaces a test that previously built its fixture through
-//! `crate::ffi::pdf_document_builder_*`, the C FFI builder API. That module
-//! (`src/ffi.rs`) has been removed from this fork; a second migration moved
-//! the fixtures onto `xberg_native_pdf::api::Pdf`; with the PDF writer/editor
-//! stack removed, they are now built as raw hand-written PDF bytes (see
-//! `tests/common`). The subject under test is unchanged: `PdfDocument`'s
-//! internal `Mutex`-guarded reader (`lock_or_recover`, see `src/document.rs`)
-//! must make concurrent access to one shared handle safe, whether that
-//! handle is reached through the C ABI or, as here, directly through
-//! `Arc<PdfDocument>` on the Rust API.
+//! The fixtures are hand-written PDF bytes (see `tests/common`). The subject
+//! under test is `PdfDocument`'s internal `Mutex`-guarded reader
+//! (`lock_or_recover`, see `src/document.rs`), which must make concurrent
+//! access to one `Arc<PdfDocument>` safe.
 //!
 //! * `concurrent_document_reads_no_panic` — 8 threads each open their own
 //!   handle from shared bytes and extract text.

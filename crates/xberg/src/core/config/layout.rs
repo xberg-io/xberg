@@ -21,14 +21,12 @@ pub enum FormulaModel {
 }
 
 impl std::str::FromStr for FormulaModel {
-    type Err = String;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_ascii_lowercase().replace('-', "_").as_str() {
-            "latex_ocr" | "latexocr" => Ok(Self::LatexOcr),
-            "vlm" => Ok(Self::Vlm),
-            other => Err(format!("unknown formula model '{other}'; expected: latex_ocr, vlm")),
-        }
+        crate::core::config::formats::parse_serde_name(s, || {
+            format!("unknown formula model '{s}'; expected: latex_ocr, vlm")
+        })
     }
 }
 
@@ -57,20 +55,14 @@ pub enum TableModel {
 }
 
 impl std::str::FromStr for TableModel {
-    type Err = String;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "tatr" => Ok(Self::Tatr),
-            "slanet_wired" => Ok(Self::SlanetWired),
-            "slanet_wireless" => Ok(Self::SlanetWireless),
-            "slanet_plus" => Ok(Self::SlanetPlus),
-            "slanet_auto" => Ok(Self::SlanetAuto),
-            "disabled" => Ok(Self::Disabled),
-            other => Err(format!(
-                "unknown table model: '{other}'. Valid: tatr, slanet_wired, slanet_wireless, slanet_plus, slanet_auto, disabled"
-            )),
-        }
+        crate::core::config::formats::parse_serde_name(s, || {
+            format!(
+                "unknown table model: '{s}'. Valid: tatr, slanet_wired, slanet_wireless, slanet_plus, slanet_auto, disabled"
+            )
+        })
     }
 }
 
@@ -110,17 +102,12 @@ pub enum TableOverlapPreference {
 }
 
 impl std::str::FromStr for TableOverlapPreference {
-    type Err = String;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "content" => Ok(Self::Content),
-            "native" => Ok(Self::Native),
-            "layout" => Ok(Self::Layout),
-            other => Err(format!(
-                "unknown table overlap preference: '{other}'. Valid: content, native, layout"
-            )),
-        }
+        crate::core::config::formats::parse_serde_name(s, || {
+            format!("unknown table overlap preference: '{s}'. Valid: content, native, layout")
+        })
     }
 }
 
@@ -162,14 +149,12 @@ pub enum LayoutStrategy {
 }
 
 impl std::str::FromStr for LayoutStrategy {
-    type Err = String;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "always" => Ok(Self::Always),
-            "auto" => Ok(Self::Auto),
-            other => Err(format!("unknown layout strategy: '{other}'. Valid: always, auto")),
-        }
+        crate::core::config::formats::parse_serde_name(s, || {
+            format!("unknown layout strategy: '{s}'. Valid: always, auto")
+        })
     }
 }
 
@@ -210,17 +195,12 @@ pub enum LayoutDetectionModel {
 }
 
 impl std::str::FromStr for LayoutDetectionModel {
-    type Err = String;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "rt_detr" => Ok(Self::RtDetr),
-            "pp_doc_layout_v3" => Ok(Self::PpDocLayoutV3),
-            "pp_doc_layout_v4" => Ok(Self::PpDocLayoutV4),
-            other => Err(format!(
-                "unknown layout model: '{other}'. Valid: rt_detr, pp_doc_layout_v3, pp_doc_layout_v4"
-            )),
-        }
+        crate::core::config::formats::parse_serde_name(s, || {
+            format!("unknown layout model: '{s}'. Valid: rt_detr, pp_doc_layout_v3, pp_doc_layout_v4")
+        })
     }
 }
 
@@ -453,7 +433,7 @@ mod tests {
             config.vlm_regions.and_then(|regions| regions.formula_prompt).as_deref(),
             Some("LaTeX:")
         );
-        assert_eq!("vlm".parse::<FormulaModel>(), Ok(FormulaModel::Vlm));
+        assert_eq!("vlm".parse::<FormulaModel>().unwrap(), FormulaModel::Vlm);
     }
 
     #[cfg(feature = "layout-types")]
@@ -527,17 +507,17 @@ mod tests {
         assert!(serde_json::from_str::<LayoutDetectionConfig>(r#"{"model":"yolo"}"#).is_err());
         assert!("yolo".parse::<LayoutDetectionModel>().is_err());
         assert_eq!(
-            "pp_doc_layout_v3".parse::<LayoutDetectionModel>(),
-            Ok(LayoutDetectionModel::PpDocLayoutV3)
+            "pp_doc_layout_v3".parse::<LayoutDetectionModel>().unwrap(),
+            LayoutDetectionModel::PpDocLayoutV3
         );
         assert_eq!(LayoutDetectionModel::PpDocLayoutV3.to_string(), "pp_doc_layout_v3");
         assert_eq!(
-            "pp_doc_layout_v4".parse::<LayoutDetectionModel>(),
-            Ok(LayoutDetectionModel::PpDocLayoutV4)
+            "pp_doc_layout_v4".parse::<LayoutDetectionModel>().unwrap(),
+            LayoutDetectionModel::PpDocLayoutV4
         );
         assert_eq!(LayoutDetectionModel::PpDocLayoutV4.to_string(), "pp_doc_layout_v4");
         let error = "yolo".parse::<LayoutDetectionModel>().expect_err("unknown must fail");
-        assert!(error.contains("pp_doc_layout_v4"), "{error}");
+        assert!(error.to_string().contains("pp_doc_layout_v4"), "{error}");
     }
 
     #[test]
@@ -617,12 +597,12 @@ mod tests {
 
     #[test]
     fn layout_strategy_from_str_accepts_wire_names_and_rejects_unknown() {
-        assert_eq!("always".parse::<LayoutStrategy>(), Ok(LayoutStrategy::Always));
-        assert_eq!("auto".parse::<LayoutStrategy>(), Ok(LayoutStrategy::Auto));
+        assert_eq!("always".parse::<LayoutStrategy>().unwrap(), LayoutStrategy::Always);
+        assert_eq!("auto".parse::<LayoutStrategy>().unwrap(), LayoutStrategy::Auto);
 
         let error = "adaptive".parse::<LayoutStrategy>().expect_err("unknown must fail");
-        assert!(error.contains("unknown layout strategy: 'adaptive'"));
-        assert!(error.contains("always, auto"));
+        assert!(error.to_string().contains("unknown layout strategy: 'adaptive'"));
+        assert!(error.to_string().contains("always, auto"));
     }
 
     #[test]
@@ -724,6 +704,33 @@ mod tests {
         assert!(json.contains(r#""table_overlap_preference":"native""#), "got: {json}");
         let parsed: LayoutDetectionConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed.table_overlap_preference, TableOverlapPreference::Native);
+    }
+
+    #[test]
+    fn layout_enums_parse_exactly_the_names_they_deserialize() {
+        use crate::core::config::formats::assert_parse_matches_serde;
+
+        assert_parse_matches_serde::<FormulaModel>(
+            &["latex_ocr", "vlm"],
+            &["latexocr", "latex-ocr", "LATEX_OCR", "VLM"],
+        );
+        assert_parse_matches_serde::<TableModel>(
+            &[
+                "tatr",
+                "slanet_wired",
+                "slanet_wireless",
+                "slanet_plus",
+                "slanet_auto",
+                "disabled",
+            ],
+            &["TATR", "slanet-wired"],
+        );
+        assert_parse_matches_serde::<TableOverlapPreference>(&["content", "native", "layout"], &["Content"]);
+        assert_parse_matches_serde::<LayoutStrategy>(&["always", "auto"], &["Auto"]);
+        assert_parse_matches_serde::<LayoutDetectionModel>(
+            &["rt_detr", "pp_doc_layout_v3", "pp_doc_layout_v4"],
+            &["rt-detr", "yolo", "RT_DETR"],
+        );
     }
 
     #[test]

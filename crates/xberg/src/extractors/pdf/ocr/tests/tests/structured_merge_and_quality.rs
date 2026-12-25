@@ -1375,7 +1375,7 @@ async fn extraction_config_security_limits_reach_scanned_page_ocr_config() {
 #[tokio::test]
 #[serial_test::serial]
 async fn a_batch_wider_than_the_content_limit_still_ocrs_every_pre_rendered_page() {
-    use crate::core::config::{ConcurrencyConfig, OcrConfig};
+    use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use crate::types::ExtractedDocument;
     use std::sync::Arc;
@@ -1440,17 +1440,12 @@ async fn a_batch_wider_than_the_content_limit_still_ocrs_every_pre_rendered_page
         .map(|_| image::DynamicImage::ImageRgb8(image::RgbImage::new(PAGE_WIDTH, PAGE_HEIGHT)))
         .collect();
 
-    // `..Default::default()` below is redundant while `ConcurrencyConfig` carries one
-    // field, and #1733 adds a second. Without it this literal stops compiling the moment
-    // that branch merges, and the merge is textually clean, so nothing warns. `allow` and
-    // not `expect`: the lint stops firing once the second field exists. ~keep
-    #[allow(clippy::needless_update)]
     let config = ExtractionConfig {
         use_cache: false,
-        concurrency: Some(ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(PAGE_COUNT),
             ..Default::default()
-        }),
+        },
         security_limits: Some(crate::extractors::security::SecurityLimits {
             max_content_size: 100 * 1024 * 1024,
             ..Default::default()

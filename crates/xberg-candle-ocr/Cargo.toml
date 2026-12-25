@@ -4,8 +4,8 @@ version.workspace = true
 edition = "2024"
 rust-version.workspace = true
 authors.workspace = true
-description = "Candle-based VLM OCR engines for Xberg - pure-Rust transformer OCR (TrOCR, PaddleOCR-VL, GLM-OCR)"
-license = "MIT"
+description = "Candle-based VLM OCR engines for Xberg - pure-Rust transformer OCR (TrOCR, PaddleOCR-VL, GLM-OCR, DeepSeek-OCR)"
+license = "MIT AND Apache-2.0"
 repository.workspace = true
 homepage = "https://xberg.io"
 documentation = "https://docs.rs/xberg-candle-ocr"
@@ -26,16 +26,9 @@ crate-type = ["lib"]
 default = []
 
 # Per-model sub-features. None enabled by default.
-trocr = [
-    "dep:candle-transformers",
-    "dep:fs2",
-    "dep:hf-hub",
-    "dep:parking_lot",
-    "dep:sha2",
-    "dep:tokenizers",
-]
+trocr = ["dep:candle-transformers", "dep:parking_lot", "dep:tokenizers"]
 paddleocr-vl = ["dep:tokenizers"]
-glm-ocr = ["dep:fs2", "dep:hf-hub", "dep:parking_lot", "dep:sha2", "dep:tokenizers"]
+glm-ocr = ["dep:parking_lot", "dep:tokenizers"]
 deepseek-ocr = ["dep:candle-transformers", "dep:tokenizers"]
 
 # Device acceleration pass-throughs to candle.
@@ -53,24 +46,20 @@ accelerate = [
 ]
 
 [dependencies]
-base64 = { workspace = true }
 candle-core = { workspace = true }
 candle-nn = { workspace = true }
 candle-transformers = { workspace = true, optional = true }
-fs2 = { workspace = true, optional = true }
 image = { workspace = true, features = ["png", "jpeg", "webp", "bmp", "tiff", "gif"] }
 parking_lot = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-sha2 = { version = "0.11", optional = true }
 thiserror = { workspace = true }
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
 tracing = { workspace = true }
 
-# hf-hub 1.0 uses its own reqwest/rustls stack, so a single non-wasm declaration covers every
-# native target (the `blocking` feature provides the sync API over an internal tokio runtime).
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-hf-hub = { version = "1.0", default-features = false, features = ["blocking"], optional = true }
+# Integration tests resolve real weights with hf-hub; the library takes a resolver from its caller.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+hf-hub = { version = "1.0", default-features = false, features = ["blocking"] }
 
 [lints]
 workspace = true

@@ -2,13 +2,49 @@
 title: "Environment Variables Reference"
 ---
 
-Configuration precedence in Xberg follows this order (highest to lowest):
+This document covers the XBERG\_\* environment variables.
 
-1. **Environment Variables** - Highest priority, overrides all other sources
-2. **Configuration Files** - TOML, YAML, or JSON config files
-3. **Defaults** - Built-in sensible defaults
+## Configuration Precedence
 
-This document covers all XBERG\_\* environment variables.
+Which sources apply, and in what order, depends on the entry point. In each table a later row wins over an earlier one.
+
+### CLI `extract` and `batch`
+
+| Order | Source |
+| --- | --- |
+| 1 | Built-in defaults |
+| 2 | Config file (`--config`, otherwise the discovered `xberg.{toml,yaml,yml,json}`) |
+| 3 | Inline JSON (`--config-json`, or `--config-json-base64` when `--config-json` is absent) |
+| 4 | `XBERG_OCR_TESSDATA_MODEL` |
+| 5 | CLI flags |
+
+No other variable changes the extraction config here, with one exception: `XBERG_LLM_API_KEY` fills an `api_key` that
+the sources above leave unset, and the content of the `--api-key-file` file takes its place when given.
+
+### `serve` and `mcp` startup
+
+| Order | Extraction config | Server settings (`serve`) | MCP HTTP address |
+| --- | --- | --- | --- |
+| 1 | Built-in defaults | Built-in defaults | Built-in defaults |
+| 2 | Config file (`--config`, otherwise discovered) | Config file given with `--config` | |
+| 3 | `XBERG_*` variables listed under [Extraction Configuration](#extraction-configuration) and [LLM Integration](#llm-integration) | `XBERG_*` server variables | |
+| 4 | | `--host`, `--port` | `--host`, `--port` |
+
+`XBERG_HOST` and `XBERG_PORT` do not apply to `mcp`.
+
+### REST and MCP requests
+
+| Order | Source |
+| --- | --- |
+| 1 | The server's extraction config, as resolved at startup |
+| 2 | The request's `config` |
+| 3 | The per-input `config` |
+
+Request and per-input JSON is merged recursively into the config below it, as a
+[JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7386); see
+[Loading Precedence](/guides/configuration/#loading-precedence). In a request, `null` removes a key and restores its
+default; in a per-input `config`, a `null` section inherits the one below. A request cannot raise the limits or change
+the settings the server reserves for its operator.
 
 ## When to Use Environment Variables
 
@@ -36,13 +72,19 @@ overlap = 300
 
 These variables control the Xberg server's network behavior and request handling.
 
+Every boolean variable is on for `1`, `true`, `yes` or `on`, in any case, and off for any other value. A variable
+that is set replaces the value of the config file. The Rust server functions that take a `ServerConfig` read no
+variable: call `ServerConfig::apply_env_overrides` first.
+
 ### XBERG_HOST
 
 **Type**: `String`
 **Default**: `127.0.0.1`
 **Valid Values**: Any IPv4 or IPv6 address, or hostname
 
-The server bind address. Use `0.0.0.0` to listen on all interfaces.
+The server bind address. Use `0.0.0.0` to listen on all interfaces. A host name is resolved at start, and the server
+binds the first of its addresses that it can. Every one of them must be allowed to bind, so a name with a
+non-loopback address needs `XBERG_API_TOKEN` or `XBERG_ALLOW_UNAUTHENTICATED`.
 
 ```bash title="Server Bind Address Examples"
 # Listen only on localhost (default)
@@ -78,10 +120,21 @@ XBERG_PORT must be a valid u16 number, got 'invalid': invalid digit found in str
 **Type**: `String`
 **Default**: Unset (no authentication)
 
-Bearer token for the REST API. When set, every route except `GET /health` and `GET /ready` requires either `Authorization: Bearer <token>` or `X-Api-Key: <token>`; the comparison is constant-time. Repeated or conflicting credential headers are rejected. A blank value counts as unset. The token must be printable ASCII so it can be sent in either header. The MCP HTTP transport (`xberg mcp --transport http`) uses the same token and the same startup check. When unset, the server refuses to bind a non-loopback host unless `XBERG_ALLOW_UNAUTHENTICATED` is set.
+Bearer token for the REST API. When set, every route except `GET /health`, `GET /ready` and the `/admin` routes (see `XBERG_ADMIN_TOKEN`) requires either `Authorization: Bearer <token>` or `X-Api-Key: <token>`; the comparison is constant-time. Repeated or conflicting credential headers are rejected. A blank value counts as unset. The token must be printable ASCII so it can be sent in either header. The MCP HTTP transport (`xberg mcp --transport http`) uses the same token and the same startup check. When unset, the server refuses to bind a non-loopback host unless `XBERG_ALLOW_UNAUTHENTICATED` is set.
 
 ```bash title="API token"
 export XBERG_API_TOKEN="$(openssl rand -hex 32)"
+```
+
+### XBERG_ADMIN_TOKEN
+
+**Type**: `String`
+**Default**: Unset (admin routes refused)
+
+Bearer token for the operator routes: `/admin/cache/*` and `/admin/metrics`, and the `cache_clear` and `cache_warm` tools of the MCP HTTP transport. It is sent like the API token, and the API token does not open these routes. A request without a credential gets `401` and one with another credential `403`. While the variable is unset every `/admin` request gets `403`, on loopback too. A blank value counts as unset, and the token must be printable ASCII. The server warns at start when it equals `XBERG_API_TOKEN`. It does not allow a non-loopback bind on its own.
+
+```bash title="Admin token"
+export XBERG_ADMIN_TOKEN="$(openssl rand -hex 32)"
 ```
 
 ### XBERG_ALLOW_UNAUTHENTICATED
@@ -90,6 +143,23 @@ export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 **Default**: `false`
 
 Allows the server to start on a non-loopback host (such as `0.0.0.0`) without `XBERG_API_TOKEN`. It assumes the network in front of the server is trusted: use it only when access is already restricted, for example by a reverse proxy or a private network.
+
+### XBERG_WARM
+
+**Type**: `String` (comma-separated list of `layout`, `embeddings`)
+**Default**: Empty (no warm-up)
+
+Model families to load before `GET /ready` answers 200. `serve --warm` overrides it, and an empty value disables
+warming. In a config file the setting is `[server] warm`, a list. If a family fails to load, the server stops and
+`serve` exits with an error.
+
+### XBERG_MCP_ALLOWED_HOSTS
+
+**Type**: `String` (comma-separated list)
+**Default**: Empty (loopback hosts only)
+
+`Host` header values the MCP HTTP transport accepts on top of the loopback ones. `--allowed-host` overrides it, and it
+overrides `[mcp] allowed_hosts`.
 
 ### XBERG_CORS_ORIGINS
 
@@ -127,7 +197,8 @@ export XBERG_CORS_ORIGINS="https://app.mycompany.com, https://admin.mycompany.co
 **Type**: `usize` (bytes)
 **Default**: `104857600` (100 MB)
 
-Maximum size of HTTP request bodies. Prevents oversized requests from consuming server resources.
+Maximum size of HTTP request bodies, on the REST API and on `/mcp` of the MCP HTTP transport. Prevents oversized
+requests from consuming server resources.
 
 ```bash title="Max Request Body Size Examples"
 # 50 MB
@@ -147,22 +218,26 @@ export XBERG_MAX_REQUEST_BODY_BYTES=524288000
 **Type**: `usize` (bytes)
 **Default**: `104857600` (100 MB)
 
-Maximum size of individual multipart form fields. Controls the size of file uploads in multipart requests.
+Maximum size of one multipart form field, such as an uploaded file or the `config` field. The server answers a larger
+field with `413` and names the field. The request body limit applies too, so a value above
+`XBERG_MAX_REQUEST_BODY_BYTES` has no effect.
 
 ```bash title="Max Multipart Field Size Examples"
 # 100 MB (default)
 export XBERG_MAX_MULTIPART_FIELD_BYTES=104857600
 
 # 500 MB for large document processing
+export XBERG_MAX_REQUEST_BODY_BYTES=524288000
 export XBERG_MAX_MULTIPART_FIELD_BYTES=524288000
 
 # 1 GB for extreme cases
+export XBERG_MAX_REQUEST_BODY_BYTES=1073741824
 export XBERG_MAX_MULTIPART_FIELD_BYTES=1073741824
 ```
 
 ### XBERG_API_ALLOW_LOCAL_URI_INPUTS
 
-**Type**: `Boolean` (`1`, `true`, or `yes` to enable; case-insensitive)
+**Type**: `Boolean` (`1`, `true`, `yes`, or `on` to enable; case-insensitive)
 **Default**: Disabled (unset)
 
 Allow the API server to accept local file paths and `file://` URIs as extraction inputs. When unset, the server rejects local file and `file://` inputs and only accepts remote (`http`/`https`) URIs.
@@ -176,10 +251,10 @@ export XBERG_API_ALLOW_LOCAL_URI_INPUTS=1
 
 ### XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS
 
-**Type**: `Boolean` (`1`, `true`, or `yes` to enable; case-insensitive)
+**Type**: `Boolean` (`1`, `true`, `yes`, or `on` to enable; case-insensitive)
 **Default**: Disabled (unset)
 
-Allow a REST API or MCP-over-HTTP request config to add or change an LLM stage (for example `structured_extraction.llm` or `ocr.vlm_config`) that authenticates with the server's environment credentials: provider API-key variables such as `OPENAI_API_KEY`, the AWS credential chain, or Vertex AI application default credentials. When unset, such a request is rejected with a validation error. Without it, a request may only send an LLM stage that the server config defines at the same place, unchanged in every setting, and may not change the settings that decide whether that stage runs (such as `ocr.backend`, `ocr.vlm_fallback`, `ocr.pipeline`, `disable_ocr`, `ner.backend`, `summarization.strategy`, `chunking`, `images.extract_images` or `postprocessor`); any added, changed or newly enabled stage is rejected. MCP over stdio runs as the operator and is not affected, nor are the library and CLI.
+Allow a REST API or MCP-over-HTTP request config to add or change an LLM stage (for example `structured_extraction.llm` or `ocr.vlm_config`) that authenticates with the server's environment credentials: provider API-key variables such as `OPENAI_API_KEY`, the AWS credential chain, or Vertex AI application default credentials. When unset, such a request is rejected with a validation error. Without it, a request may only send an LLM stage that the server config defines at the same place, unchanged in every setting, and may not change the settings that decide whether that stage runs (such as `ocr.backend`, `ocr.vlm_fallback`, `ocr.pipeline`, whether `ocr_mode` disables OCR, `ner.backend`, `summarization.strategy`, `chunking`, `images.extract_images` or `postprocessor`); any added, changed or newly enabled stage is rejected. MCP over stdio runs as the operator and is not affected, nor are the library and CLI.
 
 ```bash title="Allow Caller LLM Stages"
 # Let REST and MCP HTTP callers run LLM stages billed to the server's credentials
@@ -190,10 +265,10 @@ export XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1
 
 ### XBERG_MCP_ALLOW_LOCAL_URI_INPUTS
 
-**Type**: `Boolean` (`1`, `true`, or `yes` to enable; case-insensitive)
+**Type**: `Boolean` (`1`, `true`, `yes`, or `on` to enable; case-insensitive)
 **Default**: Disabled (unset)
 
-Allow the MCP server's HTTP transport to accept local file paths and `file://` URIs as extraction inputs and to run `detect_mime_type`. When unset, the HTTP transport rejects them and only accepts bytes and remote (`http`/`https`) URIs. The stdio transport always accepts local paths.
+Allow the MCP server's HTTP transport to accept local file paths and `file://` URIs as extraction inputs and to run `detect_mime_type`. When unset, the HTTP transport rejects them and only accepts bytes and remote (`http`/`https`) URIs. The stdio transport always accepts local paths. On both transports a local path must resolve inside a root (see `XBERG_MCP_ROOTS`).
 
 ```bash title="Allow Local File Inputs over MCP HTTP"
 export XBERG_MCP_ALLOW_LOCAL_URI_INPUTS=1
@@ -201,9 +276,110 @@ export XBERG_MCP_ALLOW_LOCAL_URI_INPUTS=1
 
 **Security Warning**: Enabling this lets MCP HTTP clients read files from the server's local filesystem. Leave disabled unless every client that can reach the server is trusted.
 
+### XBERG_MCP_ROOTS
+
+**Type**: list of directories, separated like `PATH` (`:` on Unix, `;` on Windows)
+**Default**: `[mcp] roots` of the config file passed with `--config`, else the working directory, unless it is the
+filesystem root
+
+Directories that local paths and `file://` URIs sent to MCP tools must resolve inside. A stdio client that declares its own roots replaces this list. Entries that do not exist are skipped.
+
+```bash title="Set the MCP Roots"
+export XBERG_MCP_ROOTS="/srv/documents:/srv/inbox"
+```
+
+### XBERG_JOB_TIMEOUT_SECS
+
+**Type**: `u64` (seconds)
+**Default**: `600`
+
+Longest time an asynchronous API job may run. A shorter `extraction_timeout_secs` in the effective config applies
+instead; a longer one, or `0` (no limit), is replaced by this value. Must be greater than zero.
+
+```bash title="Async job time limit"
+export XBERG_JOB_TIMEOUT_SECS=1800
+```
+
+### XBERG_MAX_CONCURRENT_REQUESTS
+
+**Type**: `usize`
+**Default**: twice the CPU count, at least `4` and at most `32`
+
+Extraction and cache requests the API server runs at once; a further one waits for a slot. `/v2/detect` has a second pool
+of the same size, and so do running async jobs. The MCP HTTP transport applies the same number to requests on `/mcp`
+and, counted apart, to running tool calls. `0` removes the limit.
+
+```bash title="Fewer concurrent requests"
+export XBERG_MAX_CONCURRENT_REQUESTS=4
+```
+
+### XBERG_REQUEST_TIMEOUT_SECS
+
+**Type**: `u64` (seconds)
+**Default**: `300`
+
+Deadline for one extraction request to the API server, including reading its body and waiting for an admission slot and
+a document slot. A request still queued for admission at the deadline gets `503`; an admitted one is cancelled and gets
+`504`. `/v2/detect` takes the deadline too and has admission slots of its own, a pool of `XBERG_MAX_CONCURRENT_REQUESTS`
+slots apart from the extraction slots; the cache routes take no deadline. Async jobs are bounded by
+`XBERG_JOB_TIMEOUT_SECS` instead. `0` removes the deadline.
+
+On the MCP HTTP transport the deadline covers each request to `/mcp` until its response starts. For a call of
+`extract`, `extract_batch` or `cache_warm` it covers only receiving the body; each `extract` or `extract_batch` call,
+including its wait for a slot, then has a deadline of its own.
+
+```bash title="Longer request deadline"
+export XBERG_REQUEST_TIMEOUT_SECS=900
+```
+
+### XBERG_MAX_INPUTS_PER_REQUEST
+
+**Type**: `usize`
+**Default**: `64`
+
+Most inputs one `/v2/extract` or `/v2/extract-async` request, or one MCP `extract_batch` call, may carry. More gets `400`
+over HTTP and an invalid-params error over MCP. `0` removes the limit.
+
+```bash title="Larger batches"
+export XBERG_MAX_INPUTS_PER_REQUEST=256
+```
+
+### XBERG_MAX_QUEUED_JOB_BYTES
+
+**Type**: `usize` (bytes)
+**Default**: `1073741824`
+
+Input bytes that pending and running async jobs may hold together. A job over the limit gets `429`. An empty queue
+accepts a job of any size. `0` removes the limit.
+
+```bash title="Smaller job queue"
+export XBERG_MAX_QUEUED_JOB_BYTES=268435456
+```
+
 ## Extraction Configuration
 
 These variables control document extraction behavior, including OCR, text chunking, and caching.
+
+A variable sets a value in the loaded configuration and never creates a section. A variable whose section is absent is
+ignored with a warning that names both; an invalid value is still an error. The resulting configuration is validated as a
+whole.
+
+| Variables | Section the configuration must have |
+| --- | --- |
+| `XBERG_OCR_LANGUAGE`, `XBERG_OCR_BACKEND`, `XBERG_OCR_MODEL_VERSION`, `XBERG_OCR_MODEL_TIER`, `XBERG_VLM_OCR_MODEL` | `ocr` |
+| `XBERG_CHUNKING_MAX_SIZE`, `XBERG_CHUNKING_OVERLAP`, `XBERG_CHUNKING_TOKENIZER` | `chunking` |
+| `XBERG_VLM_EMBEDDING_MODEL`, `XBERG_EMBEDDING_PLUGIN_NAME` | `chunking.embedding` |
+| `XBERG_TOKEN_REDUCTION_MODE` | `token_reduction` |
+| `XBERG_LLM_MODEL` | `structured_extraction` |
+| `XBERG_LLM_API_KEY`, `XBERG_LLM_BASE_URL` | `structured_extraction` or `ocr.vlm_config` |
+| `XBERG_CSV_DELIMITER`, `XBERG_CSV_COMMENT_PREFIXES` | `csv` |
+
+`XBERG_OCR_TESSDATA_MODEL`, `XBERG_CACHE_ENABLED`, `XBERG_OUTPUT_FORMAT`, `XBERG_DISABLE_OCR` and `XBERG_STRICT_PARSE`
+always apply.
+
+Without an `ocr` section, images embedded in documents are not OCR'd and a PDF goes to the OCR fallback only when it has
+no native text at all. A deployment that set only `XBERG_OCR_LANGUAGE` or `XBERG_OCR_BACKEND` to get that OCR must add
+`[ocr]` to its config file.
 
 ### XBERG_OCR_LANGUAGE
 
@@ -267,6 +443,44 @@ export XBERG_OCR_BACKEND=sceptre
 - **paddleocr**: Fast with good accuracy for many languages
 - **sceptre**: EasyOCR Gen2 CRAFT + CRNN inference through ONNX Runtime on desktop/server and tract on Android/iOS. WebAssembly requires the opt-in Sceptre worker build/API and caller-supplied model bytes.
 
+### XBERG_OCR_MODEL_VERSION
+
+**Type**: `String`
+**Default**: `pp-ocrv6`
+**Valid Values**: `pp-ocrv6`, `pp-ocrv5`
+
+PaddleOCR model generation, `ocr.paddle_ocr_settings.model_version`.
+
+```bash title="PaddleOCR model generation"
+export XBERG_OCR_MODEL_VERSION=pp-ocrv5
+```
+
+### XBERG_OCR_MODEL_TIER
+
+**Type**: `String`
+**Default**: `mobile`
+**Valid Values**: `medium`, `small`, `tiny` for `pp-ocrv6`; `mobile`, `server` for `pp-ocrv5`
+
+PaddleOCR model tier, `ocr.paddle_ocr_settings.model_tier`. With `pp-ocrv6`, `mobile` resolves to `small` and `server`
+to `medium`.
+
+```bash title="PaddleOCR model tier"
+export XBERG_OCR_MODEL_TIER=medium
+```
+
+### XBERG_OCR_TESSDATA_MODEL
+
+**Type**: `String`
+**Default**: `fast`
+**Valid Values**: `fast`, `best`
+
+Tesseract model set. It sets the top-level `tessdata_model`, so it needs no `ocr` section, and it replaces an `ocr`
+section's own `tessdata_model`. This is the one extraction variable `extract` and `batch` apply.
+
+```bash title="Tesseract model set"
+export XBERG_OCR_TESSDATA_MODEL=best
+```
+
 ### XBERG_DISABLE_OCR
 
 **Type**: `Boolean` (`true`/`1` or `false`/`0`, case-insensitive)
@@ -295,7 +509,7 @@ limit trips on a text-like input. When `false`, such input is extracted as plain
 export XBERG_STRICT_PARSE=true
 ```
 
-### XBERG_CHUNKING_MAX_CHARS
+### XBERG_CHUNKING_MAX_SIZE
 
 **Type**: `usize` (positive integer)
 **Default**: `1000` (characters)
@@ -304,21 +518,21 @@ Maximum number of characters per text chunk. Smaller chunks are useful for LLM c
 
 ```bash title="Chunk Size Configuration"
 # Small chunks for token-constrained LLMs
-export XBERG_CHUNKING_MAX_CHARS=512
+export XBERG_CHUNKING_MAX_SIZE=512
 
 # Default: balanced for most use cases
-export XBERG_CHUNKING_MAX_CHARS=1000
+export XBERG_CHUNKING_MAX_SIZE=1000
 
 # Larger chunks for fewer splits
-export XBERG_CHUNKING_MAX_CHARS=2000
+export XBERG_CHUNKING_MAX_SIZE=2000
 
 # Very large chunks for comprehensive context
-export XBERG_CHUNKING_MAX_CHARS=4000
+export XBERG_CHUNKING_MAX_SIZE=4000
 ```
 
-**Validation**: Must be greater than 0. Must be greater than `XBERG_CHUNKING_MAX_OVERLAP`.
+**Validation**: Must be greater than 0. Must be greater than `XBERG_CHUNKING_OVERLAP`.
 
-### XBERG_CHUNKING_MAX_OVERLAP
+### XBERG_CHUNKING_OVERLAP
 
 **Type**: `usize` (non-negative integer)
 **Default**: `200` (characters)
@@ -327,19 +541,19 @@ Character overlap between consecutive chunks. Maintains context across chunk bou
 
 ```bash title="Chunk Overlap Configuration"
 # No overlap (creates discontinuities)
-export XBERG_CHUNKING_MAX_OVERLAP=0
+export XBERG_CHUNKING_OVERLAP=0
 
 # Default: 20% overlap with 1000-char chunks
-export XBERG_CHUNKING_MAX_OVERLAP=200
+export XBERG_CHUNKING_OVERLAP=200
 
 # More overlap: 30% for better context continuity
-export XBERG_CHUNKING_MAX_OVERLAP=300
+export XBERG_CHUNKING_OVERLAP=300
 
 # High overlap for sensitive documents
-export XBERG_CHUNKING_MAX_OVERLAP=500
+export XBERG_CHUNKING_OVERLAP=500
 ```
 
-**Validation**: Must be less than `XBERG_CHUNKING_MAX_CHARS`.
+**Validation**: Must be less than `XBERG_CHUNKING_MAX_SIZE`.
 
 **Example Error**:
 
@@ -361,29 +575,40 @@ export XBERG_CHUNKING_TOKENIZER=bert-base-uncased
 
 **Note**: Requires the `chunking-tokenizers` build feature. Must not be empty.
 
-### XBERG_LAYOUT_PRESET
+### XBERG_CSV_DELIMITER
 
-**Type**: `String`
-**Default**: unset (layout detection off)
-**Valid Values**: `fast`, `accurate`
+**Type**: `String` (one ASCII character)
+**Default**: unset (auto-detected)
 
-Enable layout detection. Setting this variable turns on layout detection; the preset value is accepted for backward compatibility but currently ignored, since only the RT-DETR model is available.
+CSV field delimiter, `csv.delimiter`. TSV input always uses the tab character.
 
-```bash title="Enable Layout Detection"
-export XBERG_LAYOUT_PRESET=accurate
+```bash title="CSV delimiter"
+export XBERG_CSV_DELIMITER=';'
 ```
 
-**Note**: Requires the `layout-detection` build feature.
+### XBERG_CSV_COMMENT_PREFIXES
+
+**Type**: `String` (comma-separated list)
+**Default**: unset (no line is treated as a comment)
+
+Line prefixes that mark a CSV or TSV comment line to skip, `csv.comment_prefixes`. Surrounding whitespace and empty
+entries are dropped, and at least one prefix must remain.
+
+```bash title="CSV comment prefixes"
+export XBERG_CSV_COMMENT_PREFIXES='#,//'
+```
 
 ### XBERG_CACHE_ENABLED
 
 **Type**: `Boolean` (`true` or `false`, case-insensitive)
-**Default**: `true`
+**Default**: `false`
 
-Enable or disable extraction result caching. Cache stores results to avoid reprocessing identical documents.
+Enable or disable extraction result caching. Cache stores results to avoid reprocessing identical documents. The CLI
+`extract` and `batch` commands turn caching on without this variable and do not read it; use `--no-cache` or
+`use_cache = false` in the config file to turn it off there.
 
 ```bash title="Cache Enable/Disable"
-# Enable cache (default, recommended for production)
+# Enable cache
 export XBERG_CACHE_ENABLED=true
 
 # Disable cache (development, testing, or when cache is problematic)
@@ -397,16 +622,17 @@ export XBERG_CACHE_ENABLED=False
 ### XBERG_OUTPUT_FORMAT
 
 **Type**: `String`
-**Default**: `plain`
-**Valid Values**: `plain`, `markdown`, `djot`, `html`
+**Default**: `markdown`
+**Valid Values**: `plain` (alias `text`), `markdown` (alias `md`), `djot`, `html`, `json`, `doctags`, or the name of a
+registered renderer. Names are case-sensitive; a built-in name in another case is rejected.
 
 Controls the text content format of extraction results. Determines how extracted text is formatted in the result output.
 
 ```bash title="Output Format Options"
-# Plain text content only (default)
+# Plain text content only
 export XBERG_OUTPUT_FORMAT=plain
 
-# Markdown formatted output
+# Markdown formatted output (default)
 export XBERG_OUTPUT_FORMAT=markdown
 
 # Djot markup format
@@ -521,6 +747,17 @@ Each root is also searched for Tesseract language packs at `<root>/tessdata/<mod
 
 ```bash title="Share a Read-Only Model Store"
 export XBERG_MODEL_PATH=/usr/share/xberg/models
+```
+
+### XBERG_OFFLINE
+
+**Type**: `Boolean` (`1`, `true`, `yes` or `on`, case-insensitive)
+**Default**: Disabled
+
+Stop model downloads: Hugging Face models, Tesseract language data and the formula-recognition weights. Files that are already cached and verified are used as before; a missing one is an error that names offline mode. `HF_HUB_OFFLINE` and `HUGGINGFACE_HUB_OFFLINE` have the same effect.
+
+```bash title="Disable Model Downloads"
+export XBERG_OFFLINE=1
 ```
 
 ### XBERG_ORT_OPTIMIZED_CACHE
@@ -660,22 +897,27 @@ export XBERG_LLM_MODEL=ollama/llama3
 **Type**: `String`
 **Default**: unset
 
-Xberg-wide API key fallback for LLM-backed features. When set, serves as a fallback for any LLM-backed pipeline feature that doesn't have an explicit `api_key` in its config.
+Xberg-wide API key for LLM-backed features. Which stages receive it, and whether it replaces a configured key, depends
+on the entry point:
 
-**Used by**: VLM OCR, structured extraction, embeddings, NER (LLM backend), redaction (NER), summarisation (abstractive), translation, page classification, and VLM image captions.
+- `extract` and `batch`: an `api_key` set in the config file or inline JSON wins. An unset one takes the content of the
+  `--api-key-file` file, then `XBERG_LLM_API_KEY`. This reaches `ocr.vlm_config`, the `vlm_config` of each
+  `ocr.pipeline` stage, `structured_extraction.llm`, the `chunking.embedding` LLM model, `ner.llm`,
+  `redaction.ner.llm`, `summarization.llm`, `translation.llm`, `page_classification.llm`, `chunk_classification.llm`,
+  `captioning.llm` and `image_classification.llm`. The per-file sections of `batch --file-configs` take the same key.
+- `embed --provider llm`: the variable is used when `--api-key-file` is absent.
+- `serve`, `mcp` and `doctor`: the variable replaces the `api_key` of `structured_extraction.llm` and `ocr.vlm_config`,
+  including one from the config file. It reaches no other LLM stage.
 
-**Precedence** (highest to lowest):
+Any LLM stage not listed for an entry point needs `api_key` in its config or the provider's own variable.
 
-1. Explicit `api_key` field in the relevant config (`LlmConfig.api_key`, `OcrConfig.vlm_config.api_key`, etc.)
-2. Config file's `api_key` (loaded before CLI processing)
-3. CLI flag `--api-key`
-4. `XBERG_LLM_API_KEY` env var (this entry — Xberg-wide fallback for any LLM feature)
-5. Per-provider env var (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, …) — resolved inside liter-llm
+An LLM config still without a key falls back to the provider's own variable (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`GOOGLE_API_KEY`, …), resolved inside liter-llm.
 
 **Local providers** (Ollama, LM Studio, vLLM, llama.cpp, LocalAI, llamafile) skip every API-key lookup.
 
 ```bash title="LLM API Key Configuration"
-# Set Xberg-wide fallback (used for any LLM feature without explicit api_key)
+# Set the Xberg-wide key (the stages it reaches depend on the command)
 export XBERG_LLM_API_KEY=sk-...
 
 # Or use provider-standard env vars (higher precedence within liter-llm fallback chain)
@@ -748,7 +990,7 @@ export XBERG_EMBEDDING_PLUGIN_NAME=my-embedder
 | Variable                        | Description                                        | Example                         |
 | ------------------------------- | -------------------------------------------------- | ------------------------------- |
 | `XBERG_LLM_MODEL`           | Default LLM model for structured extraction        | `openai/gpt-4o-mini`            |
-| `XBERG_LLM_API_KEY`         | API key for structured extraction LLM provider     | `sk-...`                        |
+| `XBERG_LLM_API_KEY`         | Xberg-wide API key for LLM stages (see above for which stages each command reaches)| `sk-...`                        |
 | `XBERG_LLM_BASE_URL`        | Custom base URL for structured extraction provider | `https://api.example.com`       |
 | `XBERG_VLM_OCR_MODEL`       | VLM model for vision-based OCR                     | `openai/gpt-4o`                 |
 | `XBERG_VLM_EMBEDDING_MODEL` | LLM model for provider-hosted embeddings           | `openai/text-embedding-3-small` |
@@ -796,11 +1038,13 @@ version: "3.8"
 services:
   xberg:
     image: xberg:latest
+    command: serve # without --host and --port, so XBERG_HOST and XBERG_PORT apply
     ports:
-      - "3000:3000"
+      - "3000:8000" # the image healthcheck probes port 8000 inside the container
     environment:
       XBERG_HOST: "0.0.0.0"
-      XBERG_PORT: "3000"
+      XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN}"
+      XBERG_PORT: "8000"
       XBERG_OCR_LANGUAGE: "eng"
       XBERG_CACHE_ENABLED: "true"
 ```
@@ -812,12 +1056,15 @@ version: "3.8"
 services:
   xberg:
     image: xberg:latest
+    command: serve # without --host and --port, so XBERG_HOST and XBERG_PORT apply
     ports:
       - "8000:8000"
     volumes:
       - xberg_cache:/data/cache
     environment:
+      # OCR, chunking and token reduction variables apply only to sections the mounted config file has.
       XBERG_HOST: "0.0.0.0"
+      XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN}"
       XBERG_PORT: "8000"
       XBERG_CORS_ORIGINS: "https://app.example.com, https://admin.example.com"
       XBERG_MAX_REQUEST_BODY_BYTES: "209715200" # 200 MB
@@ -825,8 +1072,8 @@ services:
       XBERG_CACHE_DIR: "/data/cache"
       XBERG_OCR_LANGUAGE: "eng"
       XBERG_OCR_BACKEND: "tesseract"
-      XBERG_CHUNKING_MAX_CHARS: "2000"
-      XBERG_CHUNKING_MAX_OVERLAP: "300"
+      XBERG_CHUNKING_MAX_SIZE: "2000"
+      XBERG_CHUNKING_OVERLAP: "300"
       XBERG_TOKEN_REDUCTION_MODE: "moderate"
 
 volumes:
@@ -841,10 +1088,13 @@ version: "3.8"
 services:
   xberg:
     image: xberg:latest
+    command: serve # without --host and --port, so XBERG_HOST and XBERG_PORT apply
     ports:
       - "8000:8000"
     environment:
+      # The OCR variables apply only when the server's config file has an [ocr] table.
       XBERG_HOST: "0.0.0.0"
+      XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN}"
       XBERG_PORT: "8000"
       XBERG_OCR_BACKEND: "paddleocr" # Fast multilingual OCR
       XBERG_OCR_LANGUAGE: "fra" # French
@@ -858,10 +1108,12 @@ version: "3.8"
 services:
   xberg:
     image: xberg:latest
+    command: serve # without --host and --port, so XBERG_HOST and XBERG_PORT apply
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000" # reachable from this machine only
     environment:
-      XBERG_HOST: "127.0.0.1"
+      XBERG_HOST: "0.0.0.0"
+      XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN}"
       XBERG_PORT: "8000"
       XBERG_CACHE_ENABLED: "false" # Disable for fresh testing
       XBERG_CI_DEBUG: "1" # Enable debug output
@@ -871,13 +1123,14 @@ services:
 
 ## Environment Variable Loading Order
 
-Xberg applies environment variables in this order:
+In the Rust library no variable is read into a config until you call `apply_env_overrides()`. `serve`, `mcp` and
+`doctor` call it in this order:
 
-1. Load configuration file (TOML/YAML/JSON) if specified
-2. Parse environment variables using `apply_env_overrides()`
-3. Validate all settings
+1. Load the configuration file (TOML/YAML/JSON)
+2. Apply the environment variables with `apply_env_overrides()`
+3. Validate the result
 
-This ensures environment variables always win over file configuration:
+A variable therefore wins over the file:
 
 ```rust title="Rust - Applying Environment Overrides"
 let mut config = ExtractionConfig::from_file("xberg.toml")?;
@@ -895,7 +1148,7 @@ Combine files with environment overrides for flexibility:
 # Override specific values for this deployment
 export XBERG_OCR_LANGUAGE=deu
 export XBERG_CACHE_DIR=/mnt/cache
-xberg --config xberg.toml
+xberg serve --config xberg.toml
 ```
 
 ### Shell Script Initialization
@@ -906,16 +1159,18 @@ xberg --config xberg.toml
 
 if [ "$ENVIRONMENT" = "production" ]; then
   export XBERG_HOST="0.0.0.0"
+  export XBERG_API_TOKEN="${XBERG_API_TOKEN:?set XBERG_API_TOKEN}"
   export XBERG_CORS_ORIGINS="https://app.example.com"
   export XBERG_CACHE_ENABLED="true"
   export XBERG_MAX_REQUEST_BODY_BYTES=$((200 * 1048576))
+  export XBERG_MAX_MULTIPART_FIELD_BYTES=$((200 * 1048576))
 elif [ "$ENVIRONMENT" = "development" ]; then
   export XBERG_HOST="127.0.0.1"
   export XBERG_CACHE_ENABLED="false"
   export XBERG_CI_DEBUG="1"
 fi
 
-xberg
+xberg serve
 ```
 
 ### Container Environment Block
@@ -923,6 +1178,7 @@ xberg
 ```yaml title="container-env.yaml"
 environment:
   XBERG_HOST: "0.0.0.0"
+  XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN}"
   XBERG_PORT: "8000"
   XBERG_CORS_ORIGINS: "https://api.example.com"
   XBERG_CACHE_DIR: "/data/cache"
@@ -976,7 +1232,9 @@ A file found in steps 2 and 3 is loaded only if it and its directory are owned b
 **Default**: unset (uses the configured or auto-selected provider)
 **Valid Values**: `cpu`, `coreml`, `cuda`, `tensorrt`, `auto`
 
-Force the ONNX Runtime execution provider across every ORT subsystem (layout detection, embeddings, PaddleOCR, reranker, auto-rotate, transcription). Overrides the configured provider, so operators can switch or A/B an EP without a recompile.
+Force the ONNX Runtime execution provider across these ORT subsystems (layout detection, embeddings, PaddleOCR, reranker, auto-rotate, transcription, formula recognition, GLiNER NER, local classification, local captioning). Overrides the configured provider, so operators can switch or A/B an EP without a recompile.
+
+An unset or blank value means no override. The value is matched without regard to case or surrounding space. For the subsystems listed above, any other unrecognised value is an error when a model session is built; the Sceptre OCR models do not read this variable.
 
 ```bash title="Force Execution Provider"
 # Force CPU

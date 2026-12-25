@@ -122,22 +122,12 @@ fn choice_form() -> Vec<u8> {
 }
 
 #[test]
-fn fdf_and_xfdf_export_choice_export_values_not_display_text() {
-    let pdf = choice_form();
-    let dir = tempfile::tempdir().expect("tempdir");
-    let doc = PdfDocument::from_bytes(pdf).expect("parse");
+fn choice_value_is_the_first_display_text_for_its_export_value() {
+    let doc = PdfDocument::from_bytes(choice_form()).expect("parse");
     assert_eq!(
         FormExtractor::extract_fields(&doc).expect("fields")[0].value,
         FieldValue::Text("Green".to_string())
     );
-    let fdf = dir.path().join("out.fdf");
-    let xfdf = dir.path().join("out.xfdf");
-    FormExtractor::export_fdf(&doc, &fdf).expect("fdf");
-    FormExtractor::export_xfdf(&doc, &xfdf).expect("xfdf");
-    let fdf = String::from_utf8_lossy(&std::fs::read(fdf).unwrap()).into_owned();
-    let xfdf = std::fs::read_to_string(xfdf).unwrap();
-    assert!(fdf.contains("(g)") && !fdf.contains("Green"), "fdf: {fdf}");
-    assert!(xfdf.contains(">g<") && !xfdf.contains("Green"), "xfdf: {xfdf}");
 }
 
 #[test]

@@ -2228,7 +2228,7 @@ fn binding_reaches_across(axis: &str, font: &str, gap: f32) -> bool {
         .collect();
     let by_base = [&pieces[2], &pieces[0], &pieces[1]];
     let prose = [&pieces[3]];
-    let binding = RowBinding::of(&pieces[1], &by_base, &prose, 10.0).expect("the script hangs on y");
+    let binding = RowBinding::of(&pieces[1], &by_base, &prose).expect("the script hangs on y");
     binding.reaches(&pieces[2], &by_base, &prose)
 }
 
@@ -2454,5 +2454,30 @@ fn should_space_one_glyph_words_and_numbers_beside_words() {
         assert_eq!(rewritten_row(&row), [tex], "{text} as runs");
         let width = text.chars().count() as f32 * 5.0;
         assert_eq!(rewritten_row(&[(text, 10.0, 100.0, width)]), [tex], "{text} as one run");
+    }
+}
+
+/// A set difference and a relation drawn with ASCII slots, each before a letter.
+#[test]
+fn should_keep_a_letter_apart_from_a_backslash_or_tilde_command() {
+    for (sign, command) in [("\\", "\\backslash"), ("~", "\\sim")] {
+        let spans = [
+            span("where", "CMR10", 10.0, 40.0, 25.0, 700.0),
+            span("R", "CMMI10", 10.0, 72.0, 7.0, 700.0),
+            span(sign, "CMSY10", 10.0, 82.0, 5.0, 700.0),
+            span("U", "CMMI10", 10.0, 90.0, 7.0, 700.0),
+            span("is a closed set of the plane.", "CMR10", 10.0, 101.0, 130.0, 700.0),
+        ];
+
+        let rewritten = rewrite_math_spans(&spans).expect("the run is math");
+
+        assert_eq!(
+            texts(&rewritten),
+            [
+                "where",
+                format!("$R{command} U$").as_str(),
+                "is a closed set of the plane."
+            ]
+        );
     }
 }

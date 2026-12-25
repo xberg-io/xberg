@@ -4,14 +4,8 @@
 mod common;
 
 use common::build_pdf_from_objects;
-use std::collections::HashMap;
-use std::sync::Arc;
-use xberg_native_pdf::fonts::FontInfo;
-use xberg_native_pdf::object::Object;
+use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::rendering::{RenderOptions, render_page, render_separations};
-use xberg_native_pdf::{
-    FontInfoMetrics, PdfDocument, RedactionOptions, RedactionRegion, RegionSet, redact_content_stream,
-};
 
 /// Font 5 reads `ABC` as `XYZ`, font 7 as `PQR`.
 fn helvetica(id: u32, letters: &str) -> (u32, String) {
@@ -136,84 +130,6 @@ fn small_text_probe_takes_a_font_selected_only_by_ext_g_state() {
     assert!(!probe(format!("/GS0 gs BT 20 60 Td ({text}) Tj ET"), "/ca 1"));
 }
 
-/// The fonts of the `/Font` entry of `resources`, loaded.
-fn page_fonts(doc: &PdfDocument, resources: &Object) -> HashMap<String, Arc<FontInfo>> {
-    resources
-        .as_dict()
-        .and_then(|resources| resources.get("Font"))
-        .and_then(|fonts| fonts.as_dict().cloned())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(name, font)| (name, doc.get_or_load_font_for_rendering(&font).expect("font loads")))
-        .collect()
-}
-
-/// Redacts a box over the last glyph of `SECRET` as the extractor places it, and returns the
-/// number of glyphs removed and the rewritten stream.
-fn redact_last_glyph(content: &str, resources: &str) -> (usize, String) {
-    // Font 7 advances twice as far as font 5, so measuring with the wrong one moves the box.
-    let font = |advance: u32| {
-        format!(
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding \
-             /FirstChar 32 /LastChar 90 /Widths [{}] >>",
-            vec![advance.to_string(); 59].join(" ")
-        )
-    };
-    let doc = open(page(content, resources, vec![(5, font(500)), (7, font(1000))]));
-    let chars = doc.extract_chars(0).expect("chars extract");
-    let last = chars.iter().rfind(|c| c.char == 'T').expect("the word ends in T");
-    let mut regions = RegionSet::new(0);
-    regions.push(RedactionRegion::from_rect(
-        last.bbox.x + last.bbox.width * 0.5,
-        last.bbox.y,
-        last.bbox.x + last.bbox.width * 0.6,
-        last.bbox.y + last.bbox.height,
-        None,
-    ));
-    let resources = doc.get_page_resources(0).expect("page resources");
-    let metrics = FontInfoMetrics::new(page_fonts(&doc, &resources)).with_ext_g_states(&doc, &resources);
-    let (out, report) = redact_content_stream(content.as_bytes(), &regions, &RedactionOptions::default(), &metrics)
-        .expect("redaction runs");
-    (report.glyphs_removed, String::from_utf8_lossy(&out).into_owned())
-}
-
-#[test]
-fn redaction_measures_glyphs_with_the_ext_g_state_font() {
-    let states = "/ExtGState << /GS0 << /Font [5 0 R 24] >> >>";
-    let with_f1 = format!("/Font << /F1 7 0 R >> {states}");
-    for (content, resources) in [
-        ("/GS0 gs BT 20 100 Td (SECRET) Tj ET", states),
-        ("BT /F1 1 Tf ET /GS0 gs BT 20 100 Td (SECRET) Tj ET", with_f1.as_str()),
-    ] {
-        let (removed, out) = redact_last_glyph(content, resources);
-        assert_eq!(removed, 1, "{content}: {out}");
-        assert!(out.contains("(SECRE)"), "{content}: {out}");
-    }
-}
-
-#[test]
-fn redaction_restores_the_font_an_ext_g_state_replaced_inside_q() {
-    let resources = "/Font << /F1 7 0 R >> /ExtGState << /GS0 << /Font [5 0 R 1] >> >>";
-    let content = "BT /F1 24 Tf ET q /GS0 gs Q BT 20 100 Td (SECRET) Tj ET";
-    let (removed, out) = redact_last_glyph(content, resources);
-    assert_eq!(removed, 1, "{out}");
-    assert!(out.contains("(SECRE)"), "{out}");
-}
-
-#[test]
-fn redaction_refuses_a_stream_that_nests_q_past_the_text_state_stack() {
-    let resources = "/Font << /F1 7 0 R >>";
-    let content = format!("{}BT /F1 12 Tf 20 100 Td (SECRET) Tj ET", "q ".repeat(257));
-    let doc = open(page(&content, resources, vec![helvetica(7, "/P /Q /R")]));
-    let mut regions = RegionSet::new(0);
-    regions.push(RedactionRegion::from_rect(0.0, 0.0, 200.0, 150.0, None));
-    let page_resources = doc.get_page_resources(0).expect("page resources");
-    let metrics = FontInfoMetrics::new(page_fonts(&doc, &page_resources));
-    let error = redact_content_stream(content.as_bytes(), &regions, &RedactionOptions::default(), &metrics)
-        .expect_err("a stream nesting q 257 deep is refused, not redacted");
-    assert!(error.to_string().contains("nests q too deeply"), "{error}");
-}
-
 /// `content` with enough path painting at the marker `|` to take the large-stream path.
 fn padded(content: &str) -> (String, String) {
     let filler: String = (0..14_000)
@@ -255,28 +171,6 @@ fn a_large_stream_keeps_the_marked_content_scope_of_a_region_when_a_font_stands_
     let (small, large) = padded(&content);
     assert_eq!(words(two_font_page(&small, 12)), "replacement");
     assert_eq!(words(two_font_page(&large, 12)), "replacement");
-}
-
-#[test]
-fn redaction_refuses_a_type3_font_whose_matrix_the_metrics_cannot_represent() {
-    let type3 = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 10 10] /FontMatrix [1 0 0 1 0 0] \
-                 /CharProcs << >> /Encoding << /Type /Encoding /Differences [65 /A /B] >> \
-                 /FirstChar 65 /LastChar 66 /Widths [10 10] >>";
-    for (content, resources) in [
-        (
-            "/GS0 gs BT 100 100 Td (AB) Tj ET",
-            "/ExtGState << /GS0 << /Font [5 0 R 1] >> >>",
-        ),
-        ("BT /F1 1 Tf 100 100 Td (AB) Tj ET", "/Font << /F1 5 0 R >>"),
-    ] {
-        let doc = open(page(content, resources, vec![(5, type3.to_string())]));
-        let resources = doc.get_page_resources(0).expect("page resources");
-        let metrics = FontInfoMetrics::new(page_fonts(&doc, &resources)).with_ext_g_states(&doc, &resources);
-        let mut regions = RegionSet::new(0);
-        regions.push(RedactionRegion::from_rect(110.0, 99.0, 120.0, 101.0, None));
-        let result = redact_content_stream(content.as_bytes(), &regions, &RedactionOptions::default(), &metrics);
-        assert!(result.is_err(), "{content}: {result:?}");
-    }
 }
 
 #[test]

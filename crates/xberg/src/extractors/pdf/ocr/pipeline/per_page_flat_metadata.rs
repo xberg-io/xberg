@@ -6,6 +6,7 @@ use crate::ocr_metadata_keys::{
     OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
 };
 use crate::types::internal::InternalDocument;
+use crate::types::metadata_keys;
 
 const ORIENTATION_KEYS: [&str; 5] = [
     OCR_AUTO_ROTATED_METADATA_KEY,
@@ -41,7 +42,7 @@ pub(super) fn lift(document: &mut InternalDocument, structured_pages: &ahash::AH
         document
             .metadata
             .additional
-            .insert("psm".into(), serde_json::Value::String(psm.to_string()));
+            .insert(metadata_keys::PSM.into(), serde_json::Value::String(psm.to_string()));
     }
     if let Some(read) = page.and_then(|page| structured_pages.get(&page)) {
         for key in ORIENTATION_KEYS {

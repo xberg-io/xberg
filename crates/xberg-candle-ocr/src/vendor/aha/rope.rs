@@ -7,23 +7,27 @@
 //! - [`compute_default_rope_parameters`] — inverse-frequency schedule
 //! - [`rotate_half`] — split-half rotation helper
 //! - [`apply_rotary_pos_emb`] — standard rotate-half RoPE (Qwen2)
-//! - [`apply_rotary_pos_emb_vision`] — vision-tower RoPE (PaddleOCR-VL vision)
 //! - [`apply_rotary_pos_emb_roformer`] — complex-domain RoPE (common modules)
-//! - [`RoPE`] — 1-D RoPE with optional repeat-interleave variant
+//! - [`RoPE`] — 1-D RoPE
 //! - [`Qwen2_5VLTextRotaryEmbedding`] — M-RoPE for PaddleOCR-VL text decoder
 //! - [`Qwen2_5VisionRotaryEmbedding`] — 2-D RoPE for PaddleOCR-VL vision tower
 //!
 //! The helper function `split_tensor` from `aha::utils::tensor_utils` is
 //! inlined here because it is consumed only internally.
 
-use candle_core::{D, DType, Device, IndexOp, Tensor};
+#[cfg(feature = "paddleocr-vl")]
+use candle_core::IndexOp;
+use candle_core::{D, DType, Device, Tensor};
 
-use crate::error::{CandleOcrError, Result};
+#[cfg(feature = "paddleocr-vl")]
+use crate::error::CandleOcrError;
+use crate::error::Result;
 
 // ---------------------------------------------------------------------------
 // Internal tensor helpers (inlined from aha::utils::tensor_utils)
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "paddleocr-vl")]
 /// Split tensor `t` along `dim` into consecutive slices of sizes `splits`.
 fn split_tensor(t: &Tensor, splits: &[usize], dim: usize) -> Result<Vec<Tensor>> {
     let mut results: Vec<Tensor> = Vec::with_capacity(splits.len());
@@ -109,18 +113,7 @@ pub fn apply_rotary_pos_emb(
     Ok((q_embed, k_embed))
 }
 
-/// Vision-tower RoPE for PaddleOCR-VL.
-///
-/// `cos`/`sin` are `(seq_len, head_dim)`; a head axis is inserted to give
-/// `(seq_len, 1, head_dim)` before broadcast multiplication.
-pub fn apply_rotary_pos_emb_vision(q: &Tensor, k: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<(Tensor, Tensor)> {
-    let cos = cos.unsqueeze(D::Minus2)?.to_dtype(q.dtype())?;
-    let sin = sin.unsqueeze(D::Minus2)?.to_dtype(q.dtype())?;
-    let q_embed = q.broadcast_mul(&cos)?.add(&rotate_half(q)?.broadcast_mul(&sin)?)?;
-    let k_embed = k.broadcast_mul(&cos)?.add(&rotate_half(k)?.broadcast_mul(&sin)?)?;
-    Ok((q_embed, k_embed))
-}
-
+#[cfg(feature = "deepseek-ocr")]
 /// Complex-domain (RoFormer-style) RoPE application.
 ///
 /// Decomposes the last dimension into real/imaginary interleaved pairs and
@@ -160,6 +153,7 @@ pub fn apply_rotary_pos_emb_roformer(q: &Tensor, k: &Tensor, cos: &Tensor, sin: 
 // 1-D RoPE struct
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "deepseek-ocr")]
 /// Standard 1-D RoPE embedding.
 ///
 /// Used by Qwen2 (`RoPE::forward`) and the DeepSeek-OCR text decoder.
@@ -169,12 +163,13 @@ pub struct RoPE {
     inv_freq: Tensor,
 }
 
+#[cfg(feature = "deepseek-ocr")]
 impl RoPE {
     /// Construct a `RoPE` for the given `dim` and `theta_base`.
     ///
     /// # Errors
     ///
-    /// Returns [`CandleOcrError::Candle`] if tensor allocation fails.
+    /// Returns [`crate::error::CandleOcrError::Candle`] if tensor allocation fails.
     pub fn new(dim: usize, theta_base: f32, device: &Device) -> Result<Self> {
         let inv_freq = compute_default_rope_parameters(dim, theta_base);
         let inv_freq = Tensor::from_slice(&inv_freq, (1, inv_freq.len()), device)?;
@@ -186,7 +181,7 @@ impl RoPE {
     ///
     /// # Errors
     ///
-    /// Returns [`CandleOcrError::Candle`] on tensor operation failure.
+    /// Returns [`crate::error::CandleOcrError::Candle`] on tensor operation failure.
     pub fn forward(&self, seqlen_offset: usize, seq_len: usize, device: &Device) -> Result<(Tensor, Tensor)> {
         let positions = Tensor::arange(
             seqlen_offset as f32,
@@ -200,49 +195,13 @@ impl RoPE {
             .to_device(device)?;
         Ok((emb.cos()?, emb.sin()?))
     }
-
-    /// Variant that uses `repeat_interleave(2)` layout instead of the
-    /// `cat(freqs, freqs)` layout — required by some interleaved attention
-    /// kernels.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`CandleOcrError::Candle`] on tensor operation failure.
-    pub fn forward_repeat_interleave(
-        &self,
-        seqlen_offset: usize,
-        seq_len: usize,
-        device: &Device,
-    ) -> Result<(Tensor, Tensor)> {
-        let positions = Tensor::arange(
-            seqlen_offset as f32,
-            (seqlen_offset + seq_len) as f32,
-            self.inv_freq.device(),
-        )?
-        .reshape((seq_len, 1))?;
-        let freqs = positions.matmul(&self.inv_freq)?;
-        let cos = freqs
-            .cos()?
-            .unsqueeze(D::Minus1)?
-            .repeat((1, 1, 2))?
-            .flatten_from(D::Minus2)?
-            .contiguous()?
-            .to_device(device)?;
-        let sin = freqs
-            .sin()?
-            .unsqueeze(D::Minus1)?
-            .repeat((1, 1, 2))?
-            .flatten_from(D::Minus2)?
-            .contiguous()?
-            .to_device(device)?;
-        Ok((cos, sin))
-    }
 }
 
 // ---------------------------------------------------------------------------
 // Qwen2.5-VL text-decoder M-RoPE
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "paddleocr-vl")]
 /// M-RoPE embedding for the Qwen2.5-VL **text decoder**, used by
 /// PaddleOCR-VL 1.5.
 ///
@@ -255,6 +214,7 @@ pub struct Qwen2_5VLTextRotaryEmbedding {
     inv_freq: Vec<f32>,
 }
 
+#[cfg(feature = "paddleocr-vl")]
 #[allow(non_camel_case_types)]
 impl Qwen2_5VLTextRotaryEmbedding {
     /// Create an embedding for the given `dim` and `theta_base`.
@@ -271,7 +231,7 @@ impl Qwen2_5VLTextRotaryEmbedding {
     ///
     /// # Errors
     ///
-    /// Returns [`CandleOcrError::Candle`] on tensor operation failure.
+    /// Returns [`crate::error::CandleOcrError::Candle`] on tensor operation failure.
     pub fn forward(&self, position_ids: &Tensor, dtype: DType, mrope_section: Vec<usize>) -> Result<(Tensor, Tensor)> {
         // (3, bs, seq_len) -> (3, bs, 1, seq_len)
         let position_ids_expanded = position_ids.unsqueeze(D::Minus2)?.to_dtype(DType::F32)?.contiguous()?;
@@ -322,6 +282,7 @@ impl Qwen2_5VLTextRotaryEmbedding {
 // Qwen2.5-VL vision-tower 2-D RoPE
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "paddleocr-vl")]
 /// 2-D RoPE for the Qwen2.5-VL **vision tower**, used by PaddleOCR-VL 1.5.
 ///
 /// Produces a frequency tensor for a 1-D grid; callers concatenate height
@@ -332,6 +293,7 @@ pub struct Qwen2_5VisionRotaryEmbedding {
     inv_freq: Vec<f32>,
 }
 
+#[cfg(feature = "paddleocr-vl")]
 #[allow(non_camel_case_types)]
 impl Qwen2_5VisionRotaryEmbedding {
     /// Create an embedding for the given `dim` (per-axis; total head_dim is
@@ -348,7 +310,7 @@ impl Qwen2_5VisionRotaryEmbedding {
     ///
     /// # Errors
     ///
-    /// Returns [`CandleOcrError::Candle`] on tensor operation failure.
+    /// Returns [`crate::error::CandleOcrError::Candle`] on tensor operation failure.
     pub fn forward(&self, seqlen: usize, device: &Device) -> Result<Tensor> {
         let seq = Tensor::arange(0.0_f32, seqlen as f32, device)?.reshape((seqlen, 1))?;
         let inv_freq = Tensor::from_vec(self.inv_freq.clone(), (1, self.inv_freq.len()), device)?;

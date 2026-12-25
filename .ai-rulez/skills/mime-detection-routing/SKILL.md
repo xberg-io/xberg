@@ -27,7 +27,7 @@ Policy -> content and/or extension evidence -> validate_mime_type -> registry.ge
 | --- | --- | --- |
 | `detect_mime_type(path, check_exists: bool)` | `core/mime.rs` | **Path-based only** — never reads bytes. Lowercased extension → `EXT_TO_MIME`, then tree-sitter extension detection (feature `tree-sitter`), then `mime_guess::from_path`. `check_exists` gates a file-existence check, not content inspection. |
 | `detect_mime_type_from_bytes(bytes)` | `core/mime.rs` | Magic-number detection via the `infer` crate. The only content-sniffing entry point. |
-| `validate_mime_type(mime)` | `core/mime.rs` | Parses the media type, matches its case-insensitive essence against `SUPPORTED_MIME_TYPES`, and returns the registered MIME spelling. Parameters such as `charset` do not affect extractor routing. It does **not** consult the extractor registry. |
+| `validate_mime_type(mime)` | `core/mime.rs` | Parses the media type, matches its case-insensitive essence against `SUPPORTED_MIME_TYPES`, and returns the canonical type, also for an alias (`canonical_mime_type`). Parameters such as `charset` do not affect extractor routing. It does **not** consult the extractor registry. |
 
 ## The FORMATS registry is the single source of truth
 
@@ -35,7 +35,7 @@ Policy -> content and/or extension evidence -> validate_mime_type -> registry.ge
 `EXT_TO_MIME` and `SUPPORTED_MIME_TYPES` are `LazyLock`s **derived** from it by iteration —
 there is no `m.insert` call site to add to, and hand-editing either is impossible.
 
-The full registry publishes 106 formats, 140 unique extensions, and 53 aliases, verified by
+Xberg's full registry publishes 127 formats, 158 unique file extensions, and 66 aliases, verified by
 `scripts/sync_supported_counts.py verify`. The published count constants describe that static
 registry; runtime availability is its intersection with registered extractors. Extension lookup is
 case-insensitive (the extension is lowercased before the map hit).

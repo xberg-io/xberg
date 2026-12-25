@@ -5,10 +5,12 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use super::formats::OutputFormat;
-use crate::core::config_validation::validate_ocr_backend;
+use crate::core::config_validation::validate_ocr_backend_in;
 use crate::error::XbergError;
+use crate::plugins::set::{PluginSet, default_plugin_set};
 use crate::types::OcrElementConfig;
 
 mod wire;
@@ -741,6 +743,21 @@ fn default_priority() -> u32 {
     100
 }
 
+impl Default for OcrPipelineStage {
+    /// A Tesseract stage with the default priority and no overrides.
+    fn default() -> Self {
+        Self {
+            backend: default_tesseract_backend(),
+            priority: default_priority(),
+            language: None,
+            tesseract_config: None,
+            paddle_ocr_settings: None,
+            vlm_config: None,
+            backend_options: None,
+        }
+    }
+}
+
 /// Selection policy for a pipeline's best-effort fallback: which stage's result to
 /// return when no stage clears `quality_thresholds.pipeline_min_quality`.
 ///
@@ -803,8 +820,11 @@ pub struct OcrPipelineConfig {
 /// - [`VlmFallbackPolicy::Always`] — skips the classical backend and sends every page
 ///   to the VLM.
 ///
-/// When [`OcrConfig::pipeline`] is explicitly set, `vlm_fallback` is ignored — the
-/// explicit pipeline takes precedence.
+/// Beside an explicit [`OcrConfig::pipeline`], page OCR runs the pipeline's stages alone and no
+/// stage is synthesised from this policy; add a `vlm` stage to send pages to a VLM. The policy
+/// still applies to PDF layout regions: other than `Disabled`, with [`OcrConfig::vlm_config`] set,
+/// layout detection on and `layout.vlm_regions` unset, it sends picture, table and unclassified
+/// regions to the VLM.
 ///
 /// # Errors
 ///
@@ -1288,14 +1308,12 @@ impl std::fmt::Display for TessdataModel {
 }
 
 impl std::str::FromStr for TessdataModel {
-    type Err = String;
+    type Err = XbergError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "fast" => Ok(Self::Fast),
-            "best" => Ok(Self::Best),
-            other => Err(format!("Invalid tessdata model '{other}'. Must be 'fast' or 'best'")),
-        }
+        crate::core::config::formats::parse_serde_name(value, || {
+            format!("Invalid tessdata model '{value}'. Must be 'fast' or 'best'")
+        })
     }
 }
 
@@ -1375,10 +1393,10 @@ pub struct OcrConfig {
     /// preprocessing flags, inference batch size).
     ///
     /// **Scope:** when `pipeline` is `None`, this value is propagated to the
-    /// primary stage of the auto-constructed pipeline. When `pipeline` is
-    /// explicitly set, this field has **no effect** — the caller must set
-    /// `OcrPipelineStage.backend_options` directly on the relevant stage(s)
-    /// instead.
+    /// primary stage of the auto-constructed pipeline. Next to an explicit
+    /// `pipeline`, only the document-level keys `source_dpi` and
+    /// `source_region_max_calls` are accepted; set every other key in
+    /// `OcrPipelineStage.backend_options` on the relevant stage(s).
     ///
     /// Example:
     /// ```json
@@ -1431,8 +1449,9 @@ pub struct OcrConfig {
     ///   `quality_threshold` mapped onto [`OcrQualityThresholds::pipeline_min_quality`].
     /// - [`VlmFallbackPolicy::Always`] → `[vlm_stage]` only.
     ///
-    /// Requires [`OcrConfig::vlm_config`] to be `Some` when not `Disabled`.
-    /// When [`OcrConfig::pipeline`] is explicitly set, this field is ignored.
+    /// Without a pipeline, a policy other than `Disabled` requires [`OcrConfig::vlm_config`].
+    /// Beside an explicit [`OcrConfig::pipeline`], page OCR ignores it (add a `vlm` stage
+    /// instead), but it still selects PDF layout regions for the VLM.
     #[serde(default)]
     pub vlm_fallback: VlmFallbackPolicy,
 
@@ -1663,6 +1682,26 @@ impl OcrConfig {
         Ok(())
     }
 
+    fn reject_options_a_pipeline_ignores(&self) -> Result<(), XbergError> {
+        // The image and PDF routes read these from the document config, not from a stage.
+        const DOCUMENT_LEVEL_OPTIONS: [&str; 2] = [SOURCE_DPI_BACKEND_OPTION, "source_region_max_calls"];
+        let only_document_level = |options: &serde_json::Value| {
+            options
+                .as_object()
+                .is_some_and(|fields| fields.keys().all(|key| DOCUMENT_LEVEL_OPTIONS.contains(&key.as_str())))
+        };
+        if self
+            .backend_options
+            .as_ref()
+            .is_some_and(|options| !only_document_level(options))
+        {
+            return Err(XbergError::validation(
+                "ocr.backend_options is ignored when ocr.pipeline is set; set ocr.pipeline.stages[].backend_options",
+            ));
+        }
+        Ok(())
+    }
+
     /// Validates that the configured backend is supported.
     ///
     /// This method checks that the backend name is one of the supported OCR backends:
@@ -1682,14 +1721,32 @@ impl OcrConfig {
     /// `language` override) as an ISO 639 code, and the `vlm_fallback` quality threshold as a
     /// `[0.0, 1.0]` confidence value. OCR quality thresholds are validated against their
     /// documented numeric domains. Blank language entries are tolerated here (they are
-    /// filtered out by [`Self::effective_languages`] and fall back to the default language),
-    /// but a non-blank, unrecognized code is rejected.
+    /// filtered out and fall back to the default language), but a non-blank, unrecognized code
+    /// is rejected.
     ///
     /// When `vlm_fallback` is not `Disabled` and no explicit `pipeline` is set,
     /// `vlm_config` must be `Some`. A missing `vlm_config` in that case is a
     /// configuration error detected here, not at runtime.
-    pub(crate) fn validate(&self) -> Result<(), XbergError> {
-        validate_ocr_backend(&self.backend)?;
+    ///
+    /// With an explicit `pipeline`, a top-level `backend_options` that is not an object of
+    /// document-level keys (`source_dpi`, `source_region_max_calls`) is an error, because
+    /// nothing reads the rest. `vlm_fallback` is accepted: page OCR ignores it there, but it
+    /// still selects PDF layout regions.
+    ///
+    /// A backend name that is not built in must be registered in the default plugin set, the one
+    /// `register_ocr_backend` fills.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error naming the first setting that fails one of these checks.
+    #[cfg_attr(alef, alef(skip))]
+    pub fn validate(&self) -> Result<(), XbergError> {
+        self.validate_in(default_plugin_set())
+    }
+
+    /// [`OcrConfig::validate`] against the backends of `plugins`.
+    pub(crate) fn validate_in(&self, plugins: &Arc<PluginSet>) -> Result<(), XbergError> {
+        validate_ocr_backend_in(&self.backend, plugins)?;
         crate::core::config_validation::validate_vlm_backend_config(&self.backend, self.vlm_config.as_ref())?;
         validate_languages(&self.language)?;
         if let VlmFallbackPolicy::OnLowQuality { quality_threshold } = &self.vlm_fallback {
@@ -1707,8 +1764,9 @@ impl OcrConfig {
         validate_tesseract_tuning(self.tesseract_config.as_ref(), &self.language, &self.backend)?;
         validate_backend_owned_options(&self.backend, self.backend_options.as_ref())?;
         if let Some(ref pipeline) = self.pipeline {
+            self.reject_options_a_pipeline_ignores()?;
             for stage in &pipeline.stages {
-                validate_ocr_backend(&stage.backend)?;
+                validate_ocr_backend_in(&stage.backend, plugins)?;
                 // A VLM pipeline stage falls back to the parent `ocr.vlm_config` when it carries no
                 // override of its own, matching `OcrPipelineStage::vlm_config`'s documented override
                 // semantics.
@@ -1967,7 +2025,8 @@ impl OcrConfig {
     }
 }
 
-/// Validate each non-blank entry of a configured language list as an ISO 639 code.
+/// Validate each non-blank entry of a configured language list as an ISO 639 code, or as several
+/// of them joined with `+` (`eng+deu`), the form `--ocr-language` passes through as one entry.
 ///
 /// Blank entries are skipped rather than rejected: [`OcrConfig::effective_languages`] already
 /// filters them out and falls back to the default language, so an empty string is not itself a
@@ -1978,7 +2037,9 @@ fn validate_languages(languages: &[String]) -> Result<(), XbergError> {
         .map(|language| language.trim())
         .filter(|l| !l.is_empty())
     {
-        crate::core::config_validation::validate_language_code(language)?;
+        for code in language.split('+') {
+            crate::core::config_validation::validate_language_code(code.trim())?;
+        }
     }
     Ok(())
 }
@@ -2119,17 +2180,7 @@ pub(crate) const DEFAULT_OCR_LANGUAGE: &str = "eng";
     all(feature = "liter-llm", not(target_arch = "wasm32"))
 ))]
 fn effective_languages_for(language: &[String]) -> Vec<String> {
-    let languages: Vec<_> = language
-        .iter()
-        .map(|language| language.trim())
-        .filter(|language| !language.is_empty())
-        .map(str::to_string)
-        .collect();
-    if languages.is_empty() {
-        vec![DEFAULT_OCR_LANGUAGE.to_string()]
-    } else {
-        languages
-    }
+    split_tesseract_names(language)
 }
 
 #[cfg(any(
@@ -2300,8 +2351,12 @@ mod tests {
         let round_trip: OcrConfig = serde_json::from_value(default_json).unwrap();
         assert_eq!(round_trip.tessdata_model, None);
         assert_eq!(round_trip.effective_tessdata_model(), TessdataModel::Fast);
-        assert_eq!("best".parse::<TessdataModel>(), Ok(TessdataModel::Best));
-        assert_eq!("fast".parse::<TessdataModel>(), Ok(TessdataModel::Fast));
+        assert_eq!("best".parse::<TessdataModel>().unwrap(), TessdataModel::Best);
+        assert_eq!("fast".parse::<TessdataModel>().unwrap(), TessdataModel::Fast);
+        crate::core::config::formats::assert_parse_matches_serde::<TessdataModel>(
+            &["fast", "best"],
+            &["Best", "medium"],
+        );
         assert!(
             "Best".parse::<TessdataModel>().is_err(),
             "values are lowercase everywhere"
@@ -2971,6 +3026,21 @@ model_tier = "server"
             ..Default::default()
         };
         assert_eq!(mixed.effective_languages(), vec!["eng".to_string(), "deu".to_string()]);
+
+        let joined = OcrConfig {
+            language: vec!["eng+kor".to_string(), "deu".to_string()],
+            ..Default::default()
+        };
+        assert!(joined.validate().is_ok());
+        assert_eq!(joined.effective_languages(), ["eng", "kor", "deu"]);
+
+        for invalid in ["eng+invalid", "eng+"] {
+            let config = OcrConfig {
+                language: vec![invalid.to_string()],
+                ..Default::default()
+            };
+            assert!(config.validate().is_err(), "{invalid}");
+        }
     }
 
     #[cfg(all(feature = "ocr", feature = "pdf"))]
@@ -3821,6 +3891,72 @@ model_tier = "server"
     }
 
     #[test]
+    fn validate_accepts_document_level_backend_options_next_to_a_pipeline() {
+        let pipeline: OcrPipelineConfig =
+            serde_json::from_value(serde_json::json!({"stages": [{"backend": "tesseract"}]})).unwrap();
+        let with_options = |options: serde_json::Value| OcrConfig {
+            pipeline: Some(pipeline.clone()),
+            backend_options: Some(options),
+            ..Default::default()
+        };
+
+        with_options(serde_json::json!({"source_dpi": 600, "source_region_max_calls": 2}))
+            .validate()
+            .unwrap();
+        for options in [
+            serde_json::json!({"source_dpi": 600, "use_cache": false}),
+            serde_json::json!({"source_region_recovery": true}),
+            serde_json::json!("source_dpi"),
+        ] {
+            let error = with_options(options.clone()).validate().expect_err("ignored options");
+            assert_eq!(
+                error.to_string(),
+                "Validation error: ocr.backend_options is ignored when ocr.pipeline is set; \
+                 set ocr.pipeline.stages[].backend_options",
+                "{options}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_rejects_top_level_options_an_explicit_pipeline_ignores() {
+        let config = OcrConfig {
+            pipeline: Some(serde_json::from_value(serde_json::json!({"stages": [{"backend": "tesseract"}]})).unwrap()),
+            backend_options: Some(serde_json::json!({"a": 1})),
+            ..Default::default()
+        };
+
+        let error = config.validate().expect_err("ignored options");
+        assert_eq!(
+            error.to_string(),
+            "Validation error: ocr.backend_options is ignored when ocr.pipeline is set; \
+             set ocr.pipeline.stages[].backend_options"
+        );
+    }
+
+    #[cfg(feature = "layout-types")]
+    #[test]
+    fn validate_accepts_a_vlm_fallback_selecting_layout_regions_next_to_a_pipeline() {
+        let config = crate::core::config::ExtractionConfig {
+            ocr: Some(OcrConfig {
+                pipeline: Some(
+                    serde_json::from_value(serde_json::json!({"stages": [{"backend": "tesseract"}]})).unwrap(),
+                ),
+                vlm_fallback: VlmFallbackPolicy::OnLowQuality { quality_threshold: 0.5 },
+                vlm_config: Some(crate::LlmConfig {
+                    model: "openai/gpt-4o-mini".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            layout: Some(Default::default()),
+            ..Default::default()
+        };
+
+        config.validate().unwrap();
+    }
+
+    #[test]
     fn test_validate_passes_with_valid_pipeline_stages() {
         let config = OcrConfig {
             pipeline: Some(OcrPipelineConfig {
@@ -3878,6 +4014,18 @@ model_tier = "server"
         assert!(
             !json.contains("backend_options"),
             "backend_options must be omitted when None"
+        );
+    }
+
+    #[test]
+    fn default_pipeline_stage_is_tesseract_without_overrides() {
+        let stage = OcrPipelineStage::default();
+
+        assert_eq!(stage.backend, "tesseract");
+        assert_eq!(stage.backend, OcrConfig::default().backend);
+        assert_eq!(
+            serde_json::to_value(&stage).expect("a stage serializes"),
+            serde_json::json!({ "backend": "tesseract", "priority": 100 })
         );
     }
 

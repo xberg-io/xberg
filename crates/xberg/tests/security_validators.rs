@@ -17,7 +17,7 @@
 mod helpers;
 use helpers::extract_bytes_document_blocking;
 
-use xberg::core::config::ExtractionConfig;
+use xberg::core::config::{ExtractionConfig, OutputFormat};
 use xberg::extractors::security::SecurityLimits;
 
 /// Build a `SecurityLimits` with everything dialled to a small cap so a
@@ -171,22 +171,27 @@ fn xml_string_growth_falls_back_to_truncated_plain_text_unless_strict() {
     }
     payload.push_str("</root>");
 
-    let cfg = config_with_tight_limits();
-    let doc = extract_bytes_document_blocking(payload.as_bytes(), "application/xml", &cfg)
-        .expect("non-strict extraction recovers from an oversized XML body");
+    for output_format in [OutputFormat::Markdown, OutputFormat::Plain] {
+        let cfg = ExtractionConfig {
+            output_format: output_format.clone(),
+            ..config_with_tight_limits()
+        };
+        let doc = extract_bytes_document_blocking(payload.as_bytes(), "application/xml", &cfg)
+            .expect("non-strict extraction recovers from an oversized XML body");
 
-    assert!(
-        doc.content.len() <= 4096,
-        "recovered content must stay within max_content_size, got {} bytes",
-        doc.content.len()
-    );
-    assert!(
-        doc.processing_warnings
-            .iter()
-            .any(|warning| warning.message.contains("max_content_size")),
-        "expected a warning naming max_content_size, got {:?}",
-        doc.processing_warnings
-    );
+        assert!(
+            doc.content.len() <= 4096,
+            "{output_format:?}: recovered content must stay within max_content_size, got {} bytes",
+            doc.content.len()
+        );
+        assert!(
+            doc.processing_warnings
+                .iter()
+                .any(|warning| warning.message.contains("max_content_size")),
+            "{output_format:?}: expected a warning naming max_content_size, got {:?}",
+            doc.processing_warnings
+        );
+    }
 }
 
 /// XML body with more events than `max_iterations = 10_000`. Each empty element

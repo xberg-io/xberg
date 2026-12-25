@@ -126,7 +126,7 @@ impl PageRenderer {
                         let stream_data = if let Some(r) = xobj_ref {
                             doc.decode_stream_with_encryption(xobj, r)?
                         } else {
-                            xobj.decode_stream_data()?
+                            doc.decode_stream(xobj)?
                         };
 
                         let form_resources = dict.get("Resources").unwrap_or(resources);
@@ -152,6 +152,9 @@ impl PageRenderer {
                             }),
                             true,
                         ) {
+                            if matches!(error, Error::Cancelled) {
+                                return Err(error);
+                            }
                             tracing::warn!(
                                 error_code = error.telemetry_code(),
                                 error_offset = ?error.telemetry_offset(),
@@ -450,7 +453,7 @@ impl PageRenderer {
                                                     .unwrap_or(0);
                                                 if k == -1 {
                                                     let ccitt_result =
-                                                        crate::extractors::ccitt_bilevel::decompress_ccitt(
+                                                        crate::extractors::ccitt_bilevel::decompress_ccitt_capped(
                                                             &raw_mask_data,
                                                             &crate::decoders::CcittParams {
                                                                 columns: mw,
@@ -458,7 +461,9 @@ impl PageRenderer {
                                                                 k: -1,
                                                                 ..Default::default()
                                                             },
-                                                        );
+                                                            doc.limits().max_decompressed_size,
+                                                        )
+                                                        .map(|(packed, _)| packed);
                                                     match ccitt_result {
                                                         Ok(mut decompressed) => {
                                                             tracing::trace!(
@@ -779,7 +784,7 @@ impl PageRenderer {
         let mut raw = if let Some(r) = obj_ref {
             doc.decode_stream_with_encryption(xobject, r)?
         } else {
-            xobject.decode_stream_data()?
+            doc.decode_stream(xobject)?
         };
         if Self::image_mask_is_jbig2(dict) {
             // JBIG2 is a compressed bitstream, so `raw` here is an order of magnitude
@@ -794,7 +799,11 @@ impl PageRenderer {
                 height,
             )?;
         } else if let Some(params) = Self::image_mask_ccitt_params(dict, width, height, doc)? {
-            let (decoded, rows_valid) = crate::extractors::ccitt_bilevel::decompress_ccitt_reporting(&raw, &params)?;
+            let (decoded, rows_valid) = crate::extractors::ccitt_bilevel::decompress_ccitt_capped(
+                &raw,
+                &params,
+                doc.limits().max_decompressed_size,
+            )?;
             raw = decoded;
 
             // The shared CCITT image decoder normalises packed rows to

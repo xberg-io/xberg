@@ -2,6 +2,7 @@
 
 /// Classification of a detected layout region that warrants VLM extraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RegionKind {
     /// A figure, diagram, chart, or image region.
     Figure,
@@ -29,15 +30,9 @@ impl TryFrom<&str> for RegionKind {
     type Error = crate::XbergError;
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        match value {
-            "Figure" => Ok(Self::Figure),
-            "DenseTable" => Ok(Self::DenseTable),
-            "ComplexLayout" => Ok(Self::ComplexLayout),
-            "Caption" => Ok(Self::Caption),
-            _ => Err(crate::XbergError::validation(format!(
-                "invalid RegionKind value `{value}`; expected one of: Figure, DenseTable, ComplexLayout, Caption"
-            ))),
-        }
+        crate::core::config::formats::parse_serde_name(value, || {
+            format!("invalid RegionKind value `{value}`; expected one of: figure, dense_table, complex_layout, caption")
+        })
     }
 }
 
@@ -104,16 +99,20 @@ mod tests {
     #[test]
     fn region_kind_parsing_accepts_every_wire_value() {
         for (value, expected) in [
-            ("Figure", RegionKind::Figure),
-            ("DenseTable", RegionKind::DenseTable),
-            ("ComplexLayout", RegionKind::ComplexLayout),
-            ("Caption", RegionKind::Caption),
+            ("figure", RegionKind::Figure),
+            ("dense_table", RegionKind::DenseTable),
+            ("complex_layout", RegionKind::ComplexLayout),
+            ("caption", RegionKind::Caption),
         ] {
             assert_eq!(
                 value.parse::<RegionKind>().expect("known region kinds must parse"),
                 expected
             );
         }
+        crate::core::config::formats::assert_parse_matches_serde::<RegionKind>(
+            &["figure", "dense_table", "complex_layout", "caption"],
+            &["Figure", "DenseTable", "ComplexLayout", "Caption"],
+        );
     }
 
     #[test]
@@ -124,7 +123,7 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "Validation error: invalid RegionKind value `Photograph`; expected one of: Figure, DenseTable, ComplexLayout, Caption"
+            "Validation error: invalid RegionKind value `Photograph`; expected one of: figure, dense_table, complex_layout, caption"
         );
     }
 
