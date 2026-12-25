@@ -25,6 +25,21 @@ const PAGE_ANNOTATIONS_CACHE_ENTRIES: usize = 16;
 /// gigabytes; a page that misses decodes again to the same bytes. ~keep
 pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 
+/// Bytes of decoded images `form_xobject_images_cache` holds. The entry bound alone let each
+/// entry keep every raster of its Form; a Form that misses decodes again (pdf_oxide #2658). ~keep
+pub(super) const FORM_IMAGES_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+/// What one `form_xobject_images_cache` entry keeps alive: the image records and their bytes.
+pub(super) fn form_images_bytes(images: &[crate::extractors::PdfImage]) -> usize {
+    images
+        .iter()
+        .map(|image| {
+            let buffers = image.retained_image_buffer_bytes().unwrap_or(u64::MAX);
+            size_of::<crate::extractors::PdfImage>().saturating_add(usize::try_from(buffers).unwrap_or(usize::MAX))
+        })
+        .fold(0, usize::saturating_add)
+}
+
 /// Upper bound on the filters one stream may name; real PDFs chain two or three.
 const MAX_STREAM_FILTERS: usize = 32;
 
@@ -364,7 +379,11 @@ impl PdfDocument {
             xobject_stream_cache: Mutex::new(HashMap::new()),
             xobject_stream_cache_bytes: AtomicUsize::new(0),
             xobject_spans_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
-            form_xobject_images_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
+            form_xobject_images_cache: Mutex::new(BoundedEntryCache::with_byte_budget(
+                DEFAULT_XOBJECT_CACHE_MAX_ENTRIES,
+                FORM_IMAGES_CACHE_MAX_BYTES,
+                |images: &Vec<crate::extractors::PdfImage>| form_images_bytes(images),
+            )),
             page_annotations_cache: Mutex::new(BoundedEntryCache::new(PAGE_ANNOTATIONS_CACHE_ENTRIES)),
             erase_regions: Mutex::new(HashMap::new()),
             page_content_cache: Mutex::new(extract_api::PageContentCache::with_byte_budget(

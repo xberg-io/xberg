@@ -44,7 +44,7 @@ use super::text_repair::{
     normalize_text_encoding_with_inferred_spaces, normalize_unicode_text, normalize_unicode_text_mapped,
     repair_contextual_ligatures, repair_contextual_ligatures_mapped, repair_ligature_spaces,
 };
-use super::types::{LayoutHint, LayoutHintClass, PdfLine, PdfParagraph};
+use super::types::{LayoutHint, LayoutHintClass, LineEnd, PdfLine, PdfParagraph};
 
 mod linked_footnote;
 
@@ -84,6 +84,7 @@ const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
 mod column_edge;
 mod column_join;
+mod hard_ends;
 mod loose_entries;
 mod numbered_listing;
 mod prose_rows;
@@ -1400,6 +1401,7 @@ fn prose_to_paragraphs(
     reattach_detached_list_markers(&mut paragraphs, DetachedMarkerFrame::Native);
     let folio =
         merge_native_continuations_keeping_apart(&mut paragraphs, paragraph_gap_ys, isolated_folio_frame, &row_breaks);
+    hard_ends::mark_hard_ends(&mut paragraphs);
     if isolated_folio_frame.is_some() {
         *accepted_folio = folio;
     }
@@ -2366,7 +2368,7 @@ fn paragraph_geometry_bbox(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f
 
 /// A segment's `(left, bottom, right, top)` box, its vertical extent taken from both `y` and
 /// `baseline_y`.
-fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
+pub(super) fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
     (
         segment.x,
         segment.y.min(segment.baseline_y),
@@ -3050,7 +3052,7 @@ impl<'a> ParagraphVisualRow<'a> {
             || base.is_monospace
             || script.is_monospace
             || base.assigned_role != script.assigned_role
-            || !base.has_same_rotation(script)
+            || !base.has_same_frame(script)
             || base.font_size <= script.font_size
             || script.font_size <= 0.0
             || base.width < 0.0
@@ -3273,13 +3275,14 @@ fn blocks_to_paragraphs_with_column_breaks(
                     line,
                     INLINE_STYLE_MAX_FORWARD_GAP_FONT_FACTOR,
                 );
-            let rotation_change = !line.has_same_rotation(prev);
+            let rotation_change = !line.has_same_frame(prev);
+
             let starts_new_line = rotation_change
                 || (!in_extended_stack
                     && (line.upright_baseline() - prev.upright_baseline()).abs() > INLINE_STYLE_BASELINE_TOLERANCE
                     && !is_script_run_of(prev, line));
             let has_same_line_follower = lines.get(line_idx + 1).is_some_and(|next| {
-                next.has_same_rotation(line)
+                next.has_same_frame(line)
                     && (next.upright_baseline() - line.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
             });
             let whole_visual_line = visual_line_texts.of_segment(line_idx);
@@ -3561,7 +3564,7 @@ fn is_inline_style_transition(
     if previous.is_monospace || next.is_monospace || previous.assigned_role != next.assigned_role {
         return false;
     }
-    if !previous.has_same_rotation(next) {
+    if !previous.has_same_frame(next) {
         return false;
     }
     if !previous.font_size.is_finite()
@@ -3618,7 +3621,7 @@ fn continues_word_on_baseline(previous: &SegmentData, next: &SegmentData) -> boo
     if previous.is_monospace
         || next.is_monospace
         || previous.assigned_role != next.assigned_role
-        || !previous.has_same_rotation(next)
+        || !previous.has_same_frame(next)
         || previous.text.is_empty()
         || previous.text.ends_with(char::is_whitespace)
     {
@@ -3709,7 +3712,7 @@ pub(crate) fn is_script_run_of(previous: &SegmentData, next: &SegmentData) -> bo
     if previous.is_monospace || next.is_monospace || previous.assigned_role != next.assigned_role {
         return false;
     }
-    if !previous.has_same_rotation(next) {
+    if !previous.has_same_frame(next) {
         return false;
     }
     if !previous.font_size.is_finite()
@@ -3904,7 +3907,7 @@ fn is_sized_and_shifted_script_of(base: &SegmentData, script: &SegmentData) -> b
     let size = base.font_size;
     !script.is_monospace
         && base.assigned_role == script.assigned_role
-        && base.has_same_rotation(script)
+        && base.has_same_frame(script)
         && size.is_finite()
         && script.font_size.is_finite()
         && size > 0.0
@@ -3950,7 +3953,7 @@ pub(crate) fn opens_script_stack(base: &SegmentData, script: &SegmentData, next:
     let (_, end) = script.upright_advance_extent();
     let (start, _) = next.upright_advance_extent();
     same_side
-        && next.has_same_rotation(script)
+        && next.has_same_frame(script)
         && script_shift_fits(base, next)
         && next.font_size < base.font_size
         && (next.font_size - script.font_size).abs() > script.font_size * SCRIPT_PIECE_TOLERANCE
@@ -3963,7 +3966,7 @@ pub(crate) fn abuts_script_run(script: &SegmentData, next: &SegmentData) -> bool
     if script.is_monospace
         || next.is_monospace
         || script.assigned_role != next.assigned_role
-        || !script.has_same_rotation(next)
+        || !script.has_same_frame(next)
     {
         return false;
     }
@@ -3999,7 +4002,12 @@ fn stack_window<T: std::borrow::Borrow<SegmentData>>(
     segments: &[T],
     base: usize,
 ) -> (Vec<xberg_native_pdf::document::StackSpan<'_>>, Vec<usize>) {
-    let mut order: Vec<usize> = ((base + 1)..segments.len().min(base + 1 + SCRIPT_STACK_WINDOW)).collect();
+    let Some(base_segment) = segments.get(base).map(std::borrow::Borrow::borrow) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut order: Vec<usize> = ((base + 1)..segments.len().min(base + 1 + SCRIPT_STACK_WINDOW))
+        .filter(|&index| segments[index].borrow().has_same_frame(base_segment))
+        .collect();
     order.sort_by(|&a, &b| {
         segments[a]
             .borrow()
@@ -4025,8 +4033,8 @@ pub(super) fn adjacent_outer_sign_parent<'a>(segments: &[&'a SegmentData], sign:
     let sign_segment = segments[sign];
     if !matches!(sign_segment.text.trim(), "+" | "−")
         || !stack_member_exceeds_row_reach(root, sign_segment)
-        || !root.has_same_rotation(preceding)
-        || !preceding.has_same_rotation(sign_segment)
+        || !root.has_same_frame(preceding)
+        || !preceding.has_same_frame(sign_segment)
         || root.assigned_role != preceding.assigned_role
         || preceding.assigned_role != sign_segment.assigned_role
     {
@@ -4053,6 +4061,7 @@ pub(super) fn script_stack_members<T: std::borrow::Borrow<SegmentData>>(segments
     let mut members: Vec<usize> = script_stack(&stack_span(base_segment), &candidates)
         .into_iter()
         .map(|i| order[i])
+        .filter(|&member| segments[member].borrow().has_same_frame(base_segment))
         .collect();
     // Outer signs are structural evidence only after page ordering placed the full stack
     // next to its base. A lookahead alone can see signs from a different visual row.
@@ -4079,10 +4088,17 @@ fn place_script_stacks_after_bases(segments: Vec<SegmentData>) -> Vec<SegmentDat
     let spans: Vec<StackSpan<'_>> = segments.iter().map(stack_span).collect();
     let mut after_base: std::collections::HashMap<usize, Vec<usize>> = script_stacks(&spans)
         .into_iter()
-        .map(|(base, members)| {
+        .filter_map(|(base, members)| {
+            let members: Vec<usize> = members
+                .into_iter()
+                .filter(|&member| segments[member].has_same_frame(&segments[base]))
+                .collect();
+            if members.is_empty() {
+                return None;
+            }
             let member_spans: Vec<StackSpan<'_>> = members.iter().map(|&member| spans[member]).collect();
             let order = stack_reading_order(&spans[base], &member_spans);
-            (base, order.into_iter().map(|i| members[i]).collect())
+            Some((base, order.into_iter().map(|i| members[i]).collect()))
         })
         .collect();
     drop(spans);
@@ -4273,10 +4289,9 @@ pub(super) fn heading_fills_column(prev: &SegmentData, next_right_edge: f32) -> 
 /// to the body.
 ///
 /// ~keep The first word's width is ESTIMATED, proportionally, from the
-/// continuation's own mean character width (`width / chars`). True per-word advance
-/// widths are not reachable here: `SegmentData` carries whole-segment geometry only
-/// (`pdf/hierarchy/types.rs`), and a span's chars and glyph widths are dropped
-/// where it is built (`pdf/native/hierarchy.rs`). The estimate is defensible
+/// continuation's own mean character width (`width / chars`). The segment also holds the
+/// measured advance of its first word (`SegmentData::leading_word_advance`), which the
+/// hard-end pass (`hard_ends.rs`) reads; this wrap test keeps the estimate. The estimate is defensible
 /// because the mean is taken over the SAME line as the word it measures -- same
 /// font, same size. Checked against Helvetica's own advance widths on GH#1758's
 /// reproducer it lands within -14%/+24% (`patches` 28.02pt true against 25.78pt
@@ -4560,11 +4575,13 @@ fn pdf_line_spans(segments: &[&SegmentData]) -> Vec<PdfLineSpan> {
     let mut spans: Vec<PdfLineSpan> = Vec::new();
     let mut current_baseline = segments[0].upright_baseline();
     let mut current_rotation = segments[0].rotation_degrees;
+    let mut current_vertical = segments[0].vertical_writing;
     let mut current_scale = segments[0].font_size.max(segments[0].height).abs();
     let mut current_count = 0usize;
 
     for seg in segments {
-        let same_rotation = (seg.rotation_degrees - current_rotation).abs() <= f32::EPSILON;
+        let same_rotation =
+            (seg.rotation_degrees - current_rotation).abs() <= f32::EPSILON && seg.vertical_writing == current_vertical;
         let segment_baseline = seg.upright_baseline();
         let segment_scale = seg.font_size.max(seg.height).abs();
         let baseline_tolerance =
@@ -4579,6 +4596,7 @@ fn pdf_line_spans(segments: &[&SegmentData]) -> Vec<PdfLineSpan> {
             }
             current_baseline = segment_baseline;
             current_rotation = seg.rotation_degrees;
+            current_vertical = seg.vertical_writing;
             current_scale = segment_scale;
         } else {
             current_scale = current_scale.max(segment_scale);
@@ -4656,6 +4674,7 @@ fn finish_pdf_line(mut segments: Vec<SegmentData>, baseline_y: f32) -> super::ty
         dominant_font_size,
         is_bold,
         is_monospace,
+        end: Default::default(),
     }
 }
 
@@ -6896,6 +6915,11 @@ fn build_document_structure_with_native(
     reorder_pages_by_layout_region(&mut all_page_paragraphs);
     // After layout projection, which addresses paragraphs by position; this pass folds some. ~keep
     super::references::mark_author_year_bibliography_entries(&mut all_page_paragraphs);
+    let captions: Vec<_> = native_pages
+        .iter()
+        .flatten()
+        .map(|page| page.captions.clone())
+        .collect();
     #[cfg(feature = "formula-recognition")]
     let mut inline_math_glyphs = if ocr_text {
         Vec::new()
@@ -7008,6 +7032,7 @@ fn build_document_structure_with_native(
         &witnesses.hyphens,
         !ocr_text,
         &page_frames,
+        &captions,
     );
     #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
     mark_native_math_formulas(&mut doc);
@@ -8498,6 +8523,7 @@ fn dehyphenate_line_breaks(
         let remainder = continuation[leading_word.len()..].trim_start().to_string();
         let leading_word = leading_word.to_string();
 
+        para.lines[i].end = LineEnd::InsideWord;
         match stem_segment {
             Some(index) => {
                 let line = &mut para.lines[i];
@@ -9209,6 +9235,9 @@ mod running_margin_tests;
 
 #[cfg(test)]
 mod table_box_claim_tests;
+
+#[cfg(test)]
+mod hard_ends_tests;
 
 #[cfg(test)]
 mod matrix_fragment_tests {

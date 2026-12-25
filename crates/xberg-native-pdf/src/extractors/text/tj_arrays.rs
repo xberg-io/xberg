@@ -32,10 +32,18 @@ enum PrimaryGap {
 impl<'doc> TextExtractor<'doc> {
     /// Get the current artifact type from the marked content stack.
     pub(super) fn current_artifact_type(&self) -> Option<ArtifactType> {
-        self.marked_content_stack
+        let mut tags = self
+            .marked_content_stack
             .iter()
             .rev()
-            .find_map(|ctx| ctx.artifact_type.clone())
+            .filter_map(|ctx| ctx.artifact_type.clone());
+        let innermost = tags.next()?;
+        if innermost != ArtifactType::Layout {
+            return Some(innermost);
+        }
+        // ~keep A layout tag says less than any other tag around it: a layout run inside a page, background or
+        // pagination artifact is that artifact's text.
+        Some(tags.find(|tag| *tag != ArtifactType::Layout).unwrap_or(innermost))
     }
 
     /// Flush accumulated TJ buffer into a single TextSpan.

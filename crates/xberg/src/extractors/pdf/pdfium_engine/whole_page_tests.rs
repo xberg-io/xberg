@@ -92,18 +92,73 @@ async fn should_leave_skipped_control_codes_out_of_whole_page_text() {
     assert_eq!(text, "ABC");
 }
 
-/// U+FFFE is what `FPDFText_GetText` writes for a line-end hyphen.
+/// A glyph mapped to U+FFFE must not read as the line-end hyphen marker under margins.
 #[tokio::test]
-async fn should_write_a_line_end_hyphen_as_pdfium_does() {
+async fn should_leave_a_glyph_mapped_to_u_fffe_out_of_margin_filtered_text() {
     let bytes = pdf(
         LETTER,
-        "BT /F1 12 Tf 50 700 Td (an exam-) Tj 0 -14 Td (ple of it) Tj ET",
-        &[],
+        "BT /F1 24 Tf 50 400 Td (AXB) Tj ET",
+        &[("41", "0041"), ("42", "0042"), ("58", "FFFE")],
     );
-    let Some(text) = extract_text(&bytes, &ExtractionConfig::default()).await else {
+    let config = ExtractionConfig {
+        pdf_options: Some(PdfConfig {
+            top_margin_fraction: Some(0.05),
+            bottom_margin_fraction: Some(0.05),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let Some(text) = extract_text(&bytes, &config).await else {
         return;
     };
-    assert_eq!(text, "an exam\u{fffe}ple of it");
+    assert_eq!(text, "AB");
+}
+
+/// Two lines of one paragraph, the first ending in a hyphen pdfium marks as a line-end hyphen.
+fn wrapped(first: &str, second: &str) -> Vec<u8> {
+    pdf(
+        LETTER,
+        &format!("BT /F1 12 Tf 50 700 Td ({first}) Tj 0 -14 Td ({second}) Tj ET"),
+        &[],
+    )
+}
+
+#[tokio::test]
+async fn should_join_a_word_split_at_a_line_end_hyphen() {
+    let Some(text) = extract_text(&wrapped("an exam-", "ple of it"), &ExtractionConfig::default()).await else {
+        return;
+    };
+    assert_eq!(text, "an example of it");
+}
+
+#[tokio::test]
+async fn should_keep_the_hyphen_of_a_compound_broken_at_its_hyphen() {
+    let Some(text) = extract_text(&wrapped("a well-", "known result"), &ExtractionConfig::default()).await else {
+        return;
+    };
+    assert_eq!(text, "a well-known result");
+}
+
+/// The margin filter reads characters one by one, where the line-end hyphen is U+0002.
+#[tokio::test]
+async fn should_treat_a_line_end_hyphen_alike_when_margins_apply() {
+    let config = ExtractionConfig {
+        pdf_options: Some(PdfConfig {
+            top_margin_fraction: Some(0.05),
+            bottom_margin_fraction: Some(0.05),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    for (first, second, expected) in [
+        ("an exam-", "ple of it", "an example of it"),
+        ("a well-", "known result", "a well-known result"),
+    ] {
+        let Some(text) = extract_text(&wrapped(first, second), &config).await else {
+            return;
+        };
+        assert_eq!(text, expected);
+    }
 }
 
 const OFFSET_CROP: &str = "/MediaBox [0 0 612 792] /CropBox [300 400 612 792]";

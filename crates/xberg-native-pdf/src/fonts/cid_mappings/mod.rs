@@ -22,14 +22,37 @@
 //!
 //! # Implementation Notes
 //!
-//! This module uses `phf_map!` for O(1) CID-to-Unicode lookup, following the
-//! same pattern as `adobe_glyph_list.rs`.
+//! Each collection is a packed table indexed by CID (`adobe_*.bin`), embedded
+//! with `include_bytes!`.
 
 mod adobe_arabic;
 mod adobe_cns1;
 mod adobe_gb1;
 mod adobe_japan1;
 mod adobe_korea1;
+
+/// The entry of a packed CID table: little-endian `u16` per CID from 0, zero where unmapped.
+fn packed_lookup(table: &[u8], cid: u16) -> Option<u32> {
+    let start = usize::from(cid) * 2;
+    let entry = table.get(start..start + 2)?;
+    let unicode = u16::from_le_bytes([entry[0], entry[1]]);
+    (unicode != 0).then_some(u32::from(unicode))
+}
+
+/// Pin a table's entry count and the FNV-1a fingerprint of all its `(cid, unicode)` pairs, taken
+/// from the `phf` maps it was packed from.
+#[cfg(test)]
+fn assert_packed_table(forward: fn(u16) -> Option<u32>, entries: usize, fingerprint: u64) {
+    let mut count = 0;
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for (cid, unicode) in (0..=u16::MAX).filter_map(|cid| forward(cid).map(|unicode| (cid, unicode))) {
+        count += 1;
+        for byte in cid.to_le_bytes().into_iter().chain(unicode.to_le_bytes()) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    assert_eq!((count, hash), (entries, fingerprint));
+}
 
 /// Look up Unicode code point for a CID in Adobe-GB1 (Simplified Chinese).
 ///
@@ -137,7 +160,7 @@ mod reverse {
 
     /// Build a Unicode → CID map by inverting a `cid -> Option<unicode>`
     /// forward lookup over the full `u16` domain. Run once and cached by
-    /// the caller's `OnceLock`; `0..=u16::MAX` is 65536 O(1) `phf` probes,
+    /// the caller's `OnceLock`; `0..=u16::MAX` is 65536 O(1) table probes,
     /// negligible next to the parse cost of a single PDF page.
     fn build_reverse_map(forward: fn(u16) -> Option<u32>) -> HashMap<u32, u16> {
         let mut map = HashMap::new();

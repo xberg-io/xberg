@@ -142,7 +142,7 @@ impl PdfDocument {
         if let Some(vertical) = Self::try_assemble_vertical_cjk(&base_spans) {
             return Ok(vertical);
         }
-        let text = self.assemble_text_from_spans(page_index, base_spans, options)?;
+        let text = self.assemble_text_from_spans(page_index, base_spans, options, &Default::default())?;
         Ok(Self::apply_mixed_rtl_line_pass(text))
     }
 
@@ -184,8 +184,14 @@ impl PdfDocument {
     /// Widget spans in the same frame as the caller's page spans. A widget's
     /// `/Rect` is page space (ISO 32000-1:2008 §12.5.2); appending it unmapped
     /// to mapped page spans puts two frames in one vector.
-    fn widget_spans_in_frame(&self, page_index: usize, frame: Option<ReadingFrame>) -> Vec<TextSpan> {
+    fn widget_spans_in_frame(
+        &self,
+        page_index: usize,
+        captions: Vec<TextSpan>,
+        frame: Option<ReadingFrame>,
+    ) -> Vec<TextSpan> {
         let mut spans = self.extract_widget_spans(page_index);
+        spans.extend(captions);
         if let Some(f) = frame {
             for s in &mut spans {
                 f.map_widget_span(s);
@@ -271,7 +277,7 @@ impl PdfDocument {
     ) -> Result<String> {
         let mut base_spans = self.extract_spans(page_index)?;
         base_spans.extend(extra);
-        let text = self.assemble_text_from_spans(page_index, base_spans, options)?;
+        let text = self.assemble_text_from_spans(page_index, base_spans, options, &Default::default())?;
         Ok(Self::apply_mixed_rtl_line_pass(text))
     }
 
@@ -406,12 +412,16 @@ impl PdfDocument {
         page_index: usize,
         base_spans: Vec<crate::layout::TextSpan>,
         options: &crate::converters::ConversionOptions,
+        excluded_layers: &std::collections::HashSet<String>,
     ) -> Result<String> {
         if self.is_encrypted_unreadable() {
             tracing::warn!(target: LOG_TARGET, "PDF is encrypted and could not be decrypted; returning empty text");
             return Ok(String::new());
         }
 
+        // Before the region filters and the frame map: the captions are compared with the
+        // page text as it was read. ~keep
+        let captions = self.push_button_captions(page_index, excluded_layers, || base_spans.as_slice());
         let base_spans = Self::apply_region_filters(base_spans, options);
         // Table detection reads page-space words and paths, and a tagged table
         // derives its box from the spans it is given, so it runs on the
@@ -443,7 +453,7 @@ impl PdfDocument {
         // AND /MarkInfo /Suspects is not true. Suspect documents fall through to
         // the geometric `else` arm below, the spec-correct behaviour. ~keep
         let cached_tree = self.struct_tree_trustworthy();
-        let widget_spans = self.widget_spans_in_frame(page_index, reading_frame);
+        let widget_spans = self.widget_spans_in_frame(page_index, captions, reading_frame);
 
         let tables = page_tables.map_or_else(Vec::new, |t| Self::tables_in_frame(t, reading_frame));
 
@@ -585,11 +595,9 @@ impl PdfDocument {
                 }
                 const CELL_Y_BIN: f32 = 18.0;
                 let cell_bin = |y: f32| (y / CELL_Y_BIN).floor() as i32;
-                let mut cell_y_index: std::collections::HashMap<i32, Vec<usize>> = std::collections::HashMap::new();
+                let mut cell_y_index = CellBands::default();
                 for (ci, (b, _)) in flushed_cells.iter().enumerate() {
-                    for bin in cell_bin(b.y)..=cell_bin(b.y + b.height) {
-                        cell_y_index.entry(bin).or_default().push(ci);
-                    }
+                    cell_y_index.insert(ci, cell_bin(b.y), cell_bin(b.y + b.height));
                 }
                 // Per-cell token budgets. `render_text()` emits each cell's
                 // content exactly once, so a cell can absorb dropped spans
@@ -707,38 +715,31 @@ impl PdfDocument {
                         // Probe only the cells in the span's y-band (±1 bin
                         // guards the containment tolerance). Equivalent to
                         // scanning every cell. ~keep
-                        let slo = cell_bin(s.bbox.y) - 1;
-                        let shi = cell_bin(s.bbox.y + s.bbox.height) + 1;
+                        let slo = cell_bin(s.bbox.y).saturating_sub(1);
+                        let shi = cell_bin(s.bbox.y + s.bbox.height).saturating_add(1);
                         let mut decided = false;
-                        'cells: for bin in slo..=shi {
-                            let Some(cands) = cell_y_index.get(&bin) else {
+                        for ci in cell_y_index.in_range(slo, shi) {
+                            let (cell_bbox, _) = &flushed_cells[ci];
+                            if !Self::contains_rect_with_tolerance(cell_bbox, &s.bbox, RETAIN_TOLERANCE) {
                                 continue;
-                            };
-                            for &ci in cands {
-                                let (cell_bbox, _) = &flushed_cells[ci];
-                                if !Self::contains_rect_with_tolerance(cell_bbox, &s.bbox, RETAIN_TOLERANCE) {
-                                    continue;
-                                }
-                                if try_consume(&mut cell_remaining[ci], &span_tokens, true) {
-                                    decided = true;
-                                    break 'cells;
-                                }
+                            }
+                            if try_consume(&mut cell_remaining[ci], &span_tokens, true) {
+                                decided = true;
+                                break;
                             }
                         }
                         if !decided {
                             let (sx0, sx1) = (s.bbox.x, s.bbox.x + s.bbox.width);
                             let mut spanned: Vec<usize> = Vec::new();
-                            for bin in slo..=shi {
-                                for &ci in cell_y_index.get(&bin).into_iter().flatten() {
-                                    let (b, _) = &flushed_cells[ci];
-                                    if !spanned.contains(&ci)
-                                        && b.y - RETAIN_TOLERANCE <= s.bbox.y
-                                        && s.bbox.y + s.bbox.height <= b.y + b.height + RETAIN_TOLERANCE
-                                        && b.x < sx1
-                                        && b.x + b.width > sx0
-                                    {
-                                        spanned.push(ci);
-                                    }
+                            for ci in cell_y_index.in_range(slo, shi) {
+                                let (b, _) = &flushed_cells[ci];
+                                if !spanned.contains(&ci)
+                                    && b.y - RETAIN_TOLERANCE <= s.bbox.y
+                                    && s.bbox.y + s.bbox.height <= b.y + b.height + RETAIN_TOLERANCE
+                                    && b.x < sx1
+                                    && b.x + b.width > sx0
+                                {
+                                    spanned.push(ci);
                                 }
                             }
                             spanned.sort_by(|&a, &b| {
@@ -1611,6 +1612,76 @@ fn try_consume_across<'a>(
         }
     }
     true
+}
+
+/// Bins one cell is listed in before it is kept as a range instead.
+const MAX_LISTED_CELL_BINS: i32 = 1024;
+
+/// Table cells by the vertical bins they cover. A cell's height comes from page geometry, so a
+/// corrupt one could cover billions of bins; such a cell is kept once, as its bin range
+/// (pdf_oxide #3112). ~keep
+#[derive(Default)]
+struct CellBands {
+    bins: std::collections::BTreeMap<i32, Vec<usize>>,
+    tall: Vec<(i32, i32, usize)>,
+}
+
+impl CellBands {
+    /// Cells are inserted in ascending `cell` order.
+    fn insert(&mut self, cell: usize, low: i32, high: i32) {
+        if high.saturating_sub(low) >= MAX_LISTED_CELL_BINS {
+            self.tall.push((low, high, cell));
+            return;
+        }
+        for bin in low..=high {
+            self.bins.entry(bin).or_default().push(cell);
+        }
+    }
+
+    /// The cells of bins `low..=high`, ordered by bin and then by cell. A cell covering several
+    /// of them may repeat, and its first occurrence is at the first bin it shares with the range.
+    fn in_range(&self, low: i32, high: i32) -> impl Iterator<Item = usize> + '_ {
+        let mut tall: Vec<(i32, usize)> = self
+            .tall
+            .iter()
+            .filter(|(bottom, top, _)| low <= high && *bottom <= high && *top >= low)
+            .map(|&(bottom, _, cell)| (bottom.max(low), cell))
+            .collect();
+        tall.sort_unstable();
+        let mut tall = tall.into_iter().peekable();
+        let mut listed = (low <= high)
+            .then(|| self.bins.range(low..=high))
+            .into_iter()
+            .flatten()
+            .flat_map(|(&bin, cells)| cells.iter().map(move |&cell| (bin, cell)))
+            .peekable();
+        std::iter::from_fn(move || {
+            let tall_is_next = match (tall.peek(), listed.peek()) {
+                (Some(tall), Some(listed)) => tall < listed,
+                (tall, _) => tall.is_some(),
+            };
+            let next = if tall_is_next { tall.next() } else { listed.next() };
+            next.map(|(_, cell)| cell)
+        })
+    }
+}
+
+#[cfg(test)]
+mod cell_band_tests {
+    use super::{CellBands, MAX_LISTED_CELL_BINS};
+
+    #[test]
+    fn a_tall_cell_takes_one_slot_and_keeps_its_place_in_bin_order() {
+        let mut bands = CellBands::default();
+        bands.insert(0, 2, 3);
+        bands.insert(1, i32::MIN, i32::MAX);
+        bands.insert(2, 1, 1);
+        bands.insert(3, 0, MAX_LISTED_CELL_BINS);
+        assert_eq!(bands.bins.values().map(Vec::len).sum::<usize>(), 3);
+        assert_eq!(bands.in_range(1, 3).collect::<Vec<_>>(), [1, 2, 3, 0, 0]);
+        assert_eq!(bands.in_range(i32::MIN, i32::MAX).collect::<Vec<_>>(), [1, 3, 2, 0, 0]);
+        assert_eq!(bands.in_range(3, 1).count(), 0);
+    }
 }
 
 #[cfg(test)]

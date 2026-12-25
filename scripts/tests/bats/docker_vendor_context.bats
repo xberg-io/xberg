@@ -74,7 +74,7 @@ for path in dockerfiles:
         assert any(patch.is_relative_to(source) and destination / patch.relative_to(source) == manifest_root / patch
                    for source, destination in copies), f"{path.name}: local patch {patch} not copied into manifest root"
         files = [file.relative_to(root) for file in (root / patch).rglob("*") if file.is_file()]
-        assert len(files) == 144, f"{patch}: expected 142 source files and 2 provenance files, found {len(files)}"
+        assert len(files) == 145, f"{patch}: expected 142 source files and 3 provenance files, found {len(files)}"
         for file in files:
             assert included(file), f"{path.name}: .dockerignore excludes local patch file {file}"
         checked += 1

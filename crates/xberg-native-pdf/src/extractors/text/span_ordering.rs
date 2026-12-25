@@ -836,10 +836,12 @@ pub(crate) fn snapped_script_bases(snapshot: &[(f32, f32, f32, f32)], reach: Sna
     by_order.sort_by(|&a, &b| crate::utils::safe_float_cmp(snapshot[a].1, snapshot[b].1));
     let ys_sorted: Vec<f32> = by_order.iter().map(|&idx| snapshot[idx].1).collect();
 
+    let size_classes = snap_size_classes(snapshot, &by_order, max_fs);
     let search = SnapBaseSearch {
         snapshot,
         by_order: &by_order,
         ys_sorted: &ys_sorted,
+        size_classes: &size_classes,
         max_half_em,
         reach,
     };
@@ -894,6 +896,34 @@ impl SnapReach {
     };
 }
 
+/// Bases of one font-size range, as ascending positions in the Y order.
+struct SnapSizeClass {
+    max_font_size: f32,
+    ranks: Vec<usize>,
+}
+
+/// Group the Y-ordered spans by the binary magnitude of their font size, so that one huge glyph
+/// widens the Y window of its own class only instead of the window of every candidate
+/// (pdf_oxide #2902). A size that is not finite and positive takes the page-wide bound. ~keep
+fn snap_size_classes(snapshot: &[(f32, f32, f32, f32)], by_order: &[usize], max_fs: f32) -> Vec<SnapSizeClass> {
+    let mut classes = std::collections::BTreeMap::<i32, SnapSizeClass>::new();
+    for (rank, &index) in by_order.iter().enumerate() {
+        let font_size = snapshot[index].3;
+        let (key, bound) = if font_size.is_finite() && font_size > 0.0 {
+            ((font_size.log2().floor() as i32).clamp(-32, 32), font_size)
+        } else {
+            (i32::MIN, max_fs)
+        };
+        let class = classes.entry(key).or_insert_with(|| SnapSizeClass {
+            max_font_size: 0.0,
+            ranks: Vec::new(),
+        });
+        class.max_font_size = class.max_font_size.max(bound);
+        class.ranks.push(rank);
+    }
+    classes.into_values().collect()
+}
+
 /// Y-sorted view of the span geometry `snap_superscript_baselines` searches.
 ///
 /// `snapshot` holds `(x, y, width, font_size)` per span in span order;
@@ -903,6 +933,7 @@ struct SnapBaseSearch<'a> {
     snapshot: &'a [(f32, f32, f32, f32)],
     by_order: &'a [usize],
     ys_sorted: &'a [f32],
+    size_classes: &'a [SnapSizeClass],
     max_half_em: f32,
     reach: SnapReach,
 }
@@ -916,11 +947,22 @@ impl SnapBaseSearch<'_> {
         let (sx, sy, _sw, sfs) = self.snapshot[i];
         let mut best_base: Option<(f32, usize)> = None;
         let mut best_abs_offset = f32::MAX;
-        // Candidates have `by ∈ [sy - max_half_em, sy]`; restrict the scan
-        // to that contiguous slice of the Y-sorted index. ~keep
+        // Candidates have `by ∈ [sy - max_half_em, sy]`, and within one size class also
+        // `by >= sy - class half em`, widened past the rounding of that subtraction. Ranks
+        // break ties so the answer is that of one scan in Y order. ~keep
         let lo = self.ys_sorted.partition_point(|&y| y < sy - self.max_half_em);
         let hi = self.ys_sorted.partition_point(|&y| y <= sy);
-        for &j in &self.by_order[lo..hi] {
+        let mut best_rank = usize::MAX;
+        let candidates = self.size_classes.iter().flat_map(|class| {
+            let half = class.max_font_size * self.reach.max_shift_em;
+            let floor = sy - half - (sy.abs() + half.abs()) * 4.0 * f32::EPSILON;
+            let start = class
+                .ranks
+                .partition_point(|&rank| rank < lo || self.ys_sorted[rank] < floor);
+            class.ranks[start..].iter().copied().take_while(move |&rank| rank < hi)
+        });
+        for rank in candidates {
+            let j = self.by_order[rank];
             #[cfg(test)]
             SNAP_CANDIDATES_EXAMINED.set(SNAP_CANDIDATES_EXAMINED.get() + 1);
             if i == j {
@@ -957,8 +999,10 @@ impl SnapBaseSearch<'_> {
                 continue;
             }
             let abs_off = y_offset.abs();
-            if abs_off < best_abs_offset {
+            let ties_earlier = abs_off == best_abs_offset && best_base.is_some() && rank < best_rank;
+            if abs_off < best_abs_offset || ties_earlier {
                 best_abs_offset = abs_off;
+                best_rank = rank;
                 best_base = Some((by, j));
             }
         }

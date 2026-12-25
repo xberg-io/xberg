@@ -180,6 +180,7 @@ struct NumberRow {
 impl ColumnTrack {
     /// A column anchored on `left`, for the direct-assignment seam and fixed-width fields that
     /// carry only a left position.
+    #[cfg(any(feature = "pdf", test))]
     fn left_aligned(left: u32) -> Self {
         Self {
             left,
@@ -885,6 +886,7 @@ fn group_words_into_cell_tokens<'a>(
 }
 
 /// The cell tokens of [`group_words_into_cell_tokens`], one list per row of `row_positions`.
+#[cfg(feature = "pdf")]
 fn cell_token_rows<'a>(words: &'a [HocrWord], row_positions: &[u32]) -> Vec<Vec<(HocrWord, Vec<&'a HocrWord>)>> {
     cell_token_rows_with_mode(words, row_positions, false, false)
 }
@@ -1331,6 +1333,7 @@ pub(crate) fn reconstruct_table_with_columns(
 
 /// [`reconstruct_table_with_columns`] with the column tracks fixed by the caller, as for a
 /// monospaced Fortran fixed-width record whose field boundaries are known from its character grid.
+#[cfg(feature = "pdf")]
 pub(crate) fn reconstruct_table_with_fixed_columns(
     words: &[HocrWord],
     columns: &[u32],
@@ -1369,6 +1372,7 @@ pub(crate) fn reconstruct_table_with_columns_for_turned_page(
 /// [`reconstruct_table_with_columns`] for a borderless ledger whose text column is capitalised:
 /// a capitalised word's box takes half of the space after it, and free text crossing a recurring
 /// left edge vetoes that edge, so a description stays one cell instead of splitting into columns.
+#[cfg(feature = "pdf")]
 pub(crate) fn reconstruct_table_with_columns_for_ledger(
     words: &[HocrWord],
     column_threshold: u32,

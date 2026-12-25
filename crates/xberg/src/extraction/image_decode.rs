@@ -703,8 +703,11 @@ fn hidden_canvas_is_light(rgba: &image::RgbaImage) -> bool {
     total > 0 && light * 2 > total
 }
 
-/// Background for a content-bearing transparent picture: it contrasts with ink of one polarity
-/// and uses [`MIXED_INK_BACKGROUND`] when dark and light ink both appear. Transparent pixels of a
+/// Backgrounds for a content-bearing transparent picture, in the order of its OCR reads. The first one
+/// is the canvas of the picture: it contrasts with ink of one polarity, and is
+/// [`MIXED_INK_BACKGROUND`] when dark and light ink both appear. That midtone lowers the contrast of
+/// both, so only such a picture is also read on white and black. This function alone decides on the
+/// canvas and on the number of reads: a canvas that shows all ink needs no other. Transparent pixels of a
 /// dark-on-black picture therefore become white, while a picture with light ink keeps it visible.
 /// When dark and light ink both appear, a picture whose hidden canvas is light gets white instead,
 /// because its opaque white areas are the page background rather than light ink, as in a plot saved
@@ -717,7 +720,7 @@ fn hidden_canvas_is_light(rgba: &image::RgbaImage) -> bool {
         all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
     )
 ))]
-fn content_background(rgba: &image::RgbaImage) -> u16 {
+fn content_backgrounds(rgba: &image::RgbaImage) -> &'static [u8] {
     let min_alpha = visible_alpha_floor(rgba);
     let (dark, light) =
         rgba.pixels()
@@ -728,11 +731,11 @@ fn content_background(rgba: &image::RgbaImage) -> u16 {
                 (dark || is_dark, light || !is_dark)
             });
     match (dark, light) {
-        (true, false) => u16::from(u8::MAX),
-        (false, true) => 0,
-        (true, true) if hidden_canvas_is_light(rgba) => u16::from(u8::MAX),
-        (true, true) => u16::from(MIXED_INK_BACKGROUND),
-        (false, false) => u16::from(u8::MAX),
+        (true, false) => &[u8::MAX],
+        (false, true) => &[0],
+        (true, true) if hidden_canvas_is_light(rgba) => &[u8::MAX],
+        (true, true) => &[MIXED_INK_BACKGROUND, u8::MAX, 0],
+        (false, false) => &[u8::MAX],
     }
 }
 
@@ -779,21 +782,18 @@ fn flatten_rgba(rgba: &image::RgbaImage, has_color: bool) -> Option<image::Dynam
     Some(composite_rgba(rgba, has_color, background))
 }
 
-/// The bytes an OCR backend should read for an embedded image: a PNG of the flattened image when
-/// it has transparency, and `data` itself otherwise or when it cannot be flattened. A flat colour
-/// layer keeps the background its ink contrasts with; a content-bearing picture composites onto
-/// the background its dark and light ink need, so transparent pixels stored as black do not turn
-/// dark labels invisible.
+/// The samples of a picture with a pixel that is not opaque, and whether it has colour. `None` for
+/// every other picture, and when the picture cannot be decoded within `limits`.
 #[cfg(any(
     all(feature = "ocr", feature = "tokio-runtime"),
     all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
 ))]
-pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> bytes::Bytes {
+fn transparent_samples(data: &[u8], limits: &SecurityLimits) -> Option<(image::RgbaImage, bool)> {
     let budget = ImageDecodeBudget::from_security_limits(limits);
     if !probe_standard_image(data, budget, None).is_ok_and(|probe| probe.color_type.has_alpha()) {
-        return data.clone();
+        return None;
     }
-    let flattened = || -> Result<Option<bytes::Bytes>> {
+    let decoded = || -> Result<Option<(image::RgbaImage, bool)>> {
         let image = decode_standard_image_with_security_limits(data, limits)?;
         let encoded = u64::try_from(data.len()).unwrap_or(u64::MAX);
         validate_dynamic_image_additional_live_bytes(&image, limits, FLATTEN_ALPHA_BYTES_PER_PIXEL, encoded)?;
@@ -801,32 +801,95 @@ pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits
             return Ok(None);
         }
         let rgba = image.to_rgba8();
-        if rgba.pixels().all(|pixel| pixel[3] == u8::MAX) {
-            return Ok(None);
-        }
-        let has_color = image.color().has_color();
-        let flattened = if visible_pixels_are_one_color(&rgba) {
-            let Some(flattened) = flatten_rgba(&rgba, has_color) else {
-                return Ok(None);
-            };
-            flattened
-        } else {
-            composite_rgba(&rgba, has_color, content_background(&rgba))
-        };
-        let mut png = Vec::new();
-        flattened
-            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
-            .map_err(|error| XbergError::parsing(format!("Failed to encode flattened image: {error}")))?;
-        Ok(Some(png.into()))
+        let opaque = rgba.pixels().all(|pixel| pixel[3] == u8::MAX);
+        Ok((!opaque).then(|| (rgba, image.color().has_color())))
     };
-    match flattened() {
-        Ok(Some(png)) => png,
-        Ok(None) => data.clone(),
+    decoded().unwrap_or_else(|error| {
+        tracing::debug!(%error, "transparent image could not be decoded for OCR");
+        None
+    })
+}
+
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+fn png_for_ocr(flattened: &image::DynamicImage) -> Option<bytes::Bytes> {
+    let mut png = Vec::new();
+    match flattened.write_to(&mut Cursor::new(&mut png), ImageFormat::Png) {
+        Ok(()) => Some(png.into()),
         Err(error) => {
             tracing::debug!(%error, "transparent image could not be flattened for OCR");
-            data.clone()
+            None
         }
     }
+}
+
+/// The bytes an OCR backend should read for an embedded image: a PNG of the flattened image when
+/// it has transparency, and `data` itself otherwise or when it cannot be flattened. A flat colour
+/// layer keeps the background its ink contrasts with; a content-bearing picture composites onto
+/// the background its dark and light ink need, so transparent pixels stored as black do not turn
+/// dark labels invisible.
+#[cfg(any(
+    all(test, feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> bytes::Bytes {
+    transparent_samples(data, limits)
+        .and_then(|(rgba, has_color)| first_rendering(&rgba, has_color))
+        .and_then(|flattened| png_for_ocr(&flattened))
+        .unwrap_or_else(|| data.clone())
+}
+
+/// The picture on the background of its first read.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+fn first_rendering(rgba: &image::RgbaImage, has_color: bool) -> Option<image::DynamicImage> {
+    if visible_pixels_are_one_color(rgba) {
+        flatten_rgba(rgba, has_color)
+    } else {
+        Some(composite_rgba(rgba, has_color, u16::from(content_backgrounds(rgba)[0])))
+    }
+}
+
+/// A decoded transparent picture that is read on more backgrounds than the first one. A fully
+/// transparent pixel takes the background colour, so no rendering shows the colour it hides.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) struct MixedInkPicture {
+    rgba: image::RgbaImage,
+    has_color: bool,
+    /// The backgrounds after the first one, never empty.
+    pub(crate) other_backgrounds: &'static [u8],
+}
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+impl MixedInkPicture {
+    /// The picture on `background`, as PNG. `None` when it cannot be encoded.
+    pub(crate) fn on(&self, background: u8) -> Option<bytes::Bytes> {
+        png_for_ocr(&composite_rgba(&self.rgba, self.has_color, u16::from(background)))
+    }
+}
+
+/// The bytes of `flatten_alpha_for_ocr` for the first read, and the picture itself when it is read on
+/// other backgrounds too. The picture is decoded once, and each other background is encoded only when
+/// it is read.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) fn picture_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> (bytes::Bytes, Option<MixedInkPicture>) {
+    let Some((rgba, has_color)) = transparent_samples(data, limits) else {
+        return (data.clone(), None);
+    };
+    let Some(first) = first_rendering(&rgba, has_color).and_then(|first| png_for_ocr(&first)) else {
+        return (data.clone(), None);
+    };
+    let other_backgrounds = &content_backgrounds(&rgba)[1..];
+    let mixed_ink = (!other_backgrounds.is_empty()).then_some(MixedInkPicture {
+        rgba,
+        has_color,
+        other_backgrounds,
+    });
+    (first, mixed_ink)
 }
 
 #[cfg(test)]

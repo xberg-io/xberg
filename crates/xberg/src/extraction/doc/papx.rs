@@ -96,8 +96,8 @@ const BX_PAP_LEN: usize = 13;
 /// A paragraph's binding to an automatic list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ListBinding {
-    /// 1-based index into the list-format overrides. Only a real binding
-    /// yields one: zero, 2047 (`ilfoNil`) and the negative values mean "not
+    /// 1-based index into the list-format overrides. A negated operand is stored
+    /// here as the index it negates; zero, 2047 (`ilfoNil`) and 0xF801 mean "not
     /// in a list" and give `None` rather than a binding.
     pub ilfo: u16,
     /// Zero-based nesting depth. Absent `sprmPIlvl` means level 0.
@@ -316,11 +316,17 @@ impl ParagraphProperties {
         match sprm {
             SPRM_P_ILFO if operand.len() >= 2 => {
                 let raw = u16::from_le_bytes([operand[0], operand[1]]);
-                // `ilfo` is a signed 2-byte value ([MS-DOC] 2.9.219): 0 means the
-                // paragraph is not in a list, and 2047 (`ilfoNil`) and the
-                // negative values are how Word records a paragraph removed from
-                // one. Neither binds a list.
-                self.list.ilfo = (raw != 0 && raw != 0x07FF && raw < 0x8000).then_some(raw);
+                // [MS-DOC] 2.6.2 sprmPIlfo, a signed value: 0 and 0xF801 are not in a
+                // list; 0xF802-0xFFFF negate a 1-based LFO index, and the paragraph
+                // is in that list but keeps its own indentation, which is not
+                // extracted. LibreOffice and antiword bind no list there; wvWare
+                // takes the absolute value. 0x07FF is `ilfoNil`. ~keep
+                self.list.ilfo = match raw {
+                    0 | 0x07FF => None,
+                    0xF802..=0xFFFF => Some(raw.wrapping_neg()),
+                    0x8000.. => None,
+                    _ => Some(raw),
+                };
                 self.list.ilfo_seen = true;
             }
             SPRM_P_ILVL if !operand.is_empty() => {
@@ -906,15 +912,25 @@ mod tests {
 
     #[test]
     fn special_ilfo_values_mean_not_in_a_list() {
-        // 2047 is `ilfoNil`; 65535 (-1) and 63489 (-2047) are negative as the
-        // signed 2-byte value [MS-DOC] 2.9.219 gives the operand.
-        for raw in [2047u16, 65535, 63489] {
+        // 2047 is `ilfoNil` and 0xF801 its negation; 0x8000 and 0xF800 are outside every
+        // range [MS-DOC] 2.6.2 defines.
+        for raw in [2047u16, 0xF801, 0x8000, 0xF800] {
             let mut grpprl = vec![0x0B, 0x46];
+            grpprl.extend_from_slice(&raw.to_le_bytes());
+            assert_eq!(list_binding_from_grpprl(&grpprl), None, "ilfo {raw} binds no list");
+        }
+    }
+
+    #[test]
+    fn a_negated_ilfo_binds_the_list_it_negates() {
+        for (raw, ilfo) in [(0xFFFFu16, 1u16), (0xFFFD, 3), (0xF802, 2046)] {
+            let mut grpprl = vec![0x0A, 0x26, 0x02]; // sprmPIlvl = 2
+            grpprl.extend_from_slice(&[0x0B, 0x46]); // sprmPIlfo
             grpprl.extend_from_slice(&raw.to_le_bytes());
             assert_eq!(
                 list_binding_from_grpprl(&grpprl),
-                None,
-                "ilfo {raw} records a paragraph removed from a list"
+                Some(ListBinding { ilfo, ilvl: 2 }),
+                "ilfo {raw:#06x}"
             );
         }
     }

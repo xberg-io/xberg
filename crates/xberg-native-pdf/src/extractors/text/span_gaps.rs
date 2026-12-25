@@ -212,6 +212,7 @@ fn build_piece(
         Vec::new()
     };
     let inferred = &glyphs.inferred_space_offsets;
+    // `inferred_space_offsets` is kept sorted by its producers; partition_point relies on that.
     let from = inferred.partition_point(|&offset| offset < byte_start);
     let to = inferred.partition_point(|&offset| offset < byte_end);
     piece.inferred_space_offsets = inferred[from..to].iter().map(|offset| offset - byte_start).collect();

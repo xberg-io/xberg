@@ -867,14 +867,16 @@ impl OrgModeExtractor {
                 *i += 1;
                 continue;
             }
-            let cells: Vec<String> = t
+            // Counted before they are stored, so a row beyond the budget allocates nothing.
+            let cells = t
+                .strip_prefix('|')
+                .and_then(|row| row.strip_suffix('|'))
+                .unwrap_or_default()
                 .split('|')
-                .map(|cell| cell.trim().to_string())
-                .filter(|cell| !cell.is_empty())
-                .collect();
-            if !cells.is_empty() {
+                .map(str::trim);
+            if cells.clone().any(|cell| !cell.is_empty()) {
                 let row_count = table_cells.len() + 1;
-                let width = widest_row.max(cells.len());
+                let width = widest_row.max(cells.clone().count());
                 let Some(needed) = row_count.checked_mul(width) else {
                     stopped = true;
                     *i += 1;
@@ -889,7 +891,7 @@ impl OrgModeExtractor {
                         .expect("table-cell growth fits the remaining budget");
                     charged_cells = needed;
                     widest_row = width;
-                    table_cells.push(cells);
+                    table_cells.push(cells.map(str::to_string).collect());
                 }
             }
             *i += 1;
@@ -1549,6 +1551,29 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_empty_org_cells_in_their_column() {
+        let document = OrgModeExtractor::build_internal_document(
+            "| item | jan | feb |\n|------+-----+-----|\n| rent |     | 100 |\n| food | 20  |     |\n|      |     | 5   |\n|      |     |     |\n|\n| a || b |\n| short |",
+        );
+        assert_eq!(document.tables.len(), 1);
+        assert_eq!(
+            document.tables[0].cells,
+            vec![
+                vec!["item", "jan", "feb"],
+                vec!["rent", "", "100"],
+                vec!["food", "20", ""],
+                vec!["", "", "5"],
+                vec!["a", "", "b"],
+                vec!["short"],
+            ]
+        );
+        assert_eq!(
+            crate::rendering::render_markdown(&document),
+            "| item | jan | feb |\n| --- | --- | --- |\n| rent |  | 100 |\n| food | 20 |  |\n|  |  | 5 |\n| a |  | b |\n| short |  |  |\n"
+        );
+    }
+
+    #[test]
     fn should_preserve_data_containing_horizontal_line_substrings() {
         let document = OrgModeExtractor::build_internal_document(
             "| Version | Status |\n|---------+--------|\n| release---candidate | stable |",
@@ -1635,6 +1660,33 @@ mod tests {
             warnings[0].contains("security_limits.max_table_cells"),
             "warning must name the limit, got {warnings:?}"
         );
+    }
+
+    /// #5015: empty cells take the same place in the padded table as filled ones.
+    #[tokio::test]
+    async fn should_charge_empty_org_cells_to_max_table_cells() {
+        for (max_table_cells, tables, warnings) in [(4, 1, 0), (3, 0, 1)] {
+            let config = ExtractionConfig {
+                security_limits: Some(crate::extractors::security::SecurityLimits {
+                    max_table_cells,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let doc = OrgModeExtractor::new()
+                .extract_content(b"| a |  |  |  |\n", "text/x-org", &config)
+                .await
+                .expect("extraction should truncate the table instead of failing");
+
+            assert_eq!(doc.tables.len(), tables, "limit {max_table_cells}");
+            let found = orgmode_warnings(&doc);
+            assert_eq!(found.len(), warnings, "limit {max_table_cells}: {found:?}");
+            assert!(
+                found.iter().all(|w| w.contains("security_limits.max_table_cells")),
+                "{found:?}"
+            );
+        }
     }
 
     #[tokio::test]

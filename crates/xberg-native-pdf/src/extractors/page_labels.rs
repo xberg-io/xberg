@@ -30,9 +30,9 @@ pub enum PageLabelStyle {
     RomanUpper,
     /// Lowercase Roman numerals (i, ii, iii, iv, ...)
     RomanLower,
-    /// Uppercase letters (A, B, C, ... Z, AA, AB, ...)
+    /// Uppercase letters (A, B, C, ... Z, AA, BB, ...)
     AlphaUpper,
-    /// Lowercase letters (a, b, c, ... z, aa, ab, ...)
+    /// Lowercase letters (a, b, c, ... z, aa, bb, ...)
     AlphaLower,
     /// No numbering style (only prefix is used, if any)
     None,
@@ -161,23 +161,32 @@ impl PageLabelExtractor {
         }
     }
 
-    /// Decode a PDF string that may be UTF-16BE (with BOM) or PDFDocEncoding.
-    fn decode_text_string(bytes: &[u8]) -> Option<String> {
+    /// Decode a PDF string without materialising more than `limit` characters.
+    fn decode_text_string_with_limit(bytes: &[u8], limit: usize) -> Option<String> {
         if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
             // UTF-16BE with BOM ~keep
-            let utf16_bytes = &bytes[2..];
-            let utf16_pairs: Vec<u16> = utf16_bytes
+            let units = bytes[2..]
                 .as_chunks::<2>()
                 .0
                 .iter()
-                .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-                .collect();
-            String::from_utf16(&utf16_pairs).ok()
+                .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]));
+            let mut decoded = String::new();
+            let mut count = 0;
+            for unit in char::decode_utf16(units) {
+                if count == limit {
+                    break;
+                }
+                decoded.push(unit.ok()?);
+
+                count += 1;
+            }
+            Some(decoded)
         } else {
             Some(
                 bytes
                     .iter()
                     .filter_map(|&b| crate::fonts::font_dict::pdfdoc_encoding_lookup(b))
+                    .take(limit)
                     .collect(),
             )
         }
@@ -204,9 +213,9 @@ impl PageLabelExtractor {
         // /P - prefix string (optional) ~keep
         if let Some(prefix_obj) = dict.get("P")
             && let Some(prefix_bytes) = prefix_obj.as_string()
-            && let Some(prefix_str) = Self::decode_text_string(prefix_bytes)
+            && let Some(prefix_str) = Self::decode_text_string_with_limit(prefix_bytes, MAX_LABEL_REPEATS as usize)
         {
-            range.prefix = Some(prefix_str.chars().take(MAX_LABEL_REPEATS as usize).collect());
+            range.prefix = Some(prefix_str);
         }
 
         // /St - starting value (optional, default 1) ~keep
@@ -711,14 +720,27 @@ mod tests {
     #[test]
     fn test_decode_text_string_utf16be() {
         let bytes = vec![0xFE, 0xFF, 0x00, 0x41];
-        let result = PageLabelExtractor::decode_text_string(&bytes);
+        let result = PageLabelExtractor::decode_text_string_with_limit(&bytes, usize::MAX);
         assert_eq!(result, Some("A".to_string()));
     }
 
     #[test]
     fn test_decode_text_string_pdfdoc() {
         let bytes = b"Hello";
-        let result = PageLabelExtractor::decode_text_string(bytes);
+        let result = PageLabelExtractor::decode_text_string_with_limit(bytes, usize::MAX);
         assert_eq!(result, Some("Hello".to_string()));
+    }
+
+    #[test]
+    fn a_long_utf16_prefix_is_decoded_only_up_to_the_limit() {
+        let mut bytes = vec![0xFE, 0xFF];
+        bytes.extend("ab\u{1F600}".encode_utf16().flat_map(u16::to_be_bytes));
+        bytes.extend([0xD8, 0x00, 0x00, 0x41]);
+
+        bytes.extend(std::iter::repeat_n(0u8, 10_000));
+        assert_eq!(
+            PageLabelExtractor::decode_text_string_with_limit(&bytes, 3),
+            Some("ab\u{1F600}".to_string())
+        );
     }
 }

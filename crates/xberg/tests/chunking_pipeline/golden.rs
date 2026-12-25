@@ -6,8 +6,9 @@
 //!
 //! Behaviour changes since that baseline, each regenerating only the lines it touches:
 //! exact semantic offsets (semantic), source ranges for YAML/JSON sections (yaml), and the
-//! content-free-chunk fix (text, markdown, semantic). Everything else is byte-for-byte what the
-//! pre-optimization code produced. Regenerate only for an intentional output change:
+//! content-free-chunk fix (text, markdown, semantic), and a heading whose line holds a page start
+//! staying on that page (markdown, semantic; #4357, #4359). Everything else is byte-for-byte what
+//! the pre-optimization code produced. Regenerate only for an intentional output change:
 //! `XBERG_CHUNK_GOLDEN_WRITE=1 cargo test --test chunking_pipeline golden -- --nocapture`.
 
 use std::fmt::Write as _;

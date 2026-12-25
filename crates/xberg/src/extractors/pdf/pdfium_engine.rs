@@ -415,6 +415,7 @@ fn collect_page_text(document: &PdfDocument<'_>, page_count: u32, options: &mut 
     };
     let cancel_token = options.cancel_token.clone();
     let _page_loop = cancel_token.as_ref().map(CancellationToken::enter_page_loop);
+    let mut pages = Vec::with_capacity(page_count as usize);
 
     for (index, page) in document.pages().iter().take(page_count as usize).enumerate() {
         check_cancelled(cancel_token.as_ref())?;
@@ -435,7 +436,11 @@ fn collect_page_text(document: &PdfDocument<'_>, page_count: u32, options: &mut 
         if content.trim().is_empty() {
             texts.blank_pages.push(page_number);
         }
+        pages.push(content);
+    }
 
+    // After every page is read: a hyphen can be judged by a spelling on a later page. ~keep
+    for (page_number, content) in (1..).zip(page_text::rejoin_pages(pages)) {
         let byte_start = texts.text.len();
         texts.text.push_str(&content);
         let byte_end = texts.text.len();
