@@ -2085,6 +2085,137 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
     }
 
     #[test]
+    fn should_keep_the_text_after_a_figure_whose_url_wraps() {
+        let figure =
+            "\\begin{figure}\n\\includegraphics{plot.png}\nSee \\url{https://example.test/a\nnext%20b} \\end{figure}";
+        let source = format!("\\begin{{document}}\n{figure}\n\nAfter.\n\\end{{document}}");
+        let document = LatexExtractor::build_internal_document(&source, false);
+        assert!(document.elements.iter().any(|e| e.text == "After."));
+        assert!(LatexExtractor::extract_from_latex(&source).0.contains("After."));
+
+        // A literal argument that is never closed ends at the blank line.
+        let source = "\\begin{document}\n\\begin{quote}\nSee \\url{a\n\nText % \\end{quote}\nLast.\n\\end{quote}\n\nAfter.\n\\end{document}";
+        let document = LatexExtractor::build_internal_document(source, false);
+        assert!(document.elements.iter().any(|e| e.text == "After."));
+    }
+
+    #[test]
+    fn should_find_the_table_after_a_url_that_wraps() {
+        assert_eq!(
+            table_cells_of(
+                "\\begin{document}\n\\begin{table}\nSee \\url{a\nb%20c} \\begin{tabular}{ll}\nA & 1 \\\\\n\\end{tabular}\n\\end{table}\n\\end{document}"
+            ),
+            [["A", "1"]]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_row_on_the_line_of_the_end_marker() {
+        let tabular = "\\begin{tabular}{ll}\nA & 1 \\\\\nB & 2 \\\\\\end{tabular}";
+        for source in [
+            format!("\\begin{{document}}\n{tabular}\n\\end{{document}}"),
+            format!("\\begin{{document}}\n\\begin{{table}}\n{tabular}\n\\end{{table}}\n\\end{{document}}"),
+        ] {
+            assert_eq!(table_cells_of(&source), [["A", "1"], ["B", "2"]], "{source}");
+        }
+    }
+
+    #[test]
+    fn should_copy_a_literal_argument_into_the_cell_as_written() {
+        for literal in [
+            "\\lstinline{\\label}",
+            "\\lstinline{a & b}",
+            "\\lstinline{a \\\\ b}",
+            "\\lstinline{\\}",
+            "\\lstinline{x  y}",
+            "\\verb|x  y|",
+        ] {
+            let source = format!("A  a & {literal} \\\\\nB & 2 \\\\");
+            let rows = utilities::split_table_rows(&source);
+            assert_eq!(rows, [["A a", literal], ["B", "2"]], "{literal}");
+        }
+        assert_eq!(
+            tabular_cells("A & \\url{a\nb%20c} \\\\ B & 2"),
+            [["A", "\\url{a b%20c}"], ["B", "2"]]
+        );
+        // An unclosed argument is an ordinary open group.
+        assert_eq!(
+            tabular_cells("A & 1 \\\\ B & \\url{a \\label{b}"),
+            [["A", "1"], ["B", "\\url{a"]]
+        );
+    }
+
+    #[test]
+    fn should_not_count_the_brace_of_a_character_code_as_a_group() {
+        for code in ["\\char`{", "\\char`}", "\\char `{", "\\char`\\{"] {
+            let cell = code.replace("\\char `", "\\char`");
+            let rows = utilities::split_table_rows(&format!("{code} & Open \\\\\nClose & 2 \\\\\nTotal & 3 \\\\"));
+            assert_eq!(
+                rows,
+                [[cell.as_str(), "Open"], ["Close", "2"], ["Total", "3"]],
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_end_rows_at_source_lines_when_the_table_has_no_row_break() {
+        assert_eq!(
+            tabular_cells("\\hline\nAlpha & 1 \\nl % first\nBeta & {2\n3} \\nl% second\n\nGamma & 4 \\nl"),
+            [["Alpha", "1 \\nl"], ["Beta", "{2 3} \\nl"], ["Gamma", "4 \\nl"]]
+        );
+        // One row break is enough to read the rows by their row breaks.
+        assert_eq!(
+            tabular_cells("Alpha\n& 1 \\\\\nBeta\n& 2"),
+            [["Alpha", "1"], ["Beta", "2"]]
+        );
+    }
+
+    #[test]
+    fn should_not_join_a_command_on_its_own_line_to_the_next_row() {
+        for command in ["\\rowgroup{Men}", "\\rowgroup*[2]{Men {x}}", "\\myrule"] {
+            for end in ["", " ", " % note"] {
+                assert_eq!(
+                    tabular_cells(&format!(
+                        "A & 1 \\\\\n{command}{end}\nB & 2 \\\\ {command}{end}\nC & 3 \\\\"
+                    )),
+                    [
+                        vec!["A", "1"],
+                        vec![command],
+                        vec!["B", "2"],
+                        vec![command],
+                        vec!["C", "3"]
+                    ],
+                    "{command}{end}"
+                );
+            }
+            assert_eq!(
+                tabular_cells(&format!("{command}\n& 1 \\\\")),
+                [[command, "1"]],
+                "{command}"
+            );
+            assert_eq!(
+                tabular_cells(&format!("{command}\n\\\\ A & 1 \\\\")),
+                [vec![command], vec!["A", "1"]]
+            );
+        }
+        for command in ["\\textbf{Long}", "\\bfseries", "\\centering"] {
+            assert_eq!(
+                tabular_cells(&format!("{command}\nname & 1 \\\\")),
+                [[format!("{command} name"), "1".to_string()]],
+                "{command}"
+            );
+        }
+        for command in ["\\vspace{2pt}", "\\vspace*{2pt}", "\\rowcolor{gray}"] {
+            assert_eq!(
+                tabular_cells(&format!("A & 1 \\\\\n{command}\nB {command} & 2 \\\\")),
+                [["A", "1"], ["B", "2"]],
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
     fn should_not_read_a_killed_row_as_a_table_row() {
         assert_eq!(
             tabular_cells("Widest name & 0000 \\kill\nA & 1 \\\\ B & 2 \\kill C & 3 \\\\"),
