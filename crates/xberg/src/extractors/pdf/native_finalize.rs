@@ -761,7 +761,14 @@ mod tests {
         let mut doc = InternalDocument::new("pdf");
         doc.tables = vec![table(1, "native"), table(2, "ocr-canonical")];
 
-        attach_prebuilt_pages(&mut doc, &ExtractionConfig::default(), Some(mixed_pages()), Vec::new(), ExtractionMethod::Mixed, &[2]);
+        attach_prebuilt_pages(
+            &mut doc,
+            &ExtractionConfig::default(),
+            Some(mixed_pages()),
+            Vec::new(),
+            ExtractionMethod::Mixed,
+            &[2],
+        );
 
         let pages = doc.prebuilt_pages.as_deref().expect("pages");
         assert_eq!(listed(pages), [vec!["native".to_string()], vec!["ocr".to_string()]]);
