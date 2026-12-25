@@ -13,7 +13,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use super::SubprocessAdapter;
-use super::support::{MeasuredCommandOutcome, SubprocessExecution, extract_json_from_stdout};
+use super::support::{MeasuredCommandOutcome, SubprocessExecution, extract_json_from_stdout, nonzero_exit_error};
 
 #[cfg(unix)]
 type ReapResult = std::io::Result<(std::process::ExitStatus, u64)>;
@@ -406,7 +406,7 @@ impl SubprocessAdapter {
                     message.push_str(&format!("\nstdout: {stdout}"));
                 }
                 if error.is_none() {
-                    error = Some(Error::Benchmark(message));
+                    error = Some(nonzero_exit_error(output.status.code(), message));
                 }
             }
             stdout

@@ -311,7 +311,9 @@ impl SubprocessAdapter {
         Ok(())
     }
 
-    fn collect_liteparse_batch_results(
+    /// One envelope item per input: an input `lit` wrote nothing for gets an error item, so it is
+    /// that document's failure and the other outputs still count.
+    pub(super) fn collect_liteparse_batch_results(
         file_paths: &[&Path],
         output_dir: &Path,
         output_format: OutputFormat,
@@ -349,16 +351,9 @@ impl SubprocessAdapter {
                         }
                     }));
                 }
-                None => {
-                    let listing: Vec<&String> = produced.iter().map(|(name, _)| name).collect();
-                    return Err(Error::Benchmark(format!(
-                        "lit batch-parse produced no output for input #{idx} (prefix '{prefix}'). \
-                         Output dir {} contains {} file(s): {:?}",
-                        output_dir.display(),
-                        produced.len(),
-                        listing
-                    )));
-                }
+                None => results.push(serde_json::json!({
+                    "error": format!("lit batch-parse produced no output for input #{idx}")
+                })),
             }
         }
         Ok(results)

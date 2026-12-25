@@ -8,8 +8,10 @@ from pathlib import Path
 from scripts.ci.docker.test_docker import (
     CLI_IMAGE_LIMIT_BYTES,
     cli_image_size_is_allowed,
+    extraction_failure,
     format_image_size,
     maps_load_jemalloc,
+    plugin_health_failure,
 )
 
 
@@ -25,6 +27,45 @@ class CliImageSizeTests(unittest.TestCase):
 
     def test_reports_exact_bytes_and_mebibytes(self) -> None:
         assert format_image_size(CLI_IMAGE_LIMIT_BYTES) == "250.000000 MiB (262144000 bytes)"
+
+
+class ExtractionResultTests(unittest.TestCase):
+    def test_accepts_the_expected_text_on_stdout_in_any_case(self) -> None:
+        assert extraction_failure(0, "NASDAQ & AMEX\n", "", ("Nasdaq",)) is None
+
+    def test_rejects_a_nonzero_exit_even_with_the_expected_text(self) -> None:
+        assert extraction_failure(1, "Nasdaq", "boom", ("Nasdaq",)) == "Exit code 1: boom"
+
+    def test_rejects_expected_text_that_only_appears_on_stderr(self) -> None:
+        failure = extraction_failure(0, "other words\n", "contract.txt: Permission denied", ("contract",))
+
+        assert failure == "stdout lacks ['contract']: other words"
+
+    def test_rejects_empty_stdout_when_no_text_is_named(self) -> None:
+        assert extraction_failure(0, " \n", "a long warning on stderr", ()) == "Nothing on stdout"
+
+
+class PluginHealthTests(unittest.TestCase):
+    def test_accepts_registered_plugins(self) -> None:
+        health = '{"status":"healthy","plugins":{"ocr_backends_count":1,"extractors_count":40}}'
+
+        assert plugin_health_failure(health, "full") is None
+
+    def test_rejects_a_response_without_the_plugins_field(self) -> None:
+        failure = plugin_health_failure('{"status":"healthy"}', "core")
+
+        assert failure == """Health response lacks the plugin counts in 'plugins': {"status":"healthy"}"""
+
+    def test_rejects_a_full_image_without_ocr_backends(self) -> None:
+        health = '{"plugins":{"ocr_backends_count":0,"extractors_count":40}}'
+
+        assert plugin_health_failure(health, "full") == "Full variant: No OCR backends registered"
+        assert plugin_health_failure(health, "core") is None
+
+    def test_rejects_an_image_without_extractors(self) -> None:
+        health = '{"plugins":{"ocr_backends_count":1,"extractors_count":0}}'
+
+        assert plugin_health_failure(health, "core") == "No document extractors registered"
 
 
 class CliDockerfileProfileTests(unittest.TestCase):

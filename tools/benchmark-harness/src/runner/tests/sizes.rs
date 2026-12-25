@@ -63,6 +63,8 @@ fn should_include_models_for_xberg_ml_rows() {
         "xberg-markdown-layout",
         "xberg-markdown-layout-batch",
         "xberg-markdown-paddle-ocr",
+        "xberg-markdown-sceptre-ort",
+        "xberg-markdown-sceptre-ort-autorotate-batch",
     ] {
         let info = resolve_installation_size(name, &sizes).unwrap();
         assert_eq!(info.size_bytes, 565, "{name} should include model cache");

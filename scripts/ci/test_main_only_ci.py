@@ -21,15 +21,20 @@ if TYPE_CHECKING:
 
 WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").body)
-EXPECTED_WORKFLOWS = 20
-EXPECTED_JOBS = 93
-EXPECTED_CHECKOUTS = 92
+EXPECTED_WORKFLOWS = 22
+EXPECTED_JOBS = 98
+EXPECTED_CHECKOUTS = 96
 # Focused regression tests on main pushes and main dispatches; tested separately for its dispatch modes.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
 ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"
 # Benchmark runs take 6-9 hours, so a newer dispatch on the same ref queues behind the running one. A manual run of
 # the corpus word check queues behind the nightly run, which publishes the reference the next run compares with.
 QUEUED_WORKFLOWS = {"benchmarks", "ci-corpus-baseline"}
+# A push to main must not cancel the run of the previous push, or no run finishes on a busy day; only a manual run
+# replaces the running one. The focused workflow follows the same rule. ~keep
+PUSH_QUEUED_WORKFLOWS = {"ci-e2e", "ci-integrations", "ci-lint", "ci-rust"}
+CANCEL_ON_DISPATCH = "${{ github.event_name == 'workflow_dispatch' }}"
+NIGHTLY_CRONS = {"ci-e2e.yaml": "13 2 * * *", "ci-rust.yaml": "43 1 * * *"}
 PYTHON_CALLBACK_SMOKE = "python-callback-smoke"
 PYTHON_CALLBACK_SMOKE_GUARD = (
     "github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && "
@@ -247,12 +252,13 @@ def requires_main(expression: str) -> bool:
 
 
 def ci_workflows() -> list[Path]:
-    """Exclude publishing, including tagged plugin assets, and separately tested workflows."""
+    """Exclude publishing, including tagged plugin assets and Swift preparation, and separately tested workflows."""
     return sorted(
         path
         for path in WORKFLOWS.iterdir()
         if not path.name.startswith("publish")
-        and path.name not in {"plugin-artifacts.yaml", FOCUSED_PR_WORKFLOW, ACTIONS_BUMP_WORKFLOW}
+        and path.name
+        not in {"plugin-artifacts.yaml", "prepare-swift-release.yaml", FOCUSED_PR_WORKFLOW, ACTIONS_BUMP_WORKFLOW}
     )
 
 
@@ -267,11 +273,24 @@ def checks_out_main_source(step: dict[str, object]) -> bool:
     return inputs.get("ref", "") in {"", "${{ github.sha }}"}
 
 
+def expected_cancellation(workflow: str) -> bool | str:
+    """The `cancel-in-progress` value of a workflow: never, only for a manual run, or always."""
+    if workflow in PUSH_QUEUED_WORKFLOWS:
+        return CANCEL_ON_DISPATCH
+    return workflow not in QUEUED_WORKFLOWS
+
+
+def cancels_as_expected(value: object, workflow: str) -> bool:
+    """Compare the type too: `1` and `"true"` are not the boolean that GitHub reads."""
+    expected = expected_cancellation(workflow)
+    return type(value) is type(expected) and value == expected
+
+
 def keeps_latest_ci_run(concurrency: object, workflow: str) -> bool:
-    """Cancel superseded runs within one workflow's stable ref group; the queued workflow never cancels."""
+    """Keep one workflow's stable ref group and the cancellation rule of that workflow."""
     return (
         isinstance(concurrency, dict)
-        and concurrency.get("cancel-in-progress") is (workflow not in QUEUED_WORKFLOWS)
+        and cancels_as_expected(concurrency.get("cancel-in-progress"), workflow)
         and concurrency.get("group") == f"{workflow}-${{{{ github.ref }}}}"
     )
 
@@ -309,8 +328,8 @@ def focused_pr_violations(workflow: dict) -> list[str]:
     if inputs.get("python_callback_smoke", {}).get("type") != "boolean":
         violations.append("Python callback smoke must be a boolean dispatch input")
     expected_group = "ci-focused-pr-${{ github.ref }}-${{ inputs.python_callback_smoke && 'python' || 'regressions' }}"
-    if concurrency.get("cancel-in-progress") is not True or concurrency.get("group") != expected_group:
-        violations.append("superseded runs must cancel within their ref and dispatch mode")
+    if concurrency.get("cancel-in-progress") != CANCEL_ON_DISPATCH or concurrency.get("group") != expected_group:
+        violations.append("only a manual run may cancel, within its ref and dispatch mode")
     for name, job in workflow["jobs"].items():
         condition = job.get("if", "")
         if name == PYTHON_CALLBACK_SMOKE:
@@ -1189,6 +1208,9 @@ class MainOnlyCiTests(unittest.TestCase):
         def stop_cancelling(workflow: dict) -> None:
             workflow["concurrency"]["cancel-in-progress"] = False
 
+        def cancel_pushes(workflow: dict) -> None:
+            workflow["concurrency"]["cancel-in-progress"] = True
+
         def admit_forks(workflow: dict) -> None:
             workflow["jobs"]["regressions"]["if"] = "${{ github.repository == 'xberg-io/xberg' }}"
 
@@ -1208,6 +1230,7 @@ class MainOnlyCiTests(unittest.TestCase):
             omit_nli_input,
             grant_write,
             stop_cancelling,
+            cancel_pushes,
             admit_forks,
             persist_credentials,
         ]:
@@ -1241,9 +1264,10 @@ class MainOnlyCiTests(unittest.TestCase):
         for path in paths:
             with self.subTest(workflow=path.name):
                 group = f"{path.stem}-${{{{ github.ref }}}}"
-                cancels = path.stem not in QUEUED_WORKFLOWS
+                cancels = expected_cancellation(path.stem)
                 assert keeps_latest_ci_run({"group": group, "cancel-in-progress": cancels}, path.stem)
-                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": not cancels}, path.stem)
+                for other in {True, False, CANCEL_ON_DISPATCH} - {cancels}:
+                    assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": other}, path.stem)
 
     def test_no_ci_workflow_queues_superseded_runs(self) -> None:
         paths = ci_workflows()
@@ -1251,14 +1275,25 @@ class MainOnlyCiTests(unittest.TestCase):
         for path in paths:
             with self.subTest(workflow=path.name):
                 workflow = yaml.safe_load(path.read_text())
-                expected = path.stem not in QUEUED_WORKFLOWS
-                assert workflow["concurrency"]["cancel-in-progress"] is expected, (
-                    f"{path}: superseded runs must {'cancel' if expected else 'queue'}"
+                assert cancels_as_expected(workflow["concurrency"]["cancel-in-progress"], path.stem), (
+                    f"{path}: cancel-in-progress must be {expected_cancellation(path.stem)!r}"
                 )
+
+    def test_push_queued_workflows_reject_cancelling_every_superseded_run(self) -> None:
+        for workflow in sorted(PUSH_QUEUED_WORKFLOWS):
+            with self.subTest(workflow=workflow):
+                group = f"{workflow}-${{{{ github.ref }}}}"
+                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": True}, workflow)
+
+    def test_the_nightly_run_is_scheduled(self) -> None:
+        for name, cron in NIGHTLY_CRONS.items():
+            with self.subTest(workflow=name):
+                workflow = yaml.safe_load((WORKFLOWS / name).read_text())
+                assert workflow[True]["schedule"] == [{"cron": cron}]
 
     def test_rejects_missing_concurrency_and_disabled_cancellation(self) -> None:
         assert not keeps_latest_ci_run(None, "ci-rust")
-        for cancellation in [False, "true", None]:
+        for cancellation in [True, False, "true", None]:
             with self.subTest(cancellation=cancellation):
                 assert not keeps_latest_ci_run(
                     {"group": "ci-rust-${{ github.ref }}", "cancel-in-progress": cancellation}, "ci-rust"
@@ -1274,12 +1309,12 @@ class MainOnlyCiTests(unittest.TestCase):
         ]:
             with self.subTest(expression=expression):
                 group = f"ci-rust-${{{{ github.ref }}}}-${{{{ {expression} }}}}"
-                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": True}, "ci-rust")
+                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": CANCEL_ON_DISPATCH}, "ci-rust")
 
     def test_rejects_groups_shared_with_another_workflow(self) -> None:
         for group in ["ci-docs-${{ github.ref }}", "ci-${{ github.ref }}", "${{ github.ref }}"]:
             with self.subTest(group=group):
-                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": True}, "ci-rust")
+                assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": CANCEL_ON_DISPATCH}, "ci-rust")
 
     def test_every_ci_job_requires_main_and_no_workflow_has_pr_triggers(self) -> None:
         paths = ci_workflows()

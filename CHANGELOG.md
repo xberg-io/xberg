@@ -80,6 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **helm:** `xberg.config`, `xberg.existingConfigMap`, `extraArgs`, `extraVolumes`, `extraVolumeMounts` and `envFrom` values, and install notes.
+- **docker:** published images are signed with cosign keyless signatures, by manifest digest.
 - **python:** generated classes with `from_json` also get `to_json()` when their core value can be rebuilt faithfully, declared in `.pyi`; `ExtractedDocument` and `ExtractionResult` now get `to_json()` too and round-trip through `from_json` (alef 1.0.1 emits it when private fields are `#[serde(skip)]` and binding-excluded, alef#1219) (#4358).
 - **pdf:** `xberg::pdf::render::render_pdf_page_to_png_with_limits` renders one page inside explicit input, native raster working-set and encoded-PNG byte limits, and the Rust-only `BoundedPdfRenderSession` adds a physical page census plus canvas edge and pixel bounds before allocation. Empty or oversized input, non-positive DPI and out-of-range page indices are rejected before rasterization; existing renderer functions keep their behavior. The caller owns the isolated, killable worker process and its memory and wall-clock limits, as documented on both entry points (#4423).
 - **xml:** Markdown, HTML, Djot, JSON and DocTags headings carry an XML or SVG attribute value when it reads as prose: at least two alphabetic words, no code or punctuation characters, and no more numeric tokens than words. Labels, titles and descriptions become searchable in the structured output while coordinates, path data, ids, colours and style strings stay out; plain output and the document structure keep every attribute unchanged (#4675).
@@ -162,6 +164,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **rust:** the minimum supported Rust version is 1.100.
+- **Breaking (docker):** every image runs as UID and GID 10001. The core and full images used a UID assigned at build time. Bind mounts and existing volumes need a one-time `chown -R 10001:10001`.
+- **Breaking (helm):** the pod runs as UID and GID 10001 instead of 1000. `cache.initChown`, on by default, changes the owner of the chart's own volume.
+- **Breaking (helm):** the chart no longer renders without API authentication. Set `xberg.apiTokenSecret.name`, set `xberg.allowUnauthenticated=true`, or supply `XBERG_API_TOKEN` or `XBERG_ALLOW_UNAUTHENTICATED` through `extraEnv` or `envFrom`.
+- **Breaking (helm):** `replicaCount` above 1, or autoscaling, with the cache enabled needs `ReadWriteMany` in `cache.accessModes`. Autoscaling cannot be combined with `strategy.type=Recreate`. Unknown values keys are rejected.
+- **docker:** the musl release builds take their compiler and ONNX Runtime from the pinned Alpine 3.24 repositories instead of Alpine edge.
+- **homebrew:** the formula loads ONNX Runtime from the `onnxruntime` formula (set `ORT_DYLIB_PATH` to use another), no longer depends on `libheif`, and declares all licences of its contents.
 - **pdf:** link destinations and other page-reference lookups walk the page tree once per document instead of once per lookup, so annotation-heavy documents no longer cost links times pages.
 - **pdf:** plot-heavy content streams and large cross-reference tables parse with less work; number values are unchanged.
 - **pdf:** a page holding one huge glyph no longer makes superscript attachment compare every run with every other.
@@ -344,6 +353,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** in Markdown output, a narrow right-hand column of a very tall scan is recovered again. The noise of the second read counted as text and blocked it.
+- **email:** attachments inlined into a message are no longer escaped twice in Markdown, Djot and HTML output, and keep their paragraphs, lists and tables.
+- **chunking:** a PDF page that starts with a bare list marker no longer gives its chunks the page number of the page before it, or none.
+- **pdf:** a grouped table header is found below a row of form line numbers.
+- **pdf:** a slightly skewed row keeps its words whole.
+- **pdf:** a power on a decimal number whose digits are drawn in separate pieces is kept as a power.
+- **pdf:** `pdf_options.hierarchy.enabled: false` returns no page hierarchy. It was ignored for Markdown and other structured output.
+- **pdf:** element-based results of plain-text extraction carry headings and lists again. (#961)
+- **extraction:** the plain-text fallback for files that cannot be parsed keeps its rendered text within `security_limits.max_content_size`. Markdown escaping could make it longer.
+- **captioning:** text rewritten by a captioning processor is no longer overwritten by the Markdown, Djot or HTML rendering. The rewritten plain text is returned with an `output_format` warning.
+- **ocr:** a language entry joined with `+` (`eng+deu`), as `--ocr-language` passes it, is accepted again instead of failing validation.
+- **opml:** the `_note` and `description` of an outline are no longer missing from Markdown and other formatted output.
+- **cli:** the npm and PyPI launchers download the CLI of their own release version, verify it against an embedded checksum and install the whole archive. Paths with spaces work on Windows.
+- **cli:** the launcher in the musl CLI archive works when it is run through a symlink.
+- **packages:** the Windows Node, Java, C#, Dart and Go packages include the Visual C++ runtime DLLs beside the native library.
+- **integrations:** the Python integrations require `xberg>=2.0.0,<3`. The earlier range could not be satisfied.
 - **doc:** a paragraph whose `sprmPIlfo` holds a negated list index (0xF802-0xFFFF) is read as a member of that list, numbered in its sequence, as MS-DOC 2.6.2 defines it. It was read as not in a list; LibreOffice still reads it that way, so a `.doc` with such a value now differs from its LibreOffice conversion (#4894).
 - **pdf:** the `pdfium` backend no longer returns U+FFFE where a line ends in a hyphen. Line-end hyphens follow the same policy as the native backend: a word split over two lines is joined (`exam-` / `ple` reads `example`), a known compound or one the document writes mid-line keeps its hyphen, and in other cases the hyphen and line break stay. This also covers pages read under a top or bottom margin, where the hyphen was dropped. A compound that is not recognised and breaks at its hyphen between two lowercase parts is joined, as in the native backend (#4902).
 - **pdf:** a soft hyphen the page shows as a hyphen, such as in a part number or a date, is no longer deleted.
@@ -478,7 +503,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** a scanned table page with a short hidden text layer prints the words of the page in Markdown, Djot and HTML again. A table can take a caption line into its header cells in another order; the check of the hidden layer now accepts such a read when the layer is short and the read holds every word of it. The extraction cache version moves, so cached results are extracted again (#4994).
 - **pdf:** hidden-layer recovery now covers non-plain outputs and configured layout detection: it reuses the native layout pass or runs layout once for the probe and the structured read that keeps a probed page, clones layout rasters only for the pages it reads, replaces a partial invisible text layer when the page prints only that layer, and keeps the structured OCR read when the page already prints one, so Markdown returns every raster word while headings and table rows stay (#4812).
 - **security:** caller extraction config may no longer set LLM transport or credential fields under `redaction.ner.llm` (`api_key`, `base_url`, `load_env`, `headers`, `providers`, `bedrock`, `credential_provider`), and a remote REST or MCP caller may not add, change or wake that stage unless the server operator defines it unchanged or sets `XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1`.
-- **extract:** plain-text extraction runs its decode and paragraph build on the blocking pool for inputs at or above `OFFLOAD_MIN_TEXT_BYTES` and checks cancellation while it builds, so `extraction_timeout_secs` returns `Timeout` near the limit on bytes, file and batch routes instead of running synchronously past it; large plain-text inputs now stop promptly when the deadline arrives (GHSA-gf6x-xfm2-phfc).
+- **extract:** plain-text extraction runs its decode and paragraph build on the blocking pool for inputs at or above `OFFLOAD_MIN_TEXT_BYTES` and checks cancellation while it builds, so `extraction_timeout_secs` returns `Timeout` near the limit on bytes, file and batch routes instead of running synchronously past it; large plain-text inputs now stop promptly when the deadline arrives. The limit also applies between the steps that render and normalize a large document.
 - **csv:** a large CSV over `security_limits.max_table_cells` copies once on the borrowed bytes route and not at all for a `Bytes` upload: plain-text recovery reuses the shared buffer instead of copying it for a second blocking-task hop (#4846).
 - **structured:** a batch whose only validation errors are explicit null values on object fields (type, enum or const mismatch) keeps its valid fields and blank nulls with a partial-success outcome when no batch validates strictly; missing required fields, wrong non-null values and cross-field or other schema violations still reject the batch. `per_batch_errors` now records one entry per validation error for the batch instead of one per failed batch, keeping the `batch {idx}: schema validation failed: ...` prefix and appending the JSON pointer as `(at {pointer})`. Core-only follow-up: callers that strip schema-rejected nulls before validation, such as the enterprise structured post-processor tracked by xberg-io/xberg-enterprise#3537, must preserve explicit nulls or use recovery for this behavior to apply (#4771).
 - **pdf:** ToUnicode and embedded CID CMaps that put several entries on one line no longer lose all but the first.

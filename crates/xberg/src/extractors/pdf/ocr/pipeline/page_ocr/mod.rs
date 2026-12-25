@@ -184,7 +184,7 @@ pub(super) struct PageOcrContext<'a> {
     /// Per page, whether the backend read its text in a raster turned half a turn from the page's
     /// (see `half_turn`).
     #[cfg(feature = "pdf")]
-    half_turned_pages: Vec<bool>,
+    page_turns: Vec<u16>,
     public_ocr_pages: ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
     ocr_page_heights: Vec<f32>,
     pages_text_claimed_by_tables: Vec<bool>,

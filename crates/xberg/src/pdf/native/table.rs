@@ -382,7 +382,7 @@ pub(crate) fn extract_ruled_tables(
 
 /// Append the tables the page's structure tree declares (ISO 32000-1:2008 §14.8.4.3.4) where no
 /// ruled table of the page lies. A ruled detection keeps its region because it recovers merged
-/// cells from the rules, while the structure parser does not read `/ColSpan` or `/RowSpan`.
+/// cells from the rules, also where the tags declare no `/ColSpan` or `/RowSpan`.
 fn append_tagged_tables(
     doc: &NativeDocument,
     page_idx: usize,
@@ -2395,7 +2395,10 @@ fn reconstruct_region_tables(
         }
     };
     if parent.cells.first().map_or(0, Vec::len) < SIDE_BY_SIDE_MIN_PARENT_COLUMNS {
-        return vec![parent];
+        return match split_at_repeated_header(region, &parent, page_height) {
+            Some(tables) => tables,
+            None => vec![parent],
+        };
     }
 
     let Some((left_region, right_region)) = split_side_by_side_region(region) else {
@@ -2434,6 +2437,58 @@ fn reconstruct_region_tables(
         "split independently valid side-by-side heuristic tables"
     );
     vec![left, right]
+}
+
+/// Two tables printed side by side under the same labels, admitted as one grid too narrow for
+/// [`SIDE_BY_SIDE_MIN_PARENT_COLUMNS`].
+///
+/// The header must be one group of labels printed twice, label column included, so that sub-headers
+/// repeated under spanning titles beside one label column stay one table. The grid's own cells are
+/// divided, so no text is read again. ~keep
+fn split_at_repeated_header(
+    region: &[crate::pdf::table_reconstruct::HocrWord],
+    parent: &Table,
+    page_height: f32,
+) -> Option<Vec<Table>> {
+    let header = parent.cells.first()?;
+    let width = header.len() / 2;
+    let (labels, repeated) = header.split_at(width);
+    if width < 2
+        || labels != repeated
+        || labels
+            .iter()
+            .any(|label| label.trim().is_empty() || is_numeric_word(label))
+    {
+        return None;
+    }
+    let (left_region, right_region) = split_side_by_side_region(region)?;
+    let prints_labels = |side: &[crate::pdf::table_reconstruct::HocrWord]| {
+        labels
+            .iter()
+            .flat_map(|label| label.split_whitespace())
+            .all(|token| side.iter().any(|word| word.text.trim() == token))
+    };
+    if !prints_labels(&left_region) || !prints_labels(&right_region) {
+        return None;
+    }
+    let half = |columns: std::ops::Range<usize>, words: &[crate::pdf::table_reconstruct::HocrWord]| {
+        let cells = parent
+            .cells
+            .iter()
+            .map(|row| row.get(columns.clone()).map(<[String]>::to_vec))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Table {
+            cells: cells
+                .into_iter()
+                .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+                .collect(),
+            bounding_box: region_bounding_box(words, page_height),
+            ..parent.clone()
+        })
+    };
+    let left = half(0..width, &left_region)?;
+    let right = half(width..header.len(), &right_region)?;
+    side_tables_have_independent_shape(&left, &right).then(|| vec![left, right])
 }
 
 fn reconstruct_side_by_side_child(
@@ -4521,7 +4576,8 @@ fn is_leader_placeholder(word: &str) -> bool {
 
 /// The fixed column lefts of a region whose coefficient lines are monospaced 16-character
 /// Fortran fields. Returns `None` unless at least two rows consist solely of uniform-width
-/// Fortran numbers, so ordinary numeric tables keep the detected columns.
+/// Fortran numbers with an exponent: the integers of an ordinary numeric table, such as the
+/// denominators under its stacked fractions, keep the detected columns.
 fn fixed_width_fortran_columns(region: &[crate::pdf::table_reconstruct::HocrWord]) -> Option<Vec<u32>> {
     use crate::pdf::table_reconstruct::looks_like_fortran_number;
     let row_positions = crate::table_core::detect_rows(region, REGION_ROW_THRESHOLD_RATIO);
@@ -4535,7 +4591,8 @@ fn fixed_width_fortran_columns(region: &[crate::pdf::table_reconstruct::HocrWord
             .iter()
             .filter(|word| crate::table_core::find_row_index(&row_positions, word) == Some(row_index))
             .collect();
-        if words.len() < 2 || words.iter().any(|word| !looks_like_fortran_number(word.text.trim())) {
+        let is_field = |text: &str| looks_like_fortran_number(text) && text.contains(['D', 'd', 'E', 'e']);
+        if words.len() < 2 || words.iter().any(|word| !is_field(word.text.trim())) {
             continue;
         }
         let Some(min_width) = words.iter().map(|word| word.width).min() else {
@@ -6221,6 +6278,70 @@ mod tests {
         }
     }
 
+    fn holdings_words(columns: &[(&str, u32)]) -> Vec<crate::pdf::table_reconstruct::HocrWord> {
+        let mut words: Vec<_> = columns
+            .iter()
+            .map(|(label, left)| make_word(label, *left, 100, 30))
+            .collect();
+        for row in 0..8u32 {
+            for (column, (label, left)) in columns.iter().enumerate() {
+                // Names must be over twice as long as the values: columns of even length read as
+                // wrapped prose and the grid is rejected before the split rule sees it.
+                let (text, width) = if *label == "Security" {
+                    (format!("Issuer bond {row}"), 60)
+                } else {
+                    (format!("{},{column}00", row + 1), 30)
+                };
+                words.push(make_word(&text, *left, 130 + row * 12, width));
+            }
+        }
+        words
+    }
+
+    #[test]
+    fn splits_a_narrow_grid_whose_header_repeats_one_group_of_labels() {
+        let words = holdings_words(&[
+            ("Security", 20),
+            ("Shares", 140),
+            ("Value", 220),
+            ("Security", 320),
+            ("Shares", 440),
+            ("Value", 520),
+        ]);
+
+        let tables = reconstruct_region_tables(&words, 792.0, 1, false, 0, &source_columns::PageRules::new(&[], true));
+
+        assert_eq!(tables.len(), 2);
+        for (table, columns) in tables.iter().zip([[1, 2], [4, 5]]) {
+            assert_eq!(table.cells.len(), 9);
+            assert_eq!(table.cells[0], ["Security", "Shares", "Value"]);
+            assert_eq!(
+                table.cells[1],
+                [
+                    "Issuer bond 0".to_string(),
+                    format!("1,{}00", columns[0]),
+                    format!("1,{}00", columns[1]),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_sub_headers_repeated_beside_one_label_column_in_one_table() {
+        let words = holdings_words(&[
+            ("Security", 20),
+            ("Shares", 160),
+            ("Value", 240),
+            ("Shares", 340),
+            ("Value", 420),
+        ]);
+
+        let tables = reconstruct_region_tables(&words, 792.0, 1, false, 0, &source_columns::PageRules::new(&[], true));
+
+        assert_eq!(tables.len(), 1);
+        assert_eq!(tables[0].cells[0], ["Security", "Shares", "Value", "Shares", "Value"]);
+    }
+
     #[test]
     fn splits_independently_valid_side_by_side_tables() {
         let mut words = Vec::new();
@@ -7689,7 +7810,7 @@ mod tests {
         );
         let markdown = crate::table_to_markdown(table);
         assert!(
-            markdown.contains("| icorr (A/cm2) | Polarization resistance (Ω) |"),
+            markdown.contains("| icorr (A/cm<sup>2</sup>) | Polarization resistance (Ω) |"),
             "{markdown}"
         );
         assert!(
@@ -10288,6 +10409,9 @@ mod region_order_tests;
 
 #[cfg(test)]
 mod math_exercise_gate_tests;
+
+#[cfg(test)]
+mod fixed_width_column_tests;
 
 #[cfg(test)]
 mod region_gate_tests;

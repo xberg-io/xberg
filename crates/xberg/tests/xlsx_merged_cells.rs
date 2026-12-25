@@ -18,10 +18,7 @@ const XLSX_MIME: &str = "application/vnd.openxmlformats-officedocument.spreadshe
 #[test]
 fn merged_header_keeps_column_alignment() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/office/merged_header.xlsx");
-    let Ok(bytes) = std::fs::read(&path) else {
-        eprintln!("skipping: fixture not present at {path:?}");
-        return;
-    };
+    let bytes = std::fs::read(&path).expect("read the committed fixture merged_header.xlsx");
     let doc = extract_bytes_document_blocking(&bytes, XLSX_MIME, &ExtractionConfig::default())
         .expect("extraction must succeed");
     let table = doc.tables.first().expect("a table must be extracted");

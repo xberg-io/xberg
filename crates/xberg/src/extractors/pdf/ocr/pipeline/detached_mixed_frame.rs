@@ -12,6 +12,9 @@ pub(super) fn supports(config: &crate::core::config::ExtractionConfig, page_coun
     page_count == Some(1)
         && config.ocr.as_ref().is_none_or(|ocr| ocr.auto_rotate.is_none())
         && !config.use_cache
+        // This moves boxes into page points and changes no text. A structured format assembles
+        // headings and tables from the raster-frame boxes, so the move is verified for Plain
+        // output only. ~keep
         && config.output_format == crate::core::config::OutputFormat::Plain
         && config.content_filter.is_none()
         && !crate::image::dpi::images_block_is_set(config.images.as_ref())
@@ -235,21 +238,37 @@ pub(super) fn restore_table_rects(
     }
 }
 
+/// The correction that brings the text of a page [`read_sideways`] upright from its raster.
+#[cfg(feature = "pdf")]
+pub(super) fn sideways_correction(metadata: &crate::types::Metadata) -> Option<u16> {
+    quarter_turn(metadata).map(|degrees| 360 - degrees)
+}
+
 /// Whether recognition certified this page as read sideways (90 or 270 degrees) by auto-rotate.
 pub(super) fn read_sideways(metadata: &crate::types::Metadata) -> bool {
-    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
-    metadata
-        .additional
-        .get(OCR_AUTO_ROTATED_METADATA_KEY)
+    quarter_turn(metadata).is_some()
+}
+
+/// How far the text of an auto-rotated page lies from upright in its raster, when that is a quarter
+/// turn. The backend read the raster as the page route had turned it, so both turns count: a page
+/// whose detected turn only takes back the route's own is upright.
+fn quarter_turn(metadata: &crate::types::Metadata) -> Option<u16> {
+    use crate::ocr_metadata_keys::{
+        OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY, OCR_PAGE_CORRECTION_METADATA_KEY,
+    };
+    let value = |key: &str| metadata.additional.get(key);
+    if !value(OCR_AUTO_ROTATED_METADATA_KEY)
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
-        && matches!(
-            metadata
-                .additional
-                .get(OCR_ORIENTATION_DEGREES_METADATA_KEY)
-                .and_then(serde_json::Value::as_i64),
-            Some(90 | 270)
-        )
+    {
+        return None;
+    }
+    let detected = value(OCR_ORIENTATION_DEGREES_METADATA_KEY).and_then(serde_json::Value::as_u64)?;
+    let route = value(OCR_PAGE_CORRECTION_METADATA_KEY)
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let degrees = (detected % 360 + 360 - route % 360) % 360;
+    matches!(degrees, 90 | 270).then_some(degrees as u16)
 }
 
 /// Scale bottom-left paragraph geometry per axis, e.g. from a raster's pixels to PDF points.
@@ -727,5 +746,27 @@ mod tests {
         assert!(!read_sideways(&metadata(true, 0)));
         assert!(!read_sideways(&metadata(false, 90)));
         assert!(!read_sideways(&crate::types::Metadata::default()));
+    }
+
+    #[test]
+    fn the_turn_of_the_page_route_counts_towards_a_sideways_read() {
+        let correction = |detected: i64, route: i64| {
+            let mut metadata = crate::types::Metadata::default();
+            metadata.additional.insert("auto_rotated".into(), true.into());
+            metadata
+                .additional
+                .insert("orientation_degrees".into(), detected.into());
+            metadata
+                .additional
+                .insert("ocr_page_correction_degrees".into(), route.into());
+            sideways_correction(&metadata)
+        };
+        assert_eq!(correction(270, 0), Some(90));
+        assert_eq!(correction(90, 0), Some(270));
+        assert_eq!(correction(270, 270), None);
+        assert_eq!(correction(90, 90), None);
+        assert_eq!(correction(90, 270), None);
+        assert_eq!(correction(180, 90), Some(270));
+        assert_eq!(correction(180, 270), Some(90));
     }
 }

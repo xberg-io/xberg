@@ -25,10 +25,18 @@ fn config(key: usize) -> ExtractionConfig {
 #[tokio::test]
 async fn an_unbounded_one_page_scan_is_read_exactly_once() {
     let key = 512 * 1024 * 1024 + 1;
-    let config = ExtractionConfig {
+    let mut config = ExtractionConfig {
         ocr_mode: crate::OcrMode::Force,
         ..config(key)
     };
+    // The caller's own preprocessing keeps the page from its second, unbinarized read. ~keep
+    config
+        .ocr
+        .as_mut()
+        .unwrap()
+        .tesseract_config
+        .get_or_insert_default()
+        .preprocessing = Some(Default::default());
     let input = crate::ExtractInput::from_bytes(ORDINARY_SCAN.to_vec(), "application/pdf", None);
     let output = crate::extract(input, &config).await.expect("extract the ordinary scan");
     assert!(output.errors.is_empty(), "{:?}", output.errors);

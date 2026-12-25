@@ -31,7 +31,7 @@ LlamaIndex reader for 116 file formats powered by [xberg](https://github.com/xbe
 pip install llama-index-readers-xberg
 ```
 
-Requires Python ≥3.11, `xberg>=1.0.0`, and `llama-index-core>=0.14.23,<0.15`.
+Requires Python ≥3.11, `xberg>=2.0.0,<3`, and `llama-index-core>=0.14.25,<0.15`.
 
 ## Features
 
@@ -67,15 +67,15 @@ print(documents[0].metadata["detected_languages"])  # ["en"]
 
 ### OCR Configuration
 
-`force_ocr` is a top-level `ExtractionConfig` option. Language and backend are set on `OcrConfig`.
+`ocr_mode` is a top-level `ExtractionConfig` option. Language and backend are set on `OcrConfig`.
 
 ```python
 from xberg import ExtractionConfig, OcrConfig
 
 reader = XbergReader(
     extraction_config=ExtractionConfig(
-        force_ocr=True,
-        ocr=OcrConfig(language="deu", backend="tesseract"),
+        ocr_mode="force",
+        ocr=OcrConfig(language=["deu"], backend="tesseract"),
     )
 )
 documents = reader.load_data("scanned.pdf")
@@ -112,7 +112,7 @@ from xberg import ChunkingConfig, ExtractionConfig
 
 reader = XbergReader(
     extraction_config=ExtractionConfig(
-        chunking=ChunkingConfig(max_characters=1000, overlap=200),
+        chunking=ChunkingConfig(max_size=1000, overlap=200),
     )
 )
 documents = reader.load_data("report.pdf")

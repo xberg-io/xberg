@@ -23,21 +23,13 @@ built_extension = "lib/xberg_rb.#{RbConfig::CONFIG.fetch("DLEXT")}"
 abi_extension = "lib/xberg_rb/#{RbConfig::CONFIG.fetch("ruby_version")}/#{File.basename(built_extension)}"
 extension = layout == "pinned" ? built_extension : abi_extension
 
-magic = case Gem::Platform.local.os
-when "linux"
-  ["\x7fELF".b]
-when "mingw"
-  ["MZ".b]
-when "darwin"
-  ["\xcf\xfa\xed\xfe".b]
-else
-  abort("Unsupported Ruby native platform: #{platform}")
-end
+magics = {"linux" => "\x7fELF".b, "mingw" => "MZ".b, "darwin" => "\xcf\xfa\xed\xfe".b}
+magic = magics.fetch(Gem::Platform.local.os) { abort("Unsupported Ruby native platform: #{platform}") }
 
 if layout == "extension"
   abort("Missing native extension: #{built_extension}") unless File.file?(built_extension)
   binary = File.binread(built_extension, 4)
-  abort("Missing or invalid native extension: #{extension}") unless magic.any? { |prefix| binary.start_with?(prefix) }
+  abort("Missing or invalid native extension: #{extension}") unless binary.start_with?(magic)
 
   staged = File.expand_path("pkg/ext/#{extension}")
   FileUtils.mkdir_p(File.dirname(staged))
@@ -59,7 +51,7 @@ Dir.mktmpdir("xberg-native-gem") do |directory|
   FileUtils.mkdir_p(File.dirname(File.join(directory, extension)))
   FileUtils.cp(built_extension, File.join(directory, extension))
   binary = File.binread(File.join(directory, extension), 4)
-  abort("Missing or invalid native extension: #{extension}") unless magic.any? { |prefix| binary.start_with?(prefix) }
+  abort("Missing or invalid native extension: #{extension}") unless binary.start_with?(magic)
 
   spec.platform = Gem::Platform.new(platform)
   if layout == "pinned"

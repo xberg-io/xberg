@@ -42,6 +42,10 @@ on:
 
 env:
   GLIBC_FLOOR: "2.28"
+  # In publish order. `check-cratesio` and `publish-crates` both read it. ~keep
+  PUBLISH_CRATES: >-
+    xberg-tesseract xberg-model2vec xberg-paddle-ocr xberg-candle-ocr xberg-gliner xberg-libwpd xberg-native-pdf
+    xberg xberg-cli
   # Windows runners check out with core.autocrlf=true, which turns LICENSE and THIRD_PARTY_LICENSES.md
   # into CRLF and fails every notice-byte gate against the canonical LF bytes. ~keep
   GIT_CONFIG_COUNT: "1"
@@ -78,10 +82,11 @@ env:
 
 permissions:
   contents: read
-  id-token: write
 
+# One run per release tag whatever started it, so a `release` event and a dispatch for the same
+# version never publish in parallel. ~keep
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.ref || github.event.inputs.tag)) || github.ref || github.run_id }}
+  group: publish-${{ inputs.tag || github.event.release.tag_name || github.event.client_payload.tag || inputs.ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -90,6 +95,10 @@ jobs:
     if: >-
       ${{ !inputs.plugins-only && (github.event_name != 'release' || (startsWith(github.event.release.tag_name, 'v') && github.actor != 'xberg-dev-publisher[bot]')) }}
     runs-on: ubuntu-latest
+    # `actions: read` finds the artifact and run of the dry run a real release requires. ~keep
+    permissions:
+      contents: read
+      actions: read
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -120,10 +129,18 @@ jobs:
       release_wasm: ${{ steps.meta.outputs.release_wasm }}
       release_php: ${{ steps.meta.outputs.release_php }}
       release_elixir: ${{ steps.meta.outputs.release_elixir }}
+      pypi_version: ${{ steps.package-versions.outputs.pypi }}
+      gem_version: ${{ steps.package-versions.outputs.gem }}
       elixir_assets: ${{ steps.elixir-assets.outputs.names }}
       elixir_assets_multiline: ${{ steps.elixir-assets.outputs.multiline }}
       cli_assets: ${{ steps.cli-assets.outputs.names }}
       cli_assets_multiline: ${{ steps.cli-assets.outputs.multiline }}
+      go_assets: ${{ steps.native-assets.outputs.go }}
+      go_assets_multiline: ${{ steps.native-assets.outputs.go_multiline }}
+      c_ffi_assets: ${{ steps.native-assets.outputs.c_ffi }}
+      c_ffi_assets_multiline: ${{ steps.native-assets.outputs.c_ffi_multiline }}
+      dart_assets: ${{ steps.native-assets.outputs.dart }}
+      dart_assets_multiline: ${{ steps.native-assets.outputs.dart_multiline }}
       release_c_ffi: ${{ steps.meta.outputs.release_c_ffi }}
       release_dart: ${{ steps.meta.outputs.release_dart }}
       release_swift: ${{ steps.meta.outputs.release_swift }}
@@ -137,6 +154,9 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
 
       - name: Checkout
         id: release-source
@@ -152,6 +172,59 @@ jobs:
           git config user.name "xberg-dev-publisher[bot]"
           git config user.email "291994444+xberg-dev-publisher[bot]@users.noreply.github.com"
 
+      # crates.io publication cannot be undone, and it happens before the binding builds that need it.
+      # The runs API exposes neither dispatch inputs nor the built ref, so a dry run records the commit
+      # it built in an artifact name. This runs before anything creates a tag or a release. ~keep
+      - name: Require a green dry run of this commit
+        if: >-
+          ${{ inputs.dry_run != true && inputs.dry_run != 'true' &&
+              github.event.client_payload.dry_run != true && github.event.client_payload.dry_run != 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.release-source.outputs.commit }}
+          TAG: ${{ inputs.tag || github.event.release.tag_name || github.event.client_payload.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          test -n "$COMMIT"
+          artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=publish-dry-run-$COMMIT&per_page=100")"
+          runs="$(jq -r '.artifacts[] | select(.expired | not) | .workflow_run.id' <<<"$artifacts")"
+          for id in $runs; do
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")"
+            # Only dispatches count: they need write access, unlike a pull request that edits workflows. ~keep
+            if jq -e '.conclusion == "success" and (.path | split("@")[0]) == ".github/workflows/publish.yaml"
+              and (.event == "workflow_dispatch" or .event == "repository_dispatch")' <<<"$run" >/dev/null; then
+              echo "Dry run $id of $COMMIT succeeded"
+              exit 0
+            fi
+          done
+          echo "::error::no successful dry run of $COMMIT. Run: gh workflow run publish.yaml -f tag=$TAG -f ref=$COMMIT -f dry_run=true, wait for it to succeed, then publish again"
+          exit 1
+
+      # A republish deletes and recreates the tag, so the manifests are checked against it first. ~keep
+      - name: Read the version of the tag being republished
+        id: retag-version
+        if: >-
+          ${{ (inputs.republish == true || github.event.client_payload.republish == true) &&
+              inputs.dry_run != true && inputs.dry_run != 'true' &&
+              github.event.client_payload.dry_run != true && github.event.client_payload.dry_run != 'true' }}
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.event.client_payload.tag }}
+        run: |
+          set -euo pipefail
+          test -n "$TAG" || { echo "::error::a republish needs a tag"; exit 1; }
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate versions before retagging
+        if: >-
+          ${{ (inputs.republish == true || github.event.client_payload.republish == true) &&
+              inputs.dry_run != true && inputs.dry_run != 'true' &&
+              github.event.client_payload.dry_run != true && github.event.client_payload.dry_run != 'true' }}
+        uses: xberg-io/actions/validate-versions@v1
+        with:
+          version: ${{ steps.retag-version.outputs.version }}
+
       - name: Retag for republish
         if: >-
           ${{ (inputs.republish == true || github.event.client_payload.republish == true) &&
@@ -165,6 +238,28 @@ jobs:
       - name: Resolve release metadata
         id: meta
         uses: xberg-io/actions/prepare-release-metadata@v1
+
+      # PyPI and RubyGems spell a prerelease their own way in artifact names, and their publish
+      # actions compare `expected-version` against those names. ~keep
+      - name: Spell the release version for PyPI and RubyGems
+        id: package-versions
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          version="${version%%-dryrun-*}"
+          pypi="$version"
+          if [[ "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-(alpha|beta|rc)\.?([0-9]+)$ ]]; then
+            phase="${BASH_REMATCH[2]}"
+            phase="${phase/alpha/a}"
+            pypi="${BASH_REMATCH[1]}${phase/beta/b}${BASH_REMATCH[3]}"
+          fi
+          {
+            echo "pypi=$pypi"
+            echo "gem=${version//-/.pre.}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: List expected Elixir NIF assets
         id: elixir-assets
@@ -214,6 +309,44 @@ jobs:
             printf 'multiline<<EOF\n%s\nEOF\n' "$(printf '%s\n' "${names[@]}")"
           } >> "$GITHUB_OUTPUT"
 
+      - name: List expected Go, C FFI and Dart release assets
+        id: native-assets
+        # Exact names, shared by the preflight checks and `verify-assets`: a glob passes on one
+        # archive of a set. The platforms mirror the go-ffi-libraries, c-ffi-libraries and
+        # dart-server-natives matrices and the names native_loader.dart downloads. ~keep
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          emit() {
+            local key="$1"
+            shift
+            (IFS=,; echo "$key=$*")
+            printf '%s_multiline<<EOF\n' "$key"
+            printf '%s\n' "$@"
+            echo EOF
+          }
+          go=()
+          for platform in linux-x86_64 linux-aarch64 macos-arm64 windows-x86_64 linux-x86_64-musl linux-aarch64-musl; do
+            archive="xberg-go-v${VERSION}-${platform}.tar.gz"
+            go+=("$archive" "$archive.sha256")
+          done
+          c_ffi=()
+          for platform in linux-x86_64 linux-aarch64 macos-arm64 windows-x86_64; do
+            c_ffi+=("xberg-ffi-${platform}.tar.gz")
+          done
+          dart=()
+          for blob in linux-x86_64 linux-aarch64 macos-aarch64 windows-x86_64; do
+            archive="xberg-dart-v${VERSION}-${blob}.tar.gz"
+            dart+=("$archive" "$archive.sha256")
+          done
+          {
+            emit go "${go[@]}"
+            emit c_ffi "${c_ffi[@]}"
+            emit dart "${dart[@]}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Resolve PHP source commit
         id: php-source
         if: steps.meta.outputs.release_php == 'true'
@@ -258,6 +391,28 @@ jobs:
           draft: "true"
           prerelease: ${{ steps.meta.outputs.is_prerelease }}
           token: ${{ steps.app-token.outputs.token }}
+
+      # Only a dry run of every target counts for the gate above. ~keep
+      - name: Record the commit this dry run builds
+        if: >-
+          ${{ steps.meta.outputs.dry_run == 'true' &&
+              (inputs.targets || github.event.client_payload.targets || 'all') == 'all' }}
+        shell: bash
+        env:
+          COMMIT: ${{ steps.release-source.outputs.commit }}
+        run: |
+          echo "$COMMIT" > dry-run-commit.txt
+
+      - uses: actions/upload-artifact@v7
+        if: >-
+          ${{ steps.meta.outputs.dry_run == 'true' &&
+              (inputs.targets || github.event.client_payload.targets || 'all') == 'all' }}
+        with:
+          name: publish-dry-run-${{ steps.release-source.outputs.commit }}
+          path: dry-run-commit.txt
+          retention-days: 90
+          overwrite: true
+          if-no-files-found: error
 
   validate-versions:
     name: Validate language manifest versions
@@ -408,9 +563,21 @@ jobs:
     if: >-
       ${{ !inputs.plugins-only && (needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.release_php == 'true') }}
     runs-on: ubuntu-latest
+    # The release is still a draft, which only a token with push access can read. ~keep
+    permissions:
+      contents: write
     outputs:
       exists: ${{ steps.check.outputs.exists }}
     steps:
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
       - name: List expected PIE assets
         id: names
         shell: bash
@@ -429,14 +596,12 @@ jobs:
           (IFS=,; echo "names=${names[*]}") >>"$GITHUB_OUTPUT"
 
       - id: check
-        uses: xberg-io/actions/check-registry@v1
-        with:
-          registry: github-release
-          package: xberg
-          version: ${{ needs.prepare.outputs.version }}
-          repo: xberg-io/xberg
-          tag: ${{ needs.prepare.outputs.tag }}
-          assets: ${{ steps.names.outputs.names }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSETS: ${{ steps.names.outputs.names }}
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh --check
 
   check-cratesio:
     name: Check crates.io for existing versions
@@ -448,20 +613,28 @@ jobs:
       xberg_exists: ${{ steps.check.outputs.exists }}
       all_exist: ${{ steps.check.outputs.all-exist }}
     steps:
+      - name: List the published crates beside xberg
+        id: crates
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo 'extra<<EOF'
+            for crate in $PUBLISH_CRATES; do
+              [ "$crate" = xberg ] && continue
+              key="${crate#xberg-}"
+              echo "${key//-/_}_exists=$crate"
+            done
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+
       - id: check
         uses: xberg-io/actions/check-registry@v1
         with:
           registry: cratesio
           package: xberg
           version: ${{ needs.prepare.outputs.version }}
-          extra-packages: |
-            tesseract_exists=xberg-tesseract
-            paddle_exists=xberg-paddle-ocr
-            candle_exists=xberg-candle-ocr
-            gliner_exists=xberg-gliner
-            libwpd_exists=xberg-libwpd
-            native_pdf_exists=xberg-native-pdf
-            cli_exists=xberg-cli
+          extra-packages: ${{ steps.crates.outputs.extra }}
 
   check-hex:
     name: Check Hex.pm for existing versions
@@ -501,17 +674,28 @@ jobs:
     if: >-
       ${{ !inputs.plugins-only && ((needs.prepare.outputs.is_tag == 'true' || needs.prepare.outputs.dry_run == 'true') && needs.prepare.outputs.release_zig == 'true') }}
     runs-on: ubuntu-latest
+    # The release is still a draft, which only a token with push access can read. ~keep
+    permissions:
+      contents: write
     outputs:
       exists: ${{ steps.check.outputs.exists }}
     steps:
-      - id: check
-        uses: xberg-io/actions/check-registry@v1
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
         with:
-          registry: github-release
-          package: xberg-zig-v${{ needs.prepare.outputs.version }}.tar.gz
-          version: ${{ needs.prepare.outputs.version }}
-          repo: ${{ github.repository }}
-          assets: xberg-zig-v${{ needs.prepare.outputs.version }}.tar.gz
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSETS: xberg-zig-v${{ needs.prepare.outputs.version }}.tar.gz
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh --check
 
   check-homebrew:
     name: Check Homebrew tap for formula
@@ -540,11 +724,8 @@ jobs:
     if: >-
       ${{ !inputs.plugins-only && ((needs.prepare.outputs.is_tag == 'true' || needs.prepare.outputs.dry_run == 'true') && needs.prepare.outputs.release_cli == 'true') }}
     runs-on: ubuntu-latest
-    # `prepare` creates the release as a draft, and `GET /releases/tags/<tag>` only returns a
-    # draft to a token with push access. Without `contents: write` every re-run of a failed
-    # release would read "no assets", rebuild all seven CLI legs, and clobber the hashes of
-    # archives that are already there; with it, the eight-name check below sees the draft and
-    # rebuilds only what is actually missing. ~keep
+    # `prepare` creates the release as a draft, which only a token with push access can read; with
+    # the eight-name check a re-run rebuilds only what is missing. ~keep
     permissions:
       contents: write
     # `exists` gates the CLI builds, so it also covers the PyPI xberg-cli wheels built from
@@ -557,19 +738,25 @@ jobs:
       npm_exists: ${{ steps.npm.outputs.exists }}
       pypi_exists: ${{ steps.pypi.outputs.exists }}
     steps:
-      - id: check
-        uses: xberg-io/actions/check-registry@v1
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
         with:
-          registry: github-release
-          package: xberg
-          version: ${{ needs.prepare.outputs.version }}
-          repo: xberg-io/xberg
-          tag: ${{ needs.prepare.outputs.tag }}
-          asset-prefix: xberg-cli-
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
           # The eight-name list from `prepare`: a re-run must rebuild a CLI leg whose archive
           # is absent rather than accept a partial set (v1.4.2 kept its seven pre-no-GPL
           # names and skipped the rebuild). ~keep
-          assets: ${{ needs.prepare.outputs.cli_assets }}
+          ASSETS: ${{ needs.prepare.outputs.cli_assets }}
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh --check
 
       - id: npm
         uses: xberg-io/actions/check-registry@v1
@@ -593,46 +780,35 @@ jobs:
             *-win_amd64.whl
             *.tar.gz
 
-  check-swift:
-    name: Check GitHub Release for the Swift artifact bundle
-    needs: prepare
-    if: >-
-      ${{ !inputs.plugins-only && (needs.prepare.outputs.release_swift == 'true') }}
-    runs-on: ubuntu-latest
-    outputs:
-      exists: ${{ steps.check.outputs.exists }}
-    steps:
-      - id: check
-        if: needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true'
-        uses: xberg-io/actions/check-registry@v1
-        with:
-          registry: github-release
-          package: xberg
-          version: ${{ needs.prepare.outputs.version }}
-          repo: xberg-io/xberg
-          tag: ${{ needs.prepare.outputs.tag }}
-          assets: Xberg-rs.artifactbundle.zip
-
   check-go:
     name: Check GitHub Release for Go FFI assets
     needs: prepare
     if: >-
       ${{ !inputs.plugins-only && ((needs.prepare.outputs.is_tag == 'true' || needs.prepare.outputs.dry_run == 'true') && needs.prepare.outputs.release_go == 'true') }}
     runs-on: ubuntu-latest
+    # The release is still a draft, which only a token with push access can read. ~keep
+    permissions:
+      contents: write
     outputs:
       exists: ${{ steps.check.outputs.exists }}
     steps:
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
       - id: check
         if: needs.prepare.outputs.dry_run != 'true'
-        uses: xberg-io/actions/check-registry@v1
-        with:
-          registry: github-release
-          package: xberg
-          version: ${{ needs.prepare.outputs.version }}
-          repo: xberg-io/xberg
-          tag: ${{ needs.prepare.outputs.tag }}
-          assets: >-
-            xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-macos-arm64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-macos-arm64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-windows-x86_64.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-windows-x86_64.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64-musl.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-x86_64-musl.tar.gz.sha256,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64-musl.tar.gz,xberg-go-v${{ needs.prepare.outputs.version }}-linux-aarch64-musl.tar.gz.sha256
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSETS: ${{ needs.prepare.outputs.go_assets }}
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh --check
 
   check-c-ffi:
     name: Check GitHub Release for C FFI assets
@@ -640,21 +816,28 @@ jobs:
     if: >-
       ${{ !inputs.plugins-only && (needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.release_c_ffi == 'true') }}
     runs-on: ubuntu-latest
+    # The release is still a draft, which only a token with push access can read. ~keep
+    permissions:
+      contents: write
     outputs:
       exists: ${{ steps.check.outputs.exists }}
     steps:
-      - id: check
-        uses: xberg-io/actions/check-registry@v1
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
         with:
-          registry: github-release
-          package: xberg
-          version: ${{ needs.prepare.outputs.version }}
-          repo: xberg-io/xberg
-          tag: ${{ needs.prepare.outputs.tag }}
-          # One archive per c-ffi-libraries matrix platform; a prefix match alone took a
-          # single archive as the whole set. ~keep
-          assets: >-
-            xberg-ffi-linux-x86_64.tar.gz,xberg-ffi-linux-aarch64.tar.gz,xberg-ffi-macos-arm64.tar.gz,xberg-ffi-windows-x86_64.tar.gz
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSETS: ${{ needs.prepare.outputs.c_ffi_assets }}
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh --check
 
   check-elixir-release:
     name: Check GitHub Release for Elixir NIF assets
@@ -662,18 +845,28 @@ jobs:
     if: >-
       ${{ !inputs.plugins-only && (needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.release_elixir == 'true') }}
     runs-on: ubuntu-latest
+    # The release is still a draft, which only a token with push access can read. ~keep
+    permissions:
+      contents: write
     outputs:
       exists: ${{ steps.check.outputs.exists }}
     steps:
-      - id: check
-        uses: xberg-io/actions/check-registry@v1
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
         with:
-          registry: github-release
-          package: xberg
-          version: ${{ needs.prepare.outputs.version }}
-          repo: xberg-io/xberg
-          tag: ${{ needs.prepare.outputs.tag }}
-          assets: ${{ needs.prepare.outputs.elixir_assets }}
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSETS: ${{ needs.prepare.outputs.elixir_assets }}
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh --check
 
   python-wheels:
     name: Build Python wheels (${{ matrix.os }})
@@ -699,6 +892,8 @@ jobs:
           submodules: false
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # Retries of older source tags must stage ONNX Runtime with this workflow revision's
       # action, stager and pins: the release checkout can predate them. ~keep
@@ -728,16 +923,33 @@ jobs:
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-py
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
+
+      # Retries of older source tags must install the build tools this workflow revision locks. ~keep
+      - name: Checkout Python build requirements from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .build-tools
+          persist-credentials: false
+          sparse-checkout: scripts/publish/python/
+          sparse-checkout-cone-mode: false
 
       - name: Build wheels
         uses: xberg-io/actions/build-python-wheels@v1
+        # An isolated PEP 517 build would resolve maturin again, outside the lock the before-build commands
+        # install. The action sets CIBW_BUILD_FRONTEND itself; the per-platform variables take precedence. ~keep
+        env:
+          CIBW_BUILD_FRONTEND_LINUX: "build; args: --no-isolation"
+          CIBW_BUILD_FRONTEND_MACOS: "build; args: --no-isolation"
+          CIBW_BUILD_FRONTEND_WINDOWS: "build; args: --no-isolation"
         with:
           python-version: "3.13"
           package-dir: packages/python
           cibw-build: "cp311-*"
           upload-artifact: "false"
-          manylinux-x86_64-image: "manylinux_2_28"
-          manylinux-aarch64-image: "manylinux_2_28"
+          manylinux-x86_64-image: quay.io/pypa/manylinux_2_28_x86_64:2026.10.31-1@sha256:43f7ce12d79ed98b6dbfa3291d5afe389efd40a7e76de089959ffe99501b6edf
+          manylinux-aarch64-image: quay.io/pypa/manylinux_2_28_aarch64:2026.10.31-1@sha256:724b504247662e1cf122590957c857211ec2d16b113ec134f92c570a2d01250f
           cibw-before-build-linux: |
             set -euo pipefail
             if [ "$(uname -m)" = aarch64 ]; then
@@ -747,7 +959,7 @@ jobs:
               fi
               printf 'ARM64 manylinux Cargo release LTO: %s\n' "$CARGO_PROFILE_RELEASE_LTO"
             fi
-            pip install maturin uv
+            pip install --require-hashes -r {project}/.build-tools/scripts/publish/python/build-requirements.txt
             source ~/.cargo/env
             # Prevent GCC 14+ from emitting C23-versioned glibc symbols (__isoc23_strtoll etc.)
             # that require glibc ≥ 2.38. Fixes #588: ensures wheels work on Debian 12 (glibc 2.36),
@@ -767,6 +979,7 @@ jobs:
             trap 'rm -rf -- "$ort_tmp"' EXIT
             RUNNER_TEMP="$ort_tmp" bash "$ort_integrity/stage-runtime.sh" "$ort_version" "$ort_rid" /opt/msort "$ort_integrity/checksums.sha256"
           cibw-environment: >-
+            PATH=$HOME/.cargo/bin:$PATH
             MATURIN_BUILD_ARGS="--compatibility manylinux_2_28"
             CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=gcc
             CC_x86_64_unknown_linux_gnu=gcc CC_aarch64_unknown_linux_gnu=gcc CXX_x86_64_unknown_linux_gnu=g++ CXX_aarch64_unknown_linux_gnu=g++
@@ -775,7 +988,8 @@ jobs:
           # The deployment target is the wheel's macOS floor, 15.0: the oldest macOS Apple
           # still supports (#1243). ~keep
           cibw-environment-macos: 'MATURIN_BUILD_ARGS="" CARGO_BUILD_LOCKED=true MACOSX_DEPLOYMENT_TARGET=15.0'
-          cibw-before-build-windows: "rustup install 1.100.1-x86_64-pc-windows-msvc --profile minimal --component rust-src --component rustfmt --component clippy && rustup target add x86_64-pc-windows-msvc --toolchain 1.100.1-x86_64-pc-windows-msvc && pip install maturin uv && set PATH=%USERPROFILE%\\.cargo\\bin;%PATH%"
+          cibw-before-build-macos: "pip install --require-hashes -r {project}/.build-tools/scripts/publish/python/build-requirements.txt && source ~/.cargo/env"
+          cibw-before-build-windows: "rustup install 1.100.1-x86_64-pc-windows-msvc --profile minimal --component rust-src --component rustfmt --component clippy && rustup target add x86_64-pc-windows-msvc --toolchain 1.100.1-x86_64-pc-windows-msvc && pip install --require-hashes -r {project}/.build-tools/scripts/publish/python/build-requirements.txt && set PATH=%USERPROFILE%\\.cargo\\bin;%PATH%"
           cibw-environment-windows: 'MATURIN_BUILD_ARGS="--target x86_64-pc-windows-msvc" RUSTUP_TOOLCHAIN="1.100.1-x86_64-pc-windows-msvc" RUSTC_WRAPPER='
 
       - name: Vendor ONNX Runtime into wheel
@@ -1006,6 +1220,9 @@ jobs:
 
           submodules: false
       - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
       - uses: xberg-io/actions/setup-mise@v1
         with:
           install-args: python
@@ -1013,6 +1230,8 @@ jobs:
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/build-python-sdist@v1
         with:
@@ -1063,7 +1282,7 @@ jobs:
           - { os: macos-26, target: aarch64-apple-darwin }
           # x86_64-apple-darwin (Intel macOS) is not shipped. Kept in
           # sync with alef's [crates.node].exclude_platforms=["darwin-x64"]. ~keep
-          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-2022, target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1074,6 +1293,8 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           target: ${{ matrix.target }}
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/setup-mise@v1
         with:
@@ -1081,13 +1302,15 @@ jobs:
           config-ref: ${{ github.sha }}
       - name: Install pnpm workspace dependencies
         shell: bash
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Add pnpm bin to PATH
         shell: bash
         run: pnpm bin >> "$GITHUB_PATH"
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # Retries of older source tags must stage ONNX Runtime with this workflow revision's
       # action, stager and pins: the release checkout can predate them. ~keep
@@ -1106,6 +1329,7 @@ jobs:
         uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # The oldest macOS Apple still supports (#1243). ~keep
       - name: Set the macOS deployment floor
@@ -1119,6 +1343,8 @@ jobs:
           crate-dir: crates/xberg-node
           target: ${{ matrix.target }}
           use-napi-cross: "false"
+          # The frozen workspace install above is the only one: the action's own install is not frozen. ~keep
+          install-deps: "false"
           pack-target-tarball: node-bindings-${{ matrix.target }}.tar.gz
 
       - name: Restore the Node loader and declarations before repacking
@@ -1183,6 +1409,82 @@ jobs:
           [ -f crates/xberg-node/index.d.ts ] && members+=(index.d.ts)
           tar -czf "node-bindings-${{ matrix.target }}.tar.gz" -C crates/xberg-node "${members[@]}"
           python3 scripts/ci/package-notices.py verify "node-bindings-${{ matrix.target }}.tar.gz" "npm/$(basename "$platform_dir")"
+
+      # Retries of older source tags must use closure tools from this workflow revision. ~keep
+      - name: Checkout Windows release closure tools
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/verify-windows-dll-closure.ps1
+            scripts/ci/vendor-windows-native-closure.ps1
+            scripts/ci/windows_wheel_closure.py
+            scripts/ci/windows_raw_staging.py
+            mise.toml
+            mise.lock
+
+      - name: Setup Python for Windows release closure
+        if: runner.os == 'Windows'
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          working-directory: .release-tools
+          tools: python
+
+      - name: Stage Windows Node binding closure
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_file="$(find crates/xberg-node/npm -maxdepth 2 -name '*.node' -type f | head -1)"
+          [ -n "$node_file" ] || { echo "::error::no .node staged under crates/xberg-node/npm"; exit 1; }
+          platform_dir="$(dirname "$node_file")"
+          ort_dir="$(dirname "$(cygpath -u "${ORT_DYLIB_PATH:?}")")"
+          pwsh -NoProfile -File "$GITHUB_WORKSPACE/.release-tools/scripts/ci/vendor-windows-native-closure.ps1" -Artifact "$platform_dir" -DllSourceDir "$(cygpath -w "$ort_dir")" -NativeGlob "*.node"
+          # npm pack ships only what `files` lists, so the staged runtime has to be added. ~keep
+          node -e '
+            const fs = require("fs"), path = require("path");
+            const dir = process.argv[1];
+            const p = path.join(dir, "package.json");
+            const pkg = JSON.parse(fs.readFileSync(p, "utf8"));
+            const ship = /\.(node|dll)$|^MICROSOFT_VC_RUNTIME\.json$/;
+            const onDisk = fs.readdirSync(dir).filter((f) => ship.test(f));
+            pkg.files = [...new Set([...(pkg.files || []), ...onDisk])].sort();
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + "\n");
+          ' "$platform_dir"
+          members=(npm)
+          [ -f crates/xberg-node/index.js ] && members+=(index.js)
+          [ -f crates/xberg-node/index.d.ts ] && members+=(index.d.ts)
+          tar -czf "node-bindings-${{ matrix.target }}.tar.gz" -C crates/xberg-node "${members[@]}"
+          python3 scripts/ci/package-notices.py verify "node-bindings-${{ matrix.target }}.tar.gz" "npm/$(basename "$platform_dir")"
+
+      - name: Audit final Windows Node binding closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${{ github.workspace }}\.release-tools\scripts\ci\verify-windows-dll-closure.ps1" -Artifact "node-bindings-${{ matrix.target }}.tar.gz" -NativeGlob "*.node" -ArtifactKind raw -RequireCrtNotices
+          if ($LASTEXITCODE -ne 0) { throw "verify-windows-dll-closure failed" }
+
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Extract a document through the packaged Node binding
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_file="$(find crates/xberg-node/npm -maxdepth 2 -name '*.node' -type f | head -1)"
+          [ -n "$node_file" ] || { echo "::error::no .node staged under crates/xberg-node/npm"; exit 1; }
+          bash .smoke-tools/scripts/ci/smoke-test-musl-node-binding.sh "$(dirname "$node_file")" "$GITHUB_WORKSPACE" host
 
       - uses: actions/upload-artifact@v7
         with:
@@ -1389,6 +1691,21 @@ jobs:
           python3 scripts/ci/package-notices.py verify "node-bindings-${{ matrix.target }}.tar.gz" "npm/${platform}"
       - name: Verify glibc floor
         run: bash scripts/ci/verify-glibc-floor.sh "staging/npm/linux-${{ matrix.napi_arch }}-gnu" "$GLIBC_FLOOR"
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Extract a document through the packaged Node binding
+        shell: bash
+        run: |
+          bash .smoke-tools/scripts/ci/smoke-test-musl-node-binding.sh "staging/npm/linux-${{ matrix.napi_arch }}-gnu" "$GITHUB_WORKSPACE" node:22-bookworm-slim
+
       - uses: actions/upload-artifact@v7
         with:
           name: node-bindings-${{ matrix.target }}
@@ -1403,12 +1720,6 @@ jobs:
       ${{ !inputs.plugins-only && (needs.prepare.outputs.release_wasm == 'true' && (needs.check-npm.outputs.wasm_exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    # The WASM package is a best-effort publish gate, not part of the core release: a WASM
-    # build failure must not block publishing the crate/PyPI/npm/Maven/etc. artifacts that
-    # depend only on `prepare`. downstream `publish-wasm` requires
-    # needs.wasm-bindings.result == 'success', so a failure here still correctly skips
-    # publishing a broken WASM package -- it just doesn't fail the whole run. ~keep
-    continue-on-error: true
     env:
       CARGO_BUILD_JOBS: 1
     steps:
@@ -1422,6 +1733,8 @@ jobs:
         with:
           target: wasm32-unknown-unknown
           cache-key-prefix: wasm-bindings
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/install-wasi-sdk@v1
 
@@ -1431,13 +1744,15 @@ jobs:
           config-ref: ${{ github.sha }}
       - name: Install pnpm workspace dependencies
         shell: bash
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Add pnpm bin to PATH
         shell: bash
         run: pnpm bin >> "$GITHUB_PATH"
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/build-wasm-package@v1
         with:
@@ -1474,15 +1789,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Early warning, deliberately NOT the blocking gate: this job carries a
-          # job-level `continue-on-error: true`, so a failure here does not
-          # reliably stop publish-wasm from running. The authoritative check is
-          # the npm-tarball measurement inside publish-wasm, which runs before
-          # the publish step in a job that is not continue-on-error. This step
-          # exists to surface the number early, against the build output rather
-          # than the packed tarball, so growth toward the jsDelivr caps is
-          # visible on every run instead of being discovered from a broken
-          # demo. Sizes print whether or not the budget is breached. ~keep
+          # Early warning against the build output, so growth toward the jsDelivr caps is visible
+          # before the tarball exists. publish-wasm measures the npm tarball again right before
+          # publishing. Sizes print whether or not the budget is breached. ~keep
           FAIL=0
           {
             echo "### WASM CDN size budget (crates/xberg-wasm)"
@@ -1518,27 +1827,21 @@ jobs:
             exit 1
           fi
 
-      - name: Smoke test — Node can load the wasm web bundle
-        working-directory: crates/xberg-wasm
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      # Instantiating the module also proves scripts/fix-wasi-imports.mjs stubbed every "env" and
+      # "wasi_snapshot_preview1" import of the wasm-pack glue. ~keep
+      - name: Extract a document through the wasm web bundle
         shell: bash
-        run: |
-          set -euo pipefail
-          # Guards the rc.21/rc.22 regression: the wasm-pack glue carried
-          # unresolvable "env" / "wasi_snapshot_preview1" imports (from the
-          # WASI-cross-compiled Tesseract in ocr-wasm) that threw on load.
-          # scripts/fix-wasi-imports.mjs (run via the build-command override
-          # above) must have stripped and stubbed them; if not, importing the
-          # bundle throws here and fails the job before a broken package can
-          # publish. The package is web-only (single ESM target under pkg/web),
-          # so import it as an ES module — this exercises the same env/wasi ESM
-          # shim path. Load-only (no tessdata needed): fast and network-free.
-          node --input-type=module -e '
-            const wasm = await import("./pkg/web/xberg_wasm.js");
-            if (typeof wasm.extract !== "function" || typeof wasm.WasmExtractInput !== "function") {
-              console.error("wasm web glue loaded but expected exports are missing"); process.exit(1);
-            }
-            console.log("wasm web glue loaded; exports present:", Object.keys(wasm).length);
-          '
+        run: node .smoke-tools/scripts/ci/smoke_test_wasm.mjs crates/xberg-wasm/pkg/web
 
       - uses: actions/upload-artifact@v7
         with:
@@ -1632,7 +1935,8 @@ jobs:
         with:
           toolchain: ${{ runner.os == 'Windows' && 'stable-x86_64-pc-windows-gnu' || '' }}
           # sccache's rustc spawn hits Windows error 206 on long GNU compiler arguments. ~keep
-          use-sccache: ${{ runner.os == 'Windows' && 'false' || 'true' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && runner.os != 'Windows' && 'true' || 'false' }}
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
 
       # Windows keeps setup-ruby: the gem's native build needs the RubyInstaller MSYS2/UCRT devkit, which
       # mise's RubyInstaller archive does not provide (ruby on Windows is a lock gap). ~keep
@@ -1644,6 +1948,8 @@ jobs:
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # Ruby 3.3, 3.4 and 4.0 are the ABIs the release gems ship; mise.ci.toml locks them. After the system
       # dependencies: install-macos.sh prepends /opt/homebrew/bin to PATH, and Homebrew's ruby@3.4 then built every
@@ -1715,6 +2021,26 @@ jobs:
           GEM_VERSION="$(ruby -rrubygems -e 'print Gem::Version.new(ENV.fetch("GEM_VERSION"))')"
           ruby ../../.release-tools/scripts/ci/package-ruby-native-gem.rb "$GEM_PLATFORM" "$GEM_VERSION" "$KEEP_SOURCE" "$GEM_LAYOUT"
 
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Extract a document through the built Ruby gem
+        shell: bash
+        env:
+          GEM_LAYOUT: ${{ matrix.layout }}
+        run: |
+          set -euo pipefail
+          artifact=packages/ruby/pkg
+          if [[ "$GEM_LAYOUT" == extension ]]; then artifact=packages/ruby/pkg/ext; fi
+          XBERG_SOURCE_ROOT="$GITHUB_WORKSPACE" bash .smoke-tools/scripts/ci/smoke-test-ruby-gem.sh "$artifact" host
+
       - uses: actions/upload-artifact@v7
         if: matrix.layout != 'extension'
         with:
@@ -1772,9 +2098,13 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           target: ${{ matrix.platform.target }}
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # PIE installs one file, so every import of the macOS xberg.so must be a base-system
       # library (#2547). Tagged source retries use this workflow revision's tools. ~keep
@@ -1836,6 +2166,7 @@ jobs:
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-php
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # The pyke static libonnxruntime.a is built against GCC 13 libstdc++; zigbuild links
       # libc++ instead, leaving ~1,800 std:: symbols undefined and unversioned, so the
@@ -1848,6 +2179,7 @@ jobs:
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-php
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/build-php-extension@v1
         with:
@@ -1882,6 +2214,7 @@ jobs:
           disable-cache: "true"
           install-llvm-cov: "false"
           cargo-zigbuild-revision: "89c352ae6ff0bbafe17788da327764d9ef92240b"
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Rebuild PHP extension at the glibc floor
         id: php_floor_build
@@ -1982,6 +2315,9 @@ jobs:
           sparse-checkout: |
             scripts/ci/verify-php-linux-abi.sh
             scripts/ci/smoke-test-php-debian12.sh
+            scripts/ci/smoke-test-php-windows.sh
+            scripts/ci/smoke_test_php_extension.php
+            scripts/ci/fixtures/musl-python-smoke.pdf
             scripts/ci/verify-windows-dll-closure.ps1
             scripts/ci/vendor-windows-native-closure.ps1
             scripts/ci/windows_wheel_closure.py
@@ -2047,6 +2383,18 @@ jobs:
             }
           }
 
+      - name: Extract a document through the Windows PHP extension
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/php-package/php_*.zip dist/php-package/php_*.tgz)
+          [ "${#archives[@]}" -gt 0 ] || { echo "::error::no Windows PHP archive to load"; exit 1; }
+          for archive in "${archives[@]}"; do
+            bash .release-tools/scripts/ci/smoke-test-php-windows.sh "$archive"
+          done
+
       - uses: actions/upload-artifact@v7
         with:
           name: php-package-${{ matrix.platform.label }}-php${{ matrix.php }}
@@ -2106,9 +2454,13 @@ jobs:
           target: ${{ matrix.target }}
           # v3: drops target/ trees built against the removed native HEIF codec stack. ~keep
           cache-key-prefix: cli-native-v3
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # The oldest macOS Apple still supports (#1243). ~keep
       - name: Set the macOS deployment floor
@@ -2134,6 +2486,7 @@ jobs:
         uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # ADR-0020. Symbol names match only if this build shares every input of cargo's -C metadata
       # with the release build below: profile (so the same LTO override), features and --target.
@@ -2192,6 +2545,7 @@ jobs:
           arch-id: ${{ startsWith(matrix.target, 'x86_64-') && 'x64' || 'arm64' }}
           dest-dir: crates/xberg-cli
           verify-linux-archive: "true"
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # Ship the unversioned name the runtime resolver looks for beside the binary. The
       # archive and NuGet layouts both point it at the versioned library. ~keep
@@ -2585,6 +2939,26 @@ jobs:
           test -f "$gate" || { echo "::error::missing $gate; the gate must come from github.workflow_sha"; exit 1; }
           bash "$gate" 'xberg-cli-binstall-*.tar.gz'
 
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Extract a document through the binstall CLI
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n '/^\[workspace.package\]$/,/^\[/s/^version = "\([^"]*\)".*/\1/p' Cargo.toml)"
+          [ -n "$VERSION" ] || { echo "::error::no workspace version in Cargo.toml"; exit 1; }
+          bash .smoke-tools/scripts/ci/smoke-test-cli-binary.sh "xberg-cli-binstall-${TARGET}.tar.gz" "$VERSION"
+
       - uses: actions/upload-artifact@v7
         with:
           name: cli-binstall-${{ matrix.target }}
@@ -2607,7 +2981,8 @@ jobs:
           - { os: ubuntu-latest, platform: linux-x86_64, target: x86_64-unknown-linux-gnu, musl: false }
           - { os: ubuntu-24.04-arm, platform: linux-aarch64, target: aarch64-unknown-linux-gnu, musl: false }
           - { os: macos-26, platform: macos-arm64, target: aarch64-apple-darwin, musl: false }
-          - { os: windows-latest, platform: windows-x86_64, target: x86_64-pc-windows-msvc, musl: false }
+          # CRT staging requires a reviewed Visual Studio 2022 installation. ~keep
+          - { os: windows-2022, platform: windows-x86_64, target: x86_64-pc-windows-msvc, musl: false }
           - { os: ubuntu-latest, platform: linux-x86_64-musl, target: x86_64-unknown-linux-musl, musl: true }
           - { os: ubuntu-24.04-arm, platform: linux-aarch64-musl, target: aarch64-unknown-linux-musl, musl: true }
     steps:
@@ -2630,10 +3005,14 @@ jobs:
         if: ${{ !matrix.musl }}
         with:
           target: ${{ matrix.target }}
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         if: ${{ !matrix.musl }}
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # Retries of older source tags must stage ONNX Runtime with this workflow revision's
       # action, stager and pins: the release checkout can predate them. ~keep
@@ -2654,6 +3033,7 @@ jobs:
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-ffi
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Build liblzma statically for glibc floor
         if: contains(matrix.target, '-linux-gnu')
@@ -2672,16 +3052,21 @@ jobs:
           disable-cache: "true"
           install-llvm-cov: "false"
           cargo-zigbuild-revision: "89c352ae6ff0bbafe17788da327764d9ef92240b"
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Package versioned Go archive with static-link metadata
         if: ${{ !matrix.musl }}
         shell: bash
-        run: mise run go:publish:package "${{ matrix.target }}" "${{ needs.prepare.outputs.version }}"
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: mise run go:publish:package "${{ matrix.target }}" "${RELEASE_VERSION}"
 
       - name: Build and package musl Go archive
         if: ${{ matrix.musl }}
         shell: bash
-        run: mise run go:publish:package:musl "${{ matrix.target }}" "${{ matrix.platform }}" "${{ needs.prepare.outputs.version }}"
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: mise run go:publish:package:musl "${{ matrix.target }}" "${{ matrix.platform }}" "${RELEASE_VERSION}"
 
       - name: Ship + verify ONNX Runtime (glibc Linux)
         if: contains(matrix.target, '-linux-gnu')
@@ -2695,6 +3080,73 @@ jobs:
             bash scripts/ci/verify-glibc-floor.sh "$t" "$GLIBC_FLOOR"
           done
           [ "$shipped" = 1 ] || echo "::notice::no artifact produced (dry-run stub); skipping ship+verify"
+
+      # Retries of older source tags must use closure tools from this workflow revision. ~keep
+      - name: Checkout Windows release closure tools
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/verify-windows-dll-closure.ps1
+            scripts/ci/vendor-windows-native-closure.ps1
+            scripts/ci/windows_wheel_closure.py
+            scripts/ci/windows_raw_staging.py
+            mise.toml
+            mise.lock
+
+      - name: Setup Python for Windows release closure
+        if: runner.os == 'Windows'
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          working-directory: .release-tools
+          tools: python
+
+      # xberg_ffi.dll imports the ONNX Runtime and the VC runtime; package-go-release.sh ships neither. ~keep
+      - name: Stage Windows Go archive closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $archive = "dist/go-ffi/xberg-go-v$($env:RELEASE_VERSION)-windows-x86_64.tar.gz"
+          $ortRuntime = Get-Item -LiteralPath $env:ORT_DYLIB_PATH -ErrorAction Stop
+          & "${{ github.workspace }}\.release-tools\scripts\ci\vendor-windows-native-closure.ps1" -Artifact $archive -DllSourceDir $ortRuntime.DirectoryName -NativeGlob "xberg_ffi.dll"
+          if ($LASTEXITCODE -ne 0) { throw "vendor-windows-native-closure failed" }
+
+      - name: Audit final Windows Go archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $archive = "dist/go-ffi/xberg-go-v$($env:RELEASE_VERSION)-windows-x86_64.tar.gz"
+          & "${{ github.workspace }}\.release-tools\scripts\ci\verify-windows-dll-closure.ps1" -Artifact $archive -NativeGlob "xberg_ffi.dll" -ArtifactKind raw -RequireCrtNotices
+          if ($LASTEXITCODE -ne 0) { throw "verify-windows-dll-closure failed" }
+
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Extract a document through the Go FFI archive
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.musl && 'alpine:3.24.3' || (runner.os == 'Linux' && 'python:3.13-slim-bookworm' || 'host') }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/go-ffi/*.tar.gz)
+          [ "${#archives[@]}" = 1 ] || { echo "::error::expected one Go FFI archive, found ${#archives[@]}"; exit 1; }
+          bash .smoke-tools/scripts/ci/smoke-test-ffi.sh "${archives[0]}" "$IMAGE"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -2728,9 +3180,13 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           target: ${{ matrix.target }}
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # Retries of older source tags must stage ONNX Runtime with this workflow revision's
       # action, stager and pins: the release checkout can predate them. ~keep
@@ -2751,6 +3207,7 @@ jobs:
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-ffi
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Setup Zig for glibc 2.28 floor
         if: contains(matrix.target, '-linux-gnu')
@@ -2772,6 +3229,7 @@ jobs:
           disable-cache: "true"
           install-llvm-cov: "false"
           cargo-zigbuild-revision: "89c352ae6ff0bbafe17788da327764d9ef92240b"
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - id: build_ffi
         uses: xberg-io/actions/build-rust-ffi@v1
@@ -2869,6 +3327,24 @@ jobs:
           done
           [ "$shipped" = 1 ] || echo "::notice::no artifact produced (dry-run stub); skipping ship+verify"
 
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Extract a document through the C FFI archive
+        shell: bash
+        env:
+          IMAGE: ${{ runner.os == 'Linux' && 'python:3.13-slim-bookworm' || 'host' }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          bash .smoke-tools/scripts/ci/smoke-test-ffi.sh "dist/c-ffi/xberg-ffi-${PLATFORM}.tar.gz" "$IMAGE"
+
       - uses: actions/upload-artifact@v7
         with:
           name: c-ffi-${{ matrix.platform }}
@@ -2889,7 +3365,7 @@ jobs:
           - { os: ubuntu-latest, classifier: linux-x86_64, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, classifier: linux-aarch64, target: aarch64-unknown-linux-gnu }
           - { os: macos-26, classifier: macos-arm64, target: aarch64-apple-darwin }
-          - { os: windows-latest, classifier: windows-x86_64, target: x86_64-pc-windows-msvc }
+          - { os: windows-2022, classifier: windows-x86_64, target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -2900,9 +3376,13 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           target: ${{ matrix.target }}
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # Retries of older source tags must stage ONNX Runtime with this workflow revision's
       # action, stager and pins: the release checkout can predate them. ~keep
@@ -2923,6 +3403,7 @@ jobs:
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-ffi
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Setup Zig for glibc 2.28 floor
         if: contains(matrix.target, '-linux-gnu')
@@ -2944,6 +3425,7 @@ jobs:
           disable-cache: "true"
           install-llvm-cov: "false"
           cargo-zigbuild-revision: "89c352ae6ff0bbafe17788da327764d9ef92240b"
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/build-java-natives@v1
         with:
@@ -2963,6 +3445,70 @@ jobs:
           else
             echo "::notice::no java natives produced (dry-run stub); skipping ship+verify"
           fi
+
+      # Retries of older source tags must use closure tools from this workflow revision. ~keep
+      - name: Checkout Windows release closure tools
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/verify-windows-dll-closure.ps1
+            scripts/ci/vendor-windows-native-closure.ps1
+            scripts/ci/windows_wheel_closure.py
+            scripts/ci/windows_raw_staging.py
+            mise.toml
+            mise.lock
+
+      - name: Setup Python for Windows release closure
+        if: runner.os == 'Windows'
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          working-directory: .release-tools
+          tools: python
+
+      - name: Stage Windows Java natives closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ortRuntime = Get-Item -LiteralPath $env:ORT_DYLIB_PATH -ErrorAction Stop
+          & "${{ github.workspace }}\.release-tools\scripts\ci\vendor-windows-native-closure.ps1" -Artifact "dist/java-natives/native/windows-x86_64" -DllSourceDir $ortRuntime.DirectoryName -NativeGlob "xberg_ffi.dll"
+          if ($LASTEXITCODE -ne 0) { throw "vendor-windows-native-closure failed" }
+
+      - name: Audit final Windows Java natives closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${{ github.workspace }}\.release-tools\scripts\ci\verify-windows-dll-closure.ps1" -Artifact "dist/java-natives/native/windows-x86_64" -NativeGlob "xberg_ffi.dll" -ArtifactKind raw -RequireCrtNotices
+          if ($LASTEXITCODE -ne 0) { throw "verify-windows-dll-closure failed" }
+
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Set up the JDK and Maven for the host smoke
+        if: runner.os != 'Linux'
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: java maven
+          config-ref: ${{ github.sha }}
+
+      - name: Extract a document through the Java binding
+        shell: bash
+        env:
+          CLASSIFIER: ${{ matrix.classifier }}
+          IMAGE: ${{ runner.os == 'Linux' && 'maven:3.9-eclipse-temurin-25' || 'host' }}
+        run: |
+          XBERG_SOURCE_ROOT="$GITHUB_WORKSPACE" bash .smoke-tools/scripts/ci/smoke-test-musl-java-ffi.sh "dist/java-natives/native/${CLASSIFIER}" "$IMAGE"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -3065,8 +3611,13 @@ jobs:
           fetch-depth: 0
           submodules: false
       - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/build-android-natives@v1
         env:
@@ -3098,7 +3649,7 @@ jobs:
           - { os: ubuntu-latest, rid: linux-x64, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, rid: linux-arm64, target: aarch64-unknown-linux-gnu }
           - { os: macos-26, rid: osx-arm64, target: aarch64-apple-darwin }
-          - { os: windows-latest, rid: win-x64, target: x86_64-pc-windows-msvc }
+          - { os: windows-2022, rid: win-x64, target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -3109,6 +3660,8 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           target: ${{ matrix.target }}
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # Retries of older source tags must stage ONNX Runtime with this workflow revision's
       # action, stager and pins: the release checkout can predate them. ~keep
@@ -3128,9 +3681,12 @@ jobs:
         with:
           ort-version: "1.32.0"
           add-macos-rpath: "false"
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       # The oldest macOS Apple still supports (#1243). ~keep
       - name: Set the macOS deployment floor
@@ -3158,6 +3714,7 @@ jobs:
           disable-cache: "true"
           install-llvm-cov: "false"
           cargo-zigbuild-revision: "89c352ae6ff0bbafe17788da327764d9ef92240b"
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/build-csharp-natives@v1
         with:
@@ -3173,6 +3730,69 @@ jobs:
         run: |
           bash scripts/ci/vendor-native-closure.sh dist/csharp-natives
           bash scripts/ci/verify-glibc-floor.sh dist/csharp-natives "$GLIBC_FLOOR"
+
+      # Retries of older source tags must use closure tools from this workflow revision. ~keep
+      - name: Checkout Windows release closure tools
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/verify-windows-dll-closure.ps1
+            scripts/ci/vendor-windows-native-closure.ps1
+            scripts/ci/windows_wheel_closure.py
+            scripts/ci/windows_raw_staging.py
+            mise.toml
+            mise.lock
+
+      - name: Setup Python for Windows release closure
+        if: runner.os == 'Windows'
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          working-directory: .release-tools
+          tools: python
+
+      - name: Stage Windows C# natives closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ortRuntime = Get-Item -LiteralPath $env:ORT_DYLIB_PATH -ErrorAction Stop
+          & "${{ github.workspace }}\.release-tools\scripts\ci\vendor-windows-native-closure.ps1" -Artifact "dist/csharp-natives/runtimes/win-x64/native" -DllSourceDir $ortRuntime.DirectoryName -NativeGlob "xberg_ffi.dll"
+          if ($LASTEXITCODE -ne 0) { throw "vendor-windows-native-closure failed" }
+
+      - name: Audit final Windows C# natives closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${{ github.workspace }}\.release-tools\scripts\ci\verify-windows-dll-closure.ps1" -Artifact "dist/csharp-natives/runtimes/win-x64/native" -NativeGlob "xberg_ffi.dll" -ArtifactKind raw -RequireCrtNotices
+          if ($LASTEXITCODE -ne 0) { throw "verify-windows-dll-closure failed" }
+
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Set up .NET for the host smoke
+        if: runner.os != 'Linux'
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Extract a document through the C# binding
+        shell: bash
+        env:
+          RID: ${{ matrix.rid }}
+          IMAGE: ${{ runner.os == 'Linux' && 'mcr.microsoft.com/dotnet/sdk:10.0' || 'host' }}
+        run: |
+          XBERG_SOURCE_ROOT="$GITHUB_WORKSPACE" bash .smoke-tools/scripts/ci/smoke-test-musl-csharp-ffi.sh "dist/csharp-natives/runtimes/${RID}/native" "$IMAGE"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -3285,9 +3905,13 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           target: ${{ matrix.target }}
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Disable sccache wrapper on Windows
         if: contains(matrix.target, 'windows')
@@ -3324,6 +3948,7 @@ jobs:
         with:
           ort-version: "1.32.0"
           dest-dir: crates/xberg-ffi
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/build-elixir-natives@v1
         id: build-nif
@@ -3447,6 +4072,33 @@ jobs:
       # as a "dry-run stub". Sibling actions emit a stub and so do not hit this.
       # Gate on dry_run, NOT on is_tag: publish.yaml synthesizes a dry-run tag,
       # so `is_tag` is true on a dry run and would not skip anything. ~keep
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      # The checksum sidecar is written after the closure staging rewrote the archive, outside the
+      # upload directory. ~keep
+      - name: Extract a document through the Windows Elixir NIF
+        if: runner.os == 'Windows' && needs.prepare.outputs.dry_run != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/elixir-natives/*.tar.gz)
+          [ "${#archives[@]}" -gt 0 ] || { echo "::error::no Windows NIF archive to load"; exit 1; }
+          sums="$(mktemp -d)"
+          for archive in "${archives[@]}"; do
+            name="$(basename "$archive")"
+            (cd dist/elixir-natives && sha256sum "$name") >"$sums/$name.sha256"
+            XBERG_SOURCE_ROOT="$GITHUB_WORKSPACE" bash .smoke-tools/scripts/ci/smoke-test-musl-elixir-nif.sh "$archive" "$sums/$name.sha256" host
+          done
+
       - uses: actions/upload-artifact@v7
         if: ${{ needs.prepare.outputs.dry_run != 'true' }}
         with:
@@ -3672,6 +4324,28 @@ jobs:
       # Gate on dry_run, NOT on is_tag: publish.yaml synthesizes a dry-run tag,
       # so `is_tag` is true on a dry run and would not skip anything. Matches
       # the equivalent gate in the elixir-natives job. ~keep
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Extract a document through the glibc Elixir NIF
+        if: needs.prepare.outputs.dry_run != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/elixir-natives/*.tar.gz)
+          [ "${#archives[@]}" -gt 0 ] || { echo "::error::no glibc NIF archive to load"; exit 1; }
+          for archive in "${archives[@]}"; do
+            XBERG_SOURCE_ROOT="$GITHUB_WORKSPACE" bash .smoke-tools/scripts/ci/smoke-test-musl-elixir-nif.sh "$archive" "$archive.sha256" elixir:1.17-otp-27-slim
+          done
+
       - uses: actions/upload-artifact@v7
         if: ${{ needs.prepare.outputs.dry_run != 'true' }}
         with:
@@ -3701,7 +4375,7 @@ jobs:
               blob: macos-aarch64,
               lib: libxberg_dart.dylib,
             }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, blob: windows-x86_64, lib: xberg_dart.dll }
+          - { os: windows-2022, target: x86_64-pc-windows-msvc, blob: windows-x86_64, lib: xberg_dart.dll }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -3711,8 +4385,12 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           target: ${{ matrix.target }}
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
       # Retries of older source tags must stage ONNX Runtime with this workflow revision's
       # action, stager and pins: the release checkout can predate them. ~keep
       - name: Checkout ONNX Runtime setup from the workflow revision
@@ -3730,6 +4408,7 @@ jobs:
         uses: ./.ort-tools/.github/actions/setup-onnx-runtime
         with:
           ort-version: "1.32.0"
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
       - name: Setup Zig for glibc 2.28 floor
         if: contains(matrix.target, '-linux-gnu')
         uses: xberg-io/actions/setup-mise@v1
@@ -3753,6 +4432,7 @@ jobs:
           disable-cache: "true"
           install-llvm-cov: "false"
           cargo-zigbuild-revision: "89c352ae6ff0bbafe17788da327764d9ef92240b"
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Build Dart server native
         shell: bash
@@ -3823,6 +4503,66 @@ jobs:
               ;;
           esac
           ls -l "$STAGE"
+      # Retries of older source tags must use closure tools from this workflow revision. ~keep
+      - name: Checkout Windows release closure tools
+        if: runner.os == 'Windows'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            scripts/ci/verify-windows-dll-closure.ps1
+            scripts/ci/vendor-windows-native-closure.ps1
+            scripts/ci/windows_wheel_closure.py
+            scripts/ci/windows_raw_staging.py
+            mise.toml
+            mise.lock
+
+      - name: Setup Python for Windows release closure
+        if: runner.os == 'Windows'
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          working-directory: .release-tools
+          tools: python
+
+      - name: Stage Windows Dart native closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ortRuntime = Get-Item -LiteralPath $env:ORT_DYLIB_PATH -ErrorAction Stop
+          & "${{ github.workspace }}\.release-tools\scripts\ci\vendor-windows-native-closure.ps1" -Artifact "dist/server-natives" -DllSourceDir $ortRuntime.DirectoryName -NativeGlob "xberg_dart.dll"
+          if ($LASTEXITCODE -ne 0) { throw "vendor-windows-native-closure failed" }
+
+      - name: Audit final Windows Dart native closure
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "${{ github.workspace }}\.release-tools\scripts\ci\verify-windows-dll-closure.ps1" -Artifact "dist/server-natives" -NativeGlob "xberg_dart.dll" -ArtifactKind raw -RequireCrtNotices
+          if ($LASTEXITCODE -ne 0) { throw "verify-windows-dll-closure failed" }
+
+      # Retries of older source tags take the smoke scripts from this workflow revision. ~keep
+      - name: Checkout extraction smoke tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .smoke-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/
+
+      - name: Set up Dart for the host smoke
+        if: runner.os != 'Linux'
+        uses: dart-lang/setup-dart@v1
+
+      - name: Extract a document through the Dart binding
+        shell: bash
+        env:
+          IMAGE: ${{ runner.os == 'Linux' && 'dart:stable' || 'host' }}
+        run: |
+          XBERG_SOURCE_ROOT="$GITHUB_WORKSPACE" bash .smoke-tools/scripts/ci/smoke-test-dart-native.sh dist/server-natives "$IMAGE"
+
       - uses: actions/upload-artifact@v7
         with:
           name: dart-server-${{ matrix.blob }}
@@ -3858,6 +4598,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - uses: actions/download-artifact@v8
         with:
@@ -3887,9 +4629,31 @@ jobs:
             ( cd dist/dart-release && sha256sum "${tarball}" >"${tarball}.sha256" )
           done
 
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - name: Keep the assets already on the release
+        id: drop
+        if: needs.prepare.outputs.dry_run != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSET_DIR: dist/dart-release
+          ASSETS: xberg-dart-*.tar.gz*
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh
+
       - uses: xberg-io/actions/upload-release-assets@v1
         with:
           tag: ${{ needs.prepare.outputs.tag }}
+          clobber: "false"
+          fail-if-empty: ${{ steps.drop.outputs.all_dropped != 'true' && 'true' || 'false' }}
           working-directory: dist/dart-release
           dry-run: ${{ needs.prepare.outputs.dry_run }}
           token: ${{ steps.app-token.outputs.token }}
@@ -3898,132 +4662,6 @@ jobs:
           # xberg-dart-*.tar.gz pattern (no trailing *) would ship natives the
           # loader then refuses to install. ~keep
           assets: xberg-dart-*.tar.gz*
-
-  swift-target:
-    name: Build Swift library (${{ matrix.target }})
-    needs: [prepare, check-swift]
-    if: >-
-      ${{ !inputs.plugins-only && (needs.prepare.outputs.release_swift == 'true' && (needs.prepare.outputs.dry_run == 'true' || needs.check-swift.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
-    runs-on: macos-26
-    # One triple per job. The monolithic job built all five back to back and was killed by its
-    # own 330-minute cap twice running (a timeout kill reports as `cancelled`, which is why it
-    # read as a spurious cancellation for two releases). Its four successful runs took 227-294
-    # minutes, so the true post-fat-LTO duration was never measured -- both post-LTO runs hit
-    # the cap. Per triple the work is a fifth of that even before the parallelism, and an
-    # Apple-only job additionally skips the cargo-zigbuild and Zig install. ~keep
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        # Exactly the triples the bundle ships: include-macos-x86_64 and include-ios-x86_64 are
-        # both false below, so x86_64-apple-darwin and x86_64-apple-ios are deliberately absent.
-        # A triple listed here but not built by the assemble step would fail that step, not this
-        # one. ~keep
-        target:
-          - aarch64-apple-darwin
-          - aarch64-apple-ios
-          - aarch64-apple-ios-sim
-          - aarch64-unknown-linux-gnu
-          - x86_64-unknown-linux-gnu
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.checkout_ref }}
-          fetch-depth: 0
-          submodules: false
-      - uses: xberg-io/actions/setup-rust@v1
-        with:
-          macos-dynamic-lookup: "false"
-      - name: Install system dependencies
-        uses: ./.github/actions/install-system-deps
-
-      - name: Install verified cargo-zigbuild for GNU targets
-        if: contains(matrix.target, '-linux-gnu')
-        uses: xberg-io/actions/setup-rust@v1
-        with:
-          target: ${{ matrix.target }}
-          disable-cache: "true"
-          install-llvm-cov: "false"
-          cargo-zigbuild-revision: "89c352ae6ff0bbafe17788da327764d9ef92240b"
-          macos-dynamic-lookup: "false"
-
-      - uses: xberg-io/actions/build-swift-artifactbundle@v1
-        id: libs
-        # Must equal the `.iOS(.vN)` floor in Package.swift. Unset, rustc links at its iOS default
-        # (10.0) while cc/cmake compile for the runner SDK (18.5), and prebuilt ORT objects call
-        # ___chkstk_darwin, which libcompiler_rt hides from iOS 7.0-12.1 links (#2146). ~keep
-        # MACOSX_DEPLOYMENT_TARGET likewise equals the `.macOS(.vN)` floor, which is the
-        # workflow-wide macOS floor (the bundled ONNX Runtime prebuilt needs 13.4 or later). ~keep
-        env:
-          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-          MACOSX_DEPLOYMENT_TARGET: "15.0"
-        with:
-          crate-name: xberg-swift
-          artifact-name: Xberg-rs
-          include-macos-x86_64: "false"
-          include-ios-x86_64: "false"
-          # Build-only: stages `<triple>/libxberg_swift.a` under libs-dir and assembles nothing.
-          targets: ${{ matrix.target }}
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: swift-lib-${{ matrix.target }}
-          path: ${{ steps.libs.outputs.libs-dir }}
-          if-no-files-found: error
-          retention-days: 14
-
-  swift-artifactbundle:
-    name: Build Swift artifact bundle
-    # Keeps its name: upload-swift-bundle and update-swift-package-manifest both gate on this
-    # job's result, so renaming it would silently skip the release upload. ~keep
-    needs: [prepare, swift-target]
-    if: >-
-      ${{ !inputs.plugins-only && (needs.prepare.outputs.release_swift == 'true') }}
-    runs-on: macos-26
-    # Assemble mode compiles nothing -- it lipos, zips and checksums already-built libraries, so
-    # neither Rust nor the system deps are installed here. ~keep
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.checkout_ref }}
-          fetch-depth: 0
-          submodules: false
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: swift-lib-*
-          merge-multiple: true
-          path: swift-libs
-
-      - uses: xberg-io/actions/build-swift-artifactbundle@v1
-        id: bundle
-        with:
-          crate-name: xberg-swift
-          # Must match the asset filename the alef-generated root Package.swift
-          # binaryTarget resolves: `<name>.artifactbundle.zip`. The manifest
-          # references Xberg-rs.artifactbundle.zip, so the uploaded asset (named
-          # after artifact-name) must be Xberg-rs, not XbergSwift, or SwiftPM 404s. ~keep
-          artifact-name: Xberg-rs
-          include-macos-x86_64: "false"
-          include-ios-x86_64: "false"
-          prebuilt-libs-dir: swift-libs
-          additional-license-files: |
-            LICENSE
-            THIRD_PARTY_LICENSES.md
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: swift-artifactbundle
-          path: ${{ steps.bundle.outputs.bundle-zip }}
-          if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@v7
-        with:
-          name: swift-checksum
-          path: ${{ steps.bundle.outputs.checksum-file }}
-          if-no-files-found: error
-          retention-days: 14
 
   swift-package:
     name: Build Swift package
@@ -4041,9 +4679,13 @@ jobs:
       - uses: xberg-io/actions/setup-rust@v1
         with:
           macos-dynamic-lookup: "false"
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/build-swift-package@v1
         with:
@@ -4055,120 +4697,6 @@ jobs:
           name: swift-package
           path: packages/swift
           retention-days: 14
-
-  update-swift-package-manifest:
-    name: Update Swift Package.swift manifest with version and checksum
-    # A real release checks the exact uploaded asset; a dry run checks the run artifact
-    # because upload-release-assets intentionally creates no release. Only the real
-    # release may rewrite Package.swift or move remote refs. ~keep
-    # A skipped upload means the bundle is already on the release; the job still runs so a
-    # release whose upload landed but whose manifest update did not gets pinned, and it moves
-    # nothing when the tag's Package.swift already pins that exact bundle. ~keep
-    needs: [prepare, upload-swift-bundle]
-    if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_swift == 'true' && (needs.upload-swift-bundle.result == 'success' || (needs.upload-swift-bundle.result == 'skipped' && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true'))) }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          app-id: ${{ secrets.BOT_APP_ID }}
-          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-          owner: xberg-io
-
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.checkout_ref }}
-          fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
-          persist-credentials: true
-
-      - uses: actions/download-artifact@v8
-        if: ${{ needs.prepare.outputs.dry_run == 'true' }}
-        with:
-          name: swift-artifactbundle
-          path: bundle-dl
-
-      - name: Compute checksum from the artifact bundle
-        id: checksum
-        env:
-          DRY_RUN: ${{ needs.prepare.outputs.dry_run }}
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-        run: |
-          if [ "$DRY_RUN" != "true" ]; then
-            gh release download "$TAG" --repo "${{ github.repository }}" \
-              --pattern 'Xberg-rs.artifactbundle.zip' --dir bundle-dl --clobber
-          fi
-          CHECKSUM=$(sha256sum bundle-dl/Xberg-rs.artifactbundle.zip | cut -d' ' -f1)
-          echo "checksum=$CHECKSUM" >> "$GITHUB_OUTPUT"
-
-      - name: Check whether the tag already pins this bundle
-        id: pinned
-        if: ${{ needs.prepare.outputs.dry_run != 'true' }}
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          CHECKSUM: ${{ steps.checksum.outputs.checksum }}
-        run: |
-          set -euo pipefail
-          # Read the remote tag, not the checkout: a re-run may have checked out the
-          # pre-move commit while an earlier run already moved the tag. ~keep
-          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
-          manifest="$(git show "refs/tags/${TAG}:Package.swift")"
-          if grep -qF "/releases/download/${TAG}/Xberg-rs.artifactbundle.zip\"" <<<"$manifest" \
-            && grep -qE "checksum:[[:space:]]*\"${CHECKSUM}\"" <<<"$manifest"; then
-            echo "Package.swift at ${TAG} already pins ${CHECKSUM}; leaving the tag where it is"
-            echo "pinned=true" >>"$GITHUB_OUTPUT"
-          else
-            echo "pinned=false" >>"$GITHUB_OUTPUT"
-          fi
-
-      - name: Update Package.swift with version and checksum
-        if: ${{ needs.prepare.outputs.dry_run != 'true' && steps.pinned.outputs.pinned != 'true' }}
-        run: |
-          VERSION="${{ needs.prepare.outputs.version }}"
-          CHECKSUM="${{ steps.checksum.outputs.checksum }}"
-
-          # Substitute version + checksum. Match the current value (placeholder OR a
-          # real prior checksum), so a re-run re-pins the freshly-computed checksum
-          # instead of no-op'ing on an already-substituted manifest.
-          sed -i "s/__ALEF_SWIFT_VERSION__/${VERSION}/g" Package.swift
-          sed -i -E "s|(checksum:[[:space:]]*\")[^\"]*(\")|\1${CHECKSUM}\2|" Package.swift
-
-          echo "Updated Package.swift:"
-          head -40 Package.swift
-
-      - name: Commit and push Package.swift
-        if: ${{ needs.prepare.outputs.dry_run != 'true' && steps.pinned.outputs.pinned != 'true' }}
-        run: |
-          git config user.name "xberg-dev-publisher[bot]"
-          git config user.email "291994444+xberg-dev-publisher[bot]@users.noreply.github.com"
-          git add Package.swift
-          git commit -m "chore(swift): update Package.swift with checksum for v${{ needs.prepare.outputs.version }}"
-          git tag -f "${{ needs.prepare.outputs.tag }}"
-          git push origin -f "refs/tags/${{ needs.prepare.outputs.tag }}"
-          # Also publish the checksummed commit to a release/swift/<version> branch. The
-          # alef-generated Swift e2e/test-app pins `branch: "release/swift/<version>"`, so this
-          # ref must exist for SwiftPM to resolve the package with the substituted XCFramework
-          # checksum.
-          git push origin -f "HEAD:refs/heads/release/swift/${{ needs.prepare.outputs.version }}"
-
-      - name: Ensure the release/swift branch exists
-        if: ${{ needs.prepare.outputs.dry_run != 'true' && steps.pinned.outputs.pinned == 'true' }}
-        shell: bash
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          # HEAD may be the pre-pin commit; the branch must carry the pinned manifest. ~keep
-          branch="refs/heads/release/swift/${VERSION}"
-          if git ls-remote --exit-code origin "$branch" >/dev/null; then
-            echo "$branch exists"
-          else
-            git push origin "refs/tags/${TAG}^{commit}:${branch}"
-          fi
 
   zig-package:
     name: Build Zig package (smoke check)
@@ -4184,9 +4712,14 @@ jobs:
 
           submodules: false
       - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/build-zig-package@v1
         with:
@@ -4255,14 +4788,24 @@ jobs:
           cp "$ARTIFACT" "xberg-cli-${TARGET}.$([ "${ARTIFACT##*.}" = "gz" ] && echo tar.gz || echo zip)"
           echo "Binary prepared: xberg-cli-${TARGET}.*"
 
+      # Retries of older source tags must install the build tools this workflow revision locks. ~keep
+      - name: Checkout Python build requirements from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .build-tools
+          persist-credentials: false
+          sparse-checkout: scripts/publish/python/
+          sparse-checkout-cone-mode: false
+
       - name: Build wheel with bundled binary
         shell: bash
         working-directory: cli-proxy/pypi
         env:
           XBERG_CLI_TARGET: ${{ matrix.target }}
         run: |
-          pip install hatchling build
-          python -m build --wheel
+          pip install --require-hashes -r ../../.build-tools/scripts/publish/python/build-requirements.txt
+          python -m build --wheel --no-isolation
 
       # Runtime half of the wheel payload guard. `hatch_build.py` refuses to
       # build a wheel whose staged payload is incomplete, but a build-time file
@@ -4398,6 +4941,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       # A retry of an older tag runs this workflow revision, which can postdate the source that
       # built the archives. Take the verifier from the workflow revision so it exists, and the
@@ -4471,12 +5016,34 @@ jobs:
           test "$verified" -gt 0 || { echo "::error::no staged CLI archive was verified"; exit 1; }
           echo "Verified notices in $verified CLI archives"
 
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - name: Keep the assets already on the release
+        id: drop
+        if: needs.prepare.outputs.dry_run != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSET_DIR: dist/cli
+          ASSETS: ${{ needs.prepare.outputs.cli_assets_multiline }}
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh
+
       # `cli-*` also matches the `cli-binstall-*` and `cli-proxy-wheel-*` artifacts, so the
       # uploader is given prepare's eight explicit names rather than an `xberg-cli-*.zip` glob:
       # only the archives the release is expected to carry can be attached. ~keep
       - uses: xberg-io/actions/upload-release-assets@v1
         with:
           tag: ${{ needs.prepare.outputs.tag }}
+          clobber: "false"
+          fail-if-empty: ${{ steps.drop.outputs.all_dropped != 'true' && 'true' || 'false' }}
           working-directory: dist/cli
           dry-run: ${{ needs.prepare.outputs.dry_run }}
           token: ${{ steps.app-token.outputs.token }}
@@ -4549,6 +5116,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - uses: actions/download-artifact@v8
         with:
@@ -4569,9 +5138,31 @@ jobs:
           done
           ls -la
 
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - name: Keep the assets already on the release
+        id: drop
+        if: needs.prepare.outputs.dry_run != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSET_DIR: dist/go-ffi
+          ASSETS: xberg-go-*.tar.gz*
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh
+
       - uses: xberg-io/actions/upload-release-assets@v1
         with:
           tag: ${{ needs.prepare.outputs.tag }}
+          clobber: "false"
+          fail-if-empty: ${{ steps.drop.outputs.all_dropped != 'true' && 'true' || 'false' }}
           working-directory: dist/go-ffi
           dry-run: ${{ needs.prepare.outputs.dry_run }}
           token: ${{ steps.app-token.outputs.token }}
@@ -4580,20 +5171,15 @@ jobs:
 
   tag-go-module:
     name: Tag Go module for pkg.go.dev resolution
-    # Must run AFTER update-swift-package-manifest force-moves the release tag onto
-    # the Package.swift-checksum commit. Otherwise this job races the tag-mover and
-    # its checkout asserts the original triggering SHA, failing with "ref does not
-    # point to expected commit". Ordering also removes a concurrent tag-push race.
-    # `skipped` is accepted so a non-Swift release still tags the Go module. ~keep
     # A skipped Go upload is accepted when check-go found the archives already released, so a
     # re-run can still tag; the tag script is a no-op when the tags already name the release
     # commit and fails when they name another. ~keep
-    needs: [prepare, check-go, upload-go-release, update-swift-package-manifest]
+    needs: [prepare, check-go, upload-go-release, validate-versions]
     # dry-run releases must NEVER mint real remote tags; the tag script has no
     # dry-run awareness of its own, so this job is skipped entirely when dry_run
     # is true instead of trying to thread a flag through the script. ~keep
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && (needs.upload-go-release.result == 'success' || (needs.upload-go-release.result == 'skipped' && needs.check-go.outputs.exists == 'true')) && (needs.update-swift-package-manifest.result == 'success' || needs.update-swift-package-manifest.result == 'skipped')) }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && (needs.upload-go-release.result == 'success' || (needs.upload-go-release.result == 'skipped' && needs.check-go.outputs.exists == 'true')) && needs.validate-versions.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
@@ -4602,15 +5188,12 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
 
       - uses: actions/checkout@v7
         with:
-          # Pin to the tag by name so checkout takes its CURRENT commit rather
-          # than asserting the triggering `github.sha`. update-swift-package-manifest
-          # force-moves this tag onto the Package.swift-checksum commit before this
-          # job runs; without an explicit ref, checkout fails "ref does not point to
-          # the expected commit". Tagging the Go module at the moved (released) tip
-          # is correct for pkg.go.dev. ~keep
           ref: refs/tags/${{ needs.prepare.outputs.tag }}
           fetch-depth: 0
           fetch-tags: true
@@ -4625,7 +5208,8 @@ jobs:
       - name: Create and push packages/go tags
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: scripts/publish/go/tag-and-push-go-module.sh "${{ needs.prepare.outputs.tag }}"
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: scripts/publish/go/tag-and-push-go-module.sh "${RELEASE_TAG}"
 
   upload-c-ffi-release:
     name: Upload C FFI archives to GitHub Release
@@ -4648,6 +5232,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - uses: actions/download-artifact@v8
         with:
@@ -4655,9 +5241,31 @@ jobs:
           path: dist/c-ffi
           merge-multiple: true
 
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - name: Keep the assets already on the release
+        id: drop
+        if: needs.prepare.outputs.dry_run != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSET_DIR: dist/c-ffi
+          ASSETS: xberg-ffi-*.tar.gz
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh
+
       - uses: xberg-io/actions/upload-release-assets@v1
         with:
           tag: ${{ needs.prepare.outputs.tag }}
+          clobber: "false"
+          fail-if-empty: ${{ steps.drop.outputs.all_dropped != 'true' && 'true' || 'false' }}
           working-directory: dist/c-ffi
           dry-run: ${{ needs.prepare.outputs.dry_run }}
           token: ${{ steps.app-token.outputs.token }}
@@ -4688,6 +5296,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - uses: actions/download-artifact@v8
         with:
@@ -4713,9 +5323,31 @@ jobs:
             fi
           done
 
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - name: Keep the assets already on the release
+        id: drop
+        if: needs.prepare.outputs.dry_run != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSET_DIR: dist/elixir
+          ASSETS: ${{ needs.prepare.outputs.elixir_assets }}
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh
+
       - uses: xberg-io/actions/upload-release-assets@v1
         with:
           tag: ${{ needs.prepare.outputs.tag }}
+          clobber: "false"
+          fail-if-empty: ${{ steps.drop.outputs.all_dropped != 'true' && 'true' || 'false' }}
           working-directory: dist/elixir
           dry-run: ${{ needs.prepare.outputs.dry_run }}
           token: ${{ steps.app-token.outputs.token }}
@@ -4740,6 +5372,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - uses: actions/download-artifact@v8
         with:
@@ -4747,9 +5381,35 @@ jobs:
           path: dist/php-package
           merge-multiple: true
 
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - name: Keep the assets already on the release
+        id: drop
+        if: needs.prepare.outputs.dry_run != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSET_DIR: dist/php-package
+          ASSETS: |
+            php_*.tgz
+            php_*.tgz.sha256
+            php_*.zip
+            php_*.zip.sha256
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh
+
       - uses: xberg-io/actions/upload-release-assets@v1
         with:
           tag: ${{ needs.prepare.outputs.tag }}
+          clobber: "false"
+          fail-if-empty: ${{ steps.drop.outputs.all_dropped != 'true' && 'true' || 'false' }}
           working-directory: dist/php-package
           dry-run: ${{ needs.prepare.outputs.dry_run }}
           token: ${{ steps.app-token.outputs.token }}
@@ -4759,40 +5419,40 @@ jobs:
             php_*.zip
             php_*.zip.sha256
 
-  upload-swift-bundle:
-    name: Upload Swift artifact bundle to GitHub Release
-    needs: [prepare, check-swift, swift-artifactbundle]
+  verify-swift-release:
+    name: Verify the tagged Swift manifest pins the released bundle
+    needs: [prepare, validate-versions]
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.release_swift == 'true' && (needs.check-swift.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_swift == 'true' && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.validate-versions.result == 'success') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - name: Require the jobs this channel publishes from
-        uses: xberg-io/actions/require-job-results@v1
-        with:
-          channel: GitHub Release (Swift)
-          needs: ${{ toJSON(needs) }}
-          succeeded: |
-            swift-artifactbundle
-
+      # The release is still a draft, and GITHUB_TOKEN can be refused a new ref whose workflow files differ
+      # from the default branch, so the App reads the release and pushes the release/swift branch. ~keep
       - uses: actions/create-github-app-token@v3
         id: app-token
         with:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
 
-      - uses: actions/download-artifact@v8
+      # prepare-swift-release.yaml pinned the checksum before the tag existed. ~keep
+      - uses: actions/checkout@v7
         with:
-          name: swift-artifactbundle
-          path: dist/swift-bundle
+          ref: refs/tags/${{ needs.prepare.outputs.tag }}
+          fetch-depth: 0
+          submodules: false
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: true
 
-      - uses: xberg-io/actions/upload-release-assets@v1
+      - uses: xberg-io/actions/publish-swift-release@v1
         with:
           tag: ${{ needs.prepare.outputs.tag }}
-          working-directory: dist/swift-bundle
-          dry-run: ${{ needs.prepare.outputs.dry_run }}
           token: ${{ steps.app-token.outputs.token }}
-          assets: "*.zip"
 
   verify-assets:
     name: Verify release assets
@@ -4803,10 +5463,11 @@ jobs:
       - upload-c-ffi-release
       - upload-elixir-release
       - upload-php-pie-release
+      - upload-dart-release
     # Runs on dry runs too, but checks different evidence. A real tag verifies against the
     # live GitHub Release (verify-release-assets queries it by tag, which does not exist on a
     # dry run — nothing is ever created at line ~150). A dry run instead verifies the same
-    # selected CLI/Go FFI/C FFI run-artifacts that upload-*-release would have uploaded.
+    # selected CLI/Go FFI/C FFI/Dart run-artifacts that upload-*-release would have uploaded.
     # Elixir and PHP are NOT covered here: elixir-natives and php-extension both skip
     # producing real artifacts on a dry run (see their own ~keep comments), so
     # upload-elixir-release/upload-php-pie-release have nothing to check and a dry run does not
@@ -4832,6 +5493,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - uses: xberg-io/actions/verify-release-assets@v1
         name: Verify CLI release assets
@@ -4850,8 +5513,7 @@ jobs:
         with:
           tag: ${{ needs.prepare.outputs.tag }}
           token: ${{ steps.app-token.outputs.token }}
-          expected-assets: |
-            xberg-go-*.tar.gz
+          expected-assets: ${{ needs.prepare.outputs.go_assets_multiline }}
 
       - uses: xberg-io/actions/verify-release-assets@v1
         name: Verify C FFI release assets
@@ -4859,8 +5521,15 @@ jobs:
         with:
           tag: ${{ needs.prepare.outputs.tag }}
           token: ${{ steps.app-token.outputs.token }}
-          expected-assets: |
-            xberg-ffi-*.tar.gz
+          expected-assets: ${{ needs.prepare.outputs.c_ffi_assets_multiline }}
+
+      - uses: xberg-io/actions/verify-release-assets@v1
+        name: Verify Dart release assets
+        if: ${{ needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.release_dart == 'true' }}
+        with:
+          tag: ${{ needs.prepare.outputs.tag }}
+          token: ${{ steps.app-token.outputs.token }}
+          expected-assets: ${{ needs.prepare.outputs.dart_assets_multiline }}
 
       - uses: xberg-io/actions/verify-release-assets@v1
         name: Verify PHP PIE release assets
@@ -4911,17 +5580,31 @@ jobs:
           path: dist/verify-assets/c-ffi
           merge-multiple: true
 
+      - uses: actions/download-artifact@v8
+        if: >-
+          ${{ needs.prepare.outputs.dry_run == 'true' && needs.prepare.outputs.release_dart == 'true' &&
+              needs.upload-dart-release.result != 'skipped' }}
+        with:
+          pattern: dart-server-*
+          path: dist/verify-assets/dart
+
       # Same expected set as the live-release check above, minus Elixir/PHP (not
-      # built on a dry run -- see the job comment). CLI uses prepare's eight exact names;
-      # Go FFI and C FFI keep their prefix globs. Checks the run-artifacts directly rather
-      # than a GitHub Release, since a dry run never creates one. ~keep
+      # built on a dry run -- see the job comment). Checksum sidecars are written by the upload
+      # jobs, so only the archives are checked, and Dart as one non-empty directory per platform.
+      # Checks the run-artifacts directly rather than a GitHub Release, since a dry run never
+      # creates one. Dart is skipped when pub.dev already holds the version. ~keep
       - name: Verify locally built release assets
         if: ${{ needs.prepare.outputs.dry_run == 'true' }}
         env:
           RELEASE_CLI: ${{ needs.prepare.outputs.release_cli }}
           RELEASE_GO: ${{ needs.prepare.outputs.release_go }}
           RELEASE_C_FFI: ${{ needs.prepare.outputs.release_c_ffi }}
+          RELEASE_DART: ${{ needs.prepare.outputs.release_dart == 'true' && needs.upload-dart-release.result != 'skipped' }}
+          VERSION: ${{ needs.prepare.outputs.version }}
           CLI_ASSETS: ${{ needs.prepare.outputs.cli_assets_multiline }}
+          GO_ASSETS: ${{ needs.prepare.outputs.go_assets_multiline }}
+          C_FFI_ASSETS: ${{ needs.prepare.outputs.c_ffi_assets_multiline }}
+          DART_ASSETS: ${{ needs.prepare.outputs.dart_assets_multiline }}
         shell: bash
         run: |
           set -euo pipefail
@@ -4930,10 +5613,19 @@ jobs:
             globs["dist/verify-assets/cli"]="$CLI_ASSETS"
           fi
           if [[ "$RELEASE_GO" == 'true' ]]; then
-            globs["dist/verify-assets/go-ffi"]="xberg-go-*.tar.gz"
+            globs["dist/verify-assets/go-ffi"]="$(grep -v '\.sha256$' <<<"$GO_ASSETS")"
           fi
           if [[ "$RELEASE_C_FFI" == 'true' ]]; then
-            globs["dist/verify-assets/c-ffi"]="xberg-ffi-*.tar.gz"
+            globs["dist/verify-assets/c-ffi"]="$C_FFI_ASSETS"
+          fi
+          if [[ "$RELEASE_DART" == 'true' ]]; then
+            dirs=()
+            while IFS= read -r asset; do
+              [[ "$asset" == *.tar.gz ]] || continue
+              blob="${asset#"xberg-dart-v${VERSION}-"}"
+              dirs+=("dart-server-${blob%.tar.gz}/*")
+            done <<<"$DART_ASSETS"
+            globs["dist/verify-assets/dart"]="${dirs[*]}"
           fi
           missing=0
           for dir in "${!globs[@]}"; do
@@ -4963,10 +5655,8 @@ jobs:
   # build or ship something that resolves the xberg crates from crates.io (python-sdist, the
   # Ruby gem, the PHP extension, the Elixir NIFs and Hex package), and accept it `skipped`,
   # which is what a re-run with every crate already published produces; they also require
-  # check-cratesio and validate-versions, whose failure would skip publish-crates too. WASM is
-  # the one exception: wasm-bindings is continue-on-error by design, so publish-wasm keeps
-  # its success requirement in the `if:` and stays best-effort. publish-crates also runs on a
-  # dry run, where the action verifies the whole set with one multi-package
+  # check-cratesio and validate-versions, whose failure would skip publish-crates too.
+  # publish-crates also runs on a dry run, where the action verifies the whole set with one multi-package
   # `cargo publish --dry-run` and never publishes (its `dry-run` input is the dry_run output);
   # a real publish still needs is_tag. check-cratesio, which it needs, runs on dry runs too
   # (read-only registry lookup); a skipped need would skip publish-crates. ~keep
@@ -4986,13 +5676,18 @@ jobs:
 
           submodules: false
       - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - name: Install system dependencies
         uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
 
       - uses: xberg-io/actions/publish-crates@v1
         with:
-          crates: xberg-tesseract xberg-model2vec xberg-paddle-ocr xberg-candle-ocr xberg-gliner xberg-libwpd xberg-native-pdf xberg xberg-cli
+          crates: ${{ env.PUBLISH_CRATES }}
           version: ${{ needs.prepare.outputs.version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
 
@@ -5026,11 +5721,11 @@ jobs:
           channel: PyPI
           needs: ${{ toJSON(needs) }}
           succeeded: |
+            validate-versions
             python-wheels
             python-wheels-musl
             ${{ needs.prepare.outputs.dry_run != 'true' && 'python-sdist' || '' }}
           succeeded-or-skipped: |
-            validate-versions
             check-cratesio
             publish-crates
             ${{ needs.prepare.outputs.dry_run == 'true' && 'python-sdist' || '' }}
@@ -5085,7 +5780,7 @@ jobs:
         id: archive-release
         env:
           GH_TOKEN: ${{ steps.archive-token.outputs.token }}
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.pypi_version }}
         run: mise run python:publish:archive:prepare
       - name: Archive every Python distribution permanently
         if: needs.prepare.outputs.dry_run != 'true'
@@ -5094,26 +5789,26 @@ jobs:
           packages-dir: dist
           repository: xberg-io/python-wheels
           tag: ${{ steps.archive-release.outputs.tag }}
-          expected-version: ${{ needs.prepare.outputs.version }}
+          expected-version: ${{ needs.prepare.outputs.pypi_version }}
           output-dir: python-index
           token: ${{ steps.archive-token.outputs.token }}
       - name: Wait for every distribution in the public Python index
         if: needs.prepare.outputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ steps.archive-token.outputs.token }}
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.pypi_version }}
         run: mise run python:publish:archive:wait
       - name: Publish primarily to PyPI
         uses: xberg-io/actions/publish-pypi@v1
         with:
           packages-dir: dist
-          expected-version: ${{ needs.prepare.outputs.version }}
+          expected-version: ${{ needs.prepare.outputs.pypi_version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
           fallback-index-url: https://xberg-io.github.io/python-wheels/simple/
 
   publish-cli-proxy:
     name: Publish CLI proxy to PyPI (wheels + sdist)
-    needs: [prepare, check-cli, cli-proxy-wheels, finalize-github-release-after-uploads]
+    needs: [prepare, check-cli, cli-proxy-wheels, finalize-github-release-after-uploads, validate-versions]
     # The sdist is a downloader: installing it resolves the release by tag through the public
     # API, which cannot see a draft. Publishing before finalize would hand users a version that
     # 404s for the length of the run and forever if the run dies, and a PyPI version cannot be
@@ -5132,6 +5827,7 @@ jobs:
           channel: PyPI (xberg-cli)
           needs: ${{ toJSON(needs) }}
           succeeded: |
+            validate-versions
             cli-proxy-wheels
 
       - uses: actions/checkout@v7
@@ -5151,11 +5847,43 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # Retries of older source tags must install the build tools this workflow revision locks. ~keep
+      - name: Checkout Python build requirements from the workflow revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .build-tools
+          persist-credentials: false
+          sparse-checkout: scripts/publish/python/
+          sparse-checkout-cone-mode: false
+
+      # The sdist's downloader checks each archive against these digests. They come from what GitHub
+      # recorded for the published assets, never from run artifacts: a PyPI-only retry rebuilds the
+      # CLI legs and those bytes differ from the release. A dry run has no release to read. ~keep
+      - name: Record the release archive digests for the downloader
+        if: ${{ needs.prepare.outputs.dry_run != 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::not a release tag: $TAG"; exit 1; }
+          checksums=cli-proxy/pypi/xberg_cli/cli-checksums.json
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets |
+            jq --arg tag "$TAG" '{tag: $tag, assets: ([.assets[]
+              | select(.name | startswith("xberg-cli-") and (startswith("xberg-cli-binstall-") | not)
+                  and (endswith(".tar.gz") or endswith(".zip")))
+              | select((.digest // "") | test("^sha256:[0-9a-f]{64}$"))
+              | {key: .name, value: (.digest | ltrimstr("sha256:"))}] | from_entries)}' >"$checksums"
+          jq -e '.assets | length > 0' "$checksums" >/dev/null ||
+            { echo "::error::the release lists no sha256 digests for its CLI archives"; exit 1; }
+
       - name: Build CLI proxy sdist (fallback with downloader)
         working-directory: cli-proxy/pypi
         run: |
-          pip install hatchling build
-          python -m build --sdist
+          pip install --require-hashes -r ../../.build-tools/scripts/publish/python/build-requirements.txt
+          python -m build --sdist --no-isolation
           cp dist/*.tar.gz ../../dist/
 
       - name: Verify CLI proxy package contents
@@ -5169,6 +5897,7 @@ jobs:
       - uses: xberg-io/actions/publish-pypi@v1
         with:
           packages-dir: dist
+          expected-version: ${{ needs.prepare.outputs.pypi_version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
 
   publish-rubygems:
@@ -5187,9 +5916,9 @@ jobs:
           channel: RubyGems
           needs: ${{ toJSON(needs) }}
           succeeded: |
+            validate-versions
             ruby-gem
           succeeded-or-skipped: |
-            validate-versions
             check-cratesio
             publish-crates
 
@@ -5301,11 +6030,12 @@ jobs:
       - uses: xberg-io/actions/publish-rubygems@v1
         with:
           gems-dir: dist
+          expected-version: ${{ needs.prepare.outputs.gem_version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
 
   publish-node:
     name: Publish Node packages
-    needs: [prepare, node-bindings, node-bindings-musl, node-bindings-manylinux, check-npm]
+    needs: [prepare, node-bindings, node-bindings-musl, node-bindings-manylinux, check-npm, validate-versions]
     if: >-
       ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.release_node == 'true' && (needs.prepare.outputs.dry_run == 'true' || (needs.check-npm.result == 'success' && needs.prepare.outputs.is_tag == 'true' && (needs.check-npm.outputs.node_exists != 'true' || needs.prepare.outputs.force_republish == 'true')))) }}
     runs-on: ubuntu-latest
@@ -5319,6 +6049,7 @@ jobs:
           channel: npm
           needs: ${{ toJSON(needs) }}
           succeeded: |
+            validate-versions
             node-bindings
             node-bindings-musl
             node-bindings-manylinux
@@ -5340,7 +6071,7 @@ jobs:
           config-ref: ${{ github.sha }}
       - name: Install pnpm workspace dependencies
         shell: bash
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Add pnpm bin to PATH
         shell: bash
         run: pnpm bin >> "$GITHUB_PATH"
@@ -5472,6 +6203,7 @@ jobs:
         uses: xberg-io/actions/publish-npm@v1
         with:
           packages-dir: crates/xberg-node/npm
+          expected-version: ${{ needs.prepare.outputs.version }}
           npm-tag: ${{ needs.prepare.outputs.npm_tag }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
         env:
@@ -5538,6 +6270,7 @@ jobs:
         uses: xberg-io/actions/publish-npm@v1
         with:
           package-dir: crates/xberg-node
+          expected-version: ${{ needs.prepare.outputs.version }}
           npm-tag: ${{ needs.prepare.outputs.npm_tag }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
           provenance: "true"
@@ -5550,7 +6283,7 @@ jobs:
   # dist-tags` -> { latest: "0.0.1", next: "1.0.0-rc.29" }). This job always
   # passes npm-tag: ${{ needs.prepare.outputs.npm_tag }}, which is "next" for
   # every prerelease (see determine_npm_tag in
-  # scripts/publish/validate-and-compute-release-metadata.sh) and would only
+  # the release metadata step) and would only
   # become "latest" on a genuine non-prerelease (1.0.0) publish -- so this
   # workflow cannot safely repoint `latest` today without prematurely
   # promoting an rc build. Fixing the stale pointer requires a one-time,
@@ -5560,34 +6293,44 @@ jobs:
   # 1.0.0 release exists. ~keep
   publish-wasm:
     name: Publish WASM package
-    needs: [prepare, wasm-bindings, check-npm]
+    needs: [prepare, wasm-bindings, check-npm, validate-versions]
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.wasm-bindings.result == 'success' && needs.prepare.outputs.release_wasm == 'true' && needs.prepare.outputs.is_tag == 'true' && (needs.check-npm.outputs.wasm_exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_wasm == 'true' && needs.prepare.outputs.is_tag == 'true' && (needs.check-npm.outputs.wasm_exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
+      - name: Require the jobs this channel publishes from
+        uses: xberg-io/actions/require-job-results@v1
+        with:
+          channel: npm (xberg-wasm)
+          needs: ${{ toJSON(needs) }}
+          succeeded: |
+            validate-versions
+            wasm-bindings
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.ref }}
 
           submodules: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: wasm-bundle
-          path: crates/xberg-wasm
-
       - uses: xberg-io/actions/setup-mise@v1
         with:
           install-args: node pnpm
           config-ref: ${{ github.sha }}
       - name: Install pnpm workspace dependencies
         shell: bash
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Add pnpm bin to PATH
         shell: bash
         run: pnpm bin >> "$GITHUB_PATH"
+
+      # After the frozen install: the bundle overwrites a workspace package.json the lockfile describes. ~keep
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-bundle
+          path: crates/xberg-wasm
 
       - name: Assert npm tarball contains the wasm web bundle and fits the CDN size budget
         working-directory: crates/xberg-wasm
@@ -5649,6 +6392,7 @@ jobs:
         with:
           package-dir: crates/xberg-wasm
           npm-tag: ${{ needs.prepare.outputs.npm_tag }}
+          expected-version: ${{ needs.prepare.outputs.version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
           provenance: "true"
         env:
@@ -5656,7 +6400,17 @@ jobs:
 
   publish-packagist:
     name: Trigger Packagist update
-    needs: [prepare, check-php-pie, php-extension, upload-php-pie-release, check-packagist]
+    needs:
+      [
+        prepare,
+        check-php-pie,
+        php-extension,
+        upload-php-pie-release,
+        check-packagist,
+        validate-versions,
+        finalize-github-release-after-uploads,
+      ]
+    # Composer downloads the PIE archives from the release, which 404s until it leaves draft. ~keep
     if: >-
       ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.release_php == 'true' && needs.prepare.outputs.is_tag == 'true' && (needs.check-packagist.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
     runs-on: ubuntu-latest
@@ -5669,6 +6423,8 @@ jobs:
           # The PHP jobs skip legitimately only when the release already holds every PIE
           # archive; skipped for any other reason (publish-crates failed) blocks Packagist. ~keep
           succeeded: |
+            validate-versions
+            finalize-github-release-after-uploads
             ${{ needs.check-php-pie.outputs.exists != 'true' && 'php-extension' || '' }}
             ${{ needs.check-php-pie.outputs.exists != 'true' && 'upload-php-pie-release' || '' }}
           succeeded-or-skipped: |
@@ -5687,10 +6443,12 @@ jobs:
 
   publish-maven:
     name: Publish Maven (Java) package
-    needs: [prepare, java-natives, java-natives-musl, check-maven]
+    needs: [prepare, java-natives, java-natives-musl, check-maven, validate-versions]
     if: >-
       ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_java == 'true' && needs.prepare.outputs.is_tag == 'true' && (needs.check-maven.outputs.java_exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Require the jobs this channel publishes from
         uses: xberg-io/actions/require-job-results@v1
@@ -5698,6 +6456,7 @@ jobs:
           channel: Maven Central
           needs: ${{ toJSON(needs) }}
           succeeded: |
+            validate-versions
             java-natives
             java-natives-musl
 
@@ -5737,6 +6496,15 @@ jobs:
           mkdir -p packages/java/src/main/resources/META-INF
           cp LICENSE THIRD_PARTY_LICENSES.md packages/java/src/main/resources/META-INF/
 
+      # stage-java-natives copies libraries only, and the VC runtime DLLs it stages for Windows ship with
+      # this notice. ~keep
+      - name: Stage the Microsoft runtime notice into the Maven resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp artifacts/java-natives/native/windows-x86_64/MICROSOFT_VC_RUNTIME.json \
+            packages/java/src/main/resources/natives/windows-x86_64/
+
       # THIRD_PARTY_LICENSES.md has to name every library the jar ships. A library without a row
       # fails the release here, before the jar is built. ~keep
       - name: Verify each staged native library has a licence row
@@ -5752,7 +6520,7 @@ jobs:
           set -euo pipefail
           mvn -B --no-transfer-progress -f packages/java/pom.xml -P publish \
             -DskipTests -Dgpg.skip=true -Djacoco.skip=true package
-          test -f "packages/java/target/xberg-${{ needs.prepare.outputs.version }}.jar"
+          test -f "packages/java/target/xberg-${RELEASE_VERSION}.jar"
 
       # Every library under natives/<classifier>/ extracts to one temporary directory at run time, so
       # each library that another one links against must sit beside it in the jar: the ONNX Runtime
@@ -5762,8 +6530,16 @@ jobs:
         shell: bash
         run: >-
           bash scripts/ci/verify-java-natives-closure.sh
-          "packages/java/target/xberg-${{ needs.prepare.outputs.version }}.jar"
+          "packages/java/target/xberg-${RELEASE_VERSION}.jar"
           linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64
+
+      - name: Verify the jar carries the Microsoft runtime notice
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -p "packages/java/target/xberg-${RELEASE_VERSION}.jar" \
+            natives/windows-x86_64/MICROSOFT_VC_RUNTIME.json |
+            cmp - artifacts/java-natives/native/windows-x86_64/MICROSOFT_VC_RUNTIME.json
 
       - name: Verify jar notice bytes
         uses: xberg-io/actions/verify-package-contents@v1
@@ -5782,6 +6558,7 @@ jobs:
         with:
           pom-file: packages/java/pom.xml
           maven-profile: publish
+          expected-version: ${{ needs.prepare.outputs.version }}
           extra-args: -DskipTests
           dry-run: ${{ needs.prepare.outputs.dry_run }}
         env:
@@ -5792,7 +6569,7 @@ jobs:
 
   publish-kotlin-android:
     name: Publish Kotlin Android (Maven Central via Gradle)
-    needs: [prepare, kotlin-android-natives, check-maven]
+    needs: [prepare, kotlin-android-natives, check-maven, validate-versions]
     if: >-
       ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.release_kotlin_android == 'true' || needs.prepare.outputs.release_kotlin == 'true') && (needs.prepare.outputs.dry_run == 'true' || (needs.prepare.outputs.is_tag == 'true' && needs.check-maven.result == 'success' && (needs.check-maven.outputs.kotlin_exists != 'true' || needs.prepare.outputs.force_republish == 'true')))) }}
     runs-on: ubuntu-latest
@@ -5803,6 +6580,7 @@ jobs:
           channel: Maven Central (Kotlin Android)
           needs: ${{ toJSON(needs) }}
           succeeded: |
+            validate-versions
             kotlin-android-natives
 
       - uses: actions/checkout@v7
@@ -5860,6 +6638,7 @@ jobs:
 
       - uses: xberg-io/actions/publish-maven-gradle@v1
         with:
+          setup-gradle: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
           working-directory: packages/kotlin-android
           gradle-task: publishAndReleaseToMavenCentral
           extra-args: -I ../../.release-tools/scripts/ci/verify-android-aar.init.gradle -I ../../.release-tools/scripts/ci/inject-android-aar-notices.init.gradle -Palef.skipAndroidJni=true
@@ -5873,7 +6652,7 @@ jobs:
 
   publish-nuget:
     name: Publish NuGet package
-    needs: [prepare, csharp-natives, csharp-natives-musl, check-nuget]
+    needs: [prepare, csharp-natives, csharp-natives-musl, check-nuget, validate-versions]
     if: >-
       ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_csharp == 'true' && needs.prepare.outputs.is_tag == 'true' && (needs.check-nuget.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
     runs-on: ubuntu-latest
@@ -5887,6 +6666,7 @@ jobs:
           channel: NuGet
           needs: ${{ toJSON(needs) }}
           succeeded: |
+            validate-versions
             csharp-natives
             csharp-natives-musl
 
@@ -5926,24 +6706,28 @@ jobs:
         # XbergIo.Xberg.runtime.<rid> package to pull in for the consumer's RID
         # — the standard runtime-package split, same shape as e.g. SQLitePCLRaw.
         # The RID list here must match packages/csharp/Xberg/runtime.json.template. ~keep
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          sed "s/{{VERSION}}/${{ needs.prepare.outputs.version }}/g" \
+          sed "s/{{VERSION}}/${RELEASE_VERSION}/g" \
             packages/csharp/Xberg/runtime.json.template > packages/csharp/Xberg/runtime.json
         shell: bash
 
       - name: Pack NuGet packages (meta + one per-RID runtime package)
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           dotnet pack packages/csharp/Xberg/Xberg.csproj \
             -c Release \
-            -p:Version=${{ needs.prepare.outputs.version }} \
+            -p:Version="${RELEASE_VERSION}" \
             -o dist/nuget
 
           for dir in packages/csharp/Xberg/runtimes/*/; do
             rid="$(basename "$dir")"
             dotnet pack packages/csharp/Xberg.Runtime/Xberg.Runtime.csproj \
               -c Release \
-              -p:Version=${{ needs.prepare.outputs.version }} \
+              -p:Version="${RELEASE_VERSION}" \
               -p:PublishedRID="${rid}" \
               -o dist/nuget
           done
@@ -6026,18 +6810,21 @@ jobs:
           nuget-user: naaman-xberg
           packages-dir: dist/nuget
           dry-run: ${{ needs.prepare.outputs.dry_run }}
+          expected-version: ${{ needs.prepare.outputs.version }}
 
   finalize-github-release-after-uploads:
     name: Finalize GitHub Release (after uploads)
     needs:
       - prepare
+      - validate-versions
       - verify-assets
       - upload-cli-release
       - upload-go-release
       - upload-c-ffi-release
       - upload-elixir-release
       - upload-php-pie-release
-      - upload-swift-bundle
+      - upload-dart-release
+      - verify-swift-release
     # Verification checks the live release, including assets retained on same-tag retries.
     # A skipped verifier provides no evidence: PHP upload failure used to skip it while
     # this finalizer accepted the skipped result and still published the release. ~keep
@@ -6045,7 +6832,7 @@ jobs:
     # GitHub Release, an outward-facing, irreversible action with no dry-run mode of its own,
     # and there is no such release to finalize on a dry run in the first place. ~keep
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.verify-assets.result == 'success' && needs.upload-cli-release.result != 'failure' && needs.upload-go-release.result != 'failure' && needs.upload-c-ffi-release.result != 'failure' && needs.upload-elixir-release.result != 'failure') }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.validate-versions.result == 'success' && needs.verify-assets.result == 'success' && needs.upload-cli-release.result != 'failure' && needs.upload-go-release.result != 'failure' && needs.upload-c-ffi-release.result != 'failure' && needs.upload-elixir-release.result != 'failure' && needs.upload-php-pie-release.result != 'failure' && needs.upload-dart-release.result != 'failure' && (needs.prepare.outputs.release_swift != 'true' || needs.verify-swift-release.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
@@ -6054,6 +6841,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - uses: xberg-io/actions/finalize-release@v1
         with:
@@ -6063,11 +6852,19 @@ jobs:
 
   publish-hex:
     name: Publish Elixir Hex package
-    needs: [prepare, upload-elixir-release, check-hex, publish-crates, validate-versions, check-cratesio]
-    # Fetches its NIFs from the release (not run-artifacts), so it needs only the NIF upload,
-    # or a skipped upload because the NIFs are already there; finalize also waits on every
-    # other channel's upload, and one of those failing used to skip Hex. The Hex package's
-    # source fallback resolves the xberg crates from crates.io, hence publish-crates. ~keep
+    needs:
+      [
+        prepare,
+        upload-elixir-release,
+        check-hex,
+        publish-crates,
+        validate-versions,
+        check-cratesio,
+        finalize-github-release-after-uploads,
+      ]
+    # The package makes consumers download its NIFs from the release, which 404s until the release
+    # leaves draft, and a Hex version cannot be replaced, so this waits for finalize. The Hex
+    # package's source fallback resolves the xberg crates from crates.io, hence publish-crates. ~keep
     if: >-
       ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.release_elixir == 'true' && needs.prepare.outputs.is_tag == 'true' && (needs.check-hex.outputs.elixir_exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
     runs-on: ubuntu-latest
@@ -6077,8 +6874,10 @@ jobs:
         with:
           channel: Hex
           needs: ${{ toJSON(needs) }}
-          succeeded-or-skipped: |
+          succeeded: |
             validate-versions
+            finalize-github-release-after-uploads
+          succeeded-or-skipped: |
             check-cratesio
             upload-elixir-release
             publish-crates
@@ -6089,6 +6888,9 @@ jobs:
 
           submodules: false
       - uses: xberg-io/actions/setup-rust@v1
+        with:
+          disable-cache: ${{ needs.prepare.outputs.dry_run != 'true' && 'true' || 'false' }}
+          use-sccache: ${{ needs.prepare.outputs.dry_run == 'true' && 'true' || 'false' }}
       # BEAM stays on its setup action until mise's Erlang/Elixir install is evaluated. ~keep
       - uses: erlef/setup-beam@v1
         with:
@@ -6144,13 +6946,16 @@ jobs:
         with:
           package-dir: packages/elixir
           tarball-path: ${{ steps.build-hex.outputs.archive-path }}
+          expected-version: ${{ needs.prepare.outputs.version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
         env:
           HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
 
   trigger-pubdev:
     name: Trigger pub.dev publish workflow
-    needs: [prepare, check-pub, upload-dart-release]
+    needs: [prepare, check-pub, upload-dart-release, validate-versions, finalize-github-release-after-uploads]
+    # The package downloads its natives from the release, which 404s until it leaves draft, and
+    # a pub.dev version cannot be replaced. ~keep
     # Excluded from dry runs on purpose: `gh workflow run` dispatches a separate, real
     # publish-pubdev.yaml run with no dry-run awareness of its own -- an external, irreversible
     # side effect this workflow cannot take back once dispatched. ~keep
@@ -6167,7 +6972,9 @@ jobs:
           channel: pub.dev
           needs: ${{ toJSON(needs) }}
           succeeded: |
+            validate-versions
             upload-dart-release
+            finalize-github-release-after-uploads
 
       - uses: actions/create-github-app-token@v3
         id: app-token
@@ -6175,6 +6982,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
 
       # --ref MUST be the release tag, not github.ref_name. pub.dev's OIDC gate only mints a
       # token for a 'tag' refType, so dispatching on a branch fails at the child's first step
@@ -6187,26 +6996,33 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
+          CHECKOUT_REF: ${{ needs.prepare.outputs.checkout_ref }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           gh workflow run publish-pubdev.yaml \
-            --ref ${{ needs.prepare.outputs.tag }} \
-            -f ref=${{ needs.prepare.outputs.checkout_ref }}
+            --ref "${RELEASE_TAG}" \
+            -f "ref=${CHECKOUT_REF}"
 
   publish-zig:
     name: Publish Zig package metadata
-    needs: [prepare, upload-c-ffi-release, check-zig, c-ffi-libraries]
+    needs: [prepare, upload-c-ffi-release, check-zig, c-ffi-libraries, validate-versions]
     # Consumes this run's c-ffi artifacts, or the release's C FFI archives when
     # c-ffi-libraries was skipped because they are already uploaded. Independent of every
     # other channel: it waits on the C FFI upload, not on finalize. ~keep
     if: >-
       ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.release_zig == 'true' && needs.prepare.outputs.is_tag == 'true' && (needs.check-zig.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
     runs-on: ubuntu-latest
+    # The release is still a draft, which only a token with push access can read. ~keep
+    permissions:
+      contents: write
     steps:
       - name: Require the jobs this channel publishes from
         uses: xberg-io/actions/require-job-results@v1
         with:
           channel: Zig
           needs: ${{ toJSON(needs) }}
+          succeeded: |
+            validate-versions
           succeeded-or-skipped: |
             c-ffi-libraries
             upload-c-ffi-release
@@ -6256,8 +7072,8 @@ jobs:
             platform="${platform#xberg-ffi-}"
             rid="${RID_FOR[$platform]:-}"
             if [ -z "$rid" ]; then
-              echo "::warning::Unknown C FFI platform '$platform' — skipping"
-              continue
+              echo "::error::unknown C FFI platform '$platform' (from $art)"
+              exit 1
             fi
             tmp="$(mktemp -d)"
             tar -xzf "$art" -C "$tmp"
@@ -6277,7 +7093,8 @@ jobs:
             done
             shopt -u nullglob
             if [ "$copied" -eq 0 ]; then
-              echo "::warning::no shared library found for $rid under $stage_root/lib — skipping"
+              echo "::error::no shared library found for $rid under $stage_root/lib (from $art)"
+              exit 1
             fi
             # nullglob is unset again just above, so an include/ with no .h would
             # leave the pattern literal and `cp` would fail -- an error previously
@@ -6304,6 +7121,15 @@ jobs:
             echo "::error::$out/include contains no headers — refusing to publish a Zig bundle consumers cannot compile against"
             exit 1
           fi
+          shopt -s nullglob
+          for rid in "${RID_FOR[@]}"; do
+            libs=("$out/$rid"/*.so "$out/$rid"/*.so.* "$out/$rid"/*.dylib "$out/$rid"/*.dll)
+            if [ "${#libs[@]}" -eq 0 ]; then
+              echo "::error::the Zig bundle has no shared library for $rid"
+              exit 1
+            fi
+          done
+          shopt -u nullglob
           ls -la "$out"
           for d in "$out"/*/; do echo "--- $d ---"; ls -la "$d"; done
 
@@ -6316,6 +7142,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - name: Stage canonical notices into the Zig package
         shell: bash
@@ -6350,7 +7178,7 @@ jobs:
           # prerelease flags only), and the append is guarded by a marker, so running beside
           # the other uploads cannot lose or duplicate notes. ~keep
           update-release-notes: "true"
-          update-existing: "true"
+          update-existing: "false"
           dry-run: ${{ needs.prepare.outputs.dry_run }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -6360,9 +7188,11 @@ jobs:
       # exact bytes. The stage step above is what puts them in the tarball.
       - name: Verify canonical notices in the Zig tarball
         shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           set -euo pipefail
-          tarball="$RUNNER_TEMP/xberg-zig-${{ needs.prepare.outputs.tag }}.tar.gz"
+          tarball="$RUNNER_TEMP/xberg-zig-${RELEASE_TAG}.tar.gz"
           [ -f "$tarball" ] || {
             echo "::error::Zig tarball not found at $tarball"; exit 1;
           }
@@ -6388,6 +7218,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - uses: actions/create-github-app-token@v3
         id: tap-token
@@ -6396,6 +7228,7 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
           repositories: homebrew-tap
+          permission-contents: write
 
       - name: Checkout source repo
         uses: actions/checkout@v7
@@ -6442,6 +7275,7 @@ jobs:
         working-directory: homebrew-tap
         env:
           GH_TOKEN: ${{ steps.tap-token.outputs.token }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           git config user.name "xberg-dev-publisher[bot]"
           git config user.email "291994444+xberg-dev-publisher[bot]@users.noreply.github.com"
@@ -6450,7 +7284,7 @@ jobs:
             exit 0
           fi
           git add Formula/xberg.rb
-          git commit -m "xberg ${{ needs.prepare.outputs.version }}"
+          git commit -m "xberg ${RELEASE_VERSION}"
           # Every repo's publish pipeline pushes to this one shared tap, so a concurrent
           # release can land between our checkout and our push and reject it as non-fast-forward.
           # Each repo touches only its own formulas, so rebasing onto the new tip and retrying is
@@ -6495,6 +7329,7 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
           repositories: scoop-bucket
+          permission-contents: write
 
       - uses: actions/create-github-app-token@v3
         id: source-token
@@ -6502,6 +7337,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
 
       - uses: actions/checkout@v7
         with:
@@ -6585,6 +7422,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - name: Upload bottle to release
         env:
@@ -6598,6 +7437,8 @@ jobs:
             echo "::error::no bottle tarball staged in bottle-json/" >&2
             exit 1
           fi
+          # Overwrites on purpose: the bottle is rebuilt on a re-run, and the formula DSL hash is computed
+          # from this run's bottle JSON, so the release must hold these bytes. ~keep
           for b in "${bottles[@]}"; do
             echo "Uploading $(basename "$b") to ${TAG}"
             for attempt in 1 2 3 4 5; do
@@ -6638,6 +7479,7 @@ jobs:
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
           repositories: homebrew-tap
+          permission-contents: write
 
       - uses: actions/checkout@v7
         with:
@@ -6673,6 +7515,7 @@ jobs:
         working-directory: homebrew-tap
         env:
           GH_TOKEN: ${{ steps.tap-token.outputs.token }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           git config user.name "xberg-dev-publisher[bot]"
           git config user.email "291994444+xberg-dev-publisher[bot]@users.noreply.github.com"
@@ -6681,7 +7524,7 @@ jobs:
             exit 0
           fi
           git add Formula/xberg.rb
-          git commit -m "xberg ${{ needs.prepare.outputs.version }}: add bottle DSL"
+          git commit -m "xberg ${RELEASE_VERSION}: add bottle DSL"
           # Every repo's publish pipeline pushes to this one shared tap, so a concurrent
           # release can land between our checkout and our push and reject it as non-fast-forward.
           # Each repo touches only its own formulas, so rebasing onto the new tip and retrying is
@@ -6710,7 +7553,7 @@ jobs:
     needs:
       - prepare
       - finalize-github-release-after-uploads
-      - update-swift-package-manifest
+      - verify-swift-release
       - publish-crates
       - publish-pypi
       - publish-rubygems
@@ -6726,12 +7569,20 @@ jobs:
       - publish-homebrew-formula
       - publish-homebrew-bottles
       - publish-scoop-manifest
+      - tag-go-module
+      - publish-cli-proxy
+      - cli-proxy
+      - publish-mcp-registry
+      - check-npm
+      - check-cli
+    # A selected channel that skipped counts as published only when its registry already held the
+    # version and no republish was forced; any other skip means a needed job failed. ~keep
     # Excluded from dry runs on purpose: this is a second finalize-release call (go-module-path
     # flavor) that updates the same real, published GitHub Release as finalize-github-release-
     # after-uploads -- outward-facing and irreversible, and again there is no such release to
     # finalize on a dry run. ~keep
     if: >-
-      ${{ !inputs.plugins-only && (always() && !cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.finalize-github-release-after-uploads.result == 'success' && needs.publish-crates.result != 'failure' && needs.publish-pypi.result != 'failure' && needs.publish-rubygems.result != 'failure' && needs.publish-node.result != 'failure' && needs.publish-wasm.result != 'failure' && needs.publish-packagist.result != 'failure' && needs.publish-maven.result != 'failure' && needs.publish-kotlin-android.result != 'failure' && needs.publish-nuget.result != 'failure' && needs.publish-hex.result != 'failure' && needs.publish-zig.result != 'failure') }}
+      ${{ !inputs.plugins-only && (always() && !cancelled() && needs.prepare.outputs.is_tag == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.finalize-github-release-after-uploads.result == 'success' && needs.publish-crates.result != 'failure' && needs.publish-pypi.result != 'failure' && needs.publish-rubygems.result != 'failure' && needs.publish-node.result != 'failure' && needs.publish-packagist.result != 'failure' && needs.publish-maven.result != 'failure' && needs.publish-kotlin-android.result != 'failure' && needs.publish-nuget.result != 'failure' && needs.publish-hex.result != 'failure' && needs.publish-zig.result != 'failure' && (needs.publish-wasm.result == 'success' || needs.prepare.outputs.release_wasm != 'true' || (needs.check-npm.outputs.wasm_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && (needs.tag-go-module.result == 'success' || needs.prepare.outputs.release_go != 'true') && (needs.publish-cli-proxy.result == 'success' || needs.prepare.outputs.release_cli != 'true' || (needs.check-cli.outputs.pypi_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && (needs.cli-proxy.result == 'success' || needs.prepare.outputs.release_cli != 'true' || (needs.check-cli.outputs.npm_exists == 'true' && needs.prepare.outputs.force_republish != 'true')) && (needs.publish-mcp-registry.result == 'success' || needs.prepare.outputs.release_cli != 'true')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-github-app-token@v3
@@ -6740,6 +7591,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
 
       - uses: xberg-io/actions/finalize-release@v1
         with:
@@ -6748,6 +7601,22 @@ jobs:
           go-module-path: ${{ needs.prepare.outputs.release_go == 'true' && 'packages/go' || '' }}
           go-strip-major-version: "false"
           token: ${{ steps.app-token.outputs.token }}
+
+  # Outside every needs chain of the release: the smoke reports and never holds a release back. ~keep
+  registry-smoke:
+    name: Dispatch the registry install smoke
+    needs: [prepare, release-finalize]
+    if: >-
+      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_targets == 'all' && needs.release-finalize.result == 'success') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start ci-registry-smoke on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: gh workflow run ci-registry-smoke.yaml --repo "$GITHUB_REPOSITORY" --ref main -f version="$VERSION"
 
   announce-discord:
     name: Announce release on Discord
@@ -6773,7 +7642,7 @@ jobs:
       - upload-c-ffi-release
       - upload-elixir-release
       - upload-php-pie-release
-      - upload-swift-bundle
+      - verify-swift-release
       - release-finalize
     # Excluded from dry runs on purpose: posts a real, outward-facing announcement to a public
     # Discord channel with no dry-run mode of its own -- irreversible once sent, and would be
@@ -6788,6 +7657,8 @@ jobs:
           app-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
 
       - uses: xberg-io/actions/announce-release-discord@v1
         with:
@@ -6798,7 +7669,7 @@ jobs:
 
   cli-proxy:
     name: Publish CLI proxy package (npm)
-    needs: [prepare, check-cli, upload-cli-release, finalize-github-release-after-uploads]
+    needs: [prepare, check-cli, upload-cli-release, finalize-github-release-after-uploads, validate-versions]
     # The package resolves the release by tag at install time through the public API, which
     # cannot see a draft. Publishing before finalize would hand users a version that 404s for
     # the length of the run and forever if the run dies, and an npm version cannot be replaced. ~keep
@@ -6815,7 +7686,9 @@ jobs:
           channel: npm (xberg-cli)
           needs: ${{ toJSON(needs) }}
           # Skipped is accepted only when check-cli found every asset on the release. ~keep
-          succeeded: ${{ needs.check-cli.outputs.assets_exist != 'true' && 'upload-cli-release' || '' }}
+          succeeded: |
+            validate-versions
+            ${{ needs.check-cli.outputs.assets_exist != 'true' && 'upload-cli-release' || '' }}
           succeeded-or-skipped: ${{ needs.check-cli.outputs.assets_exist == 'true' && 'upload-cli-release' || '' }}
 
       - uses: actions/checkout@v7
@@ -6827,7 +7700,7 @@ jobs:
           config-ref: ${{ github.sha }}
       - name: Install pnpm workspace dependencies
         shell: bash
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Add pnpm bin to PATH
         shell: bash
         run: pnpm bin >> "$GITHUB_PATH"
@@ -6899,6 +7772,9 @@ jobs:
           done
           [ "$count" -gt 0 ] || { echo "::error::no platform packages were built"; exit 1; }
           cp cli-npm-packages/root/package.json cli-proxy/npm/package.json
+          # The download fallback refuses every archive without these digests, and npm silently
+          # omits a "files" entry that does not exist. ~keep
+          cp cli-npm-packages/root/cli-checksums.json cli-proxy/npm/cli-checksums.json
 
       - name: Wait for the platform packages
         if: ${{ needs.prepare.outputs.dry_run != 'true' }}
@@ -6925,12 +7801,13 @@ jobs:
         with:
           package-dir: cli-proxy/npm
           access: public
+          expected-version: ${{ needs.prepare.outputs.version }}
           provenance: "true"
           dry-run: ${{ needs.prepare.outputs.dry_run }}
 
   publish-mcp-registry:
     name: Publish MCP Registry entry
-    needs: [prepare, check-cli, cli-proxy]
+    needs: [prepare, check-cli, cli-proxy, validate-versions]
     # The registry validates the entry against the published npm package (existence and the
     # `mcpName` ownership proof), so it runs after the npm proxy is on the registry: either
     # cli-proxy just published it, or check-cli found that version already there. Dry runs
@@ -6951,7 +7828,9 @@ jobs:
         with:
           channel: MCP Registry (xberg)
           needs: ${{ toJSON(needs) }}
-          succeeded: ${{ needs.check-cli.outputs.npm_exists != 'true' && 'cli-proxy' || '' }}
+          succeeded: |
+            validate-versions
+            ${{ needs.check-cli.outputs.npm_exists != 'true' && 'cli-proxy' || '' }}
           succeeded-or-skipped: ${{ needs.check-cli.outputs.npm_exists == 'true' && 'cli-proxy' || '' }}
 
       - uses: actions/checkout@v7
@@ -7033,13 +7912,20 @@ jobs:
 
   publish-integrations-pypi:
     name: Publish integrations to PyPI
-    needs: [prepare, publish-pypi]
+    needs: [prepare, publish-pypi, validate-versions]
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.publish-pypi.result != 'failure' && needs.prepare.outputs.release_python == 'true' && needs.prepare.outputs.is_tag == 'true') }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.validate-versions.result == 'success' && needs.publish-pypi.result != 'failure' && needs.prepare.outputs.release_python == 'true' && needs.prepare.outputs.is_tag == 'true') }}
     runs-on: ubuntu-latest
     env:
       # uv must use the interpreter mise installed, not download its own. ~keep
       UV_PYTHON_PREFERENCE: only-system
+      INTEGRATION_PACKAGES: >-
+        integrations/python/crewai
+        integrations/python/txtai
+        integrations/python/surrealdb
+        integrations/python/langchain
+        integrations/python/llama-index/readers/llama-index-readers-xberg
+        integrations/python/llama-index/node_parsers/llama-index-node-parser-xberg
     environment: pypi
     permissions:
       contents: read
@@ -7053,46 +7939,49 @@ jobs:
         with:
           install-args: python uv
           config-ref: ${{ github.sha }}
-      - name: Resolve the mise Python version
-        id: mise-python
-        shell: bash
-        run: echo "version=$(python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
-      - name: Cache uv downloads
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-
       - name: Build integration distributions
         run: |
           set -euo pipefail
           mkdir -p integrations-dist
-          pkgs=(
-            integrations/python/crewai
-            integrations/python/txtai
-            integrations/python/surrealdb
-            integrations/python/langchain
-            integrations/python/llama-index/readers/llama-index-readers-xberg
-            integrations/python/llama-index/node_parsers/llama-index-node-parser-xberg
-          )
-          for p in "${pkgs[@]}"; do
+          for p in $INTEGRATION_PACKAGES; do
             echo "::group::build $p"
             uv build --sdist --wheel --out-dir integrations-dist "$p"
             echo "::endgroup::"
           done
           ls -la integrations-dist
+      - name: Read the integration distribution version
+        id: integrations
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          packages = os.environ["INTEGRATION_PACKAGES"].split()
+          versions = {p: tomllib.loads(Path(p, "pyproject.toml").read_text())["project"]["version"] for p in packages}
+          if len(set(versions.values())) != 1:
+              raise SystemExit(f"Integration packages carry different versions: {versions}")
+          # PyPI spells a prerelease `1.0.0rc1` in artifact names.
+          spelled = {"alpha": "a", "beta": "b", "rc": "rc"}
+          version = re.sub(r"-(alpha|beta|rc)\.?(\d+)$", lambda m: spelled[m[1]] + m[2], versions[packages[0]])
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={version}\n")
+          PYTHON
       # Every integration PyPI project trusts (xberg-io/xberg, publish.yaml, env pypi),
       # so a single OIDC upload publishes all of them. ~keep
       - uses: xberg-io/actions/publish-pypi@v1
         with:
           packages-dir: integrations-dist
+          expected-version: ${{ steps.integrations.outputs.version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
 
   publish-integrations-maven:
     name: Publish spring-ai integration to Maven Central
-    needs: [prepare, publish-maven]
+    needs: [prepare, publish-maven, validate-versions]
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.publish-maven.result != 'failure' && needs.prepare.outputs.release_java == 'true' && needs.prepare.outputs.is_tag == 'true') }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.validate-versions.result == 'success' && needs.publish-maven.result != 'failure' && needs.prepare.outputs.release_java == 'true' && needs.prepare.outputs.is_tag == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -7124,9 +8013,24 @@ jobs:
           done
           echo "::error::io.xberg:xberg:${XBERG_VERSION} did not appear on Maven Central within ~30m; re-run this job once it syncs" >&2
           exit 1
+      - name: Read the spring-ai version
+        id: pom
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import xml.etree.ElementTree as ET
+
+          version = ET.parse("integrations/java/spring-ai/pom.xml").getroot().findtext("{http://maven.apache.org/POM/4.0.0}version")
+          if not version:
+              raise SystemExit("spring-ai pom.xml declares no version of its own")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={version}\n")
+          PYTHON
       - uses: xberg-io/actions/publish-maven@v1
         with:
           pom-file: integrations/java/spring-ai/pom.xml
+          expected-version: ${{ steps.pom.outputs.version }}
           maven-profile: publish
           extra-args: -DskipTests
           dry-run: ${{ needs.prepare.outputs.dry_run }}
@@ -7138,12 +8042,12 @@ jobs:
 
   publish-integrations-npm:
     name: Publish ${{ matrix.package }} to npm
-    needs: [prepare, check-npm, publish-node]
+    needs: [prepare, check-npm, publish-node, validate-versions]
     # A skipped core publish is usable for a real release only when the exact version is already on npm.
     # Dry runs can use the published fallback version resolved below. ~keep
     if: >-
       ${{ !inputs.plugins-only && (!cancelled() &&
-          needs.prepare.result == 'success' && needs.check-npm.result == 'success' &&
+          needs.prepare.result == 'success' && needs.validate-versions.result == 'success' && needs.check-npm.result == 'success' &&
           needs.prepare.outputs.release_node == 'true' && needs.prepare.outputs.is_tag == 'true' &&
           (needs.publish-node.result == 'success' ||
            (needs.publish-node.result == 'skipped' &&
@@ -7168,7 +8072,7 @@ jobs:
           config-ref: ${{ github.sha }}
       - name: Install pnpm workspace dependencies
         shell: bash
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Add pnpm bin to PATH
         shell: bash
         run: pnpm bin >> "$GITHUB_PATH"
@@ -7206,10 +8110,16 @@ jobs:
             npm install --no-audit --no-fund
           fi
           npm run build
+      - name: Read the integration version
+        id: integration
+        shell: bash
+        working-directory: integrations/node/${{ matrix.package }}
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: xberg-io/actions/publish-npm@v1
         with:
           package-dir: integrations/node/${{ matrix.package }}
           access: public
+          expected-version: ${{ steps.integration.outputs.version }}
           npm-tag: ${{ needs.prepare.outputs.npm_tag }}
           provenance: "true"
           dry-run: ${{ needs.prepare.outputs.dry_run }}
@@ -7220,15 +8130,15 @@ jobs:
   # Additive best-effort like the integrations above: intentionally NOT part of
   # release-finalize / announce-discord `needs`, so a plugin hiccup never blocks the core
   # release. Both publish the same content on full releases (version tracks core), so
-  # each guards against an already-published version. `needs: [prepare]` only — the plugin
-  # has no build- or runtime-dependency on the core packages (mcp-launch.sh resolves the CLI
-  # at runtime), so it publishes in parallel with the core jobs. ~keep
+  # each guards against an already-published version. The plugin has no build- or
+  # runtime-dependency on the core packages (mcp-launch.sh resolves the CLI at runtime), so
+  # only `validate-versions` holds it and it publishes in parallel with the core jobs. ~keep
 
   publish-plugin-opencode:
     name: Publish OpenCode and Pi plugin to npm
-    needs: [prepare]
+    needs: [prepare, validate-versions]
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_targets == 'all' && needs.prepare.outputs.is_tag == 'true') }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.validate-versions.result == 'success' && needs.prepare.outputs.release_targets == 'all' && needs.prepare.outputs.is_tag == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -7246,7 +8156,7 @@ jobs:
         uses: xberg-io/actions/setup-ai-rulez@v1
       - name: Install pnpm workspace dependencies
         shell: bash
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Add pnpm bin to PATH
         shell: bash
         run: pnpm bin >> "$GITHUB_PATH"
@@ -7263,6 +8173,7 @@ jobs:
         run: |
           name="$(node -p "require('./plugin/package.json').name")"
           ver="$(node -p "require('./plugin/package.json').version")"
+          echo "version=$ver" >>"$GITHUB_OUTPUT"
           if npm view "${name}@${ver}" version >/dev/null 2>&1; then
             echo "skip=true" >>"$GITHUB_OUTPUT"
             echo "::notice::${name}@${ver} already on npm; skipping"
@@ -7274,6 +8185,7 @@ jobs:
         with:
           package-dir: plugin
           access: public
+          expected-version: ${{ steps.guard.outputs.version }}
           npm-tag: ${{ needs.prepare.outputs.npm_tag }}
           provenance: "true"
           dry-run: ${{ needs.prepare.outputs.dry_run }}
@@ -7282,9 +8194,9 @@ jobs:
 
   publish-plugin-hermes:
     name: Publish Hermes plugin to PyPI
-    needs: [prepare]
+    needs: [prepare, validate-versions]
     if: >-
-      ${{ !inputs.plugins-only && (!cancelled() && needs.prepare.outputs.release_targets == 'all' && needs.prepare.outputs.is_tag == 'true') }}
+      ${{ !inputs.plugins-only && (!cancelled() && needs.validate-versions.result == 'success' && needs.prepare.outputs.release_targets == 'all' && needs.prepare.outputs.is_tag == 'true') }}
     runs-on: ubuntu-latest
     env:
       # uv must use the interpreter mise installed, not download its own. ~keep
@@ -7304,16 +8216,6 @@ jobs:
           config-ref: ${{ github.sha }}
       - name: Install ai-rulez
         uses: xberg-io/actions/setup-ai-rulez@v1
-      - name: Resolve the mise Python version
-        id: mise-python
-        shell: bash
-        run: echo "version=$(python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
-      - name: Cache uv downloads
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-
       - name: Verify plugin source and generated artifacts
         uses: xberg-io/actions/verify-ai-rulez-plugin@v1
         with:
@@ -7321,10 +8223,24 @@ jobs:
           version-sync-script: scripts/sync_integration_versions.py
       - name: Build Hermes wheel
         run: uv build --wheel --out-dir dist-hermes plugin/.hermes/package
+      - name: Read the Hermes version
+        id: package
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("plugin/.hermes/package/pyproject.toml").read_text())["project"]["version"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={version}\n")
+          PYTHON
       # publish-pypi is idempotent (skips a version already on PyPI). ~keep
       - uses: xberg-io/actions/publish-pypi@v1
         with:
           packages-dir: dist-hermes
+          expected-version: ${{ steps.package.outputs.version }}
           dry-run: ${{ needs.prepare.outputs.dry_run }}
 
   publish-plugin-artifacts:
@@ -7363,10 +8279,32 @@ jobs:
           tar --sort=name --mtime="@$(git show -s --format=%ct HEAD)" \
             --owner=0 --group=0 --numeric-owner -cf - -C dist/plugin . | gzip -n > "$bundle"
           (cd dist && sha256sum "$(basename "$bundle")") > "$bundle.sha256"
+      - name: Check out the release asset tools
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-tools
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci/drop-existing-release-assets.sh
+
+      - name: Keep the assets already on the release
+        id: drop
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ASSETS: |
+            dist/*-plugins-*.tar.gz
+            dist/*-plugins-*.tar.gz.sha256
+        run: .release-tools/scripts/ci/drop-existing-release-assets.sh
+
       - name: Attach verified plugin archive and metadata
         uses: xberg-io/actions/upload-release-assets@v1
         with:
           tag: ${{ needs.prepare.outputs.tag }}
+          clobber: "false"
+          fail-if-empty: ${{ steps.drop.outputs.all_dropped != 'true' && 'true' || 'false' }}
           assets: |
             dist/*-plugins-*.tar.gz
             dist/*-plugins-*.tar.gz.sha256
@@ -7486,16 +8424,6 @@ jobs:
           install-args: python uv
       - name: Install ai-rulez
         uses: xberg-io/actions/setup-ai-rulez@v1
-      - name: Resolve the mise Python version
-        id: mise-python
-        shell: bash
-        run: echo "version=$(python -c 'import platform; print(platform.python_version())')" >> "$GITHUB_OUTPUT"
-      - name: Cache uv downloads
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-${{ hashFiles('uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-${{ steps.mise-python.outputs.version }}-
       - name: Verify plugin versions and generated resources
         uses: xberg-io/actions/verify-ai-rulez-plugin@v1
         with:

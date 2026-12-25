@@ -41,6 +41,33 @@ pub struct ValidateGtReport {
     pub load_failures: Vec<(String, String)>,
 }
 
+impl ValidateGtReport {
+    /// Why a `--strict` run must fail, if it must. A directory without fixtures or without any
+    /// ground truth validates nothing, so neither counts as a pass.
+    pub fn strict_failure(&self) -> Option<String> {
+        if !self.load_failures.is_empty() {
+            return Some(format!(
+                "{} fixture(s) failed to load their ground truth. If these are reference-corpus \
+                 documents, the .corpus-cache was not restored (run restore-corpus-cache.sh).",
+                self.load_failures.len()
+            ));
+        }
+        if self.total_fixtures == 0 {
+            return Some("no fixtures were found".to_string());
+        }
+        if self.with_text_gt == 0 && self.with_markdown_gt == 0 {
+            return Some(format!("none of {} fixture(s) has ground truth", self.total_fixtures));
+        }
+        let empty: Vec<&str> = self
+            .small_gt_files
+            .iter()
+            .filter(|(_, size)| *size == 0)
+            .map(|(path, _)| path.as_str())
+            .collect();
+        (!empty.is_empty()).then(|| format!("empty ground truth file(s): {}", empty.join(", ")))
+    }
+}
+
 /// Common HTML tags that should not appear in GFM ground truth.
 const HTML_TAG_NAMES: &[&str] = &[
     "table", "tr", "td", "th", "b", "strong", "i", "em", "div", "span", "p", "br", "a ", "code", "pre", "img", "sup",
@@ -533,5 +560,51 @@ mod tests {
             report.load_failures
         );
         assert_eq!(report.total_fixtures, 1, "only the real fixture is validated");
+    }
+
+    fn strict_failure_for(files: &[(&str, &str)]) -> Option<String> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for (name, content) in files {
+            std::fs::write(dir.path().join(name), content).expect("write file");
+        }
+        validate_ground_truth(&ValidateGtConfig {
+            fixtures_dir: dir.path().to_path_buf(),
+            fix: false,
+            strict: true,
+        })
+        .expect("validation")
+        .strict_failure()
+    }
+
+    const FIXTURE_WITH_TEXT_GT: &str = r#"{"document":"doc.pdf","file_type":"pdf","file_size":1,"ground_truth":{"text_file":"gt.txt","source":"readoc"}}"#;
+
+    #[test]
+    fn strict_fails_without_fixtures() {
+        assert_eq!(strict_failure_for(&[]).as_deref(), Some("no fixtures were found"));
+    }
+
+    #[test]
+    fn strict_fails_when_no_fixture_has_ground_truth() {
+        let fixture = r#"{"document":"doc.pdf","file_type":"pdf","file_size":1}"#;
+        assert_eq!(
+            strict_failure_for(&[("a.json", fixture)]).as_deref(),
+            Some("none of 1 fixture(s) has ground truth")
+        );
+    }
+
+    #[test]
+    fn strict_fails_on_an_empty_ground_truth_file() {
+        assert_eq!(
+            strict_failure_for(&[("a.json", FIXTURE_WITH_TEXT_GT), ("gt.txt", "")]).as_deref(),
+            Some("empty ground truth file(s): gt.txt")
+        );
+    }
+
+    #[test]
+    fn strict_passes_with_ground_truth_present() {
+        assert_eq!(
+            strict_failure_for(&[("a.json", FIXTURE_WITH_TEXT_GT), ("gt.txt", "some ground truth")]),
+            None
+        );
     }
 }

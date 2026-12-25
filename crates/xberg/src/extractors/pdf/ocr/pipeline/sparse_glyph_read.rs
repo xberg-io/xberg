@@ -1,6 +1,6 @@
 use super::super::document::{LineBox, processed_ocr_layout_dimensions};
 use super::super::native_word_coverage::{is_iterator_word, native_box, ocr_word_in_page_points, upright_media_box};
-use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrConfig, OutputFormat};
+use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrConfig};
 use crate::extractors::pdf::unmapped_glyphs::{LOST_GLYPH_MARKER, is_lost_glyph};
 use crate::plugins::OcrBackend;
 use crate::types::ExtractedDocument;
@@ -35,7 +35,6 @@ pub(super) fn eligible_pages(
     };
     if crate::image::dpi::images_block_is_set(config.images.as_ref())
         || margin_filtering_active(config)
-        || config.output_format != OutputFormat::Plain
         || config.include_document_structure
         || config.result_format == crate::types::ResultFormat::ElementBased
         || ocr
@@ -70,17 +69,7 @@ pub(super) fn implicit_pipeline_pages(
     layers: Option<&ahash::AHashMap<u32, String>>,
     allowed: bool,
 ) -> ahash::AHashMap<usize, MarkedWords> {
-    if !allowed
-        || config.ocr_mode.forces_all()
-        || config.requested_ocr_pages().is_some()
-        || ocr.auto_rotate.is_some()
-        || config.requests_scanned_pages()
-        || !super::uses_default_ocr_pipeline(ocr)
-        || !pipeline.is_some_and(|pipeline| {
-            matches!(pipeline.stages.as_slice(), [first, second]
-                if first.backend == "tesseract" && second.backend == "paddleocr")
-        })
-    {
+    if !allowed || !allows_implicit_trial(config, ocr, pipeline) {
         return Default::default();
     }
     #[cfg(all(test, feature = "bundle-tessdata-eng"))]
@@ -97,6 +86,25 @@ pub(super) fn implicit_pipeline_pages(
         .get(&ocr.backend)
         .ok();
     eligible_pages(config, pdf, layers, backend.as_ref())
+}
+
+/// `auto_rotate: false` is a caller override that keeps the single normal read. `true` does not:
+/// `accepted_pipeline_read` refuses a trial that turned the page.
+#[cfg(paddle_ocr)]
+fn allows_implicit_trial(
+    config: &ExtractionConfig,
+    ocr: &OcrConfig,
+    pipeline: Option<&crate::core::config::OcrPipelineConfig>,
+) -> bool {
+    !config.ocr_mode.forces_all()
+        && config.requested_ocr_pages().is_none()
+        && ocr.auto_rotate != Some(false)
+        && !config.requests_scanned_pages()
+        && super::uses_default_ocr_pipeline(ocr)
+        && pipeline.is_some_and(|pipeline| {
+            matches!(pipeline.stages.as_slice(), [first, second]
+                if first.backend == "tesseract" && second.backend == "paddleocr")
+        })
 }
 
 // Khmer number recovery claims each page once per run, so a trial declined after its claim
@@ -514,6 +522,24 @@ pub(super) fn ocr_config(mut config: OcrConfig, eligible: bool) -> OcrConfig {
 mod tests {
     use super::matches_marked_word;
 
+    #[cfg(paddle_ocr)]
+    #[test]
+    fn only_an_explicit_refusal_to_rotate_overrides_the_implicit_trial() {
+        let config = crate::core::config::ExtractionConfig::default();
+        let pipeline = crate::core::config::OcrConfig::default().effective_pipeline();
+        for (auto_rotate, allowed) in [(None, true), (Some(true), true), (Some(false), false)] {
+            let ocr = crate::core::config::OcrConfig {
+                auto_rotate,
+                ..Default::default()
+            };
+            assert_eq!(
+                super::allows_implicit_trial(&config, &ocr, pipeline.as_ref()),
+                allowed,
+                "{auto_rotate:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_marked_word_requires_a_letter_or_digit_at_each_missing_position() {
         assert!(matches_marked_word("�uiet", "quiet"));
@@ -790,6 +816,8 @@ async fn assert_sparse_glyph_attempts(case: usize) {
     .unwrap();
     let config = ExtractionConfig {
         use_cache: false,
+        // Plain, so that the text compares word for word with the expected words. ~keep
+        output_format: crate::core::config::OutputFormat::Plain,
         security_limits: Some(crate::extractors::security::SecurityLimits {
             max_archive_size: case,
             ..Default::default()

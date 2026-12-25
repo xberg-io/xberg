@@ -34,7 +34,7 @@ classifiers = [
   "Topic :: Text Processing :: Indexing",
   "Typing :: Typed",
 ]
-dependencies = ["xberg>=2.0.0,<2", "llama-index-core>=0.14.25,<0.15"]
+dependencies = ["xberg>=2.0.0,<3", "llama-index-core>=0.14.25,<0.15"]
 urls.Homepage = "https://github.com/xberg-io/xberg/tree/main/integrations/python/llama-index/readers/llama-index-readers-xberg"
 urls.Issues = "https://github.com/xberg-io/xberg/issues"
 urls.Repository = "https://github.com/xberg-io/xberg/tree/main/integrations/python/llama-index/readers/llama-index-readers-xberg"

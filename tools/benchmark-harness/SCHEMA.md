@@ -1,4 +1,4 @@
-# Aggregation Schema v2.14.0
+# Aggregation Schema v2.15.0
 
 This document describes the structure of `aggregated.json` produced by `benchmark-harness consolidate`.
 
@@ -6,7 +6,7 @@ This document describes the structure of `aggregated.json` produced by `benchmar
 
 ```json
 {
-  "schema_version": "2.14.0",
+  "schema_version": "2.15.0",
   "by_framework_mode": {
     "<aggregate_key>": {
       /* FrameworkModeAggregation */
@@ -636,6 +636,31 @@ since xberg's release cells run cold; a warm-only run headlines its warm table).
 `cold_start_duration_ms` keeps the initialization cost visible in both regimes rather than
 dropping it.
 
+## Migration from v2.14.0 to v2.15.0
+
+2.14.0 aggregates still deserialize (both new fields default); `validate-artifacts` accepts only the
+current version. Ranking values change.
+
+- **Performance rankings use the shared corpus.** `throughput_ranking`, `memory_ranking`,
+  `cpu_seconds_ranking`, `pages_per_sec_ranking`, `deltas_vs_baseline` and `pareto_frontier` are
+  computed over the file types every framework of the same `(output_format, mode)` segment
+  attempted, so a narrower single-file framework does not remove a batch row. The quality ranking
+  and `shared_corpus_markdown` / `shared_corpus_plaintext` still span both modes of a format. Each
+  value is the mean of the per-file-type, per-OCR-bucket medians, weighted by accountable samples.
+  A native batch measurement covers its whole batch and cannot be split by file type, so a batch
+  row uses its overall medians, and only when the file types it attempted are exactly its
+  segment's shared corpus.
+- **`pareto_frontier` dominance is per mode**, since each mode has its own corpus.
+- **Every shared file type counts.** A framework with no successful sample in one of them is listed
+  in `unranked_frameworks`; one with no throughput, memory or CPU-seconds measurement in one of
+  them is left out of that ranking. No value is substituted for a missing measurement:
+  `DeltaMetrics.memory_delta_mb` / `memory_delta_percent` are omitted unless the row and its baseline
+  both measured memory.
+- **Coverage threshold.** A framework that succeeded on less than 80% of its accountable
+  shared-corpus samples is left out of those rankings and listed in `unranked_frameworks`.
+- **`RankedFramework.success_rate_percent` / `sample_count`**: success rate and accountable sample
+  count over the corpus the ranking covers (the PDF buckets for `pdf_*` rankings).
+
 ## Migration from v2.13.0 to v2.14.0
 
 Additive only; 2.13.0 aggregates still deserialize (every new field defaults); `validate-artifacts`
@@ -1017,6 +1042,8 @@ self-identify which segment `rank`/`relative` are scoped to.
   "rank": 1,
   "value": 95.5, // The metric value (duration, throughput, etc.)
   "relative": 1.0, // Ratio relative to the best value WITHIN this entry's own segment (1.0 = best)
+  "success_rate_percent": 100.0, // Over the ranking's corpus (v2.15.0+)
+  "sample_count": 96, // Accountable samples of that corpus (v2.15.0+)
   "output_format": "markdown", // Which segment rank/relative are scoped to (v2.9.0+)
   "mode": "single" // Which segment rank/relative are scoped to, e.g. "single"/"batch" (v2.9.0+)
 }
@@ -1025,7 +1052,8 @@ self-identify which segment `rank`/`relative` are scoped to.
 ### ParetoPoint (v2.7.0+)
 
 One non-dominated point in the (pages/sec, SF1, peak-RSS) multi-objective comparison. A
-candidate is on the frontier when no other candidate dominates it: dominance requires being at
+candidate is on the frontier when no other candidate of its mode dominates it: dominance requires
+being at
 least as good on every objective and strictly better on at least one. `pages_per_sec` and `sf1`
 are maximized; `peak_memory_mb` is minimized.
 

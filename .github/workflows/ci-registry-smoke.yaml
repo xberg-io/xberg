@@ -1,0 +1,117 @@
+name: CI Registry Smoke
+
+# Dispatched by publish.yaml once a release is finalized, and by hand with a version. It reads the
+# registries only; a failure files an issue and holds nothing back.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Released version to install from each registry, e.g. 2.0.0"
+        required: true
+        type: string
+
+concurrency:
+  group: ci-registry-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/main'
+    name: Install ${{ matrix.language }} from its registry
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { language: python, os: ubuntu-latest, tools: python }
+          - { language: node, os: ubuntu-latest, tools: node }
+          - { language: wasm, os: ubuntu-latest, tools: node }
+          - { language: ruby, os: ubuntu-latest }
+          - { language: rust, os: ubuntu-latest }
+          - { language: cli, os: ubuntu-latest, tools: python }
+          - { language: java, os: ubuntu-latest, tools: java maven }
+          - { language: csharp, os: ubuntu-latest }
+          - { language: go, os: ubuntu-latest, tools: go }
+          - { language: elixir, os: ubuntu-latest }
+          - { language: php, os: ubuntu-latest }
+          - { language: dart, os: ubuntu-latest }
+          - { language: c, os: ubuntu-latest, tools: python }
+          - { language: zig, os: ubuntu-latest, tools: zig }
+          - { language: swift, os: macos-26 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: xberg-io/actions/setup-mise@v1
+        if: matrix.tools
+        with:
+          tools: ${{ matrix.tools }}
+
+      - uses: ruby/setup-ruby@v1
+        if: matrix.language == 'ruby'
+        with:
+          ruby-version: "3.4"
+          bundler-cache: false
+
+      - uses: xberg-io/actions/setup-rust@v1
+        if: matrix.language == 'rust'
+
+      - uses: actions/setup-dotnet@v6
+        if: matrix.language == 'csharp'
+        with:
+          dotnet-version: "10.0.x"
+
+      - uses: erlef/setup-beam@v1
+        if: matrix.language == 'elixir'
+        with:
+          elixir-version: "1.17"
+          otp-version: "27"
+
+      - uses: xberg-io/actions/setup-php@v1
+        if: matrix.language == 'php'
+        env:
+          phpts: nts
+        with:
+          php-version: "8.4"
+
+      - name: Install PIE
+        if: matrix.language == 'php'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo php/pie --pattern pie.phar
+          gh attestation verify pie.phar --owner php
+          sudo install -m 0755 pie.phar /usr/local/bin/pie
+
+      - uses: dart-lang/setup-dart@v1
+        if: matrix.language == 'dart'
+
+      - name: Install the release and extract a document
+        shell: bash
+        env:
+          LANGUAGE: ${{ matrix.language }}
+          VERSION: ${{ inputs.version }}
+        run: bash mise-tasks/release/smoke/registry.sh "$LANGUAGE" "$VERSION"
+
+  report:
+    if: github.ref == 'refs/heads/main' && !cancelled() && needs.smoke.result == 'failure'
+    name: File an issue for the failed smoke
+    needs: [smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Registry install smoke failed for ${VERSION}" \
+            --body "At least one language could not install ${VERSION} from its registry and extract a document: ${RUN_URL}"

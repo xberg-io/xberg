@@ -131,6 +131,10 @@ pub struct FrameworkProvenance {
     pub xberg_env: Option<BTreeMap<String, String>>,
     pub worker_semantics: String,
     pub effective_warmup_iterations: usize,
+    /// Per-invocation deadline the harness applied to this framework. A comparison is only valid
+    /// when it equals [`TimingProvenance::timeout_ms`] for every framework.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_timeout_ms: Option<u128>,
     pub eligible_documents: usize,
     pub batch_partitions: Option<usize>,
     #[serde(default)]
@@ -304,6 +308,7 @@ fn capture_framework(
                     inputs.config.warmup_iterations
                 }
             }),
+            effective_timeout_ms: Some(adapter.effective_timeout(inputs.config.timeout).as_millis()),
             eligible_documents,
             batch_partitions,
             ocr_language_policy: language_policy,

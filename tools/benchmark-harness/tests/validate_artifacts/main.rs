@@ -308,6 +308,7 @@ fn build_provenance(
             xberg_env: None,
             worker_semantics: "test".to_string(),
             effective_warmup_iterations: 0,
+            effective_timeout_ms: Some(0),
             eligible_documents,
             batch_partitions: batch.then(|| policy.batch_partition_count(&eligible_languages, contract.batch_size)),
             ocr_language_policy: policy,

@@ -4801,6 +4801,7 @@ impl PdfExtractor {
 
         native_finalize::attach_prebuilt_pages(
             &mut doc,
+            config,
             final_pages,
             pdf_page_coordinate_frames,
             extraction_method,

@@ -12,9 +12,11 @@ use crate::types::annotations::PdfAnnotation;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
 use super::common::{
-    FootnoteCollector, NestingKind, RenderState, get_admonition_kind, get_admonition_title, get_language,
-    handle_container_end, is_body_element, is_container_end, parse_metadata_entries,
+    FootnoteCollector, NestingKind, RenderState, admonition_body_ends, get_admonition_kind, get_admonition_title,
+    get_language, handle_container_end, holds_admonition_blocks, is_body_element, is_container_end,
+    parse_metadata_entries,
 };
+use super::comrak_bridge::{fill_inline_images, marked_sentence, stands_in_sentence};
 
 /// Top-level JSON document.
 #[cfg_attr(alef, alef(skip))]
@@ -143,6 +145,9 @@ pub enum JsonNode {
         #[serde(skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         text: String,
+        /// The blocks of a body that is made of blocks, as a Markdown alert's is.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        body: Vec<JsonNode>,
     },
     /// A raw block preserved verbatim.
     #[serde(rename = "raw_block")]
@@ -182,6 +187,30 @@ struct OpenList {
     items: Vec<String>,
 }
 
+/// An element's text, with each image of its sentence named where it stands.
+fn sentence_text(elem: &InternalElement) -> String {
+    match marked_sentence(&elem.text, &elem.annotations, elem.attributes.as_ref()) {
+        Some((inline, _)) => fill_inline_images(&inline.text, &inline.images, |image| {
+            if image.alt.is_empty() {
+                format!("[Image: {}]", image.url)
+            } else {
+                format!("[Image: {} ({})]", image.alt, image.url)
+            }
+        }),
+        None => elem.text.clone(),
+    }
+}
+
+/// An admonition whose body is being built, and the tree it interrupted.
+struct OpenAdmonition {
+    kind: String,
+    title: Option<String>,
+    text: String,
+    section_stack: Vec<OpenSection>,
+    root_body: Vec<JsonNode>,
+    open_blockquote: Option<Vec<JsonNode>>,
+}
+
 /// Render an `InternalDocument` as a JSON tree string.
 ///
 /// Walks the flat element list and builds a heading-driven section tree.
@@ -206,6 +235,7 @@ struct TreeBuilder {
     state: RenderState,
     open_list: Option<OpenList>,
     open_blockquote: Option<Vec<JsonNode>>,
+    open_admonitions: Vec<OpenAdmonition>,
 }
 
 impl TreeBuilder {
@@ -217,6 +247,45 @@ impl TreeBuilder {
             state: RenderState::default(),
             open_list: None,
             open_blockquote: None,
+            open_admonitions: Vec::new(),
+        }
+    }
+
+    /// Build the body of an admonition apart, so that its headings, lists and quotes stay in it.
+    fn open_admonition(&mut self, elem: &InternalElement) {
+        self.open_admonitions.push(OpenAdmonition {
+            kind: get_admonition_kind(elem).to_string(),
+            title: get_admonition_title(elem).map(|t| t.to_string()),
+            text: elem.text.clone(),
+            section_stack: std::mem::take(&mut self.section_stack),
+            root_body: std::mem::take(&mut self.root_body),
+            open_blockquote: self.open_blockquote.take(),
+        });
+    }
+
+    fn close_admonition(&mut self) {
+        self.flush_list();
+        self.flush_blockquote();
+        self.close_sections_to_level(0);
+        let Some(admonition) = self.open_admonitions.pop() else {
+            return;
+        };
+        let body = std::mem::replace(&mut self.root_body, admonition.root_body);
+        self.section_stack = admonition.section_stack;
+        self.open_blockquote = admonition.open_blockquote;
+        self.push(JsonNode::Admonition {
+            kind: admonition.kind,
+            title: admonition.title,
+            text: admonition.text,
+            body,
+        });
+    }
+
+    /// Flush an open blockquote accumulator into the current target.
+    fn flush_blockquote(&mut self) {
+        if let Some(bq_body) = self.open_blockquote.take() {
+            let node = JsonNode::Blockquote { body: bq_body };
+            push_to_current(&mut self.root_body, &mut self.section_stack, &mut None, node);
         }
     }
 
@@ -257,12 +326,7 @@ impl TreeBuilder {
                     self.push(node);
                 }
             }
-            ElementKind::QuoteEnd => {
-                if let Some(bq_body) = self.open_blockquote.take() {
-                    let node = JsonNode::Blockquote { body: bq_body };
-                    push_to_current(&mut self.root_body, &mut self.section_stack, &mut None, node);
-                }
-            }
+            ElementKind::QuoteEnd => self.flush_blockquote(),
             _ => {}
         }
         handle_container_end(&elem.kind, &mut self.state);
@@ -302,23 +366,19 @@ impl TreeBuilder {
                 self.close_sections_to_level(level);
 
                 self.section_stack.push(OpenSection {
-                    heading: crate::rendering::common::heading_text_with_readable_xml_attributes(
-                        &doc.source_format,
-                        elem,
-                    )
-                    .into_owned(),
+                    heading: crate::rendering::common::heading_text_with_attributes(&doc.source_format, elem)
+                        .into_owned(),
                     level,
                     body: Vec::new(),
                 });
             }
 
             ElementKind::Paragraph => {
-                if elem.text.is_empty() {
+                let text = sentence_text(elem);
+                if text.is_empty() {
                     return;
                 }
-                let node = JsonNode::Paragraph {
-                    text: elem.text.clone(),
-                };
+                let node = JsonNode::Paragraph { text };
                 self.push(node);
             }
 
@@ -337,8 +397,8 @@ impl TreeBuilder {
                 // literal source label (e.g. "B.", "(a)") is prefixed onto the item text,
                 // same convention the other text-based renderers use.
                 let item_text = match elem.list_item_source_label() {
-                    Some(label) if !label.is_empty() => format!("{label} {}", elem.text),
-                    _ => elem.text.clone(),
+                    Some(label) if !label.is_empty() => format!("{label} {}", sentence_text(elem)),
+                    _ => sentence_text(elem),
                 };
                 if let Some(ref mut list) = self.open_list {
                     list.items.push(item_text);
@@ -455,10 +515,15 @@ impl TreeBuilder {
 
             ElementKind::Admonition => {
                 self.flush_list();
+                if holds_admonition_blocks(elem) {
+                    self.open_admonition(elem);
+                    return;
+                }
                 let node = JsonNode::Admonition {
                     kind: get_admonition_kind(elem).to_string(),
                     title: get_admonition_title(elem).map(|t| t.to_string()),
                     text: elem.text.clone(),
+                    body: Vec::new(),
                 };
                 self.push(node);
             }
@@ -587,10 +652,7 @@ impl TreeBuilder {
     fn finish(mut self, doc: &InternalDocument) -> JsonDocument {
         self.flush_list();
 
-        if let Some(bq_body) = self.open_blockquote.take() {
-            let node = JsonNode::Blockquote { body: bq_body };
-            push_to_current(&mut self.root_body, &mut self.section_stack, &mut None, node);
-        }
+        self.flush_blockquote();
 
         self.close_sections_to_level(0);
 
@@ -637,18 +699,23 @@ impl TreeBuilder {
 fn build_json_document(doc: &InternalDocument) -> JsonDocument {
     let mut tree = TreeBuilder::new();
     let footnotes = FootnoteCollector::new(doc);
+    let admonition_ends = admonition_body_ends(&doc.elements);
 
     for (elem_index, elem) in doc.elements.iter().enumerate() {
-        if !is_body_element(elem) {
+        // The sentence of a later element names an image that stands in one. ~keep
+        if !is_body_element(elem) || stands_in_sentence(elem) {
             continue;
         }
 
         if is_container_end(elem) {
             tree.close_open_container(elem);
-            continue;
+        } else {
+            tree.handle_body_element(doc, elem_index, elem, &footnotes);
         }
 
-        tree.handle_body_element(doc, elem_index, elem, &footnotes);
+        for _ in 0..admonition_ends[elem_index] {
+            tree.close_admonition();
+        }
     }
 
     tree.finish(doc)
@@ -896,6 +963,24 @@ mod tests {
         assert_eq!(bq["type"], "blockquote");
         assert_eq!(bq["body"][0]["type"], "paragraph");
         assert_eq!(bq["body"][0]["text"], "Quoted text");
+    }
+
+    #[test]
+    fn an_alert_body_is_nested_in_its_admonition() {
+        let mut b = InternalDocumentBuilder::new("markdown");
+        let alert = b.push_admonition("warning", None, None);
+        b.push_paragraph("Do not power off.", vec![], None, None);
+        b.close_admonition_blocks(alert);
+        b.push_paragraph("After.", vec![], None, None);
+
+        assert_eq!(
+            render_json(&b.build()),
+            concat!(
+                r#"{"body":[{"type":"admonition","kind":"warning","text":"","#,
+                r#""body":[{"type":"paragraph","text":"Do not power off."}]},"#,
+                r#"{"type":"paragraph","text":"After."}]}"#,
+            )
+        );
     }
 
     #[test]

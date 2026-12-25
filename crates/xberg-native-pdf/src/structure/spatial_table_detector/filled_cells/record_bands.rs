@@ -2,6 +2,7 @@ use super::{
     MAX_PATHS, MAX_WORDS, PathContent, Rect, Table, TableDetectionConfig, TextSpan, Work, axis_aligned_fill, finite,
     maximal_cells, owns_word, same, tiled_rows, unique_owner,
 };
+use crate::elements::PathOperation;
 use crate::structure::table_extractor::TableRow;
 
 pub(in super::super) fn preserve(
@@ -138,13 +139,22 @@ fn record_rows(cells: &[&PathContent], columns: usize, words: &[Vec<usize>]) -> 
             return None;
         }
         if !is_record
-            && (cell.bbox.height >= cells[(index - 1) * columns].bbox.height
-                || cell.bbox.height >= cells.get((index + 1) * columns)?.bbox.height)
+            && (drawn_height(cell) >= drawn_height(cells[(index - 1) * columns])
+                || drawn_height(cell) >= drawn_height(cells.get((index + 1) * columns)?))
         {
             return None;
         }
     }
     Some(last_visible)
+}
+
+/// The height the page draws, which a clip through the last band leaves unchanged. A page whose y axis
+/// points down gives its rectangles a negative height.
+fn drawn_height(path: &PathContent) -> f32 {
+    match path.operations.as_slice() {
+        [PathOperation::Rectangle(_, _, _, height)] => height.abs(),
+        _ => path.bbox.height,
+    }
 }
 
 fn record_tracks_match(index: usize, last: usize, active: &[bool], occupied: &[bool]) -> bool {

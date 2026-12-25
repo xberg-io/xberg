@@ -58,6 +58,7 @@ fn moved_text_is_kept_once_at_its_new_place() {
     );
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: OutputFormat::Plain,
         ..Default::default()
     };
 

@@ -262,6 +262,31 @@ impl OrgModeExtractor {
         (out, annotations)
     }
 
+    /// Record the target of every link in `text` as a URI of the document.
+    fn push_link_uris(b: &mut InternalDocumentBuilder, text: &str, annotations: &[TextAnnotation]) {
+        for ann in annotations {
+            if let AnnotationKind::Link { url, .. } = &ann.kind
+                && !url.is_empty()
+            {
+                let label = text.get(ann.start as usize..ann.end as usize).map(|s| s.to_string());
+                let is_image = url.ends_with(".png")
+                    || url.ends_with(".jpg")
+                    || url.ends_with(".jpeg")
+                    || url.ends_with(".gif")
+                    || url.ends_with(".svg")
+                    || (url.starts_with("file:")
+                        && label
+                            .as_deref()
+                            .is_some_and(|l| l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg")));
+                if is_image {
+                    b.push_uri(ExtractedUri::image(url, label));
+                } else {
+                    b.push_uri(ExtractedUri::hyperlink(url, label));
+                }
+            }
+        }
+    }
+
     fn is_org_markup_char(b: u8) -> bool {
         matches!(b, b'*' | b'/' | b'_' | b'=' | b'~' | b'+')
     }
@@ -547,7 +572,13 @@ impl OrgModeExtractor {
                             }
                         }
                         let heading_text = heading_text.trim();
-                        b.push_heading(level, heading_text, None, None);
+                        let (stripped, annotations) = Self::parse_inline_markup(heading_text);
+                        Self::push_link_uris(&mut b, &stripped, &annotations);
+                        let idx = b.push_heading(level, &stripped, None, None);
+                        if !annotations.is_empty() {
+                            b.set_annotations(idx, annotations);
+                        }
+                        Self::extract_internal_links(heading_text, idx, &mut b);
                     }
                     i += 1;
                     continue;
@@ -792,29 +823,7 @@ impl OrgModeExtractor {
                 let footnote_refs = Self::find_footnote_references(&joined_raw);
                 let (stripped, annotations) = Self::parse_inline_markup(&joined_raw);
 
-                for ann in &annotations {
-                    if let AnnotationKind::Link { url, .. } = &ann.kind
-                        && !url.is_empty()
-                    {
-                        let label = stripped
-                            .get(ann.start as usize..ann.end as usize)
-                            .map(|s| s.to_string());
-                        let is_image = url.ends_with(".png")
-                            || url.ends_with(".jpg")
-                            || url.ends_with(".jpeg")
-                            || url.ends_with(".gif")
-                            || url.ends_with(".svg")
-                            || (url.starts_with("file:")
-                                && label.as_deref().is_some_and(|l| {
-                                    l.ends_with(".png") || l.ends_with(".jpg") || l.ends_with(".jpeg")
-                                }));
-                        if is_image {
-                            b.push_uri(ExtractedUri::image(url, label));
-                        } else {
-                            b.push_uri(ExtractedUri::hyperlink(url, label));
-                        }
-                    }
-                }
+                Self::push_link_uris(&mut b, &stripped, &annotations);
 
                 let idx = b.push_paragraph(&stripped, annotations, None, None);
 
@@ -1823,6 +1832,21 @@ mod tests {
         assert_eq!(headings("* [#ab] two letters\n"), ["[#ab] two letters"]);
         assert_eq!(headings("* [#65] out of range\n"), ["[#65] out of range"]);
         assert_eq!(headings("* [2024-01-01] dated\n"), ["[2024-01-01] dated"]);
+    }
+
+    #[test]
+    fn test_heading_link_is_read_as_a_link() {
+        let doc = OrgModeExtractor::build_internal_document("* See [[/url][embedded link]] here\n");
+        let heading = &doc.elements[0];
+
+        assert_eq!(heading.text, "See embedded link here");
+        assert_eq!(heading.annotations, [crate::types::builder::link(4, 17, "/url", None)]);
+        assert_eq!(doc.uris.len(), 1);
+        assert_eq!(doc.uris[0].url, "/url");
+        assert_eq!(
+            crate::rendering::render_markdown(&doc),
+            "# See [embedded link](/url) here\n"
+        );
     }
 
     #[test]

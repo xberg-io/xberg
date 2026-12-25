@@ -290,6 +290,44 @@ fn hard_end_ignores_a_mark_inside_the_next_word() {
     assert_eq!(marks(&page), [false, true, false]);
 }
 
+/// A row of three runs, 40 units wide at the given left edges.
+fn grid_row(lefts: [f32; 3]) -> PdfLine {
+    line(lefts.map(|left| segment("cell", left, 40.0, None)).to_vec())
+}
+
+#[test]
+fn rows_of_a_grid_end_hard_without_an_end_mark() {
+    let rows = || grid_row([0.0, 100.0, 200.0]);
+    let mut page = vec![paragraph(vec![rows(), rows(), rows()])];
+    mark_hard_ends(&mut page);
+    assert_eq!(marks(&page), [true, true, false]);
+}
+
+#[test]
+fn lines_whose_runs_do_not_form_one_grid_keep_their_join() {
+    for second in [
+        grid_row([0.0, 120.0, 200.0]),
+        grid_row([0.0, 55.0, 110.0]),
+        line(vec![
+            segment("cell", 0.0, 40.0, None),
+            segment("cell", 100.0, 40.0, None),
+        ]),
+    ] {
+        let mut page = vec![paragraph(vec![grid_row([0.0, 100.0, 200.0]), second])];
+        mark_hard_ends(&mut page);
+        assert_eq!(marks(&page), [false, false]);
+    }
+}
+
+#[test]
+fn a_grid_row_printed_up_to_a_hyphen_inside_a_word_keeps_its_join() {
+    let mut first = grid_row([0.0, 100.0, 200.0]);
+    first.end = LineEnd::InsideWord;
+    let mut page = vec![paragraph(vec![first, grid_row([0.0, 100.0, 200.0])])];
+    mark_hard_ends(&mut page);
+    assert_eq!(page[0].lines[0].end, LineEnd::InsideWord);
+}
+
 // Clause tests. Each test has an input that only one clause decides: removing that clause turns it red.
 
 fn at(text: &str, x: f32, width: f32, leading: Option<(f32, f32)>) -> PdfLine {

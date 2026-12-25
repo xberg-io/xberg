@@ -32,6 +32,7 @@
 !scripts/ci/vendor-native-closure.sh
 !scripts/ci/rewrite_wheel_record.py
 !scripts/ci/verify_no_gpl_codecs.py
+!scripts/publish/python/build-requirements.txt
 !scripts/ci/actions/setup-onnx-runtime/checksums.sha256
 !scripts/ci/actions/setup-onnx-runtime/verify-archive.sh
 !scripts/ci/actions/setup-onnx-runtime/stage-runtime.sh

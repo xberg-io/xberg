@@ -328,7 +328,8 @@
 /// Invalidate cached PDFs that lacked a layout-tagged line number in a page margin (#5021). ~keep
 /// Invalidate cached PDFs that printed only the hidden text layer of a scanned table page (#4994). ~keep
 /// Invalidate cached OCR results of scanned pages with two turned tables that printed noise instead of the tables (#4679). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 225;
+/// Invalidate cached emails whose inlined attachments were escaped twice, OPML results without outline notes, PDF chunks with a wrong or missing page number, skewed PDF rows with split words, powers on a split decimal base, PDF hierarchies that were turned off, and element-based plain PDF results without headings (#961). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 226;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

@@ -10,6 +10,8 @@
 //! an installed German model. The qualification suite runs offline with English only, so the
 //! test is ignored there and run by hand where `deu.traineddata` is installed.
 
+mod helpers;
+
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig};
 
 const TALL_DEU: &[u8] = include_bytes!("../../../fixtures/repros/tall-scan-strips/strict-tall-deu.pdf");
@@ -76,7 +78,7 @@ fn extract(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 #[allow(clippy::print_stderr)]
 fn a_tall_german_scan_recovers_every_source_word_from_its_strips() {
     let Some(models) = german_model_dir() else {
-        eprintln!("skipped: deu.traineddata is not installed");
+        helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "deu.traineddata");
         return;
     };
     let expected = words(EXPECTED);

@@ -2033,3 +2033,55 @@ mod script_stacks;
 mod table_dedup;
 mod table_dominant_cleanup;
 mod table_model_parallelism;
+
+/// The exponent `½π` of gutenberg-38769 p. 500 ends on a mark raised past the reach of a single
+/// script, and the sentence goes on after it.
+#[test]
+fn should_read_the_text_after_a_stacked_exponent_as_the_same_line() {
+    let run = |text: &str, x: f32, width: f32, y: f32, font_size: f32| SegmentData {
+        y,
+        baseline_y: y,
+        height: font_size,
+        font_size,
+        ..seg(text, x, width)
+    };
+    let base = run("Determine which of (2)", 46.0, 175.9, 500.0, 10.9);
+    let numerator = run("1", 223.0, 3.6, 507.5, 6.0);
+    let denominator = run("2", 223.0, 3.6, 501.2, 6.0);
+    let pi = run("\u{3c0}", 226.7, 6.0, 504.3, 8.0);
+    let marked = [&base, &numerator, &denominator, &pi];
+
+    let rest = run("is the greater.", 236.9, 100.0, 500.0, 10.9);
+    assert!(returns_to_line_after_marks(&marked, &rest));
+
+    let next_line = run("is the greater.", 236.9, 100.0, 486.0, 10.9);
+    let far_cell = run("is the greater.", 300.0, 100.0, 500.0, 10.9);
+    assert!(!returns_to_line_after_marks(&marked, &next_line));
+    assert!(!returns_to_line_after_marks(&marked, &far_cell));
+    assert!(!returns_to_line_after_marks(&[&base], &rest));
+}
+
+/// The `∑` of a formula in NIST SP 800-22 p. 49 stands a point off the `=` before it, past a
+/// fraction, and lines of the page start at its left edge.
+#[test]
+fn should_find_no_panel_break_within_one_printed_row() {
+    let run = |x: f32, y: f32| SegmentData {
+        y,
+        baseline_y: y,
+        ..seg("run", x, 20.0)
+    };
+    let lines = [
+        run(100.0, 500.0),
+        run(100.0, 486.0),
+        run(200.0, 500.0),
+        run(200.0, 486.0),
+    ];
+
+    let same_row = run(200.0, 484.8);
+    let next_column = run(200.0, 500.0);
+    assert_eq!(column_join::panel_corridor_left(&lines, &lines[1], &same_row), None);
+    assert_eq!(
+        column_join::panel_corridor_left(&lines, &lines[1], &next_column),
+        Some(120.0)
+    );
+}

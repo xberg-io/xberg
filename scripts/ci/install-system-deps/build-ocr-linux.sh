@@ -34,7 +34,7 @@ ocr_build_source() {
   local name="$1" version="$2" url="$3" digest="$4"
   shift 4
   local archive="$work_dir/$name.tar.gz"
-  curl --retry 3 --max-time 300 -fsSL -o "$archive" "$url"
+  curl --retry 8 --retry-max-time 300 --retry-all-errors --max-time 300 -fsSL -o "$archive" "$url"
   printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
   tar -xzf "$archive" -C "$work_dir"
   cmake -S "$work_dir/$name-$version" -B "$work_dir/$name-build" \

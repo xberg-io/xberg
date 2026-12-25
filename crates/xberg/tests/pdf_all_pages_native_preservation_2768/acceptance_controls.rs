@@ -166,14 +166,14 @@ fn assert_sdm_word_difference(native: &str, forced: &str) {
     assert_eq!(token_digest(native), NATIVE_SDM_DIGEST);
     assert_eq!(
         token_digest(forced),
-        "d760c63cc8c36ce2e2610d9b2fab1fd046b222c5648a8e96a40e178d2ba37887"
+        "9661768c57cf332cd254aeb8505e41c307b70400932a91ee1710ef8d0b7cb907"
     );
 }
 
 #[tokio::test]
 async fn forced_ocr_at_the_all_pages_seam_returns_the_full_recognized_text() {
     let models = tempfile::tempdir().unwrap();
-    let config = super::pinned_config(models.path());
+    let config = super::plain_config(models.path());
     let bytes = super::excerpt(&[super::SOURCE_PAGE]);
     let automatic = read(&bytes, &config).await;
     let forced = read(&bytes, &forced_config(&config)).await;
@@ -203,7 +203,7 @@ async fn forced_ocr_at_the_all_pages_seam_returns_the_full_recognized_text() {
 #[tokio::test]
 async fn explicit_tesseract_options_keep_the_original_native_table_once() {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
+    let mut config = super::plain_config(models.path());
     config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig {
         use_cache: false,
         ..Default::default()
@@ -232,10 +232,11 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
         "1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0"
     );
     let models = tempfile::tempdir().unwrap();
-    let config = super::pinned_config(models.path());
+    let config = super::plain_config(models.path());
     let native = read(&bytes, &native_config(&config)).await;
-    // The rebuild of a scan's text layer writes a space between its strings (#4803). ~keep
-    assert_eq!(native.content.split_whitespace().count(), 1122);
+    // The rebuild of a scan's text layer writes a space between its strings (#4803), and no decimal
+    // point is added where the layer draws none. ~keep
+    assert_eq!(native.content.split_whitespace().count(), 1124);
     assert!(native.content.contains("COMMI2\"rEE"));
     let forced = read(&bytes, &forced_config(&config)).await;
     assert!(forced.content.split_whitespace().count() > 2000);

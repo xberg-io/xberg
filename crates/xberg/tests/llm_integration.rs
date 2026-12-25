@@ -35,7 +35,7 @@ macro_rules! require_env {
         match std::env::var($var) {
             Ok(val) if !val.is_empty() => val,
             _ => {
-                eprintln!("SKIP: {} not set, skipping live integration test", $var);
+                helpers::require_or_skip("XBERG_REQUIRE_LLM", $var);
                 return;
             }
         }
@@ -300,7 +300,7 @@ async fn test_vlm_fallback_disabled_does_not_call_llm() {
         let registry = get_ocr_backend_registry();
         let registry = registry.read();
         if !registry.list().iter().any(|n| n == "tesseract") {
-            eprintln!("SKIP: tesseract backend not registered in this feature set");
+            helpers::require_or_skip("XBERG_REQUIRE_TESSDATA", "the tesseract OCR backend");
             return;
         }
     }

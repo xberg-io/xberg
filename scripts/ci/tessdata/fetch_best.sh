@@ -42,7 +42,7 @@ while read -r _ name; do
   # Upstream dropped frk from tessdata_best and ships the Fraktur model as deu_latf.
   source_name="$name"
   [ "$name" = "frk.traineddata" ] && source_name="deu_latf.traineddata"
-  curl -fsSL --retry 5 --retry-delay 2 --retry-max-time 300 --retry-all-errors -o "$name" \
+  curl -fsSL --retry 8 --retry-max-time 300 --retry-all-errors -o "$name" \
     "https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/${revision}/${source_name}"
 done <manifest.sha256
 sha256sum --strict -c manifest.sha256

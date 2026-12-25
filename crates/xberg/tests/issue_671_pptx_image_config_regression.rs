@@ -10,9 +10,10 @@
 //! Slide::to_markdown regardless of the flag value.
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
+#![cfg(feature = "office")]
 
 mod helpers;
-use helpers::extract_uri_document_blocking;
+use helpers::{extract_uri_document_blocking, get_test_file_path, skip_if_missing};
 
 use std::path::Path;
 use xberg::core::config::{ExtractionConfig, ImageExtractionConfig, OutputFormat};
@@ -30,11 +31,10 @@ fn extract_md(path: &Path, config: ExtractionConfig) -> String {
 /// fewer (or equal) `![` occurrences than the default config.
 #[test]
 fn test_inject_placeholders_false_removes_image_refs() {
-    let path = Path::new("test_documents/pptx/powerpoint_with_image.pptx");
-    if !path.exists() {
-        eprintln!("Skipping: fixture not found at {}", path.display());
+    if skip_if_missing("pptx/powerpoint_with_image.pptx") {
         return;
     }
+    let path = &get_test_file_path("pptx/powerpoint_with_image.pptx");
 
     let default_config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
@@ -54,10 +54,10 @@ fn test_inject_placeholders_false_removes_image_refs() {
     let default_out = extract_md(path, default_config);
     let no_ph_out = extract_md(path, no_placeholder_config);
 
-    if !default_out.contains("![") {
-        eprintln!("Skipping: fixture contains no image references");
-        return;
-    }
+    assert!(
+        default_out.contains("!["),
+        "fixture must produce image references, got: {default_out}"
+    );
 
     let default_refs = default_out.matches("![").count();
     let no_ph_refs = no_ph_out.matches("![").count();
@@ -74,11 +74,10 @@ fn test_inject_placeholders_false_removes_image_refs() {
 /// inject_placeholders=false must not drop non-image text content.
 #[test]
 fn test_inject_placeholders_false_preserves_text_content() {
-    let path = Path::new("test_documents/pptx/powerpoint_with_image.pptx");
-    if !path.exists() {
-        eprintln!("Skipping: fixture not found at {}", path.display());
+    if skip_if_missing("pptx/powerpoint_with_image.pptx") {
         return;
     }
+    let path = &get_test_file_path("pptx/powerpoint_with_image.pptx");
 
     let default_config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
@@ -121,11 +120,10 @@ fn test_inject_placeholders_false_preserves_text_content() {
 /// the PPTX has images. Specifically, inject_placeholders=false must differ.
 #[test]
 fn test_configs_produce_different_output() {
-    let path = Path::new("test_documents/pptx/powerpoint_with_image.pptx");
-    if !path.exists() {
-        eprintln!("Skipping: fixture not found at {}", path.display());
+    if skip_if_missing("pptx/powerpoint_with_image.pptx") {
         return;
     }
+    let path = &get_test_file_path("pptx/powerpoint_with_image.pptx");
 
     let default_out = extract_md(
         path,
@@ -148,10 +146,10 @@ fn test_configs_produce_different_output() {
         },
     );
 
-    if !default_out.contains("![") {
-        eprintln!("Skipping: fixture contains no image references");
-        return;
-    }
+    assert!(
+        default_out.contains("!["),
+        "fixture must produce image references, got: {default_out}"
+    );
 
     assert_ne!(
         default_out, no_ph_out,

@@ -5,7 +5,8 @@
 	"expected_frameworks": ["xberg"],
 	"metadata": {
 		"description": "Larger FictionBook document with rich content",
-		"category": "literature"
+		"category": "literature",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"text_file": "../../../test_documents/ground_truth/fb2/writer.txt",

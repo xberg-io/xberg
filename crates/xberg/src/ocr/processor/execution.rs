@@ -5,6 +5,7 @@
 
 #[path = "execution/fragmented_tables.rs"]
 mod fragmented_tables;
+mod phrase_gaps;
 
 #[path = "execution/primary_output.rs"]
 mod primary_output;
@@ -76,6 +77,7 @@ use crate::types::extraction::BoundingBox;
 use crate::types::formats::RetainedHocrRead;
 use crate::types::internal::{ElementKind, InternalDocument};
 use crate::types::{OcrExtractionResult, OcrTable, OcrTableBoundingBox};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::env;
 use std::sync::Arc;
@@ -2680,8 +2682,21 @@ fn extract_elements_via_iterator(
 /// `column_positions` describing a grid that no longer existed. Both call sites must run all
 /// three steps or neither. ~keep
 fn reconstruct_cleaned_table(words: &[HocrWord], config: &TesseractConfig) -> (Vec<Vec<String>>, Vec<u32>) {
-    let (mut table, mut column_positions) =
-        reconstruct_table_with_columns(words, config.table_column_threshold, config.table_row_threshold_ratio);
+    // A sparse-text read admits a table through its own row proof, which takes the grid of the
+    // boxes as read: a grid widened here would pass as a table without that proof. A single-block
+    // read keeps its rows as text for the same reason. ~keep
+    let keeps_boxes_as_read =
+        config.psm == TessPageSegMode::PSM_SPARSE_TEXT as u8 || config.psm == TessPageSegMode::PSM_SINGLE_BLOCK as u8;
+    let words_for_grid = if keeps_boxes_as_read {
+        Cow::Borrowed(words)
+    } else {
+        Cow::Owned(phrase_gaps::close_phrase_gaps(words))
+    };
+    let (mut table, mut column_positions) = reconstruct_table_with_columns(
+        &words_for_grid,
+        config.table_column_threshold,
+        config.table_row_threshold_ratio,
+    );
     drop_leading_caption_row(&mut table);
     merge_disjoint_numeric_columns(&mut table, &mut column_positions, median_word_height(words));
     (table, column_positions)
@@ -2979,7 +2994,11 @@ pub(super) fn perform_ocr_source(
     let api = request.acquire_engine()?;
     let dictionary = api.word_dictionary();
 
-    let (detected_orientation, auto_rotate_unavailable) = request.orient_page(&mut image);
+    let Orientation {
+        detected: detected_orientation,
+        unavailable: auto_rotate_unavailable,
+        failed: auto_rotate_failed,
+    } = request.orient_page(&mut image);
     // An error is never cached, and the caller keeps the read it already has. ~keep
     if super::TURNED_PAGE_ONLY.try_with(|only| *only).unwrap_or(false) && !detected_orientation.is_some_and(turns_page)
     {
@@ -3063,6 +3082,7 @@ pub(super) fn perform_ocr_source(
         dimensions: (ocr_image_width, ocr_image_height),
         image_preprocessing: image.image_preprocessing,
         auto_rotate_unavailable,
+        auto_rotate_failed,
         dictionary_line_counts: (dictionary_filtered_line_count, dictionary_kept_numeral_line_count),
         retained_hocr_confidence_stats: retained_hocr_confidence_stats.as_ref(),
         mean_text_conf: recognition.mean_text_conf,
@@ -3174,6 +3194,13 @@ pub(super) fn perform_ocr_source(
         raw_ocr_source_frame: image.raw_ocr_source_frame,
         retained_hocr_read: page.retained_hocr_read,
     })
+}
+
+/// What became of a page's `auto_rotate` request.
+struct Orientation {
+    detected: Option<(i32, f32)>,
+    unavailable: bool,
+    failed: bool,
 }
 
 /// The inputs of one `perform_ocr` call: they stay fixed for every phase of the page.
@@ -3295,8 +3322,8 @@ impl OcrRequest<'_> {
     }
 
     /// Rotate the raster to the detected orientation when `auto_rotate` is on, and report whether
-    /// a build without the `auto-rotate` feature had to skip the request.
-    fn orient_page(&self, image: &mut PreparedOcrImage) -> (Option<(i32, f32)>, bool) {
+    /// the request was skipped by a build without the `auto-rotate` feature or by a failed detection.
+    fn orient_page(&self, image: &mut PreparedOcrImage) -> Orientation {
         let config = self.config;
         #[cfg(not(auto_rotate))]
         let _ = image;
@@ -3335,7 +3362,11 @@ impl OcrRequest<'_> {
             );
         }
 
-        (detected_orientation, auto_rotate_unavailable)
+        Orientation {
+            detected: detected_orientation,
+            unavailable: auto_rotate_unavailable,
+            failed: cfg!(auto_rotate) && auto_rotate_enabled && detected_orientation.is_none(),
+        }
     }
 
     /// Preprocess the page into the Leptonica image Tesseract reads, falling back to the raw
@@ -4634,7 +4665,13 @@ fn process_source_resolved(
         policy,
     )?;
 
-    if config.use_cache && !crate::core::extractor::cacheability::ocr_stop_requested() {
+    // A read without its requested rotation is not stored: the model may load on the next run. ~keep
+    if config.use_cache
+        && !result
+            .metadata
+            .contains_key(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+        && !crate::core::extractor::cacheability::ocr_stop_requested()
+    {
         models.if_result_current(config, || {
             let cache = cache.clone();
             let result = result.clone();
@@ -4651,7 +4688,11 @@ fn process_source_resolved(
 }
 
 fn block_outer_cache_for_retry(result: &OcrExtractionResult) {
-    if result.metadata.contains_key(script_retry::METADATA_KEY) {
+    if result.metadata.contains_key(script_retry::METADATA_KEY)
+        || result
+            .metadata
+            .contains_key(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+    {
         crate::core::extractor::cacheability::block_outer_result_publication();
     }
 }

@@ -6,6 +6,8 @@ it uses against the checksum file, and writes under --out:
 
     <out>/<os>-<cpu>[-<libc>]/   one package per target that has an archive
     <out>/root/package.json      the root manifest with optionalDependencies pinned to --version
+    <out>/root/cli-checksums.json
+                                 digests of the verified archives, which the download path checks
 
 Each archive packs one top-level directory holding the binary and its native closure (vendored
 shared libraries, the musl loader tree). The whole directory becomes the package's `bin/`, because
@@ -35,6 +37,7 @@ ROOT_MANIFEST = REPO_ROOT / "cli-proxy" / "npm" / "package.json"
 ROOT_PACKAGE = "@xberg-io/xberg-cli"
 BIN_NAME = "xberg"
 SUMS_NAME = "cli-SHA256SUMS"
+CHECKSUMS_NAME = "cli-checksums.json"
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
 SUMS_LINE_RE = re.compile(r"([0-9a-fA-F]{64}) [ *]?(\S.*)")
 MAX_FILE_BYTES = 512 * 1024 * 1024
@@ -257,6 +260,7 @@ def package_all(
 
     built: list[str] = []
     skipped: list[str] = []
+    verified: dict[str, str] = {}
     for target in TARGETS:
         archive = archives / target.archive
         if not archive.is_file():
@@ -269,6 +273,7 @@ def package_all(
         if actual != expected:
             raise PackagingError(f"checksum mismatch for {target.archive} (expected {expected}, got {actual})")
         built.append(package_one(target, archive, version, base, out))
+        verified[target.archive] = actual
     if not built:
         raise PackagingError(f"no CLI archives found in {archives}; nothing to package")
 
@@ -277,6 +282,7 @@ def package_all(
     root_dir = out / "root"
     root_dir.mkdir()
     write_json(root_dir / "package.json", root)
+    write_json(root_dir / CHECKSUMS_NAME, {"tag": f"v{version}", "assets": verified})
     return built, skipped
 
 

@@ -2353,3 +2353,33 @@ fn should_end_only_the_outermost_list_with_a_blank_line_gh3577() {
 fn a_backslash_in_a_source_label_is_escaped() {
     assert_eq!(escape_djot_label(r"a\b"), r"a\\b");
 }
+
+#[test]
+fn an_alert_body_stays_inside_its_div() {
+    let mut b = InternalDocumentBuilder::new("markdown");
+    let alert = b.push_admonition("warning", None, None);
+    b.push_paragraph("Do not power off.", vec![], None, None);
+    b.close_admonition_blocks(alert);
+    b.push_paragraph("After.", vec![], None, None);
+
+    assert_eq!(
+        render_djot(&b.build()),
+        "::: warning\nDo not power off.\n:::\n\nAfter.\n"
+    );
+}
+
+#[test]
+fn a_nested_alert_closes_inside_the_longer_fence_of_its_parent() {
+    let mut b = InternalDocumentBuilder::new("markdown");
+    let outer = b.push_admonition("note", None, None);
+    b.push_paragraph("Outer.", vec![], None, None);
+    let inner = b.push_admonition("warning", None, None);
+    b.push_paragraph("Inner.", vec![], None, None);
+    b.close_admonition_blocks(inner);
+    b.close_admonition_blocks(outer);
+
+    assert_eq!(
+        render_djot(&b.build()),
+        ":::: note\nOuter.\n\n::: warning\nInner.\n:::\n::::\n"
+    );
+}

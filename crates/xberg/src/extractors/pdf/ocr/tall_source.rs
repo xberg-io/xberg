@@ -23,7 +23,9 @@ mod policy;
 // under `paddle_ocr`, which is when this re-export has no user. ~keep
 #[cfg(all(test, not(paddle_ocr)))]
 pub(super) use policy::unsupported_reason;
-pub(super) use policy::{Unrecovered, note_flat_structure, note_unrecovered, supports_for, unsupported_reason_for};
+pub(super) use policy::{
+    LAYOUT_IN_USE, Unrecovered, note_flat_structure, note_unrecovered, supports_for, unsupported_reason_for,
+};
 #[cfg(test)]
 #[path = "tall_source/geometry_tests.rs"]
 mod geometry_tests;
@@ -271,11 +273,8 @@ pub(super) async fn probe_anchored_occurrences(
         return Ok(());
     };
     use crate::core::config::OutputFormat;
-    let heading_only = match config.output_format {
-        OutputFormat::Plain => false,
-        OutputFormat::Markdown | OutputFormat::Html | OutputFormat::Djot | OutputFormat::DocTags => true,
-        _ => return Ok(()),
-    };
+    // Plain output takes every recovered word; a format with structure takes headings only. ~keep
+    let heading_only = config.output_format != OutputFormat::Plain;
     if selected.raw_ocr_source_frame.is_some()
         || !crate::plugins::registry::get_ocr_backend_registry()
             .read()
@@ -541,6 +540,8 @@ async fn recover(
         };
     };
     let mut config = ocr_config_with_page_rotation_hint(config, 0, Some(source.dpi), true, false, false).into_owned();
+    // A strip is a slice of an unturned scan and is never oriented on its own. ~keep
+    config.auto_rotate = config.auto_rotate.map(|_| false);
     crate::core::config::ocr::stamp_page_number_hint(&mut config, u32::try_from(attempt.page + 1).unwrap_or(u32::MAX));
     config.element_config = (!ink_rows.is_empty()).then_some(crate::types::OcrElementConfig {
         include_elements: true,

@@ -67,6 +67,10 @@ const MAX_PIECE_CHARS: usize = 3;
 /// longer than a piece.
 const MIN_LONG_TOKEN_SHARE_DIVISOR: usize = 4;
 
+/// The furthest below the highest piece of its line that a piece can stand, in font sizes. Printed lines
+/// stand at least one size apart.
+const MAX_PIECE_DRIFT_IN_EM: f32 = 0.5;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageMarginFractions {
     pub(crate) top: f32,
@@ -620,8 +624,13 @@ fn append_missing_widget_values(text: &mut String, widgets: &[(f64, String)]) {
 ///    are zero, or < half the measured height otherwise) yet the x-coordinate resets
 ///    significantly leftward — indicating a new y-group started mid-reading-order.
 ///
-/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed.
+/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed, unless most of the
+/// page is turned: see `is_mostly_turned`.
 fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    if is_mostly_turned(spans) {
+        return false;
+    }
+
     let mut disorder_count = 0;
     for window in spans.windows(2) {
         let prev = &window[0];
@@ -657,6 +666,23 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
     false
 }
 
+/// Whether more of the page's characters are turned than level. The rebuild orders strings by their
+/// page x and y, which is not the reading order of a turned string, so on such a page it mixes the
+/// labels into each other (#5117). The disorder count reads level strings only and says nothing
+/// about the turned ones. ~keep
+fn is_mostly_turned(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    let (mut level, mut turned) = (0, 0);
+    for span in spans {
+        let ink = span.text.chars().filter(|c| !c.is_whitespace()).count();
+        if is_unrotated(span) {
+            level += ink;
+        } else {
+            turned += ink;
+        }
+    }
+    turned > level
+}
+
 /// Whether the strings of a page are words. A producer that places each glyph or letter group on its
 /// own writes pieces of words, and hardly any token of such a page is longer than a piece; in prose
 /// most letters stand in longer words. The count is by token, because the span assembler joins level
@@ -671,6 +697,55 @@ fn strings_are_words(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
         }
     }
     long * MIN_LONG_TOKEN_SHARE_DIVISOR >= all
+}
+
+/// Puts the pieces of words of one printed line on one baseline, on a page that the plain pass rebuilds
+/// from positions. A producer that places each piece on its own can leave them a few points apart, and
+/// the structured path reads such a step as a new line. A page whose strings are words is left alone:
+/// there the step tells two strings that touch apart. A run of another size, such as a script, keeps its
+/// place, so the line takes the baseline that holds most of its characters: a raised run of the same size
+/// comes down to it and does not lift the line away from its scripts.
+pub(super) fn level_uneven_pieces(spans: &mut [xberg_native_pdf::layout::TextSpan]) {
+    if !is_fragmented_span_list(spans) || strings_are_words(spans) {
+        return;
+    }
+    let mut order: Vec<usize> = (0..spans.len())
+        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]))
+        .collect();
+    order.sort_by(|&a, &b| {
+        let by_size = spans[a].font_size.total_cmp(&spans[b].font_size);
+        by_size.then_with(|| spans[b].bbox.y.total_cmp(&spans[a].bbox.y))
+    });
+    let mut start = 0;
+    while let Some(&highest) = order.get(start) {
+        let (size, top) = (spans[highest].font_size, spans[highest].bbox.y);
+        let length = order[start..]
+            .iter()
+            .take_while(|&&index| {
+                spans[index].font_size == size && top - spans[index].bbox.y <= size * MAX_PIECE_DRIFT_IN_EM
+            })
+            .count()
+            .max(1);
+        let line = &order[start..start + length];
+        let baseline = commonest_baseline(spans, line);
+        for &index in line {
+            spans[index].bbox.y = baseline;
+        }
+        start += length;
+    }
+}
+
+/// The baseline that holds most characters of `line`, whose runs are ordered from the highest down; the
+/// highest of those that hold equally many.
+fn commonest_baseline(spans: &[xberg_native_pdf::layout::TextSpan], line: &[usize]) -> f32 {
+    let mut best = (0, spans[line[0]].bbox.y);
+    for runs in line.chunk_by(|&a, &b| spans[a].bbox.y == spans[b].bbox.y) {
+        let characters: usize = runs.iter().map(|&index| spans[index].text.chars().count()).sum();
+        if characters > best.0 {
+            best = (characters, spans[runs[0]].bbox.y);
+        }
+    }
+    best.1
 }
 
 /// A glyph-fragmented page's text, rebuilt from span positions with its line-wrap hyphens
@@ -5305,6 +5380,68 @@ mod tests {
             .to_string()
     }
 
+    /// Level letters far apart on one line count as disorder, but the rebuild cannot order the turned
+    /// labels of a map page that hold most of its characters (#5117).
+    #[test]
+    fn fragmentation_detection_leaves_a_mostly_turned_page_alone() {
+        let mut spans = Vec::new();
+        for y in [700.0, 600.0, 500.0] {
+            spans.push(span_with_width("O", 602.0, y + 1.0, 4.0, 5.5, 5.5));
+            spans.push(span_with_width("I60", 375.0, y, 18.0, 12.0, 12.0));
+        }
+        let label = |text: &str| {
+            let mut span = span_with_width(text, 279.0, 548.0, 20.0, 12.0, 12.0);
+            span.rotation_degrees = 61.0;
+            span
+        };
+        assert!(is_fragmented_span_list(&spans));
+
+        spans.extend(["C28", "U32", "U46", "I28"].map(label));
+        assert!(
+            is_fragmented_span_list(&spans),
+            "as many turned characters as level ones"
+        );
+
+        spans.push(label("A"));
+        assert!(!is_fragmented_span_list(&spans));
+    }
+
+    #[test]
+    fn uneven_pieces_of_one_line_take_one_baseline() {
+        let piece = |text: &str, x: f32, y: f32| span_with_width(text, x, y, 10.0, 9.0, 9.0);
+        let mut spans = vec![
+            piece("th", 80.0, 501.0),
+            piece("po", 40.0, 501.8),
+            piece("Cl", 0.0, 500.0),
+            piece("os", 10.0, 499.4),
+            span_with_width("2", 90.0, 498.0, 4.0, 6.0, 6.0),
+            piece("se", 40.0, 485.0),
+            piece("to", 0.0, 484.0),
+        ];
+        level_uneven_pieces(&mut spans);
+        let baselines: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
+        assert_eq!(baselines, [501.8, 501.8, 501.8, 501.8, 498.0, 485.0, 485.0]);
+    }
+
+    #[test]
+    fn a_raised_piece_comes_down_to_the_line_and_its_scripts() {
+        let piece = |text: &str, x: f32, y: f32| span_with_width(text, x, y, 10.0, 9.0, 9.0);
+        // Out of x order, so that the list reads as fragmented and is levelled at all. ~keep
+        let mut spans = vec![
+            piece("th", 20.0, 500.0),
+            piece("Cl", 0.0, 500.0),
+            piece("po", 40.0, 500.0),
+            piece("os", 10.0, 500.0),
+            piece("n", 90.0, 504.0),
+            span_with_width("2", 100.0, 498.0, 4.0, 6.0, 6.0),
+            piece("se", 40.0, 485.0),
+            piece("to", 0.0, 485.0),
+        ];
+        level_uneven_pieces(&mut spans);
+        let baselines: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
+        assert_eq!(baselines, [500.0, 500.0, 500.0, 500.0, 500.0, 498.0, 485.0, 485.0]);
+    }
+
     #[test]
     fn fragmented_rebuild_joins_touching_pieces_of_a_word() {
         let spans = vec![
@@ -6117,7 +6254,8 @@ mod tests {
         let mut spans = dense_two_column_spans();
         let band: Vec<usize> = (0..spans.len()).collect();
         for (index, span) in spans.iter_mut().enumerate() {
-            span.text = format!("שורה בטור של המסמך הזה {index}");
+            // Each column must average over 20 letters a line to classify as prose. ~keep
+            span.text = format!("שורה בטור הראשון של המסמך הזה {index}");
         }
         for row in 0..60 {
             let text = format!("a full width line of a page written left to right in English {row}");

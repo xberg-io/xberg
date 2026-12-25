@@ -6,7 +6,8 @@
 	"metadata": {
 		"description": "Jupyter notebook with executed MIME type outputs including text, HTML, markdown, and LaTeX representations",
 		"source": "pandoc-test-suite",
-		"size_category": "tiny"
+		"size_category": "tiny",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/ipynb/mime.out.txt",

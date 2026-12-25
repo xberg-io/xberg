@@ -1341,6 +1341,9 @@ impl RstExtractor {
         let bytes = raw.as_bytes();
         let len = bytes.len();
         let mut i = 0;
+        // Whether a marker can close does not depend on where its span opened, so after one search ~keep
+        // fails none is repeated: unmatched asterisks stay linear ~keep
+        let (mut bold_can_close, mut italic_can_close) = (true, true);
 
         while i < len {
             if bytes[i] == b':' && (i == 0 || !raw[..i].chars().next_back().is_some_and(char::is_alphanumeric)) {
@@ -1370,43 +1373,30 @@ impl RstExtractor {
                     }
                 }
             }
-            if i + 1 < len
-                && bytes[i] == b'*'
-                && bytes[i + 1] == b'*'
-                && let Some(end) = Self::find_closing_marker(raw, i + 2, "**")
+            let marker = match &bytes[i..] {
+                [b'*', b'*', ..] if bold_can_close => Some(("**", AnnotationKind::Bold)),
+                [b'*', next, ..] if *next != b'*' && italic_can_close => Some(("*", AnnotationKind::Italic)),
+                _ => None,
+            };
+            if let Some((marker, kind)) = marker
+                && Self::opens_emphasis(raw, i, marker.len())
             {
-                let inner = &raw[i + 2..end];
-                let start = out.len() as u32;
-                out.push_str(inner);
-                let end_off = out.len() as u32;
-                if start < end_off {
+                if let Some(end) = Self::find_emphasis_end(raw, i + marker.len(), marker) {
+                    let start = out.len() as u32;
+                    out.push_str(&raw[i + marker.len()..end]);
                     annotations.push(TextAnnotation {
                         start,
-                        end: end_off,
-                        kind: AnnotationKind::Bold,
+                        end: out.len() as u32,
+                        kind,
                     });
+                    i = end + marker.len();
+                    continue;
                 }
-                i = end + 2;
-                continue;
-            }
-            if bytes[i] == b'*'
-                && (i + 1 >= len || bytes[i + 1] != b'*')
-                && let Some(end) = Self::find_closing_marker(raw, i + 1, "*")
-                && (end + 1 >= len || bytes[end + 1] != b'*')
-            {
-                let inner = &raw[i + 1..end];
-                let start = out.len() as u32;
-                out.push_str(inner);
-                let end_off = out.len() as u32;
-                if start < end_off {
-                    annotations.push(TextAnnotation {
-                        start,
-                        end: end_off,
-                        kind: AnnotationKind::Italic,
-                    });
+                if marker.len() == 2 {
+                    bold_can_close = false;
+                } else {
+                    italic_can_close = false;
                 }
-                i = end + 1;
-                continue;
             }
             if i + 1 < len
                 && bytes[i] == b'`'
@@ -1440,12 +1430,17 @@ impl RstExtractor {
                     } else {
                         after_close + 1
                     };
+                    // An embedded address stands alone or after white space; `vector<int>` is a name ~keep
                     if let Some(angle_start) = inner.rfind('<')
-                        && let Some(angle_end) = inner.rfind('>')
-                        && angle_end > angle_start
+                        && inner.ends_with('>')
+                        && inner[..angle_start].chars().next_back().is_none_or(char::is_whitespace)
                     {
-                        let url = inner[angle_start + 1..angle_end].trim().to_string();
-                        let link_text = inner[..angle_start].trim();
+                        let url = inner[angle_start + 1..inner.len() - 1].trim().to_string();
+                        // Without a text of its own the reference shows the address ~keep
+                        let link_text = match inner[..angle_start].trim() {
+                            "" => url.trim_end_matches('_'),
+                            text => text,
+                        };
                         let start = out.len() as u32;
                         out.push_str(link_text);
                         let end_off = out.len() as u32;
@@ -1595,6 +1590,46 @@ impl RstExtractor {
         }
         let name = &before[start..];
         (!name.is_empty() && name.ends_with(char::is_alphanumeric)).then_some(name)
+    }
+
+    /// docutils' start-string rule for `*` and `**`: not inside a word or after a backslash, followed
+    /// by text, and not quoted, as the asterisk in `(*)` is. Anything else is a sign the page shows.
+    fn opens_emphasis(text: &str, at: usize, width: usize) -> bool {
+        let before = text[..at].chars().next_back();
+        let after = text[at + width..].chars().next();
+        let quoted = matches!(
+            (before, after),
+            (Some('('), Some(')'))
+                | (Some('['), Some(']'))
+                | (Some('{'), Some('}'))
+                | (Some('<'), Some('>'))
+                | (Some('"'), Some('"'))
+                | (Some('\''), Some('\''))
+                | (Some('\u{2018}'), Some('\u{2019}'))
+                | (Some('\u{201c}'), Some('\u{201d}'))
+                | (Some('\u{ab}'), Some('\u{bb}'))
+        );
+        !quoted
+            && !before.is_some_and(|c| c.is_alphanumeric() || c == '*' || c == '\\')
+            && after.is_some_and(|c| !c.is_whitespace() && c != '*')
+    }
+
+    /// The first `marker` from `from` that meets docutils' end-string rule: after text, not after a
+    /// backslash and not inside a word.
+    fn find_emphasis_end(text: &str, from: usize, marker: &str) -> Option<usize> {
+        let mut search = from;
+        while let Some(end) = Self::find_closing_marker(text, search, marker) {
+            let before = text[..end].chars().next_back();
+            let after = text[end + marker.len()..].chars().next();
+            if end > from
+                && !before.is_some_and(|c| c.is_whitespace() || c == '\\' || (marker == "*" && c == '*'))
+                && !after.is_some_and(|c| c.is_alphanumeric() || (marker == "*" && c == '*'))
+            {
+                return Some(end);
+            }
+            search = end + 1;
+        }
+        None
     }
 
     /// Find the position of a closing marker substring starting from `from`.
@@ -2313,8 +2348,9 @@ impl RstExtractor {
                 let is_citation = label.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
                     && !label.chars().all(|c| c.is_ascii_digit())
                     && !label.starts_with('#');
+                let (full_text, annotations) = Self::parse_inline_markup(&full_text, &references);
                 if is_citation {
-                    let idx = b.push_citation(&full_text, label, None);
+                    let idx = b.push_citation_with_annotations(&full_text, annotations, label, None);
                     // The other formats show a footnote; plain output shows the label in the text ~keep
                     let plain = format!("[{label}] {full_text}");
                     b.merge_attribute(
@@ -2323,7 +2359,7 @@ impl RstExtractor {
                         plain.trim_end(),
                     );
                 } else {
-                    b.push_footnote_definition(&full_text, label, None);
+                    b.push_footnote_definition_with_annotations(&full_text, annotations, label, None);
                 }
                 continue;
             }
@@ -4242,6 +4278,58 @@ Second paragraph.
             let lines = plain_lines(&rst);
             assert!(lines.iter().any(|line| line.contains("shownw")), "{rst:?} {lines:?}");
         }
+    }
+
+    #[test]
+    fn should_keep_the_asterisks_that_are_not_emphasis() {
+        for text in [
+            "2*2 = 4*1",
+            "p* < 0.05 and q* < 0.1",
+            "2**10 and 3**5",
+            "marked (*) and (*)",
+            "f(*args, **kwargs)",
+            "card **** **** 1234",
+            r"\*not emphasis\*",
+        ] {
+            let (parsed, annotations) = RstExtractor::parse_inline_markup(text, &RstReferences::default());
+            assert_eq!(parsed, text);
+            assert!(annotations.is_empty(), "{text}");
+        }
+        let (parsed, _) = RstExtractor::parse_inline_markup("*the 2*2 matrix* and **a**.", &RstReferences::default());
+        assert_eq!(parsed, "the 2*2 matrix and a.");
+    }
+
+    #[test]
+    fn should_keep_the_address_and_the_angle_brackets_of_a_reference_in_a_footnote() {
+        let rst = ".. [1] See `<https://x.example/a>`_ and `vector<int>`_.\n";
+        assert_eq!(plain_lines(rst), ["See https://x.example/a and vector<int>."]);
+    }
+
+    #[test]
+    fn should_read_the_inline_markup_of_a_footnote_and_a_citation() {
+        let rst = "Text [Ab]_ here.\n\n.. [Ab] **Note:** free from the OECD_.\n\n.. [1] See ``code``.\n\n\
+                   .. _OECD: https://x.example\n";
+        let doc = RstExtractor::build_internal_document(rst, false);
+        let definitions: Vec<&str> = doc
+            .elements
+            .iter()
+            .filter(|element| {
+                matches!(
+                    element.kind,
+                    crate::types::internal::ElementKind::Citation
+                        | crate::types::internal::ElementKind::FootnoteDefinition
+                )
+            })
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(definitions, ["Note: free from the OECD.", "See code."]);
+        assert!(plain_lines(rst).contains(&"[Ab] Note: free from the OECD.".to_string()));
+
+        let markdown = crate::rendering::render_markdown(&doc);
+        assert!(
+            markdown.contains("[^Ab]:\n    **Note:** free from the [OECD](https://x.example).\n"),
+            "{markdown}"
+        );
     }
 
     const BORDER: &str = "=======  =======\n";

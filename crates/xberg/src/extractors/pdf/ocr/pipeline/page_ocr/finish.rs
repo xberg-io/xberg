@@ -126,7 +126,7 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
             #[cfg(feature = "pdf")]
-            mut half_turned_pages,
+            mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -481,6 +481,12 @@ impl PageOcrContext<'_> {
         let standalone_image = content.is_none() && xobject_document.is_none();
         fill_unstructured_ocr_pages(&mut all_page_paragraphs, &refill_texts, &pages_text_claimed_by_tables);
 
+        #[cfg(feature = "pdf")]
+        let sideways_pages: Vec<Option<half_turn::QuarterTurn>> = page_turns
+            .iter()
+            .zip(&paragraph_rasters)
+            .map(|(&turn, &raster)| half_turn::QuarterTurn::new(turn, raster?))
+            .collect();
         // The structure pass below reads each page where its text is upright. ~keep
         #[cfg(feature = "pdf")]
         let heuristically_restructured_ocr_pages =
@@ -488,8 +494,40 @@ impl PageOcrContext<'_> {
              page_heights: &[f32],
              tables: &[crate::types::Table],
              config: &ExtractionConfig| {
-                half_turn::restructured_upright(pages, &half_turned_pages, tables, page_heights, |pages| {
-                    heuristically_restructured_ocr_pages(pages, page_heights, tables, config)
+                let half_turned: Vec<bool> = page_turns.iter().map(|&turn| turn == 180).collect();
+                half_turn::restructured_upright(pages, &half_turned, tables, page_heights, |pages| {
+                    half_turn::restructured_sideways_upright(
+                        pages,
+                        &sideways_pages,
+                        tables,
+                        page_heights,
+                        |pages, page_heights, turns| {
+                            if turns.iter().all(Option::is_none) {
+                                return heuristically_restructured_ocr_pages(pages, page_heights, tables, config);
+                            }
+                            // Tables keep every frame, so only the furniture pass reads upright. ~keep
+                            heuristically_restructured_ocr_pages_with_furniture_strip(
+                                pages,
+                                tables,
+                                config,
+                                |pages, filter| {
+                                    half_turn::with_quarter_turns_upright(
+                                        pages,
+                                        turns,
+                                        page_heights,
+                                        |pages, heights| {
+                                            crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
+                                                pages,
+                                                heights,
+                                                filter.include_headers,
+                                                filter.include_footers,
+                                            );
+                                        },
+                                    );
+                                },
+                            )
+                        },
+                    )
                 })
             };
         let (ocr_doc, mut raw_page_paragraphs) =
@@ -610,12 +648,24 @@ impl PageOcrContext<'_> {
                                 // always runs, or a scanned header stays in the body.
                                 let filter = config.content_filter.clone().unwrap_or_default();
                                 if filter.strip_repeating_text {
-                                    crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
+                                    let strip = |pages: &mut [Vec<crate::pdf::structure::types::PdfParagraph>],
+                                                 page_heights: &[f32]| {
+                                        crate::pdf::structure::pipeline::strip_repeating_text_from_pages(
+                                            pages,
+                                            page_heights,
+                                            filter.include_headers,
+                                            filter.include_footers,
+                                        );
+                                    };
+                                    #[cfg(feature = "pdf")]
+                                    half_turn::with_quarter_turns_upright(
                                         &mut fallback_pages,
+                                        &sideways_pages,
                                         &ocr_page_heights,
-                                        filter.include_headers,
-                                        filter.include_footers,
+                                        strip,
                                     );
+                                    #[cfg(not(feature = "pdf"))]
+                                    strip(&mut fallback_pages, &ocr_page_heights);
                                 }
                                 Some(crate::pdf::structure::assemble_internal_document(
                                     fallback_pages,
@@ -804,6 +854,9 @@ impl PageOcrContext<'_> {
                     ink_owned: native_ink_owned,
                     words_covered: complete_native_words,
                     placed_words: &native_placed_words,
+                    noisy_read: recognition_noise_verdicts
+                        .iter()
+                        .any(|verdict| verdict.page_index == 0 && verdict.low_confidence),
                 },
             )
         {

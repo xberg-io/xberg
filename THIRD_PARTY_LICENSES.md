@@ -11,7 +11,7 @@ native build scripts, the Dockerfiles, the OCR build scripts, the vendored sourc
 the pinned asset checksum manifests — so this file describes the release it ships with rather
 than a hand-maintained snapshot.
 
-It covers 15 non-Rust components and 865 Rust crates
+It covers 15 non-Rust components and 867 Rust crates
 resolved from 12 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
@@ -33,28 +33,23 @@ platforms). The Rust crate texts are collected from the same graphs `cargo deny`
 | Component | License | Version and provenance | License texts |
 | --- | --- | --- | --- |
 | Abseil C++ libraries, needed by the ONNX Runtime on Alpine (`abseil`) | Apache-2.0 | Alpine 3.24.3 package `abseil-cpp` | `T-074e6e32c86a` |
-| Abseil C++ libraries, needed by the ONNX Runtime on Alpine (`abseil`) | Apache-2.0 | Alpine edge package `abseil-cpp` | `T-074e6e32c86a` |
 | header-only subset compiled into the libwpd shim (`boost`) | BSL-1.0 | 1.90.0 — built from the vendored source archive | `T-84c6ef3ea9e3` |
 | DejaVu Sans and DejaVu Sans Bold (embedded PDF fonts) (`dejavu`) | Bitstream-Vera | embedded asset `crates/xberg-native-pdf/src/fonts/assets/DejaVuSans-Bold.ttf` at sha256 `0d977336a6d5fba3` | `T-a56b293d9135` |
 | DejaVu Sans and DejaVu Sans Bold (embedded PDF fonts) (`dejavu`) | Bitstream-Vera | embedded asset `crates/xberg-native-pdf/src/fonts/assets/DejaVuSans.ttf` at sha256 `abdc775b21b1bc47` | `T-a56b293d9135` |
 | Droid Sans Fallback (embedded CJK form font) (`droid-sans-fallback`) | Apache-2.0 | embedded asset `crates/xberg-native-pdf/src/fonts/assets/DroidSansFallbackFull.ttf` at sha256 `acb6440a713d880a` | `T-074e6e32c86a`, `T-5adcc08a7714` |
 | GCC runtime libraries libstdc++ and libgcc_s (GPL-3.0 with the GCC Runtime Library Exception) (`gcc-runtime`) | GPL-3.0-or-later WITH GCC-exception-3.1 | Alpine 3.24.3 package `libstdc++` | `T-7103d4f7f7e2`, `T-fb981668c18a` |
 | GCC runtime libraries libstdc++ and libgcc_s (GPL-3.0 with the GCC Runtime Library Exception) (`gcc-runtime`) | GPL-3.0-or-later WITH GCC-exception-3.1 | Alpine 3.24.3 package `libgcc` | `T-7103d4f7f7e2`, `T-fb981668c18a` |
-| GCC runtime libraries libstdc++ and libgcc_s (GPL-3.0 with the GCC Runtime Library Exception) (`gcc-runtime`) | GPL-3.0-or-later WITH GCC-exception-3.1 | Alpine edge package `libstdc++` | `T-7103d4f7f7e2`, `T-fb981668c18a` |
 | ICU Unicode libraries, needed by the ONNX Runtime on Alpine (`icu`) | Unicode-3.0 | Alpine 3.24.3 package `icu-libs` | `T-e55522d81edc` |
-| ICU Unicode libraries, needed by the ONNX Runtime on Alpine (`icu`) | Unicode-3.0 | Alpine edge package `icu-libs` | `T-e55522d81edc` |
 | image processing library used by Tesseract (`leptonica`) | BSD-2-Clause | 1.87.0 — [pinned source](https://codeload.github.com/DanBloomberg/leptonica/zip/13275a278eb55b5746e33f95fbf5a2c8f604b3ab) | `T-87829abb5bbb` |
 | document import framework used by libwpd (vendored source archive) (`librevenge`) | MPL-2.0 AND BSD-3-Clause | 0.0.7 — built from the vendored source archive | `T-71b25023cdd8`, `T-fab3dd6bdab2` |
 | WordPerfect parser (built from the vendored source archive) (`libwpd`) | MPL-2.0 | 0.10.3 — built from the vendored source archive | `T-fab3dd6bdab2` |
 | Noto Emoji (embedded emoji form font) (`noto-emoji`) | OFL-1.1 | embedded asset `crates/xberg-native-pdf/src/fonts/assets/NotoEmoji-Regular.ttf` at sha256 `415dc62903785741` | `T-5adcc08a7714`, `T-8eea8287e587` |
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | 1.32.0 — [pinned source](https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg) |  |
 | ONNX Runtime inference engine (`onnxruntime`) | MIT | Alpine 3.24.3 package `onnxruntime` |  |
-| ONNX Runtime inference engine (`onnxruntime`) | MIT | Alpine edge package `onnxruntime-dev` |  |
+| ONNX Runtime inference engine (`onnxruntime`) | MIT | Alpine 3.24.3 package `onnxruntime-dev` |  |
 | PDF rendering engine (`pdfium`) | BSD-3-Clause | 7678 — [pinned source](https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/7678/pdfium-linux-arm64.tgz) | `T-1fe9dea718fb` |
 | Protocol Buffers lite runtime, needed by the ONNX Runtime on Alpine (`protobuf`) | BSD-3-Clause | Alpine 3.24.3 package `libprotobuf-lite` | `T-02de69b64fc3`, `T-6e5e117324af` |
-| Protocol Buffers lite runtime, needed by the ONNX Runtime on Alpine (`protobuf`) | BSD-3-Clause | Alpine edge package `libprotobuf-lite` | `T-02de69b64fc3`, `T-6e5e117324af` |
 | RE2 regular expression library, needed by the ONNX Runtime on Alpine (`re2`) | BSD-3-Clause | Alpine 3.24.3 package `re2` | `T-6040cda75d90` |
-| RE2 regular expression library, needed by the ONNX Runtime on Alpine (`re2`) | BSD-3-Clause | Alpine edge package `re2` | `T-6040cda75d90` |
 | OCR engine (`tesseract`) | Apache-2.0 | 5.5.5 — [pinned source](https://codeload.github.com/tesseract-ocr/tesseract/zip/4292f6890aa86ef64eba32090358f40f69dd6d28) | `T-cfc7749b96f6` |
 | OCR engine (`tesseract`) | Apache-2.0 | Debian trixie-20261027-slim package `tesseract-ocr` | `T-cfc7749b96f6` |
 
@@ -101,7 +96,7 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
 - **Redistribution:** Microsoft's official NuGet packages at 1.32.0, and the
   official PyPI wheels the build falls back to, are pinned by
   SHA-256 in `scripts/ci/actions/setup-onnx-runtime/checksums.sha256`; the CLI image and the musl
-  builds install the distribution package from Alpine 3.24.3, Alpine edge instead, and the musl
+  builds install the distribution package from Alpine 3.24.3 instead, and the musl
   jars ship the libraries that package needs beside it (Abseil, Protocol Buffers lite, RE2, ICU,
   libstdc++ and libgcc_s, each in the table above). The upstream MIT text is reproduced below.
 
@@ -189,7 +184,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-865 crates from 12 shipped dependency graphs, 512 distinct license texts. Each crate
+867 crates from 12 shipped dependency graphs, 514 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.

@@ -97,7 +97,7 @@ import io.xberg.ChunkingConfig;
 import io.xberg.ExtractionConfig;
 
 var config = ExtractionConfig.builder()
-        .withChunking(ChunkingConfig.builder().withMaxCharacters(1000L).build())
+        .withChunking(ChunkingConfig.builder().withMaxSize(1000L).build())
         .build();
 
 var reader = XbergDocumentReader.builder()

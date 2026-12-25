@@ -125,7 +125,11 @@ mod xml {
 
     #[tokio::test]
     async fn should_fall_back_to_plain_text_for_invalid_xml() {
-        let doc = extract_bytes_document(UNTERMINATED_XML, "application/xml", &ExtractionConfig::default())
+        let plain = ExtractionConfig {
+            output_format: OutputFormat::Plain,
+            ..Default::default()
+        };
+        let doc = extract_bytes_document(UNTERMINATED_XML, "application/xml", &plain)
             .await
             .expect("lenient extraction must succeed");
         assert!(doc.content.contains("<a>text</root"), "got: {}", doc.content);
@@ -139,6 +143,33 @@ mod xml {
             .await
             .expect_err("strict extraction must fail");
         assert!(matches!(err, XbergError::Parsing { .. }), "got: {err:?}");
+    }
+
+    #[tokio::test]
+    async fn should_keep_rendered_fallback_content_within_max_content_size() {
+        for (output_format, expected, truncated) in [
+            (OutputFormat::Plain, "<root><a>text</root", false),
+            (OutputFormat::Markdown, r"\<root\>\<a\>text\<", true),
+        ] {
+            let config = ExtractionConfig {
+                security_limits: Some(SecurityLimits {
+                    max_content_size: UNTERMINATED_XML.len(),
+                    ..Default::default()
+                }),
+                output_format: output_format.clone(),
+                ..Default::default()
+            };
+            let doc = extract_bytes_document(UNTERMINATED_XML, "application/xml", &config)
+                .await
+                .expect("lenient extraction must succeed");
+            assert_eq!(doc.content, expected, "{output_format:?}");
+            assert_eq!(
+                has_fallback_warning(&doc, "max_content_size"),
+                truncated,
+                "{output_format:?}: {:?}",
+                doc.processing_warnings
+            );
+        }
     }
 
     fn svg_with_long_text(len: usize) -> Vec<u8> {

@@ -71,7 +71,10 @@ pub(crate) async fn try_replace_standalone(
         skip(original, StandaloneSkip::Config(reason));
         return Ok(false);
     }
-    let (Some(quality), Some(dpi)) = (RecognitionQuality::from_result(original), bounds.dpi()) else {
+    // A turned read cannot be compared with strips cut from the unturned picture. ~keep
+    let turned = crate::extractors::pdf::ocr::document::resolved_ocr_correction_degrees(&original.metadata)
+        .is_some_and(|angle| angle != 0);
+    let (false, Some(quality), Some(dpi)) = (turned, RecognitionQuality::from_result(original), bounds.dpi()) else {
         skip(original, StandaloneSkip::InsufficientReadEvidence);
         return Ok(false);
     };
@@ -123,6 +126,7 @@ pub(crate) async fn try_replace_standalone(
         return Ok(false);
     }
     apply_recovery(original, recovered, 0, strips);
+    super::note_flat_structure(original, config, 0);
     Ok(true)
 }
 
@@ -223,6 +227,8 @@ fn plan_source_strips(
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 fn strip_ocr_config(ocr: &OcrConfig, quality: &RecognitionQuality, dpi: f64) -> OcrConfig {
     let mut base = ocr.clone();
+    // A strip is a slice of an unturned picture and is never oriented on its own. ~keep
+    base.auto_rotate = base.auto_rotate.map(|_| false);
     base.tesseract_config.get_or_insert_with(Default::default).psm = Some(quality.psm);
     let mut strip = ocr_config_with_page_rotation_hint(&base, 0, Some(dpi), true, false, false).into_owned();
     strip.element_config = Some(crate::types::OcrElementConfig {

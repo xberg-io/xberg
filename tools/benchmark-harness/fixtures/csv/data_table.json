@@ -6,7 +6,8 @@
 	"metadata": {
 		"description": "csv test: data_table",
 		"source": "pandoc-generated",
-		"size_category": "small"
+		"size_category": "small",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/csv/data_table.txt",

@@ -32,7 +32,7 @@ resolver = "2"
 [workspace.package]
 version = "2.0.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 authors = [
   "Na'aman Hirschfeld <naaman@xberg.io>",
   "Tobias Perlstein <tobias@xberg.io>",

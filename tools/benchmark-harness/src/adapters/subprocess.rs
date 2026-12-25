@@ -16,6 +16,7 @@ mod ocr_args;
 mod process_exec;
 mod single_exec;
 mod support;
+pub(crate) use support::{error_to_error_kind, extractor_failure};
 #[cfg(test)]
 mod tests;
 mod warm_server;

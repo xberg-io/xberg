@@ -1125,3 +1125,19 @@ fn the_table_rule_applies_only_under_a_tenth_of_the_read() {
         );
     }
 }
+
+#[test]
+#[serial_test::serial]
+fn a_rotation_request_keeps_the_hidden_layer_probe() {
+    crate::plugins::ensure_ocr_backends_initialized();
+    for auto_rotate in [None, Some(false), Some(true)] {
+        let config = crate::ExtractionConfig {
+            ocr: Some(crate::OcrConfig {
+                auto_rotate,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(super::stock_backend(&config).is_some(), "{auto_rotate:?}");
+    }
+}

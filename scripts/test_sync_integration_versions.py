@@ -1,4 +1,8 @@
 import json
+import re
+
+import pytest
+from packaging.requirements import Requirement
 
 from scripts.sync_integration_versions import LAUNCHER_PIN_RE, helm_metadata_errors, mcp_metadata_errors, transform
 
@@ -171,3 +175,58 @@ def test_launcher_pin_rewrites_only_the_pinned_version_line() -> None:
     assert LAUNCHER_PIN_RE.sub(r"\g<1>1.5.0\g<3>", launcher, count=1) == (
         'LAUNCHER="${XBERG_LAUNCHER:-auto}"\nPINNED_VERSION="1.5.0"\n'
     )
+
+
+@pytest.mark.parametrize(
+    ("pin", "release", "expected"),
+    [
+        ("xberg>=1.1.3,<2", "2.0.0", "xberg>=2.0.0,<3"),
+        ("xberg>=1.1.3, <2.0", "2.0.0", "xberg>=2.0.0,<3"),
+        ("xberg>=2.0.0,<2", "2.0.0", "xberg>=2.0.0,<3"),
+        ("xberg>=1.1.3", "2.0.0", "xberg>=2.0.0,<3"),
+        ("xberg>=1.1.3,<2", "2.0.0rc1", "xberg>=2.0.0rc1,<3"),
+    ],
+)
+def test_python_dependency_sync_writes_a_satisfiable_range(
+    tmp_path,  # noqa: ANN001
+    monkeypatch,  # noqa: ANN001
+    pin: str,
+    release: str,
+    expected: str,
+) -> None:
+    import scripts.sync_integration_versions as sync
+
+    manifest = 'dependencies = ["langchain-xberg>=1.0,<2", "{}", "llama-index-core>=0.14.25,<0.15"]\n'
+    (tmp_path / "pyproject.toml").write_text(manifest.format(pin), encoding="utf-8")
+    monkeypatch.setattr(sync, "ROOT", tmp_path)
+
+    _, updated = transform("pyproject.toml", False, True, release, release)
+
+    assert updated == manifest.format(expected)
+    written = re.search(r'"(xberg>=[^"]+)"', updated)
+    assert written is not None
+    assert Requirement(written.group(1)).specifier.contains(release)
+
+
+def test_helm_guide_sync_rewrites_every_chart_version(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    import scripts.sync_integration_versions as sync
+
+    guide = """\
+helm install xberg oci://ghcr.io/xberg-io/charts/xberg --version {0}
+cosign verify \\
+  ghcr.io/xberg-io/charts/xberg:{0} \\
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify ghcr.io/xberg-io/xberg@<digest>
+  --version {0} \\
+Pull `ghcr.io/xberg-io/charts/xberg:{0}` with `--version {0}`.
+The tag is ghcr.io/xberg-io/charts/xberg:{0}.
+"""
+    path = tmp_path / sync.HELM_GUIDE
+    path.parent.mkdir(parents=True)
+    path.write_text(guide.format("1.2.5"), encoding="utf-8")
+    monkeypatch.setattr(sync, "ROOT", tmp_path)
+
+    _, updated = transform(sync.HELM_GUIDE, True, False, "2.0.0-rc.1", "2.0.0rc1")
+
+    assert updated == guide.format("2.0.0-rc.1")
+    assert sync.HELM_GUIDE in sync.VERSION_TARGETS

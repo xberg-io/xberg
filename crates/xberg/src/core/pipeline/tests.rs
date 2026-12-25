@@ -1887,6 +1887,7 @@ async fn test_run_pipeline_with_output_format_html() {
 async fn test_nfc_normalization_decomposes_to_composed() {
     let doc = make_doc("caf\u{0065}\u{0301}", "text/plain");
     let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
         postprocessor: Some(crate::core::config::PostProcessorConfig {
             enabled: false,
             ..Default::default()
@@ -1925,6 +1926,7 @@ async fn test_nfc_normalization_applies_to_page_content() {
     doc.mime_type = "text/plain".to_string();
     doc.push_element(InternalElement::text(ElementKind::Paragraph, "re\u{0301}sume\u{0301}", 0).with_page(1));
     let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
         postprocessor: Some(crate::core::config::PostProcessorConfig {
             enabled: false,
             ..Default::default()
@@ -1984,6 +1986,105 @@ async fn nfc_normalization_applies_to_the_kept_text_layer() {
     assert_eq!(pages[0].content, "r\u{00e9}sum\u{00e9}");
 }
 
+#[tokio::test]
+#[serial]
+#[cfg(feature = "quality")]
+async fn nfc_normalization_applies_to_every_rendered_format() {
+    for output_format in [OutputFormat::Markdown, OutputFormat::Djot] {
+        let config = ExtractionConfig {
+            output_format: output_format.clone(),
+            postprocessor: Some(crate::core::config::PostProcessorConfig {
+                enabled: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let processed = run_pipeline(make_doc("re\u{0301}sume\u{0301}", "text/plain"), &config)
+            .await
+            .unwrap();
+
+        assert_eq!(processed.content, "r\u{00e9}sum\u{00e9}\n", "{output_format:?}");
+    }
+    for output_format in [OutputFormat::Html, OutputFormat::Json] {
+        let config = ExtractionConfig {
+            output_format: output_format.clone(),
+            ..Default::default()
+        };
+
+        let processed = run_pipeline(make_doc("re\u{0301}sume\u{0301}", "text/plain"), &config)
+            .await
+            .unwrap();
+
+        assert!(
+            processed.content.contains("r\u{00e9}sum\u{00e9}"),
+            "{output_format:?}: {}",
+            processed.content
+        );
+        assert!(!processed.content.contains('\u{0301}'), "{output_format:?}");
+    }
+}
+
+#[tokio::test]
+#[serial]
+#[cfg(feature = "quality")]
+async fn nfc_normalization_keeps_the_bytes_of_a_link_target_in_markdown() {
+    let mut doc = make_doc("cafe\u{0301}", "text/plain");
+    doc.elements[0].annotations = vec![crate::types::builder::link(0, 6, "cafe\u{0301}.html", None)];
+
+    let processed = run_pipeline(doc, &ExtractionConfig::default()).await.unwrap();
+
+    assert_eq!(processed.content, "[caf\u{00e9}](cafe\u{0301}.html)\n");
+}
+
+#[test]
+#[cfg(feature = "quality")]
+fn nfc_keeps_every_byte_of_kept_spans_that_overlap() {
+    let kept = ["b e\u{0301}", "e\u{0301} c", "a e\u{0301} c d", "a e\u{0301} c d"].map(String::from);
+
+    let normalized = nfc_around(
+        "e\u{0301} a e\u{0301} c d e\u{0301} b e\u{0301} c e\u{0301}",
+        kept_matcher(&kept).as_ref(),
+    );
+
+    assert_eq!(normalized, "\u{00e9} a e\u{0301} c d \u{00e9} b e\u{0301} c \u{00e9}");
+}
+
+#[tokio::test]
+#[serial]
+#[cfg(feature = "quality")]
+async fn page_ranges_index_the_markdown_content_after_nfc_shortens_it() {
+    let config = ExtractionConfig {
+        pages: Some(crate::core::config::PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let processed = run_pipeline(three_page_doc_with_decomposed_page_two(), &config)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        processed.content,
+        "First page text\n\nSecond r\u{00e9}sum\u{00e9} and \u{03a9} text\n\nThird page text\n"
+    );
+    let boundaries = processed.metadata.pages.unwrap().boundaries.unwrap();
+    let ranged: Vec<_> = boundaries
+        .iter()
+        .map(|boundary| processed.content.get(boundary.byte_start..boundary.byte_end))
+        .collect();
+    assert_eq!(
+        ranged,
+        [
+            Some("First page text\n"),
+            Some("Second r\u{00e9}sum\u{00e9} and \u{03a9} text\n"),
+            Some("Third page text\n"),
+        ]
+    );
+}
+
 /// Pages 1 to 3 of a plain document; page 2 holds characters that NFC shortens (#2851).
 /// The boundary values are placeholders: the derivation step re-locates each page's text in the
 /// content, so the ranges that reach NFC are exact for the pre-NFC content.
@@ -2021,6 +2122,7 @@ fn three_page_doc_with_decomposed_page_two() -> InternalDocument {
 #[cfg(feature = "quality")]
 async fn page_ranges_index_the_content_after_nfc_shortens_it() {
     let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
         postprocessor: Some(crate::core::config::PostProcessorConfig {
             enabled: false,
             ..Default::default()
@@ -2122,7 +2224,7 @@ fn nfc_omits_a_page_range_that_was_not_on_a_character_boundary_and_says_so() {
     for (start, end) in [(0, 2), (0, 99)] {
         let mut result = result_with_one_range("e\u{0301}ab", start, end);
 
-        normalize_nfc(&mut result);
+        normalize_nfc(&mut result, &[]);
 
         assert_eq!(result.content, "\u{00e9}ab");
         assert!(
@@ -2138,7 +2240,7 @@ fn nfc_omits_a_page_range_that_was_not_on_a_character_boundary_and_says_so() {
 fn nfc_moves_a_page_range_past_the_text_it_shortened() {
     let mut result = result_with_one_range("e\u{0301}ab", 3, 5);
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let boundary = &result.metadata.pages.unwrap().boundaries.unwrap()[0];
     assert_eq!(result.content.get(boundary.byte_start..boundary.byte_end), Some("ab"));
@@ -2149,7 +2251,7 @@ fn nfc_moves_a_page_range_past_the_text_it_shortened() {
 fn nfc_leaves_the_page_ranges_of_content_it_did_not_change_as_they_were() {
     let mut result = result_with_one_range("ab", 0, 99);
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let boundary = &result.metadata.pages.unwrap().boundaries.unwrap()[0];
     assert_eq!((boundary.byte_start, boundary.byte_end), (0, 99));
@@ -2177,7 +2279,7 @@ fn nfc_moves_unordered_empty_and_touching_page_ranges() {
         range(5, 6, 5),
     ]);
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     assert_eq!(result.content, "\u{00e9}ab\n\u{00e9}");
     let boundaries = result.metadata.pages.unwrap().boundaries.unwrap();
@@ -2197,7 +2299,7 @@ fn nfc_leaves_the_page_ranges_of_a_rendered_output_to_the_rendering_step() {
     let mut result = result_with_one_range("e\u{0301}ab", 3, 5);
     result.formatted_content = Some("# rendered".to_string());
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &[]);
 
     let boundary = &result.metadata.pages.unwrap().boundaries.unwrap()[0];
     assert_eq!((boundary.byte_start, boundary.byte_end), (3, 5));
