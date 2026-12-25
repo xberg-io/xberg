@@ -2006,7 +2006,9 @@ mod tests {
             let read = call_tool(&open, None, call).await;
 
             assert_eq!(refused["error"]["message"], super::super::LOCAL_URI_INPUTS_DISABLED);
-            assert_eq!(read["result"]["structuredContent"]["results"][0]["content"], "hello");
+            let text = read["result"]["content"][0]["text"].as_str().expect("a text block");
+            let output: Value = serde_json::from_str(text).expect("the text block is JSON");
+            assert_eq!(output["results"][0]["content"], "hello\n", "{read}");
         }
 
         #[tokio::test]
