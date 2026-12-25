@@ -270,7 +270,8 @@ async fn should_slice_pages_tables_and_images_by_page_range_when_split_into_thre
         let expected_content = whole_pages
             .iter()
             .filter(|page| (start..=end).contains(&page.page_number))
-            .map(|page| page.content.as_str())
+            // A segment is a slice of the rendering, where a blank line stands between two pages.
+            .map(|page| page.content.trim_end())
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");

@@ -198,6 +198,7 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
         }
 
         let normalized = NormalizedPage::new(&page.content);
+        let floor = search_offset;
 
         let window_end = search_offset.saturating_add(unplaced.saturating_add(normalized.len()).saturating_mul(2));
         let window =
@@ -236,14 +237,10 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
         }
 
         if let (Some(line), Some(anchor)) = (first_line, anchor_in_window) {
-            let boundary = locate_by_first_line(
-                content,
-                line,
-                search_offset + anchor,
-                page.page_number,
-                &normalized,
-                &mut search_offset,
-            );
+            let anchor = search_offset + anchor;
+            let mut boundary =
+                locate_by_first_line(content, line, anchor, page.page_number, &normalized, &mut search_offset);
+            boundary.byte_start = start_at_leading_markers(content, floor, anchor, &page.content);
             unplaced = (boundary.byte_start + normalized.len()).saturating_sub(search_offset);
             located.push(Some(boundary));
             continue;
@@ -308,6 +305,32 @@ fn locate_by_first_line(
         byte_start,
         byte_end,
     }
+}
+
+/// Move `anchor`, where the first line of `page_text` with a letter or digit was found, back over the
+/// lines without one that the page starts with, such as a bare list marker. They belong to this
+/// page, and not to the page before it. The start never moves before `floor`.
+#[cfg(feature = "chunking")]
+fn start_at_leading_markers(content: &str, floor: usize, anchor: usize, page_text: &str) -> usize {
+    let markers: Vec<&str> = page_text
+        .lines()
+        .take_while(|line| !line.contains(char::is_alphanumeric))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let mut start = anchor;
+    for marker in markers.iter().rev() {
+        let line_start = content[floor..start]
+            .trim_end()
+            .strip_suffix(marker)
+            .filter(|before| before.is_empty() || before.ends_with('\n'))
+            .map(|before| floor + before.len());
+        match line_start {
+            Some(line_start) => start = line_start,
+            None => break,
+        }
+    }
+    start
 }
 
 /// Repair overlaps left by [`locate_by_first_line`]'s length estimate: walking
@@ -1695,7 +1718,7 @@ mod tests {
 
         let boundaries = recompute_boundaries_from_pages(content, &pages);
 
-        let second_start = content.find("Access").unwrap();
+        let second_start = content.rfind("- \n\nAccess").unwrap();
         assert_eq!(
             boundaries
                 .iter()
@@ -1703,6 +1726,22 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(1, 0, first.len()), (2, second_start, content.len())]
         );
+    }
+
+    #[test]
+    fn leading_markers_are_taken_only_from_their_own_lines_after_the_page_before() {
+        let content = "one -\n\n- \n\n*\n\ntwo";
+        let two = content.find("two").unwrap();
+        let start = |floor, page| start_at_leading_markers(content, floor, two, page);
+
+        assert_eq!(start(0, "-\n\n*\n\ntwo"), content.find("- ").unwrap());
+        assert_eq!(start(0, "*\n\ntwo"), content.find('*').unwrap());
+        assert_eq!(start(0, "-\n\n-\n\n*\n\ntwo"), content.find("- ").unwrap());
+        assert_eq!(
+            start(content.find('*').unwrap(), "-\n\n*\n\ntwo"),
+            content.find('*').unwrap()
+        );
+        assert_eq!(start(0, "two"), two);
     }
 
     /// A page that follows more than the slack of text that belongs to no page is still found.
