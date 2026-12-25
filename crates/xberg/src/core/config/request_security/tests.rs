@@ -142,8 +142,6 @@ const OPERATOR_OWNED_FIELDS: &[&str] = &[
     "/layout/acceleration/provider",
     "/layout/acceleration/device_id",
     "/cache_namespace",
-    "/concurrency/max_threads",
-    "/concurrency/max_concurrent_ocr",
 ];
 
 /// LLM settings, besides the credential and transport ones, that only the operator sets.
