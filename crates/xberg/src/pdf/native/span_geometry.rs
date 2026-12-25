@@ -112,14 +112,10 @@ pub(crate) fn is_script_of(base: &TextSpan, script: &TextSpan) -> bool {
         && (script.text_rise.abs() >= 0.10 || (script.bbox.y - base.bbox.y).abs() >= base.font_size * 0.1)
 }
 
-/// Whether a seam of the fragmented rebuild keeps the line's word-gap test, half the line's largest
-/// font size, instead of the right span's own size: a script on its symbol, or a CJK seam character
-/// on either side. A script joins at gaps that are wide in its own size. Han and kana mark no word
-/// with a gap; Korean separates words with spaces, but Hangul keeps the line's test too, so that its
-/// reading stays as at the base. ~keep
-pub(crate) fn keeps_line_word_gap(prev: &TextSpan, span: &TextSpan) -> bool {
-    is_script_of(prev, span)
-        || prev.text.chars().next_back().is_some_and(is_cjk_seam_char)
+/// Whether a seam has a CJK character on either side. Han and kana mark no word with a gap; Korean
+/// separates words with spaces, but Hangul keeps the line's test too, half its largest font size. ~keep
+pub(crate) fn is_beside_cjk(prev: &TextSpan, span: &TextSpan) -> bool {
+    prev.text.chars().next_back().is_some_and(is_cjk_seam_char)
         || span.text.chars().next().is_some_and(is_cjk_seam_char)
 }
 

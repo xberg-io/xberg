@@ -1,9 +1,14 @@
-use super::{AddedWord, BoxBounds, LineChange, NewLine, ReplacedWord, TableCellLocation, TextLine, table_bounds};
+use super::{
+    AddedWord, BoxBounds, LineChange, NewLine, ReplacedWord, TableCellLocation, TextLine, line_center_inside,
+    table_bounds,
+};
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox};
-use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel};
+use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementLevel, Table};
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub(super) fn apply_changes(
     primary: &mut ExtractedDocument,
@@ -350,26 +355,27 @@ fn apply_internal_changes(
     new_lines: &[NewLine],
 ) {
     let original_content = primary.content.clone();
+    let tables = primary.tables.clone();
     let render_matches = primary
         .ocr_internal_document
         .as_ref()
         .is_some_and(|doc| crate::rendering::render_plain(doc) == original_content);
     if let Some(mut doc) = primary.ocr_internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.ocr_internal_document = Some(doc);
     }
     if let Some(mut doc) = primary.internal_document.take() {
-        update_internal_document(&mut doc, primary_lines, changes, new_lines);
+        update_internal_document(&mut doc, primary_lines, changes, new_lines, &tables);
         if render_matches {
             primary.content = crate::rendering::render_plain(&doc);
         }
         primary.internal_document = Some(doc);
     }
     if !render_matches {
-        update_content_text(&mut primary.content, primary_lines, changes, new_lines);
+        update_content_text(&mut primary.content, primary_lines, changes, new_lines, &tables);
     }
 }
 
@@ -378,6 +384,7 @@ fn update_internal_document(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    tables: &[Arc<Table>],
 ) {
     let mut remaining: Vec<usize> = (0..changes.len()).collect();
     for element in &mut doc.elements {
@@ -419,8 +426,10 @@ fn update_internal_document(
             element.text = lines.join("\n");
         }
     }
+    let mut unplaced = Vec::new();
     for index in remaining {
         let change = &changes[index];
+        let mut placed = false;
         for element in &mut doc.elements {
             if element
                 .text
@@ -439,11 +448,103 @@ fn update_internal_document(
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
+                placed = true;
                 break;
             }
         }
+        if !placed {
+            unplaced.push(change);
+        }
     }
-    insert_internal_new_lines(doc, primary_lines, changes, new_lines);
+    let text = doc.elements.iter().map(|element| element.text.as_str());
+    let text = text.collect::<Vec<_>>().join("\n");
+    let holds = |line| resolve_line_anchor(doc, primary_lines, changes, line).is_some();
+    let new_lines = with_missing_lines(new_lines, &text, &unplaced, primary_lines, tables, holds);
+    insert_internal_new_lines(doc, primary_lines, changes, &new_lines);
+}
+
+fn words_in(text: &str) -> Vec<String> {
+    text.split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+fn word_counts<'a>(texts: impl Iterator<Item = &'a str>) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for word in texts.flat_map(words_in) {
+        *counts.entry(word).or_insert(0) += 1;
+    }
+    counts
+}
+
+/// Whether a table of the read holds the middle of `bounds`. The backend takes such a line out of the text
+/// and prints it in the table.
+fn in_a_table(bounds: &BoxBounds, tables: &[Arc<Table>]) -> bool {
+    tables
+        .iter()
+        .filter_map(|table| table_bounds(table))
+        .any(|table| line_center_inside(table, bounds))
+}
+
+/// `new_lines`, and each changed line that the elements of the read hold and `text` does not, in page order.
+/// The noise filter takes a line out of the text only, so such a change has no line to replace. A line counts
+/// as missing when most of its words are and `text` does not hold its letters and digits in one run. In doubt
+/// it stays out: a line that `text` holds in another shape does not print two times. Rows of a table print in
+/// the table, so their words do not count. A line inside a table stays with its table, and so does a line
+/// matched to a cell of a table with no box.
+fn with_missing_lines<'a>(
+    new_lines: &'a [NewLine],
+    text: &str,
+    unplaced: &[&LineChange],
+    primary_lines: &[TextLine],
+    tables: &[Arc<Table>],
+    holds: impl Fn(usize) -> bool,
+) -> Cow<'a, [NewLine]> {
+    let shown = word_counts(std::iter::once(text));
+    let outside = primary_lines.iter().filter(|line| !in_a_table(&line.bounds, tables));
+    let mut short = word_counts(outside.map(|line| line.original_text.as_str()));
+    for (word, count) in &mut short {
+        *count = count.saturating_sub(shown.get(word).copied().unwrap_or(0));
+    }
+    let shown_run = words_in(text).concat();
+    let mut lines = Cow::Borrowed(new_lines);
+    for change in unplaced {
+        if change
+            .table_cell
+            .as_ref()
+            .is_some_and(|cell| cell.table_bounds.is_none())
+            || in_a_table(&change.bounds, tables)
+            || shown_run.contains(&words_in(&change.old_text).concat())
+        {
+            continue;
+        }
+        let words = words_in(&change.old_text);
+        let mut left = short.clone();
+        let mut missing = 0;
+        for word in &words {
+            if let Some(count) = left.get_mut(word).filter(|count| **count > 0) {
+                *count -= 1;
+                missing += 1;
+            }
+        }
+        if missing * 2 <= words.len() {
+            continue;
+        }
+        short = left;
+        lines.to_mut().push(NewLine {
+            candidate_index: 0,
+            text: change.new_text.clone(),
+            bounds: change.bounds,
+            words: change.added_words.clone(),
+            after_line: (0..change.line_index).rev().find(|line| holds(*line)),
+            before_line: (change.line_index + 1..primary_lines.len()).find(|line| holds(*line)),
+        });
+    }
+    if let Cow::Owned(all) = &mut lines {
+        all.sort_by(|left, right| left.bounds.top.total_cmp(&right.bounds.top));
+    }
+    lines
 }
 
 fn updated_line_text<'a>(line_index: usize, primary_lines: &'a [TextLine], changes: &'a [LineChange]) -> &'a str {
@@ -831,9 +932,11 @@ fn update_content_text(
     primary_lines: &[TextLine],
     changes: &[LineChange],
     new_lines: &[NewLine],
+    tables: &[Arc<Table>],
 ) {
     let mut lines: Vec<String> = content.split('\n').map(str::to_owned).collect();
     let positions = content_line_positions(&lines, primary_lines);
+    let mut unplaced = Vec::new();
     for change in changes {
         if let Some(index) = positions.get(change.line_index).copied().flatten() {
             lines[index] = change.new_text.clone();
@@ -842,10 +945,17 @@ fn update_content_text(
             .position(|line| line.trim_end() == change.old_text.trim_end())
         {
             lines[index] = change.new_text.clone();
+        } else {
+            unplaced.push(change);
         }
     }
+    let holds = |line: usize| {
+        let expected = updated_line_text(line, primary_lines, changes).trim_end();
+        positions.get(line).copied().flatten().is_some() || lines.iter().any(|kept| kept.trim_end() == expected)
+    };
+    let new_lines = with_missing_lines(new_lines, &lines.join("\n"), &unplaced, primary_lines, tables, holds);
     let mut insertions: Vec<(usize, &NewLine)> = Vec::new();
-    for new_line in new_lines {
+    for new_line in new_lines.iter() {
         let after = new_line.after_line.and_then(|line_index| {
             positions
                 .get(line_index)
@@ -869,6 +979,7 @@ fn update_content_text(
         let position = after.or(before).unwrap_or(lines.len());
         insertions.push((position, new_line));
     }
+    insertions.sort_by_key(|(position, _)| *position);
     for (offset, (position, new_line)) in insertions.into_iter().enumerate() {
         let position = (position + offset).min(lines.len());
         lines.insert(position, new_line.text.clone());

@@ -1171,7 +1171,6 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
     ))]
     let (extraction, placement) = crate::extraction::image_ocr::pdf_gap::capture(
         is_builtin
-            && pages.is_none()
             && mime_type == "application/pdf"
             && (crate::extraction::image_ocr::pdf_gap::eligible(config) || config.runs_ocr_on_embedded_images()),
         extraction,
