@@ -36,8 +36,8 @@ fn assert_first_number(page: Page, column: &[(i32, String)], joins: bool) {
 fn a_layout_line_number_more_than_a_point_off_the_edge_of_the_column_does_not_join_it() {
     let column = full_column();
     let mut page = numbered_page(&column);
-    // The 1 stands 2.5 points to the right of the other numbers of one digit.
-    page.lines[0].x += 2;
+    // The 1 stands 1.5 points to the right of the other numbers of one digit.
+    page.lines[0].x += 1;
     page.lines[0].state = "1 0 0 1 0.5 0 cm";
     assert_first_number(page, &column, false);
 }
@@ -56,16 +56,29 @@ fn a_layout_line_number_a_fifth_of_a_row_off_its_place_joins_the_column() {
     assert_first_number(numbered_page(&column), &column, true);
 }
 
-#[test]
-fn layout_words_between_the_rows_are_not_beside_a_line_number() {
-    let column = full_column();
-    let mut page = numbered_page(&column);
+/// The page of `column` with layout words that start `below` points under the rows of the numbers 2 to 9.
+fn words_under_rows(column: &[(i32, String)], below: i32) -> Page {
+    let mut page = numbered_page(column);
     for (row, _) in &column[1..9] {
         let words = "Marlowe Finch Reporting";
         page.lines
-            .push(cell_at(page.media_box, 0, Some(LAYOUT), row + 13, 120, words));
+            .push(cell_at(page.media_box, 0, Some(LAYOUT), row + below, 340, words));
     }
-    assert_first_number(page, &column, true);
+    page
+}
+
+#[test]
+fn layout_words_that_barely_reach_the_rows_are_not_beside_a_line_number() {
+    let column = full_column();
+    // The words overlap the rows by less than a third of the height.
+    assert_first_number(words_under_rows(&column, 8), &column, true);
+}
+
+#[test]
+fn layout_words_that_reach_past_a_third_of_the_rows_are_beside_a_line_number() {
+    let column = full_column();
+    // The words overlap the rows by more than a third and less than a half of the height.
+    assert_first_number(words_under_rows(&column, 6), &column, false);
 }
 
 #[test]
