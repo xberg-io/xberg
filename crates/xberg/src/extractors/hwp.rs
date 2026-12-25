@@ -215,29 +215,31 @@ fn apply_char_shapes(text: &str, runs: &[(u32, u16)], char_shapes: &[CharShape])
         let end = sorted_runs.get(i + 1).map_or(text.len(), |next| next.0 as usize);
         let (start_byte, end_byte) = ((start as usize).min(text.len()), end.min(text.len()));
 
-        if let Some(shape) = char_shapes.get(shape_idx as usize) {
-            if start_byte < end_byte && text.is_char_boundary(start_byte) && text.is_char_boundary(end_byte) {
-                if shape.bold {
-                    annotations.push(TextAnnotation {
-                        start: start_byte as u32,
-                        end: end_byte as u32,
-                        kind: AnnotationKind::Bold,
-                    });
-                }
-                if shape.italic {
-                    annotations.push(TextAnnotation {
-                        start: start_byte as u32,
-                        end: end_byte as u32,
-                        kind: AnnotationKind::Italic,
-                    });
-                }
-                if shape.underline {
-                    annotations.push(TextAnnotation {
-                        start: start_byte as u32,
-                        end: end_byte as u32,
-                        kind: AnnotationKind::Underline,
-                    });
-                }
+        if let Some(shape) = char_shapes.get(shape_idx as usize)
+            && start_byte < end_byte
+            && text.is_char_boundary(start_byte)
+            && text.is_char_boundary(end_byte)
+        {
+            if shape.bold {
+                annotations.push(TextAnnotation {
+                    start: start_byte as u32,
+                    end: end_byte as u32,
+                    kind: AnnotationKind::Bold,
+                });
+            }
+            if shape.italic {
+                annotations.push(TextAnnotation {
+                    start: start_byte as u32,
+                    end: end_byte as u32,
+                    kind: AnnotationKind::Italic,
+                });
+            }
+            if shape.underline {
+                annotations.push(TextAnnotation {
+                    start: start_byte as u32,
+                    end: end_byte as u32,
+                    kind: AnnotationKind::Underline,
+                });
             }
         }
     }

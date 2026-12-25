@@ -22,12 +22,16 @@ pub(super) fn extract_xlsx_office_metadata_from_file(
     extract_xlsx_office_metadata_from_archive(&mut Package::open(file, limits)?)
 }
 
+/// The office metadata of an archive, if it could be read, and the archive itself.
+#[cfg(feature = "office")]
+type MetadataAndArchive<R> = (Option<HashMap<String, String>>, zip::ZipArchive<R>);
+
 /// The office metadata of an already validated archive, which is handed back to the caller.
 #[cfg(feature = "office")]
 pub(super) fn extract_validated_xlsx_office_metadata<R: Read + Seek>(
     archive: zip::ZipArchive<R>,
     limits: &SecurityLimits,
-) -> Result<(Option<HashMap<String, String>>, zip::ZipArchive<R>)> {
+) -> Result<MetadataAndArchive<R>> {
     let mut package = Package::validated(archive, limits);
     let metadata = optional(extract_xlsx_office_metadata_from_archive(&mut package))?;
     Ok((metadata, package.into_archive()))

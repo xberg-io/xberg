@@ -162,7 +162,7 @@ impl<'a> AsciiDocParser<'a> {
         };
         for (key, value) in &self.attributes {
             metadata.additional.insert(
-                Cow::Owned([crate::types::metadata_keys::ASCIIDOC_PREFIX, &key].concat()),
+                Cow::Owned([crate::types::metadata_keys::ASCIIDOC_PREFIX, key].concat()),
                 serde_json::json!(value),
             );
         }

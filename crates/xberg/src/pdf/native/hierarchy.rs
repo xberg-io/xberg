@@ -2574,10 +2574,8 @@ fn walk_struct_kids(
                 walk_struct_elem(doc, item, pages, inherited_page, by_page, walk, depth + 1);
             }
         }
-        resolved @ xberg_native_pdf::object::Object::Dictionary(_) => {
-            if walk.charge() {
-                walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, walk, depth + 1);
-            }
+        resolved @ xberg_native_pdf::object::Object::Dictionary(_) if walk.charge() => {
+            walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, walk, depth + 1);
         }
         _ => {}
     }

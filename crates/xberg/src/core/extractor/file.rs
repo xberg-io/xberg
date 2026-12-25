@@ -1444,10 +1444,11 @@ mod issue_217_fallback_tests {
         }
     }
 
+    /// Name, priority and outcome of a scripted extractor.
+    type ScriptedEntry = (&'static str, i32, fn() -> Result<ExtractedDocument>);
+
     /// Extracts an in-memory payload through a local registry holding the two scripted extractors.
-    async fn extract_bytes_through(
-        extractors: [(&'static str, i32, fn() -> Result<ExtractedDocument>); 2],
-    ) -> Result<ExtractedDocument> {
+    async fn extract_bytes_through(extractors: [ScriptedEntry; 2]) -> Result<ExtractedDocument> {
         let mut registry = DocumentExtractorRegistry::new();
         for (name, priority, outcome) in extractors {
             registry

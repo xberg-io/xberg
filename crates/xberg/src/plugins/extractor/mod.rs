@@ -494,14 +494,14 @@ mod tests {
 
         clear_document_extractors().unwrap();
         register_document_extractor(mock()).unwrap();
-        assert_eq!(list_document_extractors().unwrap(), [name.clone()]);
+        assert_eq!(list_document_extractors().unwrap(), std::slice::from_ref(&name));
 
         unregister_document_extractor(&name).unwrap();
         unregister_document_extractor(&name).unwrap();
         assert_eq!(list_document_extractors().unwrap(), Vec::<String>::new());
 
         assert!(!replace_document_extractor(mock()).unwrap());
-        assert_eq!(list_document_extractors().unwrap(), [name.clone()]);
+        assert_eq!(list_document_extractors().unwrap(), std::slice::from_ref(&name));
     }
 
     /// Exercises register/list/clear against a *local* registry instance instead of the

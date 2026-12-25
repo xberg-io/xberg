@@ -95,10 +95,7 @@ fn natural_path_order(a: &str, b: &str) -> Ordering {
     }
 
     let (mut left, mut right) = (a, b);
-    loop {
-        let (Some(x), Some(y)) = (left.chars().next(), right.chars().next()) else {
-            break;
-        };
+    while let (Some(x), Some(y)) = (left.chars().next(), right.chars().next()) {
         if x.is_ascii_digit() && y.is_ascii_digit() {
             let (left_run, left_rest) = split_digits(left);
             let (right_run, right_rest) = split_digits(right);

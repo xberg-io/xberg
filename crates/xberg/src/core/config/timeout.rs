@@ -103,7 +103,8 @@ mod tests {
 
     #[test]
     fn every_limit_is_accepted_at_seven_days_and_rejected_above() {
-        let seconds: &[(&str, fn(u64) -> Value)] = &[
+        type ConfigWithLimit = fn(u64) -> Value;
+        let seconds: &[(&str, ConfigWithLimit)] = &[
             ("extraction_timeout_secs", |n| json!({"extraction_timeout_secs": n})),
             (
                 "chunking.embedding.embed_timeout_secs",

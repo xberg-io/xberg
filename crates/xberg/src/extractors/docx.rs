@@ -1675,7 +1675,7 @@ impl DocxExtractor {
                     image_index,
                     page_number: None,
                 },
-                Some(image.path.as_str()).filter(|_| extract_image_data),
+                extract_image_data.then_some(image.path.as_str()),
                 &mut read_members,
                 &limits,
                 &mut internal_doc.processing_warnings,

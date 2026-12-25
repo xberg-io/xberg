@@ -44,7 +44,8 @@ fn cache_version_tag_is_public() {
 
 #[test]
 fn rrf_fuse_is_at_the_root_in_every_build() {
-    let _: fn(&[&[usize]], f64) -> xberg::Result<Vec<(usize, f64)>> = xberg::rrf_fuse;
+    type RankedScores = Vec<(usize, f64)>;
+    let _: fn(&[&[usize]], f64) -> xberg::Result<RankedScores> = xberg::rrf_fuse;
 }
 
 #[test]
@@ -588,10 +589,9 @@ fn embed_role_is_at_the_root_and_in_core_config() {
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
 #[test]
 fn embed_texts_takes_a_role() {
-    let _: fn(&[String], &xberg::EmbeddingConfig, xberg::EmbedRole) -> xberg::Result<Vec<Vec<f32>>> =
-        xberg::embed_texts;
-    let _: fn(&[String], &xberg::EmbeddingConfig, xberg::EmbedRole) -> xberg::Result<Vec<Vec<f32>>> =
-        xberg::embeddings::embed_texts;
+    type EmbedTexts = fn(&[String], &xberg::EmbeddingConfig, xberg::EmbedRole) -> xberg::Result<Vec<Vec<f32>>>;
+    let _: EmbedTexts = xberg::embed_texts;
+    let _: EmbedTexts = xberg::embeddings::embed_texts;
     // A function item's type name is the path of its definition, so a root wrapper would differ. ~keep
     assert_eq!(
         std::any::type_name_of_val(&xberg::embed_texts),

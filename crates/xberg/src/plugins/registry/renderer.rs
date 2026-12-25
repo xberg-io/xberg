@@ -505,7 +505,7 @@ impl RendererRegistry {
             .get(name)
             .or_else(|| BUILTINS.renderers.get(name))
             .and_then(|entry| entry.internal.as_deref())
-            .is_some_and(|renderer| question(renderer))
+            .is_some_and(question)
     }
 
     /// What the renderer `name` keeps, or `None` when no renderer has that name.
@@ -1100,15 +1100,15 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let mut markdown = vec!["markdown"];
-        #[allow(unused_mut)]
-        let mut from_markdown: Vec<&str> = Vec::new();
-        #[cfg(feature = "office")]
-        from_markdown.push("docx");
-        #[cfg(feature = "pdf")]
-        from_markdown.push("pdf");
-        markdown.extend(&from_markdown);
+        let from_markdown: &[&str] = &[
+            #[cfg(feature = "office")]
+            "docx",
+            #[cfg(feature = "pdf")]
+            "pdf",
+        ];
+        markdown.extend(from_markdown);
         let mut structure = vec!["markdown", "html", "djot", "doctags"];
-        structure.extend(&from_markdown);
+        structure.extend(from_markdown);
 
         for cleared in [false, true] {
             if cleared {

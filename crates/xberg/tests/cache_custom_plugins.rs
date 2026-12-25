@@ -332,7 +332,8 @@ async fn a_registration_undone_during_a_batch_keeps_the_result_out_of_the_cache(
 #[tokio::test]
 #[serial]
 async fn a_plugin_registered_and_removed_during_extraction_keeps_the_result_out_of_the_cache() {
-    let registrations: [(&str, fn() -> Result<()>); 3] = [
+    type Registration = (&'static str, fn() -> Result<()>);
+    let registrations: [Registration; 3] = [
         ("extractor", || {
             register_document_extractor(Arc::new(UnusedExtractor))?;
             unregister_document_extractor(EXTRACTOR)
