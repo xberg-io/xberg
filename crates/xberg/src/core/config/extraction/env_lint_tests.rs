@@ -522,14 +522,16 @@ fn should_document_every_variable_in_the_reference() {
     let reference = std::fs::read_to_string(path).expect("the environment variable reference");
     let headings: std::collections::BTreeSet<&str> =
         reference.lines().filter_map(|line| line.strip_prefix("### ")).collect();
-    let read: std::collections::BTreeSet<&str> = [include_str!("env.rs"), include_str!("../../server_config/env.rs")]
-        .into_iter()
-        .flat_map(|source| source.split("std::env::var(\"").skip(1))
+    // The server variables are named by constants and read through a lookup function. ~keep
+    let read: std::collections::BTreeSet<&str> = include_str!("env.rs")
+        .split("std::env::var(\"")
+        .skip(1)
+        .chain(include_str!("../../server_config/env.rs").split(": &str = \"").skip(1))
         .filter_map(|rest| rest.split('"').next())
         .filter(|name| name.starts_with("XBERG_"))
         .collect();
 
-    assert_eq!(read.len(), 27);
+    assert_eq!(read.len(), 40);
     let undocumented: Vec<&&str> = read.difference(&headings).collect();
     assert!(undocumented.is_empty(), "no `### NAME` heading for {undocumented:?}");
 }
