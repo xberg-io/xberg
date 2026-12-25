@@ -2465,6 +2465,20 @@ fn metadata_entries_and_admonition_titles_are_written_as_literal_text() {
 }
 
 #[test]
+fn an_alert_body_stays_inside_its_div() {
+    let mut b = InternalDocumentBuilder::new("markdown");
+    let alert = b.push_admonition("warning", None, None);
+    b.push_paragraph("Do not power off.", vec![], None, None);
+    b.close_admonition_blocks(alert);
+    b.push_paragraph("After.", vec![], None, None);
+
+    assert_eq!(
+        render_djot(&b.build()),
+        "::: warning\nDo not power off.\n:::\n\nAfter.\n"
+    );
+}
+
+#[test]
 fn annotation_author_and_text_stay_on_their_bullet() {
     let annotation = crate::types::annotations::PdfAnnotation {
         annotation_type: crate::types::annotations::PdfAnnotationType::Text,
@@ -2563,4 +2577,20 @@ fn a_safe_link_and_plain_braces_keep_their_bytes() {
     let mut b = InternalDocumentBuilder::new("test");
     b.push_paragraph(source, vec![], None, None);
     assert_eq!(render_djot(&b.build()), format!("{source}\n"));
+}
+
+#[test]
+fn a_nested_alert_closes_inside_the_longer_fence_of_its_parent() {
+    let mut b = InternalDocumentBuilder::new("markdown");
+    let outer = b.push_admonition("note", None, None);
+    b.push_paragraph("Outer.", vec![], None, None);
+    let inner = b.push_admonition("warning", None, None);
+    b.push_paragraph("Inner.", vec![], None, None);
+    b.close_admonition_blocks(inner);
+    b.close_admonition_blocks(outer);
+
+    assert_eq!(
+        render_djot(&b.build()),
+        ":::: note\nOuter.\n\n::: warning\nInner.\n:::\n::::\n"
+    );
 }

@@ -56,61 +56,61 @@ backend = "core:dotnet"
 specifiers = ["11.0.101"]
 
 [[tools."github:Goldziher/adrlint"]]
-version = "0.5.4"
+version = "0.5.5"
 backend = "github:Goldziher/adrlint"
-specifiers = ["0.5.4"]
+specifiers = ["0.5.5"]
 
 [tools."github:Goldziher/adrlint"."platforms.linux-arm64"]
-checksum = "sha256:922236165b90fef8fedd5767306c9791cc767c14c30438ee4e3e2f4e0ed18255"
+checksum = "sha256:f9b2a04fdf129f11e689353c9d6012169873c7bdfc21c9fd00884261a305fbeb"
 checksum_source = "mise-versions"
-url = "https://github.com/Goldziher/adrlint/releases/download/v0.5.4/adrlint-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/Goldziher/adrlint/releases/assets/817493606"
+url = "https://github.com/Goldziher/adrlint/releases/download/v0.5.5/adrlint-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/adrlint/releases/assets/917533242"
 
 [tools."github:Goldziher/adrlint"."platforms.linux-x64"]
-checksum = "sha256:c57f6806aff96ba8d0202a7b400d30a07197c3faa2077ea137e98f4edc35bf15"
+checksum = "sha256:68118ffb15a2557784d3ed90c282b6e8d5e47d71cd8b101909f07530f6f2572d"
 checksum_source = "mise-versions"
-url = "https://github.com/Goldziher/adrlint/releases/download/v0.5.4/adrlint-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/Goldziher/adrlint/releases/assets/817490340"
+url = "https://github.com/Goldziher/adrlint/releases/download/v0.5.5/adrlint-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/adrlint/releases/assets/917505023"
 
 [tools."github:Goldziher/adrlint"."platforms.macos-arm64"]
-checksum = "sha256:d17015b554710da40a45a14b9a0d656838b4e17b0b1d05686a2b3cc32e03522e"
+checksum = "sha256:ae71591a7ccb38760bbc7ddf60e66e526314bd6fe4da15f1b5a44e20e602b474"
 checksum_source = "mise-versions"
-url = "https://github.com/Goldziher/adrlint/releases/download/v0.5.4/adrlint-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/Goldziher/adrlint/releases/assets/817514053"
+url = "https://github.com/Goldziher/adrlint/releases/download/v0.5.5/adrlint-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/adrlint/releases/assets/917515154"
 
 [tools."github:Goldziher/adrlint"."platforms.windows-x64"]
-checksum = "sha256:cbf94dda45786538957c77be8b14b911b3ff796c5f48331068d46045394ccf9e"
+checksum = "sha256:5b8b5394f3dc6e25558bda8c6063ade03aa632ee8cc6676ee9b8b7df2b697532"
 checksum_source = "mise-versions"
-url = "https://github.com/Goldziher/adrlint/releases/download/v0.5.4/adrlint-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/Goldziher/adrlint/releases/assets/817502290"
+url = "https://github.com/Goldziher/adrlint/releases/download/v0.5.5/adrlint-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/Goldziher/adrlint/releases/assets/917543142"
 
 [[tools."github:Goldziher/poly"]]
-version = "0.39.0"
+version = "0.40.0"
 backend = "github:Goldziher/poly"
-specifiers = ["0.39.0"]
+specifiers = ["0.40.0"]
 
 [tools."github:Goldziher/poly"."platforms.linux-arm64"]
-checksum = "sha256:250edec67401707eb08d861b1a226c4c706019df2b247e440705e1851c3c4a74"
-url = "https://github.com/Goldziher/poly/releases/download/v0.39.0/poly-0.39.0-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/934504742"
+checksum = "sha256:19ef795013307d39c01ee4a8b647a91c5401ba613c601bf2ccb806a01a53c799"
+url = "https://github.com/Goldziher/poly/releases/download/v0.40.0/poly-0.40.0-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/939985374"
 provenance = "github-attestations"
 
 [tools."github:Goldziher/poly"."platforms.linux-x64"]
-checksum = "sha256:4641a20333ffa861f434fea93255e2f7b8c6a91802b64155933283d559e44ee0"
-url = "https://github.com/Goldziher/poly/releases/download/v0.39.0/poly-0.39.0-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/934511654"
+checksum = "sha256:5f499534e740351b9bfbf93c59b8cfee163f04b355cd34a82726021633bf8f70"
+url = "https://github.com/Goldziher/poly/releases/download/v0.40.0/poly-0.40.0-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/939997315"
 provenance = "github-attestations"
 
 [tools."github:Goldziher/poly"."platforms.macos-arm64"]
-checksum = "sha256:306e642feb721192ab1ae54050ae4a67233d10cd4023f1ab355cf3f923331a07"
-url = "https://github.com/Goldziher/poly/releases/download/v0.39.0/poly-0.39.0-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/934506942"
+checksum = "sha256:ff491803ccc9c9fe8a0075036c47f7b831cfe5fddc66ca92053f09f4b7cfbbb7"
+url = "https://github.com/Goldziher/poly/releases/download/v0.40.0/poly-0.40.0-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/940031038"
 provenance = "github-attestations"
 
 [tools."github:Goldziher/poly"."platforms.windows-x64"]
-checksum = "sha256:4fca4c8589e4f83cb3135fcc96166da09f71320aa4a07230999e02539cf4102a"
-url = "https://github.com/Goldziher/poly/releases/download/v0.39.0/poly-0.39.0-x86_64-pc-windows-msvc.zip"
-url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/934514860"
+checksum = "sha256:875a9eba56aa3ce461766215bef3d7a3270898232af3c8faac4014b6c4c7c00e"
+url = "https://github.com/Goldziher/poly/releases/download/v0.40.0/poly-0.40.0-x86_64-pc-windows-msvc.zip"
+url_api = "https://api.github.com/repos/Goldziher/poly/releases/assets/940007796"
 provenance = "github-attestations"
 
 [[tools."github:rustwasm/wasm-pack"]]

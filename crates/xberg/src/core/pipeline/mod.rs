@@ -831,6 +831,26 @@ fn redaction_will_not_run_error() -> crate::XbergError {
     )
 }
 
+/// Gives the timer around the extraction a turn once the time limit has passed.
+///
+/// The phases of the pipeline are long blocking calls, and the timer is polled by the same task, so
+/// without this it fires only after the last phase. Two yields are needed: the first lets the
+/// runtime advance its clock, and the second lets the timer be polled before the next phase. ~keep
+async fn let_timer_fire(config: &ExtractionConfig) {
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    if config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(crate::cancellation::CancellationToken::deadline_elapsed)
+    {
+        tokio::task::yield_now().await;
+        tokio::task::yield_now().await;
+    }
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+    let _ = config;
+}
+
 async fn run_pipeline_impl(
     mut doc: InternalDocument,
     config: &ExtractionConfig,
@@ -1263,6 +1283,7 @@ async fn run_pipeline_impl(
     } else {
         None
     };
+    let_timer_fire(config).await;
     let kept_in_rendering = spans_kept_in_rendering(&doc);
 
     #[cfg(feature = "redaction")]
@@ -1336,6 +1357,8 @@ async fn run_pipeline_impl(
              not hold, so the rewritten plain text is returned",
         );
     }
+
+    let_timer_fire(config).await;
 
     // #331: same idea for the rendered output format, which `apply_output_format` swaps into
     // `content` at the very end. See `discard_diverged_formatted_content`.
@@ -1432,6 +1455,7 @@ async fn run_pipeline_impl(
         #[cfg(test)]
         ProcessorSource::Isolated(state) => Some(state.validator_registry()),
     };
+    let_timer_fire(config).await;
     execute_validators(&result, config, validator_registry).await?;
 
     // NFC normalization moved ahead of the element transform so the divergence check below
@@ -1439,6 +1463,7 @@ async fn run_pipeline_impl(
     // normalized text that `content` carries (#286).
     normalize_nfc(&mut result, &kept_in_rendering);
     discard_diverged_internal_document(&mut result, internal_document_source_content.as_ref());
+    let_timer_fire(config).await;
     normalize_rendering_nfc(&mut result, &kept_in_rendering);
     apply_element_transform(&mut result, config);
 

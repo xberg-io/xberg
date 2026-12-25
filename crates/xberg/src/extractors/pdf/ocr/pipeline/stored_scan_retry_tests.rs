@@ -243,3 +243,17 @@ fn a_failed_optional_retry_of_a_stored_scan_is_warned_about() {
         ["Optional OCR retry (stored scan) failed (ocr); kept the first read."]
     );
 }
+
+#[test]
+fn a_rotation_request_keeps_the_stored_scan_retry() {
+    for auto_rotate in [None, Some(false), Some(true)] {
+        let config = ExtractionConfig {
+            ocr: Some(crate::core::config::OcrConfig {
+                auto_rotate,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(eligible(&config, 1), "{auto_rotate:?}");
+    }
+}

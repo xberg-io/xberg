@@ -86,7 +86,6 @@ pub(super) fn applies(
         && crate::plugins::registry::uses_stock_tesseract_profile(plugins, &config.backend)
         && config.effective_tessdata_model() == crate::core::config::ocr::TessdataModel::Fast
         && config.preprocessing.is_none()
-        && config.auto_rotate != Some(true)
         && matches!(format, "markdown" | "text")
         && primary
             .ocr_elements
@@ -195,12 +194,17 @@ async fn reread_if_eligible(
         return Ok(primary);
     };
     check_cancelled(cancel)?;
+    let keep_first = keeps_first_read(&config);
     let result = read(config).await;
     check_cancelled(cancel)?;
     match result {
         Ok(candidate) => {
+            // Under `auto_rotate` each read detects the orientation itself, and boxes merge only in one frame. ~keep
+            if !super::image_split_line_retry::same_orientation(&primary, &candidate) {
+                return Ok(primary);
+            }
             let mut merged = primary;
-            if merge(&mut merged, &candidate) {
+            if merge(&mut merged, &candidate, keep_first) {
                 tracing::debug!("Added words read only without binarization to the scanned page");
                 for warning in candidate.processing_warnings {
                     crate::core::diagnostics::push_warning_deduped(&mut merged.processing_warnings, warning);
@@ -1434,9 +1438,22 @@ fn usable_candidate_lines(primary_lines: &[TextLine], mut candidate_lines: Vec<T
     candidate_lines
 }
 
+/// Whether a merged second read keeps the page as its first read left it.
+fn keeps_first_read(config: &OcrConfig) -> bool {
+    #[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
+    let keep = config.read_runtime.keep_first_read;
+    #[cfg(not(all(auto_rotate, feature = "pdf", feature = "ocr")))]
+    let keep = {
+        let _ = config;
+        false
+    };
+    keep
+}
+
 /// Merge the candidate's words that the primary read lacks into `primary`. Returns whether any
-/// word was added; when it returns false `primary` is unchanged.
-fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+/// word was added; when it returns false `primary` is unchanged. With `keep_first` a changed `primary`
+/// holds a copy of itself as it was.
+fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument, keep_first: bool) -> bool {
     let Some(primary_elements) = primary.ocr_elements.as_deref() else {
         return false;
     };
@@ -1505,6 +1522,9 @@ fn merge(primary: &mut ExtractedDocument, candidate: &ExtractedDocument) -> bool
         return false;
     }
     annotate_new_line_anchors(&mut new_lines, &matches);
+    if keep_first {
+        primary.ocr_first_read = Some(Box::new(primary.clone()));
+    }
     apply::apply_changes(primary, &primary_lines, &changes, &new_lines);
     true
 }

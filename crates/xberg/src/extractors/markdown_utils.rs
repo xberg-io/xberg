@@ -6,7 +6,10 @@
 
 use crate::core::config::ExtractionConfig;
 use crate::types::ExtractedImage;
-use crate::types::internal::{INLINE_IMAGE_MARK, MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImages};
+use crate::types::internal::{
+    INLINE_IMAGE_MARK, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImage,
+    MarkdownInlineImages,
+};
 use crate::types::internal_builder::InternalDocumentBuilder;
 use base64::Engine;
 use bytes::Bytes;
@@ -215,15 +218,26 @@ struct PendingInlineImage {
     alt: String,
     /// The target of an image the rendering writes in place; `None` for one that stays a block.
     url: Option<String>,
+    /// The block of a decoded picture and its image index. It stays a block unless the element
+    /// holding it has words.
+    picture: Option<(u32, u32)>,
 }
 
 impl PendingInlineImages {
-    pub(crate) fn hold(&mut self, holder: FootnoteRefHolder, offset: usize, alt: &str, url: Option<&str>) {
+    pub(crate) fn hold(
+        &mut self,
+        holder: FootnoteRefHolder,
+        offset: usize,
+        alt: &str,
+        url: Option<&str>,
+        picture: Option<(u32, u32)>,
+    ) {
         self.0.push(PendingInlineImage {
             holder,
             offset,
             alt: alt.to_string(),
             url: url.map(str::to_string),
+            picture,
         });
     }
 
@@ -283,10 +297,20 @@ impl PendingInlineImages {
             let Some(url) = &image.url else {
                 continue;
             };
+            if let Some((block, _)) = image.picture {
+                if raw_text.trim().is_empty() {
+                    continue;
+                }
+                builder.merge_attribute(block, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, "true");
+            }
             marked.push_str(&raw_text[consumed..image.offset]);
             marked.push(INLINE_IMAGE_MARK);
             consumed = image.offset;
-            images.push((image.alt.clone(), url.clone()));
+            images.push(MarkdownInlineImage {
+                alt: image.alt.clone(),
+                url: url.clone(),
+                picture: image.picture.map(|(_, index)| index),
+            });
         }
         if images.is_empty() {
             return;

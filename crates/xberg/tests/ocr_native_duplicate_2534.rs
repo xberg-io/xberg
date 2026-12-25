@@ -210,18 +210,18 @@ async fn automatic_ocr_returns_a_table_page_once_when_a_cell_starts_with_a_pipe(
     assert_eq!(automatic[1], native[1]);
 }
 
-const GLUED_TOKEN_TABLE_PAGE: u32 = 4443;
+const TOUCHING_CELLS_TABLE_PAGE: u32 = 4443;
 const CLEAN_TABLE_PAGE: u32 = 4444;
 
 #[tokio::test]
-async fn automatic_ocr_keeps_words_that_a_glued_native_token_hides_on_a_table_page() {
+async fn automatic_ocr_keeps_the_cells_of_a_table_page_whose_glyph_stream_joins_them() {
     assert!(
         !helpers::skip_if_missing(SDM),
         "the corpus manual {SDM} is missing; fetch test_documents with the test-corpus skill"
     );
     let tessdata = tempfile::tempdir().unwrap();
     let config = pinned_english_config(tessdata.path());
-    let bytes = three_pages_around(SDM, GLUED_TOKEN_TABLE_PAGE);
+    let bytes = three_pages_around(SDM, TOUCHING_CELLS_TABLE_PAGE);
     let (native, _) = pages_of(
         &bytes,
         &ExtractionConfig {
@@ -233,7 +233,10 @@ async fn automatic_ocr_keeps_words_that_a_glued_native_token_hides_on_a_table_pa
     let (automatic, _) = pages_of(&bytes, &config).await;
     for word in ["Ovf_PMC1", "Ovf_PMC2", "Ovf_PMC3"] {
         let held = |page: &str| page.split_whitespace().any(|token| token == word);
-        assert!(!held(&native[1]), "the native text glues `{word}` into a longer token");
+        assert!(
+            held(&native[1]),
+            "the native text sets `{word}` apart from its row's other cells"
+        );
         assert!(held(&automatic[1]), "automatic OCR keeps `{word}`");
     }
     for word in ["Ovf_PMC4", "Ovf_PMC6"] {
@@ -266,7 +269,10 @@ async fn automatic_ocr_returns_a_neighbouring_clean_table_page_once() {
         native[1].split_whitespace().count() > 100,
         "the clean table page holds its native words"
     );
-    assert_eq!(automatic[1], native[1], "a table page with no glued token stays native");
+    assert_eq!(
+        automatic[1], native[1],
+        "a table page whose cells never touch stays native"
+    );
 }
 
 const UNDERSCORE_PAGES: [u32; 3] = [2383, 2486, 2645];

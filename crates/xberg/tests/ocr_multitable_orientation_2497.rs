@@ -19,6 +19,28 @@ const MODEL_CACHE_PATH: &str = concat!(
 );
 const MODEL_HASH: &str = "6b742aebce6f0f7f71f747931ac7becfc7c96c51641e14943b291eeb334e7947";
 
+/// Names the output format of a child run: `plain`, or `default` for the format of a caller that asks for none.
+const FORMAT: &str = "XBERG_TABLES_2497_FORMAT";
+
+fn output_format() -> xberg::OutputFormat {
+    match env::var(FORMAT).as_deref() {
+        Ok("plain") => xberg::OutputFormat::Plain,
+        _ => ExtractionConfig::default().output_format,
+    }
+}
+
+/// The words of the page text, without the marks that Markdown sets around headings and cells.
+fn page_words(document: &xberg::ExtractedDocument) -> Vec<&str> {
+    let markdown = output_format() != xberg::OutputFormat::Plain;
+    let mark = |word: &str| {
+        word == "|"
+            || word.chars().all(|sign| sign == '#')
+            || (word.contains("---") && word.chars().all(|sign| "|-:".contains(sign)))
+    };
+    let words = document.content.split_whitespace();
+    words.filter(|word| !(markdown && mark(word))).collect()
+}
+
 fn in_pinned_child(case: &str) -> bool {
     if env::var(CHILD).as_deref() == Ok(case) {
         return true;
@@ -44,22 +66,25 @@ fn in_pinned_child(case: &str) -> bool {
         "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
     );
     fs::write(tessdata.join("eng.traineddata"), english).unwrap();
-    let output = Command::new(env::current_exe().unwrap())
-        .args(["--exact", case, "--nocapture"])
-        .env(CHILD, case)
-        .env("HF_HOME", temp.path())
-        .env("HF_HUB_CACHE", hub)
-        .env("HF_HUB_OFFLINE", "1")
-        .env("TESSDATA_PREFIX", tessdata)
-        .env("XBERG_CACHE_DIR", temp.path().join("xberg"))
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr),
-    );
+    for format in ["plain", "default"] {
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", case, "--nocapture"])
+            .env(FORMAT, format)
+            .env(CHILD, case)
+            .env("HF_HOME", temp.path())
+            .env("HF_HUB_CACHE", &hub)
+            .env("HF_HUB_OFFLINE", "1")
+            .env("TESSDATA_PREFIX", &tessdata)
+            .env("XBERG_CACHE_DIR", temp.path().join("xberg"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
+            "{format}: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
     false
 }
 
@@ -75,6 +100,7 @@ async fn extract_with_structure(
     let config = ExtractionConfig {
         ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
+        output_format: output_format(),
         include_document_structure,
         ocr,
         pages: Some(xberg::core::config::PageConfig {
@@ -116,7 +142,7 @@ fn assert_tables(document: &ExtractedDocument, expected: &[Vec<Vec<String>>], fr
         .flat_map(|cell| cell.split_whitespace())
         .collect::<Vec<_>>();
     assert_eq!(words.len(), 200);
-    assert_eq!(document.content.split_whitespace().collect::<Vec<_>>(), words);
+    assert_eq!(page_words(document), words);
     assert_eq!(page.content.trim(), document.content.trim());
     assert!(document.ocr_elements.is_none());
     assert!(
@@ -280,7 +306,7 @@ fn assert_heading_and_table(document: &ExtractedDocument, expected: &[Vec<String
         .chain(expected.iter().flatten().flat_map(|cell| cell.split_whitespace()))
         .collect::<Vec<_>>();
     assert_eq!(words.len(), 470);
-    assert_eq!(document.content.split_whitespace().collect::<Vec<_>>(), words);
+    assert_eq!(page_words(document), words);
     let bbox = table.bounding_box.expect("table bounds in rotated PDF page points");
     let source_bounds = [53.76, 36.48, 689.28, 583.68];
     for (actual, expected) in [bbox.x0, bbox.y0, bbox.x1, bbox.y1].into_iter().zip(source_bounds) {
@@ -388,4 +414,50 @@ async fn implicit_rotation_keeps_a_noise_read_when_no_tables_are_recovered() {
             .iter()
             .any(|warning| warning.message.contains("recognition noise"))
     );
+}
+
+/// Each page holds two tables and the number 482, which stands upright on the turned page: a turned read of
+/// the tables cannot read it, and the read of the page as it lies does.
+#[tokio::test]
+async fn a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_tables() {
+    if !in_pinned_child("a_number_that_only_the_sideways_read_finds_prints_beside_the_recovered_tables") {
+        return;
+    }
+    for (name, pdf) in [
+        (
+            "between two columns, found by the second read",
+            include_bytes!("fixtures/ocr/turned_upright_number/gap-second-read-90.pdf").as_slice(),
+        ),
+        (
+            "near a cell, found by the second read",
+            include_bytes!("fixtures/ocr/turned_upright_number/near-second-read-90.pdf").as_slice(),
+        ),
+    ] {
+        let document = extract(pdf, None).await;
+        assert!(document.metadata.ocr_used);
+        let [upper, lower] = document.tables.as_slice() else {
+            panic!("two tables for a number {name}, not {}", document.tables.len());
+        };
+        let words = |table: &xberg::Table| -> Vec<String> {
+            let cells = table.cells.iter().flatten();
+            cells
+                .flat_map(|cell| cell.split_whitespace())
+                .map(str::to_owned)
+                .collect()
+        };
+        let lines = document.content.lines().filter(|line| line.trim() == "482");
+        assert_eq!(
+            lines.count(),
+            1,
+            "a number {name} is one line of its own: {}",
+            document.content
+        );
+        let mut printed = page_words(&document);
+        printed.retain(|word| *word != "482");
+        assert_eq!(printed, [words(upper), words(lower)].concat(), "a number {name}");
+        let [page] = document.pages.as_deref().unwrap() else {
+            panic!("one page");
+        };
+        assert_eq!(page.content.trim(), document.content.trim());
+    }
 }

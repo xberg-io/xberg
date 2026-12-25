@@ -210,7 +210,6 @@ fn eligible_tesseract(plugins: &crate::plugins::set::PluginSet, ocr: &OcrConfig)
         && ocr.tessdata_bytes.is_none()
         && ocr.tessdata_path.is_none()
         && ocr.output_format.is_none()
-        && ocr.auto_rotate != Some(true)
         && !ocr.numeric_repair
         && ocr.vlm_fallback == VlmFallbackPolicy::Disabled
 }
@@ -330,9 +329,17 @@ async fn retry(
     let Some(psm) = certified_psm(config.tesseract_config.as_ref()) else {
         return Ok(None);
     };
-    if !occurrences::has_primary(primary, placement.dimensions, psm) {
+    // The line is placed from the unturned picture, which a turned read no longer matches. ~keep
+    let turned = primary
+        .metadata
+        .additional
+        .get(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    if turned || !occurrences::has_primary(primary, placement.dimensions, psm) {
         return Ok(None);
     }
+    config.auto_rotate = Some(false);
     config.backend_options = Some(serde_json::json!({"source_dpi": placement.dpi, "use_cache": false}));
     config.call_context = Default::default();
     // The panel's faint line survives at a size Tesseract can lay out only with a local
@@ -603,6 +610,43 @@ mod tests {
             scaled: (20, 20),
             dpi: 72.0,
         }
+    }
+
+    #[test]
+    fn an_auto_rotate_request_keeps_the_faint_line_recovery() {
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                auto_rotate: Some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(eligible(&config));
+    }
+
+    #[tokio::test]
+    async fn a_turned_primary_read_is_not_read_again() {
+        let backend = PixelsBackend::default();
+        let mut primary = two_line_primary();
+        primary.metadata.additional.insert(
+            crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY.into(),
+            true.into(),
+        );
+
+        let addition = retry(
+            &shaped_placement(),
+            &backend,
+            OcrConfig::default(),
+            &primary,
+            "",
+            &ExtractionConfig::default(),
+            &mut Vec::new(),
+        )
+        .await
+        .expect("a turned read is skipped");
+
+        assert_eq!(addition, None);
+        assert!(backend.seen.lock().unwrap().is_empty());
     }
 
     /// The primary gap-recovery read hands the backend the transparent image composited onto a

@@ -8,7 +8,9 @@ use crate::extractors::security::{
     SecurityBudget, SecurityLimits, charge_child_output, is_cancelled, table_grid_cells,
 };
 use crate::plugins::{InternalDocumentExtractor, Plugin};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{
+    ADMONITION_DEPTH_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, MARKDOWN_PLAIN_TEXT_ATTRIBUTE,
+};
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;
 use crate::types::{ArchiveEntry, EmailMetadata, ProcessingWarning};
@@ -346,14 +348,35 @@ fn inline_fragment(source: &InternalDocument) -> InternalDocument {
                     }
                     element.kind = ElementKind::Paragraph;
                     element.annotations.clear();
-                    element.attributes = None;
+                    // The caption stays in the body of an alert that holds the picture. ~keep
+                    element.attributes = element.attributes.take().and_then(|mut attributes| {
+                        attributes.retain(|key, _| key == ADMONITION_DEPTH_ATTRIBUTE);
+                        (!attributes.is_empty()).then_some(attributes)
+                    });
                 }
+                ElementKind::Heading { .. } => resolve_heading_attributes(&mut element, &source.source_format),
                 _ => {}
             }
             element
         })
         .collect();
     fragment
+}
+
+/// Write into a heading the attribute text that `source_format` gives it, which the renderers would
+/// not add for the message's own format. Plain output appends every attribute itself, so it is
+/// given the heading as it was.
+fn resolve_heading_attributes(element: &mut InternalElement, source_format: &str) {
+    let text = crate::rendering::common::heading_attribute_text(source_format, element.attributes.as_ref());
+    if text.is_empty() {
+        return;
+    }
+    if let Some(attributes) = element.attributes.as_mut() {
+        attributes
+            .entry(MARKDOWN_PLAIN_TEXT_ATTRIBUTE.to_string())
+            .or_insert_with(|| element.text.clone());
+    }
+    element.text.push_str(&text);
 }
 
 /// The attachment's own document, unless it cannot stand for the attachment's rendered text: it
@@ -980,6 +1003,8 @@ async fn extract_nested_embedded_message_children(
     (children, warnings)
 }
 
+#[cfg(test)]
+mod attachment_heading_tests;
 #[cfg(test)]
 mod tests;
 

@@ -7,9 +7,9 @@ use std::borrow::Cow;
 
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::internal::{
-    ElementKind, InternalDocument, InternalElement, KML_FIELD_NAME_ATTRIBUTE, LIST_ITEM_SOURCE_LABEL_ATTRIBUTE,
-    RelationshipKind, RelationshipTarget, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE,
-    is_internal_only_attribute,
+    ADMONITION_BLOCKS_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, KML_FIELD_NAME_ATTRIBUTE,
+    LIST_ITEM_SOURCE_LABEL_ATTRIBUTE, RelationshipKind, RelationshipTarget, SOURCE_HEADING_LEVEL_ATTRIBUTE,
+    STYLE_NAME_ATTRIBUTE, is_internal_only_attribute,
 };
 
 pub(super) const MAX_INLINE_ANNOTATION_DEPTH: usize = 32;
@@ -1032,6 +1032,38 @@ pub(crate) fn get_admonition_title(elem: &InternalElement) -> Option<&str> {
     elem.attributes
         .as_ref()
         .and_then(|attrs| attrs.get("title").map(|s| s.as_str()))
+}
+
+/// Whether `elem` is an admonition whose body is the block elements that follow it.
+pub(crate) fn holds_admonition_blocks(elem: &InternalElement) -> bool {
+    elem.kind == ElementKind::Admonition
+        && elem
+            .attributes
+            .as_ref()
+            .is_some_and(|attributes| attributes.contains_key(ADMONITION_BLOCKS_ATTRIBUTE))
+}
+
+/// For each element, the number of admonition bodies that end after it. A renderer that writes a
+/// container closes that many once it has written the element.
+pub(crate) fn admonition_body_ends(elements: &[InternalElement]) -> Vec<usize> {
+    let mut ends = vec![0; elements.len()];
+    let mut open = 0;
+    let mut last = 0;
+    for (index, elem) in elements.iter().enumerate().filter(|(_, elem)| is_body_element(elem)) {
+        let depth = elem.admonition_depth();
+        if open > depth {
+            ends[last] += open - depth;
+            open = depth;
+        }
+        if holds_admonition_blocks(elem) {
+            open += 1;
+        }
+        last = index;
+    }
+    if let Some(end) = ends.get_mut(last) {
+        *end += open;
+    }
+    ends
 }
 
 /// Get metadata entries from the text (stored as `key: value` lines).

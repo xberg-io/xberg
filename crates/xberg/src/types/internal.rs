@@ -118,12 +118,21 @@ pub(crate) const MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE: &str = "xberg:internal:ma
 /// uses it for text.
 pub(crate) const INLINE_IMAGE_MARK: char = '\u{FDD8}';
 
-/// The text of an element with one [`INLINE_IMAGE_MARK`] per image it holds, and the images'
-/// `(alt, url)` in the order of the marks.
+/// The text of an element with one [`INLINE_IMAGE_MARK`] per image it holds, and the images
+/// in the order of the marks.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct MarkdownInlineImages {
     pub(crate) text: String,
-    pub(crate) images: Vec<(String, String)>,
+    pub(crate) images: Vec<MarkdownInlineImage>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct MarkdownInlineImage {
+    pub(crate) alt: String,
+    pub(crate) url: String,
+    /// The `InternalDocument::images` index of a picture decoded from a data URI, which `url`
+    /// then names as a file.
+    pub(crate) picture: Option<u32>,
 }
 
 /// Set on an admonition element whose body is the block elements that follow it, as a

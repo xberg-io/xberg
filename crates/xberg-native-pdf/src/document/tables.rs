@@ -777,10 +777,21 @@ impl PdfDocument {
                 if table.bbox.is_none() {
                     table.bbox = cell_span_bounds(&table);
                 }
+                // Before `accept`, which drops rows of unequal length that carry no span. ~keep
+                let tags_give_columns = declared.longest_row.as_ref().is_some_and(|longest| {
+                    !contains_nested_table(&declared.elem)
+                        && crate::structure::table_extractor::follow_declared_columns(
+                            &mut table,
+                            &declared.elem,
+                            Some(page_index as u32),
+                            longest,
+                        )
+                });
                 if !accept(&declared.elem, &table) {
                     continue;
                 }
                 if let Some(longest) = &declared.longest_row
+                    && !tags_give_columns
                     && !contains_nested_table(&declared.elem)
                     && is_tagged_data_table(&table)
                 {

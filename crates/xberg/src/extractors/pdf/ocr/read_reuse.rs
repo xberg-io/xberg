@@ -459,8 +459,12 @@ fn retained_size(document: &ExtractedDocument, limit: usize) -> Option<usize> {
     {
         return None;
     }
+    let first_read = match document.ocr_first_read.as_deref() {
+        Some(first_read) => retained_size(first_read, limit)?,
+        None => 0,
+    };
     let mut writer = SizeWriter {
-        bytes: std::mem::size_of::<Entry>(),
+        bytes: std::mem::size_of::<Entry>().saturating_add(first_read),
         limit,
     };
     serde_json::to_writer(

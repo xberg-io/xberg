@@ -55,6 +55,7 @@ mod table_cell_word_seam;
 mod table_cell_word_seam_realistic_space_width;
 mod tagged_cell_mcid_scope;
 mod tagged_cell_spans;
+mod tagged_continuation_spans;
 mod tagged_reading_order_scope;
 mod tagged_structure_surfacing;
 mod tagged_table_multirun_cell;

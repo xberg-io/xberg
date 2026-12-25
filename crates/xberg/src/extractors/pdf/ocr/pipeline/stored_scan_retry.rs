@@ -25,7 +25,6 @@ pub(super) fn eligible(config: &ExtractionConfig, page: u32) -> bool {
                 && ocr.tesseract_config.is_none()
                 && ocr.preprocessing.is_none()
                 && ocr.vlm_fallback == crate::core::config::VlmFallbackPolicy::Disabled
-                && ocr.auto_rotate != Some(true)
         })
 }
 

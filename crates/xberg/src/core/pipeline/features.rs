@@ -152,6 +152,43 @@ impl<'a> NormalizedPage<'a> {
         None
     }
 
+    /// The byte range of the first occurrence in `haystack[search_offset..]` whose paragraphs
+    /// differ from the page's only in the whitespace around their breaks. A rendering keeps the
+    /// space of an empty list item (`- `) that the trimmed page text drops (#5122).
+    fn find_ignoring_padding(&self, haystack: &str, search_offset: usize) -> Option<std::ops::Range<usize>> {
+        let tail = haystack.get(search_offset..)?;
+        let first = normalized_segments(self.raw).next()?;
+        let mut from = 0usize;
+        while let Some(relative) = tail.get(from..)?.find(first) {
+            let candidate = from + relative;
+            if let Some(end) = self.padded_match_end(tail, candidate) {
+                return Some(search_offset + candidate..search_offset + end);
+            }
+            let step = tail.get(candidate..)?.chars().next().map_or(0, char::len_utf8);
+            from = candidate + step;
+        }
+        None
+    }
+
+    fn padded_match_end(&self, tail: &str, start: usize) -> Option<usize> {
+        let mut cursor = start;
+        for (index, segment) in normalized_segments(self.raw).enumerate() {
+            if index > 0 {
+                let rest = tail.get(cursor..)?;
+                let gap = rest.len() - rest.trim_start().len();
+                if rest.get(..gap)?.matches('\n').nth(1).is_none() {
+                    return None;
+                }
+                cursor += gap;
+            }
+            if !tail.get(cursor..)?.starts_with(segment) {
+                return None;
+            }
+            cursor += segment.len();
+        }
+        Some(cursor)
+    }
+
     fn matches_at(&self, tail: &str, start: usize) -> bool {
         let mut cursor = start;
         for (index, segment) in normalized_segments(self.raw).enumerate() {
@@ -257,7 +294,7 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
     located
 }
 
-/// Locate a page by an exact match of its paragraph-normalised content.
+/// Locate a page by a match of its paragraph-normalised content.
 #[cfg(feature = "chunking")]
 fn locate_exact_block(
     content: &str,
@@ -265,8 +302,13 @@ fn locate_exact_block(
     page_number: u32,
     search_offset: &mut usize,
 ) -> Option<PageBoundary> {
-    let byte_start = normalized.find_from(content, *search_offset)?;
-    let byte_end = content.floor_char_boundary(byte_start + normalized.len());
+    let (byte_start, byte_end) = match normalized.find_from(content, *search_offset) {
+        Some(start) => (start, content.floor_char_boundary(start + normalized.len())),
+        None => {
+            let range = normalized.find_ignoring_padding(content, *search_offset)?;
+            (range.start, range.end)
+        }
+    };
     *search_offset = byte_end;
     Some(PageBoundary {
         page_number,
@@ -1880,13 +1922,14 @@ mod tests {
 
         let boundaries = recompute_boundaries_from_pages(content, &pages);
 
-        let second_start = content.rfind("- \n\nAccess").unwrap();
+        // Each page is found whole, with the space the rendering keeps after its list marker.
+        let second_start = content.find("- \n\nAccess").unwrap();
         assert_eq!(
             boundaries
                 .iter()
                 .map(|boundary| (boundary.page_number, boundary.byte_start, boundary.byte_end))
                 .collect::<Vec<_>>(),
-            [(1, 0, first.len()), (2, second_start, content.len())]
+            [(1, 0, first.len() + 1), (2, second_start, content.len())]
         );
     }
 
@@ -1904,6 +1947,20 @@ mod tests {
             content.find('*').unwrap()
         );
         assert_eq!(start(0, "two"), two);
+    }
+
+    /// A page whose rendering diverges anchors on its first line with a letter, not on the bare
+    /// list marker that also stands in the page before.
+    #[test]
+    fn recompute_boundaries_anchors_a_diverged_list_page_on_its_first_words() {
+        let first = "Tools\n\n-\n\nAlpha writes one-off letters";
+        let second = "-\n\nAccess: writers need no press\n\nraw tail";
+        let content = "Tools\n\n- \n\nAlpha writes one-off letters\n\n- \n\nAccess: writers need no press\n\nnew tail";
+        let pages = vec![make_page(1, first), make_page(2, second)];
+
+        let boundaries = recompute_boundaries_from_pages(content, &pages);
+
+        assert_eq!(boundaries[1].byte_start, content.find("Access").unwrap());
     }
 
     /// A page that follows more than the slack of text that belongs to no page is still found.

@@ -69,6 +69,10 @@ const MAX_PIECE_CHARS: usize = 3;
 /// longer than a piece.
 const MIN_LONG_TOKEN_SHARE_DIVISOR: usize = 4;
 
+/// The furthest below the highest piece of its line that a piece can stand, in font sizes. Printed lines
+/// stand at least one size apart.
+const MAX_PIECE_DRIFT_IN_EM: f32 = 0.5;
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PageMarginFractions {
     pub(crate) top: f32,
@@ -681,6 +685,55 @@ fn strings_are_words(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
         }
     }
     long * MIN_LONG_TOKEN_SHARE_DIVISOR >= all
+}
+
+/// Puts the pieces of words of one printed line on one baseline, on a page that the plain pass rebuilds
+/// from positions. A producer that places each piece on its own can leave them a few points apart, and
+/// the structured path reads such a step as a new line. A page whose strings are words is left alone:
+/// there the step tells two strings that touch apart. A run of another size, such as a script, keeps its
+/// place, so the line takes the baseline that holds most of its characters: a raised run of the same size
+/// comes down to it and does not lift the line away from its scripts.
+pub(super) fn level_uneven_pieces(spans: &mut [xberg_native_pdf::layout::TextSpan]) {
+    if !is_fragmented_span_list(spans) || strings_are_words(spans) {
+        return;
+    }
+    let mut order: Vec<usize> = (0..spans.len())
+        .filter(|&index| spans[index].wmode == 0 && is_unrotated(&spans[index]))
+        .collect();
+    order.sort_by(|&a, &b| {
+        let by_size = spans[a].font_size.total_cmp(&spans[b].font_size);
+        by_size.then_with(|| spans[b].bbox.y.total_cmp(&spans[a].bbox.y))
+    });
+    let mut start = 0;
+    while let Some(&highest) = order.get(start) {
+        let (size, top) = (spans[highest].font_size, spans[highest].bbox.y);
+        let length = order[start..]
+            .iter()
+            .take_while(|&&index| {
+                spans[index].font_size == size && top - spans[index].bbox.y <= size * MAX_PIECE_DRIFT_IN_EM
+            })
+            .count()
+            .max(1);
+        let line = &order[start..start + length];
+        let baseline = commonest_baseline(spans, line);
+        for &index in line {
+            spans[index].bbox.y = baseline;
+        }
+        start += length;
+    }
+}
+
+/// The baseline that holds most characters of `line`, whose runs are ordered from the highest down; the
+/// highest of those that hold equally many.
+fn commonest_baseline(spans: &[xberg_native_pdf::layout::TextSpan], line: &[usize]) -> f32 {
+    let mut best = (0, spans[line[0]].bbox.y);
+    for runs in line.chunk_by(|&a, &b| spans[a].bbox.y == spans[b].bbox.y) {
+        let characters: usize = runs.iter().map(|&index| spans[index].text.chars().count()).sum();
+        if characters > best.0 {
+            best = (characters, spans[runs[0]].bbox.y);
+        }
+    }
+    best.1
 }
 
 /// A glyph-fragmented page's text, rebuilt from span positions with its line-wrap hyphens
@@ -5381,6 +5434,42 @@ mod tests {
 
         spans.push(label("A"));
         assert!(!is_fragmented_span_list(&spans));
+    }
+
+    #[test]
+    fn uneven_pieces_of_one_line_take_one_baseline() {
+        let piece = |text: &str, x: f32, y: f32| span_with_width(text, x, y, 10.0, 9.0, 9.0);
+        let mut spans = vec![
+            piece("th", 80.0, 501.0),
+            piece("po", 40.0, 501.8),
+            piece("Cl", 0.0, 500.0),
+            piece("os", 10.0, 499.4),
+            span_with_width("2", 90.0, 498.0, 4.0, 6.0, 6.0),
+            piece("se", 40.0, 485.0),
+            piece("to", 0.0, 484.0),
+        ];
+        level_uneven_pieces(&mut spans);
+        let baselines: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
+        assert_eq!(baselines, [501.8, 501.8, 501.8, 501.8, 498.0, 485.0, 485.0]);
+    }
+
+    #[test]
+    fn a_raised_piece_comes_down_to_the_line_and_its_scripts() {
+        let piece = |text: &str, x: f32, y: f32| span_with_width(text, x, y, 10.0, 9.0, 9.0);
+        // Out of x order, so that the list reads as fragmented and is levelled at all. ~keep
+        let mut spans = vec![
+            piece("th", 20.0, 500.0),
+            piece("Cl", 0.0, 500.0),
+            piece("po", 40.0, 500.0),
+            piece("os", 10.0, 500.0),
+            piece("n", 90.0, 504.0),
+            span_with_width("2", 100.0, 498.0, 4.0, 6.0, 6.0),
+            piece("se", 40.0, 485.0),
+            piece("to", 0.0, 485.0),
+        ];
+        level_uneven_pieces(&mut spans);
+        let baselines: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
+        assert_eq!(baselines, [500.0, 500.0, 500.0, 500.0, 500.0, 498.0, 485.0, 485.0]);
     }
 
     #[test]

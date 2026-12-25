@@ -94,7 +94,6 @@ fn raster_scaled_fallback_keeps_the_header_and_drops_the_footer() {
         &mut pages,
         &page_numbers,
         &raster,
-        |_| false,
         |_| (612.0, 792.0),
         &[792.0; 3],
         &ContentFilterConfig {
@@ -156,15 +155,7 @@ fn heuristic_furniture_pass_keeps_a_repeated_body_line_read_from_a_raster() {
     };
 
     let doc = heuristically_restructured_ocr_pages_with_furniture_strip(&pages, &[], &config, |pages, filter| {
-        strip_fallback_furniture_in_page_points(
-            pages,
-            &page_numbers,
-            &raster,
-            |_| false,
-            |_| (612.0, 792.0),
-            &[792.0; 4],
-            filter,
-        );
+        strip_fallback_furniture_in_page_points(pages, &page_numbers, &raster, |_| (612.0, 792.0), &[792.0; 4], filter);
     })
     .expect("pages that already carry headings are assembled once the furniture pass ran");
 

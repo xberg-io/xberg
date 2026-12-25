@@ -261,3 +261,69 @@ async fn should_keep_adjacent_image_labels_and_empty_image_bridges_in_source_ord
         );
     }
 }
+
+async fn render_markdown_source(source: &str, output_format: OutputFormat) -> String {
+    let config = ExtractionConfig {
+        output_format,
+        use_cache: false,
+        ..Default::default()
+    };
+    extract_bytes_document(source.as_bytes(), "text/markdown", &config)
+        .await
+        .expect("Markdown extraction should succeed")
+        .content
+}
+
+#[tokio::test]
+async fn should_keep_an_image_in_its_sentence_in_djot_and_json() {
+    let source = "alpha ![Logo](https://example.com/i.png) omega";
+    for (format, expected) in [
+        (OutputFormat::Djot, "alpha ![Logo](https://example.com/i.png) omega\n"),
+        (
+            OutputFormat::Json,
+            r#"{"body":[{"type":"paragraph","text":"alpha [Image: Logo (https://example.com/i.png)] omega"}]}"#,
+        ),
+        (OutputFormat::Plain, "alpha Logo omega"),
+    ] {
+        assert_eq!(render_markdown_source(source, format).await, expected);
+    }
+}
+
+#[cfg(feature = "html")]
+#[tokio::test]
+async fn should_keep_an_image_in_its_sentence_in_styled_html() {
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Html,
+        html_output: Some(xberg::HtmlOutputConfig {
+            theme: xberg::HtmlTheme::Unstyled,
+            embed_css: false,
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    };
+    let result = extract_bytes_document(
+        b"alpha ![Logo](https://example.com/i.png) omega",
+        "text/markdown",
+        &config,
+    )
+    .await
+    .expect("HTML extraction should succeed");
+    let html = result.formatted_content.unwrap_or(result.content);
+    let paragraph = r#"<p class="kb-p">alpha <img class="kb-img" src="https:&#x2f;&#x2f;example.com&#x2f;i.png" alt="Logo"> omega</p>"#;
+    assert!(html.contains(paragraph), "{html}");
+    assert_eq!(html.matches("<p ").count(), 1, "{html}");
+}
+
+#[tokio::test]
+async fn should_keep_a_data_uri_image_in_its_sentence_in_markdown() {
+    let source = "alpha ![Logo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==) omega";
+    assert_eq!(
+        render_markdown_source(source, OutputFormat::Markdown).await,
+        "alpha ![Logo](image_0.png) omega\n"
+    );
+    assert_eq!(
+        render_markdown_source(source, OutputFormat::Json).await,
+        r#"{"body":[{"type":"paragraph","text":"alpha [Image: Logo (image_0.png)] omega"}]}"#
+    );
+}

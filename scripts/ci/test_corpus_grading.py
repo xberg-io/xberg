@@ -788,13 +788,16 @@ class FailedReadTests(Grading):
         assert "| - | now fails to read |" in issue["body"] and "1 document no longer read" in issue["body"]
         assert self.listed(n) == listed, "the word list stays"
         (note,) = self.comments(n, since=at)
-        assert "1 document got worse: g1." in note["input"]["body"]
+        assert "### Could not be read: 1 document\n\n" in note["input"]["body"]
+        assert "| `g1.dat` | 1 | fails to read |" in note["input"]["body"]
+        assert "The trend is worse: 1 got worse at " in issue["body"]
         at = self.mark()
         self.night(commit=FLOW.H3, env=self.FAIL)
         assert self.comments(n, since=at) == self.patches(n, since=at) == [], "the same failure again writes nothing"
         self.night(commit=FLOW.H4)
         (note,) = self.comments(n, since=at)
-        assert "1 document changed: g1." in note["input"]["body"]
+        assert "### Read again, and words are lost: 1 document\n\n" in note["input"]["body"]
+        assert "| `g1.dat` | fails to read | **1** |" in note["input"]["body"]
         assert (self.issue(n)["title"], self.listed(n)) == (title, listed)
 
     def test_should_count_only_the_words_of_the_documents_that_the_table_shows_as_lost(self) -> None:
@@ -811,7 +814,7 @@ class FailedReadTests(Grading):
         for commit, findings in steps:
             at = self.mark()
             self.ok(findings, commit=commit)
-            notes.append(" ".join(c["input"]["body"].partition("): ")[2] for c in self.comments(n, since=at)))
+            notes.append(" ".join(c["input"]["body"] for c in self.comments(n, since=at)))
         return notes
 
     def test_should_note_each_change_of_a_failed_read_once(self) -> None:
@@ -825,11 +828,11 @@ class FailedReadTests(Grading):
             (FLOW.H3, FLOW.part([slow, b])),
             (FLOW.H4, FLOW.part([b])),  # the run names the document nowhere
         )
-        assert notes == [
-            "1 document got worse: a. Now 2 documents, 1 real word.",
-            "1 document changed: a. Now 2 documents, 1 real word.",
-            "",
-        ]
+        first, second, third = notes
+        assert "### Could not be read: 1 document\n\n" in first and "| `a.epub` | 2 | fails to read |" in first
+        assert "| `a.epub` | fails to read | times out |" in second
+        assert "b.epub" not in first + second
+        assert third == ""
         state = self.group_state_of(n)
         assert (state["unread"], state["trend"]["sha"]) == ({"x/a.epub": "timeout"}, FLOW.H3[:7])
 
@@ -846,8 +849,10 @@ class FailedReadTests(Grading):
             (FLOW.H3, FLOW.part([failed, b])),
             (FLOW.H4, FLOW.part([b], ok=["x/a.epub"])),
         )
-        assert notes[1] == "1 document got worse: a. Now 2 documents, 4 real words."
-        assert notes[3] == "1 document has no lost word left: a. None got worse. Now 1 document, 1 real word."
+        assert "| `a.epub` | fails to read | **3** |" in notes[1]
+        assert notes[1].count("a.epub") == 1
+        assert "### No lost word left: 1 document\n\n- `a.epub` (could not be read before)\n\n" in notes[3]
+        assert notes[3].count("a.epub") == 1 and "### Worse" not in notes[3]
 
     def test_should_follow_a_document_that_never_lost_a_word_by_its_last_failure(self) -> None:
         failed = FLOW.row("x/a.epub", kind="fails")

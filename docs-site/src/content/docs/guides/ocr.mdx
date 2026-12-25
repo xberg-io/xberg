@@ -521,6 +521,14 @@ if (file) {
 </TabItem>
 </Tabs>
 
+### Tall scanned pages
+
+A scanned page too tall to read at a legible density is read again in strips cut from the source
+image. This runs for every output format. The strips are joined as plain paragraphs, so every
+format except `plain` also gets a warning that no headings or paragraph structure were rebuilt.
+Per-element results, document structure, layout detection, OCR preprocessing or pipeline settings,
+and most image or PDF options keep the recovery from running, and a warning names the reason.
+
 ### Native Khmer numbers with an English primary
 
 For eligible automatic native PDF OCR, provisioning `khm.traineddata` beside the selected
@@ -533,6 +541,9 @@ receives an OCR warning about its unverified native Khmer numbers. Recovery neve
 or materializes an auxiliary model, searches another root for it, or changes the primary OCR
 language. Other primary languages, including `deu`, `khm` and `eng+khm`, retain their ordinary
 OCR behavior without this recovery step.
+
+The recovery runs for `plain` and `markdown` output only. Other output formats keep the English
+read, because the inserted numbers are verified against those two renderings.
 
 This capability is limited to corroborated source crops with intact raster evidence and a
 unique line owner. It inserts verified numbers while retaining existing OCR tokens; a misread

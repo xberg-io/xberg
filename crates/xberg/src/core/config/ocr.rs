@@ -1622,6 +1622,10 @@ pub struct OcrReadRuntime {
     /// The orientation retry's use of this read, whose word evidence it takes.
     #[cfg(all(auto_rotate, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
     pub(crate) orientation_capture: Option<crate::ocr::tesseract_backend::orientation_evidence::Capture>,
+    /// Whether a merged second read keeps the page as its first read left it, for a caller that
+    /// checks a turned page against it. The copy is as large as the page.
+    #[cfg(all(auto_rotate, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    pub(crate) keep_first_read: bool,
     /// Where this read reports what it observed about its raster.
     #[cfg(all(
         any(feature = "ocr", feature = "ocr-wasm"),

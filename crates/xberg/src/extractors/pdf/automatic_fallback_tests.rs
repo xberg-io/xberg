@@ -168,7 +168,6 @@ fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
         serde_json::json!({"result_format": "element_based"}),
         serde_json::json!({"force_ocr_pages": [1]}),
         serde_json::json!({"force_ocr_pages": [2]}),
-        serde_json::json!({"ocr": {"auto_rotate": true}}),
         serde_json::json!({"ocr": {"element_config": {"include_elements": true}}}),
         serde_json::json!({"images": {"include_page_rasters": true}}),
         serde_json::json!({"ocr": {"backend": "custom"}}),
@@ -550,9 +549,6 @@ fn automatic_page_acceptance_handles_all_auto_rotate_states() {
             }),
             ..Default::default()
         };
-        assert_eq!(
-            super::automatic_page_acceptance_supported(&config),
-            auto_rotate != Some(true)
-        );
+        assert!(super::automatic_page_acceptance_supported(&config), "{auto_rotate:?}");
     }
 }

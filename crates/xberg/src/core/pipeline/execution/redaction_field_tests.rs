@@ -674,6 +674,7 @@ fn maximal_document() -> ExtractedDocument {
         formatted_content: some(),
         ocr_internal_document: Some(InternalDocument::new("test")),
         raw_ocr_source_frame: None,
+        ocr_first_read: None,
         retained_hocr_read: None,
         internal_document: Some(InternalDocument::new("test")),
         #[cfg(feature = "chunking")]

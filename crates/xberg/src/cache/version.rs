@@ -329,9 +329,11 @@
 /// Invalidate cached OCR results and PDFs whose transparent pictures with dark and light ink lack the words that only white or black shows (#4937). ~keep
 /// Invalidate cached PDFs that lacked a layout-tagged line number in a page margin (#5021). ~keep
 /// Invalidate cached PDFs that printed only the hidden text layer of a scanned table page (#4994). ~keep
+/// Invalidate cached OCR results of scanned pages with two turned tables that printed noise instead of the tables (#4679). ~keep
+/// Invalidate cached emails whose inlined attachments were escaped twice, OPML results without outline notes, PDF chunks with a wrong or missing page number, skewed PDF rows with split words, powers on a split decimal base, PDF hierarchies that were turned off, and element-based plain PDF results without headings (#961). ~keep
 /// Invalidate cached results keyed without OCR security limits or the feature set of the build or cut short by a missing runtime dependency or a document limit (#5065, #5067, #5069), and PPTX slide order, spreadsheet time rounding, WordPerfect, LaTeX table row, email attachment, OPML note, PDF chunk page, skewed PDF row and PDF heading output from before (#5049, #4962, #4863, #5100, #961). ~keep
 /// Invalidate cached URL, PDF, OCR, email, archive, EPUB, Office, OpenDocument, iWork, HWP, markup and LaTeX results, and redacted, chunked, rendered, token-reduced, summarized, keyword, quality-score, embedding, late-interaction and transcription output, that differ from the current extraction, including chunk pages, headings and node ids, table representation, OCR preprocessing and languages, render warnings and the optional-read limit (#5074, #5077, #5095, #5121). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 226;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 228;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

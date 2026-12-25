@@ -784,3 +784,79 @@ async fn a_page_without_column_interleaving_never_pays_for_the_automatic_read() 
         "no PSM 3 pass for an unflagged page"
     );
 }
+
+fn turned(mut read: crate::types::ExtractedDocument) -> crate::types::ExtractedDocument {
+    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
+    read.metadata
+        .additional
+        .insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+    read.metadata
+        .additional
+        .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), 90.into());
+    read
+}
+
+/// The boxes of a turned read are in the frame its text reads upright, so its columns are
+/// regrouped as an upright page's are.
+#[tokio::test]
+async fn a_page_read_sideways_comes_out_in_column_order() {
+    let interleaved = source_page();
+    let mut by_column = interleaved.clone();
+    by_column.sort_by_key(|word| (word.bounds[0] >= 674, word.bounds[1], word.bounds[0]));
+    let expected = structured_read(3, &by_column, None).content;
+    let primary = turned(structured_read(11, &interleaved, None));
+    assert_ne!(primary.content, expected);
+    let retry = turned(structured_read(3, &by_column, None));
+
+    let (result, order) = super::retry_order_read(
+        crate::plugins::set::default_plugin_set(),
+        primary.clone(),
+        "tesseract",
+        None,
+        || async { Ok(retry) },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.content, expected);
+    assert!(order.is_none());
+
+    let upright_retry = structured_read(3, &by_column, None);
+    let (kept, _) = super::retry_order_read(
+        crate::plugins::set::default_plugin_set(),
+        primary.clone(),
+        "tesseract",
+        None,
+        || async { Ok(upright_retry) },
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept.content, primary.content);
+}
+
+#[test]
+fn the_automatic_read_turns_the_raster_only_for_a_turned_baseline() {
+    use crate::core::config::OcrConfig;
+    let upright = page_read(11, "", &source_page());
+    let config = super::automatic_read_config(&OcrConfig::default(), &upright);
+    assert_eq!(config.auto_rotate, None);
+    assert_eq!(config.tesseract_config.unwrap().psm, Some(3));
+    let config = super::automatic_read_config(&OcrConfig::default(), &turned(upright));
+    assert_eq!(config.auto_rotate, Some(true));
+}
+
+#[test]
+fn an_auto_rotate_request_admits_the_column_retry_and_a_refusal_of_it_does_not() {
+    use crate::core::config::{ExtractionConfig, OcrConfig};
+    for (auto_rotate, admitted) in [(None, true), (Some(true), true), (Some(false), false)] {
+        let ocr = OcrConfig {
+            auto_rotate,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::request_admits_retry(&ExtractionConfig::default(), &ocr),
+            admitted,
+            "{auto_rotate:?}"
+        );
+    }
+}

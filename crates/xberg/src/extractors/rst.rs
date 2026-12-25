@@ -4319,7 +4319,7 @@ Second paragraph.
 
         let markdown = crate::rendering::render_markdown(&doc);
         assert!(
-            markdown.contains("[^Ab]:\n    **Note:** free from the [OECD](https://x.example)."),
+            markdown.contains("[^Ab]:\n    **Note:** free from the [OECD](https://x.example).\n"),
             "{markdown}"
         );
     }

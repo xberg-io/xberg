@@ -2339,6 +2339,24 @@ fn has_no_alphanumeric(cell: &str) -> bool {
     !cell.chars().any(char::is_alphanumeric)
 }
 
+/// Whether `cell` is nothing but a sign that changes what the number behind it says.
+#[cfg(feature = "ocr")]
+fn is_lone_value_sign(cell: &str) -> bool {
+    matches!(
+        cell,
+        ">" | "<" | "+" | "~" | "\u{b1}" | "\u{2264}" | "\u{2265}" | "\u{2248}"
+    )
+}
+
+/// Whether the first letter or digit of `cell` is a digit, so any currency mark, sign or bracket may
+/// precede the number and a unit or a note may follow it.
+#[cfg(feature = "ocr")]
+fn starts_with_number(cell: &str) -> bool {
+    cell.chars()
+        .find(|ch| ch.is_alphanumeric())
+        .is_some_and(char::is_numeric)
+}
+
 /// Count of header rows above the data: row 0, plus every following row up to the first row that
 /// holds an amount in any column. A scanned header band can leave a stray glyph in a row of its
 /// own under the header text, and that row is part of the header, not data.
@@ -2415,7 +2433,8 @@ fn at_most_one_column_has_its_own_header(table: &[Vec<String>], header_rows: usi
 /// Fold column `right` into column `left` in place, then drop column `right` from every row.
 ///
 /// When only one of a row's two cells carries a letter or digit, that cell wins and the other
-/// (empty, or a rule mark such as `-` or `:`) is dropped. Callers only reach here after
+/// (empty, or a rule mark such as `-` or `:`) is dropped. A value sign in front of a number
+/// ([`is_lone_value_sign`]) is part of the value and stays. Callers only reach here after
 /// [`columns_are_disjoint_and_numeric`] and [`at_most_one_column_has_its_own_header`] confirm
 /// that no row, header included, has a value on both sides. When neither cell has a letter or
 /// digit, their non-empty text joins with a space (order preserved), so a lone `-` nil marker
@@ -2428,7 +2447,9 @@ fn merge_column_into(table: &mut [Vec<String>], left: usize, right: usize) {
         let left_cell = row[left].trim();
         row[left] = match (has_no_alphanumeric(left_cell), has_no_alphanumeric(right_cell)) {
             (false, true) => left_cell.to_string(),
-            (true, false) => right_cell.to_string(),
+            (true, false) if !(is_lone_value_sign(left_cell) && starts_with_number(right_cell)) => {
+                right_cell.to_string()
+            }
             _ => [left_cell, right_cell]
                 .into_iter()
                 .filter(|cell| !cell.is_empty())
@@ -4294,6 +4315,66 @@ mod tests {
                 vec!["Item 2".to_string(), symbol.to_string(), "87".to_string()]
             );
         }
+    }
+
+    /// The word boxes Tesseract returns for a column that holds `> 2.45` in every other row: the
+    /// sign stands just beyond the cell-merge gap from its number, so the two start as columns.
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn a_value_sign_read_apart_from_its_number_stays_with_it() {
+        for sign in [">", "+", "~"] {
+            let mut words = vec![word("Mark", 1765, 286, 98, 32)];
+            let mut expected = vec![vec!["Mark".to_string(), String::new()]];
+            for row in 0..17_u32 {
+                let top = 336 + 50 * row;
+                let turn = format!("2.{:02}", 10 + row);
+                let number = format!("8.{:02}", 10 + row);
+                words.push(word(&turn, 1764, top, 88, 32));
+                if row % 2 == 0 {
+                    words.push(word(sign, 2041, top + 8, 26, 21));
+                    words.push(word(&number, 2087, top, 87, 32));
+                    expected.push(vec![turn, format!("{sign} {number}")]);
+                } else {
+                    words.push(word(&number, 2039, top, 87, 32));
+                    expected.push(vec![turn, number]);
+                }
+            }
+
+            let (mut table, mut positions) = reconstruct_table_with_columns(&words, 50, 0.5);
+            merge_disjoint_numeric_columns(&mut table, &mut positions, median_word_height(&words));
+
+            assert_eq!(table, expected, "{sign:?}");
+        }
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn a_lone_sign_stays_with_a_number_and_not_with_a_label() {
+        let mut table: Vec<Vec<String>> = [
+            ["Item", "~", "Column B"],
+            ["a", ">", "2.45 mm"],
+            ["b", "<", "$5"],
+            ["c", "+", "n/a"],
+            ["d", "~", "\u{20b9}500"],
+            ["e", ">", "\u{b1}0.5"],
+        ]
+        .iter()
+        .map(|row| row.iter().map(ToString::to_string).collect())
+        .collect();
+
+        merge_column_into(&mut table, 1, 2);
+
+        assert_eq!(
+            table,
+            [
+                ["Item", "Column B"],
+                ["a", "> 2.45 mm"],
+                ["b", "< $5"],
+                ["c", "n/a"],
+                ["d", "~ \u{20b9}500"],
+                ["e", "> \u{b1}0.5"],
+            ]
+        );
     }
 
     /// Rule marks do not count as support: the merged column keeps the position of the track that

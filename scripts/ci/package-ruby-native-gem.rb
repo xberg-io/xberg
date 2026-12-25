@@ -1,3 +1,4 @@
+# rubocop:disable Naming/FileName -- kebab-case like the other scripts under scripts/ci. ~keep
 # frozen_string_literal: true
 
 require "fileutils"
@@ -14,13 +15,13 @@ platform, version, keep_source, layout = ARGV
 layout ||= "pinned"
 abort("Expected platform, version and source policy") unless platform && version && %w[true false].include?(keep_source)
 abort("Unknown layout #{layout}") unless %w[pinned fat extension].include?(layout)
+# rubocop:disable Style/CaseEquality
 abort("Ruby host platform does not match #{platform}") unless Gem::Platform.new(platform) === Gem::Platform.local
+# rubocop:enable Style/CaseEquality
 
 built_extension = "lib/xberg_rb.#{RbConfig::CONFIG.fetch("DLEXT")}"
-extension = built_extension
-unless layout == "pinned"
-  extension = "lib/xberg_rb/#{RbConfig::CONFIG.fetch("ruby_version")}/xberg_rb.#{RbConfig::CONFIG.fetch("DLEXT")}"
-end
+abi_extension = "lib/xberg_rb/#{RbConfig::CONFIG.fetch("ruby_version")}/#{File.basename(built_extension)}"
+extension = layout == "pinned" ? built_extension : abi_extension
 
 magics = {"linux" => "\x7fELF".b, "mingw" => "MZ".b, "darwin" => "\xcf\xfa\xed\xfe".b}
 magic = magics.fetch(Gem::Platform.local.os) { abort("Unsupported Ruby native platform: #{platform}") }
@@ -75,3 +76,4 @@ Dir.mktmpdir("xberg-native-gem") do |directory|
 end
 
 File.delete(source) if keep_source == "false"
+# rubocop:enable Naming/FileName

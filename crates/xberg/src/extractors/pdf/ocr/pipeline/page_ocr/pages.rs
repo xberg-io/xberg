@@ -154,7 +154,7 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
             #[cfg(feature = "pdf")]
-            mut half_turned_pages,
+            mut page_turns,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -596,7 +596,7 @@ impl PageOcrContext<'_> {
                 && !ocr_result.tables.is_empty()
                 && super::document::resolved_ocr_correction_degrees(&ocr_result.metadata)
                     .is_some_and(|angle| angle != 0);
-            half_turned_pages[page_idx] = super::half_turn::reads_turned(
+            page_turns[page_idx] = super::half_turn::read_turn(
                 correction_degrees,
                 super::document::resolved_ocr_correction_degrees(&ocr_result.metadata),
             );
@@ -1384,7 +1384,7 @@ impl PageOcrContext<'_> {
                 // Layout regions and column orders are placed in the page raster, so a page with
                 // either keeps it. ~keep
                 #[cfg(feature = "pdf")]
-                let turned_frame = (half_turned_pages[page_idx] && ocr_scaled_detection.is_none())
+                let turned_frame = (page_turns[page_idx] == 180 && ocr_scaled_detection.is_none())
                     .then_some((ocr_layout_width, ocr_layout_height));
                 #[cfg(all(
                     feature = "pdf",
@@ -1704,7 +1704,7 @@ impl PageOcrContext<'_> {
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
                 #[cfg(feature = "pdf")]
-                half_turned_pages,
+                page_turns,
                 public_ocr_pages,
                 ocr_page_heights,
                 pages_text_claimed_by_tables,
@@ -1824,7 +1824,7 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             let mut paragraphs = super::half_turn::paragraphs_read_upright(
                 ocr_doc,
-                half_turned_pages[page_idx].then_some(raster_px),
+                (page_turns[page_idx] == 180).then_some(raster_px),
                 assemble,
             );
             #[cfg(not(feature = "pdf"))]
@@ -2041,7 +2041,7 @@ impl PageOcrContext<'_> {
             #[cfg(feature = "pdf")]
             paragraph_rasters,
             #[cfg(feature = "pdf")]
-            half_turned_pages,
+            page_turns,
             public_ocr_pages,
             ocr_page_heights,
             pages_text_claimed_by_tables,

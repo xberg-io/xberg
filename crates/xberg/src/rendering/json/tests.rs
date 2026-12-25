@@ -589,3 +589,93 @@ fn should_keep_every_title() {
         serde_json::json!([{ "type": "section", "heading": "Second", "level": 1, "body": [] }])
     );
 }
+
+#[test]
+fn an_alert_body_is_nested_in_its_admonition() {
+    let mut b = InternalDocumentBuilder::new("markdown");
+    let alert = b.push_admonition("warning", None, None);
+    b.push_heading(2, "First", None, None);
+    b.push_paragraph("Do not power off.", vec![], None, None);
+    b.close_admonition_blocks(alert);
+    b.push_paragraph("After.", vec![], None, None);
+
+    let parsed: serde_json::Value = serde_json::from_str(&render_json(&b.build())).unwrap();
+    let body = parsed["body"].as_array().unwrap();
+    assert_eq!(body.len(), 2, "{parsed}");
+    assert_eq!(body[0]["type"], "admonition");
+    assert_eq!(body[0]["kind"], "warning");
+    let nested = body[0]["body"].to_string();
+    assert!(
+        nested.contains("First") && nested.contains("Do not power off."),
+        "{nested}"
+    );
+    assert_eq!(body[1], serde_json::json!({ "type": "paragraph", "text": "After." }));
+}
+
+#[test]
+fn alerts_nested_past_the_depth_limit_keep_their_text() {
+    let mut b = InternalDocumentBuilder::new("markdown");
+    let alerts: Vec<u32> = (0..MAX_CONTAINER_DEPTH + 6)
+        .map(|level| {
+            let alert = b.push_admonition("note", None, None);
+            b.push_paragraph(&format!("level {level}."), vec![], None, None);
+            alert
+        })
+        .collect();
+    for alert in alerts.into_iter().rev() {
+        b.close_admonition_blocks(alert);
+    }
+    b.push_paragraph("After.", vec![], None, None);
+
+    let rendered = render_json(&b.build());
+    for level in 0..MAX_CONTAINER_DEPTH + 6 {
+        assert_eq!(
+            rendered.matches(&format!("\"level {level}.\"")).count(),
+            1,
+            "level {level}"
+        );
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+    let body = parsed["body"].as_array().unwrap();
+    assert_eq!(body.len(), 2, "the text after the alerts stays outside them");
+    assert_eq!(body[1]["text"], "After.");
+}
+
+#[test]
+fn annotations_move_past_the_name_of_an_image_in_their_sentence() {
+    let mark = crate::types::internal::INLINE_IMAGE_MARK;
+    let mut b = InternalDocumentBuilder::new("markdown");
+    let paragraph = b.push_paragraph("Press  now", vec![], None, None);
+    b.set_annotations(
+        paragraph,
+        vec![crate::types::builder::bold(0, 5), crate::types::builder::italic(7, 10)],
+    );
+    let images = serde_json::json!({
+        "text": format!("Press {mark} now"),
+        "images": [{ "alt": "the key", "url": "key.png" }],
+    });
+    b.set_attributes(
+        paragraph,
+        [(
+            crate::types::internal::MARKDOWN_INLINE_IMAGES_ATTRIBUTE.to_owned(),
+            images.to_string(),
+        )]
+        .into_iter()
+        .collect(),
+    );
+
+    let parsed: serde_json::Value = serde_json::from_str(&render_json(&b.build())).unwrap();
+    let paragraph = &parsed["body"][0];
+    let text = paragraph["text"].as_str().unwrap();
+    assert_eq!(text, "Press [Image: the key (key.png)] now");
+    let marked: Vec<&str> = paragraph["annotations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|annotation| {
+            let at = |key: &str| annotation[key].as_u64().unwrap() as usize;
+            &text[at("start")..at("end")]
+        })
+        .collect();
+    assert_eq!(marked, ["Press", "now"]);
+}

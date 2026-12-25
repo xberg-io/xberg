@@ -191,7 +191,6 @@ mod tests {
             ),
             ("/force_ocr", serde_json::json!(true)),
             ("/pages", serde_json::json!({"insert_page_markers": true})),
-            ("/output_format", serde_json::json!("djot")),
             ("/ocr/language", serde_json::json!(["deu"])),
             (
                 "/ocr/pipeline",
@@ -236,6 +235,32 @@ mod tests {
             }
         }
         assert!(admitted.is_empty(), "retry admitted {admitted:?}");
+    }
+
+    #[test]
+    fn retry_admission_does_not_depend_on_the_output_format() {
+        use crate::core::config::OutputFormat;
+        let failed = failed_image(true);
+        for format in [
+            OutputFormat::Plain,
+            OutputFormat::Markdown,
+            OutputFormat::Djot,
+            OutputFormat::Html,
+            OutputFormat::Json,
+            OutputFormat::DocTags,
+            OutputFormat::Custom("latex".into()),
+        ] {
+            let config = ExtractionConfig {
+                output_format: format,
+                ..configuration()
+            };
+            let ocr = super::super::super::resolve_ocr_config(&config);
+            assert!(
+                super::super::budget_retry_backend(&config, &ocr, &failed).is_some(),
+                "{}",
+                config.output_format
+            );
+        }
     }
 
     #[test]

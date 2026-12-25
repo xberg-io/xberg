@@ -17,13 +17,15 @@ use serde::Serialize;
 
 use crate::types::annotations::PdfAnnotation;
 use crate::types::document_structure::TextAnnotation;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, INLINE_IMAGE_MARK, InternalDocument, InternalElement};
 use crate::types::tables::TableCellAnnotation;
 
 use super::common::{
-    FootnoteCollector, get_admonition_kind, get_admonition_title, get_language, image_ocr_text, is_body_element,
-    is_container_end, parse_metadata_entries, valid_math_annotation,
+    FootnoteCollector, admonition_body_ends, get_admonition_kind, get_admonition_title, get_language,
+    holds_admonition_blocks, image_ocr_text, is_body_element, is_container_end, parse_metadata_entries,
+    valid_math_annotation,
 };
+use super::comrak_bridge::{image_ocr_content, marked_sentence, stands_in_sentence};
 use super::table_math::validated_annotations;
 
 /// Deepest list/blockquote nesting that the tree reproduces; content nested further
@@ -205,6 +207,9 @@ pub enum JsonNode {
         text: String,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         annotations: Vec<TextAnnotation>,
+        /// The blocks of a body that is made of blocks, as a Markdown alert's is.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        body: Vec<JsonNode>,
     },
     /// A raw block preserved verbatim.
     #[serde(rename = "raw_block")]
@@ -286,6 +291,18 @@ impl Container {
     }
 }
 
+/// An admonition whose body is being built, and the tree it interrupted.
+struct OpenAdmonition {
+    kind: String,
+    title: Option<String>,
+    text: String,
+    annotations: Vec<TextAnnotation>,
+    section_stack: Vec<OpenSection>,
+    root_body: Vec<JsonNode>,
+    containers: Vec<Container>,
+    flattened: usize,
+}
+
 /// Render an `InternalDocument` as a JSON tree string.
 ///
 /// Walks the flat element list and builds a heading-driven section tree.
@@ -312,6 +329,10 @@ struct TreeBuilder {
     containers: Vec<Container>,
     /// Container starts past [`MAX_CONTAINER_DEPTH`] whose end markers are still due.
     flattened: usize,
+    /// Admonitions whose body is being built, innermost last.
+    open_admonitions: Vec<OpenAdmonition>,
+    /// Admonitions past [`MAX_CONTAINER_DEPTH`], written without a nested body.
+    flattened_admonitions: usize,
 }
 
 impl TreeBuilder {
@@ -323,6 +344,8 @@ impl TreeBuilder {
             root_body: Vec::new(),
             containers: Vec::new(),
             flattened: 0,
+            open_admonitions: Vec::new(),
+            flattened_admonitions: 0,
         }
     }
 
@@ -338,8 +361,72 @@ impl TreeBuilder {
         }
     }
 
+    /// Open lists, blockquotes and admonitions, including those around the open admonitions.
+    fn nesting(&self) -> usize {
+        let outer: usize = self
+            .open_admonitions
+            .iter()
+            .map(|admonition| admonition.containers.len() + 1)
+            .sum();
+        outer + self.containers.len()
+    }
+
+    /// Build the body of an admonition apart, so that its headings, lists and quotes stay in it.
+    fn open_admonition(&mut self, elem: &InternalElement) {
+        let kind = get_admonition_kind(elem).to_string();
+        let title = get_admonition_title(elem).map(|t| t.to_string());
+        let text = elem.text.clone();
+        let annotations = inline_annotations(elem, 0);
+        if self.nesting() >= MAX_CONTAINER_DEPTH {
+            self.flattened_admonitions += 1;
+            self.push(JsonNode::Admonition {
+                kind,
+                title,
+                text,
+                annotations,
+                body: Vec::new(),
+            });
+            return;
+        }
+        self.open_admonitions.push(OpenAdmonition {
+            kind,
+            title,
+            text,
+            annotations,
+            section_stack: std::mem::take(&mut self.section_stack),
+            root_body: std::mem::take(&mut self.root_body),
+            containers: std::mem::take(&mut self.containers),
+            flattened: std::mem::take(&mut self.flattened),
+        });
+    }
+
+    fn close_admonition(&mut self) {
+        if self.flattened_admonitions > 0 {
+            self.flattened_admonitions -= 1;
+            return;
+        }
+        let Some(admonition) = self.open_admonitions.pop() else {
+            return;
+        };
+        while !self.containers.is_empty() {
+            self.close_innermost_container();
+        }
+        self.close_sections_to_level(0);
+        let body = std::mem::replace(&mut self.root_body, admonition.root_body);
+        self.section_stack = admonition.section_stack;
+        self.containers = admonition.containers;
+        self.flattened = admonition.flattened;
+        self.push(JsonNode::Admonition {
+            kind: admonition.kind,
+            title: admonition.title,
+            text: admonition.text,
+            annotations: admonition.annotations,
+            body,
+        });
+    }
+
     fn open_container(&mut self, container: Container) {
-        if self.containers.len() < MAX_CONTAINER_DEPTH {
+        if self.nesting() < MAX_CONTAINER_DEPTH {
             self.containers.push(container);
         } else {
             self.flattened += 1;
@@ -441,13 +528,11 @@ impl TreeBuilder {
             }
 
             ElementKind::Paragraph => {
-                if elem.text.is_empty() {
+                let (text, annotations) = sentence(elem, 0);
+                if text.is_empty() {
                     return;
                 }
-                let node = JsonNode::Paragraph {
-                    text: elem.text.clone(),
-                    annotations: inline_annotations(elem, 0),
-                };
+                let node = JsonNode::Paragraph { text, annotations };
                 self.push(node);
             }
 
@@ -462,9 +547,14 @@ impl TreeBuilder {
                 // A JSON list item has no separate marker field, so a literal source label
                 // (e.g. "B.", "(a)") is prefixed onto the item text, as the text-based
                 // renderers do.
+                let (text, annotations) = sentence(elem, source_label_prefix_len(elem));
+                let text = match elem.list_item_source_label() {
+                    Some(label) if !label.is_empty() => format!("{label} {text}"),
+                    _ => text,
+                };
                 let item = JsonListItem {
-                    text: elem.text_with_source_label().into_owned(),
-                    annotations: inline_annotations(elem, source_label_prefix_len(elem)),
+                    text,
+                    annotations,
                     body: Vec::new(),
                 };
                 if let Some(Container::List { items, .. }) = self.containers.last_mut() {
@@ -578,11 +668,16 @@ impl TreeBuilder {
             }
 
             ElementKind::Admonition => {
+                if holds_admonition_blocks(elem) {
+                    self.open_admonition(elem);
+                    return;
+                }
                 let node = JsonNode::Admonition {
                     kind: get_admonition_kind(elem).to_string(),
                     title: get_admonition_title(elem).map(|t| t.to_string()),
                     text: elem.text.clone(),
                     annotations: inline_annotations(elem, 0),
+                    body: Vec::new(),
                 };
                 self.push(node);
             }
@@ -752,18 +847,23 @@ impl TreeBuilder {
 fn build_json_document(doc: &InternalDocument) -> JsonDocument {
     let mut tree = TreeBuilder::new();
     let footnotes = FootnoteCollector::new(doc);
+    let admonition_ends = admonition_body_ends(&doc.elements);
 
     for (elem_index, elem) in doc.elements.iter().enumerate() {
-        if !is_body_element(elem) {
+        // The sentence of a later element names this image; a picture still has its OCR text written here. ~keep
+        if !is_body_element(elem) || (stands_in_sentence(elem) && image_ocr_content(doc, elem).is_none()) {
             continue;
         }
 
         if is_container_end(elem) {
             tree.close_open_container(elem);
-            continue;
+        } else {
+            tree.handle_body_element(doc, elem_index, elem, &footnotes);
         }
 
-        tree.handle_body_element(doc, elem_index, elem, &footnotes);
+        for _ in 0..admonition_ends[elem_index] {
+            tree.close_admonition();
+        }
     }
 
     tree.finish(doc)
@@ -777,20 +877,64 @@ fn get_attribute(elem: &InternalElement, key: &str) -> Option<String> {
 /// The element's annotations whose range fits its text, moved past the `prefix_len` bytes
 /// written before that text.
 fn inline_annotations(elem: &InternalElement, prefix_len: usize) -> Vec<TextAnnotation> {
-    elem.annotations
+    fitting_annotations(&elem.text, &elem.annotations, |offset| offset + prefix_len)
+}
+
+/// The annotations whose range fits `text`, with both ends of each range given to `place`.
+fn fitting_annotations(
+    text: &str,
+    annotations: &[TextAnnotation],
+    place: impl Fn(usize) -> usize,
+) -> Vec<TextAnnotation> {
+    annotations
         .iter()
         .filter(|annotation| {
-            elem.text
-                .get(annotation.start as usize..annotation.end as usize)
-                .is_some()
-                && (annotation.kind.math_display().is_none() || valid_math_annotation(&elem.text, annotation))
+            text.get(annotation.start as usize..annotation.end as usize).is_some()
+                && (annotation.kind.math_display().is_none() || valid_math_annotation(text, annotation))
         })
         .map(|annotation| TextAnnotation {
-            start: annotation.start + prefix_len as u32,
-            end: annotation.end + prefix_len as u32,
+            start: place(annotation.start as usize) as u32,
+            end: place(annotation.end as usize) as u32,
             kind: annotation.kind.clone(),
         })
         .collect()
+}
+
+/// An element's text with each image of its sentence named where it stands, and its annotations,
+/// moved past those names and past the `prefix_len` bytes written before the text.
+fn sentence(elem: &InternalElement, prefix_len: usize) -> (String, Vec<TextAnnotation>) {
+    let Some((inline, annotations)) = marked_sentence(&elem.text, &elem.annotations, elem.attributes.as_ref()) else {
+        return (elem.text.clone(), inline_annotations(elem, prefix_len));
+    };
+    let mut images = inline.images.iter();
+    let mut text = String::with_capacity(inline.text.len());
+    // Where each mark stands in the marked text, and how many bytes all names so far are longer.
+    let mut named = Vec::new();
+    let mut position = 0;
+    let mut longer = 0;
+    for piece in inline.text.split_inclusive(INLINE_IMAGE_MARK) {
+        position += piece.len();
+        let Some(words) = piece.strip_suffix(INLINE_IMAGE_MARK) else {
+            text.push_str(piece);
+            continue;
+        };
+        text.push_str(words);
+        let start = text.len();
+        match images.next() {
+            Some(image) if image.alt.is_empty() => text.push_str(&format!("[Image: {}]", image.url)),
+            Some(image) => text.push_str(&format!("[Image: {} ({})]", image.alt, image.url)),
+            None => {}
+        }
+        longer += (text.len() - start) as isize - INLINE_IMAGE_MARK.len_utf8() as isize;
+        named.push((position, longer));
+    }
+    let place = |offset: usize| {
+        let before = named.partition_point(|&(mark_end, _)| mark_end <= offset);
+        let moved = before.checked_sub(1).map_or(0, |last| named[last].1);
+        offset.saturating_add_signed(moved) + prefix_len
+    };
+    let annotations = fitting_annotations(&inline.text, &annotations, place);
+    (text, annotations)
 }
 
 /// Bytes that [`InternalElement::text_with_source_label`] writes before the element's text.

@@ -529,7 +529,24 @@ fn same_line_advance_forces_space(
     // Vertical-writing runs advance down their columns; separate runs in one column are separate
     // labels or words, and their stored advance extents can overlap when the producer places each
     // run from its own top. A script/accent-free boundary that needs a space keeps it.
-    prev_seg.vertical_writing || next_seg.vertical_writing
+    prev_seg.vertical_writing || next_seg.vertical_writing || is_stacked_pair(prev_seg, next_seg, next_word)
+}
+
+/// Whether two words are set one above the other: they share most of the narrower advance on
+/// baselines too far apart for one run. The overlap leaves no gap to read a space from, and joining
+/// the numerator and denominator of `4 1/2` would print the number `412`.
+fn is_stacked_pair(prev_seg: &SegmentData, next_seg: &SegmentData, next_word: &str) -> bool {
+    if !(prev_seg.text.ends_with(char::is_alphanumeric) && next_word.starts_with(char::is_alphanumeric)) {
+        return false;
+    }
+    let (prev_start, prev_end) = prev_seg.upright_advance_extent();
+    let (next_start, next_end) = next_seg.upright_advance_extent();
+    let overlap = prev_end.min(next_end) - prev_start.max(next_start);
+    let narrower = (prev_end - prev_start).min(next_end - next_start);
+    let height = next_seg.height.max(prev_seg.height).max(next_seg.font_size * 0.5);
+    overlap > 0.0
+        && overlap >= narrower * 0.5
+        && (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() >= height * 0.5
 }
 
 #[cfg(test)]
@@ -652,6 +669,22 @@ mod tests {
         let label = segment("6502", 101.88, 19.17, 9.59, 545.87);
         let word = segment("SALLY", 113.38, 8.14, 2.53, 543.32);
         assert!(same_line_segments_need_space(&label, "6502", &word, "SALLY"));
+    }
+
+    /// The numerator and denominator of the `4 1/2` rates on gutenberg-36670 p. 169 are stacked.
+    /// Runs that overlap on baselines under half a height apart, or that overlap by less than half
+    /// the narrower advance, are not.
+    #[test]
+    fn test_stacked_words_get_a_space_on_one_line() {
+        let numerator = segment("1", 30.36, 4.23, 7.97, 177.14);
+        let denominator = segment("2", 30.36, 4.23, 7.97, 167.3);
+        assert!(same_line_segments_need_space(&numerator, "1", &denominator, "2"));
+
+        let near_baseline = segment("2", 30.36, 4.23, 7.97, 174.0);
+        assert!(!same_line_segments_need_space(&numerator, "1", &near_baseline, "2"));
+
+        let barely_over = segment("2", 33.0, 4.23, 7.97, 167.3);
+        assert!(!same_line_segments_need_space(&numerator, "1", &barely_over, "2"));
     }
 
     #[test]

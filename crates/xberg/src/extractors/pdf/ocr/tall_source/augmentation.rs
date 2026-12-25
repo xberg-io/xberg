@@ -14,6 +14,8 @@ use std::sync::Arc;
 use xberg_native_pdf::PdfDocument;
 
 const MAX_ATTEMPTS: usize = 4;
+/// Strips of a merged page, where a strip that already holds words counts as well.
+const MAX_MERGED_ATTEMPTS: usize = 8;
 const MAX_OWNERS: usize = 1024;
 const MAX_PRIMARY_BYTES: usize = 16 * 1024;
 
@@ -36,7 +38,10 @@ pub(in super::super) struct PrimaryProof {
     frame: (u32, u32),
     raster: (u32, u32, usize),
     protected: Vec<Band>,
-    page_owners: Vec<Owner>,
+    /// The pixel rows that own each part of the page, or `None` when the page is two reads merged,
+    /// whose lines follow no single order.
+    page_owners: Option<Vec<Owner>>,
+    words: Vec<HocrWord>,
     original_page: String,
     original_table: crate::types::Table,
     table: Band,
@@ -101,22 +106,27 @@ impl PrimaryProof {
             return None;
         }
         let words = capture_words(elements, frame, &mut protected)?;
-        if metadata_u32(primary, "word_count")? as usize != words.len() {
+        // The count is of the first pass alone, and an additive second read appends words to both the
+        // text and the elements. `page_owners` or `holds_printed_words` proves that the words held are
+        // the words printed. ~keep
+        if words.len() < metadata_u32(primary, "word_count")? as usize {
             return None;
         }
         for block in &raw.elements {
             let bounds = block.bbox?;
-            protected.push(Band {
-                top: exact_pixel(bounds.y0, frame.1)?,
-                bottom: exact_pixel(bounds.y1, frame.1)?,
-            });
+            protected.push(covering_band(bounds.y0, bounds.y1, frame.1)?);
         }
-        let page_owners = page_owners(primary, crate::table_to_markdown(table), bounds, &words)?;
+        let markdown = crate::table_to_markdown(table);
+        let page_owners = page_owners(primary, markdown.clone(), bounds, &words);
+        if page_owners.is_none() && !holds_printed_words(&primary.content, markdown.trim(), &words) {
+            return None;
+        }
         Some(Self {
             frame,
             raster,
             protected,
             page_owners,
+            words,
             original_page: primary.content.clone(),
             original_table: table.as_ref().clone(),
             table: band,
@@ -131,6 +141,22 @@ impl PrimaryProof {
                     && crate::table_to_markdown(table) == crate::table_to_markdown(&self.original_table)
                     && table.cells == self.original_table.cells)
     }
+}
+
+/// The whole pixel rows that a block covers. Its box can lie between rows when a second read merged into it.
+fn covering_band(top: f64, bottom: f64, height: u32) -> Option<Band> {
+    (top >= 0.0 && top <= bottom && bottom <= f64::from(height)).then_some(Band {
+        top: top.floor() as u32,
+        bottom: bottom.ceil() as u32,
+    })
+}
+
+/// Whether the rows of every word printed outside the table are known. Two merged reads can print one
+/// reading of a word and hold the other at its place, so the words are counted and not compared.
+fn holds_printed_words(page: &str, table_text: &str, words: &[HocrWord]) -> bool {
+    page.split_once(table_text).is_some_and(|(before, after)| {
+        before.split_whitespace().count() + after.split_whitespace().count() <= words.len()
+    })
 }
 
 fn exact_pixel(value: f64, max: u32) -> Option<u32> {
@@ -235,6 +261,53 @@ fn raw_tile_is_empty(proof: &PrimaryProof, source: &IndexedSource, rows: &Range<
     })
 }
 
+/// The words that the page holds in these rows of the source.
+fn words_in_rows<'a>(proof: &'a PrimaryProof, source: &IndexedSource, rows: &Range<u32>) -> Vec<&'a str> {
+    let below_top = |y| {
+        source
+            .source_y(y, proof.frame.1)
+            .is_none_or(|y| y >= f64::from(rows.start))
+    };
+    let above_end = |y| {
+        source
+            .source_y(y, proof.frame.1)
+            .is_none_or(|y| y <= f64::from(rows.end))
+    };
+    proof
+        .words
+        .iter()
+        .filter(|word| below_top(word.top + word.height) && above_end(word.top))
+        .map(|word| word.text.as_str())
+        .collect()
+}
+
+/// Whether the page reads these lines already: it holds at least half of their words. A second read
+/// can fill the place of an unread column with noise, which holds next to none of them.
+fn already_read(held: &[&str], lines: &[String]) -> bool {
+    let key = |word: &str| {
+        word.chars()
+            .filter(|letter| letter.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let mut counts = ahash::AHashMap::<String, usize>::new();
+    for word in held {
+        *counts.entry(key(word)).or_default() += 1;
+    }
+    let (mut total, mut found) = (0usize, 0usize);
+    for word in lines.iter().flat_map(|line| line.split_whitespace()).map(key) {
+        if word.is_empty() {
+            continue;
+        }
+        total += 1;
+        if let Some(count) = counts.get_mut(&word).filter(|count| **count > 0) {
+            *count -= 1;
+            found += 1;
+        }
+    }
+    found * 2 >= total
+}
+
 fn source_tiles(
     proof: &PrimaryProof,
     source: &IndexedSource,
@@ -249,7 +322,7 @@ fn source_tiles(
         }
         let rows = pair[0]..pair[1];
         if rows.len() <= source.max_tile_rows()
-            && raw_tile_is_empty(proof, source, &rows)
+            && (proof.page_owners.is_none() || raw_tile_is_empty(proof, source, &rows))
             && let Some(column) = source.right_column(rows.clone())
         {
             if candidates.len() == max_attempts {
@@ -355,6 +428,12 @@ async fn read_tiles(
         } else {
             None
         };
+        let lines = lines
+            .filter(|lines| proof.page_owners.is_some() || !already_read(&words_in_rows(proof, source, &rows), lines));
+        // Strips next to the column that hold words of their own must not refuse it. ~keep
+        if lines.is_none() && proof.page_owners.is_none() && !raw_tile_is_empty(proof, source, &rows) {
+            continue;
+        }
         reads.push(TileRead { rows, lines });
     }
     select_complete_run(reads).map(Ok)
@@ -391,7 +470,7 @@ fn typed_bands(doc: &InternalDocument, proof: &PrimaryProof) -> Option<Vec<(usiz
                 saw_table = true;
                 proof.table
             }
-            ElementKind::Paragraph | ElementKind::ListItem { .. } => {
+            ElementKind::Heading { .. } | ElementKind::Paragraph | ElementKind::ListItem { .. } => {
                 let bounds = element.bbox?;
                 Band {
                     top: proof.frame.1 - exact_pixel(bounds.y1, proof.frame.1)?,
@@ -408,6 +487,29 @@ fn typed_bands(doc: &InternalDocument, proof: &PrimaryProof) -> Option<Vec<(usiz
     (containers == 0 && saw_table).then_some(owners)
 }
 
+/// Prints the recovered lines after the page. The page is refused when it already prints one of them,
+/// or when its text would change in any other way.
+fn append(doc: &mut InternalDocument, page: &mut String, lines: &[String]) -> Option<()> {
+    let printed = page.split_whitespace().collect::<Vec<_>>().join(" ");
+    if lines.iter().any(|line| printed.contains(line.as_str())) {
+        return None;
+    }
+    let text = lines.join("\n");
+    let inserted = format!("\n\n{text}");
+    let old = crate::rendering::render_plain(doc);
+    let element = InternalElement::text(ElementKind::Paragraph, text, 0)
+        .with_page(1)
+        .with_index(u32::try_from(doc.elements.len()).ok()?);
+    doc.elements.push(element);
+    let new = crate::rendering::render_plain(doc);
+    if new.trim_end().strip_prefix(old.trim_end()) != Some(&inserted) {
+        doc.elements.pop();
+        return None;
+    }
+    page.insert_str(page.trim_end().len(), &inserted);
+    Some(())
+}
+
 fn apply(
     proof: &PrimaryProof,
     source: &IndexedSource,
@@ -419,9 +521,12 @@ fn apply(
     if *page != proof.original_page {
         return None;
     }
+    let Some(page_owners) = &proof.page_owners else {
+        return append(doc, page, &lines);
+    };
     let source_y = |y| source.source_y(y, proof.frame.1);
-    let page_owner = projection_cut(proof.page_owners.iter().map(|owner| owner.band), &rows, source_y)?;
-    let page_at = proof.page_owners.get(page_owner - 1)?.bytes.end;
+    let page_owner = projection_cut(page_owners.iter().map(|owner| owner.band), &rows, source_y)?;
+    let page_at = page_owners.get(page_owner - 1)?.bytes.end;
     if page.get(page_at..page_at.checked_add(2)?)? != "\n\n" {
         return None;
     }
@@ -477,13 +582,18 @@ pub(in super::super) async fn augment(
     let Some(source) = IndexedSource::load(&attempt) else {
         return Ok(false);
     };
+    let attempts = if proof.page_owners.is_some() {
+        MAX_ATTEMPTS
+    } else {
+        MAX_MERGED_ATTEMPTS
+    };
     let result = read_tiles(
         config.plugins(),
         &proof,
         &source,
         backend,
         ocr,
-        MAX_ATTEMPTS.min(attempt.max_strips),
+        attempts.min(attempt.max_strips),
         cancel,
     )
     .await;
@@ -541,6 +651,138 @@ mod tests {
     fn only_a_raster_taller_than_one_tile_is_read_in_strips() {
         assert!(supports_run(MAX_TILE_SIDE + 1));
         assert!(!supports_run(MAX_TILE_SIDE));
+    }
+
+    #[test]
+    fn a_page_merged_from_two_reads_is_held_only_when_the_rows_of_all_its_words_are() {
+        for (extra, reading, captured) in [("", "alpha", true), ("", "alpna", true), ("\nunplaced", "alpha", false)] {
+            let (mut read, elements) = read_of_two_words_and_a_table(2);
+            let table = crate::table_to_markdown(&read.tables[0]);
+            read.content = format!("omega\n\n{}\n\n{reading}{extra}", table.trim());
+            let proof = PrimaryProof::capture(&read, &elements, (100, 100, 0));
+            assert_eq!(proof.is_some(), captured, "{reading:?} {extra:?}");
+            assert!(proof.is_none_or(|proof| proof.page_owners.is_none()));
+        }
+    }
+
+    #[test]
+    fn a_strip_of_noise_words_is_unread_and_a_strip_that_holds_the_text_is_read() {
+        let lines = ["1. Lorem Ipsum is simply".to_owned(), "dummy text".to_owned()];
+        for (held, read) in [
+            (&[][..], false),
+            (&["entar", "oars", "is", "seal", "vs", "roe"][..], false),
+            (&["lorem", "Ipsum", "simply", "text."][..], true),
+            (&["text", "text", "text", "text"][..], false),
+        ] {
+            assert_eq!(already_read(held, &lines), read, "{held:?}");
+        }
+    }
+
+    #[test]
+    fn recovered_lines_follow_a_merged_page_and_change_nothing_else() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.elements = vec![InternalElement::text(ElementKind::Paragraph, "omega", 0).with_page(1)];
+        let mut page = "omega\n".to_owned();
+        append(&mut doc, &mut page, &["first".into(), "second".into()]).expect("a plain page takes the lines");
+        assert_eq!(page, "omega\n\nfirst\nsecond\n");
+        assert_eq!(crate::rendering::render_plain(&doc).trim_end(), page.trim_end());
+
+        let printed = page.clone();
+        assert!(append(&mut doc, &mut page, &["new".into(), "first".into()]).is_none());
+        assert_eq!((page, doc.elements.len()), (printed, 2));
+    }
+
+    #[test]
+    fn a_heading_above_the_cut_owns_its_band() {
+        let proof = PrimaryProof {
+            frame: (100, 100),
+            raster: (100, 100, 0),
+            protected: Vec::new(),
+            page_owners: Some(Vec::new()),
+            words: Vec::new(),
+            original_page: String::new(),
+            original_table: crate::types::Table::default(),
+            table: Band { top: 30, bottom: 40 },
+        };
+        let placed = |kind, top: f64| {
+            let mut element = InternalElement::text(kind, "text", 0).with_page(1);
+            element.bbox = Some(crate::types::BoundingBox {
+                x0: 0.0,
+                y0: 90.0 - top,
+                x1: 50.0,
+                y1: 100.0 - top,
+            });
+            element
+        };
+        let mut doc = InternalDocument::new("pdf");
+        doc.elements = vec![
+            placed(ElementKind::Heading { level: 2 }, 10.0),
+            InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0).with_page(1),
+            placed(ElementKind::Paragraph, 80.0),
+        ];
+        doc.tables.push(crate::types::Table::default());
+
+        let bands: Vec<_> = typed_bands(&doc, &proof)
+            .expect("a heading is a text owner")
+            .into_iter()
+            .map(|(index, band)| (index, band.top, band.bottom))
+            .collect();
+        assert_eq!(bands, [(0, 10, 20), (1, 30, 40), (2, 80, 90)]);
+    }
+
+    fn read_of_two_words_and_a_table(counted: u32) -> (ExtractedDocument, Vec<crate::types::OcrElement>) {
+        use crate::ocr_metadata_keys::{
+            OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+        };
+
+        let table = crate::types::Table {
+            cells: vec![vec!["a".into(), "b".into()]],
+            page_number: 1,
+            bounding_box: Some(crate::types::BoundingBox {
+                x0: 0.0,
+                y0: 40.0,
+                x1: 100.0,
+                y1: 60.0,
+            }),
+            ..Default::default()
+        };
+        let elements = [("alpha", 10), ("omega", 80)]
+            .map(|(text, top)| crate::types::OcrElement {
+                text: text.to_owned(),
+                geometry: crate::types::OcrBoundingGeometry::Rectangle {
+                    left: 0,
+                    top,
+                    width: 40,
+                    height: 10,
+                },
+                level: OcrElementLevel::Word,
+                ..Default::default()
+            })
+            .to_vec();
+        let mut read = ExtractedDocument {
+            content: format!("alpha\n\n{}\n\nomega", crate::table_to_markdown(&table).trim()),
+            ocr_internal_document: Some(InternalDocument::new("ocr")),
+            tables: vec![Arc::new(table)],
+            ..Default::default()
+        };
+        for (key, value) in [
+            ("psm", serde_json::json!("11")),
+            ("word_count", serde_json::json!(counted)),
+            (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, serde_json::json!(100)),
+            (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, serde_json::json!(100)),
+        ] {
+            read.metadata.additional.insert(key.into(), value);
+        }
+        (read, elements)
+    }
+
+    #[test]
+    fn a_read_holding_more_printed_words_than_its_first_pass_counted_is_captured() {
+        for (counted, captured) in [(1, true), (2, true), (3, false)] {
+            let (read, elements) = read_of_two_words_and_a_table(counted);
+            let proof = PrimaryProof::capture(&read, &elements, (100, 100, 0));
+            assert_eq!(proof.is_some(), captured, "{counted}");
+        }
     }
 
     #[test]

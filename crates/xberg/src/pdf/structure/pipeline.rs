@@ -3249,6 +3249,7 @@ fn blocks_to_paragraphs_with_column_breaks(
             };
             let font_change = (line.font_size - reference_size).abs() > 1.5
                 && !is_row_script
+                && !returns_to_line_after_marks(&current_lines, line)
                 && !is_inline_style_transition(
                     current_is_single_visual_line,
                     prev,
@@ -3605,6 +3606,28 @@ fn is_inline_style_transition(
     next_start >= previous_start
         && advance_gap >= -(font_size * INLINE_STYLE_MAX_OVERLAP_FONT_FACTOR)
         && advance_gap <= font_size * max_forward_gap_font_factor
+}
+
+/// Whether `next` carries on the line of a run that only smaller marks separate it from. A stacked
+/// exponent can end on a mark raised past the reach of any single run, and the text after it is
+/// still on its own line.
+fn returns_to_line_after_marks(current_lines: &[&SegmentData], next: &SegmentData) -> bool {
+    let marks = current_lines
+        .iter()
+        .rev()
+        .take(SCRIPT_RUN_BASE_LOOKBACK)
+        .position(|run| next.font_size - run.font_size <= 1.5);
+    let Some(marks @ 1..) = marks else {
+        return false;
+    };
+    let base = current_lines[current_lines.len() - 1 - marks];
+    let gap = next.upright_advance_extent().0 - base.upright_advance_extent().1;
+    base.has_same_frame(next)
+        && base.assigned_role == next.assigned_role
+        && (base.font_size - next.font_size).abs() <= 1.5
+        && (next.upright_baseline() - base.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
+        && gap >= 0.0
+        && gap <= next.font_size * INLINE_FONT_SIZE_MAX_FORWARD_GAP_FONT_FACTOR
 }
 
 /// Whether `next` starts where `previous` ends on its baseline, continuing the word `previous`

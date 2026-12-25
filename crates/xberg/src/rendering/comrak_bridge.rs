@@ -20,8 +20,8 @@ use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotat
 use crate::types::internal::{
     ADMONITION_BLOCKS_ATTRIBUTE, ADMONITION_BODY_ATTRIBUTE, ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK,
     InternalDocument, InternalElement, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE,
-    MARKDOWN_LINE_BREAKS_ATTRIBUTE, MarkdownInlineImages, VERBATIM_HTML_ATTRIBUTE, is_record_group,
-    list_item_source_label_from_attributes,
+    MARKDOWN_LINE_BREAKS_ATTRIBUTE, MarkdownInlineImage, MarkdownInlineImages, VERBATIM_HTML_ATTRIBUTE,
+    is_record_group, list_item_source_label_from_attributes,
 };
 
 use super::common::{
@@ -930,6 +930,57 @@ fn same_annotation_variant(a: &AnnotationKind, b: &AnnotationKind) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
+/// Whether the sentence of a later element writes the image `elem` stands for.
+pub(super) fn stands_in_sentence(elem: &InternalElement) -> bool {
+    elem.attributes
+        .as_ref()
+        .is_some_and(|attributes| attributes.contains_key(MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE))
+}
+
+/// The OCR text of the picture `elem` stands for, when it may be rendered.
+pub(super) fn image_ocr_content<'a>(doc: &'a InternalDocument, elem: &InternalElement) -> Option<&'a str> {
+    let ElementKind::Image { image_index } = elem.kind else {
+        return None;
+    };
+    super::common::image_ocr_text(doc, elem, image_index)
+}
+
+/// `text` with a mark where each of the element's in-sentence images stands, the annotations
+/// moved onto it, and the images.
+pub(super) fn marked_sentence(
+    text: &str,
+    annotations: &[TextAnnotation],
+    attributes: Option<&AHashMap<String, String>>,
+) -> Option<(MarkdownInlineImages, Vec<TextAnnotation>)> {
+    let mut inline = inline_images(attributes)?;
+    // A later step that rewrote the text leaves the marks stale; the images then follow it. ~keep
+    if inline.text.replace(INLINE_IMAGE_MARK, "").trim() != text {
+        let marks: String = inline.images.iter().map(|_| INLINE_IMAGE_MARK).collect();
+        inline.text = format!("{text} {marks}");
+    }
+    let annotations = annotations_around_marks(&inline.text, text, annotations);
+    Some((inline, annotations))
+}
+
+/// Replace each mark in `rendered` with what `write` makes of its image, in order.
+pub(super) fn fill_inline_images(
+    rendered: &str,
+    images: &[MarkdownInlineImage],
+    write: impl Fn(&MarkdownInlineImage) -> String,
+) -> String {
+    let mut images = images.iter();
+    let mut filled = String::with_capacity(rendered.len());
+    for (position, piece) in rendered.split(INLINE_IMAGE_MARK).enumerate() {
+        if position > 0
+            && let Some(image) = images.next()
+        {
+            filled.push_str(&write(image));
+        }
+        filled.push_str(piece);
+    }
+    filled
+}
+
 fn inline_images(attributes: Option<&AHashMap<String, String>>) -> Option<MarkdownInlineImages> {
     serde_json::from_str(attributes?.get(MARKDOWN_INLINE_IMAGES_ATTRIBUTE)?).ok()
 }
@@ -966,7 +1017,7 @@ fn annotations_around_marks(marked: &str, text: &str, annotations: &[TextAnnotat
 }
 
 /// Turn each mark in the inline nodes of `parent` into its image, in order.
-fn place_inline_images<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, images: &[(String, String)]) {
+fn place_inline_images<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, images: &[MarkdownInlineImage]) {
     if images.is_empty() {
         return;
     }
@@ -978,7 +1029,7 @@ fn place_inline_images<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>
         };
         for (position, piece) in text.split(INLINE_IMAGE_MARK).enumerate() {
             if position > 0
-                && let Some((alt, url)) = images.next()
+                && let Some(MarkdownInlineImage { alt, url, .. }) = images.next()
             {
                 let image = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url.clone(), ""))));
                 if !alt.is_empty() {
@@ -2145,18 +2196,13 @@ fn build_comrak_ast_with_table_mode<'a>(
                 }
             };
 
-        if elem_attributes.is_some_and(|attributes| attributes.contains_key(MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE)) {
+        let in_sentence =
+            elem_attributes.is_some_and(|attributes| attributes.contains_key(MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE));
+        // A picture in its sentence still has its OCR text written here. ~keep
+        if in_sentence && orig_idx.is_none_or(|index| image_ocr_content(doc, &doc.elements[index]).is_none()) {
             continue;
         }
-        let in_place = inline_images(elem_attributes).map(|mut inline| {
-            // A later step that rewrote the text leaves the marks stale; the images then follow it. ~keep
-            if inline.text.replace(INLINE_IMAGE_MARK, "").trim() != elem_text {
-                let marks: String = inline.images.iter().map(|_| INLINE_IMAGE_MARK).collect();
-                inline.text = format!("{elem_text} {marks}");
-            }
-            let annotations = annotations_around_marks(&inline.text, elem_text, elem_annotations);
-            (inline, annotations)
-        });
+        let in_place = marked_sentence(elem_text, elem_annotations, elem_attributes);
         let (elem_text, elem_annotations) = match &in_place {
             Some((inline, annotations)) => (inline.text.as_str(), annotations.as_slice()),
             None => (elem_text, elem_annotations),
@@ -2446,11 +2492,13 @@ fn build_comrak_ast_with_table_mode<'a>(
                     let ocr_result = image.and_then(|img| img.ocr_result.as_ref()).unwrap();
                     append_image_ocr(arena, parent, &ocr_result.content, elem_attributes);
                 } else {
-                    let para = mk(arena, NodeValue::Paragraph);
-                    let img_node = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url, ""))));
-                    img_node.append(mk_text(arena, desc));
-                    para.append(img_node);
-                    parent.append(para);
+                    if !in_sentence {
+                        let para = mk(arena, NodeValue::Paragraph);
+                        let img_node = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url, ""))));
+                        img_node.append(mk_text(arena, desc));
+                        para.append(img_node);
+                        parent.append(para);
+                    }
 
                     if render_image_ocr
                         && doc.append_ocr_text

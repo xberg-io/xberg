@@ -828,11 +828,12 @@ async fn pipeline_rejects_css_holding_an_angle_bracket() {
 }
 
 #[test]
-fn alert_with_a_body_of_blocks_shows_its_label() {
+fn alert_with_a_body_of_blocks_holds_it_and_shows_its_label() {
     let mut b = crate::types::internal_builder::InternalDocumentBuilder::new("markdown");
     let alert = b.push_admonition("warning", None, None);
     b.push_paragraph("Be careful.", vec![], None, None);
     b.close_admonition_blocks(alert);
+    b.push_paragraph("After.", vec![], None, None);
     let out = render(HtmlOutputConfig::default(), &b.build());
     assert!(
         out.contains(concat!(

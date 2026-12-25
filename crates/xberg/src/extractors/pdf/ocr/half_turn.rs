@@ -7,17 +7,140 @@
 //! where the text reads upright; the geometry they produce is turned back afterwards.
 //!
 //! A half turn is its own inverse and maps an axis-aligned box onto one of the same size, the same
-//! way in a top-left and a bottom-left frame, so no frame convention or quarter-turn advance
-//! direction (see `pdf::structure::pipeline::DetachedMarkerFrame`) is involved. Quarter turns
-//! keep their current handling.
+//! way in a top-left and a bottom-left frame, so no frame convention is involved.
+//!
+//! A quarter turn leaves the text running down or up the page raster, where the header and footer
+//! bands lie on its left and right edges and the document-wide pass orders lines by position. Both
+//! run where the text reads upright, on paragraphs (bottom-left frame) turned by [`QuarterTurn`].
 
 use crate::pdf::structure::types::PdfParagraph;
 use crate::types::internal::{InternalDocument, InternalElement};
 
-/// Whether the backend read the page's text in a raster turned half a turn from the page raster:
-/// the page route's own upright correction (a PDF `/Rotate`) plus the backend's own detected one.
-pub(super) fn reads_turned(upright_correction_degrees: u32, backend_correction_degrees: Option<u16>) -> bool {
-    (upright_correction_degrees + u32::from(backend_correction_degrees.unwrap_or(0))) % 360 == 180
+/// The turn that brings the text of a page raster upright: the sum of the page route's own upright
+/// correction (a PDF `/Rotate`) and the backend's own detected one.
+pub(super) fn read_turn(upright_correction_degrees: u32, backend_correction_degrees: Option<u16>) -> u16 {
+    ((upright_correction_degrees + u32::from(backend_correction_degrees.unwrap_or(0))) % 360) as u16
+}
+
+/// A page read a quarter turn from its raster: the correction that brings it upright and the
+/// raster's `(width, height)`, in the units of its paragraphs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct QuarterTurn {
+    correction: u16,
+    frame: (f32, f32),
+}
+
+impl QuarterTurn {
+    /// `None` unless `correction` is a quarter turn and the raster has a size.
+    pub(super) fn new(correction: u16, (width, height): (u32, u32)) -> Option<Self> {
+        (matches!(correction, 90 | 270) && width > 0 && height > 0).then_some(Self {
+            correction,
+            frame: (width as f32, height as f32),
+        })
+    }
+
+    /// The turn that returns upright geometry to the raster.
+    fn back(self) -> Self {
+        Self {
+            correction: 360 - self.correction,
+            frame: (self.frame.1, self.frame.0),
+        }
+    }
+
+    /// The height of the page where its text reads upright.
+    pub(super) fn upright_height(self) -> f32 {
+        self.frame.0
+    }
+
+    /// A `(left, bottom, right, top)` box of the raster in the turned frame.
+    fn map(self, (left, bottom, right, top): (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+        let (width, height) = self.frame;
+        if self.correction == 90 {
+            (bottom, width - right, top, width - left)
+        } else {
+            (height - top, left, height - bottom, right)
+        }
+    }
+}
+
+fn turn_quarter(paragraphs: &mut [PdfParagraph], turn: QuarterTurn) {
+    for paragraph in paragraphs {
+        paragraph.block_bbox = paragraph.block_bbox.map(|bbox| turn.map(bbox));
+        for line in &mut paragraph.lines {
+            for segment in &mut line.segments {
+                let baseline_above_bottom = segment.baseline_y - segment.y;
+                let (left, bottom, right, top) = turn.map((
+                    segment.x,
+                    segment.y,
+                    segment.x + segment.width,
+                    segment.y + segment.height,
+                ));
+                (segment.x, segment.y, segment.width, segment.height) = (left, bottom, right - left, top - bottom);
+                segment.baseline_y = bottom + baseline_above_bottom;
+                segment.ink_extent = None;
+            }
+            line.baseline_y = line
+                .baseline_y
+                .and_then(|_| line.segments.first().map(|segment| segment.baseline_y));
+        }
+    }
+}
+
+/// `pass`, run with every page that has a turn in `turns` (by page index) upright and at its
+/// upright height, with the paragraphs it leaves turned back.
+pub(super) fn with_quarter_turns_upright<T>(
+    pages: &mut [Vec<PdfParagraph>],
+    turns: &[Option<QuarterTurn>],
+    page_heights: &[f32],
+    pass: impl FnOnce(&mut [Vec<PdfParagraph>], &[f32]) -> T,
+) -> T {
+    let mut heights = page_heights.to_vec();
+    for (index, (paragraphs, turn)) in pages.iter_mut().zip(turns).enumerate() {
+        if let Some(turn) = *turn {
+            turn_quarter(paragraphs, turn);
+            if let Some(height) = heights.get_mut(index) {
+                *height = turn.upright_height();
+            }
+        }
+    }
+    let result = pass(pages, &heights);
+    for (paragraphs, turn) in pages.iter_mut().zip(turns) {
+        if let Some(turn) = *turn {
+            turn_quarter(paragraphs, turn.back());
+        }
+    }
+    result
+}
+
+/// `restructure`'s document for `pages`, run with every sideways page upright and its boxes
+/// returned to the raster. `restructure` gets the pages, their heights, and the turns it still has
+/// to apply itself: a run with tables keeps every frame, as [`upright_pages`] does.
+pub(super) fn restructured_sideways_upright(
+    pages: &[Vec<PdfParagraph>],
+    turns: &[Option<QuarterTurn>],
+    tables: &[crate::types::Table],
+    page_heights: &[f32],
+    restructure: impl FnOnce(&[Vec<PdfParagraph>], &[f32], &[Option<QuarterTurn>]) -> Option<InternalDocument>,
+) -> Option<InternalDocument> {
+    if !tables.is_empty() || turns.iter().all(Option::is_none) {
+        return restructure(pages, page_heights, turns);
+    }
+    let mut upright = pages.to_vec();
+    let mut doc = with_quarter_turns_upright(&mut upright, turns, page_heights, |pages, heights| {
+        restructure(pages, heights, &[])
+    })?;
+    for element in &mut doc.elements {
+        let turn = element
+            .page
+            .and_then(|page| turns.get((page as usize).checked_sub(1)?).copied().flatten());
+        if let (Some(turn), Some(bbox)) = (turn, element.bbox.as_mut()) {
+            let (left, bottom, right, top) =
+                turn.back()
+                    .map((bbox.x0 as f32, bbox.y0 as f32, bbox.x1 as f32, bbox.y1 as f32));
+            (bbox.x0, bbox.y0, bbox.x1, bbox.y1) = (left.into(), bottom.into(), right.into(), top.into());
+        }
+    }
+    Some(doc)
 }
 
 /// Turn element boxes half a turn about the centre of the box whose corner coordinates sum to
@@ -265,14 +388,36 @@ mod tests {
     }
 
     #[test]
-    fn only_a_net_half_turn_counts_as_turned() {
-        assert!(reads_turned(0, Some(180)));
-        assert!(reads_turned(180, None));
-        assert!(reads_turned(90, Some(90)));
-        assert!(!reads_turned(180, Some(180)));
-        assert!(!reads_turned(0, Some(90)));
-        assert!(!reads_turned(270, None));
-        assert!(!reads_turned(0, None));
+    fn a_read_turn_sums_the_page_and_backend_corrections() {
+        assert_eq!(read_turn(0, Some(180)), 180);
+        assert_eq!(read_turn(180, None), 180);
+        assert_eq!(read_turn(90, Some(90)), 180);
+        assert_eq!(read_turn(180, Some(180)), 0);
+        assert_eq!(read_turn(0, Some(90)), 90);
+        assert_eq!(read_turn(270, None), 270);
+        assert_eq!(read_turn(0, None), 0);
+    }
+
+    /// A line near the top of the upright page stands along a side edge of the raster.
+    #[test]
+    fn a_quarter_turn_brings_a_side_edge_line_to_the_top_and_back() {
+        for (correction, raster) in [(90, (10.0, 100.0, 20.0, 300.0)), (270, (80.0, 100.0, 90.0, 300.0))] {
+            let (left, bottom, right, top) = raster;
+            let original = paragraph(
+                vec![segment("header", left, bottom, right - left, top - bottom)],
+                Some(raster),
+            );
+            let turn = QuarterTurn::new(correction, (100, 400)).expect("a quarter turn");
+            let mut pages = vec![vec![original.clone()]];
+
+            let seen = with_quarter_turns_upright(&mut pages, &[Some(turn)], &[400.0], |pages, heights| {
+                (pages[0][0].block_bbox, heights.to_vec())
+            });
+
+            assert_eq!(seen, (Some((100.0, 80.0, 300.0, 90.0)), vec![100.0]), "{correction}");
+            assert_eq!(geometry(&pages[0][0]).0, geometry(&original).0, "{correction}");
+        }
+        assert_eq!(QuarterTurn::new(180, (100, 400)), None);
     }
 
     #[test]

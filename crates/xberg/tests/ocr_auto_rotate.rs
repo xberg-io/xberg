@@ -124,6 +124,23 @@ fn rotated_pdf() -> (Vec<u8>, xberg::ExtractionConfig) {
 }
 
 #[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+const TURNED_PAGE_TEXT: &str =
+    "Docling bundles PDF document conversion to JSON and Markdown in an easy self contained package";
+
+/// The page was read without being turned. The glyphs that Tesseract makes of sideways text differ
+/// between its versions and platforms, but no word of the page is among them.
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
+fn assert_read_as_noise(content: &str) {
+    assert!(!content.trim().is_empty(), "the read is kept");
+    for word in content.split_whitespace() {
+        assert!(
+            !TURNED_PAGE_TEXT.split(' ').any(|text| text == word),
+            "{word} in {content:?}"
+        );
+    }
+}
+
+#[cfg(all(feature = "pdf", any(feature = "auto-rotate", feature = "auto-rotate-tract")))]
 #[test]
 fn implicit_pdf_ocr_recovers_a_low_confidence_rotated_page() {
     if !in_orientation_test_process("implicit_pdf_ocr_recovers_a_low_confidence_rotated_page", true) {
@@ -137,7 +154,7 @@ fn implicit_pdf_ocr_recovers_a_low_confidence_rotated_page() {
         helpers::extract_bytes_document_blocking(&bytes, "application/pdf", config).expect("PDF OCR succeeds")
     };
     let normalize = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let expected = "Docling bundles PDF document conversion to JSON and Markdown in an easy self contained package";
+    let expected = TURNED_PAGE_TEXT;
     let implicit = extract(&config);
     let explicit = extract(&ExtractionConfig {
         ocr: Some(OcrConfig {
@@ -154,8 +171,7 @@ fn implicit_pdf_ocr_recovers_a_low_confidence_rotated_page() {
         }),
         ..config
     });
-    // Tesseract 5.5.5 reads the upside-down glyphs as `Zz!`; 5.5.4 read `zy`. ~keep
-    assert_eq!(normalize(&disabled.content), "Zz! O O");
+    assert_read_as_noise(&disabled.content);
     assert!(
         disabled
             .processing_warnings
@@ -202,11 +218,7 @@ fn implicit_pdf_ocr_keeps_its_original_warning_when_no_orientation_model_is_avai
         ..config
     });
     assert_eq!(implicit.content, disabled.content);
-    // Tesseract 5.5.5 reads the upside-down glyphs as `Zz!`; 5.5.4 read `zy`. ~keep
-    assert_eq!(
-        implicit.content.split_whitespace().collect::<Vec<_>>(),
-        ["Zz!", "O", "O"]
-    );
+    assert_read_as_noise(&implicit.content);
     let warnings = |doc: &xberg::ExtractedDocument| {
         doc.processing_warnings
             .iter()

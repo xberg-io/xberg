@@ -149,6 +149,8 @@ fn pinned_config(use_cache: bool, use_ocr_cache: bool, tessdata: &std::path::Pat
         r#"{"use_cache":false,"ocr":{"backend":"tesseract","language":["eng"]},"pages":{"extract_pages":true}}"#,
     )
     .unwrap();
+    // Plain text keeps the source lines, which `assert_projection` compares one by one. ~keep
+    config.output_format = xberg::OutputFormat::Plain;
     config.use_cache = use_cache;
     let ocr = config.ocr.as_mut().unwrap();
     ocr.tessdata_path = Some(tessdata.to_path_buf());
@@ -158,10 +160,11 @@ fn pinned_config(use_cache: bool, use_ocr_cache: bool, tessdata: &std::path::Pat
 
 /// Page markers turn the right-column recovery off, and an empty marker leaves the text unchanged. ~keep
 async fn read_stock(bytes: &[u8], tessdata: &std::path::Path) -> xberg::types::ExtractedDocument {
-    let mut config = pinned_config(false, false, tessdata);
-    let pages = config.pages.as_mut().unwrap();
-    pages.insert_page_markers = true;
-    pages.marker_format = String::new();
+    let config = pinned_config(true, true, tessdata);
+    read_stock_with(bytes, config).await
+}
+
+async fn read_stock_with(bytes: &[u8], config: xberg::ExtractionConfig) -> xberg::types::ExtractedDocument {
     read_pinned(&xberg::engine::Engine::new_default(), bytes, &config).await
 }
 
@@ -213,6 +216,42 @@ async fn ordered_right_column_adds_only_source_lines_and_preserves_both_original
     );
     assert_projection(&doc.content, &stock.content);
     assert_projection(&page.content, &stock_page.content);
+}
+
+/// The words of `content`, without the escapes Markdown adds.
+fn words(content: &str) -> Vec<String> {
+    content
+        .replace('\\', "")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Markdown merges a second read of the page, whose noise fills the place of the column, and joins the
+/// lines of a paragraph. The column is added once and every other word stays as it was.
+#[tokio::test]
+async fn markdown_adds_the_right_column_once_and_keeps_every_other_word() {
+    let tessdata = tempfile::tempdir().expect("private tessdata directory");
+    write_english_model(tessdata.path());
+    let bytes = pinned_page();
+    let mut config = pinned_config(false, false, tessdata.path());
+    config.output_format = xberg::OutputFormat::Markdown;
+    let mut stock_config = pinned_config(true, true, tessdata.path());
+    stock_config.output_format = xberg::OutputFormat::Markdown;
+    let doc = read_pinned(&xberg::engine::Engine::new_default(), &bytes, &config).await;
+    let stock = read_stock_with(&bytes, stock_config).await;
+
+    let read = words(&doc.content);
+    let mut added = read
+        .strip_prefix(words(&stock.content).as_slice())
+        .expect("the page keeps its words");
+    for number in ORDINALS {
+        let (marker, rest) = added.split_first().expect("six numbered entries");
+        assert_eq!(marker.trim_end_matches(['.', ',']), number.to_string());
+        let entry = words(&[FIRST, SECOND, THIRD].join(" "));
+        added = rest.strip_prefix(entry.as_slice()).expect("the whole entry");
+    }
+    assert!(added.is_empty(), "{added:?}");
 }
 
 #[tokio::test]

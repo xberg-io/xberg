@@ -39,6 +39,9 @@ pub(crate) fn is_clean_read(warnings: &[crate::types::ProcessingWarning]) -> boo
 }
 /// Backend rotation has already been inverted on all returned geometry; orientation metadata retains its provenance.
 pub(crate) const OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY: &str = "ocr_backend_rotation_undone";
+/// Degrees by which the page route turned the raster (a PDF `/Rotate`) before the backend read it, also
+/// inverted on all returned geometry. Absent when it did not turn the raster.
+pub(crate) const OCR_PAGE_CORRECTION_METADATA_KEY: &str = "ocr_page_correction_degrees";
 /// Fraction of a page's dictionary-checkable words that Tesseract's own DAWG dictionary
 /// (`TesseractAPI::is_valid_word`) rejects as not-a-word. Tesseract-only: other backends
 /// never write this key, so consumers must treat its absence as "no evidence" rather than

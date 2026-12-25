@@ -5,6 +5,7 @@
 
 #[path = "execution/fragmented_tables.rs"]
 mod fragmented_tables;
+mod phrase_gaps;
 
 #[path = "execution/primary_output.rs"]
 mod primary_output;
@@ -106,6 +107,7 @@ use crate::types::formats::RetainedHocrRead;
 use crate::types::internal::ElementKind;
 use crate::types::internal::InternalDocument;
 use crate::types::{OcrExtractionResult, OcrTable, OcrTableBoundingBox};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::env;
 use std::sync::Arc;
@@ -709,8 +711,21 @@ fn find_token_sequence_end(haystack: &[&str], start: usize, needle: &[&str]) -> 
 /// `column_positions` describing a grid that no longer existed. Both call sites must run all
 /// three steps or neither. ~keep
 fn reconstruct_cleaned_table(words: &[HocrWord], config: &TesseractConfig) -> (Vec<Vec<String>>, Vec<u32>) {
-    let (mut table, mut column_positions) =
-        reconstruct_table_with_columns(words, config.table_column_threshold, config.table_row_threshold_ratio);
+    // A sparse-text read admits a table through its own row proof, which takes the grid of the
+    // boxes as read: a grid widened here would pass as a table without that proof. A single-block
+    // read keeps its rows as text for the same reason. ~keep
+    let keeps_boxes_as_read =
+        config.psm == TessPageSegMode::PSM_SPARSE_TEXT as u8 || config.psm == TessPageSegMode::PSM_SINGLE_BLOCK as u8;
+    let words_for_grid = if keeps_boxes_as_read {
+        Cow::Borrowed(words)
+    } else {
+        Cow::Owned(phrase_gaps::close_phrase_gaps(words))
+    };
+    let (mut table, mut column_positions) = reconstruct_table_with_columns(
+        &words_for_grid,
+        config.table_column_threshold,
+        config.table_row_threshold_ratio,
+    );
     drop_leading_caption_row(&mut table);
     merge_disjoint_numeric_columns(&mut table, &mut column_positions, median_word_height(words));
     (table, column_positions)

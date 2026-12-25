@@ -441,6 +441,8 @@ fn eligible(config: &ExtractionConfig, index: usize) -> bool {
     super::document::native_preservation_is_automatic(config, page)
         && config.redaction.is_none()
         && !config.requests_scanned_pages()
+        // ADR 0014 qualified the inserted numbers against the Plain and Markdown renderings only.
+        // Another format keeps the read as it is until its rendering is qualified the same way. ~keep
         && matches!(
             config.output_format,
             crate::OutputFormat::Plain | crate::OutputFormat::Markdown
