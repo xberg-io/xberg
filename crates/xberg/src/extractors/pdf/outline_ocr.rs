@@ -63,6 +63,7 @@ pub(super) fn candidates(
     }
     let mut raster = super::ocr::VisibleRasterProof::new(config);
     let max_bytes = super::ocr::preview_byte_limit(config);
+    let pictures_are_read = cfg!(feature = "tokio-runtime") && config.runs_ocr_on_embedded_images();
     let mut pages = OutlinedPages::default();
     let mut unchecked = 0;
     let budget = check_budget(config);
@@ -105,7 +106,7 @@ pub(super) fn candidates(
                 return None;
             }
             let start = Instant::now();
-            let added = added_page(doc, index, max_bytes, allowance);
+            let added = added_page(doc, index, max_bytes, allowance, pictures_are_read);
             spent += start.elapsed();
             added.then(|| {
                 let hidden = super::ocr::VisibleRasterProof::paints_no_text(doc, index);
@@ -137,9 +138,37 @@ pub(super) fn candidates(
 }
 
 /// Whether the measure of uncovered marks finds a text on the page that the native layer does not
-/// stand for.
-fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize) -> bool {
-    uncovered::measure(doc, index, max_bytes, MAX_CHECK_PLANE_PIXELS).is_some_and(|ink| sends(ink, allowance))
+/// stand for. When `pictures_are_read`, the OCR of embedded pictures reads each picture by itself, except
+/// one that covers the page, so only that one counts.
+fn added_page(doc: &PdfDocument, index: usize, max_bytes: usize, allowance: usize, pictures_are_read: bool) -> bool {
+    let found = |pictures| {
+        uncovered::measure(doc, index, max_bytes, MAX_CHECK_PLANE_PIXELS, pictures)
+            .is_some_and(|ink| sends(ink, allowance))
+    };
+    if pictures_are_read {
+        found(false) || (has_page_wide_picture(doc, index) && found(true))
+    } else {
+        found(true)
+    }
+}
+
+/// Whether the page holds a picture that the OCR of embedded pictures leaves out for its size.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn has_page_wide_picture(doc: &PdfDocument, index: usize) -> bool {
+    let (Ok((left, bottom, right, top)), Ok(handles)) = (doc.get_page_media_box(index), doc.page_image_handles(index))
+    else {
+        return false;
+    };
+    let (width, height) = (f64::from(right - left), f64::from(top - bottom));
+    handles
+        .iter()
+        .any(|handle| crate::pdf::native::images::covers_full_page(&handle.bbox, width, height))
+}
+
+/// Without the runtime no picture is read by itself, so each one counts already.
+#[cfg(not(all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
+fn has_page_wide_picture(_: &PdfDocument, _: usize) -> bool {
+    false
 }
 
 /// The time that the check renders of one document may take. `None` without a time limit.

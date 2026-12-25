@@ -427,7 +427,7 @@ fn a_table_grid_dotted_leaders_and_filled_squares_are_not_text() {
 
 /// The ink that the check finds on the page of `content`.
 fn ink_of(content: &str) -> uncovered::Uncovered {
-    uncovered::measure(&page_with_content(content), 0, usize::MAX, u64::MAX).expect("the page renders")
+    uncovered::measure(&page_with_content(content), 0, usize::MAX, u64::MAX, true).expect("the page renders")
 }
 
 /// Rows of stroked boxes, `width` by `height` points, with a gap of 4 points.
@@ -758,6 +758,38 @@ fn a_cancelled_run_reads_no_page() {
     assert_eq!(candidates_of_pages(&contents, &config).sparse_body, vec![1, 2, 3]);
     token.cancel();
     assert!(listed(&candidates_of_pages(&contents, &config)).is_empty());
+}
+
+/// The picture of [`hex_scan`] drawn over `share` of the width and of the height, with `extra` beside it.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn picture_over(share: f64, extra: &str) -> PdfDocument {
+    let content = format!(
+        "q {} 0 0 {} 0 0 cm /Im0 Do Q\n{extra}{}",
+        612.0 * share,
+        792.0 * share,
+        text_at(750, "Running header")
+    );
+    page_with_xobjects("0 0 612 792", &content, &[("Im0", hex_scan(8))])
+}
+
+/// 0.90 of each side is 81 % of the page and 0.95 is 90 %: the picture OCR leaves out a picture from 85 %.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[test]
+fn a_picture_counts_only_when_no_other_ocr_reads_it() {
+    let added = |share, pictures_are_read| added_page(&picture_over(share, ""), 0, usize::MAX, 0, pictures_are_read);
+    assert!(!added(0.90, true), "the picture OCR reads this picture by itself");
+    assert!(
+        added(0.95, true),
+        "the picture OCR leaves out a picture that covers the page"
+    );
+    assert!(added(0.90, false), "nothing else reads the picture");
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[test]
+fn drawn_letters_beside_a_picture_that_is_read_still_count() {
+    let page = picture_over(0.5, &hollow_boxes(6, 10, 8, 8));
+    assert!(added_page(&page, 0, usize::MAX, 0, true));
 }
 
 /// Six rows of ten boxes: under the sixteen that the stroke check needs in a row, so only the measure

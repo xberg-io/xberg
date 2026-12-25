@@ -577,7 +577,7 @@ pub(crate) fn ocr_skip_candidate_pages(
 /// [`crate::core::pipeline::FULL_PAGE_IMAGE_AREA_RATIO`] constant so the two decisions cannot
 /// drift apart.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-fn covers_full_page(bbox: &xberg_native_pdf::geometry::Rect, page_width: f64, page_height: f64) -> bool {
+pub(crate) fn covers_full_page(bbox: &xberg_native_pdf::geometry::Rect, page_width: f64, page_height: f64) -> bool {
     if page_width <= 0.0 || page_height <= 0.0 {
         return false;
     }

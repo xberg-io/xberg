@@ -740,13 +740,15 @@ pub fn render_page_without_glyphs(
 
 /// [`render_page_without_glyphs`] under a limit on work, so that the result does not depend on the
 /// load of the machine. A page with spot or overprint colour walks a whole-page colour plane for
-/// each path paint; a page that walks more than `max_plane_pixels` pixels of it is refused.
+/// each path paint; a page that walks more than `max_plane_pixels` pixels of it is refused. Without
+/// `images`, no picture is painted either.
 pub fn render_page_without_glyphs_within(
     doc: &crate::document::PdfDocument,
     page_num: usize,
     dpi: u32,
     max_working_bytes: usize,
     max_plane_pixels: u64,
+    images: bool,
 ) -> Result<(u32, u32, Vec<u8>)> {
     let budget = page_renderer::PngRenderBudget {
         max_working_bytes,
@@ -754,6 +756,9 @@ pub fn render_page_without_glyphs_within(
     };
     let _scope = crate::extractors::recovery_tally::RecoveryScope::enter(doc.recovery_counts());
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(dpi).as_raw()).without_text_ink();
+    if !images {
+        renderer = renderer.without_images();
+    }
     renderer.plane_pixels_left = Some(max_plane_pixels);
     let raster = luminance_from_renderer(doc, page_num, &mut renderer, budget)?;
     if renderer.over_plane_limit {

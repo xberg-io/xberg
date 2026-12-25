@@ -92,12 +92,24 @@ fn px(points: f32) -> f32 {
     points * DPI as f32 / 72.0
 }
 
-/// The uncovered marks of page `index`. `None` when the page does not render within `max_bytes` and
-/// `max_plane_pixels`.
-pub(super) fn measure(doc: &PdfDocument, index: usize, max_bytes: usize, max_plane_pixels: u64) -> Option<Uncovered> {
-    let (width, height, luminance) =
-        xberg_native_pdf::rendering::render_page_without_glyphs_within(doc, index, DPI, max_bytes, max_plane_pixels)
-            .ok()?;
+/// The uncovered marks of page `index`, with those of its pictures when `pictures` is set. `None` when
+/// the page does not render within `max_bytes` and `max_plane_pixels`.
+pub(super) fn measure(
+    doc: &PdfDocument,
+    index: usize,
+    max_bytes: usize,
+    max_plane_pixels: u64,
+    pictures: bool,
+) -> Option<Uncovered> {
+    let (width, height, luminance) = xberg_native_pdf::rendering::render_page_without_glyphs_within(
+        doc,
+        index,
+        DPI,
+        max_bytes,
+        max_plane_pixels,
+        pictures,
+    )
+    .ok()?;
     let (width, height) = (width as usize, height as usize);
     (width > 0 && luminance.len() == width * height).then(|| measure_raster(&luminance, width))
 }
