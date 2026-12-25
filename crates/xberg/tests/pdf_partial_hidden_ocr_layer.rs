@@ -979,6 +979,12 @@ async fn known_limit_a_bar_chart_in_another_rendering_is_read_as_letters() {
     );
 }
 
+// ~keep The render must begin inside the limit, also on a loaded host; the stall outlasts limit and grace.
+#[cfg(feature = "bundle-tessdata-eng")]
+const SLOW_RENDER_LIMIT_SECS: u64 = 20;
+#[cfg(feature = "bundle-tessdata-eng")]
+const SLOW_RENDER_STALL: std::time::Duration = std::time::Duration::from_secs(45);
+
 /// A render that runs on past the time limit and its grace leaves both time limits due when it
 /// returns. The text layer must still come back.
 #[cfg(feature = "bundle-tessdata-eng")]
@@ -988,9 +994,9 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer() {
 
     let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(3),
+        extraction_timeout_secs: Some(SLOW_RENDER_LIMIT_SECS),
         render_admission_hook: Some(RenderAdmissionHook::new(|_| {
-            std::thread::sleep(std::time::Duration::from_secs(15));
+            std::thread::sleep(SLOW_RENDER_STALL);
             RenderAdmissionDecision::Admit
         })),
         ..default_config_with_pages()
@@ -1022,9 +1028,9 @@ async fn a_render_slower_than_the_time_limit_returns_the_text_layer_from_a_batch
 
     let pdf = page_pdf(symbol_layer(COMPLETE), Some(make_raster()));
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(3),
+        extraction_timeout_secs: Some(SLOW_RENDER_LIMIT_SECS),
         render_admission_hook: Some(RenderAdmissionHook::new(|_| {
-            std::thread::sleep(std::time::Duration::from_secs(15));
+            std::thread::sleep(SLOW_RENDER_STALL);
             RenderAdmissionDecision::Admit
         })),
         ..default_config_with_pages()

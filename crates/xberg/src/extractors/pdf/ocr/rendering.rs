@@ -1562,7 +1562,11 @@ pub(super) fn valid_page_indices(page_indices: &[usize], page_count: usize) -> V
 /// Render one page: the per-page body `render_selected_pages_from_document` runs, either in
 /// parallel across the thread pool or sequentially on `wasm32` (which has no OS threads for
 /// rayon's work-stealing pool to use).
-#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    any(paddle_ocr, test)
+))]
 pub(super) fn render_one_selected_page(
     doc: &xberg_native_pdf::PdfDocument,
     rotation: u32,
@@ -1571,12 +1575,39 @@ pub(super) fn render_one_selected_page(
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
 ) -> crate::Result<raster_dpi::PageWithDpi> {
+    render_one_page(
+        doc,
+        rotation,
+        idx,
+        security_limits,
+        images_config,
+        preprocessing_dpi,
+        true,
+    )
+}
+
+/// Renders one page, and paints its native text only when `text_ink` is set.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn render_one_page(
+    doc: &xberg_native_pdf::PdfDocument,
+    rotation: u32,
+    idx: usize,
+    security_limits: &crate::extractors::security::SecurityLimits,
+    images_config: Option<&crate::core::config::ImageExtractionConfig>,
+    preprocessing_dpi: Option<i32>,
+    text_ink: bool,
+) -> crate::Result<raster_dpi::PageWithDpi> {
     #[cfg(test)]
     record_render_thread();
     let mut exceeded = false;
+    let render = if text_ink {
+        crate::pdf::render::render_pdf_ocr_rgb8_page_with_budget_evidence
+    } else {
+        crate::pdf::render::render_pdf_ocr_rgb8_page_without_text
+    };
     // The page's RGB8 pixels straight from the canvas: the PNG this used to encode was decoded
     // right back to RGB8, and the bridge yields those exact pixels under the same budget. ~keep
-    let (rendered, dpi) = crate::pdf::render::render_pdf_ocr_rgb8_page_with_budget_evidence(
+    let (rendered, dpi) = render(
         doc,
         idx,
         images_config,
@@ -1680,6 +1711,7 @@ pub(super) fn render_selected_pages_with_dpi(
         security_limits,
         |_| images_config,
         preprocessing_dpi,
+        |_| true,
     )
 }
 
@@ -1738,6 +1770,7 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: impl Fn(usize) -> Option<&'a crate::core::config::ImageExtractionConfig> + Sync,
     preprocessing_dpi: Option<i32>,
+    text_ink: impl Fn(usize) -> bool + Sync,
 ) -> (RenderedPages, PageRenderFailures, PageRasterDpis) {
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so this falls back to a
     // sequential iterator there, matching the same gate used for the PNG-encode parallel path
@@ -1745,13 +1778,14 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         let outcomes = crate::pdf::render::par_render_pages_collecting_results(page_indices.to_vec(), |idx| {
-            render_one_selected_page(
+            render_one_page(
                 doc,
                 page_rotations.get(idx).copied().unwrap_or(0),
                 idx,
                 security_limits,
                 images_config(idx),
                 preprocessing_dpi,
+                text_ink(idx),
             )
         });
         partition_page_render_outcomes(outcomes)
@@ -1763,13 +1797,14 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
             .map(|&idx| {
                 (
                     idx,
-                    render_one_selected_page(
+                    render_one_page(
                         doc,
                         page_rotations.get(idx).copied().unwrap_or(0),
                         idx,
                         security_limits,
                         images_config(idx),
                         preprocessing_dpi,
+                        text_ink(idx),
                     ),
                 )
             })

@@ -376,6 +376,44 @@ impl CancellationToken {
         self.stop_requested() || self.deadline_elapsed()
     }
 
+    /// Whether half of the time limit or more is used. An optional check stops there.
+    #[cfg(all(
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn past_half_of_time_limit(&self) -> bool {
+        let limit = self.stop.armed.get().zip(self.stop.deadline.get());
+        limit.is_some_and(|(armed, deadline)| armed.elapsed() >= deadline.saturating_duration_since(Instant::now()))
+    }
+
+    /// The whole time limit, from the moment it was armed to its deadline.
+    #[cfg(all(
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn time_limit(&self) -> Option<std::time::Duration> {
+        let limit = self.stop.armed.get().zip(self.stop.deadline.get());
+        limit.map(|(armed, deadline)| deadline.saturating_duration_since(*armed))
+    }
+
+    /// A time limit that started `used` ago and ends `left` from now.
+    #[cfg(all(
+        test,
+        feature = "ocr",
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    pub(crate) fn set_used_deadline(&self, used: std::time::Duration, left: std::time::Duration) {
+        let now = Instant::now();
+        let _ = self.stop.deadline.set(now + left);
+        let _ = self.stop.armed.set(now.checked_sub(used).expect("an earlier instant"));
+    }
+
     /// Whether the recorded deadline has passed, independently of the cooperative stop flag.
     pub(crate) fn deadline_elapsed(&self) -> bool {
         self.stop

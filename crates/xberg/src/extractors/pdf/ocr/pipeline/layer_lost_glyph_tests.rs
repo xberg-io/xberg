@@ -89,6 +89,7 @@ async fn a_selected_page_whose_marked_layer_is_kept_warns_of_its_lost_glyphs() {
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            textless: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -134,6 +135,7 @@ async fn a_caller_supplied_layer_warns_of_the_glyphs_its_page_lost() {
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            textless: &[],
             native_layers: Some(Arc::new(ahash::AHashMap::from([(1, layer.to_owned())]))),
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -239,6 +241,7 @@ async fn the_mixed_route_drops_a_misread_ocr_row_on_a_plain_page_only() {
                 preserve_native: &[],
                 native_script: &[],
                 band_kept: &[],
+                textless: &[],
                 native_layers: None,
                 hidden_layer_backend: None,
                 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -344,6 +347,7 @@ async fn recovered_number_cannot_confirm_the_native_layer() {
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            textless: &[],
             probe_reads: None,
             raster_dpis: None,
             hidden_layer_backend: None,

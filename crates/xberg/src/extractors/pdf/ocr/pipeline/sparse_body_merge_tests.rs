@@ -127,6 +127,7 @@ async fn page_with(native: &str, read: &'static str, preserve: &[u32], probe: bo
             preserve_native: preserve,
             native_script: &[],
             band_kept: &[],
+            textless: &[],
             native_layers: None,
             hidden_layer_backend: probe.then(|| Arc::new(FixedRead(read)) as Arc<dyn OcrBackend>),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -360,6 +361,7 @@ async fn a_merged_page_keeps_its_table_and_carries_the_native_line_into_the_stru
             preserve_native: &[1],
             native_script: &[],
             band_kept: &[],
+            textless: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]

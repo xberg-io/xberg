@@ -1,4 +1,7 @@
 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+#[path = "pipeline/placed_read.rs"]
+mod placed_read;
+#[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 #[path = "pipeline/sparse_glyph_read.rs"]
 mod sparse_glyph_read;
 
@@ -1089,6 +1092,8 @@ struct MixedOcrPageSelection<'a> {
     native_script: &'a [u32],
     /// The margin-only pages that went to OCR: the OCR read of each keeps its native band lines.
     band_kept: &'a [u32],
+    /// The pages read without their native glyphs.
+    textless: &'a [u32],
     /// Readable text layers a whole-document caller computed; `None` lets a selected-page run
     /// read them from its own native text.
     native_layers: Option<std::sync::Arc<ahash::AHashMap<u32, String>>>,
@@ -1150,6 +1155,7 @@ pub(crate) struct NativeKeptPages<'a> {
     pub(crate) preserve_native: &'a [u32],
     pub(crate) native_script: &'a [u32],
     pub(crate) band_kept: &'a [u32],
+    pub(crate) textless: &'a [u32],
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -1173,6 +1179,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
             preserve_native: preserved.0,
             native_script: preserved.1,
             band_kept: &[],
+            textless: &[],
         },
     )
     .await
@@ -1194,6 +1201,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
         preserve_native,
         native_script,
         band_kept,
+        textless,
     } = kept;
     let _ = &layout_pages;
     extract_mixed_ocr_native_with_layout_inputs(
@@ -1208,6 +1216,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
             preserve_native,
             native_script,
             band_kept,
+            textless,
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -1246,6 +1255,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
         preserve_native,
         native_script,
         band_kept,
+        textless,
     } = kept;
     let _release_reads = probe_reads.as_ref().and_then(|reads| reads.release_after_final_read());
     let _ = &layout_pages;
@@ -1264,6 +1274,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
             preserve_native,
             native_script,
             band_kept,
+            textless,
             native_layers: None,
             hidden_layer_backend: None,
             single_native_type0_page: None,
@@ -1332,6 +1343,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
             preserve_native: &[],
             native_script: &[],
             band_kept: &[],
+            textless: &[],
             native_layers: None,
             hidden_layer_backend: Some(backend),
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -2757,6 +2769,8 @@ impl MixedOcrContext<'_> {
 
     /// Admit and render this batch's pages for OCR. With a runtime, the blocking admission hook
     /// and rasterization run off the extraction task so the time limit can stop waiting for them.
+    /// A page that only the measure of uncovered marks adds is rendered without its native glyphs, so
+    /// the read cannot hold them a second time.
     async fn render_batch_pages(
         &self,
         render_pages: &[usize],
@@ -2778,6 +2792,7 @@ impl MixedOcrContext<'_> {
                 .iter()
                 .map(|&idx| (idx, self.images_for_page(idx).cloned()))
                 .collect();
+            let textless = self.pages.textless.to_vec();
             let token = self.config.cancel_token.clone();
             let wait_token = token.clone();
             let (rendered, warnings) =
@@ -2800,6 +2815,7 @@ impl MixedOcrContext<'_> {
                             &limits,
                             images_config,
                             preprocessing_render_dpi,
+                            |idx| !textless.contains(&(idx as u32 + 1)),
                         ))
                     })
                 })
@@ -2826,6 +2842,7 @@ impl MixedOcrContext<'_> {
                 security_limits,
                 |idx| self.images_for_page(idx),
                 self.preprocessing_render_dpi,
+                |idx| !self.pages.textless.contains(&(idx as u32 + 1)),
             ))
         }
     }
@@ -2876,9 +2893,14 @@ impl MixedOcrContext<'_> {
 
         #[cfg(feature = "layout-detection")]
         let batch_render = if let Some(images) = self.layout_images_for_mixed() {
+            // A layout raster paints the native glyphs of a textless page: render that page anew. ~keep
+            let (anew, painted): (Vec<usize>, Vec<usize>) = render_pages
+                .iter()
+                .copied()
+                .partition(|&idx| self.pages.textless.contains(&(idx as u32 + 1)));
             let mut page_images = Vec::with_capacity(batch_end - batch_start);
             let mut render_failures = Vec::new();
-            for &page_idx in render_pages {
+            for page_idx in painted {
                 match images.get(page_idx) {
                     Some(image) => page_images.push((page_idx, image.clone())),
                     None => render_failures.push((
@@ -2890,7 +2912,18 @@ impl MixedOcrContext<'_> {
                     )),
                 }
             }
-            Ok((page_images, render_failures, super::rendering::PageRasterDpis::new()))
+            if anew.is_empty() {
+                Ok((page_images, render_failures, super::rendering::PageRasterDpis::new()))
+            } else {
+                self.render_batch_pages(&anew, &security_limits)
+                    .await
+                    .map(|(images, failures, dpis)| {
+                        page_images.extend(images);
+                        page_images.sort_by_key(|(page_idx, _)| *page_idx);
+                        render_failures.extend(failures);
+                        (page_images, render_failures, dpis)
+                    })
+            }
         } else {
             self.render_batch_pages(render_pages, &security_limits).await
         };
@@ -5318,12 +5351,17 @@ impl MixedOcrContext<'_> {
             }
         }
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        if self.probing_hidden_layer || !self.pages.preserve_native.is_empty() {
+        if self.probing_hidden_layer || !self.pages.preserve_native.is_empty() || !self.pages.textless.is_empty() {
+            let mut geometry = MergeGeometrySession::new(self.content, self.config);
             for boundary in self.boundaries {
                 let page = boundary.page_number;
-                if (self.probing_hidden_layer || self.pages.preserve_native.contains(&page))
+                // A read without native glyphs holds no painted line, whatever words it shares with one:
+                // such a page is always joined, sparse body or margin-only. ~keep
+                let textless = self.pages.textless.contains(&page) && !self.pages.native_script.contains(&page);
+                if (self.probing_hidden_layer || textless || self.pages.preserve_native.contains(&page))
                     && let Some(text) = accepted_replacements.get(&page)
-                    && (self.noise_verdict_pages.contains(&page)
+                    && (textless
+                        || self.noise_verdict_pages.contains(&page)
                         || !self
                             .native_text
                             .get(boundary.byte_start..boundary.byte_end)
@@ -5365,21 +5403,32 @@ impl MixedOcrContext<'_> {
                 {
                     // A read that adds words but lacks a native line keeps the page: the missing native
                     // lines follow it. The noise prune that runs next still removes noise lines. ~keep
+                    // A read without native glyphs holds none of the lines, so each goes in by position. ~keep
+                    let scale = self.ocr_scale(page);
                     let merged = accepted_replacements
                         .get(&page)
                         .filter(|_| !self.probing_hidden_layer)
                         .and_then(|text| {
-                            self.native_text
-                                .get(boundary.byte_start..boundary.byte_end)
-                                .and_then(|native| super::hidden_layer::union_missing_native_lines(native, text))
+                            let native = self.native_text.get(boundary.byte_start..boundary.byte_end)?;
+                            if !textless {
+                                return super::hidden_layer::union_missing_native_lines(native, text);
+                            }
+                            let page = placed_read::PlacedPage {
+                                number: page,
+                                scale,
+                                paragraphs: &mut self.ocr_page_paragraphs,
+                                documents: &mut self.structured_ocr_pages,
+                            };
+                            placed_read::join(page, &mut geometry, native, text)
                         });
                     match merged {
                         Some(merged) => {
                             // The page document renders instead of the merged text, so it takes the added
                             // lines itself and keeps its tables and images. Its paragraphs are dropped: the
-                            // rebuild from them would discard those lines. ~keep
+                            // rebuild from them would discard those lines. The join of a textless read
+                            // has done both. ~keep
                             let read = accepted_replacements.get(&page).map_or("", |text| text.trim_end());
-                            let added = merged.strip_prefix(read).unwrap_or_default();
+                            let added = merged.strip_prefix(read).filter(|_| !textless).unwrap_or_default();
                             if let Some(document) = self.structured_ocr_pages.get_mut(&page) {
                                 for line in added.lines().map(str::trim).filter(|line| !line.is_empty()) {
                                     document.push_element(crate::types::internal::InternalElement::text(
@@ -5685,6 +5734,16 @@ impl MixedOcrContext<'_> {
             clean_native_ink_pages,
             page_layers_first,
         })
+    }
+
+    /// The factors from the raster pixels of this page's paragraphs to page points.
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    fn ocr_scale(&self, page_number: u32) -> Option<(f32, f32)> {
+        let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(&page_number) else {
+            return Some((1.0, 1.0));
+        };
+        let (width_pt, height_pt) = page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
+        (width_px > 0 && height_px > 0).then(|| (width_pt / width_px as f32, height_pt / height_px as f32))
     }
 
     /// The factors from page points to the raster pixels of this page's paragraphs, when the page
@@ -6607,6 +6666,10 @@ async fn extract_pages_with_per_page_pipeline(
         .as_ref()
         .map(|hints| hints.band_kept.clone())
         .unwrap_or_default();
+    let textless = page_ocr_hints
+        .as_ref()
+        .map(|hints| hints.textless.clone())
+        .unwrap_or_default();
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let probe_reads = page_ocr_hints.as_ref().and_then(|hints| hints.probe_reads.clone());
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -6646,6 +6709,7 @@ async fn extract_pages_with_per_page_pipeline(
             preserve_native: &[],
             native_script: &[],
             band_kept: &band_kept,
+            textless: &textless,
             native_layers,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -7122,6 +7186,8 @@ pub(crate) struct PageOcrHints {
     /// The margin-only pages: the OCR read of each keeps its native band lines, and a page read records
     /// which of its rows redraw the text layer.
     pub(crate) band_kept: Vec<u32>,
+    /// The pages read without their native glyphs.
+    pub(crate) textless: Vec<u32>,
     /// The layers the mixed route's page decision compares each page's OCR text with, for the
     /// per-page calls that carry no `native_page_layers`.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -10813,6 +10879,9 @@ mod band_page_tests;
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/sparse_body_merge_tests.rs"]
 mod sparse_body_merge_tests;
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pipeline/textless_read_tests.rs"]
+mod textless_read_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 #[path = "pipeline/second_site_clean_admission_tests.rs"]
