@@ -6,6 +6,8 @@ use crate::result_iterator::copy_and_delete_tess_text;
 use crate::{PageIterator, ResultIterator};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
+#[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
+use std::os::raw::c_float;
 use std::os::raw::{c_char, c_double, c_int, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
