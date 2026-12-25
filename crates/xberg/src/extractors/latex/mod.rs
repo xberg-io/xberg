@@ -2586,8 +2586,12 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
         for definition in ["\\newcommand{\\nl}{nautical}", "\\newcommand{\\nl}{\\\\ text}"] {
             assert_eq!(cells(definition, table).len(), 2, "{definition}");
         }
-        // A definition in a comment does not count.
-        assert_eq!(cells("% \\newcommand{\\nl}{nautical}", table), rows);
+        // A definition in a comment does not count, so the rows end as for a macro of unknown meaning,
+        // which stays in its cell.
+        assert_eq!(
+            cells("% \\newcommand{\\nl}{nautical}", table),
+            [["Name", "Year"], ["A", "1 \\nl"], ["B", "2 \\nl"], ["C", "3"]]
+        );
     }
 
     #[test]
