@@ -158,7 +158,8 @@ async fn pdf_budget_admits_exact_raster_and_png_charge_but_refuses_one_byte_less
 
 #[tokio::test]
 async fn pdf_budget_uses_effective_dpi_and_rounds_fractional_rotated_dimensions_up() {
-    const EXACT: usize = 20_001 * 2 * 12 + 256 * 1024;
+    // 150 DPI is reduced to 58 to fit the 16,384 px canvas edge.
+    const EXACT: usize = 16_112 * 2 * 12 + 256 * 1024;
     let pdf = pdf_with_second_media_box(Object::Real(20_000.25), Object::Real(1.25), None);
     let pages = pages_for_call_with_security_limits(
         pdf.clone(),
@@ -170,7 +171,7 @@ async fn pdf_budget_uses_effective_dpi_and_rounds_fractional_rotated_dimensions_
     .await
     .expect("the native DPI reduction fits the caller budget");
     let image = image::load_from_memory(&pages[1].png_bytes).expect("decode actual second page");
-    assert_eq!((pages[1].page_number, image.width(), image.height()), (2, 2, 20_001));
+    assert_eq!((pages[1].page_number, image.width(), image.height()), (2, 2, 16_112));
     let error = pages_for_call_with_security_limits(
         pdf.clone(),
         PDF_MIME,
