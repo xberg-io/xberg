@@ -196,7 +196,7 @@ struct Staged {
     /// while it is still ours.
     staging: Option<TempPath>,
     destination: PathBuf,
-    identity: Option<(u64, u64)>,
+    identity: Option<FileIdentity>,
 }
 
 impl Staged {
@@ -211,7 +211,7 @@ impl Staged {
         self.is_ours_by(file_identity)
     }
 
-    fn is_ours_by(&self, identify: impl Fn(&std::fs::Metadata) -> Option<(u64, u64)>) -> bool {
+    fn is_ours_by(&self, identify: impl Fn(&std::fs::Metadata) -> Option<FileIdentity>) -> bool {
         let Some(staging) = self.staging_path() else {
             return false;
         };
@@ -222,7 +222,7 @@ impl Staged {
     }
 
     /// Remove the published `destination`, but only if it is still the exact file this run
-    /// published (same device and inode as the staged file); a successor's file is left alone.
+    /// published (same identity as the staged file); a successor's file is left alone.
     fn remove_published(&self) {
         let still_ours = match (self.identity, std::fs::symlink_metadata(&self.destination)) {
             (Some(created), Ok(now)) => file_identity(&now) == Some(created),
@@ -294,7 +294,7 @@ impl Drop for Staged {
 
 /// Whether `path` is still the file this run created with `identity`, never trusting a path whose
 /// identity is unavailable.
-fn is_our_file(identity: Option<(u64, u64)>, path: &Path) -> bool {
+fn is_our_file(identity: Option<FileIdentity>, path: &Path) -> bool {
     match (identity, std::fs::symlink_metadata(path)) {
         (Some(created), Ok(now)) => file_identity(&now) == Some(created),
         _ => false,
@@ -303,25 +303,29 @@ fn is_our_file(identity: Option<(u64, u64)>, path: &Path) -> bool {
 
 /// Clean up a temporary path this run staged, unless it is no longer the file this run created; a
 /// foreign or unverifiable path is kept.
-fn discard_temp_path(mut path: TempPath, identity: Option<(u64, u64)>) {
+fn discard_temp_path(mut path: TempPath, identity: Option<FileIdentity>) {
     if !is_our_file(identity, &path) {
         path.disable_cleanup(true);
     }
     drop(path);
 }
 
+/// Device, inode and creation time of a file.
+type FileIdentity = (u64, u64, Option<std::time::SystemTime>);
+
+/// The creation time tells apart a file that took over the inode of a deleted one, which ext4 hands
+/// out again at once. It is `None` where the filesystem does not record it.
 #[cfg(unix)]
-fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+fn file_identity(metadata: &std::fs::Metadata) -> Option<FileIdentity> {
     use std::os::unix::fs::MetadataExt;
-    Some((metadata.dev(), metadata.ino()))
+    Some((metadata.dev(), metadata.ino(), metadata.created().ok()))
 }
 
 /// Without inode numbers the file's creation time identifies it. Where the platform cannot report
 /// one the identity is unavailable and ownership checks fail closed (the staging file is left alone).
 #[cfg(not(unix))]
-fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
-    let created = metadata.created().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-    Some((u64::try_from(created.as_nanos()).ok()?, 0))
+fn file_identity(metadata: &std::fs::Metadata) -> Option<FileIdentity> {
+    Some((0, 0, Some(metadata.created().ok()?)))
 }
 
 /// A staging file still open for writing; finishing it closes the handle and yields the [`Staged`]
@@ -329,7 +333,7 @@ fn file_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
 struct Staging {
     file: Option<NamedTempFile>,
     destination: PathBuf,
-    identity: Option<(u64, u64)>,
+    identity: Option<FileIdentity>,
 }
 
 impl Drop for Staging {
@@ -906,6 +910,8 @@ mod binary_output_tests {
         let staging = staged.staging_path().unwrap().to_path_buf();
         // Another run replaced our staging file; ours is no longer there to own.
         std::fs::remove_file(&staging).unwrap();
+        // The new file may get the freed inode; creation times advance in steps of a few milliseconds.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         std::fs::write(&staging, "theirs").unwrap();
         let mut files = ContentFiles::new(true);
         files.staged.push(staged);
