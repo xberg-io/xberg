@@ -82,6 +82,6 @@ failure.
 
 ## More Information
 
-* [ADR 0036](0036-build-native-tesseract-with-c-exceptions-and-catch-them-at-the-c-abi.md)
+* [ADR 0043](0043-build-native-tesseract-with-c-exceptions-and-catch-them-at-the-c-abi.md)
   governs the exception handling of the same build.
 * [MADR](https://adr.github.io/madr/)
