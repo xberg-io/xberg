@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
+use ahash::AHashMap;
 use comrak::nodes::{
     Ast, AstNode, LineColumn, NodeAlert, NodeCode, NodeCodeBlock, NodeFootnoteDefinition, NodeFootnoteReference,
     NodeHeading, NodeLink, NodeList, NodeMath, NodeTable, NodeTableRow, NodeValue, TableAlignment,
@@ -17,8 +18,9 @@ use comrak::nodes::{
 
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::internal::{
-    ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE,
-    is_record_group, list_item_source_label_from_attributes,
+    ADMONITION_BLOCKS_ATTRIBUTE, ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, INLINE_IMAGE_MARK, InternalDocument,
+    InternalElement, MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE, MARKDOWN_INLINE_IMAGES_ATTRIBUTE,
+    MARKDOWN_LINE_BREAKS_ATTRIBUTE, MarkdownInlineImages, is_record_group, list_item_source_label_from_attributes,
 };
 
 use super::common::{
@@ -898,6 +900,70 @@ fn same_annotation_variant(a: &AnnotationKind, b: &AnnotationKind) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
+fn inline_images(attributes: Option<&AHashMap<String, String>>) -> Option<MarkdownInlineImages> {
+    serde_json::from_str(attributes?.get(MARKDOWN_INLINE_IMAGES_ATTRIBUTE)?).ok()
+}
+
+/// Move `annotations`, which index `text`, onto `marked`: the same text with a mark for each
+/// image and possibly blanks at its ends. A mark at either end of an annotation stays outside it.
+fn annotations_around_marks(marked: &str, text: &str, annotations: &[TextAnnotation]) -> Vec<TextAnnotation> {
+    let mut marks = Vec::new();
+    let mut unmarked = String::with_capacity(marked.len());
+    for character in marked.chars() {
+        if character == INLINE_IMAGE_MARK {
+            marks.push(unmarked.len());
+        } else {
+            unmarked.push(character);
+        }
+    }
+    let lead = unmarked.find(text).unwrap_or(0);
+    let width = INLINE_IMAGE_MARK.len_utf8();
+    annotations
+        .iter()
+        .map(|annotation| {
+            let start = annotation.start as usize + lead;
+            let end = annotation.end as usize + lead;
+            // `marks` is in order. ~keep
+            let before_start = marks.partition_point(|&mark| mark <= start);
+            let before_end = marks.partition_point(|&mark| mark < end);
+            TextAnnotation {
+                start: (start + width * before_start) as u32,
+                end: (end + width * before_end) as u32,
+                kind: annotation.kind.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Turn each mark in the inline nodes of `parent` into its image, in order.
+fn place_inline_images<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, images: &[(String, String)]) {
+    if images.is_empty() {
+        return;
+    }
+    let mut images = images.iter();
+    for node in parent.descendants().collect::<Vec<_>>() {
+        let text = match &node.data.borrow().value {
+            NodeValue::Text(text) if text.contains(INLINE_IMAGE_MARK) => text.to_string(),
+            _ => continue,
+        };
+        for (position, piece) in text.split(INLINE_IMAGE_MARK).enumerate() {
+            if position > 0
+                && let Some((alt, url)) = images.next()
+            {
+                let image = mk(arena, NodeValue::Image(Box::new(NodeLink::new(url.clone(), ""))));
+                if !alt.is_empty() {
+                    image.append(mk_text(arena, alt));
+                }
+                node.insert_before(image);
+            }
+            if !piece.is_empty() {
+                node.insert_before(mk_text(arena, piece));
+            }
+        }
+        node.detach();
+    }
+}
+
 /// Pre-process elements: merge consecutive fully-annotated paragraphs of the
 /// same kind into a single paragraph.  Returns a new element list with the
 /// consolidated paragraphs.
@@ -925,6 +991,8 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
             && elem.layer == ContentLayer::Body
             && !elem.text.is_empty()
             && !has_hard_line_breaks(elem.attributes.as_ref())
+            && elem.admonition_depth() == 0
+            && inline_images(elem.attributes.as_ref()).is_none()
             && let Some(kind) = uniform_annotation_kind(elem)
         {
             let mut merged_text = elem.text.clone();
@@ -938,6 +1006,8 @@ fn consolidate_paragraphs(elements: &[InternalElement]) -> Vec<ConsolidatedEleme
                     || next.layer != ContentLayer::Body
                     || next.text.is_empty()
                     || has_hard_line_breaks(next.attributes.as_ref())
+                    || next.admonition_depth() != 0
+                    || inline_images(next.attributes.as_ref()).is_some()
                 {
                     break;
                 }
@@ -1807,6 +1877,7 @@ enum ContainerKind {
     List,
     BlockQuote,
     Group,
+    Admonition,
 }
 
 /// Build a comrak AST from an `InternalDocument`.
@@ -1868,6 +1939,8 @@ fn build_comrak_ast_with_table_mode<'a>(
     );
 
     let mut container_stack: Vec<ContainerEntry<'a>> = Vec::new();
+    // Counted apart so that no element has to walk a deeply nested stack. ~keep
+    let mut open_admonitions = 0usize;
 
     /// Return the current parent node (top of container stack, or root).
     fn current_parent<'b, 'a>(root: &'b &'a AstNode<'a>, stack: &'b [ContainerEntry<'a>]) -> &'a AstNode<'a> {
@@ -1894,6 +1967,20 @@ fn build_comrak_ast_with_table_mode<'a>(
             MERGED_PARAGRAPHS.with(|merged| merged.set(true));
         }
         let view = consolidated_elem.resolve(&doc.elements);
+
+        // An admonition's blocks end at the first element that is not part of its body. A merged
+        // paragraph is never part of one.
+        let admonition_depth = match &view {
+            ElementView::Ref(elem) if is_body_element(elem) => Some(elem.admonition_depth()),
+            ElementView::Ref(_) => None,
+            ElementView::Merged { .. } => Some(0),
+        };
+        if let Some(depth) = admonition_depth {
+            for _ in depth..open_admonitions {
+                pop_container(&mut container_stack, ContainerKind::Admonition);
+            }
+            open_admonitions = open_admonitions.min(depth);
+        }
 
         let (elem_kind, elem_text, elem_annotations, elem_depth, _elem_anchor, elem_attributes, render_image_ocr) =
             match &view {
@@ -1945,6 +2032,24 @@ fn build_comrak_ast_with_table_mode<'a>(
                     (ElementKind::Paragraph, *text, *annotations, 0u16, None, None, true)
                 }
             };
+
+        if elem_attributes.is_some_and(|attributes| attributes.contains_key(MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE)) {
+            continue;
+        }
+        let in_place = inline_images(elem_attributes).map(|mut inline| {
+            // A later step that rewrote the text leaves the marks stale; the images then follow it. ~keep
+            if inline.text.replace(INLINE_IMAGE_MARK, "").trim() != elem_text {
+                let marks: String = inline.images.iter().map(|_| INLINE_IMAGE_MARK).collect();
+                inline.text = format!("{elem_text} {marks}");
+            }
+            let annotations = annotations_around_marks(&inline.text, elem_text, elem_annotations);
+            (inline, annotations)
+        });
+        let (elem_text, elem_annotations) = match &in_place {
+            Some((inline, annotations)) => (inline.text.as_str(), annotations.as_slice()),
+            None => (elem_text, elem_annotations),
+        };
+        let images = in_place.as_ref().map_or(&[][..], |(inline, _)| &inline.images);
 
         match elem_kind {
             ElementKind::PageBreak => {
@@ -2003,11 +2108,9 @@ fn build_comrak_ast_with_table_mode<'a>(
                     append_label(arena, heading, label);
                 }
                 build_inlines(arena, heading, elem_text, elem_annotations);
-                if doc.source_format == "xml" {
-                    for value in crate::rendering::common::readable_xml_attribute_values(elem_attributes) {
-                        append_text(arena, heading, " ");
-                        append_text(arena, heading, &value);
-                    }
+                let attributes = crate::rendering::common::heading_attribute_text(&doc.source_format, elem_attributes);
+                if !attributes.is_empty() {
+                    append_text(arena, heading, &attributes);
                 }
                 parent.append(heading);
             }
@@ -2041,6 +2144,10 @@ fn build_comrak_ast_with_table_mode<'a>(
                             para = None;
                             continue;
                         }
+                        // Under another line, a line of `=` is read as that line's heading underline. ~keep
+                        if text.bytes().all(|byte| byte == b'=') {
+                            para = None;
+                        }
                         let open = *para.get_or_insert_with(|| mk(arena, NodeValue::Paragraph));
                         if open.first_child().is_some() {
                             open.append(mk(arena, NodeValue::SoftBreak));
@@ -2057,6 +2164,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 } else {
                     build_inlines(arena, para, elem_text, elem_annotations);
                 }
+                place_inline_images(arena, para, images);
                 parent.append(para);
             }
 
@@ -2097,6 +2205,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 } else {
                     build_inlines(arena, item_para, item_text, item_annotations.as_ref());
                 }
+                place_inline_images(arena, item_para, images);
                 if let (Some(item), Some(list_parent)) = (item, list_parent) {
                     item.append(item_para);
                     list_parent.append(item);
@@ -2314,6 +2423,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 let title = elem_attributes.and_then(|attrs| attrs.get("title").map(|s| s.as_str()));
 
                 let alert_type = admonition_alert_type(kind_str);
+                let holds_blocks = elem_attributes.is_some_and(|attrs| attrs.contains_key(ADMONITION_BLOCKS_ATTRIBUTE));
 
                 if let Some(at) = alert_type {
                     let alert = mk(
@@ -2326,6 +2436,14 @@ fn build_comrak_ast_with_table_mode<'a>(
                         alert.append(para);
                     }
                     parent.append(alert);
+                    if holds_blocks {
+                        open_admonitions += 1;
+                        container_stack.push(ContainerEntry {
+                            node: alert,
+                            kind: ContainerKind::Admonition,
+                            empty_list_cursor: false,
+                        });
+                    }
                 } else {
                     let bq = mk(arena, NodeValue::BlockQuote);
                     let title_display = title.unwrap_or(kind_str);
@@ -2341,6 +2459,14 @@ fn build_comrak_ast_with_table_mode<'a>(
                         bq.append(body_para);
                     }
                     parent.append(bq);
+                    if holds_blocks {
+                        open_admonitions += 1;
+                        container_stack.push(ContainerEntry {
+                            node: bq,
+                            kind: ContainerKind::Admonition,
+                            empty_list_cursor: false,
+                        });
+                    }
                 }
             }
 
@@ -2504,7 +2630,11 @@ fn build_comrak_ast_with_table_mode<'a>(
             let key = elem.anchor.as_deref().unwrap_or("?");
             let fndef = mk(arena, NodeValue::FootnoteDefinition(footnote_definition(key)));
             let para = mk(arena, NodeValue::Paragraph);
-            para.append(mk_text(arena, &elem.text));
+            if elem.annotations.is_empty() {
+                para.append(mk_text(arena, &elem.text));
+            } else {
+                build_inlines(arena, para, &elem.text, &elem.annotations);
+            }
             fndef.append(para);
             root.append(fndef);
         }
@@ -2555,6 +2685,7 @@ fn pop_container(stack: &mut Vec<ContainerEntry<'_>>, target: ContainerKind) {
             (ContainerKind::List, ContainerKind::List)
                 | (ContainerKind::BlockQuote, ContainerKind::BlockQuote)
                 | (ContainerKind::Group, ContainerKind::Group)
+                | (ContainerKind::Admonition, ContainerKind::Admonition)
         ) {
             let entry = stack.remove(i);
             if entry.empty_list_cursor && entry.node.first_child().is_none() {
@@ -3149,6 +3280,15 @@ mod tests {
                 .insert(MARKDOWN_LINE_BREAKS_ATTRIBUTE.into(), String::new());
         }
         para
+    }
+
+    #[test]
+    fn line_breaks_paragraph_keeps_a_line_of_equals_signs_from_underlining_the_line_above() {
+        let mut doc = InternalDocument::new("zip");
+        doc.escape_markdown = true;
+        doc.push_element(line_breaks_paragraph("Title\n=====\nbody", 0, true));
+
+        assert_eq!(crate::rendering::render_markdown(&doc), "Title\n\n=====\nbody\n");
     }
 
     #[test]

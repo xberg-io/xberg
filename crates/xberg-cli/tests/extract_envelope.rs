@@ -12,8 +12,11 @@
 #![cfg(feature = "pdf-surface")]
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
+
+mod support;
+use support::skip_if_missing;
 
 /// Returns path to the compiled `xberg` binary for this test target.
 fn xberg_bin() -> PathBuf {
@@ -46,16 +49,10 @@ fn txt_fixture() -> PathBuf {
         .join("fake_text.txt")
 }
 
-/// Skip-guard: returns `true` when the fixture exists so the test can run.
-fn fixture_exists(path: &Path) -> bool {
-    path.exists() && path.is_file()
-}
-
 #[test]
 fn test_extract_json_has_result_and_timing() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -93,8 +90,7 @@ fn test_extract_json_has_result_and_timing() {
 #[test]
 fn test_extract_json_includes_plausible_peak_memory_bytes() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -129,8 +125,7 @@ fn test_extract_json_includes_plausible_peak_memory_bytes() {
 fn test_batch_json_has_results_and_timing() {
     let pdf = pdf_fixture();
     let txt = txt_fixture();
-    if !fixture_exists(&pdf) || !fixture_exists(&txt) {
-        eprintln!("SKIP: one or more batch fixtures not found");
+    if skip_if_missing(&pdf) || skip_if_missing(&txt) {
         return;
     }
 
@@ -187,8 +182,7 @@ fn test_batch_json_has_results_and_timing() {
 #[test]
 fn test_pdf_backend_invalid_value_exits_nonzero() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -212,8 +206,7 @@ fn test_pdf_backend_invalid_value_exits_nonzero() {
 #[test]
 fn test_extract_json_omits_stage_timings_by_default() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -239,8 +232,7 @@ fn test_extract_json_omits_stage_timings_by_default() {
 #[test]
 fn test_extract_json_includes_stage_timings_when_requested() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -288,8 +280,7 @@ fn test_extract_json_includes_stage_timings_when_requested() {
 #[test]
 fn test_pdf_backend_valid_value_succeeds() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 

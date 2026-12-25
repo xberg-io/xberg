@@ -62,7 +62,7 @@ fn processed_frame(result: &ExtractedDocument) -> Option<(u32, u32)> {
 
 fn accepted_raw_read(result: &ExtractedDocument) -> bool {
     result.metadata.additional.get("psm").and_then(|value| value.as_str()) == Some("11")
-        && result.processing_warnings.is_empty()
+        && crate::ocr_metadata_keys::is_clean_read(&result.processing_warnings)
         && result.formulas.is_empty()
         && result.document.is_none()
         && result

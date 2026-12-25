@@ -9,7 +9,7 @@ use crate::extraction::archive::{
 };
 use crate::extractors::security::{ArchiveBudget, SecurityLimits, ZipBombValidator};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE};
 use crate::types::{ArchiveMetadata, Metadata, ProcessingWarning};
 use ahash::AHashMap;
 use async_trait::async_trait;
@@ -84,7 +84,7 @@ fn build_archive_doc_inner(
     for entry in &extraction_metadata.file_list {
         file_list.push_str(&format!("- {} ({} bytes)\n", entry.path, entry.size));
     }
-    doc.push_element(InternalElement::text(ElementKind::Paragraph, file_list, 0).with_index(idx));
+    doc.push_element(lines_paragraph(file_list, idx));
     idx += 1;
 
     for (path, content) in text {
@@ -94,7 +94,7 @@ fn build_archive_doc_inner(
         body.push_str(" ===\n");
         body.push_str(&content);
         drop(content);
-        doc.push_element(InternalElement::text(ElementKind::Paragraph, body, 0).with_index(idx));
+        doc.push_element(lines_paragraph(body, idx));
         idx += 1;
     }
 
@@ -102,6 +102,16 @@ fn build_archive_doc_inner(
     doc.processing_warnings = processing_warnings;
 
     doc
+}
+
+/// A paragraph whose lines Markdown keeps: the file list, or a text member under its name.
+fn lines_paragraph(text: String, index: u32) -> InternalElement {
+    let mut element = InternalElement::text(ElementKind::Paragraph, text, 0).with_index(index);
+    element
+        .attributes
+        .get_or_insert_with(AHashMap::new)
+        .insert(MARKDOWN_LINE_BREAKS_ATTRIBUTE.to_string(), String::new());
+    element
 }
 
 /// Returns true if `path` names an archive/tooling bookkeeping file (macOS `.DS_Store`,

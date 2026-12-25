@@ -26,3 +26,21 @@ fn omitted_and_explicit_zero_margins_preserve_hidden_layer_projection() {
         );
     }
 }
+
+#[test]
+fn a_content_filter_preserves_hidden_layer_projection() {
+    for filter in [
+        crate::core::config::ContentFilterConfig::default(),
+        crate::core::config::ContentFilterConfig {
+            include_footers: true,
+            strip_repeating_text: false,
+            ..Default::default()
+        },
+    ] {
+        let config = crate::ExtractionConfig {
+            content_filter: Some(filter),
+            ..Default::default()
+        };
+        assert!(super::super::preserves_requested_projection(&config));
+    }
+}

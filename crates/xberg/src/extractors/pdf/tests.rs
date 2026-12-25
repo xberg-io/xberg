@@ -1220,9 +1220,20 @@ fn withholding_unreusable_layout_moves_its_provider_to_the_native_readers() {
     use crate::layout::DetectionResult;
     use crate::pdf::layout_gate::{GateReason, PageGateDecision};
 
+    // Each build depends on a single native reader, so the other cannot mask its failure: the formula
+    // model where `formula-recognition` is built, the VLM region reader otherwise. ~keep
+    let vlm_only = !cfg!(feature = "formula-recognition");
     let config = ExtractionConfig {
         layout: Some(LayoutDetectionConfig {
             formula_model: Some(FormulaModel::LatexOcr),
+            vlm_regions: vlm_only.then(crate::core::config::layout::VlmRegionConfig::default),
+            ..Default::default()
+        }),
+        ocr: vlm_only.then(|| crate::core::config::OcrConfig {
+            vlm_config: Some(crate::core::config::LlmConfig {
+                model: "openai/gpt-4o-mini".to_string(),
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         ..Default::default()

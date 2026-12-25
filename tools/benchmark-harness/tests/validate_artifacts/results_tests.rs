@@ -70,6 +70,17 @@ fn smoke_profile_rejects_a_cohort_it_does_not_run() {
 }
 
 #[test]
+fn rejects_raw_provenance_of_a_framework_held_to_a_shorter_timeout() {
+    let scenario = artifact_scenario(Cohort::Native);
+    tamper_json(&provenance_path(&scenario, 0), |value| {
+        value["timing"]["timeout_ms"] = serde_json::json!(1_800_000);
+        value["frameworks"][0]["effective_timeout_ms"] = serde_json::json!(180_000);
+    });
+
+    assert_err_contains(validate(&scenario.args), "effective timeout mismatch");
+}
+
+#[test]
 fn rejects_provenance_schema_2_without_required_measurement_contract() {
     let scenario = artifact_scenario(Cohort::Native);
     tamper_json(&provenance_path(&scenario, 0), |value| {

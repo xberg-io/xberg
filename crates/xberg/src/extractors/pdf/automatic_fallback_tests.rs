@@ -191,13 +191,21 @@ fn automatic_page_acceptance_excludes_every_explicit_ocr_request() {
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[test]
 #[serial_test::serial]
-fn automatic_page_acceptance_excludes_non_plain_renderers() {
-    for format in ["markdown", "html", "djot", "json", "doctags", "custom-renderer"] {
+fn automatic_page_acceptance_does_not_depend_on_the_output_format() {
+    for format in [
+        "plain",
+        "markdown",
+        "html",
+        "djot",
+        "json",
+        "doctags",
+        "custom-renderer",
+    ] {
         let config = serde_json::from_value(serde_json::json!({
             "ocr": {"enabled": true}, "output_format": format,
         }))
         .unwrap();
-        assert!(!super::automatic_page_acceptance_supported(&config), "{format}");
+        assert!(super::automatic_page_acceptance_supported(&config), "{format}");
     }
 }
 

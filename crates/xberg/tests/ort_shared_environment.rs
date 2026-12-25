@@ -38,7 +38,6 @@ fn isolated(name: &str, run: impl FnOnce()) {
         return;
     }
     if !test_documents_available() {
-        eprintln!("SKIP {name}: test_documents is not populated, so {HELLO_WORLD_IMAGE} is missing");
         return;
     }
     let output = Command::new(std::env::current_exe().expect("locate the test binary"))

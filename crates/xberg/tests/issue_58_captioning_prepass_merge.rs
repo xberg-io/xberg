@@ -199,4 +199,11 @@ async fn captioning_prepass_keeps_document_level_fields() {
     assert_eq!(entities[0].category, EntityCategory::Person);
 
     assert_eq!(result.content, CAPTIONED_CONTENT);
+    assert!(result.formatted_content.is_none());
+    let format_warnings = result
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.source == "output_format")
+        .count();
+    assert_eq!(format_warnings, 1);
 }

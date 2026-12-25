@@ -104,7 +104,7 @@ fn should_preserve_good_tounicode_in_automatic_and_forced_ocr_with_embedded_cmap
 #[test]
 fn should_read_all_reporter_words_from_a_local_pdf_through_default_ocr() {
     const CHILD: &str = "XBERG_CID_OCR_2535_CHILD";
-    const COMPLETE: &str = "CID reporter OCR completed 2 jobs";
+    const COMPLETE: &str = "CID reporter OCR completed 3 jobs";
     let Some(fixture) = std::env::var_os(CHILD) else {
         let directory = tempfile::tempdir().unwrap();
         write_english_tessdata(directory.path());
@@ -138,27 +138,27 @@ fn should_read_all_reporter_words_from_a_local_pdf_through_default_ocr() {
     assert!(tessdata.join("eng.traineddata").is_file());
     let expected = words(&SENTENCES.repeat(5).join(" "));
     assert_eq!(expected.len(), 245);
-    for (force_ocr, json) in [
-        (false, r#"{"ocr":{"backend":"tesseract"}}"#),
-        (true, r#"{"ocr":{"backend":"tesseract"},"force_ocr":true}"#),
+    // Default OCR keeps the eligible native pages beside the OCR read (#2779) in every output format;
+    // only `force_ocr` replaces every page. ~keep
+    for (case, json, method) in [
+        ("default", r#"{"ocr":{"backend":"tesseract"}}"#, ExtractionMethod::Mixed),
+        (
+            "plain",
+            r#"{"ocr":{"backend":"tesseract"},"output_format":"plain"}"#,
+            ExtractionMethod::Mixed,
+        ),
+        (
+            "force_ocr",
+            r#"{"ocr":{"backend":"tesseract"},"force_ocr":true}"#,
+            ExtractionMethod::Ocr,
+        ),
     ] {
         let config = serde_json::from_str(json).unwrap();
         let result = helpers::extract_uri_document_blocking(&fixture, None, &config).unwrap();
         let actual = words(&result.content);
-        // Default OCR keeps the eligible native pages beside the OCR read (#2779); only force_ocr
-        // replaces every page.
-        let method = if force_ocr {
-            ExtractionMethod::Ocr
-        } else {
-            ExtractionMethod::Mixed
-        };
-        assert_eq!(
-            result.extraction_method,
-            Some(method),
-            "method with force_ocr={force_ocr}"
-        );
-        assert_eq!(actual.len(), 245, "source word count with force_ocr={force_ocr}");
-        assert_eq!(actual, expected, "ordered source words with force_ocr={force_ocr}");
+        assert_eq!(result.extraction_method, Some(method), "method of the {case} case");
+        assert_eq!(actual.len(), 245, "source word count of the {case} case");
+        assert_eq!(actual, expected, "ordered source words of the {case} case");
     }
     use std::io::Write as _;
     writeln!(std::io::stdout().lock(), "{COMPLETE}").unwrap();

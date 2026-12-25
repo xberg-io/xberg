@@ -5,6 +5,7 @@
 //! extractor.
 
 use crate::types::ExtractedImage;
+use crate::types::internal::{INLINE_IMAGE_MARK, MARKDOWN_INLINE_IMAGES_ATTRIBUTE, MarkdownInlineImages};
 use crate::types::internal_builder::InternalDocumentBuilder;
 use base64::Engine;
 use bytes::Bytes;
@@ -166,15 +167,28 @@ pub(crate) fn markdown_events(content: &str) -> Vec<pulldown_cmark::Event<'_>> {
 
 /// Image text waits for its containing block; formatted text stays unchanged. ~keep
 #[derive(Default)]
-pub(crate) struct PendingInlineImages(Vec<(FootnoteRefHolder, usize, String)>);
+pub(crate) struct PendingInlineImages(Vec<PendingInlineImage>);
+
+struct PendingInlineImage {
+    holder: FootnoteRefHolder,
+    offset: usize,
+    alt: String,
+    /// The target of an image the rendering writes in place; `None` for one that stays a block.
+    url: Option<String>,
+}
 
 impl PendingInlineImages {
-    pub(crate) fn hold(&mut self, holder: FootnoteRefHolder, offset: usize, alt: &str) {
-        self.0.push((holder, offset, alt.to_string()));
+    pub(crate) fn hold(&mut self, holder: FootnoteRefHolder, offset: usize, alt: &str, url: Option<&str>) {
+        self.0.push(PendingInlineImage {
+            holder,
+            offset,
+            alt: alt.to_string(),
+            url: url.map(str::to_string),
+        });
     }
 
     pub(crate) fn contains(&self, holder: FootnoteRefHolder) -> bool {
-        self.0.iter().any(|(owner, _, _)| *owner == holder)
+        self.0.iter().any(|image| image.holder == holder)
     }
 
     pub(crate) fn flush(
@@ -189,11 +203,11 @@ impl PendingInlineImages {
         }
         let mut text = String::with_capacity(raw_text.len());
         let mut consumed = 0;
-        let mut entries = self.0.iter().filter(|(owner, _, _)| *owner == holder).peekable();
-        while let Some((_, offset, alt)) = entries.next() {
+        let mut entries = self.0.iter().filter(|image| image.holder == holder).peekable();
+        while let Some(PendingInlineImage { offset, alt, .. }) = entries.next() {
             let mut label = alt.clone();
-            while let Some((_, _, next_alt)) = entries.next_if(|(_, next_offset, _)| next_offset == offset) {
-                label.push_str(next_alt);
+            while let Some(next) = entries.next_if(|next| next.offset == *offset) {
+                label.push_str(&next.alt);
             }
             text.push_str(&raw_text[consumed..*offset]);
             text.push_str(&label);
@@ -210,6 +224,40 @@ impl PendingInlineImages {
             crate::types::internal::MARKDOWN_PLAIN_TEXT_ATTRIBUTE,
             text.trim(),
         );
-        self.0.retain(|(owner, _, _)| *owner != holder);
+        self.mark_images(builder, holder, index, raw_text);
+        self.0.retain(|image| image.holder != holder);
+    }
+
+    /// Record on the element where its images stand, for the renderings that write them there.
+    fn mark_images(
+        &self,
+        builder: &mut InternalDocumentBuilder,
+        holder: FootnoteRefHolder,
+        index: u32,
+        raw_text: &str,
+    ) {
+        let mut marked = String::with_capacity(raw_text.len());
+        let mut images = Vec::new();
+        let mut consumed = 0;
+        for image in self.0.iter().filter(|image| image.holder == holder) {
+            let Some(url) = &image.url else {
+                continue;
+            };
+            marked.push_str(&raw_text[consumed..image.offset]);
+            marked.push(INLINE_IMAGE_MARK);
+            consumed = image.offset;
+            images.push((image.alt.clone(), url.clone()));
+        }
+        if images.is_empty() {
+            return;
+        }
+        marked.push_str(&raw_text[consumed..]);
+        let marked = MarkdownInlineImages {
+            text: marked.trim().to_string(),
+            images,
+        };
+        if let Ok(value) = serde_json::to_string(&marked) {
+            builder.merge_attribute(index, MARKDOWN_INLINE_IMAGES_ATTRIBUTE, &value);
+        }
     }
 }

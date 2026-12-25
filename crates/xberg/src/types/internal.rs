@@ -103,6 +103,33 @@ pub(crate) const NATIVE_TABLE_GRID_ATTRIBUTE: &str = "xberg:internal:native-tabl
 /// the text cannot tell the two apart.
 pub(crate) const ADMONITION_BODY_ATTRIBUTE: &str = "xberg:internal:admonition-body";
 
+/// Set on a Markdown paragraph or list item that holds images in its sentence: a JSON
+/// [`MarkdownInlineImages`], read by the renderings that write an image in place.
+pub(crate) const MARKDOWN_INLINE_IMAGES_ATTRIBUTE: &str = "xberg:internal:markdown-inline-images";
+
+/// Set on the block that stands for an image which [`MARKDOWN_INLINE_IMAGES_ATTRIBUTE`] on a
+/// later element already writes in place.
+pub(crate) const MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE: &str = "xberg:internal:markdown-image-in-sentence";
+
+/// Where an image stands in [`MarkdownInlineImages::text`]. A noncharacter, so no document
+/// uses it for text.
+pub(crate) const INLINE_IMAGE_MARK: char = '\u{FDD8}';
+
+/// The text of an element with one [`INLINE_IMAGE_MARK`] per image it holds, and the images'
+/// `(alt, url)` in the order of the marks.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct MarkdownInlineImages {
+    pub(crate) text: String,
+    pub(crate) images: Vec<(String, String)>,
+}
+
+/// Set on an admonition element whose body is the block elements that follow it, as a
+/// Markdown alert's is.
+pub(crate) const ADMONITION_BLOCKS_ATTRIBUTE: &str = "xberg:internal:admonition-blocks";
+
+/// The number of such admonitions whose body an element belongs to.
+pub(crate) const ADMONITION_DEPTH_ATTRIBUTE: &str = "xberg:internal:admonition-depth";
+
 /// Set on a KML data field element (`Data`, `SimpleData` or `SimpleField`). Its `name` attribute is
 /// the name of the field, and the structured renderers write it whatever it reads like. The namespace
 /// that decides this is not kept on the element, so the XML extractor records the decision.
@@ -855,6 +882,15 @@ impl InternalElement {
         has_body.then_some(self.text.as_str())
     }
 
+    /// How many admonitions hold this element in their body (see [`ADMONITION_DEPTH_ATTRIBUTE`]).
+    pub(crate) fn admonition_depth(&self) -> usize {
+        self.attributes
+            .as_ref()
+            .and_then(|attributes| attributes.get(ADMONITION_DEPTH_ATTRIBUTE))
+            .and_then(|depth| depth.parse().ok())
+            .unwrap_or(0)
+    }
+
     /// The literal source list-marker text, if one was captured (see
     /// [`set_list_item_source_label`](Self::set_list_item_source_label)).
     ///
@@ -931,6 +967,10 @@ pub(crate) fn is_internal_only_attribute(key: &str) -> bool {
         || key == MEASURED_FONT_SIZE_ATTRIBUTE
         || key == NATIVE_TABLE_GRID_ATTRIBUTE
         || key == ADMONITION_BODY_ATTRIBUTE
+        || key == ADMONITION_BLOCKS_ATTRIBUTE
+        || key == ADMONITION_DEPTH_ATTRIBUTE
+        || key == MARKDOWN_INLINE_IMAGES_ATTRIBUTE
+        || key == MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE
         || key == KML_FIELD_NAME_ATTRIBUTE
         || key == DOC_NESTED_TABLE_PARENT_ATTRIBUTE
         || key == crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE

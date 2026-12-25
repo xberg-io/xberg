@@ -194,8 +194,8 @@ RUN ldconfig
 COPY --from=builder /build/xberg /usr/local/bin/xberg
 COPY LICENSE THIRD_PARTY_LICENSES.md /usr/local/share/licenses/xberg/
 
-RUN groupadd -r xberg && \
-    useradd -r -g xberg -d /app -s /sbin/nologin xberg && \
+RUN groupadd -g 10001 xberg && \
+    useradd -u 10001 -g xberg -d /app -s /sbin/nologin xberg && \
     mkdir -p /app/.xberg && \
     chown -R xberg:xberg /app
 
@@ -235,7 +235,7 @@ ENV XBERG_CACHE_DIR=/app/.xberg \
     PDFIUM_DYNAMIC_LIB_PATH=/usr/local/lib \
     XBERG_BUILD_ID=${XBERG_BUILD_ID}
 
-USER xberg
+USER 10001:10001
 
 EXPOSE 8000
 
@@ -279,4 +279,4 @@ RUN set -eu; \
         apt-get clean && \
         rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*; \
     fi
-USER xberg
+USER 10001:10001

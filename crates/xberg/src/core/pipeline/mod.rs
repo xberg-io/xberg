@@ -1066,6 +1066,7 @@ async fn run_pipeline_impl(
     } else {
         None
     };
+    let kept_in_rendering = spans_kept_in_rendering(&doc);
 
     #[cfg(feature = "redaction")]
     let mut result = crate::extraction::derive::surfaces::derive_with_configured_surfaces(
@@ -1088,6 +1089,7 @@ async fn run_pipeline_impl(
         result.annotations = unlisted_annotations;
     }
     result.internal_document = doc_for_elements;
+    let captioner_rewrote_content = captioning_carry_over.content.is_some();
     captioning_carry_over.apply(&mut result);
 
     // GH#1662 reads embedded-image bytes so OCR has something to decode; rendering above
@@ -1121,6 +1123,17 @@ async fn run_pipeline_impl(
         {
             result.formatted_content = Some(html);
         }
+    }
+
+    // The rendering comes from the element tree, which never held the captioner's text, so it
+    // would replace that text in `apply_output_format`. ~keep
+    if captioner_rewrote_content && result.formatted_content.take().is_some() {
+        crate::core::diagnostics::push_warning(
+            &mut result.processing_warnings,
+            OUTPUT_FORMAT_WARNING_SOURCE,
+            "The captioning processor rewrote the document text, which the rendered output format does \
+             not hold, so the rewritten plain text is returned",
+        );
     }
 
     // #331: same idea for the rendered output format, which `apply_output_format` swaps into
@@ -1204,9 +1217,10 @@ async fn run_pipeline_impl(
     // NFC normalization moved ahead of the element transform so the divergence check below
     // sees the final plain-text `content`, and so the fallback element build reads the same
     // normalized text that `content` carries (#286).
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &kept_in_rendering);
     discard_diverged_internal_document(&mut result, internal_document_source_content.as_ref());
     discard_diverged_formatted_content(&mut result, formatted_content_source.as_ref());
+    normalize_rendering_nfc(&mut result, &kept_in_rendering);
     apply_element_transform(&mut result, config);
 
     // ~keep Run LLM-based structured extraction BEFORE output formatting
@@ -1455,6 +1469,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     } else {
         None
     };
+    let kept_in_rendering = spans_kept_in_rendering(&doc);
     let include_structure = config.include_document_structure;
     let mut result =
         crate::extraction::derive::derive_extraction_result(doc, include_structure, config.output_format.clone());
@@ -1497,9 +1512,10 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     execute_language_detection(&mut result, config)?;
     execute_token_reduction(&mut result, config)?;
 
-    normalize_nfc(&mut result);
+    normalize_nfc(&mut result, &kept_in_rendering);
     discard_diverged_internal_document(&mut result, internal_document_source_content.as_ref());
     discard_diverged_formatted_content(&mut result, formatted_content_source.as_ref());
+    normalize_rendering_nfc(&mut result, &kept_in_rendering);
     apply_element_transform(&mut result, config);
 
     result = apply_output_format(result, config.output_format.clone());
@@ -2296,8 +2312,9 @@ fn is_markdown_image_reference(text: &str) -> bool {
 ///
 /// Page ranges in `metadata.pages.boundaries` and entity spans index the plain `content`, so
 /// they follow it through the normalization. A rendering swapped in later re-locates
-/// the page ranges itself.
-fn normalize_nfc(result: &mut ExtractedDocument) {
+/// the page ranges itself. Its page texts are normalized as `normalize_rendering_nfc` will
+/// normalize it, so that they can still be found in it.
+fn normalize_nfc(result: &mut ExtractedDocument, kept_in_rendering: &[String]) {
     #[cfg(feature = "quality")]
     {
         use unicode_normalization::UnicodeNormalization;
@@ -2313,10 +2330,16 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
                 }
             }
         }
+        let kept_in_pages = if result.formatted_content.is_some() {
+            kept_in_rendering
+        } else {
+            &[]
+        };
         if let Some(pages) = result.pages.as_mut() {
+            let kept = kept_matcher(kept_in_pages);
             for page in pages.iter_mut() {
                 if !unicode_normalization::is_nfc(&page.content) {
-                    page.content = page.content.nfc().collect();
+                    page.content = nfc_around(&page.content, kept.as_ref());
                 }
                 if let Some(native_content) = page.native_content.as_mut()
                     && !unicode_normalization::is_nfc(native_content)
@@ -2382,7 +2405,100 @@ fn normalize_nfc(result: &mut ExtractedDocument) {
                 .for_each(nfc_in_place);
         }
     }
-    let _ = result;
+    let _ = (result, kept_in_rendering);
+}
+
+/// The byte sequences of a rendering of `doc` that NFC must not rewrite: the link and image
+/// targets the document holds, which are identifiers, and a markup delimiter followed by
+/// U+0338, which composes with it into one character and would break the markup.
+fn spans_kept_in_rendering(doc: &InternalDocument) -> Vec<String> {
+    #[cfg(feature = "quality")]
+    {
+        use crate::types::AnnotationKind;
+        let annotations = doc.elements.iter().flat_map(|element| &element.annotations).chain(
+            doc.tables
+                .iter()
+                .flat_map(|table| &table.cell_annotations)
+                .map(|record| &record.annotation),
+        );
+        let links = annotations.filter_map(|annotation| match &annotation.kind {
+            AnnotationKind::Link { url, .. } => Some(url),
+            _ => None,
+        });
+        let sources = doc
+            .elements
+            .iter()
+            .filter_map(|element| element.attributes.as_ref())
+            .flat_map(|attributes| ["src", "href"].into_iter().filter_map(move |key| attributes.get(key)));
+        let mut kept: Vec<String> = doc
+            .uris
+            .iter()
+            .map(|uri| &uri.url)
+            .chain(links)
+            .chain(sources)
+            .filter(|target| !unicode_normalization::is_nfc(target))
+            .cloned()
+            .collect();
+        kept.extend(["<\u{338}", "=\u{338}", ">\u{338}"].map(String::from));
+        // A target linked many times is searched for once. ~keep
+        kept.sort_unstable();
+        kept.dedup();
+        kept
+    }
+    #[cfg(not(feature = "quality"))]
+    {
+        let _ = doc;
+        Vec::new()
+    }
+}
+
+/// NFC the rendering that replaces `content` at the end of the pipeline, leaving every
+/// occurrence of a `kept` span as it is.
+///
+/// Runs after `discard_diverged_formatted_content`, which tells a rendering that a
+/// post-processor rewrote from a stale one by its bytes.
+fn normalize_rendering_nfc(result: &mut ExtractedDocument, kept: &[String]) {
+    #[cfg(feature = "quality")]
+    if let Some(formatted) = result.formatted_content.as_mut()
+        && !unicode_normalization::is_nfc(formatted)
+    {
+        *formatted = nfc_around(formatted, kept_matcher(kept).as_ref());
+    }
+    #[cfg(not(feature = "quality"))]
+    let _ = (result, kept);
+}
+
+/// One automaton over every kept span, so that the text is read once however many there are.
+#[cfg(feature = "quality")]
+fn kept_matcher(kept: &[String]) -> Option<aho_corasick::AhoCorasick> {
+    aho_corasick::AhoCorasick::new(kept.iter().filter(|span| !span.is_empty())).ok()
+}
+
+#[cfg(feature = "quality")]
+fn nfc_around(text: &str, kept: Option<&aho_corasick::AhoCorasick>) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    // Matches come in the order of their ends, so one that reaches back over earlier spans
+    // absorbs them. ~keep
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for found in kept.into_iter().flat_map(|kept| kept.find_overlapping_iter(text)) {
+        let (mut start, end) = (found.start(), found.end());
+        while let Some(&(earlier, earlier_end)) = spans.last()
+            && earlier_end > start
+        {
+            start = start.min(earlier);
+            spans.pop();
+        }
+        spans.push((start, end));
+    }
+    let mut normalized = String::with_capacity(text.len());
+    let mut done = 0;
+    for (start, end) in spans {
+        normalized.extend(text[done..start].nfc());
+        normalized.push_str(&text[start..end]);
+        done = end;
+    }
+    normalized.extend(text[done..].nfc());
+    normalized
 }
 
 /// Replace `text` with its NFC form unless it already is NFC.

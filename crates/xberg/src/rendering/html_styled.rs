@@ -23,7 +23,7 @@ use crate::rendering::common::{
     render_nested_annotated_text, safe_link_url, valid_math_annotation,
 };
 use crate::types::document_structure::{AnnotationKind, ContentLayer};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ADMONITION_BLOCKS_ATTRIBUTE, ElementKind, InternalDocument, InternalElement};
 
 fn theme_css(theme: &HtmlTheme) -> &'static str {
     match theme {
@@ -336,9 +336,7 @@ fn render_elements(doc: &InternalDocument, p: &str, buf: &mut String) {
             ElementKind::FootnoteRef => render_footnote_ref(elem, p, buf),
             ElementKind::CommentDefinition => render_comment_definition(doc, elem, p, buf),
             ElementKind::CommentRef => render_comment_ref(elem, p, buf),
-            ElementKind::Citation => {
-                write!(buf, r#"<cite class="{p}citation">{}</cite>"#, esc(&elem.text)).unwrap();
-            }
+            ElementKind::Citation => render_citation(doc, elem, p, buf),
 
             ElementKind::Slide { number } => render_slide(doc, elem, p, buf, number),
 
@@ -374,20 +372,12 @@ fn render_heading(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: 
         Some(label) if !label.is_empty() => format!(r#"<span class="{p}list-marker">{}</span> "#, esc(label)),
         _ => String::new(),
     };
-    let attributes = if doc.source_format == "xml" {
-        let values = crate::rendering::common::readable_xml_attribute_values(elem.attributes.as_ref());
-        if values.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", esc(&values.join(" ")))
-        }
-    } else {
-        String::new()
-    };
+    let attributes = crate::rendering::common::heading_attribute_text(&doc.source_format, elem.attributes.as_ref());
     write!(
         buf,
-        r#"<h{lvl} class="{p}h {p}h{lvl}">{label}{}{attributes}</h{lvl}>"#,
-        render_inline(doc, elem, p)
+        r#"<h{lvl} class="{p}h {p}h{lvl}">{label}{}{}</h{lvl}>"#,
+        render_inline(doc, elem, p),
+        esc(&attributes)
     )
     .unwrap();
 }
@@ -497,6 +487,15 @@ fn render_footnote_definition(doc: &InternalDocument, elem: &InternalElement, p:
     .unwrap();
 }
 
+fn render_citation(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String) {
+    write!(
+        buf,
+        r#"<cite class="{p}citation">{}</cite>"#,
+        render_inline(doc, elem, p)
+    )
+    .unwrap();
+}
+
 fn render_footnote_ref(elem: &InternalElement, p: &str, buf: &mut String) {
     let anchor = elem.anchor.as_deref().unwrap_or("");
     write!(
@@ -556,6 +555,12 @@ fn render_admonition(doc: &InternalDocument, elem: &InternalElement, p: &str, bu
         .as_ref()
         .and_then(|a| a.get("title"))
         .filter(|_| elem.admonition_body().is_some() || elem.text.is_empty());
+    // An alert whose body follows it has no text to show its label. ~keep
+    let holds_blocks = elem
+        .attributes
+        .as_ref()
+        .is_some_and(|a| a.contains_key(ADMONITION_BLOCKS_ATTRIBUTE));
+    let title = title.map(String::as_str).or_else(|| holds_blocks.then_some(kind));
     write!(buf, r#"<aside class="{p}admonition {p}admonition-{safe_kind}">"#).unwrap();
     if let Some(title) = title {
         write!(buf, r#"<p class="{p}admonition-title">{}</p>"#, esc(title)).unwrap();

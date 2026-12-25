@@ -43,7 +43,7 @@ from txtai_xberg import XbergPipeline
 from xberg import ChunkingConfig, ExtractionConfig
 
 pipeline = XbergPipeline(
-    config=ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200)),
+    config=ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200)),
 )
 documents = pipeline.to_documents(["report.pdf", "notes.docx"])
 
@@ -66,8 +66,8 @@ from xberg import ExtractionConfig, OcrConfig
 pipeline = XbergPipeline(
     config=ExtractionConfig(
         output_format="markdown",
-        ocr=OcrConfig(language="eng"),
-        force_ocr=True,
+        ocr=OcrConfig(language=["eng"]),
+        ocr_mode="force",
         max_concurrent_extractions=8,
     ),
 )

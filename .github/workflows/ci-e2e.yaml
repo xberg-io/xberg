@@ -20,11 +20,14 @@ on:
       - ".github/workflows/ci-e2e.yaml"
       - "mise.toml"
       - "mise.lock"
+  schedule:
+    - cron: "13 2 * * *"
   workflow_dispatch:
 
 concurrency:
   group: ci-e2e-${{ github.ref }}
-  cancel-in-progress: true
+  # A push or a scheduled run never cancels a running one; only a manual dispatch does. ~keep
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 env:
   CARGO_TERM_COLOR: always

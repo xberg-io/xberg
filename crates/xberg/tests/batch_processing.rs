@@ -33,7 +33,6 @@ fn assert_text_content(actual: &str, expected: &str) {
 #[cfg(all(feature = "pdf", feature = "office", feature = "tokio-runtime"))]
 async fn test_batch_extract_file_multiple_formats() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 
@@ -84,7 +83,6 @@ async fn test_batch_extract_file_multiple_formats() {
 #[cfg(feature = "pdf")]
 fn test_batch_extract_file_sync_variant() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 
@@ -186,7 +184,6 @@ async fn test_batch_extract_empty_list() {
 #[tokio::test]
 async fn test_batch_extract_one_file_fails() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 
@@ -257,7 +254,6 @@ async fn test_batch_extract_all_fail() {
 #[tokio::test]
 async fn test_batch_extract_concurrent() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 
@@ -302,7 +298,6 @@ async fn test_batch_extract_concurrent() {
 #[tokio::test]
 async fn test_batch_extract_large_batch() {
     if !test_documents_available() {
-        println!("Skipping test: test_documents/ directory not found");
         return;
     }
 

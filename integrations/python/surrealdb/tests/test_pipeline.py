@@ -107,13 +107,13 @@ def test_pipeline_preserves_user_chunking_params(mock_client: AsyncMock) -> None
     from xberg import ChunkingConfig, ExtractionConfig
 
     user_config = ExtractionConfig(
-        chunking=ChunkingConfig(max_characters=512, overlap=100),
+        chunking=ChunkingConfig(max_size=512, overlap=100),
     )
     pipeline = DocumentPipeline(db=mock_client, config=user_config)
 
     assert pipeline._config is not user_config
     assert user_config.chunking.embedding is None
-    assert pipeline._config.chunking.max_characters == 512
+    assert pipeline._config.chunking.max_size == 512
     assert pipeline._config.chunking.overlap == 100
     assert pipeline._config.chunking.embedding is not None
 
@@ -122,13 +122,13 @@ def test_pipeline_preserves_user_chunking_params_embed_false(mock_client: AsyncM
     from xberg import ChunkingConfig, ExtractionConfig
 
     user_config = ExtractionConfig(
-        chunking=ChunkingConfig(max_characters=256),
+        chunking=ChunkingConfig(max_size=256),
     )
     pipeline = DocumentPipeline(db=mock_client, config=user_config, embed=False)
 
     assert pipeline._config is not None
     assert pipeline._config.chunking is not None
-    assert pipeline._config.chunking.max_characters == 256
+    assert pipeline._config.chunking.max_size == 256
     assert pipeline._config.chunking.embedding is None
 
 

@@ -382,7 +382,7 @@ pub(crate) fn extract_ruled_tables(
 
 /// Append the tables the page's structure tree declares (ISO 32000-1:2008 §14.8.4.3.4) where no
 /// ruled table of the page lies. A ruled detection keeps its region because it recovers merged
-/// cells from the rules, while the structure parser does not read `/ColSpan` or `/RowSpan`.
+/// cells from the rules, also where the tags declare no `/ColSpan` or `/RowSpan`.
 fn append_tagged_tables(
     doc: &NativeDocument,
     page_idx: usize,
@@ -7689,7 +7689,7 @@ mod tests {
         );
         let markdown = crate::table_to_markdown(table);
         assert!(
-            markdown.contains("| icorr (A/cm2) | Polarization resistance (Ω) |"),
+            markdown.contains("| icorr (A/cm<sup>2</sup>) | Polarization resistance (Ω) |"),
             "{markdown}"
         );
         assert!(

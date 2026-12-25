@@ -34,6 +34,10 @@ check_lib() {
   if [ -n "$highest" ] && gt "$highest" "$MAX_GLIBC"; then
     die "$name requires glibc $highest > floor $MAX_GLIBC"
   fi
+  # Bundled third-party libraries may import nothing versioned; our own always link libc.
+  if [ -z "$highest" ] && [[ "$name" == *xberg* ]]; then
+    die "$name has no GLIBC_* version requirement, so the floor was not checked"
+  fi
 
   if ! find "$root" -name 'libonnxruntime*.so*' -type f | grep -q .; then
     die "$name has no libonnxruntime.so bundled in the artifact"

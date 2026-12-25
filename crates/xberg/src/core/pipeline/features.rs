@@ -210,7 +210,14 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
         // An exact match beyond the window beats a first-line anchor inside it: the line may be
         // repeated text that belongs to no page.
         let remaining = content.len().saturating_sub(search_offset);
-        let first_line = page.content.lines().find(|l| !l.trim().is_empty()).map(str::trim);
+        // A line without a letter or digit, such as a bare list marker, also matches inside an
+        // earlier page, so it is an anchor only when the page has nothing better.
+        let first_line = page
+            .content
+            .lines()
+            .find(|line| line.contains(char::is_alphanumeric))
+            .or_else(|| page.content.lines().find(|line| !line.trim().is_empty()))
+            .map(str::trim);
         let anchor_in_window = first_line.and_then(|line| window[search_offset..].find(line));
         let budget = if anchor_in_window.is_some() {
             &mut anchored_retry_budget
@@ -1629,6 +1636,25 @@ mod tests {
             boundaries[1].byte_end <= p3_start,
             "page 2 must stay before page 3, got {:?}",
             boundaries[1]
+        );
+    }
+
+    #[test]
+    fn recompute_boundaries_does_not_anchor_a_page_on_a_bare_list_marker() {
+        let first = "Tools\n\n-\n\nAlpha writes one-off letters";
+        let second = "-\n\nAccess: writers need no press";
+        let content = "Tools\n\n- \n\nAlpha writes one-off letters\n\n- \n\nAccess: writers need no press";
+        let pages = vec![make_page(1, first), make_page(2, second)];
+
+        let boundaries = recompute_boundaries_from_pages(content, &pages);
+
+        let second_start = content.find("Access").unwrap();
+        assert_eq!(
+            boundaries
+                .iter()
+                .map(|boundary| (boundary.page_number, boundary.byte_start, boundary.byte_end))
+                .collect::<Vec<_>>(),
+            [(1, 0, first.len()), (2, second_start, content.len())]
         );
     }
 

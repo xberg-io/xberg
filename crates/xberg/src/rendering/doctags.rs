@@ -157,8 +157,7 @@ fn render_non_list_element(
         ElementKind::Title => push_labelled(out, elem.layer, loc, "title", &normalize_inline_text(&elem.text)),
         ElementKind::Heading { level } => {
             let tag = format!("section_header_level_{}", level.max(1));
-            let heading =
-                crate::rendering::common::heading_text_with_readable_xml_attributes(&context.doc.source_format, elem);
+            let heading = crate::rendering::common::heading_text_with_attributes(&context.doc.source_format, elem);
             push_labelled(out, elem.layer, loc, &tag, &normalize_inline_text(&heading));
         }
         ElementKind::FootnoteDefinition => {

@@ -85,32 +85,6 @@ PY
 	[ "$(wc -l <"$XBERG_TRACE")" -eq 2 ]
 }
 
-@test "model prefetch should substitute version and generate selected-model program before one cargo invocation" {
-	xberg_stub cargo 'printf "cargo %s\n" "$*" >>"$XBERG_TRACE"; cp Cargo.toml "$XBERG_WORK/prefetch.toml"; cp src/main.rs "$XBERG_WORK/prefetch.rs"; printf "%s\n" "$MODELS" >"$XBERG_WORK/models"'
-	run env FASTEMBED_VERSION=5.8.0 MODELS=default,BGEBaseENV15 "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/cache-hf-fastembed/prefetch.sh"
-	xberg_assert_status 0
-	xberg_assert_trace 'cargo run --release'
-	grep -F 'version = "5.8.0"' prefetch.toml
-	grep -F 'for raw in models.split' prefetch.rs
-	grep -F '"BGEBaseENV15" => Some(EmbeddingModel::BGEBaseENV15)' prefetch.rs
-	xberg_assert_file models default,BGEBaseENV15
-}
-
-@test "model prefetch should keep cache warming best effort on cargo failure" {
-	xberg_stub cargo 'printf "cargo %s\n" "$*" >>"$XBERG_TRACE"; exit 7'
-	run env FASTEMBED_VERSION=5.8.0 MODELS=default "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/cache-hf-fastembed/prefetch.sh"
-	xberg_assert_status 0
-	xberg_assert_trace 'cargo run --release'
-}
-
-@test "model prefetch should fail before cargo when version is missing" {
-	xberg_stub_trace cargo
-	run env -u FASTEMBED_VERSION "$BASH" "$REPOSITORY_ROOT/scripts/ci/actions/cache-hf-fastembed/prefetch.sh"
-	[ "$status" -ne 0 ]
-	xberg_assert_output_contains FASTEMBED_VERSION
-	xberg_assert_trace_empty
-}
-
 @test "line filter AB should reject unsupported comparisons without executing any extraction" {
 	xberg_stub_trace cargo
 	xberg_stub_trace xberg

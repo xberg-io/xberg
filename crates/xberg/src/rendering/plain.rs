@@ -240,7 +240,7 @@ fn render_text_plain(elem: &InternalElement, depth: u16, out: &mut String, last_
     }
     if is_heading {
         out.push_str(&elem.text_with_source_label());
-        append_heading_attributes_plain(elem, out);
+        out.push_str(&heading_attribute_suffix(elem.attributes.as_ref()));
         out.push('\n');
     } else {
         out.push_str(&elem.text);
@@ -248,17 +248,21 @@ fn render_text_plain(elem: &InternalElement, depth: u16, out: &mut String, last_
     }
 }
 
-fn append_heading_attributes_plain(elem: &InternalElement, out: &mut String) {
+/// The ` (key: value, ...)` that plain output writes after a heading's text, and that Markdown
+/// writes after an OPML outline's: every public attribute, in key order.
+pub(super) fn heading_attribute_suffix(attributes: Option<&ahash::AHashMap<String, String>>) -> String {
     use crate::types::internal::{
         LIST_ITEM_SOURCE_LABEL_ATTRIBUTE, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE,
+        is_internal_only_attribute,
     };
 
-    let Some(attrs) = elem.public_attributes() else { return };
-    let mut filtered: Vec<_> = attrs
-        .iter()
+    let mut filtered: Vec<_> = attributes
+        .into_iter()
+        .flatten()
         .filter(|(key, value)| {
             !key.starts_with("xmlns")
                 && !value.is_empty()
+                && !is_internal_only_attribute(key)
                 && !matches!(
                     key.as_str(),
                     STYLE_NAME_ATTRIBUTE | LIST_ITEM_SOURCE_LABEL_ATTRIBUTE | SOURCE_HEADING_LEVEL_ATTRIBUTE
@@ -270,10 +274,10 @@ fn append_heading_attributes_plain(elem: &InternalElement, out: &mut String) {
         .iter()
         .map(|(key, value)| format!("{}: {}", key, value))
         .collect();
-    if !formatted.is_empty() {
-        out.push_str(" (");
-        out.push_str(&formatted.join(", "));
-        out.push(')');
+    if formatted.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", formatted.join(", "))
     }
 }
 

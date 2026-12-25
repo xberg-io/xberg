@@ -174,8 +174,7 @@ fn test_nougat_014_layout_extraction_completes() {
     if !test_documents_available() {
         return;
     }
-    let path = get_test_file_path("pdf/nougat_014.pdf");
-    if !path.exists() {
+    if skip_if_missing("pdf/nougat_014.pdf") {
         return;
     }
     let content = extract_markdown_with_layout("pdf/nougat_014.pdf");
@@ -195,8 +194,7 @@ fn test_iso_21111_10_layout_extraction_completes() {
     if !test_documents_available() {
         return;
     }
-    let path = get_test_file_path("pdf/iso_21111_10_2021_road_vehicles_in_vehicle_ethernet_conformance_test_plans.pdf");
-    if !path.exists() {
+    if skip_if_missing("pdf/iso_21111_10_2021_road_vehicles_in_vehicle_ethernet_conformance_test_plans.pdf") {
         return;
     }
     let content = extract_markdown_with_layout(
@@ -247,10 +245,10 @@ fn test_tj_positioned_runs_keep_interword_spaces() {
     if !test_documents_available() {
         return;
     }
-    let path = get_test_file_path("vendored/pdfplumber/pdf/pr-138-example.pdf");
-    if !path.exists() {
+    if skip_if_missing("vendored/pdfplumber/pdf/pr-138-example.pdf") {
         return;
     }
+    let path = get_test_file_path("vendored/pdfplumber/pdf/pr-138-example.pdf");
     let content = extract_uri_document_blocking(&path, None, &ExtractionConfig::default())
         .expect("extraction should succeed")
         .content;
@@ -270,8 +268,7 @@ fn test_681693_same_line_words_keep_spaces() {
     if !test_documents_available() {
         return;
     }
-    let path = get_test_file_path("pdf/681693.pdf");
-    if !path.exists() {
+    if skip_if_missing("pdf/681693.pdf") {
         return;
     }
     let content = extract_markdown("pdf/681693.pdf");

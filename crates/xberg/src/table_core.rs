@@ -2123,7 +2123,7 @@ fn merge_aligned_regions(regions: &mut Vec<Vec<usize>>, words: &[HocrWord], tole
         if merged[index].len() < MIN_TABLE_CANDIDATE_WORDS
             && columns_align(&merged[index + 1], &merged[index], words, tolerance, 2)
             && region_gap(&merged[index + 1], &merged[index], words)
-                <= tolerance.saturating_mul(MAX_ALIGNED_FRAGMENT_GAP_HEIGHT_MULTIPLIER)
+                <= tolerance.saturating_mul(fragment_gap_multiplier(&merged[index], words))
         {
             let fragment = merged.remove(index);
             merged[index].extend(fragment);
@@ -2139,7 +2139,7 @@ fn regions_continue(first: &[usize], second: &[usize], words: &[HocrWord], toler
     let small = second.len() < MIN_TABLE_CANDIDATE_WORDS;
     let min_columns = if small { 2 } else { 3 };
     let max_gap = if small {
-        MAX_ALIGNED_FRAGMENT_GAP_HEIGHT_MULTIPLIER
+        fragment_gap_multiplier(first, words)
     } else {
         MAX_ALIGNED_FULL_REGION_GAP_HEIGHT_MULTIPLIER
     };
@@ -2148,6 +2148,31 @@ fn regions_continue(first: &[usize], second: &[usize], words: &[HocrWord], toler
     (small || first_row_has_two_values(second, words, tolerance))
         && columns_align(first, second, words, tolerance, min_columns)
         && region_gap(first, second, words) <= tolerance.saturating_mul(max_gap)
+}
+
+/// The widest gap, in word heights, across which a fragment may join a table. The word starts of one
+/// line of running text line up with columns by chance, so such a line joins only a table close by.
+#[cfg(any(feature = "ocr", paddle_ocr))]
+fn fragment_gap_multiplier(fragment: &[usize], words: &[HocrWord]) -> u32 {
+    if is_one_phrase(fragment, words) {
+        MAX_ALIGNED_FULL_REGION_GAP_HEIGHT_MULTIPLIER
+    } else {
+        MAX_ALIGNED_FRAGMENT_GAP_HEIGHT_MULTIPLIER
+    }
+}
+
+/// Whether `region` is two or more words on one line with only word spaces between them.
+#[cfg(any(feature = "ocr", paddle_ocr))]
+fn is_one_phrase(region: &[usize], words: &[HocrWord]) -> bool {
+    let mut line: Vec<&HocrWord> = region.iter().map(|&index| &words[index]).collect();
+    line.sort_by_key(|word| word.left);
+    line.len() >= 2
+        && line.windows(2).all(|pair| {
+            let height = pair[0].height.max(pair[1].height);
+            let same_line = (pair[0].y_center() - pair[1].y_center()).abs() <= f64::from(height) / 2.0;
+            let gap = pair[1].left.saturating_sub(pair[0].right());
+            same_line && f64::from(gap) <= f64::from(height) * CELL_MERGE_GAP_HEIGHT_RATIO
+        })
 }
 
 #[cfg(any(feature = "ocr", paddle_ocr))]
@@ -5622,6 +5647,51 @@ mod tests {
             }
         }
         false
+    }
+
+    /// A report's opening line, a table title and a table, the way a 300 dpi scan reads them.
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    fn opening_line_title_and_table() -> Vec<HocrWord> {
+        let mut words = vec![
+            word("Quarterly", 202, 73, 290, 73),
+            word("report", 515, 85, 190, 61),
+            word("introduction", 728, 73, 400, 60),
+            word("Six-Year", 283, 496, 210, 47),
+            word("Summary", 512, 496, 240, 47),
+            word("(synthetic,", 770, 496, 270, 47),
+            word("in", 1060, 496, 40, 35),
+            word("thousands)", 1118, 496, 290, 47),
+        ];
+        for row in 0..8 {
+            let top = 655 + row * 42;
+            words.push(word("Label", 283, top, 126, 27));
+            for column in 0..6 {
+                words.push(word("48,210", 1120 + column * 200, top, 116, 27));
+            }
+        }
+        words
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn a_line_of_prose_far_above_a_table_stays_out_of_it_and_a_near_title_joins() {
+        let words = opening_line_title_and_table();
+        let regions = cluster_word_indices_into_table_regions(&words);
+        assert_eq!(regions.len(), 2, "{regions:?}");
+        let mut prose = regions[0].clone();
+        prose.sort_unstable();
+        assert_eq!(prose, [0, 1, 2]);
+        assert!((3..words.len()).all(|index| regions[1].contains(&index)));
+    }
+
+    #[cfg(any(feature = "ocr", paddle_ocr))]
+    #[test]
+    fn a_far_row_of_separate_cells_still_joins_its_table() {
+        let mut words = opening_line_title_and_table();
+        words.drain(..8);
+        words.push(word("Label", 283, 1300, 126, 27));
+        words.push(word("48,210", 1120, 1300, 116, 27));
+        assert_eq!(cluster_word_indices_into_table_regions(&words).len(), 1);
     }
 
     #[cfg(any(feature = "ocr", paddle_ocr))]

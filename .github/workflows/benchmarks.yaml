@@ -288,9 +288,20 @@ jobs:
         # ~keep --no-fail-fast runs every named test binary, so one broken contract does not hide
         # ~keep failures in the other targets (observed in run 31632507453).
         run: >-
-          cargo test --locked -p benchmark-harness --no-fail-fast
+          cargo test --locked -p benchmark-harness --no-fail-fast --lib
           --test validate_artifacts --test lossless_aggregation
           --test fixture_validation --test aggregate_schema
+
+      # Per-document minimum scores for real extraction. The corpus run needs an optimized build,
+      # so it drops fat LTO rather than paying for another whole-program link. ~keep
+      - name: Enforce quality guardrails
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+        run: >-
+          cargo run --locked --release -p benchmark-harness -- compare
+          --fixtures tools/benchmark-harness/fixtures --pipelines baseline,layout
+          --guardrails --guardrails-file tools/benchmark-harness/guardrails.json
 
   prefetch-tika:
     if: github.ref == 'refs/heads/main' && inputs.profile != 'smoke'

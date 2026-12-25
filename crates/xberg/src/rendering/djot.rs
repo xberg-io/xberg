@@ -85,7 +85,7 @@ fn render_djot_inner(
                 }
                 ElementKind::QuoteStart => state.push_container(NestingKind::BlockQuote, elem.depth),
                 ElementKind::GroupStart => state.push_container(NestingKind::Group, elem.depth),
-                _ => push_block(&mut out, elem, bq_depth, doc.source_format == "xml"),
+                _ => push_block(&mut out, elem, bq_depth, &doc.source_format),
             }
 
             if matches!(elem.kind, ElementKind::ListItem { .. }) {
@@ -148,7 +148,7 @@ fn render_djot_inner(
 
 /// Write an element whose markup depends on nothing but the element itself. Ends of containers,
 /// definitions written after the body and page breaks write nothing.
-fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, xml: bool) {
+fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, source_format: &str) {
     let block = match elem.kind {
         ElementKind::Title => format!("# {}\n\n", render_djot_heading_text(&elem.text, &elem.annotations)),
         ElementKind::Heading { level } => {
@@ -157,14 +157,8 @@ fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize, xml: bo
             if let Some(label) = elem.list_item_source_label().filter(|label| !label.is_empty()) {
                 text = format!("{} {text}", escape_djot_label(label));
             }
-            if xml {
-                for value in crate::rendering::common::readable_xml_attribute_values(elem.attributes.as_ref()) {
-                    if !text.is_empty() && !text.ends_with(' ') {
-                        text.push(' ');
-                    }
-                    text.push_str(&escape_djot_label(&value));
-                }
-            }
+            let attributes = crate::rendering::common::heading_attribute_text(source_format, elem.attributes.as_ref());
+            text.push_str(&escape_djot_label(&attributes));
             format!("{} {}\n\n", hashes, text)
         }
         ElementKind::Paragraph => return push_paragraph(out, elem, bq_depth),
@@ -403,7 +397,12 @@ fn push_definitions(
     for (index, elem) in doc.elements.iter().enumerate() {
         if elem.kind == ElementKind::Citation {
             let key = elem.anchor.as_deref().unwrap_or("?");
-            push_definition(out, key, &escape_text_lines(&elem.text));
+            let text = if elem.annotations.is_empty() {
+                escape_text_lines(&elem.text)
+            } else {
+                render_djot_annotated(&elem.text, &elem.annotations)
+            };
+            push_definition(out, key, &text);
             record(Some(index), out.len());
         }
     }

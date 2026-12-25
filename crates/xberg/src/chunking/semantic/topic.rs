@@ -229,6 +229,8 @@ mod tests {
         assert!(opposite.is_finite() && (opposite + 1.0).abs() < 1e-6, "got {opposite}");
     }
 
+    // The length check is a `debug_assert`, so a release build has nothing to panic. ~keep
+    #[cfg(debug_assertions)]
     #[test]
     #[should_panic(expected = "vectors must have equal length")]
     fn cosine_similarity_mismatched_lengths_panics() {

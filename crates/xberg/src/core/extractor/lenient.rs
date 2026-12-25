@@ -136,13 +136,20 @@ pub(super) async fn extract_plain_text(
         None => extractor.extract_content(content, mime_type, config).await?,
     };
     crate::core::diagnostics::push_warning(&mut doc.processing_warnings, WARNING_SOURCE, reason);
-    if truncated {
+    super::file::ensure_builtin_extraction_method(&mut doc, true);
+    let mut result = Box::pin(crate::core::pipeline::run_pipeline(doc, config)).await?;
+    // Rendering can lengthen the text (Markdown escaping), so the output is bounded as well as the input. ~keep
+    let rendered_over_budget = result.content.len() > max;
+    if rendered_over_budget {
+        let end = result.content.floor_char_boundary(max);
+        result.content.truncate(end);
+    }
+    if truncated || rendered_over_budget {
         crate::core::diagnostics::push_warning(
-            &mut doc.processing_warnings,
+            &mut result.processing_warnings,
             WARNING_SOURCE,
             format!("the plain-text content was truncated to {max} bytes (`security_limits.max_content_size`)"),
         );
     }
-    super::file::ensure_builtin_extraction_method(&mut doc, true);
-    Box::pin(crate::core::pipeline::run_pipeline(doc, config)).await
+    Ok(result)
 }

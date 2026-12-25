@@ -20,6 +20,9 @@
 # missing, so it can be treated leniently (warn). Step 2 is never lenient: if the
 # remote answers but doesn't have the SHA, that is unconditionally a hard failure
 # regardless of the flag -- that is the exact incident this script exists to catch.
+#
+# A missing .gitmodules, no declared submodule, or a declared one without a url or
+# gitlink fails: the check would otherwise pass having verified nothing. ~keep
 set -u -o pipefail
 
 TIMEOUT_SECS="${SUBMODULE_GITLINK_TIMEOUT:-15}"
@@ -47,8 +50,8 @@ cd "$REPO_ROOT" || exit 2
 GITMODULES="$REPO_ROOT/.gitmodules"
 
 if [ ! -f "$GITMODULES" ]; then
-  # No submodules in this repo -- nothing to check.
-  exit 0
+  echo "error: no .gitmodules at $GITMODULES; there is no submodule to verify" >&2
+  exit 1
 fi
 
 # Hand-rolled timeout: `timeout`/`gtimeout` are not reliably present on every
@@ -72,22 +75,28 @@ run_with_timeout() {
 }
 
 overall_status=0
+declared=0
+resolved=0
 
 while IFS=' ' read -r key path; do
   [ -n "$key" ] || continue
   name="${key#submodule.}"
   name="${name%.path}"
+  declared=$((declared + 1))
 
   url="$(git config -f "$GITMODULES" --get "submodule.$name.url")" || {
-    echo "warning: submodule '$path' has no url in .gitmodules; skipping" >&2
+    echo "error: submodule '$path' has no url in .gitmodules" >&2
+    overall_status=1
     continue
   }
 
-  sha="$(git ls-tree HEAD -- "$path" 2>/dev/null | awk '{print $3}')"
+  sha="$(git ls-tree HEAD -- "$path" 2>/dev/null | awk '$1 == "160000" {print $3}')"
   if [ -z "$sha" ]; then
-    echo "warning: could not resolve a gitlink for submodule '$path' at HEAD; skipping" >&2
+    echo "error: could not resolve a gitlink for submodule '$path' at HEAD" >&2
+    overall_status=1
     continue
   fi
+  resolved=$((resolved + 1))
 
   if ! run_with_timeout "$TIMEOUT_SECS" git ls-remote "$url" >/dev/null 2>&1; then
     warning="could not reach remote for submodule '$path' ($url); skipping SHA check (network may be down)"
@@ -122,5 +131,14 @@ while IFS=' ' read -r key path; do
 
   rm -rf "$tmp_dir"
 done < <(git config -f "$GITMODULES" --get-regexp '\.path$' || true)
+
+if [ "$declared" -eq 0 ]; then
+  echo "error: .gitmodules declares no submodule path; there is nothing to verify" >&2
+  exit 1
+fi
+if [ "$resolved" -ne "$declared" ]; then
+  echo "error: resolved $resolved of $declared gitlinks declared in .gitmodules" >&2
+  overall_status=1
+fi
 
 exit "$overall_status"

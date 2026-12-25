@@ -620,8 +620,13 @@ fn append_missing_widget_values(text: &mut String, widgets: &[(f64, String)]) {
 ///    are zero, or < half the measured height otherwise) yet the x-coordinate resets
 ///    significantly leftward — indicating a new y-group started mid-reading-order.
 ///
-/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed.
+/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed, unless most of the
+/// page is turned: see `is_mostly_turned`.
 fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    if is_mostly_turned(spans) {
+        return false;
+    }
+
     let mut disorder_count = 0;
     for window in spans.windows(2) {
         let prev = &window[0];
@@ -655,6 +660,23 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
         }
     }
     false
+}
+
+/// Whether more of the page's characters are turned than level. The rebuild orders strings by their
+/// page x and y, which is not the reading order of a turned string, so on such a page it mixes the
+/// labels into each other (#5117). The disorder count reads level strings only and says nothing
+/// about the turned ones. ~keep
+fn is_mostly_turned(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    let (mut level, mut turned) = (0, 0);
+    for span in spans {
+        let ink = span.text.chars().filter(|c| !c.is_whitespace()).count();
+        if is_unrotated(span) {
+            level += ink;
+        } else {
+            turned += ink;
+        }
+    }
+    turned > level
 }
 
 /// Whether the strings of a page are words. A producer that places each glyph or letter group on its
@@ -5305,6 +5327,32 @@ mod tests {
             .to_string()
     }
 
+    /// Level letters far apart on one line count as disorder, but the rebuild cannot order the turned
+    /// labels of a map page that hold most of its characters (#5117).
+    #[test]
+    fn fragmentation_detection_leaves_a_mostly_turned_page_alone() {
+        let mut spans = Vec::new();
+        for y in [700.0, 600.0, 500.0] {
+            spans.push(span_with_width("O", 602.0, y + 1.0, 4.0, 5.5, 5.5));
+            spans.push(span_with_width("I60", 375.0, y, 18.0, 12.0, 12.0));
+        }
+        let label = |text: &str| {
+            let mut span = span_with_width(text, 279.0, 548.0, 20.0, 12.0, 12.0);
+            span.rotation_degrees = 61.0;
+            span
+        };
+        assert!(is_fragmented_span_list(&spans));
+
+        spans.extend(["C28", "U32", "U46", "I28"].map(label));
+        assert!(
+            is_fragmented_span_list(&spans),
+            "as many turned characters as level ones"
+        );
+
+        spans.push(label("A"));
+        assert!(!is_fragmented_span_list(&spans));
+    }
+
     #[test]
     fn fragmented_rebuild_joins_touching_pieces_of_a_word() {
         let spans = vec![
@@ -6117,7 +6165,8 @@ mod tests {
         let mut spans = dense_two_column_spans();
         let band: Vec<usize> = (0..spans.len()).collect();
         for (index, span) in spans.iter_mut().enumerate() {
-            span.text = format!("שורה בטור של המסמך הזה {index}");
+            // Each column must average over 20 letters a line to classify as prose. ~keep
+            span.text = format!("שורה בטור הראשון של המסמך הזה {index}");
         }
         for row in 0..60 {
             let text = format!("a full width line of a page written left to right in English {row}");

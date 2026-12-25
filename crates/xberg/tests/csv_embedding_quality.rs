@@ -1,7 +1,7 @@
 //! Tests verifying CSV extraction uses canonical plain table rendering.
 
 mod helpers;
-use helpers::extract_bytes_document;
+use helpers::{extract_bytes_document, get_test_file_path, skip_if_missing};
 
 use xberg::core::config::{ExtractionConfig, OutputFormat};
 
@@ -129,10 +129,10 @@ async fn test_csv_header_only() {
 /// Real CSV files use the same canonical table rendering.
 #[tokio::test]
 async fn test_csv_real_file_header_value() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/csv/data_table.csv");
-    if !path.exists() {
+    if skip_if_missing("csv/data_table.csv") {
         return;
     }
+    let path = get_test_file_path("csv/data_table.csv");
     let content = std::fs::read(&path).unwrap();
     let config = ExtractionConfig {
         output_format: OutputFormat::Plain,

@@ -302,11 +302,8 @@ impl TreeBuilder {
                 self.close_sections_to_level(level);
 
                 self.section_stack.push(OpenSection {
-                    heading: crate::rendering::common::heading_text_with_readable_xml_attributes(
-                        &doc.source_format,
-                        elem,
-                    )
-                    .into_owned(),
+                    heading: crate::rendering::common::heading_text_with_attributes(&doc.source_format, elem)
+                        .into_owned(),
                     level,
                     body: Vec::new(),
                 });

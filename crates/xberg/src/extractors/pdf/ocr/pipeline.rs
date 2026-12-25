@@ -5851,8 +5851,7 @@ impl MixedOcrContext<'_> {
                     }
                     // The heuristic's elements keep the raster frame; publish them in page points, as the
                     // rebuild below does. Tables were restored in points above. (#4347) ~keep
-                    if !detached_mixed_frame::read_sideways(&existing.metadata)
-                        && let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
+                    if let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
                         && width_px > 0
                         && height_px > 0
                     {
@@ -5906,18 +5905,21 @@ impl MixedOcrContext<'_> {
                     // ~keep This rebuild publishes paragraph boxes in page points. Convert
                     // after the list passes, which measure marker geometry in raster pixels.
                     // The raster map only contains pages whose paragraphs still need scaling.
-                    // Keep the sideways reading-order exception for heading/table placement.
-                    if !detached_mixed_frame::read_sideways(&existing.metadata)
-                        && let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
-                        && width_px > 0
-                        && height_px > 0
-                    {
-                        let (width_pt, height_pt) =
-                            page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
-                        detached_mixed_frame::scale_paragraph_geometry(
-                            &mut paragraphs,
-                            (width_pt / width_px as f32, height_pt / height_px as f32),
-                        );
+                    // A page read sideways is assembled in the raster frame and only its finished boxes are
+                    // scaled: in points its heading would sort after its tables. The column pass below compares
+                    // boxes in points, so it does not reorder such a page.
+                    let sideways = detached_mixed_frame::read_sideways(&existing.metadata);
+                    let to_points = self
+                        .ocr_raster_by_page
+                        .get(page_number)
+                        .filter(|&&(width_px, height_px)| width_px > 0 && height_px > 0)
+                        .map(|&(width_px, height_px)| {
+                            let (width_pt, height_pt) =
+                                page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
+                            (width_pt / width_px as f32, height_pt / height_px as f32)
+                        });
+                    if !sideways && let Some(scale) = to_points {
+                        detached_mixed_frame::scale_paragraph_geometry(&mut paragraphs, scale);
                     }
                     let mut new_page_doc = crate::pdf::structure::assemble_single_page_document(
                         paragraphs,
@@ -5941,6 +5943,11 @@ impl MixedOcrContext<'_> {
                             page_size,
                             self.config.cancel_token.as_ref(),
                         )?;
+                    }
+                    if sideways && let Some((scale_x, scale_y)) = to_points {
+                        super::document::scale_assembled_ocr_bboxes(&mut new_page_doc, |_| {
+                            Some((f64::from(scale_x), f64::from(scale_y)))
+                        });
                     }
                     new_page_doc
                 }
@@ -10267,7 +10274,6 @@ pub(super) fn ocr_config_with_page_rotation_hint(
     let segmentation_retry = apply_whole_image_psm
         && crate::extractors::image::is_implicit_horizontal_tesseract(config)
         && config.pipeline.is_none()
-        && config.auto_rotate != Some(true)
         && config
             .tesseract_config
             .as_ref()
@@ -11014,6 +11020,10 @@ fn layout_orientation_retry_uses_each_siblings_frame() {
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "pipeline/mixed_fallback_furniture_tests.rs"]
 mod mixed_fallback_furniture_tests;
+
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+#[path = "pipeline/sideways_box_tests.rs"]
+mod sideways_box_tests;
 
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod matched_layer_evidence_tests {

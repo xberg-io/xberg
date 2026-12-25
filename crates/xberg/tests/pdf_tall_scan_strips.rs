@@ -732,6 +732,14 @@ fn not_used_warnings(document: &ExtractedDocument) -> Vec<&str> {
         .collect()
 }
 
+/// The key of one "OCR cache lookup" log line.
+fn cache_key(line: &str) -> &str {
+    line.split_once("xberg.cache.key=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(key, _)| key)
+        .unwrap_or_else(|| panic!("no cache key in {line}"))
+}
+
 #[test]
 fn a_confident_tall_jpeg_read_reports_no_preprocessing_warning_cold_and_warm() {
     use sha2::{Digest, Sha256};
@@ -759,11 +767,16 @@ fn a_confident_tall_jpeg_read_reports_no_preprocessing_warning_cold_and_warm() {
             .lines()
             .filter(|line| line.contains("OCR cache lookup"))
             .collect();
-        let [cold, warm] = lookups.as_slice() else {
-            panic!("expected two OCR cache lookups: {lookups:?}\n{report}");
+        // Each extraction looks up the first read and then the read without binarization.
+        let [cold, cold_second, warm, warm_second] = lookups.as_slice() else {
+            panic!("expected four OCR cache lookups: {lookups:?}\n{report}");
         };
-        assert!(cold.contains("xberg.cache.hit=false"), "{cold}");
-        assert!(warm.contains("xberg.cache.hit=true"), "{warm}");
+        for (cold, warm) in [(cold, warm), (cold_second, warm_second)] {
+            assert!(cold.contains("xberg.cache.hit=false"), "{cold}");
+            assert!(warm.contains("xberg.cache.hit=true"), "{warm}");
+            assert_eq!(cache_key(cold), cache_key(warm), "{report}");
+        }
+        assert_ne!(cache_key(cold), cache_key(cold_second), "{report}");
         return;
     }
 

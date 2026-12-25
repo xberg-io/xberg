@@ -1,4 +1,4 @@
-//! Schema types for the aggregated benchmark output (v2.14.0).
+//! Schema types for the aggregated benchmark output (v2.15.0).
 //!
 //! Pure data definitions only — see [`super`] for the aggregation logic that populates them.
 
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Schema version for the aggregated output format.
-pub const SCHEMA_VERSION: &str = "2.14.0";
+pub const SCHEMA_VERSION: &str = "2.15.0";
 
 /// Consolidated results using aggregation format v2.8.0.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -535,7 +535,7 @@ pub struct UnrankedFramework {
 
 /// One non-dominated point in the (pages/sec, SF1, peak-RSS) multi-objective comparison.
 ///
-/// A candidate is on the frontier when no other candidate **dominates** it: dominance requires
+/// A candidate is on the frontier when no other candidate of its mode **dominates** it: dominance requires
 /// being at least as good on every objective and strictly better on at least one.
 /// `pages_per_sec` and `sf1` are maximized; `peak_memory_mb` is minimized.
 ///
@@ -590,6 +590,13 @@ pub struct RankedFramework {
     /// field existed still deserialize (defaults to `""`).
     #[serde(default)]
     pub mode: String,
+    /// Share of [`Self::sample_count`] that succeeded (v2.15.0+).
+    #[serde(default)]
+    pub success_rate_percent: f64,
+    /// Accountable samples (successes plus framework-fault failures) of the corpus this ranking
+    /// covers: the shared corpus, or the PDF buckets for the `pdf_*` rankings (v2.15.0+).
+    #[serde(default)]
+    pub sample_count: usize,
 }
 
 /// Performance deltas relative to baseline (highest throughput framework)
@@ -599,10 +606,12 @@ pub struct DeltaMetrics {
     pub throughput_delta_mbs: f64,
     /// Throughput delta as percentage relative to baseline
     pub throughput_delta_percent: f64,
-    /// Memory delta in MB (positive = more memory than baseline)
-    pub memory_delta_mb: f64,
-    /// Memory delta as percentage relative to baseline
-    pub memory_delta_percent: f64,
+    /// Memory delta in MB (positive = more memory than baseline); absent unless both measured memory
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_delta_mb: Option<f64>,
+    /// Memory delta as percentage relative to baseline; absent with `memory_delta_mb`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_delta_percent: Option<f64>,
 }
 
 /// Metadata about the consolidation process

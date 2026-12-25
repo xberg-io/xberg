@@ -429,6 +429,70 @@ go get github.com/xberg-io/xberg/packages/go/v2@latest
 - **ONNX Runtime 1.24 or newer** is required if you load your own, through the `ort-dynamic` feature or
   `ORT_DYLIB_PATH`. The runtimes bundled with the packages, CLI archives and Docker images already fit.
 
+## Helm chart and images
+
+These changes affect deployments that use the Helm chart or the container images. See the
+[Kubernetes guide](/guides/kubernetes/) for the full setup.
+
+### The chart requires a token or an opt-out
+
+The 1.5 server already refused to listen beyond loopback without authentication. The 2.0 chart now fails to render
+instead of producing a pod that exits at startup. Create a Secret and name it:
+
+```bash
+kubectl create secret generic xberg-api-token --from-literal=token="$(openssl rand -hex 32)"
+helm upgrade xberg oci://ghcr.io/xberg-io/charts/xberg --version 2.0.0 \
+  --set xberg.apiTokenSecret.name=xberg-api-token
+```
+
+To run an open API, for example behind a trusted proxy, set `xberg.allowUnauthenticated=true`. A token or opt-out in
+`extraEnv` also passes the check, as does a non-empty `envFrom`. The chart cannot read the keys behind `envFrom`, so
+one of the referenced objects must provide `XBERG_API_TOKEN` or `XBERG_ALLOW_UNAUTHENTICATED`.
+
+### Replica and cache combinations are rejected
+
+The chart fails to render when:
+
+- `cache.enabled` is `true`, `cache.accessModes` has no `ReadWriteMany`, and `replicaCount` is above 1 or
+  `autoscaling.enabled` is `true`. Keep one replica, use `ReadWriteMany` storage, or set `cache.enabled=false`.
+- `autoscaling.enabled` is `true` and `strategy.type` is `Recreate`, which is the default. Set
+  `strategy.type=RollingUpdate`.
+
+### Unknown values keys are rejected
+
+A key that `values.schema.json` does not define now fails the render; 1.x ignored it. This covers misspelled keys and
+`cache.seedFromImage`, which is removed: delete it from your values. Free-form maps such as `podAnnotations`,
+`nodeSelector`, `affinity` and `resources` still take any key.
+
+### The runtime user is 10001:10001
+
+| What | 1.x | 2.0 |
+| --- | --- | --- |
+| Helm chart | `1000:1000` | `10001:10001` |
+| Core and Full images | A UID assigned when the image was built | `10001:10001` |
+| CLI image | `10001:10001` | `10001:10001` |
+
+A cache volume or bind mount written under another UID needs its ownership changed once.
+
+With the chart, the init container does this when `cache.enabled` and `cache.initChown` are both `true`, which is the
+default. It follows `podSecurityContext`, so remove any `runAsUser`, `runAsGroup` or `fsGroup` override of `1000` from
+your values. If you turned `cache.initChown` off and your storage does not apply `fsGroup`, or the chart does not
+manage the volume, run this as root with the volume mounted at `/app/.xberg`:
+
+```bash
+chown -R 10001:10001 /app/.xberg
+```
+
+For a Docker volume, here one named `xberg-cache`:
+
+```bash
+docker run --rm --user 0 --entrypoint chown \
+  -v xberg-cache:/app/.xberg \
+  ghcr.io/xberg-io/xberg:latest -R 10001:10001 /app/.xberg
+```
+
+For a bind mount, run `chown -R 10001:10001` on the host directory.
+
 ## Rust API
 
 ### Errors

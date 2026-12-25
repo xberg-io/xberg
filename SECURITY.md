@@ -9,8 +9,8 @@ security back-ports.
 
 | Version | Supported |
 |---------|-----------|
-| 5.x     | Yes       |
-| < 5.0   | No        |
+| 2.x     | Yes       |
+| < 2.0   | No        |
 
 ## Threat Model
 
@@ -25,7 +25,7 @@ disk, or to exfiltrate data from the calling process.
 | Decompression bombs (ZIP/OOXML/PDF) | `ZipBombValidator` enforces `SecurityLimits.max_compression_ratio` (default 100×) and `max_archive_size` (default 500 MiB) across all archive and OOXML paths. PDF embedded-file streams are checked for ratio and absolute size before recursive processing. |
 | Oversized embedded files | `ExtractionConfig.max_embedded_file_bytes` (default 50 MiB) caps any single embedded attachment before recursive extraction is attempted. Applies to OOXML (DOCX/PPTX), email attachments, and PDF embedded files. |
 | Runaway recursive extraction | `ExtractionConfig.max_archive_depth` (default 3) limits archive nesting depth to prevent infinite recursion on mutually-embedded documents. |
-| Extraction timeout | `ExtractionConfig.extraction_timeout_secs` (default 60 s) wraps the entire extraction future in `tokio::time::timeout`. Pathological documents that take longer are cancelled with `XbergError::Timeout`. |
+| Extraction timeout | `ExtractionConfig.extraction_timeout_secs` (default 600 s) wraps the entire extraction future in `tokio::time::timeout`. Pathological documents that take longer are cancelled with `XbergError::Timeout`. |
 | Content-size bombs (repeated paragraphs) | `SecurityBudget` (`StringGrowthValidator`) enforces `SecurityLimits.max_content_size` (default 100 MiB) on accumulated element text for XML-class formats, email, and PDF. |
 | XML / HTML entity expansion (billion laughs) | `EntityValidator` (per-token) and `StringGrowthValidator` (cumulative) are wired into every XML/HTML parser path. |
 | Deeply nested XML / DOM depth bombs | `DepthValidator` enforces `SecurityLimits.max_xml_depth` and `max_nesting_depth` (both default 1024). |
@@ -37,16 +37,53 @@ disk, or to exfiltrate data from the calling process.
 
 ### Out of scope
 
-- **Network requests**: xberg never makes outbound network requests.
-  `=WEBSERVICE(...)` formulas and `=HYPERLINK(...)` cells generate
-  warnings but the URLs are never resolved.
+- **Formula URLs**: `=WEBSERVICE(...)` formulas and `=HYPERLINK(...)` cells
+  generate warnings, and their URLs are never resolved.
 - **Macro execution**: no VBA, JavaScript, or other macro runtime exists
   inside xberg. Formula strings are read as data, not evaluated.
-- **Password-protected documents**: encryption is not stripped; protected
-  files are returned with an extraction error.
+- **Password-protected PDFs**: an encrypted PDF is opened with the
+  passwords the caller supplies in `pdf_options.passwords`
+  (`PdfConfig::passwords`). Without a matching one, extraction returns an
+  error. Xberg does not guess passwords.
 - **Supply-chain / dependency vulnerabilities**: report these directly to
   the dependency maintainer and open a GitHub advisory in this repo so
   we can update the pinned version.
+
+## Trust Boundaries
+
+Xberg treats three sources of input differently.
+
+| Source | Trust | Default |
+|--------|-------|---------|
+| Operator: CLI flags, environment variables, server config file | Fully trusted | Decides filesystem paths, models, credentials, network policy and resource limits. |
+| API caller: request config sent to the REST API or to MCP over HTTP | Untrusted | May not set LLM credentials or transport settings, server filesystem paths, model sources or process-wide settings. Resource limits can only be tightened. |
+| Document content | Untrusted | The limits in the table above apply. |
+
+For API callers:
+
+- Crawl egress settings come from the operator.
+- A request that adds or changes an LLM stage is refused unless the operator sets
+  `XBERG_ALLOW_CALLER_LLM_ENV_CREDENTIALS=1`.
+- Local paths and `file://` URIs are refused unless the operator sets
+  `XBERG_API_ALLOW_LOCAL_URI_INPUTS=1` (REST API) or
+  `XBERG_MCP_ALLOW_LOCAL_URI_INPUTS=1` (MCP over HTTP).
+- The REST API and MCP over HTTP refuse to bind a non-loopback address without
+  `XBERG_API_TOKEN`, unless `XBERG_ALLOW_UNAUTHENTICATED=true` is set.
+
+MCP over stdio runs as the operator: it may read local files and its LLM stages
+need no opt-in. Its tool config is still validated, so it cannot set credential,
+transport, filesystem or model-source settings.
+
+### Network access
+
+Parsing a document needs no network request of its own. Outbound requests come
+from features you use: model and language-data downloads on first use (OCR,
+layout, embeddings, NER), LLM and VLM stages, and URL ingestion.
+
+URL ingestion denies private networks by default (`SsrfPolicy`); the operator
+can override this with `CRAWLBERG_ALLOW_PRIVATE_NETWORK`. On `wasm32`, including
+under Node.js, hostnames are not resolved, so the policy checks literal IP
+addresses only. Restrict egress at the network layer there.
 
 ### Configuring limits
 

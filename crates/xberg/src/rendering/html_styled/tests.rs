@@ -471,3 +471,35 @@ fn styled_html_drops_nested_markup_under_transparent_annotations() {
         assert!(!out.contains("<strong>"), "{kind:?}: {out}");
     }
 }
+
+#[test]
+fn citation_renders_its_annotations() {
+    let mut element = InternalElement::text(ElementKind::Citation, "See OECD", 0);
+    element.annotations = vec![crate::types::document_structure::TextAnnotation {
+        start: 4,
+        end: 8,
+        kind: AnnotationKind::Bold,
+    }];
+    let mut doc = InternalDocument::new("text/plain");
+    doc.push_element(element);
+
+    let out = render(HtmlOutputConfig::default(), &doc);
+
+    assert!(
+        out.contains(r#"<cite class="kb-citation">See <strong>OECD</strong></cite>"#),
+        "{out}"
+    );
+}
+
+#[test]
+fn alert_with_a_body_of_blocks_shows_its_label() {
+    let mut b = crate::types::internal_builder::InternalDocumentBuilder::new("markdown");
+    let alert = b.push_admonition("warning", None, None);
+    b.push_paragraph("Be careful.", vec![], None, None);
+    b.close_admonition_blocks(alert);
+    let out = render(HtmlOutputConfig::default(), &b.build());
+    assert!(
+        out.contains(r#"<p class="kb-admonition-title">warning</p></aside>"#),
+        "{out}"
+    );
+}

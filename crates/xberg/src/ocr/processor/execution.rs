@@ -2979,7 +2979,11 @@ pub(super) fn perform_ocr_source(
     let api = request.acquire_engine()?;
     let dictionary = api.word_dictionary();
 
-    let (detected_orientation, auto_rotate_unavailable) = request.orient_page(&mut image);
+    let Orientation {
+        detected: detected_orientation,
+        unavailable: auto_rotate_unavailable,
+        failed: auto_rotate_failed,
+    } = request.orient_page(&mut image);
     // An error is never cached, and the caller keeps the read it already has. ~keep
     if super::TURNED_PAGE_ONLY.try_with(|only| *only).unwrap_or(false) && !detected_orientation.is_some_and(turns_page)
     {
@@ -3063,6 +3067,7 @@ pub(super) fn perform_ocr_source(
         dimensions: (ocr_image_width, ocr_image_height),
         image_preprocessing: image.image_preprocessing,
         auto_rotate_unavailable,
+        auto_rotate_failed,
         dictionary_line_counts: (dictionary_filtered_line_count, dictionary_kept_numeral_line_count),
         retained_hocr_confidence_stats: retained_hocr_confidence_stats.as_ref(),
         mean_text_conf: recognition.mean_text_conf,
@@ -3174,6 +3179,13 @@ pub(super) fn perform_ocr_source(
         raw_ocr_source_frame: image.raw_ocr_source_frame,
         retained_hocr_read: page.retained_hocr_read,
     })
+}
+
+/// What became of a page's `auto_rotate` request.
+struct Orientation {
+    detected: Option<(i32, f32)>,
+    unavailable: bool,
+    failed: bool,
 }
 
 /// The inputs of one `perform_ocr` call: they stay fixed for every phase of the page.
@@ -3295,8 +3307,8 @@ impl OcrRequest<'_> {
     }
 
     /// Rotate the raster to the detected orientation when `auto_rotate` is on, and report whether
-    /// a build without the `auto-rotate` feature had to skip the request.
-    fn orient_page(&self, image: &mut PreparedOcrImage) -> (Option<(i32, f32)>, bool) {
+    /// the request was skipped by a build without the `auto-rotate` feature or by a failed detection.
+    fn orient_page(&self, image: &mut PreparedOcrImage) -> Orientation {
         let config = self.config;
         #[cfg(not(auto_rotate))]
         let _ = image;
@@ -3335,7 +3347,11 @@ impl OcrRequest<'_> {
             );
         }
 
-        (detected_orientation, auto_rotate_unavailable)
+        Orientation {
+            detected: detected_orientation,
+            unavailable: auto_rotate_unavailable,
+            failed: cfg!(auto_rotate) && auto_rotate_enabled && detected_orientation.is_none(),
+        }
     }
 
     /// Preprocess the page into the Leptonica image Tesseract reads, falling back to the raw
@@ -4634,7 +4650,13 @@ fn process_source_resolved(
         policy,
     )?;
 
-    if config.use_cache && !crate::core::extractor::cacheability::ocr_stop_requested() {
+    // A read without its requested rotation is not stored: the model may load on the next run. ~keep
+    if config.use_cache
+        && !result
+            .metadata
+            .contains_key(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+        && !crate::core::extractor::cacheability::ocr_stop_requested()
+    {
         models.if_result_current(config, || {
             let cache = cache.clone();
             let result = result.clone();
@@ -4651,7 +4673,11 @@ fn process_source_resolved(
 }
 
 fn block_outer_cache_for_retry(result: &OcrExtractionResult) {
-    if result.metadata.contains_key(script_retry::METADATA_KEY) {
+    if result.metadata.contains_key(script_retry::METADATA_KEY)
+        || result
+            .metadata
+            .contains_key(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+    {
         crate::core::extractor::cacheability::block_outer_result_publication();
     }
 }

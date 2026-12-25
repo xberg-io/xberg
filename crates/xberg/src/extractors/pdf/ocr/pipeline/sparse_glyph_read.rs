@@ -1,6 +1,6 @@
 use super::super::document::{LineBox, processed_ocr_layout_dimensions};
 use super::super::native_word_coverage::{is_iterator_word, native_box, ocr_word_in_page_points, upright_media_box};
-use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrConfig, OutputFormat};
+use crate::core::config::{ExtractionConfig, ImageExtractionConfig, OcrConfig};
 use crate::extractors::pdf::unmapped_glyphs::{LOST_GLYPH_MARKER, is_lost_glyph};
 use crate::plugins::OcrBackend;
 use crate::types::ExtractedDocument;
@@ -35,7 +35,6 @@ pub(super) fn eligible_pages(
     };
     if crate::image::dpi::images_block_is_set(config.images.as_ref())
         || margin_filtering_active(config)
-        || config.output_format != OutputFormat::Plain
         || config.include_document_structure
         || config.result_format == crate::types::ResultFormat::ElementBased
         || ocr
@@ -790,6 +789,8 @@ async fn assert_sparse_glyph_attempts(case: usize) {
     .unwrap();
     let config = ExtractionConfig {
         use_cache: false,
+        // The trial runs for plain output only, and the default is Markdown. ~keep
+        output_format: crate::core::config::OutputFormat::Plain,
         security_limits: Some(crate::extractors::security::SecurityLimits {
             max_archive_size: case,
             ..Default::default()

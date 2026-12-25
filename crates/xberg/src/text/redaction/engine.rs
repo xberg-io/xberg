@@ -692,12 +692,16 @@ impl<'a> RedactionPass<'a> {
         limits: &SecurityLimits,
     ) -> Result<FormattedPlan> {
         let invalid = || crate::XbergError::validation("Cannot prove complete generated Markdown redaction coverage");
-        let projection = if origin.written_by_xberg {
-            crate::rendering::VisibleMarkdown::parse_written(text, limits)
-        } else {
-            crate::rendering::VisibleMarkdown::parse(text, limits)
-        }
-        .ok_or_else(invalid)?;
+        let projection =
+            crate::rendering::VisibleMarkdown::read(text, limits, origin.written_by_xberg).map_err(|exceeded| {
+                match exceeded {
+                    Some(limit) => crate::XbergError::validation(format!(
+                        "Cannot prove complete generated Markdown redaction coverage: the document exceeds \
+                     security_limits.{limit}"
+                    )),
+                    None => invalid(),
+                }
+            })?;
         let sensitive = match_ranges(&self.applicable_matches(&projection.text));
         if let Some(matches) = content_matches(text, self.applicable_matches(text), origin.tag_exemptions, owned_tags)
             && projection.covered(&sensitive, &match_ranges(&matches))

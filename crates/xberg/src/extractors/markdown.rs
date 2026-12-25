@@ -619,7 +619,7 @@ impl MarkdownExtractor {
                     }
                 }
                 Event::End(TagEnd::BlockQuote(_)) => match blockquote_stack.pop() {
-                    Some(Some(_)) => {}
+                    Some(Some(index)) => b.close_admonition_blocks(index),
                     Some(None) | None => b.push_quote_end(),
                 },
                 Event::Start(Tag::List(start)) => {
@@ -774,9 +774,16 @@ impl MarkdownExtractor {
                     } else {
                         None
                     };
+                    // Only an image with a target a rendering may write, and with no bytes to show
+                    // as a picture of its own, goes back into its sentence. ~keep
+                    let in_sentence = url
+                        .as_deref()
+                        .filter(|_| holder.is_some() && decoded_image.is_none())
+                        .filter(|u| crate::rendering::common::safe_image_url(u).is_some());
                     if let Some((holder, offset)) = holder {
-                        inline_images.hold(holder, offset, trimmed);
+                        inline_images.hold(holder, offset, trimmed, in_sentence);
                     }
+                    let in_sentence = in_sentence.is_some();
                     let image_element = if let Some(mut image) = decoded_image {
                         image_counter += 1;
                         image.description = desc.map(str::to_string);
@@ -804,6 +811,13 @@ impl MarkdownExtractor {
                             crate::types::internal::MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE,
                             "true",
                         );
+                        if in_sentence {
+                            b.merge_attribute(
+                                index,
+                                crate::types::internal::MARKDOWN_IMAGE_IN_SENTENCE_ATTRIBUTE,
+                                "true",
+                            );
+                        }
                     }
 
                     if let Some(url) = url {

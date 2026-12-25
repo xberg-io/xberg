@@ -897,14 +897,14 @@ async fn should_not_duplicate_annotation_line_inside_structured_ocr_element() {
         document_called: None,
     }))
     .expect("embedded-line OCR backend must register");
-    let mut config = extraction_config();
+    let mut config = plain_extraction_config();
     config.ocr_mode = xberg::OcrMode::Force;
     config.ocr = Some(OcrConfig {
         enabled: true,
         backend: "tesseract".to_string(),
         ..Default::default()
     });
-    let result = extract(
+    let input = || {
         ExtractInput::from_bytes(
             rotated_pdf(
                 None,
@@ -915,11 +915,24 @@ async fn should_not_duplicate_annotation_line_inside_structured_ocr_element() {
             ),
             PDF_MIME,
             None,
-        ),
-        &config,
-    )
-    .await;
+        )
+    };
+    let result = extract(input(), &config).await;
+    config.output_format = OutputFormat::Markdown;
+    let markdown = extract(input(), &config).await;
     unregister_ocr_backend("tesseract").expect("embedded-line OCR backend must unregister");
+    // Markdown, the default format, may join the two lines but holds each word once.
+    let markdown = &markdown
+        .expect("embedded-line OCR case must succeed as Markdown")
+        .results[0];
+    for text in [HEADER_TEXT, TOTAL_TEXT] {
+        assert_eq!(
+            markdown.content.split_whitespace().filter(|word| *word == text).count(),
+            1,
+            "{text} in {:?}",
+            markdown.content
+        );
+    }
     let document = &result.expect("embedded-line OCR case must succeed").results[0];
 
     assert_eq!(

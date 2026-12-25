@@ -109,7 +109,7 @@ fn assert_rejects_changed_table_text(page: &xberg::types::PageContent, reference
 #[tokio::test]
 async fn automatic_all_pages_keeps_the_ocr_tables_and_page_texts() {
     let models = tempfile::tempdir().unwrap();
-    let automatic = super::pinned_config(models.path());
+    let automatic = super::plain_config(models.path());
     let bytes = stamped_table_pages();
     let native = read(
         &bytes,
@@ -190,10 +190,18 @@ async fn requested_ocr_elements_keep_the_whole_document_payload() {
 }
 
 #[tokio::test]
-async fn non_plain_formats_keep_the_whole_document_ocr_route() {
+async fn every_output_format_accepts_the_same_pages_as_plain_output() {
     let models = tempfile::tempdir().unwrap();
     let baseline = super::pinned_config(models.path());
     let bytes = stamped_table_pages();
+    let plain = read(
+        &bytes,
+        &ExtractionConfig {
+            output_format: xberg::OutputFormat::Plain,
+            ..baseline.clone()
+        },
+    )
+    .await;
     for format in [
         xberg::OutputFormat::Markdown,
         xberg::OutputFormat::Html,
@@ -205,8 +213,12 @@ async fn non_plain_formats_keep_the_whole_document_ocr_route() {
         };
         let forced = whole_document_control(&bytes, &config).await;
         let actual = read(&bytes, &config).await;
-        assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Ocr));
-        assert!(!actual.content.trim().is_empty());
-        assert_same_page_payload(&actual, &forced);
+        assert_eq!(actual.extraction_method, Some(xberg::types::ExtractionMethod::Mixed));
+        assert_same_tables(&actual, &forced);
+        for (page, plain_page) in actual.pages.as_ref().unwrap().iter().zip(plain.pages.as_ref().unwrap()) {
+            for word in plain_page.content.split_whitespace() {
+                assert!(page.content.contains(word), "page {} lost {word:?}", page.page_number);
+            }
+        }
     }
 }

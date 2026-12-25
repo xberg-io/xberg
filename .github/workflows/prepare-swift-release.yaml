@@ -1,0 +1,339 @@
+name: Prepare Swift release
+
+# Step one of the two-step release, run on the version-bump commit of main before the tag exists: it
+# pins the bundle checksum into Package.swift, tags that commit once and attaches the exact ZIP to the
+# draft release, which Publish Release then verifies. The ZIP is not reproducible, so the jobs are
+# separate and "Re-run failed jobs" completes a partial run from the same uploaded bytes. One triple
+# per build job, which `reusable-swift-release-prepare.yml` cannot do: a single job building all five
+# exceeds the runner's time limit. ~keep
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Build, pin and verify without pushing, tagging or releasing"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: prepare-swift-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: "15.0"
+
+jobs:
+  resolve:
+    name: Resolve the unreleased tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - name: Require the release branch
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::prepare a Swift release from main, not $GITHUB_REF" >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+
+      - name: Require an unreleased tag that matches Cargo
+        id: resolve
+        uses: xberg-io/actions/prepare-swift-release@v1
+        with:
+          command: resolve
+
+      # A tag is never recreated, so a manifest that disagrees with Cargo has to fail before it exists. ~keep
+      - name: Validate versions
+        uses: xberg-io/actions/validate-versions@v1
+        with:
+          version: ${{ steps.resolve.outputs.version }}
+
+  swift-target:
+    name: Build Swift library (${{ matrix.target }})
+    needs: resolve
+    runs-on: macos-26
+    # One triple per job: built back to back, the five took 227-294 minutes before fat LTO and hit
+    # a 330-minute cap after it. ~keep
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        # Exactly the triples the bundle ships: include-macos-x86_64 and include-ios-x86_64 are
+        # both false below. A triple listed here but not built by the assemble step would fail that
+        # step, not this one. ~keep
+        target:
+          - aarch64-apple-darwin
+          - aarch64-apple-ios
+          - aarch64-apple-ios-sim
+          - aarch64-unknown-linux-gnu
+          - x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          macos-dynamic-lookup: "false"
+          disable-cache: "true"
+          use-sccache: "false"
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+        with:
+          use-cache: "false"
+
+      - name: Install verified cargo-zigbuild for GNU targets
+        if: contains(matrix.target, '-linux-gnu')
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          target: ${{ matrix.target }}
+          disable-cache: "true"
+          use-sccache: "false"
+          install-llvm-cov: "false"
+          cargo-zigbuild-revision: "89c352ae6ff0bbafe17788da327764d9ef92240b"
+          macos-dynamic-lookup: "false"
+
+      - uses: xberg-io/actions/build-swift-artifactbundle@v1
+        id: libs
+        # Must equal the `.iOS(.vN)` floor in Package.swift. Unset, rustc links at its iOS default
+        # (10.0) while cc/cmake compile for the runner SDK (18.5), and prebuilt ORT objects call
+        # ___chkstk_darwin, which libcompiler_rt hides from iOS 7.0-12.1 links (#2146). ~keep
+        # MACOSX_DEPLOYMENT_TARGET likewise equals the `.macOS(.vN)` floor, which is the
+        # macOS floor of every release artifact. ~keep
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+          MACOSX_DEPLOYMENT_TARGET: "15.0"
+        with:
+          crate-name: xberg-swift
+          artifact-name: Xberg-rs
+          include-macos-x86_64: "false"
+          include-ios-x86_64: "false"
+          # Build-only: stages `<triple>/libxberg_swift.a` under libs-dir and assembles nothing.
+          targets: ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: swift-lib-${{ matrix.target }}
+          path: ${{ steps.libs.outputs.libs-dir }}
+          if-no-files-found: error
+          retention-days: 14
+
+  assemble:
+    name: Assemble and pin the Swift artifact bundle
+    needs: [resolve, swift-target]
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      bundle-zip: dist/swift-artifactbundle/Xberg-rs.artifactbundle.zip
+      receipt: dist/swift-artifactbundle/Xberg-rs.artifactbundle.release.json
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          submodules: false
+
+      # Under the ignored dist/: the pin step requires a clean tree. ~keep
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: swift-lib-*
+          merge-multiple: true
+          path: dist/swift-libs
+
+      - uses: xberg-io/actions/build-swift-artifactbundle@v1
+        with:
+          crate-name: xberg-swift
+          # Must match the asset filename the alef-generated root Package.swift
+          # binaryTarget resolves: `<name>.artifactbundle.zip`. ~keep
+          artifact-name: Xberg-rs
+          include-macos-x86_64: "false"
+          include-ios-x86_64: "false"
+          prebuilt-libs-dir: dist/swift-libs
+          output-dir: dist/swift-artifactbundle
+          receipt-version: ${{ needs.resolve.outputs.version }}
+          additional-license-files: |
+            LICENSE
+            THIRD_PARTY_LICENSES.md
+
+      - uses: xberg-io/actions/install-alef@v1
+
+      - name: Pin the bundle checksum into Package.swift
+        uses: xberg-io/actions/prepare-swift-release@v1
+        with:
+          command: pin
+
+      - name: Verify the pin changes only the checksum
+        uses: xberg-io/actions/prepare-swift-release@v1
+        with:
+          command: verify
+          tag: ${{ needs.resolve.outputs.tag }}
+          bundle-zip: dist/swift-artifactbundle/Xberg-rs.artifactbundle.zip
+          receipt: dist/swift-artifactbundle/Xberg-rs.artifactbundle.release.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: swift-release-prepared
+          path: |
+            Package.swift
+            dist/swift-artifactbundle/Xberg-rs.artifactbundle.zip
+            dist/swift-artifactbundle/Xberg-rs.artifactbundle.release.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+      - name: Report the ref plan
+        if: ${{ inputs.dry-run }}
+        uses: xberg-io/actions/prepare-swift-release@v1
+        env:
+          GIT_AUTHOR_NAME: dry-run
+          GIT_AUTHOR_EMAIL: dry-run@example.invalid
+          GIT_COMMITTER_NAME: dry-run
+          GIT_COMMITTER_EMAIL: dry-run@example.invalid
+        with:
+          command: finalize
+          tag: ${{ needs.resolve.outputs.tag }}
+          dry-run: "true"
+
+  finalize:
+    name: Push the pin and create the tag
+    needs: [resolve, assemble]
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: true
+
+      # upload-artifact roots the paths at their common ancestor, the workspace. ~keep
+      - uses: actions/download-artifact@v8
+        with:
+          name: swift-release-prepared
+          path: .
+
+      - name: Verify the downloaded pin
+        uses: xberg-io/actions/prepare-swift-release@v1
+        with:
+          command: verify
+          tag: ${{ needs.resolve.outputs.tag }}
+          bundle-zip: ${{ needs.assemble.outputs.bundle-zip }}
+          receipt: ${{ needs.assemble.outputs.receipt }}
+
+      - name: Commit as the app
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${id}+${APP_SLUG}[bot]@users.noreply.github.com"
+
+      - name: Push the pin commit and the tag
+        uses: xberg-io/actions/prepare-swift-release@v1
+        with:
+          command: finalize
+          tag: ${{ needs.resolve.outputs.tag }}
+
+  release:
+    name: Attach the bundle to the draft release
+    needs: [resolve, assemble, finalize]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: token
+        with:
+          app-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: xberg-io
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      # Full history: publish-swift-release checks the receipt's source is an ancestor of the tag. ~keep
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ needs.resolve.outputs.tag }}
+          fetch-depth: 0
+          token: ${{ steps.token.outputs.token }}
+          persist-credentials: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: swift-release-prepared
+          path: .
+
+      - name: Ensure the draft release exists
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Create only on "release not found": any other lookup error could open a second draft. ~keep
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>"$RUNNER_TEMP/release-view.err"; then
+            echo "Release $TAG exists; reusing it."
+            exit 0
+          fi
+          if ! grep -qi "release not found" "$RUNNER_TEMP/release-view.err"; then
+            cat "$RUNNER_TEMP/release-view.err" >&2
+            echo "::error::cannot look up release $TAG; not creating one" >&2
+            exit 1
+          fi
+          prerelease=()
+          [[ "$TAG" == *-* ]] && prerelease=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${prerelease[@]}" \
+            --title "$TAG" --notes "Release $TAG"
+
+      # Uploads the ZIP only when the release lacks it and fails when an attached ZIP differs.
+      # Publish Release creates the release/swift branch. ~keep
+      - uses: xberg-io/actions/publish-swift-release@v1
+        with:
+          tag: ${{ needs.resolve.outputs.tag }}
+          bundle-zip: ${{ needs.assemble.outputs.bundle-zip }}
+          receipt: ${{ needs.assemble.outputs.receipt }}
+          legacy-branch: ""
+          token: ${{ steps.token.outputs.token }}
+
+      - name: Attach the receipt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          RECEIPT: ${{ needs.assemble.outputs.receipt }}
+        run: |
+          set -euo pipefail
+          name="${RECEIPT##*/}"
+          if grep -qxF "$name" < <(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
+            check="$(mktemp -d)"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$check"
+            cmp -s "$RECEIPT" "$check/$name" || { echo "::error::$TAG already carries a different $name" >&2; exit 1; }
+            echo "$name is already attached."
+          else
+            gh release upload "$TAG" "$RECEIPT" --repo "$GITHUB_REPOSITORY"
+          fi

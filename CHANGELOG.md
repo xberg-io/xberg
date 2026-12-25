@@ -80,6 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **helm:** `xberg.config`, `xberg.existingConfigMap`, `extraArgs`, `extraVolumes`, `extraVolumeMounts` and `envFrom` values, and install notes.
+- **docker:** published images are signed with cosign keyless signatures, by manifest digest.
 - **python:** generated classes with `from_json` also get `to_json()` when their core value can be rebuilt faithfully, declared in `.pyi`; `ExtractedDocument` and `ExtractionResult` now get `to_json()` too and round-trip through `from_json` (alef 1.0.1 emits it when private fields are `#[serde(skip)]` and binding-excluded, alef#1219) (#4358).
 - **pdf:** `xberg::pdf::render::render_pdf_page_to_png_with_limits` renders one page inside explicit input, native raster working-set and encoded-PNG byte limits, and the Rust-only `BoundedPdfRenderSession` adds a physical page census plus canvas edge and pixel bounds before allocation. Empty or oversized input, non-positive DPI and out-of-range page indices are rejected before rasterization; existing renderer functions keep their behavior. The caller owns the isolated, killable worker process and its memory and wall-clock limits, as documented on both entry points (#4423).
 - **xml:** Markdown, HTML, Djot, JSON and DocTags headings carry an XML or SVG attribute value when it reads as prose: at least two alphabetic words, no code or punctuation characters, and no more numeric tokens than words. Labels, titles and descriptions become searchable in the structured output while coordinates, path data, ids, colours and style strings stay out; plain output and the document structure keep every attribute unchanged (#4675).
@@ -162,6 +164,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **rust:** the minimum supported Rust version is 1.100.
+- **Breaking (docker):** every image runs as UID and GID 10001. The core and full images used a UID assigned at build time. Bind mounts and existing volumes need a one-time `chown -R 10001:10001`.
+- **Breaking (helm):** the pod runs as UID and GID 10001 instead of 1000. `cache.initChown`, on by default, changes the owner of the chart's own volume.
+- **Breaking (helm):** the chart no longer renders without API authentication. Set `xberg.apiTokenSecret.name`, set `xberg.allowUnauthenticated=true`, or supply `XBERG_API_TOKEN` or `XBERG_ALLOW_UNAUTHENTICATED` through `extraEnv` or `envFrom`.
+- **Breaking (helm):** `replicaCount` above 1, or autoscaling, with the cache enabled needs `ReadWriteMany` in `cache.accessModes`. Autoscaling cannot be combined with `strategy.type=Recreate`. Unknown values keys are rejected.
+- **docker:** the musl release builds take their compiler and ONNX Runtime from the pinned Alpine 3.24 repositories instead of Alpine edge.
+- **homebrew:** the formula loads ONNX Runtime from the `onnxruntime` formula (set `ORT_DYLIB_PATH` to use another), no longer depends on `libheif`, and declares all licences of its contents.
 - **pdf:** link destinations and other page-reference lookups walk the page tree once per document instead of once per lookup, so annotation-heavy documents no longer cost links times pages.
 - **pdf:** plot-heavy content streams and large cross-reference tables parse with less work; number values are unchanged.
 - **pdf:** a page holding one huge glyph no longer makes superscript attachment compare every run with every other.
@@ -344,6 +353,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **email:** attachments inlined into a message are no longer escaped twice in Markdown, Djot and HTML output, and keep their paragraphs, lists and tables.
+- **chunking:** a PDF page that starts with a bare list marker no longer gives its chunks the page number of the page before it, or none.
+- **pdf:** a grouped table header is found below a row of form line numbers.
+- **pdf:** a slightly skewed row keeps its words whole.
+- **pdf:** a power on a decimal number whose digits are drawn in separate pieces is kept as a power.
+- **pdf:** `pdf_options.hierarchy.enabled: false` returns no page hierarchy. It was ignored for Markdown and other structured output.
+- **pdf:** element-based results of plain-text extraction carry headings and lists again. (#961)
+- **extraction:** the plain-text fallback for files that cannot be parsed keeps its rendered text within `security_limits.max_content_size`. Markdown escaping could make it longer.
+- **captioning:** text rewritten by a captioning processor is no longer overwritten by the Markdown, Djot or HTML rendering. The rewritten plain text is returned with an `output_format` warning.
+- **ocr:** a language entry joined with `+` (`eng+deu`), as `--ocr-language` passes it, is accepted again instead of failing validation.
+- **opml:** the `_note` and `description` of an outline are no longer missing from Markdown and other formatted output.
+- **cli:** the npm and PyPI launchers download the CLI of their own release version, verify it against an embedded checksum and install the whole archive. Paths with spaces work on Windows.
+- **cli:** the launcher in the musl CLI archive works when it is run through a symlink.
+- **packages:** the Windows Node, Java, C#, Dart and Go packages include the Visual C++ runtime DLLs beside the native library.
+- **integrations:** the Python integrations require `xberg>=2.0.0,<3`. The earlier range could not be satisfied.
 - **doc:** a paragraph whose `sprmPIlfo` holds a negated list index (0xF802-0xFFFF) is read as a member of that list, numbered in its sequence, as MS-DOC 2.6.2 defines it. It was read as not in a list; LibreOffice still reads it that way, so a `.doc` with such a value now differs from its LibreOffice conversion (#4894).
 - **pdf:** the `pdfium` backend no longer returns U+FFFE where a line ends in a hyphen. Line-end hyphens follow the same policy as the native backend: a word split over two lines is joined (`exam-` / `ple` reads `example`), a known compound or one the document writes mid-line keeps its hyphen, and in other cases the hyphen and line break stay. This also covers pages read under a top or bottom margin, where the hyphen was dropped. A compound that is not recognised and breaks at its hyphen between two lowercase parts is joined, as in the native backend (#4902).
 - **pdf:** a soft hyphen the page shows as a hyphen, such as in a part number or a date, is no longer deleted.

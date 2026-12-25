@@ -11,12 +11,13 @@
 //! to ensure correct content extraction and transformation.
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
+#![cfg(feature = "notebook")]
 
 use std::{fs, path::PathBuf};
 use xberg::core::config::ExtractionConfig;
 
 mod helpers;
-use helpers::extract_bytes_document;
+use helpers::{extract_bytes_document, skip_if_missing};
 
 fn jupyter_fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -47,21 +48,12 @@ fn jupyter_fixture(name: &str) -> PathBuf {
 async fn test_jupyter_simple_notebook_extraction() {
     let config = ExtractionConfig::default();
 
-    let notebook_path = jupyter_fixture("simple.ipynb");
-    let notebook_content = match fs::read(notebook_path) {
-        Ok(content) => content,
-        Err(e) => {
-            eprintln!("Warning: Could not read simple.ipynb: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
-
-    if result.is_err() {
-        println!("Skipping test: Pandoc may not be installed or notebook format unsupported");
+    if skip_if_missing("jupyter/simple.ipynb") {
         return;
     }
+    let notebook_content = fs::read(jupyter_fixture("simple.ipynb")).expect("read simple.ipynb");
+
+    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
 
     let extraction = result.expect("Operation failed");
 
@@ -146,21 +138,12 @@ async fn test_jupyter_simple_notebook_extraction() {
 async fn test_jupyter_mime_notebook_extraction() {
     let config = ExtractionConfig::default();
 
-    let notebook_path = jupyter_fixture("mime.ipynb");
-    let notebook_content = match fs::read(notebook_path) {
-        Ok(content) => content,
-        Err(e) => {
-            eprintln!("Warning: Could not read mime.ipynb: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
-
-    if result.is_err() {
-        println!("Skipping test: Pandoc may not be installed");
+    if skip_if_missing("jupyter/mime.ipynb") {
         return;
     }
+    let notebook_content = fs::read(jupyter_fixture("mime.ipynb")).expect("read mime.ipynb");
+
+    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
 
     let extraction = result.expect("Operation failed");
 
@@ -248,21 +231,12 @@ async fn test_jupyter_mime_notebook_extraction() {
 async fn test_jupyter_mime_out_notebook_extraction() {
     let config = ExtractionConfig::default();
 
-    let notebook_path = jupyter_fixture("mime.out.ipynb");
-    let notebook_content = match fs::read(notebook_path) {
-        Ok(content) => content,
-        Err(e) => {
-            eprintln!("Warning: Could not read mime.out.ipynb: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
-
-    if result.is_err() {
-        println!("Skipping test: Pandoc may not be installed");
+    if skip_if_missing("jupyter/mime.out.ipynb") {
         return;
     }
+    let notebook_content = fs::read(jupyter_fixture("mime.out.ipynb")).expect("read mime.out.ipynb");
+
+    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
 
     let extraction = result.expect("Operation failed");
 
@@ -338,21 +312,12 @@ async fn test_jupyter_mime_out_notebook_extraction() {
 async fn test_jupyter_rank_notebook_extraction() {
     let config = ExtractionConfig::default();
 
-    let notebook_path = jupyter_fixture("rank.ipynb");
-    let notebook_content = match fs::read(notebook_path) {
-        Ok(content) => content,
-        Err(e) => {
-            eprintln!("Warning: Could not read rank.ipynb: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
-
-    if result.is_err() {
-        println!("Skipping test: Pandoc may not be installed");
+    if skip_if_missing("jupyter/rank.ipynb") {
         return;
     }
+    let notebook_content = fs::read(jupyter_fixture("rank.ipynb")).expect("read rank.ipynb");
+
+    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
 
     let extraction = result.expect("Operation failed");
 
@@ -433,20 +398,12 @@ async fn test_jupyter_metadata_aggregation() {
     ];
 
     for (name, path) in notebooks {
-        let notebook_content = match fs::read(path) {
-            Ok(content) => content,
-            Err(e) => {
-                eprintln!("Warning: Could not read {}: {}. Skipping.", name, e);
-                continue;
-            }
-        };
-
-        let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
-
-        if result.is_err() {
-            println!("Skipping metadata test for {}: Pandoc may not be installed", name);
+        if skip_if_missing(&format!("jupyter/{name}")) {
             continue;
         }
+        let notebook_content = fs::read(path).unwrap_or_else(|error| panic!("read {name}: {error}"));
+
+        let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
 
         let extraction = result.expect("Operation failed");
 
@@ -483,21 +440,12 @@ async fn test_jupyter_metadata_aggregation() {
 async fn test_jupyter_cell_content_aggregation() {
     let config = ExtractionConfig::default();
 
-    let notebook_path = jupyter_fixture("mime.ipynb");
-    let notebook_content = match fs::read(notebook_path) {
-        Ok(content) => content,
-        Err(e) => {
-            eprintln!("Warning: Could not read mime.ipynb: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
-
-    if result.is_err() {
-        println!("Skipping test: Pandoc may not be installed");
+    if skip_if_missing("jupyter/mime.ipynb") {
         return;
     }
+    let notebook_content = fs::read(jupyter_fixture("mime.ipynb")).expect("read mime.ipynb");
+
+    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
 
     let extraction = result.expect("Operation failed");
 
@@ -555,21 +503,12 @@ async fn test_jupyter_cell_content_aggregation() {
 async fn test_jupyter_mime_output_handling() {
     let config = ExtractionConfig::default();
 
-    let notebook_path = jupyter_fixture("rank.ipynb");
-    let notebook_content = match fs::read(notebook_path) {
-        Ok(content) => content,
-        Err(e) => {
-            eprintln!("Warning: Could not read rank.ipynb: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
-
-    if result.is_err() {
-        println!("Skipping test: Pandoc may not be installed");
+    if skip_if_missing("jupyter/rank.ipynb") {
         return;
     }
+    let notebook_content = fs::read(jupyter_fixture("rank.ipynb")).expect("read rank.ipynb");
+
+    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
 
     let extraction = result.expect("Operation failed");
 
@@ -612,21 +551,12 @@ async fn test_jupyter_mime_output_handling() {
 async fn test_jupyter_notebook_structure_preservation() {
     let config = ExtractionConfig::default();
 
-    let notebook_path = jupyter_fixture("simple.ipynb");
-    let notebook_content = match fs::read(notebook_path) {
-        Ok(content) => content,
-        Err(e) => {
-            eprintln!("Warning: Could not read simple.ipynb: {}. Skipping test.", e);
-            return;
-        }
-    };
-
-    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
-
-    if result.is_err() {
-        println!("Skipping test: Pandoc may not be installed");
+    if skip_if_missing("jupyter/simple.ipynb") {
         return;
     }
+    let notebook_content = fs::read(jupyter_fixture("simple.ipynb")).expect("read simple.ipynb");
+
+    let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
 
     let extraction = result.expect("Operation failed");
     let metadata_json =
@@ -658,24 +588,13 @@ async fn test_jupyter_pandoc_baseline_alignment() {
     let notebooks = vec!["simple.ipynb", "mime.ipynb", "mime.out.ipynb", "rank.ipynb"];
 
     for notebook_name in notebooks {
-        let notebook_path = jupyter_fixture(notebook_name);
-        let notebook_content = match fs::read(&notebook_path) {
-            Ok(content) => content,
-            Err(e) => {
-                eprintln!("Warning: Could not read {}: {}. Skipping.", notebook_name, e);
-                continue;
-            }
-        };
-
-        let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
-
-        if result.is_err() {
-            println!(
-                "Skipping baseline test for {}: Pandoc may not be installed",
-                notebook_name
-            );
+        if skip_if_missing(&format!("jupyter/{notebook_name}")) {
             continue;
         }
+        let notebook_content =
+            fs::read(jupyter_fixture(notebook_name)).unwrap_or_else(|error| panic!("read {notebook_name}: {error}"));
+
+        let result = extract_bytes_document(&notebook_content, "application/x-ipynb+json", &config).await;
 
         let extraction = result.expect("Operation failed");
 

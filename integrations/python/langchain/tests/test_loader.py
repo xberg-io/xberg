@@ -77,7 +77,7 @@ def test_per_page_flag_from_config() -> None:
 
 
 def test_chunking_flag_from_config() -> None:
-    config = ExtractionConfig(chunking=ChunkingConfig(max_characters=500))
+    config = ExtractionConfig(chunking=ChunkingConfig(max_size=500))
     assert XbergLoader(file_path="doc.pdf", config=config)._chunking is True
     assert XbergLoader(file_path="doc.pdf")._chunking is False
 
@@ -257,7 +257,7 @@ def test_chunking_one_document_per_chunk(mock_extract: AsyncMock) -> None:
     ]
     mock_extract.return_value = make_result([make_document(content="whole doc", chunks=chunks)])
 
-    config = ExtractionConfig(chunking=ChunkingConfig(max_characters=100))
+    config = ExtractionConfig(chunking=ChunkingConfig(max_size=100))
     loader = XbergLoader(file_path="doc.pdf", config=config)
     docs = loader.load()
 
@@ -279,7 +279,7 @@ def test_chunk_metadata(mock_extract: AsyncMock) -> None:
     )
     mock_extract.return_value = make_result([make_document(chunks=[chunk])])
 
-    config = ExtractionConfig(chunking=ChunkingConfig(max_characters=100))
+    config = ExtractionConfig(chunking=ChunkingConfig(max_size=100))
     loader = XbergLoader(file_path="doc.pdf", config=config)
     docs = loader.load()
 
@@ -301,7 +301,7 @@ def test_chunk_empty_heading_path_omitted(mock_extract: AsyncMock) -> None:
     chunk = make_chunk("Text", chunk_index=0, total_chunks=1, heading_path=[])
     mock_extract.return_value = make_result([make_document(chunks=[chunk])])
 
-    config = ExtractionConfig(chunking=ChunkingConfig(max_characters=100))
+    config = ExtractionConfig(chunking=ChunkingConfig(max_size=100))
     loader = XbergLoader(file_path="doc.pdf", config=config)
     docs = loader.load()
 
@@ -316,7 +316,7 @@ def test_chunking_fallback_when_no_chunks(mock_extract: AsyncMock) -> None:
     """When chunking is configured but the document has no chunks, use the whole document."""
     mock_extract.return_value = make_result([make_document(content="Whole document", chunks=None)])
 
-    config = ExtractionConfig(chunking=ChunkingConfig(max_characters=100))
+    config = ExtractionConfig(chunking=ChunkingConfig(max_size=100))
     loader = XbergLoader(file_path="doc.txt", config=config)
     docs = loader.load()
 

@@ -43,12 +43,14 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(feature = "pdf")]
 
+mod helpers;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use xberg::core::config::ExtractInput;
-use xberg::{ExtractionConfig, extract};
+use xberg::{ExtractionConfig, OutputFormat, extract};
 
 // ═══════════════════════════════════════════════════════════════════
 // Synthetic PDF construction
@@ -253,11 +255,7 @@ fn corpus_fixture(relative_path: &str) -> Option<PathBuf> {
     if path.is_file() {
         return Some(path);
     }
-    eprintln!(
-        "SKIP: {} is absent — run `python3 test_documents/scripts/fetch_corpus.py`. \
-         `corpus_fixtures_for_rotation_repair_must_be_present` covers the fully-absent case.",
-        path.display()
-    );
+    helpers::require_or_skip("XBERG_REQUIRE_TEST_FIXTURES", &path.display().to_string());
     None
 }
 
@@ -406,12 +404,10 @@ async fn upright_run_beside_a_rotated_run_keeps_its_own_order() {
         text.contains(REPAIRED_PHRASE),
         "the rotated run on a mixed page must still read {REPAIRED_PHRASE:?}; text was {text:?}"
     );
-    // Contiguous, in order, and untouched by the rotated frame beside it. Glued rather
-    // than space-separated because that is what the upright path emits for this run;
-    // what this pins is that the repair neither reordered it nor dragged any of its
-    // words into the rotated run.
+    // Contiguous, in order, and untouched by the rotated frame beside it: the words stay
+    // apart at their drawn gaps, and none of them is dragged into the rotated run.
     assert!(
-        text.contains("ALPHABETAGAMMA"),
+        text.contains("ALPHA BETA GAMMA"),
         "the upright run on a mixed page must stay contiguous and in its own order; text was {text:?}"
     );
 }
@@ -558,7 +554,16 @@ async fn real_rotated_arxiv_stamp_survives_the_repair_unchanged() {
     let Some(path) = corpus_fixture("test_documents/pdf/tatr.pdf") else {
         return;
     };
-    let text = normalize_whitespace(&extract_corpus_text(&path).await);
+    // The Markdown default drops an arXiv margin stamp as furniture unless watermarks are
+    // included, so the repair is judged on the plain text, which keeps it. ~keep
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Plain,
+        ..default_config_without_cache()
+    };
+    let result = extract(ExtractInput::from_uri(path.to_string_lossy()), &config)
+        .await
+        .expect("extraction of tatr.pdf must succeed");
+    let text = normalize_whitespace(&result.results.first().expect("one result").content);
 
     assert_words_in_order(
         &text,
