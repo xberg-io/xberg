@@ -558,10 +558,11 @@ impl CancellationToken {
     }
 
     /// Whether an extraction at its limit can still return a partial result: a page loop is running,
-    /// or its page reads are paced, so a read may have given up and the rest of the work remains.
+    /// or its page reads are paced, so a read may have given up and the rest of the work remains. So
+    /// does one whose stage the limit already cut: only the later stages of a finished text remain.
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub(crate) fn keeps_partial_result(&self) -> bool {
-        self.own_reads_are_paced() || self.page_loop_running()
+        self.own_reads_are_paced() || self.page_loop_running() || self.stop.stage_cut.load(Ordering::Relaxed)
     }
 
     /// Whether the page reads of this extraction are paced. The grace period is then theirs, and what

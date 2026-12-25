@@ -244,6 +244,19 @@ mod tests {
     }
 
     #[test]
+    fn begin_grace_waits_for_a_document_a_stage_was_cut_from() {
+        let token = CancellationToken::new();
+        let stage = token.enter_page_loop();
+        token.note_stage_cut();
+        drop(stage);
+
+        let outcome = begin_grace(Some(&token), 3, Instant::now());
+
+        assert!(outcome.is_ok(), "the finished text must not be discarded");
+        assert!(!token.is_cancelled());
+    }
+
+    #[test]
     fn finish_grace_names_the_first_unread_page_of_a_partial_result() {
         let token = CancellationToken::new();
         token.note_unread_page(7);
