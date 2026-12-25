@@ -242,3 +242,18 @@ fn unregistered_backend_is_not_consulted_after_removal() {
         "error must name the tokenizer that failed to resolve: {message}"
     );
 }
+
+#[test]
+fn yaml_and_semantic_chunking_fail_on_a_tokenizer_that_cannot_be_loaded() {
+    for chunker_type in [ChunkerType::Yaml, ChunkerType::Semantic] {
+        let name = unique_name("unloadable");
+        let config = ChunkingConfig {
+            chunker_type,
+            ..token_sized_config(&name, 100)
+        };
+
+        let err = chunk_text("key: value", &config, None).expect_err("an unloadable tokenizer must fail chunking");
+
+        assert!(err.to_string().contains(&name), "{chunker_type:?}: {err}");
+    }
+}

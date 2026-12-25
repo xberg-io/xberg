@@ -85,9 +85,8 @@ fn setup() -> &'static TestMeterEnv {
     test_env()
 }
 
-/// Sum of every `u64` counter data point currently recorded for `metric_name`. None of
-/// the metrics asserted on in this file carry attributes, so this is always the single
-/// combined total regardless of how many distinct data points the SDK produced.
+/// Sum of every `u64` counter data point currently recorded for `metric_name`: the combined
+/// total over all attribute sets.
 fn read_u64_sum(resource_metrics: &[ResourceMetrics], metric_name: &str) -> u64 {
     resource_metrics
         .iter()
@@ -127,6 +126,7 @@ struct Snapshot {
     cache_misses: u64,
     batch_total: u64,
     batch_duration_updates: u64,
+    extraction_total: u64,
 }
 
 fn snapshot(env: &TestMeterEnv) -> Snapshot {
@@ -147,6 +147,7 @@ fn snapshot(env: &TestMeterEnv) -> Snapshot {
         cache_misses: read_u64_sum(&collected, names::CACHE_MISSES),
         batch_total: read_u64_sum(&collected, names::BATCH_TOTAL),
         batch_duration_updates: read_f64_histogram_count(&collected, names::BATCH_DURATION_MS),
+        extraction_total: read_u64_sum(&collected, names::EXTRACTION_TOTAL),
     }
 }
 
@@ -177,6 +178,7 @@ fn cache_lookup_should_record_a_miss_then_a_hit() {
     std::fs::write(&path, unique_body()).expect("fixture file must be writable");
 
     let config = ExtractionConfig {
+        use_cache: true,
         cache_namespace: Some("issue-332-cache-lookup".to_string()),
         ..Default::default()
     };
@@ -254,4 +256,187 @@ fn extract_batch_should_record_batch_total_and_duration_metrics() {
         before.batch_duration_updates + 1,
         "one extract_batch call must record exactly one xberg.batch.duration_ms observation"
     );
+}
+
+/// A path input runs its extractor through the instrumented wrapper, so it is counted once.
+#[test]
+#[serial]
+fn extracting_a_path_should_count_one_extraction() {
+    let env = setup();
+
+    let source_dir = tempfile::tempdir().expect("source temp dir must be creatable");
+    let path = source_dir.path().join("path-count.txt");
+    std::fs::write(&path, "path extraction counter fixture").expect("fixture file must be writable");
+    let config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+
+    let before = snapshot(env);
+
+    let input = ExtractInput::from_uri(path.to_string_lossy().into_owned());
+    let output = block_on(xberg::extract(input, &config)).expect("path extraction must succeed");
+    assert_eq!(output.results.len(), 1, "expected exactly one extraction result");
+
+    let after = snapshot(env);
+    assert_eq!(after.extraction_total, before.extraction_total + 1);
+}
+
+/// The gauge is held by the document slot, which exists only with the Tokio runtime.
+#[cfg(feature = "tokio-runtime")]
+mod gauge {
+    use std::sync::Arc;
+
+    use tokio::sync::Semaphore;
+    use xberg::ExtractedDocument;
+    use xberg::plugins::{DocumentExtractor, Plugin, register_document_extractor, unregister_document_extractor};
+
+    use super::*;
+
+    /// The current value of the in-flight extraction gauge.
+    fn in_flight(env: &TestMeterEnv) -> i64 {
+        env.exporter.reset();
+        env.provider
+            .force_flush()
+            .expect("force_flush must succeed against the in-memory exporter");
+        env.exporter
+            .get_finished_metrics()
+            .expect("the in-memory exporter's internal lock must not be poisoned")
+            .iter()
+            .flat_map(|resource| resource.scope_metrics())
+            .flat_map(|scope| scope.metrics())
+            .filter(|metric| metric.name() == names::CONCURRENT_EXTRACTIONS)
+            .filter_map(|metric| match metric.data() {
+                AggregatedMetrics::I64(MetricData::Sum(sum)) => {
+                    Some(sum.data_points().map(|point| point.value()).sum::<i64>())
+                }
+                _ => None,
+            })
+            .sum()
+    }
+
+    // Bytes inputs accept only catalogued MIME types, so the probe takes one that no other test
+    // here uses and outranks the built-in extractor for it.
+    const GAUGE_MIME: &str = "text/csv";
+    const GAUGE_PLUGIN: &str = "gauge-probe";
+
+    /// An extractor that reports that it started and then waits to be released.
+    struct BlockedExtractor {
+        started: Arc<Semaphore>,
+        release: Arc<Semaphore>,
+    }
+
+    impl Plugin for BlockedExtractor {
+        fn name(&self) -> &str {
+            GAUGE_PLUGIN
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DocumentExtractor for BlockedExtractor {
+        async fn extract(&self, _input: ExtractInput, _config: &ExtractionConfig) -> xberg::Result<ExtractedDocument> {
+            self.started.add_permits(1);
+            self.release.acquire().await.expect("release gate stays open").forget();
+            Ok(ExtractedDocument::default())
+        }
+
+        fn supported_mime_types(&self) -> &[&str] {
+            &[GAUGE_MIME]
+        }
+
+        fn priority(&self) -> i32 {
+            100
+        }
+    }
+
+    /// Registers a [`BlockedExtractor`] and removes it again on drop.
+    struct Blocked {
+        started: Arc<Semaphore>,
+        release: Arc<Semaphore>,
+    }
+
+    impl Blocked {
+        fn register() -> Self {
+            let started = Arc::new(Semaphore::new(0));
+            let release = Arc::new(Semaphore::new(0));
+            register_document_extractor(Arc::new(BlockedExtractor {
+                started: Arc::clone(&started),
+                release: Arc::clone(&release),
+            }))
+            .expect("gauge probe registered");
+            Self { started, release }
+        }
+
+        fn spawn_extraction(&self) -> tokio::task::JoinHandle<xberg::Result<xberg::ExtractionResult>> {
+            tokio::spawn(async {
+                let config = ExtractionConfig {
+                    use_cache: false,
+                    ..Default::default()
+                };
+                let input = ExtractInput::from_bytes(b"gauge probe".to_vec(), GAUGE_MIME, None);
+                xberg::extract(input, &config).await
+            })
+        }
+
+        async fn wait_until_started(&self) {
+            tokio::time::timeout(Duration::from_secs(10), self.started.acquire())
+                .await
+                .expect("the probe extraction must start")
+                .expect("start gate stays open")
+                .forget();
+        }
+    }
+
+    impl Drop for Blocked {
+        fn drop(&mut self) {
+            unregister_document_extractor(GAUGE_PLUGIN).expect("gauge probe unregistered");
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn a_running_extraction_should_raise_the_gauge_and_count_once() {
+        let env = setup();
+        let probe = Blocked::register();
+
+        block_on(async {
+            let before = snapshot(env);
+            let idle = in_flight(env);
+
+            let task = probe.spawn_extraction();
+            probe.wait_until_started().await;
+            assert_eq!(in_flight(env), idle + 1);
+
+            probe.release.add_permits(1);
+            task.await.expect("task joins").expect("probe extraction succeeds");
+            assert_eq!(in_flight(env), idle);
+            assert_eq!(snapshot(env).extraction_total, before.extraction_total + 1);
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn a_dropped_extraction_should_lower_the_gauge() {
+        let env = setup();
+        let probe = Blocked::register();
+
+        block_on(async {
+            let idle = in_flight(env);
+
+            let task = probe.spawn_extraction();
+            probe.wait_until_started().await;
+            assert_eq!(in_flight(env), idle + 1);
+
+            task.abort();
+            assert!(task.await.expect_err("the task was aborted").is_cancelled());
+            // The engine's own task is aborted from the drop and unwinds on another thread.
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while in_flight(env) != idle {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("a dropped extraction must leave the gauge");
+        });
+    }
 }

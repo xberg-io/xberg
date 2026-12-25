@@ -13,7 +13,7 @@ use crate::pdf::structure::constants::{COALESCE_THRESHOLD, MAX_GLYPH_JITTER_PT, 
 #[cfg(feature = "html")]
 use crate::pdf::text::contains_html_markup;
 use crate::pdf::text::fix_pdf_control_chars;
-use crate::types::{PageBoundary, PageContent};
+use crate::types::{PageBoundary, PageContent, ProcessingWarning};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use xberg_native_pdf::document::{PageRotation, RawPageSpans, ReadingOrder};
@@ -40,9 +40,11 @@ pub(crate) type NativeFinancialRows = std::collections::HashMap<u32, Vec<Vec<Str
 
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug))]
-struct NativeTextEvidence {
+pub(crate) struct NativeTextEvidence {
     provenance_counts: PageProvenanceCounts,
-    financial_rows: NativeFinancialRows,
+    pub(crate) financial_rows: NativeFinancialRows,
+    /// What the text pass left out of the pages it read.
+    pub(crate) warnings: Vec<ProcessingWarning>,
 }
 
 /// Result type for PDF text extraction with optional page tracking.
@@ -115,7 +117,7 @@ pub(crate) type NativeUnifiedExtractionResult = (
     Option<Vec<PageBoundary>>,
     Option<Vec<PageContent>>,
     PdfExtractionMetadata,
-    NativeFinancialRows,
+    NativeTextEvidence,
 );
 
 /// The scan-grade threshold: the one a scanned-pages request names, even when a stronger
@@ -137,7 +139,7 @@ pub(crate) fn extract_text_and_metadata(
     let page_config = extraction_config.and_then(|c| c.pages.as_ref());
     let margins = PageMarginFractions::from_extraction_config(extraction_config);
     let (text, boundaries, page_contents, evidence) = {
-        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::text_pass").entered();
+        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.text_pass").entered();
         extract_text_from_native_document(doc, page_config, extraction_config, margins)?
     };
 
@@ -147,7 +149,7 @@ pub(crate) fn extract_text_and_metadata(
         .and_then(|o| o.quality_thresholds.clone())
         .unwrap_or_default();
     let cut_short = extraction_config
-        .and_then(|config| config.cancel_token.as_ref())
+        .and_then(|config| config.runtime.cancel_token.as_ref())
         .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit);
     // The grade feeds OCR routing and published PDF metadata. Avoid the extra page
     // pass when neither can use it, while retaining the basic metadata used internally.
@@ -162,36 +164,36 @@ pub(crate) fn extract_text_and_metadata(
         provenance_counts: evidence.provenance_counts.as_deref(),
     });
     let metadata = {
-        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::metadata_pass", scan_grading = scan_grading.is_some()).entered();
+        let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.metadata_pass", scan_grading = scan_grading.is_some()).entered();
         super::metadata::extract_metadata_from_native_document(doc, boundaries.as_deref(), &text, scan_grading)?
     };
 
-    Ok((text, boundaries, page_contents, metadata, evidence.financial_rows))
+    Ok((text, boundaries, page_contents, metadata, evidence))
 }
 
-/// Extract text spans with bounding boxes from a single page.
-///
-/// Retains the native geometry and boundary evidence used to assemble layout-ordered text.
+/// Orders one page's spans by the layout detected on it. It gets the spans after the page's
+/// column repairs, told whether a repair moved any, and returns the page text with the spans in
+/// the order the text holds them.
+pub(crate) type LayoutOrder<'a> = dyn Fn(&[TextSpan], bool) -> (String, Vec<TextSpan>) + 'a;
+
+/// One page read as the text pass reads it (excluded layers, repairs, captions and widget
+/// values), with the spans ordered by `layout_order` when the page has one.
 #[cfg(feature = "layout-detection")]
-pub(crate) fn extract_spans_from_page(
-    doc: &mut xberg_native_pdf::PdfDocument,
+pub(crate) fn extract_layout_ordered_page_text(
+    doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
+    excluded_layers: &xberg_native_pdf::optional_content::ExcludedLayers,
+    config: Option<&ExtractionConfig>,
     margins: PageMarginFractions,
-) -> Result<(Vec<xberg_native_pdf::layout::TextSpan>, bool)> {
-    use xberg_native_pdf::document::ReadingOrder;
-
-    let mut page_text_data = super::guard_native_panic(
-        || {
-            doc.extract_page_text_with_options(page_index, ReadingOrder::ColumnAware)
-                .map_err(|e| PdfError::TextExtractionFailed(format!("Failed to extract page text: {}", e)))
-        },
-        |panic| PdfError::TextExtractionFailed(format!("Page text extraction panicked in xberg_native_pdf: {}", panic)),
-    )?;
-    let (page_bottom, page_top) = page_vertical_bounds(doc, page_index)?;
-    retain_spans_inside_page_margins(&mut page_text_data.spans, page_bottom, page_top, margins);
-    let reordered_sparse_columns = reorder_sparse_two_column_page(&mut page_text_data.spans, page_text_data.page_width);
-
-    Ok((page_text_data.spans, reordered_sparse_columns))
+    layout_order: Option<&LayoutOrder<'_>>,
+) -> Result<String> {
+    let options = NativePageTextOptions {
+        config,
+        margins,
+        preserve_panel_rows: false,
+        layout_order,
+    };
+    extract_one_page_text(doc, page_index, excluded_layers, options).map(|page| page.text)
 }
 
 /// Whether the text pass must hand out per-page byte offsets, independent of whether the
@@ -229,6 +231,7 @@ struct NativePageTextOptions<'a> {
     config: Option<&'a ExtractionConfig>,
     margins: PageMarginFractions,
     preserve_panel_rows: bool,
+    layout_order: Option<&'a LayoutOrder<'a>>,
 }
 
 /// Extract text from a xberg_native_pdf document with optional page boundary tracking.
@@ -251,7 +254,7 @@ fn extract_text_from_native_document(
     margins: PageMarginFractions,
 ) -> Result<PdfTextExtractionResult> {
     let needs_boundaries = extraction_config.is_some_and(page_boundaries_required);
-    let cancel_token = extraction_config.and_then(|config| config.cancel_token.as_ref());
+    let cancel_token = extraction_config.and_then(|config| config.runtime.cancel_token.as_ref());
     let options = NativePageTextOptions {
         config: extraction_config,
         margins,
@@ -260,6 +263,7 @@ fn extract_text_from_native_document(
                 && !config.ocr_mode.forces_all()
                 && !config.pdf_options.as_ref().is_some_and(|pdf| pdf.reading_order)
         }),
+        layout_order: None,
     };
 
     if let Some(config) = page_config {
@@ -283,6 +287,7 @@ struct NativePageText {
     text: String,
     provenance_counts: Option<(usize, usize)>,
     financial_rows: Option<Vec<Vec<String>>>,
+    unread_form_fields: usize,
 }
 
 /// Extract and clean one page, retaining the evidence produced by the same span read.
@@ -363,8 +368,8 @@ fn extract_page_texts_until(
             break;
         }
         let page = {
-            let _span = tracing::trace_span!(target: "xberg::pdf", "xberg::pdf::text_pass_page", page_index = page_idx)
-                .entered();
+            let _span =
+                tracing::trace_span!(target: "xberg::pdf", "xberg.pdf.text_pass_page", page_index = page_idx).entered();
             extract_one_page_text(doc, page_idx, &excluded_layers, options)?
         };
         #[cfg(test)]
@@ -379,15 +384,30 @@ fn extract_page_texts_until(
         if let Some(rows) = page.financial_rows {
             evidence.financial_rows.insert((page_idx + 1) as u32, rows);
         }
+        if page.unread_form_fields > 0 {
+            evidence.warnings.push(ProcessingWarning {
+                source: Cow::Borrowed("pdf_forms"),
+                message: Cow::Owned(format!(
+                    "page {}: {} form field values past the limit of {} were left out of the page text",
+                    page_idx + 1,
+                    page.unread_form_fields,
+                    widget_values::MAX_WIDGETS_PER_PAGE
+                )),
+            });
+        }
     }
 
     Ok((texts, evidence))
 }
 
 /// A page carrying this token holds the text loop after it until the loop is asked to stop, so a
-/// test sees the loop still running when the extraction time limit passes, at any build speed.
+/// test can end the extraction time limit while the loop is still running.
 #[cfg(test)]
 const HOLD_PAGE_LOOP_MARKER: &str = "HOLDLOOP3029";
+
+/// Set while a marked page holds the loop. The tests that read it run one at a time.
+#[cfg(test)]
+static PAGE_LOOP_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
 fn hold_after_marked_page(
@@ -400,6 +420,7 @@ fn hold_after_marked_page(
     if !text.contains(HOLD_PAGE_LOOP_MARKER) {
         return;
     }
+    PAGE_LOOP_HELD.store(true, std::sync::atomic::Ordering::SeqCst);
     let started = web_time::Instant::now();
     while !stop_next()
         && !cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled)
@@ -571,39 +592,6 @@ fn collect_widget_field_values(
     widgets
 }
 
-/// Append Widget form-field values that are absent from `text`.
-///
-/// Handles interactive (non-flattened) PDFs where field values live only in Widget `/V`
-/// entries and are absent from the page content stream. Values already present in `text`
-/// (e.g. flattened PDFs where the appearance stream was rendered into the content stream)
-/// are skipped to prevent duplication.
-///
-/// Deduplication uses substring matching: if `value` appears anywhere in `text` the field
-/// is skipped. This is intentionally simple — the common case is a verbatim match between
-/// the rendered appearance text and the Widget `/V` string. It can produce false negatives
-/// when the field value is a substring of surrounding prose (e.g. value "Smith" suppressed
-/// when content already contains "John Smith"). This is an acceptable trade-off to avoid
-/// duplicating values in flattened PDFs; tighter word-boundary deduplication can be added
-/// when evidence of real-world false negatives is available.
-///
-/// Values are appended after all content-stream text, not interleaved at their bounding-box
-/// positions. This is the intended ordering for the initial implementation: interactive
-/// PDFs rarely have dense label+value proximity requirements, and span-level interleaving
-/// would require re-sorting the column-aware span list which is not guaranteed to be
-/// monotonically ordered by Y.
-///
-/// Appends in top-to-bottom page order (descending by annotation mid-Y).
-fn append_missing_widget_values(text: &mut String, widgets: &[(f64, String)]) {
-    for (_, value) in widgets {
-        if !text.contains(value.as_str()) {
-            if !text.is_empty() && !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push_str(value);
-        }
-    }
-}
-
 /// Returns true when `spans` exhibits the glyph-fragmentation signature (issue #962).
 ///
 /// See `crate::pdf::structure::constants` for the threshold values and their justification.
@@ -620,8 +608,13 @@ fn append_missing_widget_values(text: &mut String, widgets: &[(f64, String)]) {
 ///    are zero, or < half the measured height otherwise) yet the x-coordinate resets
 ///    significantly leftward — indicating a new y-group started mid-reading-order.
 ///
-/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed.
+/// ≥ MIN_DISORDER_COUNT such events means position-based reconstruction is needed, unless most of the
+/// page is turned: see `is_mostly_turned`.
 fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    if is_mostly_turned(spans) {
+        return false;
+    }
+
     let mut disorder_count = 0;
     for window in spans.windows(2) {
         let prev = &window[0];
@@ -655,6 +648,23 @@ fn is_fragmented_span_list(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool
         }
     }
     false
+}
+
+/// Whether more of the page's characters are turned than level. The rebuild orders strings by their
+/// page x and y, which is not the reading order of a turned string, so on such a page it mixes the
+/// labels into each other (#5117). The disorder count reads level strings only and says nothing
+/// about the turned ones. ~keep
+fn is_mostly_turned(spans: &[xberg_native_pdf::layout::TextSpan]) -> bool {
+    let (mut level, mut turned) = (0, 0);
+    for span in spans {
+        let ink = span.text.chars().filter(|c| !c.is_whitespace()).count();
+        if is_unrotated(span) {
+            level += ink;
+        } else {
+            turned += ink;
+        }
+    }
+    turned > level
 }
 
 /// Whether the strings of a page are words. A producer that places each glyph or letter group on its
@@ -1486,6 +1496,10 @@ fn sparse_columns_continue_one_sentence(
         && has_terminal(&right_by_y[1])
 }
 
+fn sparse_column_min_gutter(page_width: f32) -> f32 {
+    (page_width * MIN_SPARSE_COLUMN_GUTTER_FRACTION).max(MIN_SPARSE_COLUMN_GUTTER_PTS)
+}
+
 fn is_sparse_column_split(spans: &[xberg_native_pdf::layout::TextSpan], split_x: f32, min_gutter: f32) -> bool {
     let left: Vec<_> = spans.iter().filter(|span| span.bbox.x < split_x).collect();
     let right: Vec<_> = spans.iter().filter(|span| span.bbox.x >= split_x).collect();
@@ -1521,7 +1535,7 @@ fn sparse_column_split(spans: &[xberg_native_pdf::layout::TextSpan], page_width:
     if !has_sparse_prose_shape || content_right - content_left < MIN_SPARSE_COLUMN_CONTENT_WIDTH_PTS {
         return None;
     }
-    let min_gutter = (page_width * MIN_SPARSE_COLUMN_GUTTER_FRACTION).max(MIN_SPARSE_COLUMN_GUTTER_PTS);
+    let min_gutter = sparse_column_min_gutter(page_width);
     let mut starts: Vec<f32> = spans.iter().map(|span| span.bbox.x).collect();
     starts.sort_by(f32::total_cmp);
     starts.dedup_by(|left, right| (*left - *right).abs() <= f32::EPSILON);
@@ -1655,6 +1669,9 @@ const NO_WIDTH_FURNITURE: f32 = f32::INFINITY;
 // same density bar `MIN_DENSE_COLUMN_SPANS_PER_SIDE` applies to a column's
 // population, to the evidence for the gutter's existence.
 const MIN_DENSE_COLUMN_SPLIT_LINES: usize = MIN_DENSE_COLUMN_SPANS_PER_SIDE;
+/// A page with more spans than this keeps its order: the gutter recovery passes compare every
+/// candidate split with every line.
+const MAX_DENSE_COLUMN_SPANS: usize = 5_000;
 // GH#1603: a single outlier line (one long justified line, one stray word) can close
 // the true gutter as a page-wide corridor while a same-shaped-but-irrelevant corridor
 // sits elsewhere on the page -- on a hanging-number/list-label layout, that corridor
@@ -1748,15 +1765,64 @@ const MIN_GRID_ROW_COLUMN_ALIGNMENT_FRACTION: f32 = 0.4;
 /// One visual line: span indices in left-to-right (`x` ascending) order.
 type SpanLine = Vec<usize>;
 
+fn dense_column_min_gutter(page_width: f32) -> f32 {
+    (page_width * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS)
+}
+
+/// Which spans of a line a gap walk reads, and in what order.
+#[derive(Debug, Clone, Copy)]
+enum GapFilter {
+    /// Inked, unrotated spans, left to right.
+    InkUnrotated,
+    /// Every unrotated span, blank ones included, in the line's own order.
+    UnrotatedInLineOrder,
+    /// Every inked span, rotated ones included, left to right.
+    Ink,
+}
+
+/// The painted `(left, right)` edges of the spans of `line` that `filter` reads.
+fn line_edges(spans: &[xberg_native_pdf::layout::TextSpan], line: &SpanLine, filter: GapFilter) -> Vec<(f32, f32)> {
+    let mut edges: Vec<(f32, f32)> = line
+        .iter()
+        .filter(|&&index| {
+            let span = &spans[index];
+            match filter {
+                GapFilter::InkUnrotated => span_has_ink(span) && is_unrotated(span),
+                GapFilter::UnrotatedInLineOrder => is_unrotated(span),
+                GapFilter::Ink => span_has_ink(span),
+            }
+        })
+        .map(|&index| {
+            let painted = spans[index].page_bbox();
+            (painted.left(), painted.right())
+        })
+        .collect();
+    if matches!(filter, GapFilter::InkUnrotated | GapFilter::Ink) {
+        edges.sort_by(|a, b| a.0.total_cmp(&b.0));
+    }
+    edges
+}
+
+/// For every edge after the first, the rightmost edge seen before it and its left edge.
+///
+/// The right edge runs over all earlier spans, so a span nested inside an earlier one never
+/// starts a gap. A pair that overlaps is yielded too, with a negative width.
+fn gaps(edges: impl IntoIterator<Item = (f32, f32)>) -> impl Iterator<Item = (f32, f32)> {
+    let mut edges = edges.into_iter();
+    let mut running_right = edges.next().map_or(f32::NEG_INFINITY, |(_, right)| right);
+    edges.map(move |(left, right)| {
+        let gap = (running_right, left);
+        running_right = running_right.max(right);
+        gap
+    })
+}
+
 /// Widest gap at least `min_gutter` and at most `max_gutter` wide between
 /// consecutive, left-to-right sorted `(left, right)` edges, or `None` if
 /// nothing reaches it.
 ///
-/// Tracking the running rightmost edge already seen (rather than just the
-/// previous span's right edge) means a span nested inside an earlier one can
-/// never be mistaken for the start of a gap. Shared by the per-line gutter
-/// check below, the only caller left after per-band segmentation replaced the
-/// old single whole-page projection.
+/// Shared by the per-line gutter check below, the only caller left after per-band
+/// segmentation replaced the old single whole-page projection.
 ///
 /// GH#1655: `max_gutter` (`MAX_DENSE_COLUMN_GUTTER_FRACTION`) rejects a gap wide
 /// enough that it cannot be a gutter at all -- a blank line's two whitespace spans, or
@@ -1766,20 +1832,18 @@ type SpanLine = Vec<usize>;
 /// the next-widest one on the same line: a line whose only internal gap is that wide
 /// has no real gutter evidence to offer either way. ~keep
 pub(super) fn widest_gap_midpoint(
-    mut edges: impl Iterator<Item = (f32, f32)>,
+    edges: impl Iterator<Item = (f32, f32)>,
     min_gutter: f32,
     max_gutter: f32,
 ) -> Option<f32> {
-    let (_, mut running_right) = edges.next()?;
     let mut best_gap = 0.0_f32;
     let mut best_split = None;
-    for (left, right) in edges {
-        let gap = left - running_right;
+    for (gap_left, gap_right) in gaps(edges) {
+        let gap = gap_right - gap_left;
         if gap > best_gap {
             best_gap = gap;
-            best_split = Some((running_right + left) / 2.0);
+            best_split = Some((gap_left + gap_right) / 2.0);
         }
-        running_right = running_right.max(right);
     }
     if best_gap < min_gutter || best_gap > max_gutter {
         None
@@ -1839,27 +1903,10 @@ const MIN_GRID_ROW_GAP_COUNT: usize = 4;
 /// removes that pollution at its source, before any downstream redirect or guard has
 /// to reason about it. ~keep
 fn line_has_grid_row_gaps(spans: &[xberg_native_pdf::layout::TextSpan], line: &SpanLine, min_gutter: f32) -> bool {
-    let mut edges: Vec<(f32, f32)> = line
-        .iter()
-        .filter(|&&index| span_has_ink(&spans[index]) && is_unrotated(&spans[index]))
-        .map(|&index| {
-            let painted = spans[index].page_bbox();
-            (painted.left(), painted.right())
-        })
-        .collect();
-    edges.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut edges = edges.into_iter();
-    let Some((_, mut running_right)) = edges.next() else {
-        return false;
-    };
-    let mut gap_count = 0usize;
-    for (left, right) in edges {
-        if left - running_right >= min_gutter {
-            gap_count += 1;
-        }
-        running_right = running_right.max(right);
-    }
-    gap_count >= MIN_GRID_ROW_GAP_COUNT
+    gaps(line_edges(spans, line, GapFilter::InkUnrotated))
+        .filter(|&(gap_left, gap_right)| gap_right - gap_left >= min_gutter)
+        .count()
+        >= MIN_GRID_ROW_GAP_COUNT
 }
 
 // GH#1756: one shared left edge is a margin, not a grid. Two is the floor at which a
@@ -1946,29 +1993,15 @@ fn line_has_internal_gap_at(
     min_gutter: f32,
     x: f32,
 ) -> bool {
-    let mut edges: Vec<(f32, f32)> = line
-        .iter()
-        .filter(|&&index| span_has_ink(&spans[index]) && is_unrotated(&spans[index]))
-        .map(|&index| {
-            let painted = spans[index].page_bbox();
-            (painted.left(), painted.right())
-        })
-        .collect();
-    edges.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut edges = edges.into_iter();
-    let Some((_, mut running_right)) = edges.next() else {
-        return false;
-    };
     let mut gap_count = 0usize;
     let mut x_in_a_gap = false;
-    for (left, right) in edges {
-        if left - running_right >= min_gutter {
+    for (gap_left, gap_right) in gaps(line_edges(spans, line, GapFilter::InkUnrotated)) {
+        if gap_right - gap_left >= min_gutter {
             gap_count += 1;
-            if x >= running_right && x <= left {
+            if x >= gap_left && x <= gap_right {
                 x_in_a_gap = true;
             }
         }
-        running_right = running_right.max(right);
     }
     gap_count >= MIN_TABLE_ROW_INTERNAL_GAP_COUNT && x_in_a_gap
 }
@@ -2056,17 +2089,13 @@ fn narrow_justified_gutter(
     min_gutter: f32,
     page_width: f32,
 ) -> Option<(f32, f32)> {
-    let mut edges = line.iter().filter(|&&index| is_unrotated(&spans[index])).map(|&index| {
-        let painted = spans[index].page_bbox();
-        (painted.left(), painted.right())
-    });
-    let (line_left, mut running_right) = edges.next()?;
+    let edges = line_edges(spans, line, GapFilter::UnrotatedInLineOrder);
+    let &(line_left, _) = edges.first()?;
     let mut widest: Option<(f32, f32)> = None;
-    for (left, right) in edges {
-        if widest.is_none_or(|(gap_left, gap_right)| left - running_right > gap_right - gap_left) {
-            widest = Some((running_right, left));
+    for (left, right) in gaps(edges) {
+        if widest.is_none_or(|(gap_left, gap_right)| right - left > gap_right - gap_left) {
+            widest = Some((left, right));
         }
-        running_right = running_right.max(right);
     }
     let (gap_left, gap_right) = widest?;
     let gap = gap_right - gap_left;
@@ -2125,7 +2154,7 @@ fn aligned_narrow_gutter_votes(gaps: &[(f32, f32)]) -> impl Iterator<Item = f32>
 /// that grid and votes for a gap between two of its columns is a table row whatever
 /// its own gap count, and is removed too (`vote_is_a_grid_cell_gap`). ~keep
 fn detect_split_x(spans: &[xberg_native_pdf::layout::TextSpan], lines: &[SpanLine], page_width: f32) -> Option<f32> {
-    let min_gutter = (page_width * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
+    let min_gutter = dense_column_min_gutter(page_width);
     let max_gutter = page_width * MAX_DENSE_COLUMN_GUTTER_FRACTION;
     let furniture_width = page_width * FULL_WIDTH_FURNITURE_FRACTION;
 
@@ -2170,11 +2199,8 @@ fn detect_split_x(spans: &[xberg_native_pdf::layout::TextSpan], lines: &[SpanLin
             .filter_map(|line| {
                 // A sideways span is not a run on the horizontal line it shares a y with; its
                 // painted box would open a gap that is not on that line's reading axis.
-                let edges = line.iter().filter(|&&index| is_unrotated(&spans[index])).map(|&index| {
-                    let painted = spans[index].page_bbox();
-                    (painted.left(), painted.right())
-                });
-                let midpoint = widest_gap_midpoint(edges, min_gutter, max_gutter)?;
+                let edges = line_edges(spans, line, GapFilter::UnrotatedInLineOrder);
+                let midpoint = widest_gap_midpoint(edges.into_iter(), min_gutter, max_gutter)?;
                 (!vote_is_a_grid_cell_gap(spans, line, &grid_columns, midpoint)).then_some(midpoint)
             })
             .collect()
@@ -2196,7 +2222,7 @@ fn detect_split_x(spans: &[xberg_native_pdf::layout::TextSpan], lines: &[SpanLin
             return 0;
         }
         let median = median_of(values);
-        let tolerance = (page_width * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
+        let tolerance = dense_column_min_gutter(page_width);
         values
             .iter()
             .filter(|&&value| (value - median).abs() <= tolerance)
@@ -2387,24 +2413,8 @@ fn gap_around(
     min_gutter: f32,
     x: f32,
 ) -> Option<(f32, f32)> {
-    let mut edges: Vec<(f32, f32)> = line
-        .iter()
-        .filter(|&&index| span_has_ink(&spans[index]))
-        .map(|&index| {
-            let painted = spans[index].page_bbox();
-            (painted.left(), painted.right())
-        })
-        .collect();
-    edges.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut edges = edges.into_iter();
-    let (_, mut running_right) = edges.next()?;
-    for (left, right) in edges {
-        if left - running_right >= min_gutter && x >= running_right && x <= left {
-            return Some((running_right, left));
-        }
-        running_right = running_right.max(right);
-    }
-    None
+    gaps(line_edges(spans, line, GapFilter::Ink))
+        .find(|&(gap_left, gap_right)| gap_right - gap_left >= min_gutter && x >= gap_left && x <= gap_right)
 }
 
 /// Move a split that still cuts through a word after snapping to the page's own
@@ -2463,7 +2473,7 @@ fn redirect_split_out_of_content(
     split_x: f32,
 ) -> f32 {
     let furniture_width = page_width * FULL_WIDTH_FURNITURE_FRACTION;
-    let min_gutter = (page_width * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
+    let min_gutter = dense_column_min_gutter(page_width);
     let split_x = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, split_x);
     let split_x = recover_split_crossed_by_many_lines(spans, lines, furniture_width, min_gutter, page_width, split_x);
     let cuts_a_span = spans.iter().any(|span| {
@@ -2868,18 +2878,9 @@ fn page_whitespace_corridors(
         .collect();
     extents.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    let mut corridors = Vec::new();
-    let mut running_right = match extents.first() {
-        Some(&(_, right)) => right,
-        None => return corridors,
-    };
-    for (left, right) in extents {
-        if left - running_right >= min_gutter {
-            corridors.push((running_right, left));
-        }
-        running_right = running_right.max(right);
-    }
-    corridors
+    gaps(extents)
+        .filter(|&(gap_left, gap_right)| gap_right - gap_left >= min_gutter)
+        .collect()
 }
 
 /// The page's only whitespace corridor, when it is a gutter too narrow for the native
@@ -2919,7 +2920,7 @@ fn sole_whitespace_gutter(
     lines: &[SpanLine],
     page_width: f32,
 ) -> Option<f32> {
-    let min_gutter = (page_width * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
+    let min_gutter = dense_column_min_gutter(page_width);
     let max_gutter = page_width * MAX_DENSE_COLUMN_GUTTER_FRACTION;
     let furniture_width = page_width * FULL_WIDTH_FURNITURE_FRACTION;
     let max_label_width = page_width * MAX_DENSE_COLUMN_SPLIT_SNAP_SPAN_FRACTION;
@@ -2969,7 +2970,7 @@ fn snap_split_left_of_hanging_labels(
     mut split_x: f32,
 ) -> f32 {
     let max_snap_width = page_width * MAX_DENSE_COLUMN_SPLIT_SNAP_SPAN_FRACTION;
-    let min_gutter = (page_width * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
+    let min_gutter = dense_column_min_gutter(page_width);
     for _ in 0..MAX_DENSE_COLUMN_SPLIT_SNAP_PASSES {
         let Some(left_edge) = aligned_hanging_label_left_edge(spans, lines, max_snap_width, min_gutter, split_x) else {
             break;
@@ -3740,6 +3741,15 @@ fn place_separate_rotated_spans(
 }
 
 fn dense_two_column_order(spans: &[xberg_native_pdf::layout::TextSpan], page_width: f32) -> Option<Vec<usize>> {
+    if spans.len() > MAX_DENSE_COLUMN_SPANS {
+        tracing::debug!(
+            target: "xberg::pdf::column_split",
+            span_count = spans.len(),
+            limit = MAX_DENSE_COLUMN_SPANS,
+            "dense two-column reorder skipped on a page above the span budget"
+        );
+        return None;
+    }
     let content_left = spans
         .iter()
         .map(|span| span.page_bbox().x)
@@ -4272,6 +4282,7 @@ fn extract_page_text_column_aware(
 
     let complete_page = excluded_layers.is_empty() && widgets.is_empty() && span_count == page_text_data.spans.len();
     let mut producer_order_applied = false;
+    let mut columns_reordered = false;
     let financial_rows = if complete_page
         && let Some((order, arity)) = producer_financial_row_order(&page_text_data.spans, page_index)
         && untagged_upright_page(doc, page_index)
@@ -4287,6 +4298,7 @@ fn extract_page_text_column_aware(
     } else {
         let sparse_reordered = reorder_sparse_two_column_page(&mut page_text_data.spans, page_text_data.page_width);
         let dense_reordered = reorder_dense_two_column_page(&mut page_text_data.spans, page_text_data.page_width);
+        columns_reordered = sparse_reordered || dense_reordered;
         if !sparse_reordered
             && !dense_reordered
             && complete_page
@@ -4312,11 +4324,17 @@ fn extract_page_text_column_aware(
     let panel_text = (options.preserve_panel_rows && complete_page && financial_rows.is_none())
         .then(|| render_stepped_panel_text(doc, page_index, &page_text_data.spans))
         .flatten();
+    let fragmented = is_fragmented_span_list(&page_text_data.spans);
     let mut text = if let Some(repaired) = panel_text {
         captioned(repaired, &page_text_data.spans)
+    } else if let Some(layout_order) = options.layout_order.filter(|_| !fragmented) {
+        // Ordering glyph fragments by region would split words, so those pages are rebuilt below.
+        // The assembly writes the math itself, so it takes the source spans. ~keep
+        let (ordered_text, ordered) = layout_order(&page_text_data.spans, columns_reordered);
+        captioned(ordered_text, &ordered)
     } else if let Some(repaired) = repair_rotated_spans(&page_text_data.spans) {
         captioned(repaired, &page_text_data.spans)
-    } else if is_fragmented_span_list(&page_text_data.spans) {
+    } else if fragmented {
         tracing::debug!(
             span_count = page_text_data.spans.len(),
             "glyph fragmentation detected — rebuilding text from span positions (#962)"
@@ -4348,12 +4366,13 @@ fn extract_page_text_column_aware(
         captioned(assemble_page_text(&read), &read)
     };
 
-    append_missing_widget_values(&mut text, &widgets);
+    let unread_form_fields = widget_values::append_missing_widget_values(&mut text, &widgets);
 
     Ok(NativePageText {
         text,
         provenance_counts,
         financial_rows,
+        unread_form_fields,
     })
 }
 
@@ -4415,6 +4434,9 @@ pub(crate) mod line_wrap_hyphens;
 #[path = "text/margin_notes.rs"]
 mod margin_notes;
 
+#[path = "text/widget_values.rs"]
+mod widget_values;
+
 #[cfg(test)]
 #[path = "text/span_carrier_tests.rs"]
 mod span_carrier_tests;
@@ -4426,6 +4448,10 @@ mod script_break_tests;
 #[cfg(test)]
 #[path = "text/sheared_gutter_tests.rs"]
 mod sheared_gutter_tests;
+
+#[cfg(test)]
+#[path = "text/dense_column_limit_tests.rs"]
+mod dense_column_limit_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "text/time_limit_tests.rs"]
@@ -4912,7 +4938,7 @@ mod tests {
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         ];
         for (field, value) in values.iter().enumerate() {
-            let (x, y) = (72 + (field % 6) * 75, 110 - (field / 6) * 16);
+            let (x, y) = (72 + (field % 6) * 75, 110_usize.saturating_sub((field / 6) * 16));
             objects.push(format!(
                 "<< /Type /Annot /Subtype /Widget /FT /Tx /T (f{field}) /V ({value}) \
                  /Rect [{x} {y} {} {}] /P 3 0 R >>",
@@ -4936,6 +4962,32 @@ mod tests {
             "trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF"
         ));
         pdf.into_bytes()
+    }
+
+    #[test]
+    fn form_fields_past_the_page_limit_are_reported_as_a_warning() {
+        let read = |fields: usize| {
+            let values: Vec<String> = (0..fields).map(|field| format!("v{field}")).collect();
+            let pdf = pdf_of_content_and_fields("BT /F1 10 Tf 72 700 Td (Body) Tj ET", &values);
+            let mut document = NativeDocument {
+                doc: xberg_native_pdf::PdfDocument::from_bytes(pdf).expect("PDF fixture must parse"),
+            };
+            let (.., evidence) = extract_text_and_metadata(&mut document, None).expect("extraction");
+            evidence
+                .warnings
+                .into_iter()
+                .map(|warning| (warning.source.into_owned(), warning.message.into_owned()))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(read(widget_values::MAX_WIDGETS_PER_PAGE), Vec::new());
+        assert_eq!(
+            read(widget_values::MAX_WIDGETS_PER_PAGE + 2),
+            vec![(
+                "pdf_forms".to_owned(),
+                "page 1: 2 form field values past the limit of 10000 were left out of the page text".to_owned()
+            )]
+        );
     }
 
     /// Sixteen rows of words, one of each pair held by one string and the other drawn one glyph at
@@ -5303,6 +5355,32 @@ mod tests {
         text.strip_suffix("\nelsewhere")
             .expect("the long word keeps its line")
             .to_string()
+    }
+
+    /// Level letters far apart on one line count as disorder, but the rebuild cannot order the turned
+    /// labels of a map page that hold most of its characters (#5117).
+    #[test]
+    fn fragmentation_detection_leaves_a_mostly_turned_page_alone() {
+        let mut spans = Vec::new();
+        for y in [700.0, 600.0, 500.0] {
+            spans.push(span_with_width("O", 602.0, y + 1.0, 4.0, 5.5, 5.5));
+            spans.push(span_with_width("I60", 375.0, y, 18.0, 12.0, 12.0));
+        }
+        let label = |text: &str| {
+            let mut span = span_with_width(text, 279.0, 548.0, 20.0, 12.0, 12.0);
+            span.rotation_degrees = 61.0;
+            span
+        };
+        assert!(is_fragmented_span_list(&spans));
+
+        spans.extend(["C28", "U32", "U46", "I28"].map(label));
+        assert!(
+            is_fragmented_span_list(&spans),
+            "as many turned characters as level ones"
+        );
+
+        spans.push(label("A"));
+        assert!(!is_fragmented_span_list(&spans));
     }
 
     #[test]
@@ -6117,7 +6195,8 @@ mod tests {
         let mut spans = dense_two_column_spans();
         let band: Vec<usize> = (0..spans.len()).collect();
         for (index, span) in spans.iter_mut().enumerate() {
-            span.text = format!("שורה בטור של המסמך הזה {index}");
+            // Each column must average over 20 letters a line to classify as prose. ~keep
+            span.text = format!("שורה בטור הראשון של המסמך הזה {index}");
         }
         for row in 0..60 {
             let text = format!("a full width line of a page written left to right in English {row}");
@@ -9866,6 +9945,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn each_gap_filter_reads_its_own_spans_in_its_own_order() {
+        let mut rotated = span_with_width("rotated", 200.0, 700.0, 10.0, 9.0, 9.0);
+        rotated.rotation_degrees = 90.0;
+        let spans = vec![
+            span_with_width("right", 100.0, 700.0, 20.0, 9.0, 9.0),
+            span_with_width(" ", 50.0, 700.0, 5.0, 9.0, 9.0),
+            span_with_width("left", 10.0, 700.0, 20.0, 9.0, 9.0),
+            rotated,
+        ];
+        let line: SpanLine = vec![0, 1, 2, 3];
+        let turned = spans[3].page_bbox();
+
+        assert_eq!(
+            line_edges(&spans, &line, GapFilter::InkUnrotated),
+            [(10.0, 30.0), (100.0, 120.0)]
+        );
+        assert_eq!(
+            line_edges(&spans, &line, GapFilter::UnrotatedInLineOrder),
+            [(100.0, 120.0), (50.0, 55.0), (10.0, 30.0)]
+        );
+        assert_eq!(
+            line_edges(&spans, &line, GapFilter::Ink),
+            [(10.0, 30.0), (100.0, 120.0), (turned.left(), turned.right())]
+        );
+    }
+
+    #[test]
+    fn a_span_nested_in_an_earlier_one_does_not_start_a_gap() {
+        let edges = [(0.0, 100.0), (10.0, 20.0), (130.0, 140.0)];
+
+        assert_eq!(gaps(edges).collect::<Vec<_>>(), [(100.0, 10.0), (100.0, 130.0)]);
+        assert_eq!(gaps([]).count(), 0);
+    }
+
     /// GH#1655: `widest_gap_midpoint` must reject a gap that is implausibly wide to be
     /// a real gutter. The footer gap reproduces the reporter's own measurement (374pt
     /// on a 595.28pt page = 62.8%, far past `MAX_DENSE_COLUMN_GUTTER_FRACTION`'s 25%).
@@ -10263,7 +10377,7 @@ mod tests {
     fn metadata_of_a_text_loop_cut_short_by_the_time_limit_skips_the_scan_grade() {
         let pdf = build_paged_text_pdf(3, 10);
         let config_with = |token: &crate::cancellation::CancellationToken| ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             ..Default::default()
         };
 

@@ -45,9 +45,11 @@ const MIN_TRAILING_WIDTH_IN_LINE_HEIGHTS: usize = 3;
 // retain their original routes. ~keep
 pub(super) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBackend>> {
     let ocr = config.ocr.as_ref()?;
+    // ~keep The name only, not the stock-profile capability: the route requires the built-in object below.
     if !preserves_requested_projection(config)
-        || ocr.backend != "tesseract"
+        || !crate::plugins::registry::backend_is(&ocr.backend, crate::plugins::registry::TESSERACT)
         || ocr.tesseract_config.is_some()
+        || ocr.preprocessing.is_some()
         || ocr.pipeline.is_some()
         || ocr.has_tuning_backend_options()
         || ocr.output_format.is_some()
@@ -60,7 +62,7 @@ pub(super) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBack
     {
         return None;
     }
-    let registry = crate::plugins::registry::get_ocr_backend_registry();
+    let registry = config.plugins().ocr();
     let registry = registry.read();
     let backend = registry.get(&ocr.backend).ok()?;
     registry.is_builtin_tesseract(&backend).then_some(backend)
@@ -69,7 +71,6 @@ pub(super) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBack
 fn preserves_requested_projection(config: &ExtractionConfig) -> bool {
     !config.requests_scanned_pages()
         && !config.include_document_structure
-        && config.content_filter.is_none()
         && config.images.as_ref().is_none_or(|images| !images.include_page_rasters)
         && config.ocr_near_empty_fallback != Some(false)
         && config.pdf_options.as_ref().is_none_or(|pdf| {

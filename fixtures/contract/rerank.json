@@ -1,0 +1,42 @@
+{
+	"id": "rerank",
+	"description": "Rerank two documents, the one that answers the query first",
+	"docs": {
+		"topic": "contract",
+		"title": "Rerank two documents, the one that answers the query first",
+		"description": "Rerank two documents, the one that answers the query first",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"reranking"
+	],
+	"call": "rerank",
+	"input": {
+		"query": "What is the capital of France?",
+		"documents": [
+			"Bananas are rich in potassium.",
+			"Paris is the capital of France."
+		],
+		"config": {
+			"model": {
+				"type": "preset",
+				"name": "jina-reranker-v1-turbo-en"
+			}
+		}
+	},
+	"assertions": [
+		{
+			"type": "not_error"
+		},
+		{
+			"type": "count_equals",
+			"value": 2
+		},
+		{
+			"type": "equals",
+			"field": "[0].index",
+			"value": 1
+		}
+	]
+}

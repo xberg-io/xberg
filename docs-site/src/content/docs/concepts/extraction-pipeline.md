@@ -29,9 +29,9 @@ flowchart TD
     S5 -->|Yes| OCR["Run OCR backend\n(Tesseract / PaddleOCR / Sceptre / VLM)"]
     S5 -->|No| S6
 
-    OCR --> S6["<b>6. Validators</b>\nCheck result meets requirements"]
-    S6 --> S7["<b>7. Quality + Chunking</b>\nScore quality, split into chunks"]
-    S7 --> S8["<b>8. Post-Processors</b>\nTransform result (Early → Middle → Late)"]
+    OCR --> S6["<b>6. Post-Processors</b>\nEarly (quality score) → Middle → Late"]
+    S6 --> S7["<b>7. Token Reduction + Validators</b>\nCheck result meets requirements"]
+    S7 --> S8["<b>8. Structured Extraction + Chunking</b>\nLLM extraction, output format, chunks"]
 
     S8 --> S9["<b>9. Cache Store</b>\nSave result for future lookups"]
     S9 --> Output(["Return ExtractionResult envelope"]):::output
@@ -47,7 +47,7 @@ The diagram above shows every stage in sequence. Let's break each one down.
 
 ## 1. Cache Lookup
 
-When caching is enabled (`cache=True` in your `ExtractionConfig`), the pipeline starts by
+When caching is enabled (`use_cache=True` in your `ExtractionConfig`; it is off by default), the pipeline starts by
 computing a hash from the file's content and your configuration. If a result with that
 exact hash already exists in the cache, it's returned immediately. No extraction, no OCR,
 no post-processing. The entire pipeline is skipped.
@@ -160,11 +160,60 @@ produced. The merged result moves to post-processing.
 
 ---
 
-## 6. Validators
+## 6. Post-Processors
 
-Validators are the first post-processing step. They inspect the `ExtractedDocument` and decide
-whether it meets your requirements. If a validator rejects the result, the pipeline stops
-immediately and the error is returned to the caller. No further processing happens.
+Post-processors are the first step after extraction and OCR. They receive the `ExtractedDocument` and can modify it in any way: clean up text, extract entities, redact sensitive content, reformat output, or add custom metadata.
+
+Post-processors run in three ordered stages so you can control what happens first. Language detection runs between the
+Early and Middle stages:
+
+| Stage      | Purpose               | Examples                                                            |
+| ---------- | --------------------- | ------------------------------------------------------------------- |
+| **Early**  | First look at the text | Built-in quality score (the text is unchanged); custom cleanup processors |
+| **Middle** | Content analysis      | NER, summarisation, translation, page classification, image captioning, QR-code detection |
+| **Late**   | Final transformations | Output formatting, [redaction & anonymisation](/guides/redaction/) |
+
+The seven OSS v5 enrichment processors all register through the shared `register_builtin()` umbrella (`crates/xberg/src/plugins/processor/builtin/mod.rs`) behind their feature gates: `ner`, `redaction`, `summarization`, `translation`, `classification`, `captioning`, `qr-codes`. Each is feature-gated and registered only when its Cargo feature is active.
+
+LLM stages bound what they send and check what they receive. `page_classification.max_pages` and
+`captioning.max_images` limit the calls per document (both unlimited by default), and translation splits
+text longer than `translation.max_segment_chars` (16000 characters) at paragraph, line or word
+boundaries. An answer cut off at the provider's token limit fails translation, classification, entity
+recognition and structured extraction; abstractive summarisation and VLM OCR keep the partial text and
+add a processing warning. Usage of calls completed before a failure stays in `llm_usage`.
+
+Each post-processor declares what its errors mean. By default an error is recorded in
+`processing_warnings` and the pipeline continues, so a buggy post-processor can't take down
+your extraction pipeline. A processor that declares `FailurePolicy::Fatal`, such as built-in
+redaction, fails the extraction instead.
+
+Redaction runs Late by design: it must see the populated `entities`, `summary`,
+`translation`, and `page_classifications` fields so it can rewrite their textual content
+before the result leaves Xberg. The original pre-redaction text is dropped at the end
+of the pipeline; only `ExtractedDocument.redaction_report` carries byte offsets back into
+the original.
+
+**Quality scoring** is an optional Early-stage post-processor. When `enable_quality_processing=True`, Xberg analyzes the retained text and assigns a
+cleanliness/readability score between 0.0 and 1.0. The score penalizes OCR artifacts, embedded script/style noise, and
+navigation chrome; it rewards sentence and paragraph structure, multiple paragraphs, and punctuation, with an
+optional metadata bonus. It is not a completeness or recall score: clean text can score highly even when other content
+was omitted. When OCR ran and recognized at least 20 words, the score is additionally capped at the recognition
+confidence OCR itself reported for that text, so a page OCR had little confidence in cannot score as clean purely
+because the characters happened to be well formed. The result is stored in `result.quality_score`; inspect
+`result.processing_warnings` separately for known degraded or partial extraction.
+
+---
+
+## 7. Token Reduction + Validators
+
+When `token_reduction` is configured, it shrinks the text after all post-processors have run.
+
+Validators run next. They inspect the `ExtractedDocument` and decide whether it meets your requirements. If a validator
+rejects the result, the pipeline stops and the error is returned to the caller.
+
+A validator sees the processed document, not the extractor's output: the text can already be redacted, translated or
+token-reduced. Middle and Late post-processors have already run, including any calls they made to a hosted LLM, so
+rejecting a result does not prevent those calls. Structured extraction and final chunking have not run yet.
 
 This is intentionally strict. Validators exist to catch results that are fundamentally wrong
 (empty text, garbled output, suspiciously short content) before downstream systems consume
@@ -181,55 +230,24 @@ You register validators through the plugin system. See [Plugin System](/concepts
 
 ---
 
-## 7. Quality Scoring + Chunking
+## 8. Structured Extraction + Chunking
 
-These two steps run after validation.
+These steps run after validation. Structured extraction with an LLM runs first, then the output format is applied, and
+chunking runs last so that it sees the final text.
 
-**Quality scoring** is optional. When `enable_quality_processing=True`, Xberg analyzes the retained text and assigns a
-cleanliness/readability score between 0.0 and 1.0. The score penalizes OCR artifacts, embedded script/style noise, and
-navigation chrome; it rewards sentence and paragraph structure, multiple paragraphs, and punctuation, with an
-optional metadata bonus. It is not a completeness or recall score: clean text can score highly even when other content
-was omitted. When OCR ran and recognized at least 20 words, the score is additionally capped at the recognition
-confidence OCR itself reported for that text, so a page OCR had little confidence in cannot score as clean purely
-because the characters happened to be well formed. The result is stored in `result.quality_score`; inspect
-`result.processing_warnings` separately for known degraded or partial extraction.
-
-**Chunking** is also optional. When you provide a `ChunkingConfig`, the extracted text is split into overlapping fragments with configurable maximum size and overlap. Each chunk records its start and end offset relative to the original text.
+**Chunking** is also optional. When you provide a `ChunkingConfig`, the extracted text is split into overlapping fragments with configurable maximum size and overlap. Each chunk records its start and end byte offsets in the text.
 
 ```python title="chunking_config.py"
 config = ExtractionConfig(
     chunking=ChunkingConfig(max_size=1000, overlap=100)
 )
-# result.chunks → list of Chunk objects with .text, .start_offset, .end_offset
+# result.chunks → list of Chunk objects with .content, .metadata.byte_start, .metadata.byte_end
 ```
 
 Chunking is designed for RAG (Retrieval-Augmented Generation) pipelines. The overlap ensures that context at chunk boundaries isn't lost when chunks are embedded and retrieved independently.
 
----
-
-## 8. Post-Processors
-
-Post-processors are the final transformation step. They receive the `ExtractedDocument` and can modify it in any way: clean up text, extract entities, redact sensitive content, reformat output, or add custom metadata.
-
-Post-processors run in three ordered stages so you can control what happens first:
-
-| Stage      | Purpose               | Examples                                                            |
-| ---------- | --------------------- | ------------------------------------------------------------------- |
-| **Early**  | Raw text cleanup      | Strip control characters, fix encoding issues, normalize whitespace |
-| **Middle** | Content analysis      | NER, summarisation, translation, page classification, image captioning, QR-code detection |
-| **Late**   | Final transformations | Output formatting, [redaction & anonymisation](/guides/redaction/) |
-
-The seven OSS v5 enrichment processors all register through the shared `register_builtin()` umbrella (`crates/xberg/src/plugins/processor/builtin/mod.rs`) behind their feature gates: `ner`, `redaction`, `summarization`, `translation`, `classification`, `captioning`, `qr-codes`. Each is feature-gated and registered only when its Cargo feature is active.
-
-An important design choice: **post-processor errors do not fail the extraction.** If a
-post-processor throws an exception, the error is logged and the pipeline continues with the
-result as-is. This means a buggy post-processor can't take down your extraction pipeline.
-
-Redaction runs Late by design: it must see the populated `entities`, `summary`,
-`translation`, and `page_classifications` fields so it can rewrite their textual content
-before the result leaves Xberg. The original pre-redaction text is dropped at the end
-of the pipeline; only `ExtractedDocument.redaction_report` carries byte offsets back into
-the original.
+A Middle or Late post-processor that reads chunks gets a provisional set, built before the Middle stage. The final
+chunking step replaces it.
 
 ---
 
@@ -243,7 +261,7 @@ Each final `ExtractedDocument` returned in `ExtractionResult.results` contains:
 - **`metadata`** — format-specific metadata (author, title, creation date, page count, etc.)
 - **`chunks`** — optional list of text chunks with offsets (if chunking was configured)
 - **`quality_score`** — optional quality assessment (if quality processing was enabled)
-- **Processing history** — a trace of which stages ran, useful for debugging
+- **`processing_warnings`** — stages that failed or returned a partial result
 
 ---
 
@@ -256,8 +274,9 @@ fix, be resilient for things that are beyond their control.
 | ----------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | MIME detection    | `UnsupportedFormat`                                       | Pipeline stops. The file type isn't supported.                                       |
 | Format extraction | `ParsingError`                                            | Pipeline stops. The file is corrupt or the format couldn't be parsed.                |
+| Post-processors   | Error under `FailurePolicy::Warn` (default)               | Recorded in `processing_warnings`. Pipeline continues.                               |
+| Post-processors   | Error under `FailurePolicy::Fatal` (built-in redaction)   | Pipeline stops. The extraction fails with that error.                                |
 | Validators        | `ValidationError`                                         | Pipeline stops. The result didn't meet your defined requirements.                    |
-| Post-processors   | Non-fatal processor error                                 | Error is logged. Pipeline continues. Result is returned without that transformation. |
 | System            | I/O failure, out-of-memory, or other system-level failure | Always propagated. These indicate infrastructure problems.                           |
 
 For the complete error taxonomy, see [Error Handling](/reference/errors/).

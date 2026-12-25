@@ -6,11 +6,14 @@ use crate::Result;
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::ExtractionConfig;
 use crate::extraction::office_metadata;
-use crate::extractors::security::SecurityBudget;
+use crate::extraction::package::Package;
+use crate::extractors::frontmatter_utils::{set_created_date, set_modified_date};
+use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::internal::{InternalDocument, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE};
 use crate::types::internal_builder::InternalDocumentBuilder;
+use crate::types::metadata_keys;
 use crate::types::{
     DocxMetadata, FormatMetadata, GridCell, Metadata, PageBoundary, PageContent, PageInfo, PageStructure, PageUnitType,
     Table, TableGrid,
@@ -108,7 +111,7 @@ fn build_internal_document(
     hyperlinks: &crate::extraction::docx::parser::BodyHyperlinks,
     inject_placeholders: bool,
     tables: &[Table],
-    annotations: &mut [crate::rendering::table_math::EncodedCellAnnotations],
+    annotations: &mut [Vec<crate::types::TableCellAnnotation>],
 ) -> InternalDocument {
     use crate::types::document_structure::ContentLayer;
     use crate::types::extraction::BoundingBox;
@@ -627,7 +630,7 @@ fn push_docx_table(
     builder: &mut InternalDocumentBuilder,
     table: &crate::extraction::docx::parser::Table,
     cells: &[Vec<String>],
-    annotations: crate::rendering::table_math::EncodedCellAnnotations,
+    annotations: Vec<crate::types::TableCellAnnotation>,
     cell_styles: &[crate::types::TableCellStyle],
     columns: Option<Vec<String>>,
     page: Option<u32>,
@@ -1007,6 +1010,8 @@ type DocxParseResult = (
     // 1-based page number per drawing, index-aligned with the drawings vec. ~keep
     Vec<usize>,
     AHashMap<String, String>,
+    // Images of headers, footers and notes.
+    Vec<crate::extraction::docx::parser::PartImage>,
     InternalDocument,
 );
 
@@ -1077,6 +1082,7 @@ fn parse_docx_core(
     let drawing_page_nums = doc.drawing_page_numbers();
     let drawings = std::mem::take(&mut doc.drawings);
     let image_rels = std::mem::take(&mut doc.image_relationships);
+    let part_images = std::mem::take(&mut doc.part_images);
     check_cancelled(cancel)?;
     Ok((
         text,
@@ -1085,8 +1091,139 @@ fn parse_docx_core(
         drawings,
         drawing_page_nums,
         image_rels,
+        part_images,
         internal_doc,
     ))
+}
+
+/// The parsed properties part `name`: the default when the package has none, `None` when it
+/// cannot be read or parsed. A part over a security limit is an error.
+fn read_properties<R: std::io::Read + std::io::Seek, T: Default>(
+    package: &mut Package<R>,
+    name: &str,
+    parse: fn(&str) -> crate::error::Result<T>,
+) -> crate::error::Result<Option<T>> {
+    match package.read_member_to_string(name) {
+        Ok(Some(xml)) => Ok(parse(&xml).ok()),
+        Ok(None) => Ok(Some(T::default())),
+        Err(error @ crate::error::XbergError::Security { .. }) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Where one drawing sits among the extracted images.
+struct DrawingPlacement {
+    source_path: Option<String>,
+    image_index: u32,
+    page_number: Option<u32>,
+}
+
+/// The bytes of the image in the package `member`, read once however many drawings show it and
+/// shared between them. `None` when it is missing, too large or larger than it declares.
+fn read_image_member<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    member: &str,
+    read_members: &mut AHashMap<String, Option<Bytes>>,
+    limits: &SecurityLimits,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
+) -> Option<Bytes> {
+    if let Some(image_data) = read_members.get(member) {
+        return image_data.clone();
+    }
+    let mut image_data = None;
+    if let Ok(mut file) = archive.by_name(member) {
+        if file.size() > limits.max_content_size as u64 {
+            crate::core::diagnostics::push_warning(
+                warnings,
+                "docx",
+                format!("{member} is larger than the configured max_content_size; the image was not read"),
+            );
+            read_members.insert(member.to_string(), None);
+            return None;
+        }
+        // `file.size()` is the ZIP central directory's *declared* uncompressed size,
+        // which the archive's author chooses freely; the `zip` crate puts no `Take` on
+        // the decompressed side, so a member forging a small declared size while
+        // carrying a large deflate stream inflates without bound here. Bound the read
+        // by the declared size (already checked against `max_content_size` above)
+        // and drop any member that yields more bytes than it declared.
+        // GHSA-85w9-wqcq-x48r. ~keep
+        let declared_size = file.size();
+        let mut data = Vec::with_capacity(usize::try_from(declared_size).unwrap_or(0));
+        let mut bounded = std::io::Read::take(&mut file, declared_size.saturating_add(1));
+        if std::io::Read::read_to_end(&mut bounded, &mut data).is_ok()
+            && u64::try_from(data.len()).unwrap_or(u64::MAX) <= declared_size
+        {
+            image_data = Some(Bytes::from(data));
+        }
+    }
+    read_members.insert(member.to_string(), image_data.clone());
+    image_data
+}
+
+/// The extracted form of one drawing, reading its image from the package `member` when given.
+fn drawing_image<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    drawing: &crate::extraction::docx::drawing::Drawing,
+    placement: DrawingPlacement,
+    member: Option<&str>,
+    read_members: &mut AHashMap<String, Option<Bytes>>,
+    limits: &SecurityLimits,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
+) -> ExtractedImage {
+    let DrawingPlacement {
+        source_path,
+        image_index,
+        page_number,
+    } = placement;
+    let image_data = member.and_then(|member| read_image_member(archive, member, read_members, limits, warnings));
+
+    let (data, format, width, height) = if let Some(data) = image_data {
+        let format = crate::extraction::image_format::detect_image_format(&data);
+        let emus_per_px = crate::extraction::docx::EMUS_PER_PIXEL_96DPI;
+        let (w, h) = drawing
+            .extent
+            .as_ref()
+            .map(|e| {
+                (
+                    Some(u32::try_from(e.cx.max(0) / emus_per_px).unwrap_or(0)),
+                    Some(u32::try_from(e.cy.max(0) / emus_per_px).unwrap_or(0)),
+                )
+            })
+            .unwrap_or((None, None));
+        (data, format, w, h)
+    } else {
+        let format = source_path
+            .as_ref()
+            .and_then(|p| p.rsplit('.').next())
+            .map(|ext| Cow::Owned(ext.to_lowercase()))
+            .unwrap_or(Cow::Borrowed("png"));
+        (Bytes::new(), format, None, None)
+    };
+
+    let (image_kind, kind_confidence) =
+        crate::extraction::image_kind::classify_extracted(&data, format.as_ref(), width, height, limits);
+
+    ExtractedImage {
+        data,
+        format,
+        image_index,
+        page_number,
+        width,
+        height,
+        colorspace: None,
+        bits_per_component: None,
+        is_mask: false,
+        description: drawing_alt_text(drawing),
+        ocr_result: None,
+        bounding_box: None,
+        source_path,
+        image_kind: Some(image_kind),
+        kind_confidence: Some(kind_confidence),
+        cluster_id: None,
+        caption: None,
+        qr_codes: None,
+    }
 }
 
 impl Plugin for DocxExtractor {
@@ -1104,14 +1241,6 @@ impl Plugin for DocxExtractor {
 
     fn shutdown(&self) -> Result<()> {
         Ok(())
-    }
-
-    fn description(&self) -> &str {
-        "High-performance DOCX text extraction with metadata support"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
     }
 }
 
@@ -1168,7 +1297,7 @@ fn convert_docx_table(
     doc: &crate::extraction::docx::parser::Document,
     docx_table: &crate::extraction::docx::parser::Table,
     page_number: u32,
-) -> (Table, crate::rendering::table_math::EncodedCellAnnotations) {
+) -> (Table, Vec<crate::types::TableCellAnnotation>) {
     // Same grid as the element builder's Table arm above, and the same reason: a
     // gridSpan/vMerge cell must appear once, not cloned per covered column/row
     // (xberg-io/xberg#1549). ~keep
@@ -1200,7 +1329,7 @@ impl DocxExtractor {
     ) -> Result<InternalDocument> {
         tracing::debug!("extract_docx: starting");
 
-        let cancel = config.cancel_token.as_ref();
+        let cancel = config.runtime.cancel_token.as_ref();
         check_cancelled(cancel)?;
         let output_format = if config.images.as_ref().is_some_and(|i| i.extract_images) {
             crate::core::config::OutputFormat::Markdown
@@ -1215,7 +1344,7 @@ impl DocxExtractor {
         // parsed document feeds (text, markdown, elements, pages) agrees on them.
         let parse_options =
             crate::extraction::docx::parser::ParseOptions::from_content_filter(config.content_filter.as_ref());
-        let (text, tables, page_boundaries, drawings, drawing_page_nums, image_rels, mut internal_doc) = {
+        let (text, tables, page_boundaries, drawings, drawing_page_nums, image_rels, part_images, mut internal_doc) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
                 let parse_content = content.clone();
@@ -1257,33 +1386,29 @@ impl DocxExtractor {
         };
 
         check_cancelled(cancel)?;
-        let open_archive = |content: Bytes| {
-            zip::ZipArchive::new(Cursor::new(content))
-                .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))
+        // A second, independent open of the bytes `parse_docx_core` read: it is checked against
+        // the same limits here rather than relying on the order of the two.
+        let open_package = |content: Bytes, limits: &crate::extractors::security::SecurityLimits| {
+            Package::open(Cursor::new(content), limits)
         };
-        let mut archive = {
+        let mut package = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if crate::core::batch_mode::is_batch_mode()
                 && let Some(runtime) = crate::core::runtime::current_global_runtime()
             {
-                let archive_content = content.clone();
-                crate::core::runtime::run_blocking(&runtime, cancel, move |_| open_archive(archive_content)).await?
+                let package_content = content.clone();
+                let package_limits = limits.clone();
+                crate::core::runtime::run_blocking(&runtime, cancel, move |_| {
+                    open_package(package_content, &package_limits)
+                })
+                .await?
             } else {
-                open_archive(content.clone())?
+                open_package(content.clone(), &limits)?
             }
 
             #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-            open_archive(content.clone())?
+            open_package(content.clone(), &limits)?
         };
-        // A second, independent open of the same bytes `parse_docx_core` already
-        // validated -- but that validation lives on the other archive handle, so relying
-        // on it here would be relying on execution order rather than on this call site
-        // being checked. One call covers both: `validate_archive_security` now runs the
-        // entry-count and size checks AND delegates the compression-ratio check to
-        // `ZipBombValidator`, so this handle gets exactly what the parsing open gets.
-        crate::extraction::docx::parser::validate_archive_security(&mut archive, &limits).map_err(|e| {
-            crate::error::XbergError::parsing(format!("DOCX metadata archive validation failed: {}", e))
-        })?;
 
         let mut metadata_map = AHashMap::new();
         let mut parsed_keywords: Option<Vec<String>> = None;
@@ -1291,19 +1416,32 @@ impl DocxExtractor {
         let mut docx_app_properties = None;
         let mut docx_custom_properties: Option<std::collections::HashMap<String, serde_json::Value>> = None;
 
-        if let Ok(core) = office_metadata::extract_core_properties(&mut archive) {
+        if let Some(core) = read_properties(
+            &mut package,
+            "docProps/core.xml",
+            office_metadata::parse_core_properties,
+        )? {
             if let Some(ref title) = core.title {
-                metadata_map.insert(Cow::Borrowed("title"), serde_json::Value::String(title.clone()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::TITLE),
+                    serde_json::Value::String(title.clone()),
+                );
             }
             if let Some(ref creator) = core.creator {
                 metadata_map.insert(
-                    Cow::Borrowed("authors"),
+                    Cow::Borrowed(metadata_keys::AUTHORS),
                     serde_json::Value::Array(vec![serde_json::Value::String(creator.clone())]),
                 );
-                metadata_map.insert(Cow::Borrowed("created_by"), serde_json::Value::String(creator.clone()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::CREATED_BY),
+                    serde_json::Value::String(creator.clone()),
+                );
             }
             if let Some(ref subject) = core.subject {
-                metadata_map.insert(Cow::Borrowed("subject"), serde_json::Value::String(subject.clone()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::SUBJECT),
+                    serde_json::Value::String(subject.clone()),
+                );
             }
             if let Some(ref keywords) = core.keywords {
                 parsed_keywords = Some(
@@ -1316,80 +1454,111 @@ impl DocxExtractor {
             }
             if let Some(ref description) = core.description {
                 metadata_map.insert(
-                    Cow::Borrowed("description"),
+                    Cow::Borrowed(metadata_keys::DESCRIPTION),
                     serde_json::Value::String(description.clone()),
                 );
             }
             if let Some(ref modified_by) = core.last_modified_by {
                 metadata_map.insert(
-                    Cow::Borrowed("modified_by"),
+                    Cow::Borrowed(metadata_keys::MODIFIED_BY),
                     serde_json::Value::String(modified_by.clone()),
                 );
             }
             if let Some(ref created) = core.created {
-                metadata_map.insert(Cow::Borrowed("created_at"), serde_json::Value::String(created.clone()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::CREATED_AT),
+                    serde_json::Value::String(created.clone()),
+                );
             }
             if let Some(ref modified) = core.modified {
                 metadata_map.insert(
-                    Cow::Borrowed("modified_at"),
+                    Cow::Borrowed(metadata_keys::MODIFIED_AT),
                     serde_json::Value::String(modified.clone()),
                 );
             }
             if let Some(ref revision) = core.revision {
-                metadata_map.insert(Cow::Borrowed("revision"), serde_json::Value::String(revision.clone()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::REVISION),
+                    serde_json::Value::String(revision.clone()),
+                );
             }
             if let Some(ref category) = core.category {
-                metadata_map.insert(Cow::Borrowed("category"), serde_json::Value::String(category.clone()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::CATEGORY),
+                    serde_json::Value::String(category.clone()),
+                );
             }
             if let Some(ref content_status) = core.content_status {
                 metadata_map.insert(
-                    Cow::Borrowed("content_status"),
+                    Cow::Borrowed(metadata_keys::CONTENT_STATUS),
                     serde_json::Value::String(content_status.clone()),
                 );
             }
             if let Some(ref language) = core.language {
-                metadata_map.insert(Cow::Borrowed("language"), serde_json::Value::String(language.clone()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::LANGUAGE),
+                    serde_json::Value::String(language.clone()),
+                );
             }
             docx_core_properties = Some(core);
         }
 
-        if let Ok(app) = office_metadata::extract_docx_app_properties(&mut archive) {
+        if let Some(app) = read_properties(
+            &mut package,
+            "docProps/app.xml",
+            office_metadata::parse_docx_app_properties,
+        )? {
             if let Some(pages) = app.pages {
-                metadata_map.insert(Cow::Borrowed("page_count"), serde_json::Value::Number(pages.into()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::PAGE_COUNT),
+                    serde_json::Value::Number(pages.into()),
+                );
             }
             if let Some(words) = app.words {
-                metadata_map.insert(Cow::Borrowed("word_count"), serde_json::Value::Number(words.into()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::WORD_COUNT),
+                    serde_json::Value::Number(words.into()),
+                );
             }
             if let Some(chars) = app.characters {
                 metadata_map.insert(
-                    Cow::Borrowed("character_count"),
+                    Cow::Borrowed(metadata_keys::CHARACTER_COUNT),
                     serde_json::Value::Number(chars.into()),
                 );
             }
             if let Some(lines) = app.lines {
-                metadata_map.insert(Cow::Borrowed("line_count"), serde_json::Value::Number(lines.into()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::LINE_COUNT),
+                    serde_json::Value::Number(lines.into()),
+                );
             }
             if let Some(paragraphs) = app.paragraphs {
                 metadata_map.insert(
-                    Cow::Borrowed("paragraph_count"),
+                    Cow::Borrowed(metadata_keys::PARAGRAPH_COUNT),
                     serde_json::Value::Number(paragraphs.into()),
                 );
             }
             if let Some(ref template) = app.template {
-                metadata_map.insert(Cow::Borrowed("template"), serde_json::Value::String(template.clone()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::TEMPLATE),
+                    serde_json::Value::String(template.clone()),
+                );
             }
             if let Some(ref company) = app.company {
-                metadata_map.insert(Cow::Borrowed("company"), serde_json::Value::String(company.clone()));
+                metadata_map.insert(
+                    Cow::Borrowed(metadata_keys::COMPANY),
+                    serde_json::Value::String(company.clone()),
+                );
             }
             if let Some(time) = app.total_time {
                 metadata_map.insert(
-                    Cow::Borrowed("total_editing_time_minutes"),
+                    Cow::Borrowed(metadata_keys::TOTAL_EDITING_TIME_MINUTES),
                     serde_json::Value::Number(time.into()),
                 );
             }
             if let Some(ref application) = app.application {
                 metadata_map.insert(
-                    Cow::Borrowed("application"),
+                    Cow::Borrowed(metadata_keys::APPLICATION),
                     serde_json::Value::String(application.clone()),
                 );
             }
@@ -1410,9 +1579,16 @@ impl DocxExtractor {
             docx_app_properties = Some(app);
         }
 
-        if let Ok(custom) = office_metadata::extract_custom_properties(&mut archive) {
+        if let Some(custom) = read_properties(
+            &mut package,
+            "docProps/custom.xml",
+            office_metadata::parse_custom_properties,
+        )? {
             for (key, value) in &custom {
-                metadata_map.insert(Cow::Owned(format!("custom_{}", key)), value.clone());
+                metadata_map.insert(
+                    Cow::Owned([metadata_keys::CUSTOM_PREFIX, key.as_str()].concat()),
+                    value.clone(),
+                );
             }
             docx_custom_properties = Some(custom);
         }
@@ -1444,101 +1620,66 @@ impl DocxExtractor {
 
         let extract_image_data = config.needs_image_data();
         let mut extracted_images = Vec::with_capacity(drawings.len());
+        // Package members already listed, so that a header, footer or note adds each other
+        // member once.
+        let mut listed_members = ahash::AHashSet::new();
+        let mut read_members = AHashMap::new();
         for (idx, drawing) in drawings.iter().enumerate() {
-            let description = drawing_alt_text(drawing);
             let source_path = drawing.image_ref.as_ref().and_then(|rid| image_rels.get(rid)).cloned();
-
-            let mut image_data = None;
-            if extract_image_data
-                && let Some(ref rid) = drawing.image_ref
-                && let Some(target) = image_rels.get(rid)
-                // Relationships in `word/_rels/document.xml.rels` resolve relative to
-                // `word/`. An in-bounds `..` (e.g. `../media/image1.png`, the normal shape
-                // for an image that lives at the package root) is legitimate and must
-                // resolve; only a `..` that pops past the package root is rejected. A
-                // leading `/` re-roots to the package root, same as before.
-                && let Ok(zip_path) = crate::extractors::security::resolve_container_entry("word", target)
-                && let Ok(mut file) = archive.by_name(&zip_path)
-                && file.size() <= crate::extraction::docx::MAX_IMAGE_FILE_SIZE
-            {
-                // `file.size()` is the ZIP central directory's *declared* uncompressed size,
-                // which the archive's author chooses freely; the `zip` crate puts no `Take` on
-                // the decompressed side, so a member forging a small declared size while
-                // carrying a large deflate stream inflates without bound here. Bound the read
-                // by the declared size (already checked against `MAX_IMAGE_FILE_SIZE` above)
-                // and drop any member that yields more bytes than it declared.
-                // GHSA-85w9-wqcq-x48r. ~keep
-                let declared_size = file.size();
-                let mut data = Vec::with_capacity(usize::try_from(declared_size).unwrap_or(0));
-                let mut bounded = std::io::Read::take(&mut file, declared_size.saturating_add(1));
-                if std::io::Read::read_to_end(&mut bounded, &mut data).is_ok()
-                    && u64::try_from(data.len()).unwrap_or(u64::MAX) <= declared_size
-                {
-                    image_data = Some(data);
-                }
-            }
-
-            let (data, format, width, height) = if let Some(data) = image_data {
-                let format = crate::extraction::image_format::detect_image_format(&data);
-                let emus_per_px = crate::extraction::docx::EMUS_PER_PIXEL_96DPI;
-                let (w, h) = drawing
-                    .extent
-                    .as_ref()
-                    .map(|e| {
-                        (
-                            Some(u32::try_from(e.cx.max(0) / emus_per_px).unwrap_or(0)),
-                            Some(u32::try_from(e.cy.max(0) / emus_per_px).unwrap_or(0)),
-                        )
-                    })
-                    .unwrap_or((None, None));
-                (Bytes::from(data), format, w, h)
-            } else {
-                let format = source_path
-                    .as_ref()
-                    .and_then(|p| p.rsplit('.').next())
-                    .map(|ext| Cow::Owned(ext.to_lowercase()))
-                    .unwrap_or(Cow::Borrowed("png"));
-                (Bytes::new(), format, None, None)
-            };
-
+            // Relationships in `word/_rels/document.xml.rels` resolve relative to `word/`. An
+            // in-bounds `..` (e.g. `../media/image1.png`, the normal shape for an image that
+            // lives at the package root) is legitimate and must resolve; only a `..` that pops
+            // past the package root is rejected. A leading `/` re-roots to the package root.
+            let member = source_path
+                .as_deref()
+                .and_then(|target| crate::extractors::security::resolve_container_entry("word", target).ok());
             // Taken from the parsed element list, not by searching rendered markdown for a
             // placeholder: `to_markdown` renders every drawing to the same `![alt](image)`
             // target, so the per-image key this used to look for never existed and every image
             // fell through to page 1 (GH#1546). The element walk is also independent of
             // `inject_placeholders`, which suppresses those placeholders entirely. ~keep
             let page_number = Some(drawing_page_nums.get(idx).copied().unwrap_or(1) as u32);
-
-            let (image_kind, kind_confidence) =
-                crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                    bytes: &data,
-                    format: format.as_ref(),
-                    width,
-                    height,
-                    colorspace: None,
-                    bits_per_component: None,
-                    is_mask: false,
-                });
-
-            extracted_images.push(ExtractedImage {
-                data,
-                format,
-                image_index: idx as u32,
-                page_number,
-                width,
-                height,
-                colorspace: None,
-                bits_per_component: None,
-                is_mask: false,
-                description,
-                ocr_result: None,
-                bounding_box: None,
-                source_path,
-                image_kind: Some(image_kind),
-                kind_confidence: Some(kind_confidence),
-                cluster_id: None,
-                caption: None,
-                qr_codes: None,
+            extracted_images.push(drawing_image(
+                package.archive_mut(),
+                drawing,
+                DrawingPlacement {
+                    source_path,
+                    image_index: idx as u32,
+                    page_number,
+                },
+                member.as_deref().filter(|_| extract_image_data),
+                &mut read_members,
+                &limits,
+                &mut internal_doc.processing_warnings,
+            ));
+            listed_members.extend(member);
+        }
+        // Headers and footers repeat over pages and notes have no page of their own.
+        use crate::extraction::docx::parser::PartOrigin;
+        for image in part_images {
+            // An image goes with its header or footer: a filter that drops the text drops it too.
+            let filtered_out = config.content_filter.as_ref().is_some_and(|filter| match image.origin {
+                PartOrigin::Header => !filter.include_headers,
+                PartOrigin::Footer => !filter.include_footers,
+                PartOrigin::Note(..) => false,
             });
+            if filtered_out || !listed_members.insert(image.path.clone()) {
+                continue;
+            }
+            let image_index = extracted_images.len() as u32;
+            extracted_images.push(drawing_image(
+                package.archive_mut(),
+                &image.drawing,
+                DrawingPlacement {
+                    source_path: Some(image.target),
+                    image_index,
+                    page_number: None,
+                },
+                extract_image_data.then_some(image.path.as_str()),
+                &mut read_members,
+                &limits,
+                &mut internal_doc.processing_warnings,
+            ));
         }
 
         let page_contents = {
@@ -1615,7 +1756,13 @@ impl DocxExtractor {
                     page_number: 1,
                     content: text,
                     tables: arc_tables,
-                    image_indices: (0..extracted_images.len() as u32).collect(),
+                    // As on the paged path, an image without a page is listed on none.
+                    image_indices: extracted_images
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, image)| image.page_number.is_some())
+                        .map(|(index, _)| index as u32)
+                        .collect(),
                     image_preprocessing: None,
                     hierarchy: None,
                     is_blank: Some(is_blank),
@@ -1633,29 +1780,32 @@ impl DocxExtractor {
         internal_doc.prebuilt_pages = page_contents;
 
         let meta_title: Option<String> = metadata_map
-            .remove(&Cow::Borrowed("title"))
+            .remove(&Cow::Borrowed(metadata_keys::TITLE))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
         let meta_subject: Option<String> = metadata_map
-            .remove(&Cow::Borrowed("subject"))
+            .remove(&Cow::Borrowed(metadata_keys::SUBJECT))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let meta_authors: Option<Vec<String>> = metadata_map.remove(&Cow::Borrowed("authors")).and_then(|v| {
-            v.as_array()
-                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-        });
+        let meta_authors: Option<Vec<String>> =
+            metadata_map
+                .remove(&Cow::Borrowed(metadata_keys::AUTHORS))
+                .and_then(|v| {
+                    v.as_array()
+                        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                });
         let meta_created_by = metadata_map
-            .remove(&Cow::Borrowed("created_by"))
+            .remove(&Cow::Borrowed(metadata_keys::CREATED_BY))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
         let meta_modified_by = metadata_map
-            .remove(&Cow::Borrowed("modified_by"))
+            .remove(&Cow::Borrowed(metadata_keys::MODIFIED_BY))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
         let meta_created_at = metadata_map
-            .remove(&Cow::Borrowed("created_at"))
+            .remove(&Cow::Borrowed(metadata_keys::CREATED_AT))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
         let meta_modified_at = metadata_map
-            .remove(&Cow::Borrowed("modified_at"))
+            .remove(&Cow::Borrowed(metadata_keys::MODIFIED_AT))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
         let meta_language = metadata_map
-            .remove(&Cow::Borrowed("language"))
+            .remove(&Cow::Borrowed(metadata_keys::LANGUAGE))
             .and_then(|v| v.as_str().map(|s| s.to_string()));
 
         internal_doc.metadata = Metadata {
@@ -1664,8 +1814,6 @@ impl DocxExtractor {
             authors: meta_authors,
             keywords: parsed_keywords,
             language: meta_language,
-            created_at: meta_created_at,
-            modified_at: meta_modified_at,
             created_by: meta_created_by,
             modified_by: meta_modified_by,
             pages: page_structure,
@@ -1677,6 +1825,12 @@ impl DocxExtractor {
             additional: metadata_map,
             ..Default::default()
         };
+        if let Some(raw) = &meta_created_at {
+            set_created_date(&mut internal_doc.metadata, raw);
+        }
+        if let Some(raw) = &meta_modified_at {
+            set_modified_date(&mut internal_doc.metadata, raw);
+        }
 
         if let Some(ref filter) = config.content_filter {
             internal_doc.apply_furniture_filter(filter);
@@ -1714,7 +1868,7 @@ impl InternalDocumentExtractor for DocxExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        check_cancelled(config.cancel_token.as_ref())?;
+        check_cancelled(config.runtime.cancel_token.as_ref())?;
         self.extract_owned(crate::core::io::owned_or_copy(None, content), mime_type, config)
             .await
     }
@@ -1725,7 +1879,7 @@ impl InternalDocumentExtractor for DocxExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        check_cancelled(config.cancel_token.as_ref())?;
+        check_cancelled(config.runtime.cancel_token.as_ref())?;
         self.extract_owned(content, mime_type, config).await
     }
 
@@ -1733,7 +1887,7 @@ impl InternalDocumentExtractor for DocxExtractor {
     #[cfg_attr(feature = "otel", tracing::instrument(
         skip(self, path, config),
         fields(
-            extractor.name = self.name(),
+            { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
         )
     ))]
     async fn extract_path(
@@ -1742,14 +1896,13 @@ impl InternalDocumentExtractor for DocxExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let content = open_shared(path, config.cancel_token.as_ref()).await?;
+        let content = open_shared(path, config.runtime.cancel_token.as_ref()).await?;
         self.extract_owned(content, mime_type, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
         &[
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/docx",
             "application/vnd.ms-word.document.macroEnabled.12",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
             "application/vnd.ms-word.template.macroEnabled.12",
@@ -1779,7 +1932,7 @@ mod tests {
         assert_eq!(extractor.name(), "docx-extractor");
         assert_eq!(extractor.version(), env!("CARGO_PKG_VERSION"));
         assert_eq!(extractor.priority(), 50);
-        assert_eq!(extractor.supported_mime_types().len(), 5);
+        assert_eq!(extractor.supported_mime_types().len(), 4);
     }
 
     #[tokio::test]
@@ -1904,6 +2057,405 @@ mod tests {
             unstyled.cell_styles.is_empty(),
             "a table with no styled cells must not gain entries"
         );
+    }
+
+    /// A DOCX ZIP holding exactly the given parts.
+    fn docx_package(parts: &[(&str, &str)]) -> Vec<u8> {
+        let parts: Vec<(&str, &[u8])> = parts
+            .iter()
+            .map(|(path, content)| (*path, content.as_bytes()))
+            .collect();
+        docx_package_of_bytes(&parts)
+    }
+
+    #[test]
+    fn should_share_the_bytes_of_an_image_member_read_twice() {
+        let package = docx_package_of_bytes(&[("word/media/image1.png", b"image".as_slice())]);
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(package)).expect("archive");
+        let mut read_members = AHashMap::new();
+        let limits = SecurityLimits::default();
+        let mut warnings = Vec::new();
+        let mut read = || {
+            read_image_member(
+                &mut archive,
+                "word/media/image1.png",
+                &mut read_members,
+                &limits,
+                &mut warnings,
+            )
+        };
+
+        let first = read().expect("member");
+        let second = read().expect("member");
+
+        assert_eq!(first.as_ref(), b"image");
+        assert_eq!(first.as_ptr(), second.as_ptr());
+    }
+
+    fn docx_package_of_bytes(parts: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options: zip::write::FileOptions<()> = zip::write::FileOptions::default();
+        for (path, content) in parts {
+            zip.start_file(*path, options).unwrap();
+            zip.write_all(content).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    const PART_NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#;
+
+    /// A paragraph holding one picture, described by `alt`, whose image is the relationship `id`.
+    fn picture_paragraph(id: &str, alt: &str) -> String {
+        format!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="9525" cy="9525"/><wp:docPr id="1" name="Picture 1" descr="{alt}"/><a:graphic><a:graphicData><a:blip r:embed="{id}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#
+        )
+    }
+
+    fn rels_part(relationships: &[(&str, &str, &str)]) -> String {
+        let entries: String = relationships
+            .iter()
+            .map(|(id, kind, target)| format!(r#"<Relationship Id="{id}" Type="{REL_NS}/{kind}" Target="{target}"/>"#))
+            .collect();
+        format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{entries}</Relationships>"#
+        )
+    }
+
+    async fn extract_with_images(data: &[u8]) -> InternalDocument {
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::extraction::ImageExtractionConfig {
+                extract_images: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        DocxExtractor::new()
+            .extract_content(data, DOCX_MIME, &config)
+            .await
+            .unwrap()
+    }
+
+    fn warning_messages(document: &InternalDocument) -> Vec<&str> {
+        document
+            .processing_warnings
+            .iter()
+            .map(|warning| &*warning.message)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_external_image_is_not_read_and_warns_once() {
+        let document = format!(
+            "<w:document {PART_NS}><w:body>{}{}</w:body></w:document>",
+            picture_paragraph("rId1", "first"),
+            picture_paragraph("rId1", "second")
+        );
+        let rels = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{REL_NS}/image" Target="media/image1.png" TargetMode="External"/></Relationships>"#
+        );
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/_rels/document.xml.rels", &rels),
+            // A member the target would name if it were taken for a package path.
+            ("word/media/image1.png", "not to be read"),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        assert_eq!(extracted.images.len(), 2);
+        for image in &extracted.images {
+            assert!(image.data.is_empty());
+            assert_eq!(image.source_path, None);
+        }
+        assert_eq!(
+            warning_messages(&extracted),
+            vec!["A drawing links an image outside the document; the image was not read"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_malformed_styles_part_keeps_the_text_and_warns_once() {
+        let document =
+            format!("<w:document {PART_NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>");
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/styles.xml", "<w:styles xmlns:w=\"urn:w\"><w:style"),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        let texts: Vec<&str> = extracted.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, vec!["Body"]);
+        let warnings = warning_messages(&extracted);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("word/styles.xml could not be read; styles were ignored: "),
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_malformed_relationships_part_warns_once() {
+        let document =
+            format!("<w:document {PART_NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>");
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            (
+                "word/_rels/document.xml.rels",
+                "<Relationships><Relationship Id=\"rId1\"",
+            ),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        let warnings = warning_messages(&extracted);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("word/_rels/document.xml.rels is not well-formed"),
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_comments_part_keeps_the_text_and_warns_once() {
+        let document =
+            format!("<w:document {PART_NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>");
+        let data = docx_package_of_bytes(&[
+            ("word/document.xml", document.as_bytes()),
+            // Not UTF-8, so the member cannot be read as XML text.
+            ("word/comments.xml", &[b'<', 0xC3, 0x28]),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        let texts: Vec<&str> = extracted.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, vec!["Body"]);
+        assert_eq!(
+            warning_messages(&extracted),
+            vec!["word/comments.xml could not be read; it was ignored"]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_malformed_settings_part_keeps_the_text_and_warns_once() {
+        let document =
+            format!("<w:document {PART_NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p></w:body></w:document>");
+        let settings = format!("<w:settings {PART_NS}><w:zoom></w:settings>");
+        let data = docx_package(&[("word/document.xml", &document), ("word/settings.xml", &settings)]);
+
+        let extracted = extract_with_images(&data).await;
+
+        let texts: Vec<&str> = extracted.elements.iter().map(|element| element.text.as_str()).collect();
+        assert_eq!(texts, vec!["Body"]);
+        let warnings = warning_messages(&extracted);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("word/settings.xml is not well-formed; its settings were ignored: "),
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn header_and_footer_images_follow_the_content_filter() {
+        use crate::core::config::ContentFilterConfig;
+        let document = format!(
+            r#"<w:document {PART_NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:footerReference w:type="default" r:id="rId2"/></w:sectPr></w:body></w:document>"#
+        );
+        let document_rels = rels_part(&[("rId1", "header", "header1.xml"), ("rId2", "footer", "footer1.xml")]);
+        let header = format!("<w:hdr {PART_NS}>{}</w:hdr>", picture_paragraph("rId1", "logo"));
+        let header_rels = rels_part(&[("rId1", "image", "media/logo.png")]);
+        let footer = format!(
+            "<w:ftr {PART_NS}>{}{}</w:ftr>",
+            picture_paragraph("rId1", "logo"),
+            picture_paragraph("rId2", "seal")
+        );
+        let footer_rels = rels_part(&[("rId1", "image", "media/logo.png"), ("rId2", "image", "media/seal.png")]);
+        let footnotes = format!(
+            r#"<w:footnotes {PART_NS}><w:footnote w:id="1">{}</w:footnote></w:footnotes>"#,
+            picture_paragraph("rId1", "note")
+        );
+        let footnotes_rels = rels_part(&[("rId1", "image", "media/note.png")]);
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/_rels/document.xml.rels", &document_rels),
+            ("word/header1.xml", &header),
+            ("word/_rels/header1.xml.rels", &header_rels),
+            ("word/footer1.xml", &footer),
+            ("word/_rels/footer1.xml.rels", &footer_rels),
+            ("word/footnotes.xml", &footnotes),
+            ("word/_rels/footnotes.xml.rels", &footnotes_rels),
+            ("word/media/logo.png", "logo bytes"),
+            ("word/media/seal.png", "seal bytes"),
+            ("word/media/note.png", "note bytes"),
+        ]);
+        let filtered = |include_headers, include_footers| {
+            Some(ContentFilterConfig {
+                include_headers,
+                include_footers,
+                ..Default::default()
+            })
+        };
+        let all = vec!["media/logo.png", "media/seal.png", "media/note.png"];
+
+        for (content_filter, expected) in [
+            (None, all.clone()),
+            (filtered(true, true), all),
+            (filtered(true, false), vec!["media/logo.png", "media/note.png"]),
+            // The footer's copy of the header's image is still listed.
+            (
+                filtered(false, true),
+                vec!["media/logo.png", "media/seal.png", "media/note.png"],
+            ),
+            (filtered(false, false), vec!["media/note.png"]),
+        ] {
+            let config = ExtractionConfig {
+                content_filter: content_filter.clone(),
+                ..Default::default()
+            };
+            let extracted = DocxExtractor::new()
+                .extract_content(&data, DOCX_MIME, &config)
+                .await
+                .unwrap();
+
+            let paths: Vec<&str> = extracted
+                .images
+                .iter()
+                .filter_map(|image| image.source_path.as_deref())
+                .collect();
+            assert_eq!(paths, expected, "{content_filter:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_external_header_image_is_not_listed_and_warns_once() {
+        let document = format!(
+            r#"<w:document {PART_NS}><w:body><w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/></w:sectPr></w:body></w:document>"#
+        );
+        let document_rels = rels_part(&[("rId1", "header", "header1.xml")]);
+        let header = format!("<w:hdr {PART_NS}>{}</w:hdr>", picture_paragraph("rId1", "logo"));
+        let header_rels = format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{REL_NS}/image" Target="media/logo.png" TargetMode="External"/></Relationships>"#
+        );
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/_rels/document.xml.rels", &document_rels),
+            ("word/header1.xml", &header),
+            ("word/_rels/header1.xml.rels", &header_rels),
+            // A member the target would name if it were taken for a package path.
+            ("word/media/logo.png", "not to be read"),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        assert_eq!(extracted.images.len(), 0);
+        assert_eq!(
+            warning_messages(&extracted),
+            vec!["A drawing links an image outside the document; the image was not read"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_image_of_a_note_referenced_only_from_a_deleted_row_is_not_listed() {
+        let document = format!(
+            r#"<w:document {PART_NS}><w:body><w:tbl><w:tr><w:trPr><w:del w:id="9" w:author="A"/></w:trPr><w:tc><w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Kept</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#
+        );
+        let footnotes = format!(
+            r#"<w:footnotes {PART_NS}><w:footnote w:id="1">{}</w:footnote></w:footnotes>"#,
+            picture_paragraph("rId1", "note")
+        );
+        let footnotes_rels = rels_part(&[("rId1", "image", "media/note.png")]);
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/footnotes.xml", &footnotes),
+            ("word/_rels/footnotes.xml.rels", &footnotes_rels),
+            ("word/media/note.png", "note bytes"),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        assert_eq!(extracted.images.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn header_and_footnote_images_follow_the_body_images_once_per_member() {
+        let document = format!(
+            r#"<w:document {PART_NS}><w:body>{}<w:sectPr><w:headerReference w:type="default" r:id="rId2"/><w:headerReference w:type="first" r:id="rId3"/><w:titlePg/></w:sectPr></w:body></w:document>"#,
+            picture_paragraph("rId1", "body")
+        );
+        let document_rels = rels_part(&[
+            ("rId1", "image", "media/body.png"),
+            ("rId2", "header", "header1.xml"),
+            ("rId3", "header", "header2.xml"),
+        ]);
+        let header1 = format!(
+            "<w:hdr {PART_NS}>{}{}</w:hdr>",
+            picture_paragraph("rId1", "repeated body"),
+            picture_paragraph("rId2", "logo")
+        );
+        let header1_rels = rels_part(&[("rId1", "image", "media/body.png"), ("rId2", "image", "media/logo.png")]);
+        let header2 = format!("<w:hdr {PART_NS}>{}</w:hdr>", picture_paragraph("rId1", "second logo"));
+        let header2_rels = rels_part(&[("rId1", "image", "media/logo.png")]);
+        let footnotes = format!(
+            r#"<w:footnotes {PART_NS}><w:footnote w:id="1">{}</w:footnote></w:footnotes>"#,
+            picture_paragraph("rId1", "note")
+        );
+        let footnotes_rels = rels_part(&[("rId1", "image", "media/note.png")]);
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/_rels/document.xml.rels", &document_rels),
+            ("word/header1.xml", &header1),
+            ("word/_rels/header1.xml.rels", &header1_rels),
+            ("word/header2.xml", &header2),
+            ("word/_rels/header2.xml.rels", &header2_rels),
+            ("word/footnotes.xml", &footnotes),
+            ("word/_rels/footnotes.xml.rels", &footnotes_rels),
+            ("word/media/body.png", "body bytes"),
+            ("word/media/logo.png", "logo bytes"),
+            ("word/media/note.png", "note bytes"),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        let images: Vec<(u32, Option<&str>, &[u8])> = extracted
+            .images
+            .iter()
+            .map(|image| (image.image_index, image.source_path.as_deref(), &image.data[..]))
+            .collect();
+        assert_eq!(
+            images,
+            vec![
+                (0, Some("media/body.png"), &b"body bytes"[..]),
+                (1, Some("media/logo.png"), &b"logo bytes"[..]),
+                (2, Some("media/note.png"), &b"note bytes"[..]),
+            ]
+        );
+        let pages = extracted.prebuilt_pages.as_ref().unwrap();
+        assert_eq!(pages[0].image_indices, vec![0]);
+    }
+
+    #[tokio::test]
+    async fn a_header_image_is_on_no_page_of_a_document_without_body_text() {
+        let document = format!(
+            r#"<w:document {PART_NS}><w:body><w:p/><w:sectPr><w:headerReference w:type="default" r:id="rId2"/></w:sectPr></w:body></w:document>"#
+        );
+        let document_rels = rels_part(&[("rId2", "header", "header1.xml")]);
+        let header = format!("<w:hdr {PART_NS}>{}</w:hdr>", picture_paragraph("rId1", "logo"));
+        let header_rels = rels_part(&[("rId1", "image", "media/logo.png")]);
+        let data = docx_package(&[
+            ("word/document.xml", &document),
+            ("word/_rels/document.xml.rels", &document_rels),
+            ("word/header1.xml", &header),
+            ("word/_rels/header1.xml.rels", &header_rels),
+            ("word/media/logo.png", "logo bytes"),
+        ]);
+
+        let extracted = extract_with_images(&data).await;
+
+        assert_eq!(extracted.images.len(), 1);
+        let pages = extracted.prebuilt_pages.as_ref().unwrap();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].image_indices, Vec::<u32>::new());
     }
 
     /// Helper: build a minimal DOCX ZIP in memory with given document.xml content.
@@ -2158,7 +2710,7 @@ mod tests {
                 token.cancel();
             }
             let config = ExtractionConfig {
-                cancel_token: Some(token.clone()),
+                runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
                 max_archive_depth: 0,
                 ..Default::default()
             };
@@ -2226,7 +2778,7 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let config = ExtractionConfig {
-            cancel_token: Some(cancel),
+            runtime: crate::core::config::ExtractionRuntime::with_token(cancel),
             ..Default::default()
         };
         let result = block_on(extractor.extract_content(b"invalid ZIP", mime_type, &config));
@@ -2235,17 +2787,18 @@ mod tests {
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     #[test]
-    fn should_resume_a_blocking_docx_worker_panic() {
-        let panic = std::panic::catch_unwind(|| {
-            let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-            runtime.block_on(crate::core::runtime::run_blocking(
-                runtime.handle(),
-                None,
-                |_| -> Result<()> { panic!("DOCX worker panic marker") },
-            ))
-        })
-        .expect_err("the DOCX worker's panic should reach the caller");
-        assert_eq!(panic.downcast_ref::<&str>().copied(), Some("DOCX worker panic marker"));
+    fn should_return_an_error_when_a_blocking_docx_worker_panics() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let result = runtime.block_on(crate::core::runtime::run_blocking(
+            runtime.handle(),
+            None,
+            |_| -> Result<()> { panic!("DOCX worker panic marker") },
+        ));
+        assert!(
+            matches!(&result, Err(crate::XbergError::Other(text))
+                if text == "internal error in blocking task: DOCX worker panic marker"),
+            "{result:?}"
+        );
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -3762,7 +4315,7 @@ mod tests {
             .await
             .unwrap();
 
-        let elements = crate::extraction::transform::convert_internal_elements_to_elements(&internal_doc, &None);
+        let elements = crate::extraction::transform::convert_internal_elements_to_elements(&internal_doc);
         let quoted = elements
             .iter()
             .find(|e| e.text.contains("A quoted paragraph."))
@@ -3943,7 +4496,7 @@ mod tests {
     async fn test_sdt_table_of_contents_marks_its_entries() {
         let data = build_test_docx_with_parts(TOC_SDT_DOCUMENT_XML, None, None, None, None, None, None);
         let internal_doc = extract_docx_internal_document(&data).await;
-        let elements = crate::extraction::transform::convert_internal_elements_to_elements(&internal_doc, &None);
+        let elements = crate::extraction::transform::convert_internal_elements_to_elements(&internal_doc);
 
         let introductions: Vec<_> = elements.iter().filter(|e| e.text.trim() == "Introduction").collect();
         assert_eq!(
@@ -3997,7 +4550,7 @@ mod tests {
 
         let data = build_test_docx_with_parts(document_xml, None, None, None, None, None, None);
         let internal_doc = extract_docx_internal_document(&data).await;
-        let elements = crate::extraction::transform::convert_internal_elements_to_elements(&internal_doc, &None);
+        let elements = crate::extraction::transform::convert_internal_elements_to_elements(&internal_doc);
 
         let first_entry = elements
             .iter()
@@ -4400,6 +4953,52 @@ mod tests {
             "DocumentStructure should contain endnote node"
         );
         assert!(!result.content.contains("separator"), "Separator should be filtered");
+    }
+
+    /// The dates a package states come out as RFC 3339, and text that is no date is kept apart.
+    #[tokio::test]
+    async fn should_publish_document_dates_as_rfc_3339_or_not_at_all() {
+        for (stated, published, kept) in [
+            ("2024-01-15T10:30:00", Some("2024-01-15T10:30:00Z"), None),
+            ("some Tuesday", None, Some("some Tuesday")),
+        ] {
+            let core_xml = format!(
+                r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/"><dcterms:created>{stated}</dcterms:created><dcterms:modified>{stated}</dcterms:modified></cp:coreProperties>"#
+            );
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            let options: zip::write::FileOptions<()> = zip::write::FileOptions::default();
+            for (name, xml) in [
+                (
+                    "[Content_Types].xml",
+                    r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>"#,
+                ),
+                (
+                    "word/document.xml",
+                    r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>"#,
+                ),
+                ("docProps/core.xml", core_xml.as_str()),
+            ] {
+                zip.start_file(name, options).expect("part");
+                std::io::Write::write_all(&mut zip, xml.as_bytes()).expect("part bytes");
+            }
+            let bytes = zip.finish().expect("archive").into_inner();
+            let document = DocxExtractor::new()
+                .extract_content(
+                    &bytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    &ExtractionConfig::default(),
+                )
+                .await
+                .expect("extraction should succeed");
+
+            let metadata = document.metadata;
+            assert_eq!(metadata.created_at.as_deref(), published, "{stated}");
+            assert_eq!(metadata.modified_at.as_deref(), published, "{stated}");
+            for key in ["source_date", "source_modified_date"] {
+                let value = metadata.additional.get(key).and_then(|value| value.as_str());
+                assert_eq!(value, kept, "{stated} {key}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -6134,7 +6733,7 @@ mod tests {
     /// Rewrite `word/media/bomb.png`'s *declared* uncompressed size -- in both the local file
     /// header and the central directory -- to `forged_size`, leaving the deflate stream and the
     /// CRC untouched. The member therefore reads back cleanly and only its size claim is a lie,
-    /// which is precisely the shape `validate_archive_security` and `ZipBombValidator` cannot
+    /// which is precisely the shape `Package::open` cannot
     /// see: both read declared sizes out of the central directory and never decompress.
     fn forge_declared_media_size(mut data: Vec<u8>, forged_size: u32) -> Vec<u8> {
         let member: &[u8] = b"word/media/bomb.png";
@@ -6174,15 +6773,8 @@ mod tests {
         }
     }
 
-    /// GHSA-85w9-wqcq-x48r: the image-extraction loop bounded the *declared* uncompressed size
-    /// (`file.size() <= MAX_IMAGE_FILE_SIZE`) and then called `read_to_end` with no `Take`, so a
-    /// member forging a small declared size while carrying a large deflate stream inflated
-    /// without bound into `image_data`. Here the member declares 64 bytes and delivers 2 MiB;
-    /// the extraction must not retain a buffer larger than the member claimed.
-    ///
-    /// Neutralisation that must break this test: restore
-    /// `Read::read_to_end(&mut file, &mut data)` in place of the `Read::take` bound in
-    /// `extract_content`'s image loop.
+    /// A media member is read no further than its declared uncompressed size: a member declaring
+    /// 64 bytes never yields a larger image buffer.
     #[tokio::test]
     async fn test_docx_image_read_is_bounded_by_declared_member_size() {
         const FORGED_SIZE: u32 = 64;
@@ -6237,6 +6829,76 @@ mod tests {
             payload.as_bytes(),
             "an honestly-declared media member must be read back in full"
         );
+    }
+
+    fn limits_with_member_cap(max_content_size: usize) -> crate::extractors::security::SecurityLimits {
+        crate::extractors::security::SecurityLimits {
+            max_content_size,
+            max_compression_ratio: 10_000,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn test_docx_image_over_max_content_size_is_skipped_with_a_warning() {
+        let payload = "A".repeat(4096);
+        let data = build_docx_with_media(&payload);
+        let config = ExtractionConfig {
+            security_limits: Some(limits_with_member_cap(payload.len() - 1)),
+            ..image_extraction_config()
+        };
+
+        let internal_doc = DocxExtractor::new()
+            .extract_content(
+                &data,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                &config,
+            )
+            .await
+            .expect("an oversized image must not fail the extraction");
+
+        assert_eq!(internal_doc.images.len(), 1);
+        assert!(internal_doc.images[0].data.is_empty());
+        let warnings: Vec<(&str, &str)> = internal_doc
+            .processing_warnings
+            .iter()
+            .map(|warning| (warning.source.as_ref(), warning.message.as_ref()))
+            .collect();
+        assert_eq!(
+            warnings,
+            vec![(
+                "docx",
+                "word/media/bomb.png is larger than the configured max_content_size; the image was not read"
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_docx_properties_part_over_max_content_size_is_a_security_error() {
+        let properties = " ".repeat(4097);
+        let data = build_test_docx_with_files(FORGED_MEDIA_DOCUMENT_XML, &[("docProps/core.xml", &properties)]);
+        let config = ExtractionConfig {
+            security_limits: Some(limits_with_member_cap(4096)),
+            ..Default::default()
+        };
+
+        let result = DocxExtractor::new()
+            .extract_content(
+                &data,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                &config,
+            )
+            .await;
+
+        match result {
+            Err(error @ crate::error::XbergError::Security { .. }) => assert!(
+                error
+                    .to_string()
+                    .contains("Content too large: 4097 bytes (max: 4096 bytes)"),
+                "unexpected message: {error}"
+            ),
+            other => panic!("expected a security error, got {:?}", other.map(|_| ())),
+        }
     }
 
     /// REV-C6 regression for GH#1662: an OCR-only config (no `extract_images`, no
@@ -6351,7 +7013,7 @@ mod tests {
         );
     }
 
-    /// `validate_archive_security` checked per-file and total *declared* uncompressed size,
+    /// The DOCX container check once covered per-file and total *declared* uncompressed size,
     /// but never a compression ratio -- unlike every other OOXML/ODF container (XLSX, PPTX,
     /// ODT, ODP, HWPX, EPUB, iWork), which routes its ratio check through
     /// `ZipBombValidator`. A member well under both size limits can still be a compression
@@ -6788,11 +7450,7 @@ mod tests {
             crate::table_to_markdown(table).trim(),
             result.formatted_content.as_deref().unwrap().trim()
         );
-        assert!(
-            !serde_json::to_string(&result)
-                .unwrap()
-                .contains("xberg:internal:table-cell-math")
-        );
+        assert!(!serde_json::to_string(&result).unwrap().contains("xberg:internal:"));
     }
 
     #[tokio::test]
@@ -6809,8 +7467,7 @@ mod tests {
             .iter()
             .find(|element| matches!(element.kind, crate::types::internal::ElementKind::Table { .. }))
             .unwrap();
-        let annotations =
-            crate::rendering::table_math::read_annotations(table.attributes.as_ref(), &result.tables[0].cells);
+        let annotations = crate::rendering::table_math::table_annotations(&result.tables[0]);
         let spans = &annotations[&(0, 0)];
         assert_eq!(spans.len(), 3);
         let cell = &result.tables[0].cells[0][0];
@@ -6832,11 +7489,7 @@ mod tests {
         let body = r#"<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr>
             <w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:tc></w:tr>
             <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#;
-        let (elements, result) = extract_math_docx(body).await;
-        let table = elements
-            .iter()
-            .find(|element| matches!(element.kind, crate::types::internal::ElementKind::Table { .. }))
-            .unwrap();
+        let (_, result) = extract_math_docx(body).await;
         assert_eq!(
             result.tables[0].cells,
             [
@@ -6844,8 +7497,7 @@ mod tests {
                 vec![String::new(), String::new()]
             ]
         );
-        let annotations =
-            crate::rendering::table_math::read_annotations(table.attributes.as_ref(), &result.tables[0].cells);
+        let annotations = crate::rendering::table_math::table_annotations(&result.tables[0]);
         assert_eq!(annotations.len(), 1);
         assert_eq!(annotations[&(0, 0)].len(), 1);
     }
@@ -7404,5 +8056,52 @@ mod tests {
             annotations.iter().all(|a| (a.start, a.end) == (0, 5)),
             "the bold span must cover `claim` only: {annotations:?}"
         );
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[tokio::test]
+    async fn should_classify_images_under_the_configured_limits() {
+        use crate::extractors::markdown_utils::classification_fixture;
+        use crate::plugins::InternalDocumentExtractor;
+        use crate::types::ImageKind;
+
+        let mut zip = zip::ZipWriter::new_append(std::io::Cursor::new(build_test_docx_with_files(
+            &FORGED_MEDIA_DOCUMENT_XML.replace("914400", "952500"),
+            &[("word/_rels/document.xml.rels", FORGED_MEDIA_RELS_XML)],
+        )))
+        .expect("archive reopens");
+        zip.start_file("word/media/bomb.png", zip::write::SimpleFileOptions::default())
+            .expect("media member");
+        std::io::Write::write_all(&mut zip, &classification_fixture::png()).expect("media bytes");
+        let docx = zip.finish().expect("archive").into_inner();
+
+        for (limits, expected) in [
+            (ExtractionConfig::default(), (ImageKind::Chart, 0.60)),
+            (
+                classification_fixture::limits_refusing_the_image(),
+                (ImageKind::Unknown, 0.50),
+            ),
+        ] {
+            let config = ExtractionConfig {
+                images: Some(crate::core::config::ImageExtractionConfig::default()),
+                use_cache: false,
+                ..limits
+            };
+            let document = DocxExtractor::new()
+                .extract_content(
+                    &docx,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    &config,
+                )
+                .await
+                .expect("extraction should succeed");
+
+            let kinds: Vec<_> = document
+                .images
+                .iter()
+                .map(|image| (image.image_kind, image.kind_confidence))
+                .collect();
+            assert_eq!(kinds, [(Some(expected.0), Some(expected.1))]);
+        }
     }
 }

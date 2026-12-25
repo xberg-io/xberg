@@ -1,5 +1,9 @@
+use super::core::TextAnalyzer;
 use ahash::AHashMap;
 use std::cmp::Ordering;
+
+/// The most a repeated word gains over a word that occurs once.
+const REPETITION_WEIGHT: f32 = 0.1;
 
 #[derive(Debug, Clone)]
 struct ScoredToken {
@@ -32,6 +36,7 @@ pub struct SemanticAnalyzer {
     importance_weights: AHashMap<String, f32>,
     hypernyms: AHashMap<String, String>,
     semantic_clusters: AHashMap<String, Vec<String>>,
+    preserve_important_words: bool,
 }
 
 impl SemanticAnalyzer {
@@ -40,6 +45,7 @@ impl SemanticAnalyzer {
             importance_weights: AHashMap::new(),
             hypernyms: AHashMap::new(),
             semantic_clusters: AHashMap::new(),
+            preserve_important_words: true,
         };
 
         analyzer.initialize_importance_weights();
@@ -49,10 +55,14 @@ impl SemanticAnalyzer {
         analyzer
     }
 
-    pub(crate) fn apply_semantic_filtering(&self, text: &str, threshold: f32) -> String {
-        let tokens = self.tokenize_and_score(text);
-        let filtered_tokens = self.filter_by_importance(tokens, threshold);
-        self.reconstruct_text(filtered_tokens)
+    /// Mirrors `TokenReductionConfig::preserve_important_words`.
+    pub(crate) fn preserving_important_words(mut self, preserve: bool) -> Self {
+        self.preserve_important_words = preserve;
+        self
+    }
+
+    fn is_protected(&self, token: &str) -> bool {
+        self.preserve_important_words && TextAnalyzer::has_important_characteristics(token)
     }
 
     pub(crate) fn apply_hypernym_compression(&self, text: &str, target_reduction: Option<f32>) -> String {
@@ -75,7 +85,7 @@ impl SemanticAnalyzer {
             let clean_word = self.clean_word(word);
             let base_importance = self.calculate_base_importance(&clean_word);
             let context_boost = self.calculate_context_boost(&clean_word, position, &words);
-            let frequency_score = self.calculate_frequency_score(&clean_word, &word_freq, words.len());
+            let frequency_score = self.calculate_frequency_score(&clean_word, &word_freq);
 
             let total_score = base_importance + context_boost + frequency_score;
 
@@ -87,13 +97,6 @@ impl SemanticAnalyzer {
         }
 
         scored_tokens
-    }
-
-    fn filter_by_importance(&self, tokens: Vec<ScoredToken>, threshold: f32) -> Vec<ScoredToken> {
-        tokens
-            .into_iter()
-            .filter(|token| token.importance_score >= threshold)
-            .collect()
     }
 
     fn compress_with_hypernyms(&self, tokens: Vec<ScoredToken>, target_reduction: Option<f32>) -> Vec<ScoredToken> {
@@ -111,7 +114,11 @@ impl SemanticAnalyzer {
                 }
             }
 
-            result.truncate(target_count.max(1));
+            let mut rank = 0;
+            result.retain(|token| {
+                rank += 1;
+                rank <= target_count.max(1) || self.is_protected(&token.token)
+            });
         } else {
             for token in &mut result {
                 if token.importance_score < 0.5
@@ -178,14 +185,12 @@ impl SemanticAnalyzer {
         boost.min(0.3)
     }
 
-    fn calculate_frequency_score(&self, word: &str, word_freq: &AHashMap<String, i32>, total_words: usize) -> f32 {
-        if let Some(&freq) = word_freq.get(word) {
-            let tf = freq as f32 / total_words as f32;
-
-            (tf.ln() + 1.0) * 0.1
-        } else {
-            0.0
-        }
+    /// Depends on the count of the word only, never on the length of the text, and is never
+    /// negative: a word that occurs once is not scored down for it.
+    fn calculate_frequency_score(&self, word: &str, word_freq: &AHashMap<String, i32>) -> f32 {
+        word_freq
+            .get(word)
+            .map_or(0.0, |&freq| REPETITION_WEIGHT * (1.0 - 1.0 / freq as f32))
     }
 
     fn calculate_contextual_weight(&self, word: &str, context_word: &str) -> f32 {
@@ -310,13 +315,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_semantic_filtering() {
+    fn should_score_a_word_that_occurs_once_the_same_in_a_long_text() {
         let analyzer = SemanticAnalyzer::new("en");
-        let input = "The quick brown fox jumps over the lazy dog with great performance";
-        let result = analyzer.apply_semantic_filtering(input, 0.4);
+        let score = |text: &str| {
+            analyzer
+                .tokenize_and_score(text)
+                .iter()
+                .find(|t| t.token == "fox")
+                .unwrap()
+                .importance_score
+        };
+        let filler = "quarterly report ".repeat(2500);
 
-        assert!(result.contains("performance") || result.contains("fox") || result.contains("dog"));
-        assert!(result.len() < input.len());
+        assert_eq!(score(&format!("{filler}a fox ran")), score("a fox ran"));
+    }
+
+    #[test]
+    fn should_keep_important_words_past_the_target_only_when_preserving_them() {
+        let input = "conclusion alpha 1234567";
+
+        let preserving = SemanticAnalyzer::new("en").apply_hypernym_compression(input, Some(1.0));
+        let dropping = SemanticAnalyzer::new("en")
+            .preserving_important_words(false)
+            .apply_hypernym_compression(input, Some(1.0));
+
+        assert_eq!(preserving, "conclusion 1234567");
+        assert_eq!(dropping, "conclusion");
     }
 
     #[test]
@@ -341,21 +365,6 @@ mod tests {
 
         assert!(important_token.importance_score > the_token.importance_score);
         assert!(analysis_token.importance_score > the_token.importance_score);
-    }
-
-    #[test]
-    fn test_semantic_filtering_empty_text() {
-        let analyzer = SemanticAnalyzer::new("en");
-        let result = analyzer.apply_semantic_filtering("", 0.5);
-        assert_eq!(result, "");
-    }
-
-    #[test]
-    fn test_semantic_filtering_high_threshold() {
-        let analyzer = SemanticAnalyzer::new("en");
-        let input = "The quick brown fox";
-        let result = analyzer.apply_semantic_filtering(input, 0.9);
-        assert!(result.len() <= input.len());
     }
 
     #[test]

@@ -17,10 +17,15 @@ Enable the `transcription` Cargo feature and set a `TranscriptionConfig` block i
 | `audio/mpeg` | `.mp3`, `.mpga` | MP3                          |
 | `audio/mp4`  | `.m4a`         | M4A / AAC in MP4             |
 | `audio/wav`  | `.wav`         | WAV / RIFF                   |
-| `audio/webm` | `.webm`        | WebM audio                   |
+| `audio/ogg`  | `.ogg`, `.oga`, `.opus` | Ogg with Vorbis or Opus |
+| `audio/webm` | `.webm`        | WebM with Vorbis or Opus     |
 | `video/mp4`  | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | MP4 video (audio track only) |
-| `video/mpeg` | `.mpeg`, `.mpg`, `.mpe`, `.m1v`, `.m2v` | MPEG video (audio track only) |
+| `video/mpeg` | `.mpeg`, `.mpg`, `.mpe` | MPEG-1 or MPEG-2 program stream with MPEG audio (audio track only) |
 | `video/webm` | `.webm`        | WebM video (audio track only) |
+
+`audio/opus` and `application/ogg` are accepted as aliases of `audio/ogg`. In an MPEG program stream
+only MPEG audio (MP1, MP2, MP3) is decoded: AC-3, DTS and LPCM audio, common on DVDs, is reported as
+an unsupported codec. The video-only streams `.m1v` and `.m2v` are not supported.
 
 ## Model sizes
 
@@ -47,11 +52,11 @@ Models are downloaded from HuggingFace Hub on first use — `Tiny`, `Base`, and
 | `language`         | `Option<String>`  | `None`   | ISO-639-1 code (e.g. `"en"`, `"de"`). The current engine falls back to English when unset; set this explicitly for deterministic output. |
 | `timestamps`       | `bool`            | `false`  | When `true`, the decoder prompt omits the `notimestamps` token and each transcript segment carries start/end offsets. |
 | `max_bytes`        | `Option<u64>`     | `512 MiB` | Reject input larger than this many bytes before decoding. |
-| `max_duration_ms`  | `Option<u64>`     | `30 min` | Reject audio longer than this many milliseconds after decode. |
-| `timeout_ms`       | `Option<u64>`     | `10 min` | Reserved wall-clock timeout for the full inference call. The current extractor does not enforce it yet. |
+| `max_duration_ms`  | `Option<u64>`     | `30 min` | Reject audio longer than this many milliseconds; decoding stops as soon as the limit is passed. |
+| `transcription_timeout_secs` | `u64` | `600` | Wall-clock limit in seconds for decode, model resolution and inference, enforced on the async path. `0` disables it. |
 | `model_cache_dir`  | `Option<PathBuf>` | `None`   | Override the default cache location. |
 | `allow_network`    | `bool`            | `true`   | Set to `false` to disable automatic downloads; returns `ModelMissing` if the model is not already cached. |
-| `verify_hash`      | `bool`            | `false`  | Leave at `false`. Pinned checksum metadata is not available yet, so the model resolver rejects an explicit `true` with `HashVerificationUnavailable` and transcription fails before any download. |
+| `verify_hash`      | `bool`            | `false`  | Check every model file against its pinned SHA-256 before loading it; a mismatch fails the transcription. With network access a mismatching cached file is downloaded again first. |
 
 ## First-run download
 
@@ -70,7 +75,7 @@ extraction returns a `XbergError::Transcription` with the message
 Add the feature to `Cargo.toml`:
 
 ```toml
-xberg = { version = "1", features = ["transcription"] }
+xberg = { version = "2", features = ["transcription"] }
 ```
 
 ```rust
@@ -110,8 +115,8 @@ source file:
 
 ## Notes
 
-- Audio longer than 30 seconds is split into 30-second chunks; each chunk is
-  transcribed independently and the results are joined with a space.
+- Audio longer than 30 seconds is split into chunks of at most 30 seconds, ended in a pause near the limit where there
+  is one; each chunk is transcribed independently and the results are joined with a space.
 - The extractor always resamples to 16 kHz mono before inference; source sample
   rate and channel layout are handled automatically.
 - Engine instances are cached per process keyed by model paths, so the ONNX

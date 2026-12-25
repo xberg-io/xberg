@@ -1,31 +1,39 @@
-//! The engine's outer cache (bytes input and batches) must not store a result chunked while a
-//! registered tokenizer backend failed, so a healed backend is not served the degraded result.
+//! The engine's outer cache (bytes input and batches) must not serve a result chunked while a
+//! registered tokenizer backend failed, and stores nothing chunked by a registered backend.
 #![cfg(all(feature = "chunking-tokenizers", feature = "tokio-runtime"))]
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use xberg::core::config::{ExtractInput, ExtractionConfig};
 use xberg::engine::Engine;
-use xberg::engine::seams::CacheBackend;
+use xberg::engine::seams::{CacheBackend, CacheKey};
 use xberg::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend, unregister_tokenizer_backend};
 use xberg::{ChunkSizing, ChunkerType, ChunkingConfig, ExtractedDocument, Result};
 
 #[derive(Default)]
 struct MemoryCache {
     values: Mutex<HashMap<String, Vec<u8>>>,
+    puts: AtomicUsize,
 }
 
 #[async_trait]
 impl CacheBackend for MemoryCache {
-    async fn get(&self, key: &str) -> Result<Option<bytes::Bytes>> {
-        Ok(self.values.lock().unwrap().get(key).cloned().map(bytes::Bytes::from))
+    async fn get(&self, key: &CacheKey<'_>) -> Result<Option<bytes::Bytes>> {
+        Ok(self
+            .values
+            .lock()
+            .unwrap()
+            .get(key.digest)
+            .cloned()
+            .map(bytes::Bytes::from))
     }
 
-    async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
-        self.values.lock().unwrap().insert(key.to_string(), value);
+    async fn put(&self, key: &CacheKey<'_>, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+        self.puts.fetch_add(1, Ordering::SeqCst);
+        self.values.lock().unwrap().insert(key.digest.to_string(), value);
     }
 }
 
@@ -105,9 +113,8 @@ async fn heal_then_extract_again(batch: bool, backend: &'static str) {
         failing: failing.clone(),
     }))
     .unwrap();
-    let engine = Engine::builder()
-        .with_cache_backend(Arc::new(MemoryCache::default()))
-        .build();
+    let cache = Arc::new(MemoryCache::default());
+    let engine = Engine::builder().with_cache_backend(cache.clone()).build();
     let config = config(backend);
     let run = || async {
         if batch {
@@ -135,6 +142,7 @@ async fn heal_then_extract_again(batch: bool, backend: &'static str) {
         healed.processing_warnings
     );
     assert!(counted(&healed));
+    assert_eq!(cache.puts.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

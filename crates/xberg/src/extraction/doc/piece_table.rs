@@ -329,7 +329,8 @@ fn process_piece(
     ctx: &PieceTableContext,
     warnings: &mut Vec<ProcessingWarning>,
     text: &mut SubdocumentText,
-) -> bool {
+    raw_text: &mut crate::extractors::security::StringGrowthValidator,
+) -> Result<bool> {
     let cp_start_off = i * 4;
     let cp_end_off = (i + 1) * 4;
     let pcd_off = (ctx.n + 1) * 4 + i * 8;
@@ -343,7 +344,7 @@ fn process_piece(
                 "Piece table truncated after {i} of {n} declared pieces; remaining document text was not extracted"
             ),
         );
-        return false;
+        return Ok(false);
     }
 
     let plc_pcd = ctx.plc_pcd;
@@ -351,7 +352,7 @@ fn process_piece(
     let cp_end = read_piece_value(plc_pcd, cp_end_off) as usize;
 
     if cp_start >= ctx.total_cp {
-        return false;
+        return Ok(false);
     }
 
     let fc_raw = read_piece_value(plc_pcd, pcd_off + 2);
@@ -361,12 +362,16 @@ fn process_piece(
         char_count = ctx.total_cp.saturating_sub(cp_start);
     }
     if char_count == 0 {
-        return true;
+        return Ok(true);
     }
+    // Pieces can name the same bytes repeatedly, so what they decode to is bounded as a whole. ~keep
+    raw_text
+        .check_append(char_count.min(ctx.word_doc.len()))
+        .map_err(|error| XbergError::validation(error.to_string()))?;
 
     let mut piece = decode_piece_chars(ctx.word_doc, fc_raw, char_count, i, warnings);
     if piece.is_empty() {
-        return true;
+        return Ok(true);
     }
 
     let prm = u16::from_le_bytes([plc_pcd[pcd_off + 6], plc_pcd[pcd_off + 7]]);
@@ -389,10 +394,10 @@ fn process_piece(
         .collect();
     piece.retain(&keep);
     if piece.is_empty() {
-        return true;
+        return Ok(true);
     }
     append_piece_to_stories(&piece, cp_start, ctx.ranges, text);
-    true
+    Ok(true)
 }
 
 fn piece_script_override(
@@ -518,8 +523,14 @@ fn extract_text_from_piece_table(
         row_has_content: std::cell::Cell::new(false),
     };
 
+    // A copy of the content budget: the kept characters are charged to `budget` itself when
+    // the stories are normalized.
+    let mut raw_text = budget.growth.clone();
     for i in 0..n {
-        if !process_piece(i, &piece_ctx, warnings, &mut text) {
+        budget
+            .step()
+            .map_err(|error| XbergError::validation(error.to_string()))?;
+        if !process_piece(i, &piece_ctx, warnings, &mut text, &mut raw_text)? {
             break;
         }
     }

@@ -217,7 +217,7 @@ fn disjoint_rows(words: &mut [Word]) -> Option<Vec<&mut [Word]>> {
     let mut rows = Vec::new();
     let mut remaining = words;
     while let Some((_, first)) = remaining.first() {
-        let mut common_bottom = first.top + first.height;
+        let mut common_bottom = first.bottom();
         let mut band_bottom = common_bottom;
         let mut end = 1;
         for (_, word) in &remaining[1..] {
@@ -227,17 +227,14 @@ fn disjoint_rows(words: &mut [Word]) -> Option<Vec<&mut [Word]>> {
                 }
                 break;
             }
-            let bottom = word.top + word.height;
+            let bottom = word.bottom();
             common_bottom = common_bottom.min(bottom);
             band_bottom = band_bottom.max(bottom);
             end += 1;
         }
         let (row, rest) = remaining.split_at_mut(end);
         row.sort_unstable_by_key(|(_, word)| word.left);
-        if row
-            .windows(2)
-            .any(|pair| pair[0].1.left + pair[0].1.width > pair[1].1.left)
-        {
+        if row.windows(2).any(|pair| pair[0].1.right() > pair[1].1.left) {
             return None;
         }
         rows.push(row);
@@ -282,7 +279,7 @@ fn build_grid(rows: &[&mut [Word]], max_cells: usize, proof: GridProof<'_>) -> O
     }
     let mut tracks: Vec<_> = header
         .iter()
-        .map(|(_, word)| Track::new(word.left..word.left + word.width))
+        .map(|(_, word)| Track::new(word.left..word.right()))
         .collect();
     let mut grid = vec![header.iter().map(|(_, word)| word.text.clone()).collect()];
     let mut line_rows = HashMap::new();
@@ -326,7 +323,7 @@ fn body_cells(row: &[Word], tracks: &mut [Track], remaining_reading_errors: &mut
     let reading_errors = values.iter().filter(|(_, word)| !literal_number(&word.text)).count();
     *remaining_reading_errors = remaining_reading_errors.checked_sub(reading_errors)?;
     let (left, right) = (&label.first()?.1, &label.last()?.1);
-    tracks[0].admit(left.left..right.left + right.width)?;
+    tracks[0].admit(left.left..right.right())?;
     let label = label
         .iter()
         .map(|(_, word)| word.text.as_str())
@@ -334,7 +331,7 @@ fn body_cells(row: &[Word], tracks: &mut [Track], remaining_reading_errors: &mut
         .join(" ");
     let mut cells = vec![label];
     for ((_, value), track) in values.iter().zip(&mut tracks[1..]) {
-        track.admit(value.left..value.left + value.width)?;
+        track.admit(value.left..value.right())?;
         cells.push(value.text.clone());
     }
     Some(cells)

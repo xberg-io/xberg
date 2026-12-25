@@ -2,6 +2,7 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::core::mime::{TAR_BZIP2_MIME_TYPE, TAR_XZ_MIME_TYPE, TAR_ZSTD_MIME_TYPE, member_mime_type};
 use crate::extraction::archive::{
     ArchiveMetadata as ExtractedMetadata, DecompressedBudget, extract_7z_members, extract_7z_metadata,
     extract_gzip_with_bytes, extract_tar_members, extract_tar_metadata, extract_zip_members, extract_zip_metadata,
@@ -9,12 +10,13 @@ use crate::extraction::archive::{
 };
 use crate::extractors::security::{ArchiveBudget, SecurityLimits, ZipBombValidator};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE};
+use crate::types::metadata_keys;
 use crate::types::{ArchiveMetadata, Metadata, ProcessingWarning};
 use ahash::AHashMap;
 use async_trait::async_trait;
 use std::borrow::Cow;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::sync::Arc;
 
 /// `ProcessingWarning::source` used for every degradation reported by the archive extractors.
@@ -60,7 +62,7 @@ fn build_archive_doc_inner(
             })
         })
         .collect();
-    additional.insert(Cow::Borrowed("files"), serde_json::json!(file_details));
+    additional.insert(Cow::Borrowed(metadata_keys::FILES), serde_json::json!(file_details));
 
     let metadata = Metadata {
         format: Some(crate::types::FormatMetadata::Archive(archive_metadata)),
@@ -84,7 +86,7 @@ fn build_archive_doc_inner(
     for entry in &extraction_metadata.file_list {
         file_list.push_str(&format!("- {} ({} bytes)\n", entry.path, entry.size));
     }
-    doc.push_element(InternalElement::text(ElementKind::Paragraph, file_list, 0).with_index(idx));
+    doc.push_element(lines_paragraph(file_list, idx));
     idx += 1;
 
     for (path, content) in text {
@@ -94,7 +96,7 @@ fn build_archive_doc_inner(
         body.push_str(" ===\n");
         body.push_str(&content);
         drop(content);
-        doc.push_element(InternalElement::text(ElementKind::Paragraph, body, 0).with_index(idx));
+        doc.push_element(lines_paragraph(body, idx));
         idx += 1;
     }
 
@@ -102,6 +104,16 @@ fn build_archive_doc_inner(
     doc.processing_warnings = processing_warnings;
 
     doc
+}
+
+/// A paragraph whose lines Markdown keeps: the file list, or a text member under its name.
+fn lines_paragraph(text: String, index: u32) -> InternalElement {
+    let mut element = InternalElement::text(ElementKind::Paragraph, text, 0).with_index(index);
+    element
+        .attributes
+        .get_or_insert_with(AHashMap::new)
+        .insert(MARKDOWN_LINE_BREAKS_ATTRIBUTE.to_string(), String::new());
+    element
 }
 
 /// Returns true if `path` names an archive/tooling bookkeeping file (macOS `.DS_Store`,
@@ -141,6 +153,7 @@ fn is_archive_metadata_path(path: &str) -> bool {
 fn budgeted_limits(config: &ExtractionConfig) -> (SecurityLimits, Arc<ArchiveBudget>) {
     let mut limits = config.security_limits.clone().unwrap_or_default();
     let budget = config
+        .runtime
         .archive_budget
         .clone()
         .unwrap_or_else(|| Arc::new(ArchiveBudget::new(&limits)));
@@ -208,6 +221,153 @@ pub(crate) fn read_zip_contents(
         },
         budget,
     ))
+}
+
+/// Reads one container format under the extraction's shared decompression budget.
+type ArchiveReader = fn(&[u8], &ExtractionConfig) -> Result<(ArchiveContents, Arc<ArchiveBudget>)>;
+
+/// An xz stream names its own dictionary size, which is allocated before any output is produced.
+/// 256 MiB is four times what `xz -9` asks for.
+const XZ_MEMORY_LIMIT_KIB: u32 = 256 * 1024;
+
+/// The tar stream inside `content`, which may be compressed with bzip2, xz or zstd. An inflated
+/// stream is charged to `budget`, so nested archives share one limit.
+fn decompress_tar<'a>(content: &'a [u8], limits: &SecurityLimits, budget: &ArchiveBudget) -> Result<Cow<'a, [u8]>> {
+    // A plain tar is told apart first: its first member name may start like a compression magic.
+    if content.get(257..262) == Some(b"ustar") {
+        return Ok(Cow::Borrowed(content));
+    }
+    let max = limits.max_archive_size;
+    let data = if content.starts_with(b"BZh") {
+        read_decompressed(bzip2::read::MultiBzDecoder::new(content), max, budget)?
+    } else if content.starts_with(&[0xFD, b'7', b'z', b'X', b'Z', 0x00]) {
+        let decoder = lzma_rust2::XzReader::new_mem_limit(content, true, XZ_MEMORY_LIMIT_KIB);
+        read_decompressed(decoder, max, budget)?
+    } else if content.starts_with(&[0x28, 0xB5, 0x2F, 0xFD]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let decoder = zstd::stream::read::Decoder::new(content)?;
+            read_decompressed(decoder, max, budget)?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            return Err(crate::XbergError::UnsupportedFormat(
+                "zstd-compressed TAR archives are not supported on wasm".to_string(),
+            ));
+        }
+    } else {
+        return Ok(Cow::Borrowed(content));
+    };
+    Ok(Cow::Owned(data))
+}
+
+/// Everything `decoder` yields, refused past `max` bytes. What was inflated is charged to
+/// `budget` even when the stream is refused.
+fn read_decompressed(decoder: impl std::io::Read, max: usize, budget: &ArchiveBudget) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    let read = std::io::Read::take(decoder, (max as u64).saturating_add(1)).read_to_end(&mut data);
+    budget
+        .charge_decompressed(data.len().min(max))
+        .map_err(|e| crate::XbergError::validation(e.to_string()))?;
+    read.map_err(|e| crate::XbergError::parsing(format!("Failed to decompress TAR archive: {e}")))?;
+    if data.len() > max {
+        return Err(crate::XbergError::validation(format!(
+            "TAR archive total uncompressed size exceeds limit of {max} bytes"
+        )));
+    }
+    Ok(data)
+}
+
+fn read_tar_contents(content: &[u8], config: &ExtractionConfig) -> Result<(ArchiveContents, Arc<ArchiveBudget>)> {
+    let (limits, budget) = budgeted_limits(config);
+    let tar = decompress_tar(content, &limits, &budget)?;
+    let extraction_metadata = extract_tar_metadata(&tar, &limits)?;
+    let text_limit = Some(limits.max_content_size as u64);
+    let members = if matches!(tar, Cow::Owned(_)) {
+        // The inflated stream is already charged, as for gzip: only sparse expansion adds to it. ~keep
+        let member_budget = ArchiveBudget::new(&limits);
+        extract_tar_members(
+            &tar,
+            &limits,
+            &mut DecompressedBudget::shared(&member_budget),
+            Some(&mut DecompressedBudget::shared(&budget)),
+            text_limit,
+        )?
+    } else {
+        extract_tar_members(
+            &tar,
+            &limits,
+            &mut DecompressedBudget::shared(&budget),
+            None,
+            text_limit,
+        )?
+    };
+    Ok((
+        ArchiveContents {
+            extraction_metadata,
+            text_contents: members.text,
+            file_bytes: members.bytes,
+            skipped_paths: members.skipped_paths,
+        },
+        budget,
+    ))
+}
+
+fn read_7z_contents(content: &[u8], config: &ExtractionConfig) -> Result<(ArchiveContents, Arc<ArchiveBudget>)> {
+    let (limits, budget) = budgeted_limits(config);
+    let mut archive = open_7z(content, &limits)?;
+    let extraction_metadata = extract_7z_metadata(&archive, &limits)?;
+    let mut decoder_budget = DecompressedBudget::shared(&budget);
+    let members = extract_7z_members(&mut archive, &mut decoder_budget, Some(limits.max_content_size as u64))?;
+    drop(archive);
+    Ok((
+        ArchiveContents {
+            extraction_metadata,
+            text_contents: members.text,
+            file_bytes: members.bytes,
+            skipped_paths: members.skipped_paths,
+        },
+        budget,
+    ))
+}
+
+fn read_gzip_contents(content: &[u8], config: &ExtractionConfig) -> Result<(ArchiveContents, Arc<ArchiveBudget>)> {
+    let (limits, budget) = budgeted_limits(config);
+    let mut decoder_budget = DecompressedBudget::shared(&budget);
+    let (extraction_metadata, text_contents, file_bytes) =
+        extract_gzip_with_bytes(content, &limits, &mut decoder_budget)?;
+    Ok((
+        ArchiveContents {
+            extraction_metadata,
+            text_contents,
+            file_bytes,
+            skipped_paths: Vec::new(),
+        },
+        budget,
+    ))
+}
+
+/// Read the container off the async worker, whatever its size (a compressed length says nothing
+/// about the work), then extract its members on the caller.
+async fn extract_archive(
+    content: &[u8],
+    owned: Option<bytes::Bytes>,
+    format_name: &'static str,
+    mime_type: &str,
+    config: &ExtractionConfig,
+    read: ArchiveReader,
+) -> Result<InternalDocument> {
+    let (contents, budget) = crate::core::runtime::offload_cpu(
+        usize::MAX,
+        || {
+            let content = crate::core::io::owned_or_copy(owned, content);
+            let config = config.clone();
+            move || read(&content, &config)
+        },
+        || read(content, config),
+    )
+    .await?;
+    Ok(build_archive_doc(contents, format_name, mime_type, config, &budget, 0).await)
 }
 
 /// Async version with recursive extraction of archive children.
@@ -287,12 +447,17 @@ pub(crate) async fn extract_members(
             .chain(text_only)
             .collect();
         entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+        let mut child_config = config.child_for_container();
+        child_config.max_archive_depth = config.max_archive_depth.saturating_sub(current_depth + 1);
+        child_config.runtime.archive_budget = Some(Arc::clone(budget));
+
         for (path, bytes) in entries {
             // A timed-out extraction cancels this token (see
             // `ExtractionConfig::ensure_cancel_token`); each entry launches its own
             // recursive extraction, so stop starting new ones once cancelled rather
             // than working through every remaining entry.
             if config
+                .runtime
                 .cancel_token
                 .as_ref()
                 .is_some_and(crate::cancellation::CancellationToken::is_cancelled)
@@ -307,31 +472,11 @@ pub(crate) async fn extract_members(
                 continue;
             }
 
-            let sniffed_mime = crate::core::mime::detect_mime_type_from_bytes(&bytes).ok();
-
-            // Sniffing sees markdown/CSV/YAML as plain UTF-8 and returns `text/plain`,
-            // so fall back to the extension (as the top-level path does) to reach their
-            // real extractors; a concrete sniff (PDF, DOCX, ...) still wins. Only default
-            // to plain text when the extension itself maps to a textual type — an
-            // unsniffable, extensionless (or unknown-extension) file is treated as
-            // `application/octet-stream` so the skip below fires instead of misreporting
-            // binary garbage as `text/plain`. ~keep
-            let file_mime = match sniffed_mime {
-                Some(m) if m != crate::core::mime::PLAIN_TEXT_MIME_TYPE => m,
-                sniffed => crate::core::mime::detect_mime_type(&path, false)
-                    .ok()
-                    .or(sniffed)
-                    .unwrap_or_else(|| "application/octet-stream".to_string()),
-            };
-
-            if file_mime == "application/octet-stream" {
+            let limits = child_config.security_limits.clone().unwrap_or_default();
+            let Some(file_mime) = member_mime_type(&path, &bytes, None, &limits) else {
                 filtered_paths.push(path.clone());
                 continue;
-            }
-
-            let mut child_config = config.clone();
-            child_config.max_archive_depth = config.max_archive_depth.saturating_sub(current_depth + 1);
-            child_config.archive_budget = Some(Arc::clone(budget));
+            };
 
             // Boxed: this is the recursive arm (build_archive_doc -> extract_bytes ->
             // build_archive_doc), so an unboxed child future is stored inline in this
@@ -445,14 +590,6 @@ impl Plugin for ZipExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts file lists and text content from ZIP archives"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -464,12 +601,28 @@ impl InternalDocumentExtractor for ZipExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let (contents, budget) = read_zip_contents(content, config)?;
-        Ok(build_archive_doc(contents, "ZIP", mime_type, config, &budget, 0).await)
+        extract_archive(content, None, "ZIP", mime_type, config, read_zip_contents).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        extract_archive(
+            &content,
+            Some(content.clone()),
+            "ZIP",
+            mime_type,
+            config,
+            read_zip_contents,
+        )
+        .await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/zip", "application/x-zip-compressed"]
+        &["application/zip"]
     }
 
     fn priority(&self) -> i32 {
@@ -512,14 +665,6 @@ impl Plugin for TarExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts file lists and text content from TAR archives"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -531,38 +676,32 @@ impl InternalDocumentExtractor for TarExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let (limits, budget) = budgeted_limits(config);
-        let extraction_metadata = extract_tar_metadata(content, &limits)?;
-        let mut decoder_budget = DecompressedBudget::shared(&budget);
-        let members = extract_tar_members(
-            content,
-            &limits,
-            &mut decoder_budget,
-            None,
-            Some(limits.max_content_size as u64),
-        )?;
-        Ok(build_archive_doc(
-            ArchiveContents {
-                extraction_metadata,
-                text_contents: members.text,
-                file_bytes: members.bytes,
-                skipped_paths: members.skipped_paths,
-            },
+        extract_archive(content, None, "TAR", mime_type, config, read_tar_contents).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        extract_archive(
+            &content,
+            Some(content.clone()),
             "TAR",
             mime_type,
             config,
-            &budget,
-            0,
+            read_tar_contents,
         )
-        .await)
+        .await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
         &[
             "application/x-tar",
-            "application/tar",
-            "application/x-gtar",
-            "application/x-ustar",
+            TAR_BZIP2_MIME_TYPE,
+            TAR_XZ_MIME_TYPE,
+            TAR_ZSTD_MIME_TYPE,
         ]
     }
 
@@ -606,14 +745,6 @@ impl Plugin for SevenZExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts file lists and text content from 7z archives"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -625,26 +756,24 @@ impl InternalDocumentExtractor for SevenZExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let (limits, budget) = budgeted_limits(config);
-        let mut archive = open_7z(content, &limits)?;
-        let extraction_metadata = extract_7z_metadata(&archive, &limits)?;
-        let mut decoder_budget = DecompressedBudget::shared(&budget);
-        let members = extract_7z_members(&mut archive, &mut decoder_budget, Some(limits.max_content_size as u64))?;
-        drop(archive);
-        Ok(build_archive_doc(
-            ArchiveContents {
-                extraction_metadata,
-                text_contents: members.text,
-                file_bytes: members.bytes,
-                skipped_paths: members.skipped_paths,
-            },
+        extract_archive(content, None, "7Z", mime_type, config, read_7z_contents).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        extract_archive(
+            &content,
+            Some(content.clone()),
             "7Z",
             mime_type,
             config,
-            &budget,
-            0,
+            read_7z_contents,
         )
-        .await)
+        .await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -691,14 +820,6 @@ impl Plugin for GzipExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Decompresses and extracts text content from gzip-compressed files"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -710,28 +831,28 @@ impl InternalDocumentExtractor for GzipExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let (limits, budget) = budgeted_limits(config);
-        let mut decoder_budget = DecompressedBudget::shared(&budget);
-        let (extraction_metadata, text_contents, file_bytes) =
-            extract_gzip_with_bytes(content, &limits, &mut decoder_budget)?;
-        Ok(build_archive_doc(
-            ArchiveContents {
-                extraction_metadata,
-                text_contents,
-                file_bytes,
-                skipped_paths: Vec::new(),
-            },
+        extract_archive(content, None, "GZIP", mime_type, config, read_gzip_contents).await
+    }
+
+    async fn extract_shared(
+        &self,
+        content: bytes::Bytes,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        extract_archive(
+            &content,
+            Some(content.clone()),
             "GZIP",
             mime_type,
             config,
-            &budget,
-            0,
+            read_gzip_contents,
         )
-        .await)
+        .await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/gzip", "application/x-gzip"]
+        &["application/gzip"]
     }
 
     fn priority(&self) -> i32 {
@@ -741,3 +862,44 @@ impl InternalDocumentExtractor for GzipExtractor {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod decompression_tests {
+    use super::*;
+
+    #[test]
+    fn an_xz_stream_asking_for_a_dictionary_past_the_memory_limit_is_refused() {
+        // "payload", with the block header rewritten to declare a 4 GiB dictionary.
+        const XZ: &[u8] = &[
+            253, 55, 122, 88, 90, 0, 0, 4, 230, 214, 180, 70, 2, 0, 33, 1, 40, 0, 0, 0, 230, 160, 17, 179, 1, 0, 6,
+            112, 97, 121, 108, 111, 97, 100, 0, 0, 139, 31, 208, 131, 158, 73, 143, 55, 0, 1, 31, 7, 22, 46, 184, 115,
+            31, 182, 243, 125, 1, 0, 0, 0, 0, 4, 89, 90,
+        ];
+
+        let limits = SecurityLimits::default();
+
+        let error = decompress_tar(XZ, &limits, &ArchiveBudget::new(&limits)).expect_err("must be refused");
+
+        assert!(error.to_string().contains("mem_limit"), "{error}");
+    }
+
+    #[test]
+    fn an_inflated_tar_stream_is_charged_to_the_shared_budget() {
+        let mut encoder = bzip2::write::BzEncoder::new(Vec::new(), bzip2::Compression::default());
+        std::io::Write::write_all(&mut encoder, b"payload").expect("compress");
+        let compressed = encoder.finish().expect("finish stream");
+
+        for (max_archive_size, fits, left) in [(10, true, 3), (4, false, 0)] {
+            let limits = SecurityLimits {
+                max_archive_size,
+                ..SecurityLimits::default()
+            };
+            let budget = ArchiveBudget::new(&limits);
+
+            let inflated = decompress_tar(&compressed, &limits, &budget);
+
+            assert_eq!(inflated.is_ok(), fits);
+            assert_eq!(budget.remaining_decompressed(), left);
+        }
+    }
+}

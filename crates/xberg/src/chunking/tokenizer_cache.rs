@@ -94,12 +94,24 @@ fn cache_key(source: &TokenizerSource<'_>) -> String {
 static TOKENIZER_CACHE: LazyLock<EngineCache<String, tokenizers::Tokenizer>> =
     LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
+#[cfg(not(target_arch = "wasm32"))]
+fn pretrained_revision(model: &str) -> Option<&'static str> {
+    (model == DEFAULT_COUNT_TOKENS_MODEL).then_some(DEFAULT_COUNT_TOKENS_REVISION)
+}
+
+/// Whether the file a [`TokenizerSource::Pretrained`] load resolves is cached. Reads no network.
+#[cfg(all(feature = "chunking-tokenizers", not(target_arch = "wasm32")))]
+pub(crate) fn pretrained_cached(model: &str, cache_dir: Option<&std::path::Path>) -> crate::Result<bool> {
+    crate::model_download::hf_files_cached(model, &["tokenizer.json"], pretrained_revision(model), cache_dir)
+        .map_err(|e| XbergError::validation(format!("Failed to resolve tokenizer '{model}': {e}")))
+}
+
 /// Load a tokenizer from `source` without consulting the cache.
 fn load_tokenizer(source: &TokenizerSource<'_>) -> crate::Result<tokenizers::Tokenizer> {
     match source {
         #[cfg(not(target_arch = "wasm32"))]
         TokenizerSource::Pretrained(model) => {
-            let revision = (*model == DEFAULT_COUNT_TOKENS_MODEL).then_some(DEFAULT_COUNT_TOKENS_REVISION);
+            let revision = pretrained_revision(model);
             let path = crate::model_download::hf_resolve_file(model, "tokenizer.json", revision, None, None)
                 .map_err(|e| XbergError::validation(format!("Failed to resolve tokenizer '{model}': {e}")))?;
             tokenizers::Tokenizer::from_file(&path).map_err(|e| {

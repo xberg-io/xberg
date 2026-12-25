@@ -128,20 +128,50 @@ fn fallback_table_outcome(table_elements: &[&OcrElement]) -> TableRegionOutcome 
     }
 }
 
-/// Join `elements`' text in top-to-bottom, left-to-right reading order.
+/// Fraction of the median element height within which two elements' vertical centres belong to the
+/// same visual line. Mirrors the cell word ordering in `table_core`. ~keep
+const SAME_LINE_CENTER_HEIGHT_RATIO: f32 = 0.5;
+
+/// Join `elements`' text top-to-bottom by visual line, left to right within a line.
 ///
-/// Mirrors the ordering [`text_from_assigned_elements`] uses inside a single cell, but over the
-/// whole region instead of one cell's worth of elements.
+/// Word boxes are tight around their glyphs, so words on one baseline have different vertical
+/// centres and cannot be ordered by centre alone.
 fn reading_order_text(elements: &[&OcrElement]) -> String {
-    let mut ordered = elements.to_vec();
-    ordered.sort_by(|left, right| {
-        let (left_x, left_y) = element_center_f32(left);
-        let (right_x, right_y) = element_center_f32(right);
-        left_y.total_cmp(&right_y).then_with(|| left_x.total_cmp(&right_x))
-    });
-    ordered
+    let mut heights: Vec<u32> = elements.iter().map(|element| element.geometry.to_aabb().3).collect();
+    heights.sort_unstable();
+    let Some(&median_height) = heights.get(heights.len() / 2) else {
+        return String::new();
+    };
+    let line_gap = median_height as f32 * SAME_LINE_CENTER_HEIGHT_RATIO;
+
+    let mut ordered: Vec<(f32, f32, &OcrElement)> = elements
         .iter()
-        .map(|element| element.text.trim())
+        .map(|&element| {
+            let (center_x, center_y) = element_center_f32(element);
+            (center_x, center_y, element)
+        })
+        .collect();
+    ordered.sort_by(|left, right| left.1.total_cmp(&right.1).then_with(|| left.0.total_cmp(&right.0)));
+
+    let mut lines: Vec<Vec<(f32, f32, &OcrElement)>> = Vec::new();
+    for item in ordered {
+        match lines.last_mut() {
+            Some(line)
+                if (item.1 - line.iter().map(|member| member.1).sum::<f32>() / line.len() as f32).abs() <= line_gap =>
+            {
+                line.push(item);
+            }
+            _ => lines.push(vec![item]),
+        }
+    }
+    for line in &mut lines {
+        line.sort_by(|left, right| left.0.total_cmp(&right.0));
+    }
+
+    lines
+        .iter()
+        .flatten()
+        .map(|(_, _, element)| element.text.trim())
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -287,12 +317,12 @@ fn build_markdown_table(
         return (Vec::new(), String::new());
     }
 
-    let mut assigned = assign_elements_to_best_cells(cell_grid, elements, offset_x, offset_y, num_cols);
+    let assigned = assign_elements_to_best_cells(cell_grid, elements, offset_x, offset_y, num_cols);
     let mut grid: Vec<Vec<String>> = Vec::with_capacity(assigned.len());
-    for row in &mut assigned {
+    for row in &assigned {
         let mut grid_row = vec![String::new(); num_cols];
-        for (column, cell_elements) in row.iter_mut().enumerate() {
-            grid_row[column] = text_from_assigned_elements(cell_elements);
+        for (column, cell_elements) in row.iter().enumerate() {
+            grid_row[column] = reading_order_text(cell_elements);
         }
         grid.push(grid_row);
     }
@@ -421,8 +451,7 @@ fn structure_span_plan(dense: &[Vec<String>], spans: &[(usize, usize, usize, usi
     Some(plan)
 }
 
-type PositionedElement<'a> = (&'a OcrElement, f32, f32);
-type CellAssignments<'a> = Vec<Vec<Vec<PositionedElement<'a>>>>;
+type CellAssignments<'a> = Vec<Vec<Vec<&'a OcrElement>>>;
 
 /// Assign every OCR element to its single highest-IoW cell across the full grid.
 /// Elements without cell overlap use the nearest cell. Equal scores keep the
@@ -473,24 +502,10 @@ fn assign_elements_to_best_cells<'a>(
             }
         }
         if let Some((row, column)) = best_cell.or(nearest_cell) {
-            assigned[row][column].push((element, center_x, center_y));
+            assigned[row][column].push(element);
         }
     }
     assigned
-}
-
-/// Assemble uniquely assigned elements in top-to-bottom, left-to-right order.
-fn text_from_assigned_elements(elements: &mut [PositionedElement<'_>]) -> String {
-    if elements.is_empty() {
-        return String::new();
-    }
-    elements.sort_by(|left, right| left.2.total_cmp(&right.2).then_with(|| left.1.total_cmp(&right.1)));
-    elements
-        .iter()
-        .map(|(element, _, _)| element.text.trim())
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// Compute intersection-over-word-area (IoW) between an OCR element and a BBox.
@@ -696,6 +711,25 @@ mod tests {
             [0.0, 0.0, 100.0, 50.0],
             "must widen to the full crop instead of the previous hardcoded None (#193)"
         );
+    }
+
+    /// Tight word boxes on one baseline: a capital or ascender raises the top and a descender
+    /// lowers the bottom, so no two centres match.
+    #[test]
+    fn words_on_one_baseline_keep_their_horizontal_order() {
+        let grid = vec![vec![cell(0.0, 0.0, 200.0, 60.0)]];
+        let elements = [
+            word("price", 10, 14, 40, 13),
+            word("per", 55, 15, 30, 12),
+            word("Unit", 90, 10, 35, 14),
+            word("sold", 10, 40, 40, 14),
+        ];
+        let element_refs = elements.iter().collect::<Vec<_>>();
+
+        let (cells, _) = build_markdown_table(&grid, &element_refs, 0.0, 0.0, &no_structure());
+
+        assert_eq!(cells, vec![vec!["price per Unit sold"]]);
+        assert_eq!(reading_order_text(&element_refs), "price per Unit sold");
     }
 
     #[test]

@@ -11,7 +11,7 @@
 mod helpers;
 use helpers::{extract_uri_document, get_test_documents_dir};
 use std::time::{Duration, Instant};
-use xberg::core::config::{ChunkingConfig, ConcurrencyConfig, EmbeddingConfig, EmbeddingModelType, ExtractionConfig};
+use xberg::core::config::{ChunkingConfig, EmbeddingConfig, EmbeddingModelType, ExtractionConfig};
 
 const FIXTURE: &str = "pdf/a_course_in_machine_learning_ciml_v0_9_all.pdf";
 /// Time past the text loop that the limit leaves for embedding.
@@ -27,13 +27,14 @@ fn embedding_config() -> EmbeddingConfig {
 }
 
 fn config(secs: u64, embed: bool) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     ExtractionConfig {
         use_cache: false,
-        extraction_timeout_secs: Some(secs),
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(1),
-            ..Default::default()
-        }),
+        extraction_timeout_secs: secs,
         chunking: Some(ChunkingConfig {
             embedding: embed.then(embedding_config),
             ..ChunkingConfig::default()
@@ -54,7 +55,8 @@ async fn test_chunk_embedding_that_outlasts_the_limit_returns_its_chunks_without
 
     // Loading the model session cannot be interrupted and takes tens of seconds on a loaded machine,
     // so the limit is measured against batches of a loaded model, which is what it bounds.
-    xberg::embed_texts(vec!["warm up".to_string()], &embedding_config()).expect("the model must be cached locally");
+    xberg::embed_texts(&["warm up".to_string()], &embedding_config(), xberg::EmbedRole::Raw)
+        .expect("the model must be cached locally");
 
     let started = Instant::now();
     extract_uri_document(&path, None, &config(600, false))

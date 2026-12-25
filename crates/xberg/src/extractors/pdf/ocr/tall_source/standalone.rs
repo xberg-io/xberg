@@ -13,7 +13,7 @@ use super::{
     should_replace_with_source_evidence,
 };
 use crate::core::config::{ExtractionConfig, OcrConfig};
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+use crate::ocr_receipt::processed_sides;
 use crate::plugins::OcrBackend;
 use crate::types::ExtractedDocument;
 use std::borrow::Cow;
@@ -99,14 +99,29 @@ pub(crate) async fn try_replace_standalone(
         certify_rows: true,
         reread_split_row: false,
     };
-    let cancelled = || config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled());
+    let cancelled = || {
+        config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+    };
     let Some((rows, ink_rows)) = plan_source_strips(&source, available, config, ocr, cancelled) else {
         skip(original, StandaloneSkip::NoCertifiedRows);
         return Ok(false);
     };
-    let mut strip_config = strip_ocr_config(ocr, &quality, dpi);
-    let Some((recovered, strips)) =
-        read_strips(&source, &rows, &ink_rows, backend, &mut strip_config, cancelled).await?
+    let mut strip_config = strip_ocr_config(config.plugins(), ocr, &quality, dpi);
+    let warnings = &mut original.processing_warnings;
+    let Some((recovered, strips)) = read_strips(
+        &source,
+        &rows,
+        &ink_rows,
+        backend,
+        &mut strip_config,
+        cancelled,
+        warnings,
+    )
+    .await?
     else {
         skip(original, StandaloneSkip::Rejected);
         return Ok(false);
@@ -221,23 +236,27 @@ fn plan_source_strips(
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-fn strip_ocr_config(ocr: &OcrConfig, quality: &RecognitionQuality, dpi: f64) -> OcrConfig {
+fn strip_ocr_config(
+    plugins: &crate::plugins::set::PluginSet,
+    ocr: &OcrConfig,
+    quality: &RecognitionQuality,
+    dpi: f64,
+) -> OcrConfig {
     let mut base = ocr.clone();
     base.tesseract_config.get_or_insert_with(Default::default).psm = Some(quality.psm);
-    let mut strip = ocr_config_with_page_rotation_hint(&base, 0, Some(dpi), true, false, false).into_owned();
+    let mut strip = ocr_config_with_page_rotation_hint(plugins, &base, 0, Some(dpi), true, false, false).into_owned();
     strip.element_config = Some(crate::types::OcrElementConfig {
         include_elements: true,
         min_level: crate::types::OcrElementLevel::Line,
         ..Default::default()
     });
-    if let Some(tesseract) = strip.tesseract_config.as_mut() {
-        tesseract.preprocessing = Some(crate::types::ImagePreprocessingConfig {
-            target_dpi: dpi.round() as i32,
-            ..Default::default()
-        });
-    }
-    if let Some(options) = strip.backend_options.as_mut() {
-        options["use_cache"] = serde_json::Value::Bool(false);
+    strip.preprocessing = Some(crate::types::ImagePreprocessingConfig {
+        target_dpi: dpi.round() as i32,
+        ..Default::default()
+    });
+    let options = strip.backend_options.get_or_insert_with(|| serde_json::json!({}));
+    if let Some(options) = options.as_object_mut() {
+        options.insert("use_cache".into(), false.into());
     }
     strip
 }
@@ -250,6 +269,7 @@ async fn read_strips(
     backend: &Arc<dyn OcrBackend>,
     strip_config: &mut OcrConfig,
     cancelled: impl Fn() -> bool,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<Option<(TextAccumulator, usize)>> {
     let mut output = TextAccumulator {
         complete_source_rows: true,
@@ -263,8 +283,16 @@ async fn read_strips(
         let Some(png) = source.encode_rows(rows.clone()) else {
             return Ok(None);
         };
-        let Ok(result) = backend.process_image_owned(bytes::Bytes::from(png), strip_config).await else {
+        if !strip_config.admit_optional_read() {
             return Ok(None);
+        }
+        let result = match backend.process_image_owned(bytes::Bytes::from(png), strip_config).await {
+            Ok(result) => result,
+            Err(error @ crate::XbergError::Cancelled) => return Err(error),
+            Err(error) => {
+                crate::extractors::image::optional_read_failed(warnings, "source strips", &error);
+                return Ok(None);
+            }
         };
         if cancelled() {
             return Err(crate::XbergError::Cancelled);
@@ -339,17 +367,10 @@ impl StandaloneFrame {
                 u32::try_from(new.height).unwrap_or(dimensions.1),
             )
         });
-        let read = |key| {
-            original
-                .metadata
-                .additional
-                .get(key)
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|value| u32::try_from(value).ok())
-        };
+        let (read_width, read_height) = processed_sides(&original.metadata);
         // The recorded read frame, not just an intermediate resize, decides the geometry. ~keep
-        if read(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY).is_some_and(|width| width != processed.0)
-            || read(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY).is_some_and(|height| height != processed.1)
+        if read_width.is_some_and(|width| width != processed.0)
+            || read_height.is_some_and(|height| height != processed.1)
         {
             return None;
         }

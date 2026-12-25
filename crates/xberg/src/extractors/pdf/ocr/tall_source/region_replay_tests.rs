@@ -8,7 +8,7 @@ fn certified_raster_charges_only_the_raster_encoded_copy() {
     use crate::types::formats::{RetainedHocrOccurrence, RetainedHocrRead};
     use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     let backend = crate::plugins::registry::get_ocr_backend_registry()
         .read()
         .get("tesseract")
@@ -43,11 +43,9 @@ fn certified_raster_charges_only_the_raster_encoded_copy() {
         ..Default::default()
     };
     let ocr = crate::core::config::OcrConfig {
-        tesseract_config: Some(crate::types::TesseractConfig {
-            preprocessing: Some(crate::types::ImagePreprocessingConfig {
-                deskew: false,
-                ..Default::default()
-            }),
+        tesseract_config: Some(crate::types::TesseractConfig::default()),
+        preprocessing: Some(crate::types::ImagePreprocessingConfig {
+            deskew: false,
             ..Default::default()
         }),
         ..Default::default()
@@ -126,8 +124,8 @@ async fn replay_archived_selected_hocr_page_8() {
     .await
     .unwrap();
     ocr.backend_options.as_mut().unwrap()["source_region_reconciliation"] = true.into();
-    let tess = ocr.tesseract_config.get_or_insert_default();
-    tess.preprocessing = Some(crate::types::ImagePreprocessingConfig {
+    ocr.tesseract_config.get_or_insert_default();
+    ocr.preprocessing = Some(crate::types::ImagePreprocessingConfig {
         deskew: false,
         ..Default::default()
     });
@@ -330,6 +328,7 @@ async fn archived_page_13_bounded_read_and_final_receipts() {
     cancel.cancel();
     let cancelled = Attempt {
         cancel: Some(&cancel),
+        read_error: Default::default(),
         ..attempt
     };
     assert!(matches!(
@@ -406,11 +405,9 @@ async fn public_region_recovery_preserves_structured_and_ocr_element_surfaces() 
         use_cache: false,
         ocr: Some(OcrConfig {
             backend_options: Some(serde_json::json!({"use_cache": false})),
-            tesseract_config: Some(crate::types::TesseractConfig {
-                preprocessing: Some(crate::types::ImagePreprocessingConfig {
-                    deskew: false,
-                    ..Default::default()
-                }),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
+            preprocessing: Some(crate::types::ImagePreprocessingConfig {
+                deskew: false,
                 ..Default::default()
             }),
             ..Default::default()

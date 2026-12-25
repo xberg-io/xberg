@@ -168,7 +168,7 @@ impl OcrRaster {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png_for_output())
                 .await
-                .map_err(|error| crate::XbergError::Other(format!("PNG encode task failed: {error}")))?;
+                .map_err(crate::core::runtime::join_error)?;
         }
         self.encoded_png_for_output()
     }
@@ -188,7 +188,7 @@ impl OcrRaster {
             let raster = Arc::clone(self);
             return tokio::task::spawn_blocking(move || raster.encoded_png())
                 .await
-                .map_err(|error| crate::XbergError::Other(format!("PNG encode task failed: {error}")))?;
+                .map_err(crate::core::runtime::join_error)?;
         }
         self.encoded_png()
     }
@@ -313,15 +313,12 @@ pub enum ConfidenceSemantics {
 /// behaviour rather than three dispatch paths.
 ///
 /// `RecognisesRotatedText`'s actual remedy is not this enum. The block-order fix is the
-/// `backend_options["page_rotation_degrees"]` hint injected by
-/// `ocr_config_with_page_rotation_hint` (`crate::extractors::pdf::ocr`) **unconditionally, for
-/// every backend**. A backend declaring `RecognisesRotatedText` must read that hint and reorder
-/// its blocks internally; declaring `RecognisesRotatedText` changes nothing on its own.
+/// `backend_options["page_rotation_degrees"]` hint, which the PDF OCR routes give **every
+/// backend that is not built in**, together with `source_dpi` and `page_number` when they know
+/// them. A backend declaring `RecognisesRotatedText` must read that hint and reorder its blocks
+/// internally; declaring `RecognisesRotatedText` changes nothing on its own.
 /// (`PaddleOcrBackend` previously used this pattern, but now declares `RequiresUpright` so the
-/// PDF OCR pipeline pre-rotates `/Rotate`d pages upright before recognition.) Conversely, gating
-/// that hint on this enum would remove a field from Tesseract's `OcrConfig` and hence from the
-/// OCR cache key (`hash(image + language + config)`), invalidating every cached page — do not do
-/// it without its own A/B.
+/// PDF OCR pipeline pre-rotates `/Rotate`d pages upright before recognition.)
 ///
 /// # PDF-route-only
 ///
@@ -390,6 +387,14 @@ pub struct OcrCapabilities {
     /// deliberately the least capable option; override only after validating the backend on a
     /// rotated page. See [`PageOrientationHandling`].
     pub page_orientation_handling: PageOrientationHandling,
+    /// The backend levels a skewed raster itself when `backend_options.deskew` or the
+    /// preprocessing `deskew` setting asks for it, so its boxes are in the leveled frame. PDF
+    /// input refuses such a request, because the boxes could not be mapped back to the page.
+    pub deskews_raster: bool,
+    /// Extraction applies the built-in Tesseract's page profile to this backend: it chooses the
+    /// page segmentation mode in `tesseract_config` when the caller set none, and takes the
+    /// recovery reads chosen for Tesseract.
+    pub stock_tesseract_profile: bool,
 }
 
 /// Trait for OCR backend plugins.
@@ -501,8 +506,8 @@ pub trait OcrBackend: Plugin {
     /// # Reading `backend_options`
     ///
     /// Backends that support runtime tuning can read `config.backend_options` and
-    /// deserialize only the keys they care about. Unknown keys are silently ignored,
-    /// so multiple backends can coexist in a pipeline without key conflicts.
+    /// deserialize only the keys they care about. A custom backend receives the object
+    /// unchanged and should ignore keys it does not know; built-in backends reject them.
     ///
     /// ```rust
     /// # use xberg::plugins::{Plugin, OcrBackend};
@@ -744,6 +749,7 @@ pub trait OcrBackend: Plugin {
             emits_structured_markdown: self.emits_structured_markdown(),
             confidence_semantics: self.confidence_semantics(),
             page_orientation_handling: self.page_orientation_handling(),
+            ..OcrCapabilities::default()
         }
     }
 
@@ -859,11 +865,12 @@ pub trait OcrBackend: Plugin {
 /// # Returns
 ///
 /// - `Ok(())` if registration succeeded
-/// - `Err(...)` if validation failed or initialization failed
+/// - `Err(...)` if the name is taken, or validation or initialization failed
 ///
 /// # Errors
 ///
 /// - `XbergError::Validation` - Invalid backend name (empty or contains whitespace)
+/// - `XbergError::Plugin` - A backend with that name is already registered
 /// - Any error from the backend's `initialize()` method
 ///
 /// # Example
@@ -906,19 +913,15 @@ pub trait OcrBackend: Plugin {
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn register_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<()> {
-    use crate::plugins::registry::get_ocr_backend_registry;
+    use crate::plugins::registry::{get_ocr_backend_registry, register_unlocked};
 
-    let registry = get_ocr_backend_registry();
-    let mut registry = registry.write();
-
-    registry.register(backend)
+    register_unlocked(&get_ocr_backend_registry(), backend)
 }
 
 /// Register an OCR backend, replacing and shutting down any backend of the same name.
 ///
-/// [`register_ocr_backend`] overwrites a backend of the same name without calling its
-/// `shutdown()`. Use this function to swap a backend, for example to override a built-in one
-/// such as `"tesseract"`, and release the old one's resources.
+/// [`register_ocr_backend`] rejects a name in use. Use this function to swap a backend, for
+/// example to override a built-in one such as `"tesseract"`, and release the old one's resources.
 ///
 /// The new backend is validated and initialized first; if that fails, the previous backend stays
 /// registered. If the displaced backend's `shutdown()` fails, the new backend is already
@@ -934,12 +937,9 @@ pub fn register_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<()> {
 /// - Any error from the new backend's `initialize()` or the displaced backend's `shutdown()`
 #[cfg_attr(alef, alef(skip))]
 pub fn replace_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<bool> {
-    use crate::plugins::registry::get_ocr_backend_registry;
+    use crate::plugins::registry::{get_ocr_backend_registry, replace_unlocked};
 
-    let registry = get_ocr_backend_registry();
-    let mut registry = registry.write();
-
-    registry.replace(backend)
+    replace_unlocked(&get_ocr_backend_registry(), backend)
 }
 
 /// Unregister an OCR backend by name.
@@ -967,12 +967,9 @@ pub fn replace_ocr_backend(backend: Arc<dyn OcrBackend>) -> crate::Result<bool> 
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn unregister_ocr_backend(name: &str) -> crate::Result<()> {
-    use crate::plugins::registry::get_ocr_backend_registry;
+    use crate::plugins::registry::{get_ocr_backend_registry, unregister_unlocked};
 
-    let registry = get_ocr_backend_registry();
-    let mut registry = registry.write();
-
-    registry.remove(name)
+    unregister_unlocked(&get_ocr_backend_registry(), name)
 }
 
 /// List all registered OCR backends.
@@ -1157,19 +1154,16 @@ pub fn ocr_backend_supports_language_for(backend: &str, language: &str, config: 
 
     let registry = get_ocr_backend_registry();
     let registry = registry.read();
-    let registered = registry.registered_snapshot();
+    let instance = registry.resolve(backend).map(std::sync::Arc::clone);
+    let registered = registry.list();
+    drop(registry);
 
-    let canonical = crate::plugins::registry::canonical_ocr_backend_name(backend);
-
-    registered
-        .iter()
-        .find(|(name, _)| name.as_str() == backend)
-        .or_else(|| registered.iter().find(|(name, _)| name.as_str() == canonical.as_str()))
-        .map(|(_, instance)| instance.supports_language_for(config, language))
+    instance
+        .map(|instance| instance.supports_language_for(config, language))
         .ok_or_else(|| crate::XbergError::Plugin {
             message: format!(
                 "OCR backend '{backend}' not registered. Available backends: {:?}",
-                registered.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>()
+                registered
             ),
             plugin_name: backend.to_string(),
         })
@@ -1195,15 +1189,12 @@ pub fn ocr_backend_supports_language_for(backend: &str, language: &str, config: 
 /// # });
 /// ```
 pub fn clear_ocr_backends() -> crate::Result<()> {
-    use crate::plugins::registry::get_ocr_backend_registry;
+    use crate::plugins::registry::{clear_unlocked, get_ocr_backend_registry};
 
-    let registry = get_ocr_backend_registry();
-    let mut registry = registry.write();
-
-    registry.shutdown_all()
+    clear_unlocked(&get_ocr_backend_registry())
 }
 
-/// Ensure the global OCR backend registry has its built-in backends registered.
+/// Ensure the OCR backend registry of `plugins` has its built-in backends registered.
 ///
 /// The global registry is seeded with the built-in backends (Tesseract,
 /// PaddleOCR, VLM — gated by feature flags) when it is first constructed.
@@ -1220,10 +1211,8 @@ pub fn clear_ocr_backends() -> crate::Result<()> {
 /// OCR without a backend. Re-seeding is non-destructive (user-registered
 /// backends are kept) and cheap to invoke before every OCR dispatch.
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
-pub(crate) fn ensure_ocr_backends_initialized() {
-    use crate::plugins::registry::get_ocr_backend_registry;
-
-    let registry = get_ocr_backend_registry();
+pub(crate) fn ensure_ocr_backends_initialized(plugins: &crate::plugins::set::PluginSet) {
+    let registry = plugins.ocr();
 
     {
         let registry = registry.read();

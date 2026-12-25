@@ -100,7 +100,7 @@ def validate_config(config: dict, arm: str) -> None:
         raise ValueError("unknown arm")
     if config.get("output_format") != "html" or config.get("use_cache") is not False:
         raise ValueError("HTML output and disabled extraction cache required")
-    ocr_cache = config.get("ocr", {}).get("tesseract_config", {}).get("use_cache")
+    ocr_cache = config.get("ocr", {}).get("backend_options", {}).get("use_cache")
     if ocr_cache is not False:
         raise ValueError("OCR cache must be explicitly disabled")
     if arm == "native_html":

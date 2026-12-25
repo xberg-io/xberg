@@ -55,12 +55,10 @@ fn in_orientation_test_process(case: &str, warm: bool) -> bool {
         return true;
     }
     let Some(model) = env::var_os("XBERG_ORIENTATION_TEST_MODEL") else {
-        assert_ne!(
-            env::var("XBERG_REQUIRE_MODELS").as_deref(),
-            Ok("1"),
-            "XBERG_ORIENTATION_TEST_MODEL must point to the pinned document-orientation ONNX file"
+        return helpers::require_or_skip(
+            "XBERG_REQUIRE_MODELS",
+            "the PP-LCNet document-orientation model (XBERG_ORIENTATION_TEST_MODEL)",
         );
-        return false;
     };
 
     let root = tempfile::tempdir().expect("isolated orientation test cache");

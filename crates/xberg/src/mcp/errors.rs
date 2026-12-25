@@ -24,15 +24,15 @@ const MCP_REQUEST_CANCELLED: i32 = -32800;
 /// - All other errors → `INTERNAL_ERROR` (-32603)
 ///
 /// Every error carries `data: {"code": <numeric code>, "error_type": <snake_case label>}`, taken from
-/// [`XbergError::extraction_error_code`] and [`XbergError::extraction_error_type`].
+/// [`XbergError::code`] and [`XbergError::error_type`].
 ///
 /// The error message and source chain are preserved to aid debugging.
 #[doc(hidden)]
 pub(crate) fn map_xberg_error_to_mcp(error: XbergError) -> McpError {
     let category = error.mcp_error_category();
     let data = Some(serde_json::json!({
-        "code": error.extraction_error_code(),
-        "error_type": error.extraction_error_type(),
+        "code": error.code(),
+        "error_type": error.error_type(),
     }));
     let message = mcp_error_message(error);
 
@@ -53,12 +53,15 @@ pub(crate) fn map_xberg_error_to_mcp(error: XbergError) -> McpError {
 }
 
 /// Formats `"{prefix}: {message}"`, appending `" (caused by: <source>)"` when the error carries
-/// a source. Shared by every [`XbergError`] variant that has a message plus an optional source, so
-/// all of them render identically. ~keep
+/// a source whose text `message` does not already end with. Shared by every [`XbergError`] variant
+/// that has a message plus an optional source, so all of them render identically. ~keep
 fn with_source_suffix(prefix: &str, message: &str, source: Option<Box<dyn std::error::Error + Send + Sync>>) -> String {
     let mut error_message = format!("{}: {}", prefix, message);
     if let Some(src) = source {
-        let _ = write!(error_message, " (caused by: {})", src);
+        let cause = src.to_string();
+        if !message.ends_with(&cause) {
+            let _ = write!(error_message, " (caused by: {cause})");
+        }
     }
     error_message
 }
@@ -101,10 +104,12 @@ fn mcp_error_message(error: XbergError) -> String {
         XbergError::LockPoisoned(msg) => format!("Internal lock poisoned: {}", msg),
 
         XbergError::Timeout { elapsed_ms, limit_ms } => {
-            format!("Extraction timed out after {elapsed_ms}ms (limit: {limit_ms}ms)")
+            format!("Timed out after {elapsed_ms}ms (limit: {limit_ms}ms)")
         }
 
         XbergError::Other(msg) => msg,
+
+        busy @ XbergError::RegistryBusy { .. } => busy.to_string(),
 
         XbergError::Cancelled => "Extraction cancelled".to_string(),
 
@@ -113,6 +118,18 @@ fn mcp_error_message(error: XbergError) -> String {
         XbergError::Transcription { message, source } => with_source_suffix("Transcription error", &message, source),
 
         XbergError::Reranking { message, source } => with_source_suffix("Reranking error", &message, source),
+
+        encrypted @ XbergError::Encrypted { .. } => encrypted.to_string(),
+
+        XbergError::Runtime { message, source } => with_source_suffix("Runtime error", &message, source),
+
+        XbergError::Inference {
+            component,
+            message,
+            source,
+        } => with_source_suffix(&format!("Inference error in '{component}'"), &message, source),
+
+        XbergError::Network { message, source, .. } => with_source_suffix("Network error", &message, source),
     }
 }
 
@@ -204,6 +221,30 @@ mod tests {
         assert_eq!(mcp_error.code.0, -32603);
         assert!(mcp_error.message.contains("OCR processing error"));
         assert!(mcp_error.message.contains("tesseract failed"));
+    }
+
+    #[test]
+    fn should_not_repeat_a_cause_the_message_already_ends_with() {
+        let source = std::io::Error::other("IO error: truncated model");
+        let error = XbergError::ocr_with_source("PaddleOCR detection failed: IO error: truncated model", source);
+        let mcp_error = map_xberg_error_to_mcp(error);
+
+        assert_eq!(
+            mcp_error.message,
+            "OCR processing error: PaddleOCR detection failed: IO error: truncated model"
+        );
+    }
+
+    #[test]
+    fn should_append_a_cause_the_message_does_not_end_with() {
+        let source = std::io::Error::other("truncated model");
+        let error = XbergError::ocr_with_source("PaddleOCR detection failed", source);
+        let mcp_error = map_xberg_error_to_mcp(error);
+
+        assert_eq!(
+            mcp_error.message,
+            "OCR processing error: PaddleOCR detection failed (caused by: truncated model)"
+        );
     }
 
     #[test]
@@ -306,7 +347,7 @@ mod tests {
         let mcp_error = map_xberg_error_to_mcp(error);
 
         assert_eq!(mcp_error.code.0, -32603);
-        assert_eq!(mcp_error.message, "Extraction timed out after 5000ms (limit: 3000ms)");
+        assert_eq!(mcp_error.message, "Timed out after 5000ms (limit: 3000ms)");
     }
 
     #[test]
@@ -410,6 +451,32 @@ mod tests {
     }
 
     #[test]
+    fn runtime_and_inference_errors_keep_their_messages_and_codes() {
+        let runtime = map_xberg_error_to_mcp(XbergError::runtime("task panicked"));
+        let inference = map_xberg_error_to_mcp(XbergError::inference_with_source(
+            "layout",
+            "model failed",
+            std::io::Error::other("bad tensor"),
+        ));
+
+        assert_eq!(runtime.code.0, -32603);
+        assert_eq!(runtime.message, "Runtime error: task panicked");
+        assert_eq!(
+            runtime.data,
+            Some(serde_json::json!({"code": 1020, "error_type": "runtime"}))
+        );
+        assert_eq!(inference.code.0, -32603);
+        assert_eq!(
+            inference.message,
+            "Inference error in 'layout': model failed (caused by: bad tensor)"
+        );
+        assert_eq!(
+            inference.data,
+            Some(serde_json::json!({"code": 1021, "error_type": "inference"}))
+        );
+    }
+
+    #[test]
     fn parsing_message_keeps_its_prefix() {
         let mcp_error = map_xberg_error_to_mcp(XbergError::parsing("corrupt"));
 
@@ -445,6 +512,7 @@ mod tests {
             ),
             (XbergError::security("t"), -32602, 1016, "security"),
             (XbergError::parsing("t"), -32001, 1001, "parsing"),
+            (XbergError::encrypted("docx", "t"), -32001, 1019, "encrypted"),
             (XbergError::Io(std::io::Error::other("t")), -32603, 1000, "io"),
             (XbergError::ocr("t"), -32603, 1002, "ocr"),
             (XbergError::cache("t"), -32603, 1004, "cache"),
@@ -462,7 +530,7 @@ mod tests {
         ];
 
         for (error, rpc_code, code, error_type) in cases {
-            let label = error.extraction_error_type();
+            let label = error.error_type();
             let mcp_error = map_xberg_error_to_mcp(error);
 
             assert_eq!(mcp_error.code.0, rpc_code, "{label}");

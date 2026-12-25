@@ -56,9 +56,9 @@ fn colbert_small_v1_multi_vector_embeds() {
         ..Default::default()
     };
     let out = xberg::embed_multi_vector(
-        vec!["the quick brown fox jumps over the lazy dog".to_string()],
+        &["the quick brown fox jumps over the lazy dog".to_string()],
         &config,
-        false,
+        xberg::EmbedRole::Document,
     )
     .expect("late-interaction embed must succeed");
 
@@ -79,7 +79,7 @@ fn colbert_small_v1_multi_vector_embeds() {
     );
 }
 
-/// Exercises the ColBERT-specific `[Q]`/`[D]` marker insertion and query
+/// Exercises the ColBERT-specific query/document marker insertion and query
 /// augmentation: a query and a document of similar surface length must still
 /// diverge in token-row count once encoded, because only the query is padded
 /// to the preset's fixed `query_max_length`. Also asserts every returned
@@ -100,12 +100,16 @@ fn colbert_small_v1_query_augmentation_pads_query_not_document() {
         ..Default::default()
     };
 
-    let query_out = xberg::embed_multi_vector(vec!["what is a late-interaction retriever".to_string()], &config, true)
-        .unwrap_or_else(|e| panic!("colbert query embed failed: {e}"));
-    let doc_out = xberg::embed_multi_vector(
-        vec!["ColBERT scores documents with the MaxSim late-interaction operator".to_string()],
+    let query_out = xberg::embed_multi_vector(
+        &["what is a late-interaction retriever".to_string()],
         &config,
-        false,
+        xberg::EmbedRole::Query,
+    )
+    .unwrap_or_else(|e| panic!("colbert query embed failed: {e}"));
+    let doc_out = xberg::embed_multi_vector(
+        &["ColBERT scores documents with the MaxSim late-interaction operator".to_string()],
+        &config,
+        xberg::EmbedRole::Document,
     )
     .unwrap_or_else(|e| panic!("colbert document embed failed: {e}"));
 
@@ -139,7 +143,7 @@ fn colbert_small_v1_query_augmentation_pads_query_not_document() {
 
     assert!(
         doc_embedding.num_tokens >= 4,
-        "document embedding must retain at least [CLS], [D] marker, one real token, and [SEP], got {}",
+        "document embedding must retain at least [CLS], the document marker, one real token, and [SEP], got {}",
         doc_embedding.num_tokens
     );
     assert!(
@@ -181,9 +185,9 @@ fn gte_moderncolbert_multi_vector_embeds() {
         ..Default::default()
     };
     let out = xberg::embed_multi_vector(
-        vec!["the quick brown fox jumps over the lazy dog".to_string()],
+        &["the quick brown fox jumps over the lazy dog".to_string()],
         &config,
-        false,
+        xberg::EmbedRole::Document,
     )
     .expect("late-interaction embed must succeed");
 

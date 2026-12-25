@@ -6,7 +6,7 @@ pub(super) fn consolidate(table: &mut Table, words: &[HocrWord], paths: &[PathCo
     let Some(bounds) = table.bounding_box.as_ref() else {
         return;
     };
-    let height = super::median_region_word_height(words);
+    let height = super::median_word_height(words);
     let mut rows = super::numeric_rows(words, (height / 2).max(3));
     for row in &mut rows {
         row.sort_by_key(|word| word.left);

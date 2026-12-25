@@ -68,13 +68,16 @@ pub struct Table {
     /// structured entries in `tables[]`. `None` when the extractor did not
     /// assign one.
     ///
-    /// Today, same-page fragments of one physical table are already merged
-    /// into a single `tables[]` entry before ids are assigned (see PDF table
-    /// stitching), so in practice `table_id` is unique per entry rather than
-    /// shared across several. A table split across a page boundary is
-    /// intentionally *not* linked — its per-page pieces get separate ids.
-    /// Sharing one id across page-boundary fragments is a known possible
-    /// future extension, not implemented yet.
+    /// The id is not unique per entry. Fragments on one page are merged into a
+    /// single entry, but a table that runs over a page break stays one entry per
+    /// page. On PDF pages read from the text layer those entries share an id when
+    /// the extractor builds the page structure (Markdown, Djot or HTML output,
+    /// the document structure or element results); a plain-text extraction
+    /// without it does not link them. They are linked only when they are the last and first tables of
+    /// consecutive pages, have the same columns and left and right edges, have
+    /// no body text or heading between them, and the later one repeats the
+    /// header or, where there is no header to repeat, continues the cell types.
+    /// Entries that are not linked can still belong to one table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table_id: Option<String>,
 
@@ -232,29 +235,6 @@ pub struct TableCellStyle {
     /// Human-readable style name, e.g. `heading 2`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_name: Option<String>,
-}
-
-/// Individual table cell with content and optional styling.
-///
-/// Future extension point for rich table support with cell-level metadata.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct TableCell {
-    /// Cell content as text
-    pub content: String,
-    /// Row span (number of rows this cell spans)
-    #[serde(default = "default_span")]
-    pub row_span: u32,
-    /// Column span (number of columns this cell spans)
-    #[serde(default = "default_span")]
-    pub col_span: u32,
-    /// Whether this is a header cell
-    #[serde(default)]
-    pub is_header: bool,
-}
-
-fn default_span() -> u32 {
-    1
 }
 
 #[cfg(test)]

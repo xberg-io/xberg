@@ -9,12 +9,26 @@
       "type": "string",
       "description": "Document title, if found."
     },
+    "title_annotations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text_annotation"
+      },
+      "description": "Inline formatting and links of the title."
+    },
     "body": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/node"
       },
       "description": "Body content nodes."
+    },
+    "annotations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pdf_annotation"
+      },
+      "description": "PDF annotations of the document."
     }
   },
   "required": ["body"],
@@ -25,6 +39,9 @@
       "oneOf": [
         {
           "$ref": "#/$defs/section"
+        },
+        {
+          "$ref": "#/$defs/heading"
         },
         {
           "$ref": "#/$defs/paragraph"
@@ -46,6 +63,42 @@
         },
         {
           "$ref": "#/$defs/blockquote"
+        },
+        {
+          "$ref": "#/$defs/page_break"
+        },
+        {
+          "$ref": "#/$defs/footnote_ref"
+        },
+        {
+          "$ref": "#/$defs/footnote_definition"
+        },
+        {
+          "$ref": "#/$defs/comment_ref"
+        },
+        {
+          "$ref": "#/$defs/comment_definition"
+        },
+        {
+          "$ref": "#/$defs/citation"
+        },
+        {
+          "$ref": "#/$defs/slide"
+        },
+        {
+          "$ref": "#/$defs/definition_term"
+        },
+        {
+          "$ref": "#/$defs/definition_description"
+        },
+        {
+          "$ref": "#/$defs/admonition"
+        },
+        {
+          "$ref": "#/$defs/raw_block"
+        },
+        {
+          "$ref": "#/$defs/metadata_block"
         }
       ]
     },
@@ -72,9 +125,44 @@
             "$ref": "#/$defs/node"
           },
           "description": "Child content nodes within this section."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index `heading`."
         }
       },
       "required": ["type", "heading", "level", "body"],
+      "additionalProperties": false
+    },
+    "heading": {
+      "type": "object",
+      "description": "A heading inside a list or blockquote, where no section can open.",
+      "properties": {
+        "type": {
+          "const": "heading"
+        },
+        "text": {
+          "type": "string",
+          "description": "The heading text."
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6,
+          "description": "Heading level (1-6)."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
+        }
+      },
+      "required": ["type", "text", "level"],
       "additionalProperties": false
     },
     "paragraph": {
@@ -87,6 +175,13 @@
         "text": {
           "type": "string",
           "description": "The paragraph text content."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
         }
       },
       "required": ["type", "text"],
@@ -116,9 +211,12 @@
           },
           "description": "Table data rows (each row is an array of cell strings)."
         },
-        "caption": {
-          "type": "string",
-          "description": "Optional table caption."
+        "cell_annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/cell_annotation"
+          },
+          "description": "Inline formatting and links inside cells."
         }
       },
       "required": ["type", "headers", "rows"],
@@ -138,6 +236,13 @@
         "language": {
           "type": "string",
           "description": "Programming language identifier."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
         }
       },
       "required": ["type", "text"],
@@ -153,6 +258,13 @@
         "text": {
           "type": "string",
           "description": "The formula text (e.g. LaTeX notation)."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
         }
       },
       "required": ["type", "text"],
@@ -172,12 +284,38 @@
         "items": {
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/list_item"
           },
-          "description": "List item text content."
+          "description": "List items in document order."
         }
       },
       "required": ["type", "ordered", "items"],
+      "additionalProperties": false
+    },
+    "list_item": {
+      "type": "object",
+      "description": "One item of a list.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The item's own text."
+        },
+        "body": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node"
+          },
+          "description": "Content that follows the text inside this item, such as a nested list."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the item's `text`."
+        }
+      },
+      "required": ["text"],
       "additionalProperties": false
     },
     "image": {
@@ -215,6 +353,615 @@
         }
       },
       "required": ["type", "body"],
+      "additionalProperties": false
+    },
+    "page_break": {
+      "type": "object",
+      "description": "A page break marker.",
+      "properties": {
+        "type": {
+          "const": "page_break"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Page number."
+        }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "footnote_ref": {
+      "type": "object",
+      "description": "A footnote reference marker in body text.",
+      "properties": {
+        "type": {
+          "const": "footnote_ref"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Sequential footnote number."
+        },
+        "id": {
+          "type": "string",
+          "description": "Anchor key linking a reference and its definition."
+        }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "footnote_definition": {
+      "type": "object",
+      "description": "A footnote definition.",
+      "properties": {
+        "type": {
+          "const": "footnote_definition"
+        },
+        "text": {
+          "type": "string",
+          "description": "The node's text."
+        },
+        "id": {
+          "type": "string",
+          "description": "Anchor key linking a reference and its definition."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
+        }
+      },
+      "required": ["type", "text"],
+      "additionalProperties": false
+    },
+    "comment_ref": {
+      "type": "object",
+      "description": "A comment reference marker in body text.",
+      "properties": {
+        "type": {
+          "const": "comment_ref"
+        },
+        "id": {
+          "type": "string",
+          "description": "Anchor key linking a reference and its definition."
+        }
+      },
+      "required": ["type"],
+      "additionalProperties": false
+    },
+    "comment_definition": {
+      "type": "object",
+      "description": "A comment body.",
+      "properties": {
+        "type": {
+          "const": "comment_definition"
+        },
+        "text": {
+          "type": "string",
+          "description": "The node's text."
+        },
+        "id": {
+          "type": "string",
+          "description": "Anchor key linking a reference and its definition."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
+        }
+      },
+      "required": ["type", "text"],
+      "additionalProperties": false
+    },
+    "citation": {
+      "type": "object",
+      "description": "A citation or bibliographic reference.",
+      "properties": {
+        "type": {
+          "const": "citation"
+        },
+        "text": {
+          "type": "string",
+          "description": "The node's text."
+        },
+        "id": {
+          "type": "string",
+          "description": "Anchor key linking a reference and its definition."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
+        }
+      },
+      "required": ["type", "text"],
+      "additionalProperties": false
+    },
+    "slide": {
+      "type": "object",
+      "description": "A presentation slide marker.",
+      "properties": {
+        "type": {
+          "const": "slide"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Slide number."
+        },
+        "title": {
+          "type": "string",
+          "description": "Slide title."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index `title`."
+        }
+      },
+      "required": ["type", "number"],
+      "additionalProperties": false
+    },
+    "definition_term": {
+      "type": "object",
+      "description": "A definition-list term.",
+      "properties": {
+        "type": {
+          "const": "definition_term"
+        },
+        "text": {
+          "type": "string",
+          "description": "The node's text."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
+        }
+      },
+      "required": ["type", "text"],
+      "additionalProperties": false
+    },
+    "definition_description": {
+      "type": "object",
+      "description": "A definition-list description.",
+      "properties": {
+        "type": {
+          "const": "definition_description"
+        },
+        "text": {
+          "type": "string",
+          "description": "The node's text."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
+        }
+      },
+      "required": ["type", "text"],
+      "additionalProperties": false
+    },
+    "admonition": {
+      "type": "object",
+      "description": "An admonition or callout.",
+      "properties": {
+        "type": {
+          "const": "admonition"
+        },
+        "kind": {
+          "type": "string",
+          "description": "Admonition kind, such as note or warning."
+        },
+        "title": {
+          "type": "string",
+          "description": "Admonition title."
+        },
+        "text": {
+          "type": "string",
+          "description": "The node's text."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
+        }
+      },
+      "required": ["type", "kind", "text"],
+      "additionalProperties": false
+    },
+    "raw_block": {
+      "type": "object",
+      "description": "A raw block preserved verbatim.",
+      "properties": {
+        "type": {
+          "const": "raw_block"
+        },
+        "text": {
+          "type": "string",
+          "description": "The node's text."
+        },
+        "format": {
+          "type": "string",
+          "description": "Source format of the block."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
+        }
+      },
+      "required": ["type", "text"],
+      "additionalProperties": false
+    },
+    "metadata_block": {
+      "type": "object",
+      "description": "A structured metadata block.",
+      "properties": {
+        "type": {
+          "const": "metadata_block"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/metadata_entry"
+          },
+          "description": "Parsed key and value pairs."
+        },
+        "text": {
+          "type": "string",
+          "description": "Block text, present when no entry was parsed."
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/text_annotation"
+          },
+          "description": "Inline formatting and links; offsets index the node's text."
+        }
+      },
+      "required": ["type", "entries"],
+      "additionalProperties": false
+    },
+    "metadata_entry": {
+      "type": "object",
+      "description": "One key and value of a metadata block.",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Key."
+        },
+        "value": {
+          "type": "string",
+          "description": "Value."
+        }
+      },
+      "required": ["key", "value"],
+      "additionalProperties": false
+    },
+    "text_annotation": {
+      "type": "object",
+      "description": "Inline formatting or a link over a byte range of a string.",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Start UTF-8 byte offset, inclusive."
+        },
+        "end": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "End UTF-8 byte offset, exclusive."
+        },
+        "kind": {
+          "$ref": "#/$defs/annotation_kind"
+        }
+      },
+      "required": ["start", "end", "kind"],
+      "additionalProperties": false
+    },
+    "annotation_kind": {
+      "description": "Annotation type, discriminated by the 'annotation_type' field.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "annotation_type": {
+              "enum": [
+                "bold",
+                "italic",
+                "underline",
+                "strikethrough",
+                "code",
+                "subscript",
+                "superscript",
+                "highlight"
+              ]
+            }
+          },
+          "required": ["annotation_type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "annotation_type": {
+              "const": "link"
+            },
+            "url": {
+              "type": "string",
+              "description": "Link target."
+            },
+            "title": {
+              "type": "string",
+              "description": "Link title."
+            }
+          },
+          "required": ["annotation_type", "url"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "annotation_type": {
+              "enum": ["color", "font_size"]
+            },
+            "value": {
+              "type": "string",
+              "description": "CSS color, or font size with its unit."
+            }
+          },
+          "required": ["annotation_type", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "annotation_type": {
+              "const": "custom"
+            },
+            "name": {
+              "type": "string",
+              "description": "Custom annotation name."
+            },
+            "value": {
+              "type": "string",
+              "description": "Custom annotation value."
+            }
+          },
+          "required": ["annotation_type", "name"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "cell_annotation": {
+      "type": "object",
+      "description": "An annotation of one table cell's text.",
+      "properties": {
+        "row": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Row index; the header row, when present, is 0."
+        },
+        "col": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Column index."
+        },
+        "annotation": {
+          "$ref": "#/$defs/text_annotation"
+        }
+      },
+      "required": ["row", "col", "annotation"],
+      "additionalProperties": false
+    },
+    "bounding_box": {
+      "type": "object",
+      "description": "A rectangle on a page.",
+      "properties": {
+        "x0": {
+          "type": "number",
+          "description": "Left."
+        },
+        "y0": {
+          "type": "number",
+          "description": "Bottom."
+        },
+        "x1": {
+          "type": "number",
+          "description": "Right."
+        },
+        "y1": {
+          "type": "number",
+          "description": "Top."
+        }
+      },
+      "required": ["x0", "y0", "x1", "y1"],
+      "additionalProperties": false
+    },
+    "point": {
+      "type": "object",
+      "description": "A point in PDF page points.",
+      "properties": {
+        "x": {
+          "type": "number",
+          "description": "Horizontal coordinate."
+        },
+        "y": {
+          "type": "number",
+          "description": "Vertical coordinate."
+        }
+      },
+      "required": ["x", "y"],
+      "additionalProperties": false
+    },
+    "measure": {
+      "type": "object",
+      "description": "A PDF measurement dictionary.",
+      "properties": {
+        "subtype": {
+          "type": "string",
+          "description": "Measure subtype."
+        },
+        "scale_ratio": {
+          "type": "string",
+          "description": "Scale text."
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Number format entries."
+        },
+        "y": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Number format entries."
+        },
+        "distance": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Number format entries."
+        },
+        "area": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Number format entries."
+        },
+        "angle": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Number format entries."
+        },
+        "slope": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Number format entries."
+        },
+        "origin": {
+          "type": "string",
+          "description": "Coordinate origin name."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "pdf_annotation": {
+      "type": "object",
+      "description": "A PDF annotation.",
+      "properties": {
+        "annotation_type": {
+          "enum": [
+            "text",
+            "highlight",
+            "link",
+            "stamp",
+            "underline",
+            "strike_out",
+            "squiggly",
+            "ink",
+            "square",
+            "circle",
+            "polygon",
+            "poly_line",
+            "line",
+            "caret",
+            "file_attachment",
+            "sound",
+            "movie",
+            "other"
+          ]
+        },
+        "content": {
+          "type": "string",
+          "description": "Text content or link URL."
+        },
+        "page_number": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Page number."
+        },
+        "bounding_box": {
+          "$ref": "#/$defs/bounding_box"
+        },
+        "author": {
+          "type": "string",
+          "description": "Author."
+        },
+        "modified": {
+          "type": "string",
+          "description": "Modification date."
+        },
+        "color": {
+          "type": "string",
+          "description": "Color."
+        },
+        "subject": {
+          "type": "string",
+          "description": "Subject."
+        },
+        "quad_points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bounding_box"
+          },
+          "description": "Marked lines."
+        },
+        "marked_text": {
+          "type": "string",
+          "description": "Text under the markup."
+        },
+        "vertices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "description": "Vertices."
+        },
+        "ink_list": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/point"
+            },
+            "description": "One stroke."
+          },
+          "description": "Ink strokes."
+        },
+        "measure": {
+          "$ref": "#/$defs/measure"
+        }
+      },
+      "required": ["annotation_type", "page_number"],
       "additionalProperties": false
     }
   }

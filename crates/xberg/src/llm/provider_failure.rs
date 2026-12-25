@@ -1,5 +1,6 @@
 //! Marks a provider rejection that repeats for the same request, so a cached result stays valid.
 
+use crate::error::FailureKind;
 use liter_llm::LiterLlmError;
 
 /// A failed provider call, carried as the source of the stage error that reports it.
@@ -26,6 +27,22 @@ impl ProviderCallFailure {
         Self {
             permanent: is_permanent(&source),
             source,
+        }
+    }
+
+    /// Variants the provider library adds later are `Rejected` until they are listed here.
+    pub(crate) fn kind(&self) -> FailureKind {
+        match &self.source {
+            LiterLlmError::Network { .. }
+            | LiterLlmError::Streaming { .. }
+            | LiterLlmError::ServerError { .. }
+            | LiterLlmError::ServiceUnavailable { .. }
+            | LiterLlmError::InternalError { .. }
+            | LiterLlmError::IdempotencyInFlight { .. } => FailureKind::Transport,
+            LiterLlmError::RateLimited { .. } | LiterLlmError::ProviderQuotaExceeded { .. } => FailureKind::RateLimited,
+            LiterLlmError::Timeout => FailureKind::Timeout,
+            LiterLlmError::Serialization { .. } => FailureKind::Decode,
+            _ => FailureKind::Rejected,
         }
     }
 }
@@ -93,7 +110,8 @@ mod tests {
 
     #[test]
     fn classifies_every_variant() {
-        let cases: Vec<(LiterLlmError, bool)> = vec![
+        use FailureKind::{Decode, RateLimited, Rejected, Timeout, Transport};
+        let cases: Vec<(LiterLlmError, bool, FailureKind)> = vec![
             (
                 LiterLlmError::BadRequest {
                     message: m(),
@@ -101,6 +119,7 @@ mod tests {
                     upstream: None,
                 },
                 true,
+                Rejected,
             ),
             (
                 LiterLlmError::BadRequest {
@@ -109,6 +128,7 @@ mod tests {
                     upstream: None,
                 },
                 true,
+                Rejected,
             ),
             (
                 LiterLlmError::BadRequest {
@@ -117,6 +137,7 @@ mod tests {
                     upstream: None,
                 },
                 true,
+                Rejected,
             ),
             (
                 LiterLlmError::BadRequest {
@@ -125,6 +146,7 @@ mod tests {
                     upstream: None,
                 },
                 true,
+                Rejected,
             ),
             (
                 LiterLlmError::BadRequest {
@@ -133,6 +155,7 @@ mod tests {
                     upstream: None,
                 },
                 false,
+                Rejected,
             ),
             (
                 LiterLlmError::BadRequest {
@@ -141,6 +164,7 @@ mod tests {
                     upstream: None,
                 },
                 false,
+                Rejected,
             ),
             (
                 LiterLlmError::BadRequest {
@@ -149,6 +173,7 @@ mod tests {
                     upstream: None,
                 },
                 false,
+                Rejected,
             ),
             (
                 LiterLlmError::BadRequest {
@@ -157,6 +182,7 @@ mod tests {
                     upstream: Some(Box::new(upstream(Some("invalid_api_key"), None))),
                 },
                 false,
+                Rejected,
             ),
             (
                 LiterLlmError::BadRequest {
@@ -165,6 +191,7 @@ mod tests {
                     upstream: Some(Box::new(upstream(None, Some("authentication_error")))),
                 },
                 false,
+                Rejected,
             ),
             (
                 LiterLlmError::BadRequest {
@@ -173,6 +200,7 @@ mod tests {
                     upstream: Some(Box::new(upstream(None, Some("invalid_request_error")))),
                 },
                 true,
+                Rejected,
             ),
             (
                 LiterLlmError::ContextWindowExceeded {
@@ -180,6 +208,7 @@ mod tests {
                     upstream: None,
                 },
                 true,
+                Rejected,
             ),
             (
                 LiterLlmError::ContentPolicy {
@@ -187,6 +216,7 @@ mod tests {
                     upstream: None,
                 },
                 true,
+                Rejected,
             ),
             (
                 LiterLlmError::NotFound {
@@ -194,6 +224,7 @@ mod tests {
                     upstream: None,
                 },
                 true,
+                Rejected,
             ),
             (
                 LiterLlmError::Authentication {
@@ -202,6 +233,7 @@ mod tests {
                     upstream: None,
                 },
                 false,
+                Rejected,
             ),
             (
                 LiterLlmError::Authentication {
@@ -210,6 +242,7 @@ mod tests {
                     upstream: None,
                 },
                 false,
+                Rejected,
             ),
             (
                 LiterLlmError::RateLimited {
@@ -218,6 +251,7 @@ mod tests {
                     upstream: None,
                 },
                 false,
+                RateLimited,
             ),
             (
                 LiterLlmError::ProviderQuotaExceeded {
@@ -226,6 +260,7 @@ mod tests {
                     upstream: None,
                 },
                 false,
+                RateLimited,
             ),
             (
                 LiterLlmError::ServerError {
@@ -234,6 +269,7 @@ mod tests {
                     upstream: None,
                 },
                 false,
+                Transport,
             ),
             (
                 LiterLlmError::ServiceUnavailable {
@@ -243,16 +279,18 @@ mod tests {
                     upstream: None,
                 },
                 false,
+                Transport,
             ),
-            (LiterLlmError::Timeout, false),
-            (LiterLlmError::Network { message: m() }, false),
-            (LiterLlmError::Streaming { message: m() }, false),
+            (LiterLlmError::Timeout, false, Timeout),
+            (LiterLlmError::Network { message: m() }, false, Transport),
+            (LiterLlmError::Streaming { message: m() }, false, Transport),
             (
                 LiterLlmError::EndpointNotSupported {
                     endpoint: "e".into(),
                     provider: "p".into(),
                 },
                 false,
+                Rejected,
             ),
             (
                 LiterLlmError::InvalidHeader {
@@ -260,31 +298,35 @@ mod tests {
                     reason: "r".into(),
                 },
                 false,
+                Rejected,
             ),
-            (LiterLlmError::Serialization { message: m() }, false),
+            (LiterLlmError::Serialization { message: m() }, false, Decode),
             (
                 LiterLlmError::BudgetExceeded {
                     message: m(),
                     model: None,
                 },
                 false,
+                Rejected,
             ),
-            (LiterLlmError::HookRejected { message: m() }, false),
-            (LiterLlmError::InternalError { message: m() }, false),
+            (LiterLlmError::HookRejected { message: m() }, false, Rejected),
+            (LiterLlmError::InternalError { message: m() }, false, Transport),
             (
                 LiterLlmError::OutboundForbidden {
                     url: "u".into(),
                     reason: "r".into(),
                 },
                 false,
+                Rejected,
             ),
-            (LiterLlmError::IdempotencyConflict { key: "k".into() }, false),
-            (LiterLlmError::IdempotencyInFlight { key: "k".into() }, false),
+            (LiterLlmError::IdempotencyConflict { key: "k".into() }, false, Rejected),
+            (LiterLlmError::IdempotencyInFlight { key: "k".into() }, false, Transport),
         ];
-        for (error, permanent) in cases {
+        for (error, permanent, kind) in cases {
             let shown = error.to_string();
             let wrapped = crate::XbergError::parsing_with_source("failed", ProviderCallFailure::new(error));
             assert_eq!(is_permanent_provider_failure(&wrapped), permanent, "{shown}");
+            assert_eq!(wrapped.failure_kind(), Some(kind), "{shown}");
         }
     }
 

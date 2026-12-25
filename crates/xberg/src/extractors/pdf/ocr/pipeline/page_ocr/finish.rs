@@ -5,7 +5,6 @@
 
 use super::super::*;
 use super::*;
-use crate::plugins::registry::get_ocr_backend_registry;
 
 impl PageOcrContext<'_> {
     /// Assemble the document the page batches read, dropping what the quality gates rejected.
@@ -235,7 +234,12 @@ impl PageOcrContext<'_> {
             }
         }
 
-        if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
+        if config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
+        {
             return Err(crate::XbergError::Cancelled.into());
         }
 
@@ -310,7 +314,11 @@ impl PageOcrContext<'_> {
                 #[cfg(not(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32"))))]
                 let retained = None;
                 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-                if !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+                if !config
+                    .runtime
+                    .cancel_token
+                    .as_ref()
+                    .is_some_and(|token| token.is_cancelled())
                     && public_ocr_pages.get(&page_number).is_none_or(|doc| {
                         doc.tables.is_empty() && super::symbol_noise_lines::elements_are_prunable(doc)
                     })
@@ -726,6 +734,12 @@ impl PageOcrContext<'_> {
                 &accepted,
                 &public_ocr_pages,
             );
+            // A standalone image read from an adopted page document stays adopted. A PDF keeps the
+            // mark it has, because the mark changes how page ranges are derived. ~keep
+            document.adopted_ocr_document |= standalone_image
+                && accepted
+                    .keys()
+                    .any(|page| public_ocr_pages.get(page).is_some_and(|read| read.adopted_ocr_document));
             Some(document)
         };
 
@@ -759,13 +773,15 @@ impl PageOcrContext<'_> {
                 page_texts.as_mut_slice(),
                 lazy_pdf_render_state.as_ref(),
             ) && *page == result
+                && !skip_optional_read_at_limit(config, content, detached_page.is_some(), &mut page_failure_warnings)
                 && super::tall_source::augmentation::augment(
                     proof,
                     (document, page),
                     &backend,
                     config,
-                    base_ocr_config,
+                    &config.ocr_for_page(base_ocr_config, page_index_offset),
                     pdf,
+                    &mut page_failure_warnings,
                 )
                 .await?
             {
@@ -785,7 +801,7 @@ impl PageOcrContext<'_> {
             && !has_layout_detections
             && raster_dpis.get(&0).is_some_and(|raster| raster.type0_ink_loss)
             && super::document::native_preservation_is_automatic(config, 1)
-            && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
+            && config.plugins().ocr().read().is_builtin_tesseract(&backend)
             && !tall_source_used
             && pages_with_recovered_xobject_payload == [false]
             && public_ocr_pages.is_empty()
@@ -807,9 +823,7 @@ impl PageOcrContext<'_> {
                 },
             )
         {
-            for warning in render_warnings {
-                crate::pdf::render::record_render_warning(warning);
-            }
+            config.runtime.record_render_warnings(render_warnings);
             return Err(type0_ocr_rejection());
         }
 
@@ -831,9 +845,7 @@ impl PageOcrContext<'_> {
                 .as_ref()
                 .is_none_or(|doc| super::native_word_coverage::only_segments_certified_tesseract_text(doc, read))
         {
-            for warning in render_warnings {
-                crate::pdf::render::record_render_warning(warning);
-            }
+            config.runtime.record_render_warnings(render_warnings);
             let lost = page_ocr_hints
                 .as_ref()
                 .and_then(|hints| hints.single_native_type0_page.as_deref())
@@ -860,7 +872,7 @@ impl PageOcrContext<'_> {
             && page_failures.is_empty()
             && !config.requests_scanned_pages()
             && super::document::native_preservation_is_automatic(config, 1)
-            && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
+            && config.plugins().ocr().read().is_builtin_tesseract(&backend)
             && certify_discarded_native_layer(lazy_pdf_render_state.clone(), page_ocr_hints.as_ref(), config).await?;
         #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
         let discarded_visible_native_page = false;
@@ -952,9 +964,7 @@ impl PageOcrContext<'_> {
         );
 
         #[cfg(feature = "pdf")]
-        for warning in render_warnings {
-            crate::pdf::render::record_render_warning(warning);
-        }
+        config.runtime.record_render_warnings(render_warnings);
 
         Ok((
             result,

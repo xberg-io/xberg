@@ -38,6 +38,11 @@ const RECOVERY_CLAIM: &str = "was recovered from the page's embedded image XObje
 /// (35%) does not catch at this page size; 0.15 makes the read trip the fragmented-word test the
 /// way the 34 x 24 in sheet of the issue does at the default.
 fn config(discard_suspected_ocr_noise: bool, explicit_pipeline: bool) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let mut ocr = serde_json::json!({
         "backend": "tesseract",
         "language": ["eng"],
@@ -56,7 +61,6 @@ fn config(discard_suspected_ocr_noise: bool, explicit_pipeline: bool) -> Extract
         "output_format": "plain",
         "ocr": ocr,
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
     .expect("one-thread Tesseract configuration");
     config

@@ -1,5 +1,7 @@
 use crate::PdfDocument;
-use crate::content::{Operator, parser::visit_complete_content_stream};
+use crate::ResourceLimits;
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
+use crate::content::{Operator, parser::visit_complete_content_stream_with_limit};
 use crate::geometry::Rect;
 use crate::object::Object;
 use crate::structure::spatial_table_detector::is_dark_on_white;
@@ -53,7 +55,7 @@ pub(super) fn plain_page_bounds(doc: &PdfDocument, page: usize) -> Option<Rect> 
     if fonts.len() > MAX_FONTS || !fonts.values().all(|font| simple_font(doc, font)) {
         return None;
     }
-    audit_operators(&content, |font| fonts.contains_key(font)).then_some(media)
+    audit_operators(&content, doc.limits(), |font| fonts.contains_key(font)).then_some(media)
 }
 
 fn page_box(object: &Object) -> Option<Rect> {
@@ -112,24 +114,46 @@ fn matches_source_stream(filter: Option<&Object>, raw: &[u8], content: &[u8]) ->
 
 #[derive(Default)]
 struct PaintState {
-    saved: usize,
+    /// The `q` operators that have no `Q` yet.
+    depth: usize,
     marked: usize,
     in_text: bool,
     points: usize,
     rules: usize,
 }
 
-fn audit_operators(content: &[u8], known_font: impl Fn(&str) -> bool) -> bool {
-    let mut state = PaintState::default();
-    let complete = visit_complete_content_stream(content, MAX_OPERATORS, |operator| {
-        state.path_operator(&operator) || state.text_operator(operator, &known_font)
+fn audit_operators(content: &[u8], limits: &ResourceLimits, known_font: impl Fn(&str) -> bool) -> bool {
+    let mut saved = ContentWalk::new(());
+    let mut page = AuditStream {
+        paint: PaintState::default(),
+        known_font,
+    };
+    let complete = visit_complete_content_stream_with_limit(content, MAX_OPERATORS, limits, |operator| {
+        saved.step(&mut page, operator)
     });
+    let state = page.paint;
     matches!(complete, Ok(true))
-        && state.saved == 0
+        && saved.balanced()
         && state.marked == 0
         && !state.in_text
         && state.points == 0
         && state.rules >= MIN_RULES
+}
+
+/// The page content stream of one audit. No admitted operator needs `Q` to restore a value.
+struct AuditStream<F> {
+    paint: PaintState,
+    known_font: F,
+}
+
+impl<F: Fn(&str) -> bool> ContentVisitor for AuditStream<F> {
+    type State = ();
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Stop;
+
+    fn operator(&mut self, _state: &mut (), depth: usize, operator: Operator) -> bool {
+        self.paint.depth = depth;
+        self.paint.path_operator(&operator) || self.paint.text_operator(operator, &self.known_font)
+    }
 }
 
 impl PaintState {
@@ -139,8 +163,8 @@ impl PaintState {
             return false;
         }
         match *operator {
-            SaveState if self.points == 0 && self.saved < MAX_STACK_DEPTH => self.saved += 1,
-            RestoreState if self.points == 0 && self.saved > 0 => self.saved -= 1,
+            SaveState if self.points == 0 && self.depth <= MAX_STACK_DEPTH => {}
+            RestoreState if self.points == 0 => {}
             MoveTo { x, y } if self.points == 0 && x.is_finite() && y.is_finite() => self.points = 1,
             LineTo { x, y } if self.points == 1 && x.is_finite() && y.is_finite() => self.points = 2,
             Stroke if self.points == 2 => {

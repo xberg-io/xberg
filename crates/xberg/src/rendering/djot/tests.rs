@@ -152,6 +152,40 @@ fn test_render_djot_nested_list() {
 }
 
 #[test]
+fn should_keep_the_structure_of_a_nested_djot_list() {
+    use jotdown::{Container, Event};
+
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_list(false);
+    b.push_list_item("Outer", false, vec![], None, None);
+    b.push_list(false);
+    b.push_list_item("Inner", false, vec![], None, None);
+    b.end_list();
+    b.push_list_item("Next", false, vec![], None, None);
+    b.end_list();
+    let out = render_djot(&b.build());
+
+    let structure: Vec<String> = jotdown::Parser::new(&out)
+        .filter_map(|event| match event {
+            Event::Start(Container::List { .. }, _) => Some("list".to_string()),
+            Event::End(Container::List { .. }) => Some("/list".to_string()),
+            Event::Start(Container::ListItem, _) => Some("item".to_string()),
+            Event::End(Container::ListItem) => Some("/item".to_string()),
+            Event::Str(text) => Some(text.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        structure,
+        [
+            "list", "item", "Outer", "list", "item", "Inner", "/item", "/list", "/item", "item", "Next", "/item",
+            "/list"
+        ],
+        "{out}"
+    );
+}
+
+#[test]
 fn test_render_djot_code_block_with_language() {
     let mut b = InternalDocumentBuilder::new("test");
     b.push_code("print('hi')", Some("python"), None, None);
@@ -302,7 +336,20 @@ fn test_render_djot_raw_block() {
     b.push_raw_block("tex", "\\LaTeX{}", None);
     let doc = b.build();
     let out = render_djot(&doc);
-    assert!(out.contains("\\LaTeX{}"), "got: {}", out);
+    assert_eq!(out, "\\LaTeX{}\n");
+}
+
+#[test]
+fn should_write_a_table_id_as_literal_text_in_its_anchor() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_table_from_cells(&[vec!["x".to_string()]], None, None);
+    let mut doc = b.build();
+    doc.tables[0].table_id = Some("a]\n<b>".to_string());
+    doc.table_anchors = true;
+
+    let out = render_djot(&doc);
+
+    assert!(out.starts_with("[TABLE:a\\] \\<b>]\n\n"), "got: {out}");
 }
 
 #[test]
@@ -2226,27 +2273,23 @@ fn should_drop_script_image_sources_in_djot() {
 
 #[test]
 fn should_write_recorded_pdf_table_cell_scripts_as_djot_markers_gh3505() {
-    use crate::rendering::table_scripts::{CellScriptAnnotation, TABLE_CELL_SCRIPTS_ATTRIBUTE};
+    use crate::types::TableCellAnnotation;
     let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
     let cells = vec![vec!["Value".to_string()], vec!["x2 and H2O".to_string()]];
     let element = builder.push_table_from_cells(&cells, Some(1), None);
     let scripts = vec![
-        CellScriptAnnotation {
+        TableCellAnnotation {
             row: 1,
             col: 0,
             annotation: crate::types::builder::superscript(1, 2),
         },
-        CellScriptAnnotation {
+        TableCellAnnotation {
             row: 1,
             col: 0,
             annotation: crate::types::builder::subscript(8, 9),
         },
     ];
-    builder.merge_attribute(
-        element,
-        TABLE_CELL_SCRIPTS_ATTRIBUTE,
-        serde_json::to_string(&scripts).unwrap(),
-    );
+    builder.set_cell_annotations(element, scripts);
     let djot = render_djot(&builder.build());
     assert!(djot.contains("| x^2^ and H~2~O |"), "{djot}");
 }
@@ -2352,4 +2395,172 @@ fn should_end_only_the_outermost_list_with_a_blank_line_gh3577() {
 #[test]
 fn a_backslash_in_a_source_label_is_escaped() {
     assert_eq!(escape_djot_label(r"a\b"), r"a\\b");
+}
+
+#[test]
+fn code_fence_is_longer_than_any_backtick_run_in_the_code() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_code("a\n```\nb", Some("rust `x`"), None, None);
+    assert_eq!(render_djot(&b.build()), "````rustx\na\n```\nb\n````\n");
+}
+
+#[test]
+fn code_language_with_a_leading_equals_sign_stays_a_code_block() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_code("<b>x</b>", Some("=html"), None, None);
+    assert_eq!(render_djot(&b.build()), "```html\n<b>x</b>\n```\n");
+}
+
+#[test]
+fn formula_fence_is_longer_than_a_dollar_run_in_the_formula() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_formula("a\n$$\nb", None, None);
+    assert_eq!(render_djot(&b.build()), "$$$\na\n$$\nb\n$$$\n");
+}
+
+#[test]
+fn code_annotation_holding_a_backtick_takes_a_longer_delimiter() {
+    let span = render_djot_span("a`b", &AnnotationKind::Code);
+    assert_eq!(span, "``a`b``");
+}
+
+#[test]
+fn link_destination_and_title_stay_inside_their_parentheses() {
+    let link = |url: &str, title: Option<&str>| {
+        let kind = AnnotationKind::Link {
+            url: url.to_string(),
+            title: title.map(str::to_string),
+        };
+        render_djot_span("x", &kind)
+    };
+    assert_eq!(link("https://e.test/a_(b)", None), "[x](https://e.test/a_(b))");
+    assert_eq!(link("https://e.test/a)b", None), "[x](https://e.test/a%29b)");
+    assert_eq!(
+        link("https://e.test/", Some("say \"hi\")\nnow")),
+        "[x](https://e.test/ \"say \\\"hi\\\"\\) now\")"
+    );
+}
+
+#[test]
+fn image_alt_text_is_written_as_literal_text() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_element(InternalElement::text(
+        ElementKind::Image { image_index: 0 },
+        "a](b)\n\n# c",
+        0,
+    ));
+    assert_eq!(render_djot(&b.build()).trim(), "![a\\](b) # c]()");
+}
+
+#[test]
+fn metadata_entries_and_admonition_titles_are_written_as_literal_text() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_metadata_block(&[("k]".to_string(), "`<v>`{=html}".to_string())], None);
+    let admonition = b.push_admonition("warning other", Some("T\n:::"), None);
+    b.set_owned_text(admonition, String::new());
+    assert_eq!(
+        render_djot(&b.build()),
+        "*k\\]*: \\`\\<v>\\`\\{=html\\}\n\n::: warning\n**T :::**\n\n:::\n"
+    );
+}
+
+#[test]
+fn annotation_author_and_text_stay_on_their_bullet() {
+    let annotation = crate::types::annotations::PdfAnnotation {
+        annotation_type: crate::types::annotations::PdfAnnotationType::Text,
+        content: Some("one\n\n# two [x]".to_string()),
+        page_number: 1,
+        bounding_box: None,
+        author: Some("A\n<b>".to_string()),
+        modified: None,
+        marked_text: None,
+        color: None,
+        subject: None,
+        quad_points: None,
+        vertices: None,
+        ink_list: None,
+        measure: None,
+    };
+    assert_eq!(
+        render_annotations_djot(&[annotation]),
+        "## Annotations\n\n- _Text_ (page 1) by A \\<b>: one # two \\[x\\]\n\n"
+    );
+}
+
+#[test]
+fn list_item_source_labels_are_written_as_literal_text() {
+    for ordered in [false, true] {
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_list(ordered);
+        let item = b.push_list_item("Item", ordered, vec![], None, None);
+        b.set_list_item_source_label(item, "[^*a*]{x}");
+        b.end_list();
+        assert_eq!(
+            render_djot(&b.build()).trim(),
+            r"- \[\^\*a\*\]\{x\} Item",
+            "ordered: {ordered}"
+        );
+    }
+}
+
+#[test]
+fn citation_and_comment_keys_are_written_as_literal_text() {
+    let mut citation = InternalDocumentBuilder::new("test");
+    citation.push_citation("x", "a]b", None);
+    assert_eq!(render_djot(&citation.build()), "[^a\\]b]: x\n");
+
+    let mut comment = InternalDocumentBuilder::new("test");
+    comment.push_comment_definition("x", "a]b", None);
+    assert_eq!(render_djot(&comment.build()), "[^a\\]b]: x\n");
+}
+
+#[test]
+fn image_source_path_stays_inside_its_parentheses() {
+    let mut b = InternalDocumentBuilder::new("test");
+    let image = crate::types::ExtractedImage {
+        source_path: Some("https://e.test/a)b".to_string()),
+        ..Default::default()
+    };
+    b.push_image(Some("d"), image, None, None);
+    assert_eq!(render_djot(&b.build()).trim(), "![d](https://e.test/a%29b)");
+}
+
+#[test]
+fn plain_text_forms_no_raw_span_unsafe_link_or_attribute() {
+    for (source, expected) in [
+        ("see `<b>x</b>`{=html} here", "see `<b>x</b>`\\{=html} here"),
+        ("[a](javascript:b)", "[a\\](javascript:b)"),
+        ("go <javascript:b> now", "go \\<javascript:b> now"),
+        ("word{data-a=\"b\"}", "word\\{data-a=\"b\"}"),
+    ] {
+        let mut b = InternalDocumentBuilder::new("test");
+        b.push_paragraph(source, vec![], None, None);
+        b.push_heading(2, source, None, None);
+        b.push_citation(source, "c", None);
+        let output = render_djot(&b.build());
+        assert_eq!(output, format!("{expected}\n\n## {expected}\n\n[^c]: {expected}\n"));
+    }
+}
+
+#[test]
+fn an_attribute_key_that_starts_like_a_mark_is_escaped() {
+    assert_eq!(
+        inert::keep_inert("{_a=\"b\"}\ntext", inert::BLOCKS),
+        "\\{_a=\"b\"}\ntext"
+    );
+}
+
+#[test]
+fn a_table_cell_forms_no_unsafe_link() {
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_table_from_cells(&[vec!["[a](\n\njavascript:b)".to_string()]], None, None);
+    assert_eq!(render_djot(&b.build()), "| [a\\](  javascript:b) |\n| --- |\n");
+}
+
+#[test]
+fn a_safe_link_and_plain_braces_keep_their_bytes() {
+    let source = "[a](https://example.com) {plain} <https://example.com> x < y";
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_paragraph(source, vec![], None, None);
+    assert_eq!(render_djot(&b.build()), format!("{source}\n"));
 }

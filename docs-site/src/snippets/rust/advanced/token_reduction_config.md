@@ -1,9 +1,9 @@
 ```rust title="Rust"
-use xberg::{ExtractionConfig, TokenReductionOptions};
+use xberg::{ExtractionConfig, ReductionLevel, TokenReductionOptions};
 
 let config = ExtractionConfig {
     token_reduction: Some(TokenReductionOptions {
-        mode: "moderate".to_string(),
+        mode: ReductionLevel::Moderate,
         preserve_important_words: true,
     }),
     ..Default::default()

@@ -398,10 +398,9 @@ fn footnote_collector_emits_definitions_when_no_references_exist() {
     assert_eq!(defs[1].number, 2);
 }
 
-/// Two definitions sharing one anchor must not be double-numbered by the
-/// orphan tail pass.
+/// Two definitions that share one anchor are two notes: each is emitted, and each once.
 #[test]
-fn footnote_collector_does_not_duplicate_shared_anchor_definitions() {
+fn footnote_collector_numbers_each_definition_of_a_shared_anchor_once() {
     use crate::types::internal_builder::InternalDocumentBuilder;
     let mut b = InternalDocumentBuilder::new("test");
     let d1 = b.push_footnote_definition("Only once.", "fn1", None);
@@ -412,9 +411,19 @@ fn footnote_collector_does_not_duplicate_shared_anchor_definitions() {
 
     let collector = FootnoteCollector::new(&doc);
     let defs = collector.definitions();
-    assert_eq!(defs.len(), 1, "a repeated anchor must be numbered once");
-    assert_eq!(defs[0].text, "Only once.");
-    assert_eq!(defs[0].number, 1);
+    let entries: Vec<(&str, u32)> = defs.iter().map(|entry| (entry.text.as_str(), entry.number)).collect();
+    assert_eq!(entries, [("Only once.", 1), ("Duplicate anchor.", 2)]);
+}
+
+#[test]
+fn should_write_unreferenced_footnotes_without_a_label_in_plain_output() {
+    use crate::types::internal_builder::InternalDocumentBuilder;
+    let mut b = InternalDocumentBuilder::new("test");
+    b.push_footnote_definition("Alpha", "a", None);
+    b.push_footnote_definition("Beta", "b", None);
+
+    let plain = crate::rendering::render_plain(&b.build());
+    assert_eq!(plain.trim(), "Alpha\n\nBeta");
 }
 
 #[test]
@@ -675,6 +684,13 @@ fn xml_attribute_values_read_as_text_only_when_they_are_plain_words() {
         "Quarterly 2024 revenue",
         "Quarterly revenue 2024 2025",
         "Café résumé for review",
+        "Ask for the new price list.",
+        "Call the supplier, then confirm",
+        "Follow-up call with the supplier",
+        "Send the supplier's 24-hour notice (signed).",
+        "Is it done? Yes, on 3.5.",
+        "Revenue grew 5%, e.g. in Europe.",
+        "Thanks, Anna.",
     ] {
         assert!(
             super::is_readable_xml_attribute_value(readable),
@@ -693,6 +709,19 @@ fn xml_attribute_values_read_as_text_only_when_they_are_plain_words() {
         "Quarterly report 2024 2025 2026",
         "http://www.w3.org/2000/svg",
         "display: block",
+        "display: block;",
+        "color: red; font-weight: bold",
+        "border: solid thin black;",
+        "Arial, sans-serif",
+        "Arial, Helvetica, sans-serif",
+        "Times New Roman, serif",
+        "btn btn-primary btn-lg",
+        "MuiButton-root MuiButton-contained",
+        "translate(10, 20) scale(2)",
+        "M10,60 C20,70",
+        "M 10,10 L 20,20 z m 5,5 l 3,3 z",
+        "docs/reports and more.",
+        "Done.",
     ] {
         assert!(
             !super::is_readable_xml_attribute_value(rejected),
@@ -728,4 +757,41 @@ fn xml_attribute_values_deduplicate_normalized_text_and_skip_internal_keys() {
             "Review pending customer invoices".to_string(),
         ]
     );
+}
+
+#[test]
+fn should_emit_every_definition_that_shares_an_anchor() {
+    use crate::types::internal_builder::InternalDocumentBuilder;
+    let mut b = InternalDocumentBuilder::new("epub");
+    b.push_footnote_definition("Alpha", "footnote", None);
+    b.push_footnote_definition("Beta", "footnote", None);
+    b.push_footnote_definition("Beta", "footnote", None);
+    let doc = b.build();
+
+    let collector = FootnoteCollector::new(&doc);
+    let texts: Vec<&str> = collector
+        .definitions()
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(texts, ["Alpha", "Beta", "Beta"]);
+}
+
+#[test]
+fn should_emit_a_shadowed_definition_beside_the_referenced_one() {
+    use crate::types::internal_builder::InternalDocumentBuilder;
+    let mut b = InternalDocumentBuilder::new("latex");
+    b.push_footnote_ref("a", "fn", None);
+    b.push_footnote_definition("Alpha", "fn", None);
+    b.push_footnote_definition("Beta", "fn", None);
+    b.push_footnote_definition("Beta", "fn", None);
+    let doc = b.build();
+
+    let collector = FootnoteCollector::new(&doc);
+    let texts: Vec<&str> = collector
+        .definitions()
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(texts, ["Beta", "Alpha"]);
 }

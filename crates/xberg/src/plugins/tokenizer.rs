@@ -111,11 +111,29 @@ pub trait TokenizerBackend: Plugin {
 /// - Any error from the backend's `initialize()` method.
 #[cfg_attr(alef, alef(skip))]
 pub fn register_tokenizer_backend(backend: Arc<dyn TokenizerBackend>) -> Result<()> {
-    use crate::plugins::registry::get_tokenizer_backend_registry;
+    use crate::plugins::registry::{get_tokenizer_backend_registry, register_unlocked};
 
-    let registry = get_tokenizer_backend_registry();
-    let mut registry = registry.write();
-    registry.register(backend)
+    register_unlocked(&get_tokenizer_backend_registry(), backend)
+}
+
+/// Register a tokenizer backend, shutting down any registered under the same name.
+///
+/// [`register_tokenizer_backend`] rejects a name in use. Use this function to swap a plugin and
+/// release the old one's resources. The new plugin is initialized first; if that fails, the
+/// previous one stays registered. If the displaced plugin's `shutdown()` fails, the new one is
+/// already registered and the error is returned.
+///
+/// Returns `true` when a plugin was replaced and `false` when the name was free.
+///
+/// # Errors
+///
+/// - [`crate::XbergError::Validation`] for an invalid name.
+/// - Any error from the new plugin's `initialize()` or the displaced one's `shutdown()`.
+#[cfg_attr(alef, alef(skip))]
+pub fn replace_tokenizer_backend(backend: Arc<dyn TokenizerBackend>) -> Result<bool> {
+    use crate::plugins::registry::{get_tokenizer_backend_registry, replace_unlocked};
+
+    replace_unlocked(&get_tokenizer_backend_registry(), backend)
 }
 
 /// Unregister a tokenizer backend by name, calling its `shutdown()` method.
@@ -127,11 +145,9 @@ pub fn register_tokenizer_backend(backend: Arc<dyn TokenizerBackend>) -> Result<
 /// - Any error returned by the backend's `shutdown()` method.
 #[cfg_attr(alef, alef(skip))]
 pub fn unregister_tokenizer_backend(name: &str) -> Result<()> {
-    use crate::plugins::registry::get_tokenizer_backend_registry;
+    use crate::plugins::registry::{get_tokenizer_backend_registry, unregister_unlocked};
 
-    let registry = get_tokenizer_backend_registry();
-    let mut registry = registry.write();
-    registry.remove(name)
+    unregister_unlocked(&get_tokenizer_backend_registry(), name)
 }
 
 /// Clear all tokenizer backends from the global registry.
@@ -140,14 +156,12 @@ pub fn unregister_tokenizer_backend(name: &str) -> Result<()> {
 ///
 /// # Errors
 ///
-/// - Any error returned by a backend's `shutdown()` method. The first error
-///   encountered stops processing of remaining backends.
+/// - Any error returned by a backend's `shutdown()` method. Every backend
+///   is still shut down, and the first error is returned.
 pub fn clear_tokenizer_backends() -> Result<()> {
-    use crate::plugins::registry::get_tokenizer_backend_registry;
+    use crate::plugins::registry::{clear_unlocked, get_tokenizer_backend_registry};
 
-    let registry = get_tokenizer_backend_registry();
-    let mut registry = registry.write();
-    registry.shutdown_all()
+    clear_unlocked(&get_tokenizer_backend_registry())
 }
 
 /// List the names of all registered tokenizer backends.
@@ -167,7 +181,7 @@ mod tests {
     use super::*;
     use crate::XbergError;
     use crate::plugins::Plugin;
-    use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+    use crate::plugins::set::PluginSet;
 
     struct MockTokenizerBackend {
         name: String,
@@ -196,37 +210,39 @@ mod tests {
 
     #[test]
     fn register_list_unregister_roundtrip() {
-        let _guard = TokenizerRegistryGuard::acquire();
+        let set = PluginSet::isolated();
         let name = "mock-tokenizer-roundtrip".to_string();
-        register_tokenizer_backend(Arc::new(MockTokenizerBackend { name: name.clone() })).unwrap();
+        set.register_tokenizer_backend(Arc::new(MockTokenizerBackend { name: name.clone() }))
+            .unwrap();
 
-        assert_eq!(list_tokenizer_backends().unwrap(), vec![name.clone()]);
+        assert_eq!(set.list_tokenizer_backends(), vec![name.clone()]);
 
-        unregister_tokenizer_backend(&name).unwrap();
-        assert!(list_tokenizer_backends().unwrap().is_empty());
+        set.unregister_tokenizer_backend(&name).unwrap();
+        assert!(set.list_tokenizer_backends().is_empty());
     }
 
     #[test]
-    fn empty_name_rejected_via_global_api() {
-        let _guard = TokenizerRegistryGuard::acquire();
-        let result = register_tokenizer_backend(Arc::new(MockTokenizerBackend { name: String::new() }));
+    fn empty_name_rejected_in_a_plugin_set() {
+        let set = PluginSet::isolated();
+        let result = set.register_tokenizer_backend(Arc::new(MockTokenizerBackend { name: String::new() }));
         assert!(matches!(result, Err(XbergError::Validation { .. })));
         assert!(
-            list_tokenizer_backends().unwrap().is_empty(),
+            set.list_tokenizer_backends().is_empty(),
             "a rejected registration must not leave anything behind"
         );
     }
 
     #[test]
     fn register_clear_roundtrip() {
-        let _guard = TokenizerRegistryGuard::acquire();
+        let set = PluginSet::isolated();
         let name = "mock-tokenizer-clear".to_string();
-        register_tokenizer_backend(Arc::new(MockTokenizerBackend { name: name.clone() })).unwrap();
+        set.register_tokenizer_backend(Arc::new(MockTokenizerBackend { name: name.clone() }))
+            .unwrap();
 
-        assert_eq!(list_tokenizer_backends().unwrap(), vec![name]);
+        assert_eq!(set.list_tokenizer_backends(), vec![name]);
 
-        clear_tokenizer_backends().unwrap();
-        assert!(list_tokenizer_backends().unwrap().is_empty());
+        crate::plugins::registry::clear_unlocked(&set.tokenizer()).unwrap();
+        assert!(set.list_tokenizer_backends().is_empty());
     }
 
     #[test]

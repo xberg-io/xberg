@@ -65,19 +65,32 @@ fn test_filter_leaked_metadata_calgray() {
 }
 
 #[test]
-fn test_filter_leaked_metadata_whitepoint_with_slash() {
-    let result = PdfDocument::filter_leaked_metadata("WhitePoint /something");
-    assert!(result.trim().is_empty());
+fn should_keep_lines_that_name_a_key_without_its_number_array() {
+    for text in [
+        "Matrix",
+        "Gamma",
+        "WhitePoint",
+        "Matrix [A] is symmetric",
+        "Gamma [ 2.2 ]",
+        "Gamma 2.2",
+        "Matrix [ 1 0 0 1 0 0 ] is the identity",
+        "WhitePoint /something",
+        "WhitePoint << /Key /Value >>",
+        "CalRGB",
+    ] {
+        let page = format!("Sample\n{text}\nBlood");
+        assert_eq!(PdfDocument::filter_leaked_metadata(&page), page);
+    }
 }
 
 #[test]
-fn test_filter_leaked_metadata_whitepoint_with_angle() {
-    let result = PdfDocument::filter_leaked_metadata("WhitePoint << /Key /Value >>");
-    assert!(result.trim().is_empty());
+fn should_drop_a_line_holding_a_whole_colour_space_dictionary() {
+    let text = "Text\nCalRGB << /WhitePoint [ 0.95 1 1.09 ] /Gamma [ 2.2 2.2 2.2 ] >>\nMore";
+    assert_eq!(PdfDocument::filter_leaked_metadata(text), "Text\nMore");
 }
 
 #[test]
-fn test_filter_leaked_metadata_empty_metadata_value() {
-    let result = PdfDocument::filter_leaked_metadata("WhitePoint");
-    assert!(result.trim().is_empty());
+fn should_drop_a_gray_dictionary_with_its_single_gamma() {
+    let text = "Text\nCalGray << /WhitePoint [ 0.95 1 1.09 ] /Gamma 2.2 >>\nMore";
+    assert_eq!(PdfDocument::filter_leaked_metadata(text), "Text\nMore");
 }

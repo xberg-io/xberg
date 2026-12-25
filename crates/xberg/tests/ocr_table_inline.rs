@@ -179,7 +179,7 @@ fn test_issue_421_financial_table_markdown() {
 
 /// GH#1599 regression: the markdown table rebuild must never lose page content relative to
 /// what plain output retains for the same page. Plain output never enters the table-inlining
-/// path (`build_content_with_inline_tables` in `ocr/processor/execution.rs`), so its word count
+/// path (`build_content_with_inline_tables` in `ocr/processor/execution/hocr_receipt.rs`), so its word count
 /// is the pre-rebuild baseline; a markdown rebuild that drops below it is content loss, not a
 /// formatting difference.
 #[test]
@@ -226,52 +226,6 @@ fn test_ocr_markdown_sets_output_format_metadata() {
         Some("markdown".to_string()),
         "output_format metadata should be 'markdown'"
     );
-}
-
-/// Diagnostic test (ignored by default) to visually inspect OCR table inlining.
-/// Run with: cargo test --features ocr --test ocr_table_inline diagnostic -- --ignored --nocapture
-#[test]
-#[ignore]
-fn diagnostic_print_ocr_table_content() {
-    let files = [
-        "images/simple_table.png",
-        "images/balance_sheet_1.png",
-        "images/financial_table_1.png",
-    ];
-
-    for file in &files {
-        if skip_if_missing(file) {
-            continue;
-        }
-
-        let path = get_test_file_path(file);
-
-        let plain = extract_uri_document_blocking(&path, None, &ocr_plain_config()).unwrap();
-        let md = extract_uri_document_blocking(&path, None, &ocr_markdown_config()).unwrap();
-
-        eprintln!("\n============================================================");
-        eprintln!("FILE: {file}");
-        eprintln!("Tables: plain={} md={}", plain.tables.len(), md.tables.len());
-        eprintln!("Content identical: {}", plain.content == md.content);
-        eprintln!(
-            "Content len: {} (plain) / {} (md)",
-            plain.content.len(),
-            md.content.len()
-        );
-
-        for (i, t) in md.tables.iter().enumerate() {
-            eprintln!(
-                "  Table {i}: {}r x {}c, bbox={:?}",
-                t.cells.len(),
-                t.cells.first().map_or(0, |r| r.len()),
-                t.bounding_box
-            );
-        }
-
-        eprintln!("\n--- MARKDOWN CONTENT ---");
-        eprintln!("{}", &md.content[..md.content.len().min(2000)]);
-        eprintln!("--- END ---\n");
-    }
 }
 
 /// Verify that markdown table content is the same as result.tables[].markdown.

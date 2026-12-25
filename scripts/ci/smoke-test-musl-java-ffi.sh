@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Installs a built musl xberg-ffi shared library into a genuine Alpine (musl
-# libc) container, compiles the io.xberg Java sources against it with a real
+# Takes a built xberg-ffi shared library into a clean container (Alpine by
+# default) or onto the host, compiles the io.xberg Java sources against it with a real
 # JDK, and runs a real extraction against a known fixture, asserting the
 # exact expected text comes back. See scripts/ci/fixtures/java-smoke/Smoke.java
 # for why loading the library is not sufficient on its own here (same
 # rationale as xberg-io/xberg#490 for the Python wheel).
 #
-# Deliberately does NOT run on the GitHub Actions host directly: the host is
-# glibc (ubuntu-latest / ubuntu-24.04-arm), and the entire point of the gate
-# is proving the library works on the musl libc family it was cross-compiled
-# for.
+# Usage: smoke-test-musl-java-ffi.sh <native-dir> [image|host]
+# A musl library must run in a musl image, never on the glibc runner. Pass
+# maven:3.9-eclipse-temurin-25 for a glibc library, and `host` for macOS and
+# Windows (JDK 25 and Maven on PATH). XBERG_SOURCE_ROOT names the checkout whose
+# packages/java is compiled, when it is not the one holding this script.
 set -euo pipefail
 
 log() { echo "smoke-test-musl-java-ffi: $*" >&2; }
@@ -25,10 +26,13 @@ BUILD_OUTPUT_DIR="${1:?usage: $0 <build-output-dir-containing-libxberg_ffi.so>}"
 # mount below. Matches smoke-test-musl-python-wheel.sh, which already does it. ~keep
 BUILD_OUTPUT_DIR="$(cd "$BUILD_OUTPUT_DIR" && pwd)"
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FIXTURE="$REPO_ROOT/scripts/ci/fixtures/musl-python-smoke.pdf"
+IMAGE="${2:-alpine:3.24.3}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${XBERG_SOURCE_ROOT:-$SCRIPT_DIR/../..}" && pwd)"
+FIXTURE="$SCRIPT_DIR/fixtures/musl-python-smoke.pdf"
 JAVA_SRC_DIR="$REPO_ROOT/packages/java/io/xberg"
-SMOKE_JAVA="$REPO_ROOT/scripts/ci/fixtures/java-smoke/Smoke.java"
+SMOKE_JAVA="$SCRIPT_DIR/fixtures/java-smoke/Smoke.java"
 POM="$REPO_ROOT/packages/java/pom.xml"
 EXPECTED_TEXT="XBERG MUSL SMOKE 490"
 
@@ -36,6 +40,30 @@ EXPECTED_TEXT="XBERG MUSL SMOKE 490"
 [ -d "$JAVA_SRC_DIR" ] || die "io.xberg Java sources missing: $JAVA_SRC_DIR"
 [ -f "$SMOKE_JAVA" ] || die "smoke-test program missing: $SMOKE_JAVA"
 [ -f "$POM" ] || die "packages/java/pom.xml missing: $POM"
+
+# Git Bash on Windows hands native programs POSIX paths they cannot open. ~keep
+native_path() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+}
+
+if [ "$IMAGE" = host ]; then
+  library="$(find "$BUILD_OUTPUT_DIR" -maxdepth 1 \( -name 'libxberg_ffi.so' -o -name 'libxberg_ffi.dylib' -o -name 'xberg_ffi.dll' \) | head -n1)"
+  [ -n "$library" ] || die "no xberg_ffi library found under $BUILD_OUTPUT_DIR"
+  separator=:
+  case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) separator=';' ;; esac
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  mkdir "$work/out"
+  mvn -q -f "$(native_path "$POM")" -DincludeScope=compile \
+    dependency:build-classpath "-Dmdep.outputFile=$(native_path "$work/cp.txt")"
+  CP="$(cat "$work/cp.txt")"
+  out="$(native_path "$work/out")"
+  javac --release 25 --enable-preview -cp "$CP" -d "$out" \
+    "$(native_path "$JAVA_SRC_DIR")"/*.java "$(native_path "$SMOKE_JAVA")"
+  XBERG_FFI_LIB_PATH="$(native_path "$library")" java --enable-preview --enable-native-access=ALL-UNNAMED \
+    -cp "$out$separator$CP" Smoke "$(native_path "$FIXTURE")" "$EXPECTED_TEXT"
+  exit 0
+fi
 
 find "$BUILD_OUTPUT_DIR" -maxdepth 1 -name 'libxberg_ffi.so' | grep -q . || die "no libxberg_ffi.so found under $BUILD_OUTPUT_DIR"
 
@@ -58,10 +86,10 @@ docker run --rm \
   -v "$FIXTURE:/fixture.pdf:ro" \
   -e EXPECTED_TEXT="$EXPECTED_TEXT" \
   -e XBERG_FFI_LIB_PATH="/native/libxberg_ffi.so" \
-  alpine:3.24.3 sh -euc '
-    apk add --no-cache openjdk25-jdk maven \
-      --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community \
-      --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main
+  "$IMAGE" sh -euc '
+    if command -v apk >/dev/null; then
+    apk add --no-cache openjdk25-jdk maven
+    fi
     mvn -q -f /repo/packages/java/pom.xml -DincludeScope=compile \
       dependency:build-classpath -Dmdep.outputFile=/tmp/cp.txt
     CP="$(cat /tmp/cp.txt)"

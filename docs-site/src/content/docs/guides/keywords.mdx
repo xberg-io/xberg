@@ -49,7 +49,7 @@ Use `min_score` as a lower-bound cutoff. Higher RAKE scores = higher relevance:
 
 ## Troubleshooting
 
-- **Too few keywords** — Lower `min_score`, check `result.content` is non-empty, set `language` to match the document or `None` to disable stopword filtering
+- **Too few keywords** — Lower `min_score`, check `result.content` is non-empty, set `language` to match the document (`None` means English)
 - **Too many irrelevant keywords** — Raise `min_score`, set `language` for stopword filtering, reduce `ngram_range` upper bound
 - **Multi-word phrases missing (YAKE)** — Switch to RAKE or confirm `ngram_range` upper bound is >= 2
 - **Keywords don't match content** — Verify text was extracted (`result.content`) and `language` matches the document

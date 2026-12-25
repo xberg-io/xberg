@@ -3,8 +3,9 @@
 //! `XBERG_WARM` (or `serve --warm`) names model families (`layout`, `embeddings`) whose
 //! sessions are built before the server reports ready. `GET /ready` answers 503 until the
 //! warm-up finishes and 200 afterwards; `GET /health` stays a cheap liveness probe. Without a
-//! selection the gate starts open.
+//! selection the gate starts open. A failed warm-up stops the server.
 
+use std::future::Future;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -16,9 +17,8 @@ use serde::{Deserialize, Serialize};
 use crate::{ExtractionConfig, Result, error::XbergError};
 
 /// Environment variable listing the model families to warm at startup.
-pub(crate) const WARM_ENV: &str = "XBERG_WARM";
-/// Label used for the `serve --warm` flag in validation messages.
-const WARM_FLAG: &str = "--warm";
+#[cfg(test)]
+pub(crate) const WARM_ENV: &str = crate::core::server_config::env::WARM;
 
 /// Shared readiness flag behind `GET /ready`.
 #[derive(Debug, Clone)]
@@ -118,26 +118,15 @@ fn parse_families_from(raw: &str, source: &str) -> Result<Vec<WarmFamily>> {
     Ok(families)
 }
 
-/// Read and validate the startup warm selection against what this build and config can warm.
-///
-/// `cli_warm` is the explicit `serve --warm` value; `env_warm` is `XBERG_WARM`. The CLI value
-/// wins outright when present (including an empty string, which disables warming), matching
-/// the host/port CLI-over-env precedence.
-pub(crate) fn families_from_selection(
-    cli_warm: Option<&str>,
-    env_warm: Option<&str>,
-    config: &ExtractionConfig,
-) -> Result<Vec<WarmFamily>> {
-    let (raw, source) = match cli_warm {
-        Some(value) => (Some(value), WARM_FLAG),
-        None => (env_warm, WARM_ENV),
-    };
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
-    };
-    let families = parse_families_from(raw, source)?;
+/// Label of the selection in validation messages: a `[server] warm` key or `XBERG_WARM`.
+const WARM_CONFIGURED: &str = "server.warm (XBERG_WARM)";
+
+/// Read and validate `ServerConfig::warm` against what this build and config can warm. An entry
+/// may itself be a comma-separated list.
+pub(crate) fn families_from_selection(warm: &[String], config: &ExtractionConfig) -> Result<Vec<WarmFamily>> {
+    let families = parse_families_from(&warm.join(","), WARM_CONFIGURED)?;
     for family in &families {
-        check_available(*family, source, config)?;
+        check_available(*family, WARM_CONFIGURED, config)?;
     }
     Ok(families)
 }
@@ -202,10 +191,10 @@ fn layout_warm_config(config: &ExtractionConfig) -> crate::core::config::layout:
     any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
 ))]
 fn layout_warm_thread_budgets(config: &ExtractionConfig) -> Vec<usize> {
-    use crate::core::config::concurrency::{LayoutBatchWorkload, resolve_batch_execution_plan, resolve_thread_budget};
-    let mut budgets = vec![resolve_thread_budget(config.concurrency.as_ref())];
+    use crate::core::config::concurrency::{LayoutBatchWorkload, resolve_batch_execution_plan};
+    let mut budgets = vec![config.thread_budget()];
     let mixed = resolve_batch_execution_plan(
-        config.concurrency.as_ref(),
+        config.thread_budget(),
         LayoutBatchWorkload::Mixed,
         usize::MAX,
         config.max_concurrent_extractions,
@@ -233,9 +222,22 @@ fn layout_warm_budgets_to_build(config: &ExtractionConfig) -> Vec<usize> {
     budgets
 }
 
+/// A model that could not be fetched is a missing dependency; anything else has no class.
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+))]
+fn layout_warm_error(error: crate::layout::LayoutError) -> XbergError {
+    let message = format!("layout warm-up failed: {error}");
+    match error {
+        crate::layout::LayoutError::ModelDownload(_) => XbergError::MissingDependency(message),
+        _ => XbergError::Other(message),
+    }
+}
+
 /// Build the session for one family; the result stays in the process-wide cache that
 /// extraction requests draw from.
-fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
+pub(crate) fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
     let _ = config;
     match family {
         WarmFamily::Layout => {
@@ -244,10 +246,18 @@ fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
                 any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
             ))]
             {
+                // The layout sessions report an unloadable runtime as a plain inference error, so
+                // load it here, where the cause still has a type. ~keep
+                #[cfg(ort_dynamic_discovery)]
+                {
+                    crate::ort_discovery::ensure_ort_available();
+                    crate::ort_discovery::preload_ort_runtime()
+                        .map_err(|e| XbergError::MissingDependency(format!("ONNX Runtime - {e}")))?;
+                }
                 let layout_config = layout_warm_config(config);
                 for thread_budget in layout_warm_budgets_to_build(config) {
                     let engine = crate::layout::take_or_create_engine(&layout_config, thread_budget)
-                        .map_err(|e| XbergError::Other(format!("layout warm-up failed: {e}")))?;
+                        .map_err(layout_warm_error)?;
                     crate::layout::return_engine(engine);
                 }
             }
@@ -263,15 +273,27 @@ fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
     Ok(())
 }
 
-/// Warm `families` on the blocking pool, then open the gate. A failure is logged and leaves the
-/// gate closed, so the orchestrator keeps the pod out of rotation instead of serving cold.
-pub(crate) fn spawn_warming(families: Vec<WarmFamily>, config: Arc<ExtractionConfig>, readiness: Readiness) {
-    tokio::task::spawn_blocking(move || {
+/// Start of the message of the error [`spawn_warming`] resolves to.
+const WARM_FAILED: &str = "startup warm-up failed";
+
+/// Warm `families` with `warm` on the blocking pool, then open the gate.
+///
+/// The returned future resolves when the warm-up ends. A family that fails or panics leaves the
+/// gate closed and makes it resolve to an [`XbergError::Runtime`] that carries the cause.
+pub(crate) fn spawn_warming(
+    families: Vec<WarmFamily>,
+    config: Arc<ExtractionConfig>,
+    readiness: Readiness,
+    warm: impl Fn(WarmFamily, &ExtractionConfig) -> Result<()> + Send + 'static,
+) -> impl Future<Output = Result<()>> + Send {
+    let task = tokio::task::spawn_blocking(move || {
         let started = web_time::Instant::now();
         for family in &families {
-            if let Err(e) = warm_family(*family, &config) {
-                tracing::error!(family = ?family, error = %e, "startup warm-up failed; /ready stays 503");
-                return;
+            if let Err(error) = warm(*family, &config) {
+                return Err(XbergError::Runtime {
+                    message: format!("{WARM_FAILED} for {family:?}: {error}"),
+                    source: Some(Box::new(error)),
+                });
             }
             tracing::info!(family = ?family, elapsed_ms = started.elapsed().as_millis() as u64, "model family warmed");
         }
@@ -280,7 +302,16 @@ pub(crate) fn spawn_warming(families: Vec<WarmFamily>, config: Arc<ExtractionCon
             elapsed_ms = started.elapsed().as_millis() as u64,
             "startup warm-up complete"
         );
+        Ok(())
     });
+    async move {
+        task.await.unwrap_or_else(|error| {
+            Err(XbergError::Runtime {
+                message: format!("{WARM_FAILED}: {error}"),
+                source: Some(Box::new(error)),
+            })
+        })
+    }
 }
 
 #[cfg(test)]
@@ -345,12 +376,11 @@ mod tests {
     ))]
     #[test]
     fn layout_warm_covers_the_mixed_batch_thread_budget() {
-        use crate::core::config::concurrency::ConcurrencyConfig;
         let with_threads = |n: usize| ExtractionConfig {
-            concurrency: Some(ConcurrencyConfig {
+            runtime: crate::core::config::ExtractionRuntime {
                 max_threads: Some(n),
                 ..Default::default()
-            }),
+            },
             ..Default::default()
         };
         assert_eq!(layout_warm_thread_budgets(&with_threads(8)), vec![8, 4]);
@@ -368,19 +398,90 @@ mod tests {
         if crate::ort_discovery::test_ort_environment(name).is_none() {
             return;
         }
-        use crate::core::config::concurrency::ConcurrencyConfig;
         let config = ExtractionConfig {
-            concurrency: Some(ConcurrencyConfig {
+            runtime: crate::core::config::ExtractionRuntime {
                 max_threads: Some(8),
                 ..Default::default()
-            }),
+            },
             ..Default::default()
         };
         assert_eq!(layout_warm_thread_budgets(&config), vec![8, 4]);
+        // `sceptre-ocr-ort` supplies the environment, which has no shared pool. ~keep
+        let expected = if cfg!(feature = "sceptre-ocr-ort") {
+            vec![8, 4]
+        } else {
+            vec![8]
+        };
         assert_eq!(
             layout_warm_budgets_to_build(&config),
-            vec![8],
+            expected,
             "one shared-pool session serves every thread budget"
+        );
+    }
+
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+    ))]
+    #[test]
+    fn should_report_a_layout_model_that_cannot_be_fetched_as_a_missing_dependency() {
+        use crate::layout::LayoutError;
+
+        let missing = layout_warm_error(LayoutError::ModelDownload("no network".to_string()));
+        let broken = layout_warm_error(LayoutError::InvalidOutput("bad shape".to_string()));
+
+        assert!(matches!(missing, XbergError::MissingDependency(_)), "{missing:?}");
+        assert_eq!(
+            missing.to_string(),
+            "Missing dependency: layout warm-up failed: Model download failed: no network"
+        );
+        assert!(matches!(broken, XbergError::Other(_)), "{broken:?}");
+    }
+
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"),
+        ort_dynamic_discovery,
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    #[test]
+    fn should_report_an_unloadable_runtime_as_a_missing_dependency() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let missing = directory.path().join("libonnxruntime-missing");
+        let module = module_path!().strip_prefix("xberg::").expect("crate module prefix");
+        let test = format!("{module}::unloadable_runtime_child");
+        crate::utils::test_support::run_child_test(&test, RUNTIME_CHILD_CASE, "runtime", |command| {
+            command.env("ORT_DYLIB_PATH", &missing).env("HF_HUB_OFFLINE", "1");
+        });
+    }
+
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"),
+        ort_dynamic_discovery,
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    const RUNTIME_CHILD_CASE: &str = "XBERG_WARM_RUNTIME_CHILD_CASE";
+
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"),
+        ort_dynamic_discovery,
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    #[test]
+    #[ignore = "run in an isolated subprocess"]
+    fn unloadable_runtime_child() {
+        if crate::utils::test_support::child_test_root(RUNTIME_CHILD_CASE).is_none() {
+            return;
+        }
+
+        let error = warm_family(WarmFamily::Layout, &ExtractionConfig::default()).expect_err("nothing loadable");
+
+        assert!(matches!(error, XbergError::MissingDependency(_)), "{error:?}");
+        assert!(
+            error.to_string().starts_with("Missing dependency: ONNX Runtime - "),
+            "{error}"
         );
     }
 
@@ -391,23 +492,15 @@ mod tests {
     }
 
     #[test]
-    fn cli_warm_overrides_env_and_an_empty_cli_value_disables_warming() {
+    fn should_validate_the_configured_warm_selection() {
         let config = ExtractionConfig::default();
-        let err = families_from_selection(Some("ocr"), Some("layout"), &config)
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("--warm: unknown model family 'ocr'"), "{err}");
-        assert!(
-            families_from_selection(None, Some("ocr"), &config)
+        assert_eq!(
+            families_from_selection(&["ocr".to_string()], &config)
                 .unwrap_err()
-                .to_string()
-                .contains("XBERG_WARM: unknown model family 'ocr'")
+                .to_string(),
+            "Validation error: server.warm (XBERG_WARM): unknown model family 'ocr'. Supported: layout, embeddings"
         );
-        assert!(
-            families_from_selection(Some(""), Some("layout"), &config)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(families_from_selection(None, None, &config).unwrap().is_empty());
+        assert!(families_from_selection(&[String::new()], &config).unwrap().is_empty());
+        assert!(families_from_selection(&[], &config).unwrap().is_empty());
     }
 }

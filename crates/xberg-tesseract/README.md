@@ -4,13 +4,15 @@
 
 Rust bindings for Tesseract OCR with built-in compilation of Tesseract and Leptonica libraries. Provides a safe and idiomatic Rust interface to Tesseract's functionality while handling the complexity of compiling the underlying C++ libraries.
 
+Implementation detail of `xberg`: no stability guarantee outside the items `xberg` uses.
+
 Based on the original [tesseract-rs](https://github.com/cafercangundogdu/tesseract-rs) by Cafer Can Gündoğdu, this maintained version adds critical improvements for production use:
 
-- **C++17 Support**: Upgraded for Tesseract 5.5.1 which requires C++17 filesystem
+- **C++17 Support**: Upgraded for Tesseract 5.5.5 which requires C++17 filesystem
 - **Cross-Compilation**: Fixed CXX compiler detection for cross-platform builds
 - **Architecture Validation**: Validates target architecture before using cached libraries
 - **Windows Static Linking**: Fixed MSVC static linking issues
-- **Build Caching**: Improved caching with OUT_DIR-based cache directory
+- **Build Caching**: Source and library cache under the Cargo target directory
 - **MinGW Support**: Added support for MinGW toolchains
 
 ## Features
@@ -32,9 +34,9 @@ Static linking builds Tesseract and Leptonica from source and embeds them in you
 
 ```toml
 [dependencies]
-xberg-tesseract = "1.0.0-rc.1"
+xberg-tesseract = "2"
 # or explicitly:
-xberg-tesseract = { version = "1.0.0-rc.1", features = ["static-linking"] }
+xberg-tesseract = { version = "2", features = ["static-linking"] }
 ```
 
 ### Dynamic Linking
@@ -43,7 +45,7 @@ Dynamic linking uses system-installed Tesseract and Leptonica libraries. Faster 
 
 ```toml
 [dependencies]
-xberg-tesseract = { version = "1.0.0-rc.1", features = ["dynamic-linking"], default-features = false }
+xberg-tesseract = { version = "2", features = ["dynamic-linking"], default-features = false }
 ```
 
 **System requirements for dynamic linking:**
@@ -72,7 +74,7 @@ image = "0.25.5"
 
 When building with static linking, the crate will compile Tesseract and Leptonica from source. You need:
 
-- Rust 1.99.0 or later
+- Rust 1.100 or later
 - A C++ compiler (e.g., gcc, clang, MSVC on Windows)
 - CMake 3.x or later
 - Internet connection (for downloading Tesseract source code)
@@ -81,7 +83,7 @@ When building with static linking, the crate will compile Tesseract and Leptonic
 
 When using dynamic linking with system-installed libraries, you need:
 
-- Rust 1.99.0 or later
+- Rust 1.100 or later
 - Tesseract 5.x and Leptonica libraries installed on your system (see Installation section)
 - A C++17 compiler to build the small exception-safety shim
 - `pkg-config` on Linux, macOS, and MinGW, or vcpkg on Windows MSVC
@@ -96,15 +98,13 @@ The following environment variables affect the build and test process:
 
 ### Build Variables
 
-- `CARGO_CLEAN`: If set, cleans the cache directory before building
 - `RUSTC_WRAPPER`: If set to "sccache", enables compiler caching with sccache
 - `CC`: Compiler selection for C code (affects Linux builds)
 - `CXX`: C++ compiler used for the Tesseract exception-safety shim
 - `PKG_CONFIG_PATH`: Additional `tesseract.pc` and `lept.pc` search paths for dynamic linking
 - `VCPKG_ROOT`: vcpkg installation root for Windows MSVC dynamic linking
 - `VCPKGRS_DYNAMIC`: Set to `1` when using a dynamic Windows vcpkg triplet
-- `HOME` (Unix) or `APPDATA` (Windows): Used to determine cache directory location
-- `TESSERACT_RS_CACHE_DIR`: Optional override for the cache root. When unset or not writable, the build falls back to the default OS-specific directory, and if that still fails, a temporary directory under the system temp folder is used automatically.
+- `TESSERACT_RS_CACHE_DIR`: Optional override for the cache root. When it is unset, the cache is `xberg-tesseract-cache` in the Cargo target directory. When the cache root cannot be created, the build falls back to a directory under its own Cargo output directory.
 
 ### Test Variables
 
@@ -112,18 +112,9 @@ The following environment variables affect the build and test process:
 
 ## Cache and Data Directories
 
-The crate uses the following directory structure based on your operating system:
+The vendored build caches compiled Tesseract and Leptonica libraries and third-party source code in `xberg-tesseract-cache` in the Cargo target directory, or in `TESSERACT_RS_CACHE_DIR`.
 
-- macOS: `~/Library/Application Support/tesseract-rs`
-- Linux: `~/.tesseract-rs`
-- Windows: `%APPDATA%/tesseract-rs`
-
-The cache includes:
-
-- Compiled Tesseract and Leptonica libraries
-- Third-party source code
-
-Training data is not downloaded during the build. Provide `eng.traineddata` (and any other languages you need) via `TESSDATA_PREFIX` or your system Tesseract installation.
+The vendored build also downloads the pinned `tessdata_fast` `eng.traineddata`, which is compiled into the crate only with the `bundle-tessdata-eng` feature. At run time, pass the directory that holds your training data to `init`, or set `TESSDATA_PREFIX`.
 
 ## Testing
 
@@ -142,7 +133,7 @@ The project includes several integration tests that verify OCR functionality. To
    cargo test
    ```
 
-Note: Make sure `eng.traineddata` is available in your tessdata directory before running tests. If `TESSDATA_PREFIX` is not set, the tests look in the default cache location. You can point the tests at a custom tessdata directory by setting:
+Note: Make sure `eng.traineddata` is available in your tessdata directory before running tests. If `TESSDATA_PREFIX` is not set, `tests/integration_test.rs` looks in the `xberg-tesseract/tessdata` directory of your platform (on Linux, the system Tesseract directories first). You can point the tests at a custom tessdata directory by setting:
 
 ```bash
 # Linux/macOS
@@ -160,13 +151,13 @@ Available test cases:
 Test images are sourced from the shared `test_documents/` directory in the repository:
 
 - `images/test_hello_world.png`: Simple English text
-- `tables/simple_table.png`: Basic table with English headers
+- `images/simple_table.png`: Basic table with English headers
 
 ## Usage
 
-Here's a basic example of how to use `tesseract-rs`:
+Here's a basic example of how to use `xberg-tesseract`:
 
-```rust
+```rust,no_run
 use std::path::PathBuf;
 use std::error::Error;
 use xberg_tesseract::TesseractAPI;
@@ -177,16 +168,16 @@ fn get_default_tessdata_dir() -> PathBuf {
         PathBuf::from(home_dir)
             .join("Library")
             .join("Application Support")
-            .join("tesseract-rs")
+            .join("xberg-tesseract")
             .join("tessdata")
     } else if cfg!(target_os = "linux") {
         let home_dir = std::env::var("HOME").expect("HOME environment variable not set");
         PathBuf::from(home_dir)
-            .join(".tesseract-rs")
+            .join(".xberg-tesseract")
             .join("tessdata")
     } else if cfg!(target_os = "windows") {
         PathBuf::from(std::env::var("APPDATA").expect("APPDATA environment variable not set"))
-            .join("tesseract-rs")
+            .join("xberg-tesseract")
             .join("tessdata")
     } else {
         panic!("Unsupported operating system");
@@ -283,11 +274,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 The API provides additional functionality for more complex OCR tasks, including thread-safe operations:
 
-```rust
-use xberg_tesseract::TesseractAPI;
+```rust,no_run
+use std::error::Error;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
-use std::error::Error;
+use xberg_tesseract::TesseractAPI;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let tessdata_dir = get_tessdata_dir();
@@ -306,7 +298,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // Spawn multiple threads for parallel OCR processing
     for _ in 0..3 {
-        let api_clone = api.clone(); // Clones the API with all configurations
+        // A second engine with the same data directory, language and variables
+        let api_clone = api.try_clone()?;
         let image_data = Arc::clone(&image_data);
 
         let handle = thread::spawn(move || {
@@ -338,7 +331,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 // Helper function to get tessdata directory
 fn get_tessdata_dir() -> PathBuf {
-    // ... (implementation as shown in basic example)
+    PathBuf::from(std::env::var_os("TESSDATA_PREFIX").expect("TESSDATA_PREFIX is not set"))
 }
 
 // Helper function to load test image
@@ -362,11 +355,7 @@ When the process calls C `exit()`, the crate frees the idle engines that never r
 
 With static linking, the crate will automatically download and compile Tesseract and Leptonica during the build process. This may take some time on the first build (5-10 minutes), but subsequent builds will use the cached libraries.
 
-To clean the cache and force a rebuild:
-
-```bash
-CARGO_CLEAN=1 cargo build
-```
+To force a rebuild, delete the cache directory and run `cargo clean -p xberg-tesseract`.
 
 ### Dynamic Linking
 

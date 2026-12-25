@@ -10,7 +10,7 @@ pub(in crate::extractors::pdf::ocr) async fn recover_after_jpeg_render_failure(
     ocr: &OcrConfig,
 ) -> crate::Result<Option<(ExtractedDocument, i32)>> {
     let attempt = Attempt::new(document, 0, None, config, ocr);
-    let Some((recovered, strips)) = recover(attempt, backend, ocr, &mut None).await? else {
+    let Some((recovered, strips)) = recover(&attempt, backend, ocr, &mut None).await? else {
         return Ok(None);
     };
     let thresholds = ocr.quality_thresholds.clone().unwrap_or_default();

@@ -173,7 +173,7 @@ fn assert_sdm_word_difference(native: &str, forced: &str) {
 #[tokio::test]
 async fn forced_ocr_at_the_all_pages_seam_returns_the_full_recognized_text() {
     let models = tempfile::tempdir().unwrap();
-    let config = super::pinned_config(models.path());
+    let config = super::plain_config(models.path());
     let bytes = super::excerpt(&[super::SOURCE_PAGE]);
     let automatic = read(&bytes, &config).await;
     let forced = read(&bytes, &forced_config(&config)).await;
@@ -203,11 +203,9 @@ async fn forced_ocr_at_the_all_pages_seam_returns_the_full_recognized_text() {
 #[tokio::test]
 async fn explicit_tesseract_options_keep_the_original_native_table_once() {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
-    config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig {
-        use_cache: false,
-        ..Default::default()
-    });
+    let mut config = super::plain_config(models.path());
+    config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig::default());
+    config.ocr.as_mut().unwrap().backend_options = Some(serde_json::json!({ "use_cache": false }));
     let bytes = super::excerpt(&[super::SOURCE_PAGE]);
     let native = read(&bytes, &native_config(&config)).await;
     let automatic = read(&bytes, &config).await;
@@ -232,7 +230,7 @@ async fn naca_2425_all_pages_replaces_the_junk_layer_with_the_confident_read() {
         "1696465613177c9059fea2edd8a109c753c649fdfb80cf33712d9d890f0a3ed0"
     );
     let models = tempfile::tempdir().unwrap();
-    let config = super::pinned_config(models.path());
+    let config = super::plain_config(models.path());
     let native = read(&bytes, &native_config(&config)).await;
     // The rebuild of a scan's text layer writes a space between its strings (#4803). ~keep
     assert_eq!(native.content.split_whitespace().count(), 1122);

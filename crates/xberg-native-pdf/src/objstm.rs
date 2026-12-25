@@ -27,9 +27,9 @@
 //! to /First). The second part contains the actual object data.
 
 use crate::error::{Error, Result};
+use crate::limits::ResourceLimits;
 use crate::object::Object;
 use crate::parser::parse_object;
-use crate::parser_config::ParserOptions;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -65,7 +65,7 @@ impl ObjectStreamParseOutcome {
             return;
         };
         let skipped_count = recovery.invalid_offset_count + recovery.parse_failure_count;
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: crate::LOG_TARGET_ROOT,
             operation = "parse_object_stream",
             error_code = "invalid_embedded_object",
@@ -154,34 +154,47 @@ pub(crate) const MAX_OBJECT_STREAM_DECODED_BYTES: usize = crate::document::DEFAU
 /// An object stream packs many small dictionaries that repeat their keys, so a valid one compresses
 /// past 100:1. Each stream decodes freely up to 100 times its own size and draws the rest from this
 /// budget, so the total a document inflates past the ratio stays bounded however many streams claim
-/// `/Type /ObjStm`. A lower `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB` still wins.
+/// `/Type /ObjStm`. A lower [`ResourceLimits::max_decompressed_size`] still wins.
 pub(crate) struct ObjectStreamInflateBudget {
     remaining: AtomicUsize,
+    limits: ResourceLimits,
 }
 
 impl Default for ObjectStreamInflateBudget {
     fn default() -> Self {
-        Self {
-            remaining: AtomicUsize::new(MAX_OBJECT_STREAM_DECODED_BYTES),
-        }
+        Self::new(ResourceLimits::default())
     }
 }
 
 impl ObjectStreamInflateBudget {
     const FREE_RATIO: usize = 100;
 
+    pub(crate) fn new(limits: ResourceLimits) -> Self {
+        Self {
+            remaining: AtomicUsize::new(MAX_OBJECT_STREAM_DECODED_BYTES),
+            limits,
+        }
+    }
+
+    pub(crate) fn limits(&self) -> &ResourceLimits {
+        &self.limits
+    }
+
     /// Decode limits for a stream of `compressed_len` bytes: the ratio check is off and the output
     /// is capped at the free share plus what the budget still holds.
-    pub(crate) fn options_for(&self, compressed_len: usize) -> ParserOptions {
+    pub(crate) fn options_for(&self, compressed_len: usize) -> ResourceLimits {
         let allowed = compressed_len
             .saturating_mul(Self::FREE_RATIO)
             .saturating_add(self.remaining.load(Ordering::Acquire))
             .min(MAX_OBJECT_STREAM_DECODED_BYTES);
-        ParserOptions {
-            max_decompression_ratio: 0,
-            max_decompressed_size: crate::decoders::default_max_decompressed_size().min(allowed),
-            ..ParserOptions::default()
-        }
+        let cap = match self.limits.max_decompressed_size {
+            0 => allowed,
+            size => size.min(allowed),
+        };
+        self.limits
+            .clone()
+            .with_max_decompression_ratio(0)
+            .with_max_decompressed_size(cap)
     }
 
     /// Charge the output past the free share of a decoded stream to the budget.
@@ -431,6 +444,16 @@ fn read_integer_string(data: &[u8]) -> Option<(&[u8], &str)> {
 mod tests {
     use super::*;
     use bytes::Bytes;
+
+    #[test]
+    fn a_lowered_size_limit_caps_an_object_stream_decode() {
+        let budget = ObjectStreamInflateBudget::new(ResourceLimits::default().with_max_decompressed_size(64));
+
+        let options = budget.options_for(1000);
+
+        assert_eq!(options.max_decompressed_size, 64);
+        assert_eq!(options.max_decompression_ratio, 0);
+    }
 
     #[test]
     fn failed_parses_do_not_rescan_the_tail_once_per_pair() {

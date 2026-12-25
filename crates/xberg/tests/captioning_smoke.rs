@@ -26,7 +26,7 @@ macro_rules! require_env {
         match std::env::var($var) {
             Ok(val) if !val.is_empty() => val,
             _ => {
-                eprintln!("SKIP: {} not set, skipping live captioning test", $var);
+                helpers::require_or_skip("XBERG_REQUIRE_LLM", $var);
                 return;
             }
         }
@@ -49,6 +49,7 @@ fn llm(model: &str, api_key: String) -> LlmConfig {
 
 fn captioning_config(model: &str, api_key: String) -> CaptioningConfig {
     CaptioningConfig {
+        max_images: None,
         llm: llm(model, api_key),
         prompt: None,
         min_image_area: 0,
@@ -70,16 +71,8 @@ async fn run_captioning_against_pdf(model: &str, api_key: String) {
     let result = extract_uri_document(IMAGES_PDF, None, &config)
         .await
         .expect("extraction failed");
-    let Some(images) = result.images.as_ref() else {
-        eprintln!(
-            "SKIP: extractor did not populate result.images for {IMAGES_PDF} — captioning has nothing to caption"
-        );
-        return;
-    };
-    if images.is_empty() {
-        eprintln!("SKIP: result.images is empty for {IMAGES_PDF}");
-        return;
-    }
+    let images = result.images.as_ref().expect("extractor must populate result.images");
+    assert!(!images.is_empty(), "result.images is empty for {IMAGES_PDF}");
     let captioned = images
         .iter()
         .filter_map(|i| i.caption.as_deref())
@@ -115,6 +108,7 @@ async fn captioning_post_processor_is_noop_without_images() {
 
     let cfg = ExtractionConfig {
         captioning: Some(CaptioningConfig {
+            max_images: None,
             llm: LlmConfig {
                 model: "openai/gpt-4o-mini".to_string(),
                 ..Default::default()
@@ -156,6 +150,7 @@ async fn captioning_post_processor_tolerates_vlm_failure() {
 
     let cfg = ExtractionConfig {
         captioning: Some(CaptioningConfig {
+            max_images: None,
             llm: LlmConfig {
                 model: "openai/gpt-4o-mini".to_string(),
                 api_key: Some("invalid-key-deterministic-test".to_string()),

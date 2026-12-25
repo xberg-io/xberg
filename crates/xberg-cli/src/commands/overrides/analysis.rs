@@ -23,14 +23,14 @@ pub enum ReductionLevelArg {
 
 #[cfg(feature = "analysis")]
 impl ReductionLevelArg {
-    /// Convert to the string mode expected by `TokenReductionConfig`.
-    fn as_mode_str(self) -> &'static str {
+    /// Convert to the level stored on `TokenReductionOptions`.
+    fn level(self) -> xberg::ReductionLevel {
         match self {
-            Self::Off => "off",
-            Self::Light => "light",
-            Self::Moderate => "moderate",
-            Self::Aggressive => "aggressive",
-            Self::Maximum => "maximum",
+            Self::Off => xberg::ReductionLevel::Off,
+            Self::Light => xberg::ReductionLevel::Light,
+            Self::Moderate => xberg::ReductionLevel::Moderate,
+            Self::Aggressive => xberg::ReductionLevel::Aggressive,
+            Self::Maximum => xberg::ReductionLevel::Maximum,
         }
     }
 }
@@ -38,10 +38,10 @@ impl ReductionLevelArg {
 impl ExtractionOverrides {
     #[cfg(feature = "analysis")]
     pub(super) fn apply_quality_and_detection(&self, config: &mut ExtractionConfig) {
-        if let Some(quality_flag) = self.quality {
+        if let Some(quality_flag) = self.quality.value() {
             config.enable_quality_processing = quality_flag;
         }
-        if let Some(detect_language_flag) = self.detect_language {
+        if let Some(detect_language_flag) = self.detect_language.value() {
             if detect_language_flag {
                 config
                     .language_detection
@@ -59,7 +59,7 @@ impl ExtractionOverrides {
             config
                 .token_reduction
                 .get_or_insert_with(xberg::TokenReductionOptions::default)
-                .mode = level.as_mode_str().to_string();
+                .mode = level.level();
         }
     }
 }

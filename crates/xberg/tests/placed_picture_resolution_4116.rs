@@ -22,7 +22,7 @@ use helpers::{extract_bytes_document_blocking, extract_uri_document_blocking};
 use std::sync::{Arc, Mutex};
 use xberg::ExtractedDocument;
 use xberg::core::config::{ExtractionConfig, OcrConfig};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ImagePreprocessingConfig, TesseractConfig};
 
 const PAGE_PT: u32 = 400;
@@ -59,11 +59,13 @@ impl Plugin for RecordingBackend {
 #[async_trait]
 impl OcrBackend for RecordingBackend {
     async fn process_image(&self, _image_bytes: &[u8], config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
-        let dpi = config
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get("source_dpi"))
-            .and_then(serde_json::Value::as_f64);
+        let dpi = config.call_context.source_dpi().or_else(|| {
+            config
+                .backend_options
+                .as_ref()
+                .and_then(|options| options.get("source_dpi"))
+                .and_then(serde_json::Value::as_f64)
+        });
         self.dpis.lock().expect("calls lock").push(dpi);
         Ok(ExtractedDocument::default())
     }
@@ -199,7 +201,7 @@ fn recorded_dpis_with(
     );
     let dpis = Arc::new(Mutex::new(Vec::new()));
     let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(RecordingBackend { dpis: dpis.clone() })).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(RecordingBackend { dpis: dpis.clone() })).expect("the stub backend registers");
     let result = extract(pdf, config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     result.expect("extraction of the fixture must not error");
@@ -209,10 +211,11 @@ fn recorded_dpis_with(
     dpis
 }
 
-fn preprocessing() -> TesseractConfig {
-    TesseractConfig {
+fn preprocessing() -> OcrConfig {
+    OcrConfig {
+        tesseract_config: Some(TesseractConfig::default()),
         preprocessing: Some(ImagePreprocessingConfig::default()),
-        ..Default::default()
+        ..tesseract()
     }
 }
 
@@ -229,10 +232,7 @@ fn a_picture_that_does_not_cover_the_page_takes_its_placed_resolution() {
 #[test]
 #[serial_test::serial]
 fn the_placed_resolution_does_not_depend_on_the_preprocessing_setting() {
-    let ocr = OcrConfig {
-        tesseract_config: Some(preprocessing()),
-        ..tesseract()
-    };
+    let ocr = preprocessing();
     let dpis = recorded_dpis(&pdf_with_pictures(&[PLACED_AT_144]), &config(ocr));
     assert_eq!(dpis, vec![Some(144.0)]);
 }
@@ -310,10 +310,7 @@ fn the_placed_resolution_bounds_the_glyph_estimate_so_a_large_picture_is_not_enl
 #[test]
 #[serial_test::serial]
 fn the_glyph_rule_applies_with_explicit_preprocessing_too() {
-    let ocr = OcrConfig {
-        tesseract_config: Some(preprocessing()),
-        ..tesseract()
-    };
+    let ocr = preprocessing();
     let pdf = pdf_with_raster(&small_text_raster(8), &[PLACED_AT_144]);
     let dpis = recorded_dpis(&pdf, &config(ocr));
     let [Some(dpi)] = dpis[..] else {

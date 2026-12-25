@@ -157,3 +157,47 @@ fn a_recovered_page_is_numbered_by_its_document_page() {
     assert!(joined.elements.iter().all(|element| element.page == Some(3)));
     assert!(recovery(1).recovered_document().is_none());
 }
+
+const UNREAD_CAUSE: &str = "image 1: the OCR backend failed";
+
+fn warning_messages(outcome: &PipelineXObjectRecoveryOutcome) -> Vec<&str> {
+    outcome
+        .warnings
+        .iter()
+        .map(|warning| warning.message.as_ref())
+        .collect()
+}
+
+#[test]
+fn a_page_with_some_unread_images_is_warned_about() {
+    let mut recovery = read("Minutes", None, vec![]);
+    recovery.failure_causes.push(UNREAD_CAUSE.to_owned());
+    let mut outcome = PipelineXObjectRecoveryOutcome::new(1);
+
+    append_pipeline_xobject_page(&mut outcome, recovery, 0, 0, false);
+
+    let fallback = xobject_fallback_warning(0, 1, true);
+    assert_eq!(
+        warning_messages(&outcome),
+        [
+            fallback.message.as_ref(),
+            "OCR of embedded images on page 1 left out some images (image 1: the OCR backend failed).",
+        ]
+    );
+}
+
+#[test]
+fn a_page_with_no_read_image_reports_a_failed_page_only() {
+    let mut recovery = read("", None, vec![]);
+    recovery.failure_causes.push(UNREAD_CAUSE.to_owned());
+    let mut outcome = PipelineXObjectRecoveryOutcome::new(1);
+
+    append_pipeline_xobject_page(&mut outcome, recovery, 0, 0, false);
+
+    assert!(
+        warning_messages(&outcome).is_empty(),
+        "{:?}",
+        warning_messages(&outcome)
+    );
+    assert_eq!(outcome.page_failures.len(), 1);
+}

@@ -169,6 +169,7 @@ pub(in crate::extractors::pdf::ocr) async fn recover_page_text_from_bounded_imag
     }
     let whole_page_raster = crate::pdf::scan_detect::full_page_raster_density(render_doc, page_idx).is_some();
     let ocr_config = super::super::pipeline::ocr_config_with_page_rotation_hint(
+        context.plugins,
         ocr_config,
         0,
         None,

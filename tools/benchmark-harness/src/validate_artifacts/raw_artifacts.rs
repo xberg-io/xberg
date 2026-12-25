@@ -124,6 +124,10 @@ fn validate_provenance_framework(
         format!("{}: framework mismatch", path.display()),
     )?;
     require(
+        framework.effective_timeout_ms == Some(provenance.timing.timeout_ms),
+        format!("{}: effective timeout mismatch", path.display()),
+    )?;
+    require(
         framework.eligible_documents == expected.eligible_documents,
         format!("{}: fixture count mismatch", path.display()),
     )?;

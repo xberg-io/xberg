@@ -3,10 +3,17 @@
 Pure-Rust PDF parsing, extraction and rendering — the native PDF engine behind
 [xberg](https://github.com/xberg-io/xberg).
 
-This crate is published so that `xberg` can depend on it from crates.io, but it is developed as
-part of the xberg workspace and its API moves with xberg's needs rather than to a separate
-compatibility promise. If you want a general-purpose PDF library, you probably want something
+This crate is published so that `xberg` can depend on it from crates.io, and is developed as part
+of the xberg workspace. If you want a general-purpose PDF library, you probably want something
 else.
+
+## Support policy
+
+The supported API is the items re-exported at the crate root and the modules `content`,
+`diagnostics`, `document`, `elements`, `error`, `extractors`, `fonts`, `geometry`, `layout`,
+`limits`, `object`, `optional_content`, `pipeline`, `rendering`, `structure`, `text` and `xfa`.
+Semantic versioning covers these. `#[doc(hidden)]` modules and items are public for `xberg`, tests
+and fuzz targets, and can change in any release.
 
 ## What it does
 
@@ -14,7 +21,7 @@ else.
 - Tables, forms (AcroForm and XFA), annotations and outlines
 - Page rendering to raster, including image masks, shadings and transparency groups
 - Encryption (RC4 and AES, including AES-256/R6)
-- Document editing and writing
+- Appending polygon annotations
 
 ## Features
 

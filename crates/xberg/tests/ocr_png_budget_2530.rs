@@ -112,12 +112,12 @@ fn explicit_contrast_psm_does_not_use_the_implicit_sparse_retry_dpi_policy() {
             ocr: Some(OcrConfig {
                 tesseract_config: Some(xberg::types::TesseractConfig {
                     psm: Some(3),
-                    preprocessing: Some(xberg::types::ImagePreprocessingConfig {
-                        deskew: false,
-                        contrast_enhance: true,
-                        binarization_method: "none".to_owned(),
-                        ..Default::default()
-                    }),
+                    ..Default::default()
+                }),
+                preprocessing: Some(xberg::types::ImagePreprocessingConfig {
+                    deskew: false,
+                    contrast_enhance: true,
+                    binarization_method: "none".to_owned(),
                     ..Default::default()
                 }),
                 ..Default::default()

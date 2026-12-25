@@ -23,12 +23,13 @@ pub(super) struct Piece {
 /// document's serialization) into the column order `retry` witnessed. Returns whether it did;
 /// `false` leaves `primary` untouched.
 pub(super) fn regroup(
+    plugins: &crate::plugins::set::PluginSet,
     primary: &mut ExtractedDocument,
     retry: &ExtractedDocument,
     backend: &str,
     frame: (u32, u32),
 ) -> bool {
-    if !comparable(primary, retry, backend, frame) {
+    if !comparable(plugins, primary, retry, backend, frame) {
         return false;
     }
     let Some(plan) = plan(primary, retry, frame) else {
@@ -48,11 +49,17 @@ struct Plan {
     bounds: Vec<[u32; 4]>,
 }
 
-fn comparable(primary: &ExtractedDocument, retry: &ExtractedDocument, backend: &str, frame: (u32, u32)) -> bool {
+fn comparable(
+    plugins: &crate::plugins::set::PluginSet,
+    primary: &ExtractedDocument,
+    retry: &ExtractedDocument,
+    backend: &str,
+    frame: (u32, u32),
+) -> bool {
     supported(primary)
         && supported(retry)
-        && pipeline::effective_tesseract_psm(&primary.metadata, backend) == Some(11)
-        && pipeline::effective_tesseract_psm(&retry.metadata, backend) == Some(3)
+        && pipeline::effective_tesseract_psm(plugins, &primary.metadata, backend) == Some(11)
+        && pipeline::effective_tesseract_psm(plugins, &retry.metadata, backend) == Some(3)
         && document::processed_ocr_layout_dimensions(&retry.metadata) == Some(frame)
         && document::resolved_ocr_correction_degrees(&retry.metadata).is_none_or(|angle| angle == 0)
         && serde_json::to_value(&primary.metadata.image_preprocessing).ok()
@@ -208,7 +215,7 @@ fn apply(primary: &mut ExtractedDocument, plan: &Plan) {
 }
 
 /// The flat text the OCR backend builds from its structured blocks: non-empty texts joined by a
-/// blank line (`ocr::processor::execution::flatten_hocr_elements_to_text`).
+/// blank line (`ocr::processor::execution::hocr_receipt::flatten_hocr_elements_to_text`).
 fn serialize(elements: &[crate::types::internal::InternalElement]) -> String {
     elements
         .iter()

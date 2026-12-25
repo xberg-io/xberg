@@ -35,7 +35,7 @@ async fn extract_rejects_server_css_file_in_request_config() {
         "config": {"output_format": "html", "html_output": {"css_file": "/proc/self/environ"}}
     });
 
-    let (status, error) = send(ExtractionConfig::default(), json_request("/extract", &body)).await;
+    let (status, error) = send(ExtractionConfig::default(), json_request("/v2/extract", &body)).await;
 
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(error["message"], CSS_FILE_REJECTION);
@@ -51,7 +51,7 @@ async fn extract_rejects_server_css_file_in_per_input_config() {
         }]
     });
 
-    let (status, error) = send(ExtractionConfig::default(), json_request("/extract", &body)).await;
+    let (status, error) = send(ExtractionConfig::default(), json_request("/v2/extract", &body)).await;
 
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(error["message"], CSS_FILE_REJECTION);
@@ -69,7 +69,7 @@ async fn extract_rejects_server_css_file_in_multipart_config() {
     );
     let request = Request::builder()
         .method("POST")
-        .uri("/extract")
+        .uri("/v2/extract")
         .header("content-type", format!("multipart/form-data; boundary={boundary}"))
         .body(Body::from(body))
         .expect("valid multipart request");
@@ -87,12 +87,13 @@ async fn extract_async_rejects_server_css_file_in_request_config() {
         "config": {"output_format": "html", "html_output": {"css_file": "/proc/self/environ"}}
     });
 
-    let (status, error) = send(ExtractionConfig::default(), json_request("/extract-async", &body)).await;
+    let (status, error) = send(ExtractionConfig::default(), json_request("/v2/extract-async", &body)).await;
 
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(error["message"], CSS_FILE_REJECTION);
 }
 
+#[cfg(feature = "api-compat")]
 #[tokio::test]
 async fn process_rejects_server_css_file_in_x_config() {
     let request = Request::builder()
@@ -125,7 +126,7 @@ async fn extract_with_empty_config_keeps_operator_settings() {
         "config": {}
     });
 
-    let (status, output) = send(operator, json_request("/extract", &body)).await;
+    let (status, output) = send(operator, json_request("/v2/extract", &body)).await;
 
     assert_eq!(status, StatusCode::OK);
     let content = output["results"][0]["content"].as_str().expect("content is a string");
@@ -135,11 +136,6 @@ async fn extract_with_empty_config_keeps_operator_settings() {
     );
 }
 
-/// Router with authentication pinned off, so the test does not depend on `XBERG_API_TOKEN`.
 fn create_router(config: ExtractionConfig) -> axum::Router {
-    xberg::api::create_router_with_auth(
-        config,
-        xberg::api::ApiSizeLimits::default(),
-        xberg::api::ApiAuth::new(None, false),
-    )
+    xberg::api::router(config, xberg::ServerConfig::default()).expect("valid server configuration")
 }

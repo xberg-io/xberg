@@ -2,7 +2,7 @@
 title: "Retrieval Modes"
 ---
 
-Xberg supports four retrieval primitives — dense embeddings, sparse (SPLADE) embeddings, ColBERT late-interaction, and cross-encoder reranking — plus a hybrid mode that fuses the first three with reciprocal rank fusion (RRF). Each primitive is a separate model family with its own trade-offs; pick based on latency budget, index size, and accuracy requirements.
+Xberg supports four retrieval primitives — dense embeddings, sparse (SPLADE) embeddings, ColBERT late-interaction, and cross-encoder reranking. It has no built-in hybrid mode: you run each search yourself, and in Rust `xberg::rrf_fuse` merges the ranked lists you produced with reciprocal rank fusion (RRF). Each primitive is a separate model family with its own trade-offs; pick based on latency budget, index size, and accuracy requirements.
 
 ## Dense embeddings
 
@@ -21,7 +21,7 @@ Configure via `EmbeddingConfig` (`EmbeddingModelType::Preset { name }`):
 | `arctic-embed-m-v2.0` | 768 | cls | — | Snowflake Arctic-Embed-M v2.0, multilingual. Asymmetric: queries are auto-prefixed `"query: "`; document text is embedded verbatim. |
 | `qwen3-embedding-0.6b` | 1024 | last-token | 32k | Decoder-style model. Highest-quality multilingual/long-context retrieval when compute allows. |
 
-Use `lightweight` when ONNX Runtime is unavailable or undesirable (WASM bundles, Android x86_64 emulator, minimal-dependency deployments). Use `arctic-embed-m-v2.0` or `qwen3-embedding-0.6b` when query/document roles are known and long-context or multilingual coverage matters more than raw speed. See [Embeddings](/guides/embeddings/).
+Use `lightweight` when ONNX Runtime is unavailable or undesirable (WASM bundles, Android and iOS builds, minimal-dependency deployments). Use `arctic-embed-m-v2.0` or `qwen3-embedding-0.6b` when query/document roles are known and long-context or multilingual coverage matters more than raw speed. See [Embeddings](/guides/embeddings/).
 
 ## Sparse embeddings (SPLADE)
 
@@ -36,7 +36,7 @@ Sparse embeddings pair naturally with dense embeddings in the hybrid arm below �
 
 ## ColBERT late-interaction
 
-A *sequence* of per-token vectors per text (one row per input token, including the ColBERT `[Q]`/`[D]` marker), instead of a single pooled vector. Retrieval scores a query against a document with MaxSim: for each query token, take the maximum dot product over all document token rows, then sum across query rows. This preserves token-level interaction — closer to a cross-encoder's accuracy — while still allowing precomputed document vectors and index-time scoring.
+A *sequence* of per-token vectors per text (one row per input token, including the ColBERT query or document marker), instead of a single pooled vector. Retrieval scores a query against a document with MaxSim: for each query token, take the maximum dot product over all document token rows, then sum across query rows. This preserves token-level interaction — closer to a cross-encoder's accuracy — while still allowing precomputed document vectors and index-time scoring.
 
 Configure via `LateInteractionConfig` (`LateInteractionModelType::Preset { name }`):
 
@@ -58,7 +58,15 @@ See [Reranking](/guides/reranking/) for the full preset catalog, custom HuggingF
 
 ## Hybrid retrieval (reciprocal rank fusion)
 
-Xberg has no built-in hybrid retrieval mode. It gives you the arms — dense, sparse, and late-interaction embeddings plus a reranker — and you combine them in your own retrieval layer, alongside whatever full-text index you already run. This section describes the fusion technique; [Retrieval](/guides/retrieval/) shows it implemented by hand.
+Xberg has no built-in hybrid retrieval mode. It gives you the arms — dense, sparse, and late-interaction embeddings plus a reranker — and you combine them in your own retrieval layer, alongside whatever full-text index you already run.
+
+The Rust crate exports the fusion step:
+
+```rust
+pub fn rrf_fuse(ranked: &[&[usize]], k: f64) -> xberg::Result<Vec<(usize, f64)>>
+```
+
+It only merges ranked lists that you produced; it searches nothing. Each list holds item indices, best first. It returns `(index, score)` pairs, highest score first and ties by ascending index. An index repeated within one list counts once, at its first rank, and a `k` that is negative or not finite is an error. The language bindings do not export it. [Retrieval](/guides/retrieval/) shows both the Rust call and the same technique written in Python.
 
 The usual approach runs up to three arms in parallel — dense vector KNN, full-text/BM25-style search, and sparse SPLADE — then fuses their rankings with Reciprocal Rank Fusion (RRF):
 
@@ -78,4 +86,4 @@ Only the arms you actually run contribute, so a fusion over a full-text index pl
 | Exact-term / rare-term recall (IDs, codes, keywords) | Sparse embeddings |
 | Best first-pass accuracy at the cost of storage/compute | ColBERT late-interaction |
 | Sharpen a small candidate set before it reaches an LLM | Reranking |
-| Combine dense, full-text, and sparse strengths in one query | Fuse the arms yourself with RRF |
+| Combine dense, full-text, and sparse strengths in one query | Run the arms yourself, then fuse their ranked lists with RRF |

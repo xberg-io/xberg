@@ -139,10 +139,12 @@ impl PdfDocument {
         // glyphs run top-to-bottom in columns that progress right-to-left, so
         // the horizontal row-major assembler shreds the reading order. When the
         // page is geometrically vertical, read it column-major instead. ~keep
-        if let Some(vertical) = Self::try_assemble_vertical_cjk(&base_spans) {
+        if let Some(vertical) = Self::vertical_cjk_text(&base_spans, options) {
             return Ok(vertical);
         }
         let text = self.assemble_text_from_spans(page_index, base_spans, options, &Default::default())?;
+        // Table and path recovery during assembly may have skipped work that was only cancelled. ~keep
+        self.limits().check_interrupt()?;
         Ok(Self::apply_mixed_rtl_line_pass(text))
     }
 
@@ -294,7 +296,35 @@ impl PdfDocument {
     /// then orders spans by column right-to-left (X descending, banded to the
     /// glyph width) and top-to-bottom within a column (Y descending), matching
     /// how the script is read.
+    #[cfg(test)]
     pub(super) fn try_assemble_vertical_cjk(spans: &[TextSpan]) -> Option<String> {
+        Self::vertical_cjk_band(spans).map(|band| Self::order_vertical_cjk(spans.iter().collect(), band))
+    }
+
+    /// The vertical-CJK reading of the spans `options` asks for, or `None` when the page is not
+    /// vertical. The whole page decides that, so selecting part of a column does not change how it
+    /// is read.
+    fn vertical_cjk_text(spans: &[TextSpan], options: &crate::converters::ConversionOptions) -> Option<String> {
+        let band = Self::vertical_cjk_band(spans)?;
+        let mut selected = Self::apply_region_filters(spans.to_vec(), options);
+        if !options.include_artifacts {
+            selected.retain(|span| span.artifact_type.is_none());
+        }
+        Some(Self::order_vertical_cjk(selected.iter().collect(), band))
+    }
+
+    /// Columns right to left, `band` wide, each read top to bottom.
+    fn order_vertical_cjk(mut ordered: Vec<&TextSpan>, band: f32) -> String {
+        ordered.sort_by(|a, b| {
+            let ca = (a.bbox.x / band).round() as i32;
+            let cb = (b.bbox.x / band).round() as i32;
+            cb.cmp(&ca).then(crate::utils::safe_float_cmp(b.bbox.y, a.bbox.y))
+        });
+        ordered.iter().map(|s| s.text.as_str()).collect()
+    }
+
+    /// The column width of a vertical-CJK page, `None` for every other page.
+    fn vertical_cjk_band(spans: &[TextSpan]) -> Option<f32> {
         let cjk: Vec<&TextSpan> = spans
             .iter()
             .filter(|s| s.text.chars().any(is_vertical_text_cjk))
@@ -358,14 +388,7 @@ impl PdfDocument {
             return None;
         }
 
-        let band = (gw * 0.5).max(1.0);
-        let mut ordered: Vec<&TextSpan> = spans.iter().collect();
-        ordered.sort_by(|a, b| {
-            let ca = (a.bbox.x / band).round() as i32;
-            let cb = (b.bbox.x / band).round() as i32;
-            cb.cmp(&ca).then(crate::utils::safe_float_cmp(b.bbox.y, a.bbox.y))
-        });
-        Some(ordered.iter().map(|s| s.text.as_str()).collect())
+        Some((gw * 0.5).max(1.0))
     }
 
     /// Per-line UAX #9 pass for mixed-direction lines (bidi item 4): for each
@@ -415,7 +438,7 @@ impl PdfDocument {
         excluded_layers: &std::collections::HashSet<String>,
     ) -> Result<String> {
         if self.is_encrypted_unreadable() {
-            tracing::warn!(target: LOG_TARGET, "PDF is encrypted and could not be decrypted; returning empty text");
+            crate::diagnostics::diag_warn!(target: LOG_TARGET, "PDF is encrypted and could not be decrypted; returning empty text");
             return Ok(String::new());
         }
 
@@ -432,6 +455,8 @@ impl PdfDocument {
             // converters (to_markdown, to_html) opt in to text-only spatial fallback. ~keep
             self.extract_page_tables(page_index, &base_spans, options, false)
         });
+        // Table detection drops what it cannot read, a cancelled read included. ~keep
+        self.limits().check_interrupt()?;
         // Dominant text-matrix rotation (a landscape table typeset on a
         // portrait page): the row-major assembler groups lines in the
         // portrait frame and interleaves every rotated row. Assemble such
@@ -556,15 +581,7 @@ impl PdfDocument {
                 // cell of an unflushed table renders nowhere and must not
                 // absorb anything — whether ownership is decided by MCID or
                 // by geometry. ~keep
-                let table_cell_mcids: HashSet<u32> = tables
-                    .iter()
-                    .filter(|t| t.bbox.is_some())
-                    .flat_map(|t| {
-                        t.rows
-                            .iter()
-                            .flat_map(|r| r.cells.iter().flat_map(|c| c.mcids.iter().copied()))
-                    })
-                    .collect();
+                let table_cell_mcids = TableCellMcids::of(&tables);
                 // Flatten every flushed cell once (bbox plus the cell, whose
                 // text and member spans drive the ownership test below) and
                 // index it into coarse y-bands, so the per-span containment
@@ -692,7 +709,7 @@ impl PdfDocument {
                         // Tagged PDF: MCID decides ownership precisely. A span
                         // with no MCID (widget/annotation) stays in flow —
                         // better to duplicate than to silently drop. ~keep
-                        if s.mcid.is_some_and(|m| table_cell_mcids.contains(&m)) {
+                        if table_cell_mcids.owns(&s, RETAIN_TOLERANCE) {
                             continue;
                         }
                         kept.push(s);
@@ -1429,8 +1446,9 @@ impl PdfDocument {
             }
             match self.extract_text(i) {
                 Ok(text) => result.push_str(&text),
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(error) => {
-                    tracing::warn!(target: LOG_TARGET,
+                    crate::diagnostics::diag_warn!(target: LOG_TARGET,
                         page_index = i,
                         error_code = error.telemetry_code(),
                         error_offset = ?error.telemetry_offset(),
@@ -1612,6 +1630,67 @@ fn try_consume_across<'a>(
         }
     }
     true
+}
+
+/// The MCIDs the flushed tables' cells hold, each with the box of its table and the content stream
+/// it was read from, when the cell records one. An MCID is a number local to one content stream and
+/// producers reuse it, so the number alone does not put a span in a table. ~keep
+struct TableCellMcids(
+    std::collections::HashMap<u32, Vec<(crate::geometry::Rect, Option<crate::structure::McidScope>)>>,
+);
+
+impl TableCellMcids {
+    fn of(tables: &[crate::structure::table_extractor::Table]) -> Self {
+        let mut owners = Self(Default::default());
+        for table in tables {
+            let Some(bbox) = table.bbox else { continue };
+            for cell in table.rows.iter().flat_map(|row| &row.cells) {
+                if cell.spans.is_empty() {
+                    for &mcid in &cell.mcids {
+                        owners.insert(mcid, (bbox, None));
+                    }
+                }
+                for span in &cell.spans {
+                    if let Some(mcid) = span.mcid.filter(|mcid| cell.mcids.contains(mcid)) {
+                        owners.insert(mcid, (bbox, span.mcid_scope.clone()));
+                    }
+                }
+            }
+        }
+        owners
+    }
+
+    fn insert(&mut self, mcid: u32, owner: (crate::geometry::Rect, Option<crate::structure::McidScope>)) {
+        let owners = self.0.entry(mcid).or_default();
+        if !owners.contains(&owner) {
+            owners.push(owner);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether a cell holds `span`'s MCID, in the same content stream, and the span's centre lies
+    /// in that cell's table.
+    fn owns(&self, span: &crate::layout::TextSpan, tolerance: f32) -> bool {
+        let Some(owners) = span.mcid.and_then(|mcid| self.0.get(&mcid)) else {
+            return false;
+        };
+        let x = span.bbox.x + span.bbox.width / 2.0;
+        let y = span.bbox.y + span.bbox.height / 2.0;
+        owners.iter().any(|(table, scope)| {
+            let same_stream = match (scope, &span.mcid_scope) {
+                (Some(cell), Some(span)) => cell == span,
+                _ => true,
+            };
+            same_stream
+                && x >= table.x - tolerance
+                && x <= table.x + table.width + tolerance
+                && y >= table.y - tolerance
+                && y <= table.y + table.height + tolerance
+        })
+    }
 }
 
 /// Bins one cell is listed in before it is kept as a range instead.

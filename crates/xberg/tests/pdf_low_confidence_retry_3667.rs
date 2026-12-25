@@ -73,6 +73,11 @@ impl Drop for Registered {
 }
 
 fn config(backend: &str, discard: bool, explicit_pipeline: bool, budget: usize) -> ExtractionConfig {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(1),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let mut ocr = serde_json::json!({
         "backend": backend,
         "language": ["eng"],
@@ -85,7 +90,6 @@ fn config(backend: &str, discard: bool, explicit_pipeline: bool, budget: usize) 
         "use_cache": false,
         "ocr": ocr,
         "pages": {"extract_pages": true},
-        "concurrency": {"max_threads": 1},
     }))
     .expect("scripted-backend configuration");
     config

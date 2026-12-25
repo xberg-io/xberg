@@ -12,7 +12,7 @@ use xberg::ExtractionConfig;
 fn test_chunking_enabled_defaults() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        chunk: Some(true),
+        chunk: Some(true).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -26,7 +26,7 @@ fn test_chunking_enabled_defaults() {
 fn test_chunking_custom_size() {
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        chunk: Some(true),
+        chunk: Some(true).into(),
         chunk_size: Some(500),
         chunk_overlap: Some(50),
         ..default_overrides()
@@ -45,7 +45,7 @@ fn test_chunking_disabled() {
         ..Default::default()
     };
     let overrides = ExtractionOverrides {
-        chunk: Some(false),
+        chunk: Some(false).into(),
         ..default_overrides()
     };
     overrides.apply(&mut config);
@@ -57,16 +57,14 @@ fn test_chunking_disabled() {
 fn should_keep_config_json_chunking_siblings_when_chunk_flags_are_also_given() {
     let mut config = config_from_json(r#"{"chunking":{"chunker_type":"markdown","table_chunking":"repeat_header"}}"#);
     let overrides = ExtractionOverrides {
-        chunk: Some(true),
+        chunk: Some(true).into(),
         chunk_size: Some(512),
         ..default_overrides()
     };
 
     overrides.apply(&mut config);
 
-    let chunking = config
-        .chunking
-        .expect("--chunk true must leave a chunking config in place");
+    let chunking = config.chunking.expect("--chunk must leave a chunking config in place");
     assert_eq!(chunking.max_size, 512);
     assert_eq!(
         chunking.chunker_type,
@@ -83,23 +81,21 @@ fn should_keep_config_json_chunking_siblings_when_chunk_flags_are_also_given() {
 fn should_let_chunk_size_flag_win_over_config_json_max_chars() {
     let mut config = config_from_json(r#"{"chunking":{"max_chars":4000}}"#);
     let overrides = ExtractionOverrides {
-        chunk: Some(true),
+        chunk: Some(true).into(),
         chunk_size: Some(512),
         ..default_overrides()
     };
 
     overrides.apply(&mut config);
 
-    let chunking = config
-        .chunking
-        .expect("--chunk true must leave a chunking config in place");
+    let chunking = config.chunking.expect("--chunk must leave a chunking config in place");
     assert_eq!(chunking.max_size, 512);
 }
 
 /// Regression test for the field-drop shape #654 describes, structurally identical to the
 /// `--ocr-backend` defect fixed in `5921a7cc23`: `apply_chunking` only materialised
-/// `config.chunking` on `--chunk true`, `--chunking-tokenizer`, or a config file that
-/// already set it, so `--chunk-size 512` alone (no `--chunk true`) hit the `let Some(chunking)
+/// `config.chunking` on `--chunk`, `--chunking-tokenizer`, or a config file that
+/// already set it, so `--chunk-size 512` alone (no `--chunk`) hit the `let Some(chunking)
 /// = config.chunking.as_mut() else { return; }` early return and was silently dropped --
 /// no warning, no error, just an unchanged config. Before the fix (i.e. reverting
 /// `has_chunk_field_flag` back out of the materialisation condition), `config.chunking`
@@ -117,7 +113,7 @@ fn test_chunk_size_flag_materialises_chunking_without_chunk_true_flag() {
 
     let chunking = config
         .chunking
-        .expect("--chunk-size must materialise a chunking config even without --chunk true");
+        .expect("--chunk-size must materialise a chunking config even without --chunk");
     assert_eq!(chunking.max_size, 512);
 }
 
@@ -135,7 +131,7 @@ fn test_chunk_overlap_flag_materialises_chunking_without_chunk_true_flag() {
 
     let chunking = config
         .chunking
-        .expect("--chunk-overlap must materialise a chunking config even without --chunk true");
+        .expect("--chunk-overlap must materialise a chunking config even without --chunk");
     assert_eq!(chunking.overlap, 50);
 }
 
@@ -144,7 +140,7 @@ fn test_chunk_overlap_flag_materialises_chunking_without_chunk_true_flag() {
 fn should_keep_config_json_language_detection_siblings_when_detect_language_flag_is_given() {
     let mut config = config_from_json(r#"{"language_detection":{"min_confidence":0.5,"detect_multiple":true}}"#);
     let overrides = ExtractionOverrides {
-        detect_language: Some(true),
+        detect_language: Some(true).into(),
         ..default_overrides()
     };
 
@@ -152,7 +148,7 @@ fn should_keep_config_json_language_detection_siblings_when_detect_language_flag
 
     let detection = config
         .language_detection
-        .expect("--detect-language true must leave a language-detection config in place");
+        .expect("--detect-language must leave a language-detection config in place");
     assert!(detection.enabled);
     assert_eq!(
         detection.min_confidence, 0.5,
@@ -173,7 +169,7 @@ fn should_keep_config_json_token_reduction_siblings_when_token_reduction_flag_is
     overrides.apply(&mut config);
 
     let reduction = config.token_reduction.expect("--token-reduction must set a config");
-    assert_eq!(reduction.mode, "aggressive");
+    assert_eq!(reduction.mode, xberg::ReductionLevel::Aggressive);
     assert!(
         !reduction.preserve_important_words,
         "preserve_important_words has no CLI flag and must survive --token-reduction"
@@ -213,7 +209,7 @@ fn test_validate_overlap_exceeds_size() {
 
 #[cfg(any(feature = "core-cli", feature = "analysis"))]
 #[test]
-fn test_chunk_overlap_clamped_on_existing_config() {
+fn an_explicit_overlap_above_the_configured_size_is_refused_not_replaced() {
     let mut config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
             max_size: 800,
@@ -227,9 +223,12 @@ fn test_chunk_overlap_clamped_on_existing_config() {
         ..default_overrides()
     };
     overrides.apply(&mut config);
-    let chunking = config.chunking.unwrap();
-    assert_eq!(chunking.overlap, 800 / 4);
-    assert_eq!(chunking.max_size, 800);
+    let error = check_chunk_overlap(Some(1500), &config).expect_err("the overlap exceeds the size");
+    assert_eq!(
+        error.to_string(),
+        "Invalid chunk overlap: 1500. Overlap (1500) must be less than chunk size (800)."
+    );
+    assert_eq!(config.chunking.unwrap().overlap, 1500);
 }
 
 #[cfg(any(feature = "core-cli", feature = "analysis"))]

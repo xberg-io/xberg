@@ -1,0 +1,85 @@
+[package]
+name = "xberg-native-pdf-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+xberg-native-pdf = { path = ".." }
+
+# Not a member of the xberg workspace: cargo-fuzz builds it on nightly with its own flags.
+[workspace]
+
+[[bin]]
+name = "open_and_extract"
+path = "fuzz_targets/open_and_extract.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "render_page"
+path = "fuzz_targets/render_page.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_filters"
+path = "fuzz_targets/decode_filters.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "content_stream"
+path = "fuzz_targets/content_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tounicode_cmap"
+path = "fuzz_targets/tounicode_cmap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cff_type1_encoding"
+path = "fuzz_targets/cff_type1_encoding.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xref"
+path = "fuzz_targets/xref.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ccitt"
+path = "fuzz_targets/ccitt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "function_eval"
+path = "fuzz_targets/function_eval.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xfa"
+path = "fuzz_targets/xfa.rs"
+test = false
+doc = false
+bench = false

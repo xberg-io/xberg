@@ -25,10 +25,10 @@ Set the reduction mode on `token_reduction` (a `TokenReductionOptions`).
 | Mode         | Effect                                                      |
 | ------------ | ----------------------------------------------------------- |
 | `off`        | No reduction; text returned as-is.                          |
-| `light`      | Remove only the most common stopwords.                      |
-| `moderate`   | Balanced stopword removal and redundancy filtering.         |
-| `aggressive` | Aggressive filtering; may remove less common content words. |
-| `maximum`    | Maximum compression; prioritizes brevity over completeness. |
+| `light`      | Tidy punctuation and whitespace and remove HTML comments.   |
+| `moderate`   | Also remove stopwords.                                      |
+| `aggressive` | Also remove more common words and low-scoring sentences.    |
+| `maximum`    | Same output as `aggressive` through `ExtractionConfig`.     |
 
 ## Configuration
 

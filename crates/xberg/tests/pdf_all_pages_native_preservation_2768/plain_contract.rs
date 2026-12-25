@@ -64,14 +64,34 @@ fn forced_table_block(recognized: &PageContent) -> &str {
     block
 }
 
+/// The words of two or more letters or digits outside the table, sorted. The unbinarized second read adds
+/// lines that no cell holds, and a mixed page and a whole-document read break them into paragraphs
+/// differently. The noise filter of the whole-document read drops a cut-off `3,`. ~keep
+fn words_outside_table<'a>(page: &'a PageContent, table: &str) -> Vec<&'a str> {
+    let (before, after) = page.content.split_once(table).expect("the page holds the table");
+    let mut words: Vec<&str> = before
+        .split_whitespace()
+        .chain(after.split_whitespace())
+        .filter(|word| word.chars().filter(|character| character.is_alphanumeric()).count() >= 2)
+        .collect();
+    words.sort_unstable();
+    words
+}
+
 pub(super) fn scanned_table_body_is_complete(actual: &PageContent, recognized: &PageContent) -> bool {
-    actual.content == forced_table_block(recognized)
+    let table = forced_table_block(recognized);
+    actual
+        .content
+        .strip_prefix(table)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with("\n\n"))
+        && words_outside_table(actual, table) == words_outside_table(recognized, table)
 }
 
 pub(super) fn assert_scanned_table_body(actual: &PageContent, recognized: &PageContent) {
-    assert_eq!(
+    assert!(
+        scanned_table_body_is_complete(actual, recognized),
+        "the mixed page is the forced Plain table block and the lines read outside its cells\nmixed page:\n{}\nforced page:\n{}",
         actual.content,
-        forced_table_block(recognized),
-        "the complete mixed page equals the forced Plain table block"
+        recognized.content
     );
 }

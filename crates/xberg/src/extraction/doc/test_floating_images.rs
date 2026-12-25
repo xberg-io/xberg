@@ -554,7 +554,7 @@ async fn should_ocr_floating_doc_picture_in_anchor_order() {
     let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
         "use_cache": false, "ocr_embedded_images": true,
         "ocr": {"backend": "tesseract", "language": "eng", "tesseract_config": {
-            "language": "eng", "use_cache": false, "output_format": "text"
+            "output_format": "text"
         }}
     }))
     .expect("OCR configuration");

@@ -2,7 +2,7 @@
 title: "CrewAI"
 ---
 
-The `crewai-xberg` package gives [CrewAI](https://www.crewai.com/) agents document intelligence. It wraps Xberg's extraction pipeline as agent tools that pull text, metadata, keywords, entities, and summaries from 116 file formats, with OCR where needed.
+The `crewai-xberg` package gives [CrewAI](https://www.crewai.com/) agents document intelligence. It wraps Xberg's extraction pipeline as agent tools that pull text, metadata, keywords, entities, and summaries from 134 file formats, with OCR where needed.
 
 [![PyPI](https://img.shields.io/pypi/v/crewai-xberg)](https://pypi.org/project/crewai-xberg/)
 [![Python](https://img.shields.io/pypi/pyversions/crewai-xberg)](https://pypi.org/project/crewai-xberg/)
@@ -55,7 +55,7 @@ Both extraction tools accept the same options; each toggles an Xberg `Extraction
 | `extract_entities` | `False`      | Append named entities (people, orgs, locations).    |
 | `summarize`        | `False`      | Append a short summary.                             |
 
-Detected languages and tables are surfaced automatically when present.
+Detected languages are surfaced automatically when present; tables are part of the extracted text.
 
 ```python
 tool = XbergExtractTool()
@@ -73,6 +73,6 @@ enriched = tool.run(
 combined = XbergExtractBatchTool().run(file_paths=["report.pdf", "notes.docx"])
 ```
 
-The tools are async at the core. Inside an event loop, `await tool.arun(...)`; the synchronous `run` bridges to it and must not run inside a running loop.
+The tools are async at the core. Inside an event loop, `await tool.arun(...)`; the synchronous `run` also works there, but blocks the loop until extraction finishes.
 
 For the full extraction API and configuration options, see the [Xberg documentation](https://docs.xberg.io) and the [format support list](/reference/formats/).

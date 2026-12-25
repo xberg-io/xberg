@@ -53,7 +53,7 @@ def _layout_config() -> dict:
         "use_cache": False,
         "layout": {"table_model": "tatr", "strategy": "always", "acceleration": {"provider": "cpu"}},
         "concurrency": {"max_threads": 1},
-        "ocr": {"tesseract_config": {"use_cache": False}},
+        "ocr": {"backend_options": {"use_cache": False}},
     }
 
 
@@ -187,7 +187,7 @@ class ContractsTest(unittest.TestCase):
 
     def test_html_arm_requires_both_cache_layers_disabled(self) -> None:
         """Html arm requires both cache layers disabled."""
-        config = {"output_format": "html", "use_cache": False, "ocr": {"tesseract_config": {"language": "eng"}}}
+        config = {"output_format": "html", "use_cache": False, "ocr": {"language": "eng"}}
         with self.assertRaisesRegex(ValueError, "OCR cache"):
             CONTRACTS.validate_config(config, "native_html")
 
@@ -197,13 +197,13 @@ class ContractsTest(unittest.TestCase):
             "output_format": "html",
             "use_cache": False,
             "disable_ocr": True,
-            "ocr": {"tesseract_config": {"language": "eng", "use_cache": False}},
+            "ocr": {"language": "eng", "backend_options": {"use_cache": False}},
         }
         assert CONTRACTS.validate_config(config, "native_html") is None
 
     def test_layout_arm_cannot_run_without_explicit_tatr(self) -> None:
         """A mislabeled native configuration must not count as a model arm."""
-        config = {"output_format": "html", "use_cache": False, "ocr": {"tesseract_config": {"use_cache": False}}}
+        config = {"output_format": "html", "use_cache": False, "ocr": {"backend_options": {"use_cache": False}}}
         with self.assertRaisesRegex(ValueError, "TATR"):
             CONTRACTS.validate_config(config, "layout_tatr_html")
 
@@ -214,7 +214,7 @@ class ContractsTest(unittest.TestCase):
             "use_cache": False,
             "layout": {"table_model": "tatr", "strategy": "always", "acceleration": {"provider": "cpu"}},
             "concurrency": {"max_threads": 1},
-            "ocr": {"tesseract_config": {"use_cache": False}},
+            "ocr": {"backend_options": {"use_cache": False}},
         }
         with self.assertRaisesRegex(ValueError, "force_ocr"):
             CONTRACTS.validate_config(config, "forced_ocr_layout_html")

@@ -3,7 +3,6 @@
 #![cfg(feature = "url-ingestion")]
 
 use crawlberg::CrawlConfig;
-use serde_json::Value;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 use xberg::{ExtractInput, ExtractionConfig, ExtractionResult, UrlExtractionMode, extract};
@@ -35,14 +34,12 @@ fn recursive_url_config() -> ExtractionConfig {
     config
 }
 
+fn result_kind(result: &xberg::ExtractedDocument) -> Option<&str> {
+    result.metadata.source.as_ref().map(|source| source.kind.as_str())
+}
+
 fn source_kind(output: &ExtractionResult, index: usize) -> Option<&str> {
-    output
-        .results
-        .get(index)?
-        .metadata
-        .additional
-        .get("source_kind")
-        .and_then(Value::as_str)
+    output.results.get(index).and_then(result_kind)
 }
 
 #[tokio::test]
@@ -113,9 +110,10 @@ async fn public_url_crawl_extracts_seed_and_linked_page() {
     assert_eq!(output.summary.errors, 0);
     assert!(output.errors.is_empty(), "unexpected URL errors: {:?}", output.errors);
     assert!(
-        output.results.iter().all(|result| {
-            result.metadata.additional.get("source_kind").and_then(Value::as_str) == Some("url_page")
-        })
+        output
+            .results
+            .iter()
+            .all(|result| { result_kind(result) == Some("url_page") })
     );
     assert!(output.results.iter().any(|result| result.content.contains("Seed page")));
     assert!(
@@ -172,9 +170,12 @@ async fn public_url_recursive_document_links_followed_from_page() {
             .iter()
             .any(|result| result.content.contains(DOCUMENT_BODY))
     );
-    assert!(output.results.iter().any(|result| {
-        result.metadata.additional.get("source_kind").and_then(Value::as_str) == Some("url_document")
-    }));
+    assert!(
+        output
+            .results
+            .iter()
+            .any(|result| { result_kind(result) == Some("url_document") })
+    );
 }
 
 /// A chain of pages, each linking only to the next, is followed `document_url_depth` links past
@@ -245,11 +246,9 @@ async fn crawl_pdf_page_limit_applies_only_to_the_seed() {
     config.ocr_mode = xberg::OcrMode::Disabled;
     config.use_cache = false;
     for (seed, truncated) in [("report.pdf", true), ("index.html", false)] {
-        let mut input = xberg::ExtractInputWithOptions::new(ExtractInput::from_uri(format!("{}/{seed}", server.uri())));
+        let mut input = ExtractInput::from_uri(format!("{}/{seed}", server.uri()));
         input.pdf_page_limit = Some(1);
-        let output = xberg::core::extract::extract_with_input_options(input, &config)
-            .await
-            .unwrap();
+        let output = xberg::core::extract::extract(input, &config).await.unwrap();
         assert!(output.errors.is_empty(), "{:?}", output.errors);
         let pdf = output
             .results

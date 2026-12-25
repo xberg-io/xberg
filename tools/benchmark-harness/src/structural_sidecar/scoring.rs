@@ -56,9 +56,9 @@ pub struct StructuralScore {
     pub d4_edges: f64,
     /// D5 — reading order (LIS).
     pub d5_order: f64,
-    /// D6 — table cell-content F1 (GriTS-Con, position-independent). Report-only:
-    /// it does NOT feed the SF1 rollup yet (see Phase 2). Defaults to 1.0 for
-    /// scores deserialized from data written before this dimension existed.
+    /// D6 — table cell-content F1 (GriTS-Con, position-independent). Folded into the
+    /// SF1 rollup when either document has a table. Defaults to 1.0 for scores
+    /// deserialized from data written before this dimension existed.
     #[serde(default = "one")]
     pub d6_table_content: f64,
     /// Weighted, order-folded SF1 rollup.
@@ -496,7 +496,8 @@ fn grits_con(pred: &TableNode, gt: &TableNode) -> f64 {
 
 /// D6 — table cell-content F1 (GriTS-Con). Mirrors [`score_tables`]'s table
 /// matching but scores each matched pair on content recovery ([`grits_con`])
-/// rather than grid topology. Report-only; not folded into SF1 (see Phase 2).
+/// rather than grid topology. Folded into SF1 at `WEIGHT_TABLE_CONTENT` (1.5)
+/// when either document has a table.
 fn score_tables_content(pred: &StructuralSidecar, gt: &StructuralSidecar) -> Dim {
     let pt = tables(pred);
     let gt_tables = tables(gt);

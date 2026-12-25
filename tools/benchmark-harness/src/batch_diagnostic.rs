@@ -54,11 +54,13 @@ pub struct BatchLaneDiagnosticReport {
     pub samples_ms: Vec<f64>,
 }
 
-/// Compare warmed sequential extraction with the public native batch API.
+/// Compare warmed sequential extraction with the public native batch API. Sizes the process as
+/// [`configure_process_runtime`] does.
 pub async fn run_batch_diagnostic(config: &BatchDiagnosticConfig) -> Result<BatchDiagnosticReport> {
     validate_config(config)?;
+    configure_process_runtime(config)?;
     let inputs = expanded_inputs(config);
-    let extraction_config = resolve_extraction_config(config)?;
+    let (extraction_config, _) = resolve_extraction_config(config)?;
 
     for _ in 0..config.warmup_iterations {
         let sequential = extract_sequential(&inputs, &extraction_config).await?;
@@ -104,14 +106,16 @@ pub async fn run_batch_diagnostic(config: &BatchDiagnosticConfig) -> Result<Batc
     })
 }
 
-/// Measure one warmed lane without constructing or retaining the other lane's resources.
+/// Measure one warmed lane without constructing or retaining the other lane's resources. Sizes the
+/// process as [`configure_process_runtime`] does.
 pub async fn run_batch_lane_diagnostic(
     config: &BatchDiagnosticConfig,
     lane: BatchDiagnosticLane,
 ) -> Result<BatchLaneDiagnosticReport> {
     validate_config(config)?;
+    configure_process_runtime(config)?;
     let inputs = expanded_inputs(config);
-    let extraction_config = resolve_extraction_config(config)?;
+    let (extraction_config, _) = resolve_extraction_config(config)?;
 
     for _ in 0..config.warmup_iterations {
         let documents = extract_lane(&inputs, &extraction_config, lane).await?;
@@ -171,73 +175,58 @@ pub(crate) fn validate_config(config: &BatchDiagnosticConfig) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn resolve_extraction_config(config: &BatchDiagnosticConfig) -> Result<ExtractionConfig> {
-    let mut extraction_config = match config.extraction_config_json.as_deref() {
+/// Size the process from `--max-threads` and the `concurrency` section of `--config-json`, as the
+/// diagnostic binaries do before their first extraction. Nothing is configured when neither names
+/// a limit.
+pub fn configure_process_runtime(config: &BatchDiagnosticConfig) -> Result<()> {
+    let (_, runtime) = resolve_extraction_config(config)?;
+    if runtime != ConcurrencyConfig::default() {
+        xberg::configure_runtime(&runtime).map_err(|error| Error::Config(error.to_string()))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn resolve_extraction_config(
+    config: &BatchDiagnosticConfig,
+) -> Result<(ExtractionConfig, ConcurrencyConfig)> {
+    let (mut extraction_config, mut runtime) = match config.extraction_config_json.as_deref() {
         Some(raw) => parse_extraction_config_json(raw)?,
-        None => ExtractionConfig::default(),
+        None => Default::default(),
     };
 
     extraction_config.use_cache = false;
-    refresh_explicit_tesseract_caches(&mut extraction_config);
     if let Some(max_concurrent_extractions) = config.max_concurrent_extractions {
         extraction_config.max_concurrent_extractions = Some(max_concurrent_extractions);
     }
     if let Some(max_threads) = config.max_threads {
-        extraction_config
-            .concurrency
-            .get_or_insert_with(ConcurrencyConfig::default)
-            .max_threads = Some(max_threads);
+        runtime.max_threads = Some(max_threads);
     }
-    if extraction_config.max_concurrent_extractions == Some(0)
-        || extraction_config
-            .concurrency
-            .as_ref()
-            .and_then(|value| value.max_threads)
-            == Some(0)
-    {
+    if extraction_config.max_concurrent_extractions == Some(0) || runtime.max_threads == Some(0) {
         return Err(Error::Config(
             "configured maximum threads and concurrent extractions must be greater than zero".into(),
         ));
     }
-    Ok(extraction_config)
+    Ok((extraction_config, runtime))
 }
 
-/// Keeps an explicit `tesseract_config` (a preset the caller wrote) consistent with the disabled
-/// cache. Nothing is materialized for implicit OCR: in xberg the mere presence of
-/// `ocr.tesseract_config` or `ocr.backend_options` switches off default-route OCR stages, and the
-/// request-level `use_cache: false` set above already disables the OCR result cache for the whole
-/// request, implicit image, scanned-page and inline-image OCR included. ~keep
-fn refresh_explicit_tesseract_caches(config: &mut ExtractionConfig) {
-    let Some(ocr) = config.ocr.as_mut() else {
-        return;
-    };
-    if let Some(tesseract) = ocr.tesseract_config.as_mut() {
-        tesseract.use_cache = false;
-    }
-    if let Some(pipeline) = ocr.pipeline.as_mut() {
-        for tesseract in pipeline
-            .stages
-            .iter_mut()
-            .filter_map(|stage| stage.tesseract_config.as_mut())
-        {
-            tesseract.use_cache = false;
-        }
-    }
-}
-
-fn parse_extraction_config_json(raw: &str) -> Result<ExtractionConfig> {
-    let value: serde_json::Value =
+fn parse_extraction_config_json(raw: &str) -> Result<(ExtractionConfig, ConcurrencyConfig)> {
+    let mut value: serde_json::Value =
         serde_json::from_str(raw).map_err(|error| Error::Config(format!("invalid --config-json JSON: {error}")))?;
-    if !value.is_object() {
+    let Some(object) = value.as_object_mut() else {
         return Err(Error::Config(
             "invalid --config-json extraction configuration: expected a JSON object".into(),
         ));
-    }
+    };
+    let invalid =
+        |error: serde_json::Error| Error::Config(format!("invalid --config-json extraction configuration: {error}"));
+    let runtime: Option<ConcurrencyConfig> = match object.remove("concurrency") {
+        Some(section) => serde_json::from_value(section).map_err(invalid)?,
+        None => None,
+    };
     let mut ignored = Vec::new();
-    let extraction = serde_ignored::deserialize(value, |path| ignored.push(path.to_string()))
-        .map_err(|error| Error::Config(format!("invalid --config-json extraction configuration: {error}")))?;
+    let extraction = serde_ignored::deserialize(value, |path| ignored.push(path.to_string())).map_err(invalid)?;
     if ignored.is_empty() {
-        Ok(extraction)
+        Ok((extraction, runtime.unwrap_or_default()))
     } else {
         Err(Error::Config(format!(
             "invalid --config-json extraction configuration: unknown field(s): {}",
@@ -340,22 +329,14 @@ pub(crate) fn validate_batch_mapping(inputs: &[PathBuf], batch: &[ExtractedDocum
         )));
     }
     for (expected_index, (input, document)) in inputs.iter().zip(batch).enumerate() {
-        let actual_index = document
-            .metadata
-            .additional
-            .get("source_index")
-            .and_then(serde_json::Value::as_u64);
+        let actual_index = document.metadata.source.as_ref().map(|source| source.index);
         if actual_index != Some(expected_index as u64) {
             return Err(Error::Benchmark(format!(
                 "batch result at position {expected_index} has source_index {actual_index:?}"
             )));
         }
         let expected_source = input.to_string_lossy();
-        let actual_source = document
-            .metadata
-            .additional
-            .get("source_uri")
-            .and_then(serde_json::Value::as_str);
+        let actual_source = document.metadata.source.as_ref().map(|source| source.uri.as_str());
         if actual_source != Some(expected_source.as_ref()) {
             return Err(Error::Benchmark(format!(
                 "batch result at position {expected_index} has source_uri {actual_source:?}, expected {expected_source}"
@@ -373,11 +354,8 @@ fn normalized_document(document: &ExtractedDocument) -> Result<serde_json::Value
         .ok_or_else(|| Error::Benchmark("serialized extraction result has no metadata object".into()))?;
 
     metadata.remove("extraction_duration_ms");
-    if let Some(additional) = metadata
-        .get_mut("additional")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        additional.remove("source_index");
+    if let Some(source) = metadata.get_mut("source").and_then(serde_json::Value::as_object_mut) {
+        source.remove("index");
     }
     Ok(value)
 }
@@ -468,14 +446,11 @@ mod tests {
     fn annotated_document(content: &str, source_index: u64, source_uri: &str) -> ExtractedDocument {
         let mut document = ExtractedDocument::default();
         document.content = content.into();
-        document
-            .metadata
-            .additional
-            .insert("source_index".into(), source_index.into());
-        document
-            .metadata
-            .additional
-            .insert("source_uri".into(), source_uri.into());
+        document.metadata.source = Some(xberg::SourceInfo {
+            index: source_index,
+            uri: source_uri.into(),
+            ..Default::default()
+        });
         document
     }
 
@@ -530,7 +505,7 @@ mod tests {
     #[test]
     fn config_json_enables_heuristic_markdown() {
         let config = diagnostic_config(Some(r#"{"output_format":"markdown","disable_ocr":true}"#));
-        let extraction = resolve_extraction_config(&config).unwrap();
+        let (extraction, _) = resolve_extraction_config(&config).unwrap();
 
         assert_eq!(extraction.output_format, xberg::OutputFormat::Markdown);
         assert!(extraction.ocr_mode.is_disabled());
@@ -539,7 +514,7 @@ mod tests {
 
     #[test]
     fn default_diagnostic_preserves_absent_ocr_config() {
-        let extraction = resolve_extraction_config(&diagnostic_config(None)).unwrap();
+        let (extraction, _) = resolve_extraction_config(&diagnostic_config(None)).unwrap();
 
         assert!(extraction.ocr.is_none());
     }
@@ -553,7 +528,7 @@ mod tests {
         ] {
             let mut config = diagnostic_config(raw);
             config.inputs = vec![fixture_path("images/ocr_image.jpg")];
-            let extraction = resolve_extraction_config(&config).unwrap();
+            let (extraction, _) = resolve_extraction_config(&config).unwrap();
 
             assert!(
                 !extraction.use_cache,
@@ -571,7 +546,7 @@ mod tests {
         let config = diagnostic_config(Some(
             r#"{"output_format":"markdown","disable_ocr":true,"layout":{},"use_layout_for_markdown":true}"#,
         ));
-        let extraction = resolve_extraction_config(&config).unwrap();
+        let (extraction, _) = resolve_extraction_config(&config).unwrap();
 
         assert!(extraction.layout.is_some());
         assert!(extraction.use_layout_for_markdown);
@@ -582,7 +557,7 @@ mod tests {
         let config = diagnostic_config(Some(
             r#"{"output_format":"markdown","ocr":{"enabled":true,"backend":"tesseract","language":["eng"]},"force_ocr":true}"#,
         ));
-        let extraction = resolve_extraction_config(&config).unwrap();
+        let (extraction, _) = resolve_extraction_config(&config).unwrap();
 
         assert!(extraction.ocr_mode.forces_all());
         assert!(!extraction.use_cache);
@@ -595,27 +570,22 @@ mod tests {
     }
 
     #[test]
-    fn diagnostic_overrides_explicit_tesseract_cache() {
+    fn diagnostic_disables_the_cache_and_keeps_an_explicit_psm() {
         let config = diagnostic_config(Some(
-            r#"{"ocr":{"backend":"tesseract","tesseract_config":{"use_cache":true,"psm":6}},"force_ocr":true}"#,
+            r#"{"use_cache":true,"ocr":{"backend":"tesseract","tesseract_config":{"psm":6}},"force_ocr":true}"#,
         ));
-        let extraction = resolve_extraction_config(&config).unwrap();
+        let (extraction, _) = resolve_extraction_config(&config).unwrap();
 
-        let tesseract = extraction.ocr.unwrap().tesseract_config.unwrap();
-        assert!(!tesseract.use_cache);
-        assert_eq!(
-            tesseract.psm,
-            Some(6),
-            "disabling the cache must not touch an explicit PSM"
-        );
+        assert!(!extraction.use_cache);
+        assert_eq!(extraction.ocr.unwrap().tesseract_config.unwrap().psm, Some(6));
     }
 
     #[test]
-    fn diagnostic_refreshes_explicit_stage_caches_and_leaves_implicit_stages_alone() {
+    fn diagnostic_leaves_implicit_stages_alone() {
         let config = diagnostic_config(Some(
-            r#"{"ocr":{"pipeline":{"stages":[{"backend":"tesseract","priority":100,"language":["jpn_vert"]},{"backend":"tesseract","priority":50,"tesseract_config":{"use_cache":true,"psm":6}}]}}}"#,
+            r#"{"ocr":{"pipeline":{"stages":[{"backend":"tesseract","priority":100,"language":["jpn_vert"]},{"backend":"tesseract","priority":50,"tesseract_config":{"psm":6}}]}}}"#,
         ));
-        let extraction = resolve_extraction_config(&config).unwrap();
+        let (extraction, _) = resolve_extraction_config(&config).unwrap();
         assert!(!extraction.use_cache);
         let stages = extraction.ocr.unwrap().pipeline.unwrap().stages;
 
@@ -624,7 +594,6 @@ mod tests {
             "an implicit stage keeps xberg's automatic PSM and default route"
         );
         let explicit = stages[1].tesseract_config.as_ref().unwrap();
-        assert!(!explicit.use_cache);
         assert_eq!(
             explicit.psm,
             Some(6),
@@ -639,11 +608,11 @@ mod tests {
         ));
         config.max_threads = Some(2);
         config.max_concurrent_extractions = Some(3);
-        let extraction = resolve_extraction_config(&config).unwrap();
+        let (extraction, runtime) = resolve_extraction_config(&config).unwrap();
 
         assert!(!extraction.use_cache);
         assert_eq!(extraction.max_concurrent_extractions, Some(3));
-        assert_eq!(extraction.concurrency.unwrap().max_threads, Some(2));
+        assert_eq!(runtime.max_threads, Some(2));
     }
 
     #[test]
@@ -687,7 +656,7 @@ mod tests {
                 warmup_iterations: 1,
                 iterations: 1,
                 extraction_config_json: None,
-                max_threads: Some(2),
+                max_threads: None,
                 max_concurrent_extractions: Some(2),
             })
             .await
@@ -712,7 +681,7 @@ mod tests {
                 warmup_iterations: 0,
                 iterations: 2,
                 extraction_config_json: None,
-                max_threads: Some(2),
+                max_threads: None,
                 max_concurrent_extractions: Some(2),
             };
 

@@ -24,6 +24,25 @@ pub fn pin_boxed<F: std::future::Future>(make: impl FnOnce() -> F) -> std::pin::
     Box::pin(make())
 }
 
+/// Await `future`, returning a panic raised while polling it as an error naming `stage`.
+///
+/// The result of the current extraction, or of the current batch item, is then kept out of the
+/// cache. Other items of the batch stay cacheable.
+pub(crate) async fn contain_panic<F: std::future::Future>(stage: &str, future: F) -> crate::Result<F::Output> {
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|context| {
+        // The future is never polled again after a panic, so no broken state is observed. ~keep
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| future.as_mut().poll(context))) {
+            Ok(poll) => poll.map(Ok),
+            Err(payload) => {
+                crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+                std::task::Poll::Ready(Err(crate::XbergError::contained_panic(stage, payload.as_ref())))
+            }
+        }
+    })
+    .await
+}
+
 /// The runtime slot: the pid that built the runtime and the runtime itself.
 ///
 /// A runtime built before `fork(2)` has no worker threads in the child (only the forking thread
@@ -113,15 +132,16 @@ fn blocking_threads_for_budget(thread_budget: usize) -> usize {
         .clamp(MIN_BLOCKING_THREADS, MAX_BLOCKING_THREADS)
 }
 
-/// Blocking-pool size (`max_blocking_threads`) for a runtime serving extraction under `concurrency`.
+/// Blocking-pool size (`max_blocking_threads`) for a runtime serving extraction.
 ///
 /// Tokio's default of 512 lets a request burst spawn hundreds of threads on top of the rayon and ORT
-/// pools. This bounds it to eight per thread of the process budget (`max_threads`, cgroup quota or
-/// default cap), at least 64 and at most 512; surplus blocking tasks queue instead of spawning threads.
+/// pools. This bounds it to eight per thread of the process budget
+/// ([`configure_runtime`](crate::configure_runtime), cgroup quota or default cap), at least 64 and
+/// at most 512; surplus blocking tasks queue instead of spawning threads.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[cfg_attr(alef, alef(skip))]
-pub fn blocking_thread_limit(concurrency: Option<&crate::core::config::ConcurrencyConfig>) -> usize {
-    blocking_threads_for_budget(crate::core::config::concurrency::active_thread_budget_for(concurrency))
+pub fn blocking_thread_limit() -> usize {
+    blocking_threads_for_budget(crate::core::config::concurrency::active_thread_budget_for(None))
 }
 
 /// Build a multi-thread runtime with exactly `workers` workers, `blocking` blocking threads at most
@@ -136,10 +156,7 @@ fn build_runtime(workers: usize, blocking: usize) -> crate::Result<tokio::runtim
         // tokio's ~2 MB default worker stack and aborts rather than panicking.
         .thread_stack_size(GLOBAL_RUNTIME_STACK_SIZE_BYTES)
         .build()
-        .map_err(|e| crate::XbergError::Plugin {
-            message: format!("Failed to create global Tokio runtime: {e}"),
-            plugin_name: "runtime".to_string(),
-        })
+        .map_err(|e| crate::XbergError::runtime_with_source(format!("Failed to create global Tokio runtime: {e}"), e))
 }
 
 /// Returns a reference to the shared multi-thread Tokio runtime, building it on
@@ -159,22 +176,8 @@ fn build_runtime(workers: usize, blocking: usize) -> crate::Result<tokio::runtim
 /// exhaustion).
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) fn global_runtime() -> crate::Result<&'static tokio::runtime::Runtime> {
-    global_runtime_for(None)
-}
-
-/// As [`global_runtime`], but a first call made before the thread pools are initialized sizes
-/// the runtime from `concurrency` rather than the automatic budget.
-///
-/// A host that drives extraction itself (see [`block_on_shared_runtime`]) builds the runtime before
-/// `init_thread_pools` installs its budget, so without its config a `max_threads` of 4 would still
-/// get a worker per default-cap thread. Extraction entry points keep the automatic budget: a
-/// server's first request must not fix the worker count for every later one.
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-pub(crate) fn global_runtime_for(
-    concurrency: Option<&crate::core::config::ConcurrencyConfig>,
-) -> crate::Result<&'static tokio::runtime::Runtime> {
     runtime_for_pid(&GLOBAL_RUNTIME, std::process::id(), || {
-        let thread_budget = crate::core::config::concurrency::active_thread_budget_for(concurrency);
+        let thread_budget = crate::core::config::concurrency::active_thread_budget_for(None);
         build_runtime(
             resolve_worker_threads(
                 std::env::var("TOKIO_WORKER_THREADS").ok().as_deref(),
@@ -192,7 +195,7 @@ pub(crate) fn global_runtime_for(
 /// spawns, as the CLI does: the calling thread parks in `block_on` and the extraction runs on a
 /// worker of this same runtime, so no second runtime or worker thread exists. The runtime is
 /// multi-thread, so `block_in_place` stays available to the polled future. A first call sizes it
-/// from `concurrency` (see `global_runtime_for`).
+/// from [`configure_runtime`](crate::configure_runtime), so call that before.
 ///
 /// # Errors
 ///
@@ -203,11 +206,8 @@ pub(crate) fn global_runtime_for(
 /// Panics when called from inside a Tokio runtime, as [`tokio::runtime::Runtime::block_on`] does.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[cfg_attr(alef, alef(skip))]
-pub fn block_on_shared_runtime<F: std::future::Future>(
-    future: F,
-    concurrency: Option<&crate::core::config::ConcurrencyConfig>,
-) -> crate::Result<F::Output> {
-    Ok(global_runtime_for(concurrency)?.block_on(future))
+pub fn block_on_shared_runtime<F: std::future::Future>(future: F) -> crate::Result<F::Output> {
+    Ok(global_runtime()?.block_on(future))
 }
 
 /// Keep direct calls on foreign runtimes inline: they may already hold the only blocking worker.
@@ -248,6 +248,33 @@ where
     await_task(task).await?
 }
 
+/// The error for a panic in a task or thread spawned for blocking work. The result of the current
+/// extraction, or of the current batch item, is then kept out of the cache.
+#[cfg(feature = "tokio-runtime")]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "Only some wasm builds keep a blocking task")
+)]
+pub(crate) fn contained_task_panic(payload: &(dyn std::any::Any + Send)) -> crate::XbergError {
+    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+    crate::XbergError::contained_panic("blocking task", payload)
+}
+
+/// The error for a task that did not return a value: a panic is contained, so its message never
+/// travels as tokio's own text, and an abort is a cancellation.
+#[cfg(feature = "tokio-runtime")]
+#[cfg_attr(
+    target_arch = "wasm32",
+    allow(dead_code, reason = "Only some wasm builds keep a blocking task")
+)]
+pub(crate) fn join_error(error: tokio::task::JoinError) -> crate::XbergError {
+    if error.is_panic() {
+        contained_task_panic(error.into_panic().as_ref())
+    } else {
+        crate::XbergError::Cancelled
+    }
+}
+
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 async fn await_task<T>(task: tokio::task::JoinHandle<T>) -> crate::Result<T> {
     struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
@@ -261,8 +288,7 @@ async fn await_task<T>(task: tokio::task::JoinHandle<T>) -> crate::Result<T> {
     let mut task = AbortOnDrop(task);
     match (&mut task.0).await {
         Ok(value) => Ok(value),
-        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-        Err(_) => Err(crate::XbergError::Cancelled),
+        Err(error) => Err(join_error(error)),
     }
 }
 
@@ -318,9 +344,10 @@ where
 /// inherit the caller's other task-locals, so the future must establish any it needs.
 ///
 /// Dropping the returned future aborts the task, which stops it at its next await point: a blocking call or
-/// a long CPU-bound poll that is already running finishes first. A panic in the task resumes unwinding in
-/// the caller. If the shared runtime cannot be created (thread exhaustion), the future runs on the caller's
-/// stack instead, with a warning, so the call degrades rather than fails.
+/// a long CPU-bound poll that is already running finishes first. A panic in the task is returned as
+/// [`XbergError::Other`](crate::XbergError::Other). If the shared runtime cannot be created (thread
+/// exhaustion), the future runs on the caller's stack instead, with a warning, so the call degrades rather
+/// than fails.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) async fn run_on_large_stack<T, F>(future: F) -> crate::Result<T>
 where
@@ -585,25 +612,22 @@ mod large_stack_tests {
     // The CLI drives extraction through this; a current-thread driver would panic in `block_in_place`. ~keep
     #[test]
     fn shared_runtime_driver_allows_block_in_place() {
-        let value = super::block_on_shared_runtime(async { tokio::task::block_in_place(|| 7) }, None).unwrap();
+        let value = super::block_on_shared_runtime(async { tokio::task::block_in_place(|| 7) }).unwrap();
         assert_eq!(value, 7);
     }
 
     #[test]
     fn shared_runtime_driver_and_large_stack_task_share_one_runtime() {
-        let (outer, inner) = super::block_on_shared_runtime(
-            async {
-                let outer = tokio::runtime::Handle::current().id();
-                let inner = run_on_large_stack(async {
-                    deep(1024);
-                    tokio::runtime::Handle::current().id()
-                })
-                .await
-                .unwrap();
-                (outer, inner)
-            },
-            None,
-        )
+        let (outer, inner) = super::block_on_shared_runtime(async {
+            let outer = tokio::runtime::Handle::current().id();
+            let inner = run_on_large_stack(async {
+                deep(1024);
+                tokio::runtime::Handle::current().id()
+            })
+            .await
+            .unwrap();
+            (outer, inner)
+        })
         .unwrap();
         assert_eq!(
             outer, inner,
@@ -661,9 +685,102 @@ mod large_stack_tests {
     }
 
     #[tokio::test]
-    #[should_panic(expected = "boom from task")]
-    async fn task_panic_resumes_in_the_caller() {
-        let _ = run_on_large_stack(async { panic!("boom from task") }).await;
+    async fn a_task_panic_is_returned_as_an_error() {
+        let result: crate::Result<()> = run_on_large_stack(async { panic!("boom from task") }).await;
+        assert!(
+            matches!(&result, Err(crate::XbergError::Other(text))
+                if text == "internal error in blocking task: boom from task"),
+            "{result:?}"
+        );
+        assert_eq!(run_on_large_stack(async { 7 }).await.unwrap(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_blocking_work_panic_is_returned_as_an_error() {
+        let result: crate::Result<()> =
+            super::run_blocking(&tokio::runtime::Handle::current(), None, |_| panic!("boom in work")).await;
+        assert!(
+            matches!(&result, Err(crate::XbergError::Other(text))
+                if text == "internal error in blocking task: boom in work"),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_panicking_blocking_read_is_contained_and_not_published() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            let result = tokio::task::spawn_blocking(|| -> u8 { panic!("boom in read") })
+                .await
+                .map_err(super::join_error);
+            assert!(
+                matches!(&result, Err(crate::XbergError::Other(text))
+                    if text == "internal error in blocking task: boom in read"),
+                "{result:?}"
+            );
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn an_aborted_task_is_a_cancellation() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        let result = task.await.map_err(super::join_error);
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)), "{result:?}");
+    }
+
+    async fn panics_after_a_suspension() -> u8 {
+        tokio::task::yield_now().await;
+        panic!("boom {}", 7);
+    }
+
+    #[tokio::test]
+    async fn a_contained_panic_is_an_error_and_keeps_the_result_out_of_the_cache() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            assert!(cacheability::can_publish_outer_result());
+            let result = super::contain_panic("stage", panics_after_a_suspension()).await;
+            assert!(
+                matches!(&result, Err(crate::XbergError::Other(text)) if text == "internal error in stage: boom 7"),
+                "{result:?}"
+            );
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_panic_in_one_batch_item_leaves_the_other_items_cacheable() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            let failed = cacheability::scope_batch_item(async {
+                let contained = super::contain_panic("stage", panics_after_a_suspension()).await;
+                assert!(contained.is_err());
+                cacheability::can_publish_outer_result()
+            })
+            .await;
+            let blocking = cacheability::scope_batch_item(async {
+                let joined: crate::Result<()> = run_on_large_stack(async { panic!("boom from task") }).await;
+                assert!(joined.is_err());
+                cacheability::can_publish_outer_result()
+            })
+            .await;
+            let sibling = cacheability::scope_batch_item(async { cacheability::can_publish_outer_result() }).await;
+
+            assert!(!failed);
+            assert!(!blocking);
+            assert!(sibling);
+            assert!(
+                !cacheability::can_publish_outer_result(),
+                "the batch holds the failed item"
+            );
+        })
+        .await;
     }
 
     #[tokio::test]
@@ -738,12 +855,11 @@ mod offload_tests {
 
     #[test]
     fn large_text_runs_on_the_blocking_pool_and_small_text_inline() {
-        let (caller, ran_on) =
-            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES).await }, None).unwrap();
+        let (caller, ran_on) = block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES).await }).unwrap();
         assert_ne!(caller, ran_on, "large text must leave the async worker");
 
         let (caller, ran_on) =
-            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES - 1).await }, None).unwrap();
+            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES - 1).await }).unwrap();
         assert_eq!(caller, ran_on, "small text stays on the caller");
     }
 

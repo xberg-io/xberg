@@ -66,10 +66,8 @@ async fn read(pdf: &[u8], output_format: OutputFormat, force_ocr: bool, disable_
                 backend: "tesseract".into(),
                 language: vec!["eng".into()],
                 tessdata_path: Some(tessdata.path().to_owned()),
-                tesseract_config: Some(TesseractConfig {
-                    use_cache: false,
-                    ..Default::default()
-                }),
+                tesseract_config: Some(TesseractConfig::default()),
+                backend_options: Some(serde_json::json!({ "use_cache": false })),
                 ..Default::default()
             }),
             ..Default::default()

@@ -1,6 +1,5 @@
 use super::super::*;
 use super::*;
-use crate::plugins::registry::get_ocr_backend_registry;
 
 /// What one prepared run is: a document-level backend already returned the whole answer, or the
 /// phase context every page batch runs through.
@@ -41,7 +40,7 @@ pub(super) async fn prepare<'a>(
     // also exercised by binding e2e suites sharing this process) left the registry without a
     // usable default. Cheap when the default is already present -- see
     // `ensure_ocr_backends_initialized`'s own doc comment. ~keep
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(config.plugins());
 
     // Same slice as `ocr_points_per_pixel`'s suppression above: the only two readers of
     // `points_per_pixel_override` are compiled out, but every caller still passes it. ~keep
@@ -80,7 +79,7 @@ pub(super) async fn prepare<'a>(
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let builtin_tesseract;
     let backend = {
-        let registry = get_ocr_backend_registry();
+        let registry = config.plugins().ocr();
         let registry = registry.read();
         let backend = registry.get(&base_ocr_config.backend)?;
         #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
@@ -121,7 +120,7 @@ pub(super) async fn prepare<'a>(
         not(target_arch = "wasm32")
     ))]
     let tall_source_candidate =
-        !has_layout_detections && !has_stored_scan && get_ocr_backend_registry().read().is_builtin_tesseract(&backend);
+        !has_layout_detections && !has_stored_scan && config.plugins().ocr().read().is_builtin_tesseract(&backend);
     #[cfg(all(
         feature = "ocr",
         feature = "pdf",
@@ -232,10 +231,15 @@ pub(super) async fn prepare<'a>(
         };
         #[cfg(not(feature = "pdf"))]
         let ocr_doc = None;
+        let mut tables = crate::types::tables::into_owned_tables(result.tables);
+        // Page numbers are 1-based; a backend that sets none leaves its table on the first page. ~keep
+        for table in &mut tables {
+            table.page_number = table.page_number.max(1);
+        }
         return Ok(PageOcrStart::DocumentLevel(Box::new((
             result.content,
             mean_conf,
-            Vec::new(),
+            tables,
             ocr_elements,
             ocr_doc,
             llm_usage,
@@ -260,7 +264,7 @@ pub(super) async fn prepare<'a>(
     let preprocessing_render_dpi = configured_preprocessing_render_dpi(
         config,
         base_ocr_config,
-        get_ocr_backend_registry().read().is_builtin_tesseract(&backend),
+        config.plugins().ocr().read().is_builtin_tesseract(&backend),
     );
     #[cfg(not(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32"))))]
     let preprocessing_render_dpi: Option<i32> = None;
@@ -286,7 +290,7 @@ pub(super) async fn prepare<'a>(
     #[allow(unused_imports)]
     use std::sync::Arc;
 
-    let configured_batch_size = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let configured_batch_size = config.thread_budget();
 
     let batch_size = if has_stored_scan {
         1
@@ -317,9 +321,18 @@ pub(super) async fn prepare<'a>(
     }
     // A batch renders every page before reading any, so pages beyond what recognition admits
     // would only hold their rasters while they wait. ~keep
-    let batch_size = bound_batch_to_recognition(batch_size, direct_route_recognition_sessions(None, Some(&backend)));
+    let batch_size = bound_batch_to_recognition(
+        batch_size,
+        direct_route_recognition_sessions(config.plugins(), None, Some(&backend)),
+    );
+    #[cfg(feature = "pdf")]
+    let batch_size = if images.is_none() && !has_stored_scan {
+        bound_batch_to_page_permits(batch_size, config)
+    } else {
+        batch_size
+    };
 
-    let mut ocr_config_owned = ocr_config_for_page_extraction(ocr_config);
+    let mut ocr_config_owned = ocr_config_for_page_extraction(config.plugins(), ocr_config);
     ocr_config_owned.acceleration = config.acceleration.clone();
     // Preserve OCR-specific settings while satisfying both configured byte caps (GH#1651). ~keep
     let mut limits = ocr_config_owned
@@ -629,17 +642,14 @@ pub(super) async fn prepare<'a>(
     #[cfg(feature = "layout-detection")]
     let tatr_model = if pdf_ocr_needs_table_model(config, layout_detections) {
         let tatr_acceleration = config.resolved_layout_acceleration().cloned();
-        let tatr_thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+        let tatr_thread_budget = config.thread_budget();
         let span = tracing::Span::current();
         tokio::task::spawn_blocking(move || {
             let _entered = span.entered();
             crate::layout::take_or_create_tatr(tatr_acceleration.as_ref(), tatr_thread_budget)
         })
         .await
-        .map_err(|e| crate::XbergError::Plugin {
-            message: format!("TATR model checkout panicked: {}", e),
-            plugin_name: "layout".to_string(),
-        })?
+        .map_err(crate::core::runtime::join_error)?
     } else {
         None
     };

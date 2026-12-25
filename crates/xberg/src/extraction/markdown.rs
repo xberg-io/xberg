@@ -3,43 +3,6 @@
 //! This module provides utilities for converting tabular data into GitHub-Flavored Markdown (GFM) tables.
 //! It's used by multiple extractors (DOCX, HTML) that need to represent structured table data in markdown format.
 
-use crate::extraction::capacity;
-
-/// Converts a 2D vector of cell strings into a GitHub-Flavored Markdown table.
-///
-/// # Behavior
-///
-/// - The first row is treated as the header row
-/// - A separator row is inserted after the header
-/// - Pipe characters (`|`) in cell content are automatically escaped with backslash
-/// - Line breaks in cell content become `<br>` so a cell cannot end its own row
-/// - Irregular tables (rows with varying column counts) are normalised to the widest row: short rows
-///   are padded with empty cells and no cell of an over-wide row is discarded
-/// - Returns an empty string for empty input
-///
-/// # Arguments
-///
-/// * `cells` - A slice of vectors representing table rows, where each inner vector contains cell values
-///
-/// # Returns
-///
-/// A `String` containing the GFM markdown table representation
-///
-/// # Examples
-///
-/// ```ignore
-/// # use xberg::extraction::cells_to_markdown;
-/// let cells = vec![
-///     vec!["Name".to_string(), "Age".to_string()],
-///     vec!["Alice".to_string(), "30".to_string()],
-///     vec!["Bob".to_string(), "25".to_string()],
-/// ];
-///
-/// let markdown = cells_to_markdown(&cells);
-/// assert!(markdown.contains("| Name | Age |"));
-/// assert!(markdown.contains("| --- | --- |"));
-/// ```
-///
 /// Converts a 2D vector of cell strings into plain text with tab-separated columns.
 ///
 /// # Behavior
@@ -56,6 +19,8 @@ use crate::extraction::capacity;
 /// # Returns
 ///
 /// A `String` containing the plain text table representation
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
 pub(crate) fn cells_to_text(cells: &[Vec<String>]) -> String {
     if cells.is_empty() {
         return String::new();
@@ -80,26 +45,10 @@ pub(crate) fn cells_to_text(cells: &[Vec<String>]) -> String {
     text
 }
 
-/// Delegates to the crate's single table renderer
-/// ([`crate::rendering::common::render_table_markdown`]) so office/XML
-/// extractors emit byte-identical tables to every other source
-/// (xberg-io/xberg#220).
-///
-/// This wrapper previously sized the grid from the *header* row and dropped any
-/// cell past that width, silently losing data from rows wider than their header
-/// (xberg-io/xberg#221). The shared renderer sizes from the widest row.
-#[cfg_attr(not(feature = "xml"), allow(dead_code))]
-pub(crate) fn cells_to_markdown(cells: &[Vec<String>]) -> String {
-    let num_cols = cells.iter().map(Vec::len).max().unwrap_or(0);
-    let estimated_capacity = capacity::estimate_table_markdown_capacity(cells.len(), num_cols);
-    let mut markdown = String::with_capacity(estimated_capacity);
-    crate::rendering::common::render_table_markdown_into(&mut markdown, cells);
-    markdown
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rendering::common::render_table_markdown;
 
     #[test]
     fn test_markdown_formatting_from_simple_table() {
@@ -109,7 +58,7 @@ mod tests {
             vec!["Row2Col1".to_string(), "Row2Col2".to_string()],
         ];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert!(markdown.contains("| Header1 | Header2 |"));
         assert!(markdown.contains("| --- | --- |"));
@@ -131,7 +80,7 @@ mod tests {
             vec!["1".to_string(), "2".to_string(), "3".to_string()],
         ];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert_eq!(markdown, "| A | B |  |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n");
         assert!(markdown.contains(" 3 "), "the overflow cell must survive: {markdown}");
@@ -145,7 +94,7 @@ mod tests {
             vec!["a|b".to_string(), "x\ny".to_string()],
         ];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert_eq!(markdown, "| H1 | H2 |\n| --- | --- |\n| a\\|b | x<br>y |\n");
     }
@@ -154,7 +103,7 @@ mod tests {
     fn test_markdown_handles_empty_input() {
         let cells: Vec<Vec<String>> = vec![];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert_eq!(markdown, "");
     }
@@ -163,7 +112,7 @@ mod tests {
     fn test_markdown_escapes_pipe_characters() {
         let cells = vec![vec!["Header".to_string()], vec!["Cell with | pipe".to_string()]];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert!(markdown.contains("Cell with \\| pipe"));
 
@@ -183,7 +132,7 @@ mod tests {
             vec!["R2C1".to_string(), "R2C2".to_string(), "R2C3".to_string()],
         ];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert!(markdown.contains("| H1 | H2 | H3 |"));
 
@@ -201,7 +150,7 @@ mod tests {
     fn test_markdown_single_row_table() {
         let cells = vec![vec!["OnlyHeader".to_string()]];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert!(markdown.contains("| OnlyHeader |"));
         assert!(markdown.contains("| --- |"));
@@ -218,7 +167,7 @@ mod tests {
             vec!["Data2".to_string()],
         ];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert!(markdown.contains("| Header |"));
         assert!(markdown.contains("| --- |"));
@@ -233,7 +182,7 @@ mod tests {
             vec!["**Bold**".to_string(), "~~Strike~~".to_string()],
         ];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert!(markdown.contains("*Header*"));
         assert!(markdown.contains("#Title"));
@@ -248,7 +197,7 @@ mod tests {
             vec!["🎉 Party".to_string(), "Café".to_string()],
         ];
 
-        let markdown = cells_to_markdown(&cells);
+        let markdown = render_table_markdown(&cells);
 
         assert!(markdown.contains("🎉 Party"));
         assert!(markdown.contains("Café"));

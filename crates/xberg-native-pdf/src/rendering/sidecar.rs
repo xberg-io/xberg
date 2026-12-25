@@ -478,7 +478,7 @@ pub(crate) fn discover_page_spot_inks(doc: &PdfDocument, page_index: usize) -> V
     match doc.get_page_inks_deep(page_index) {
         Ok(inks) => inks,
         Err(error) => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 page_index,
                 error_code = error.telemetry_code(),
                 error_offset = ?error.telemetry_offset(),
@@ -1071,7 +1071,7 @@ pub(crate) fn extract_process_paint_cmyk(
     for c in proc_components {
         let name = c.as_name()?;
         let Some(idx) = name_index(name) else {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "DeviceN /Process /Components entry {:?} is not present in /Names; \
                  source violates ISO 32000-1 §8.6.6.5 ('leading prefix' requirement). \
                  Falling through to the §10.3.5 RGB-inverse path. See \
@@ -1347,7 +1347,7 @@ fn embedded_process_profile(
         .filter(|n| *n == 4)
         .map(|n| n as u8)?;
     let parse = || {
-        let bytes = resolved_stream.decode_stream_data().ok()?;
+        let bytes = doc.decode_stream(resolved_stream).ok()?;
         crate::color::IccProfile::parse(bytes, declared_n)
     };
     match stream_obj.as_reference() {

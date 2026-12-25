@@ -16,8 +16,8 @@ downstream code stays simple.
 
 | Knob                | What it controls                                  | Values                                 | Default          |
 | ------------------- | ------------------------------------------------- | -------------------------------------- | ---------------- |
-| `--format`          | How the CLI prints the result                     | `text`, `json`, `toon`                 | `text` (`extract`), `json` (`batch`) |
-| `--content-format`  | How extracted content is rendered inside `result` | `plain`, `markdown`, `djot`, `html`, `json`, `doctags` | `plain`     |
+| `--format`          | How the CLI prints the result                     | `text`, `json`, `toon`                 | `text`           |
+| `--content-format`  | How extracted content is rendered inside `result` | `plain`, `markdown`, `djot`, `html`, `json`, `doc-tags`, `docx`, `pdf` | `markdown`  |
 | `--token-reduction` | Strip whitespace / boilerplate for LLM contexts   | `off`, `light`, `moderate`, `aggressive`, `maximum` | `off`  |
 
 `--format json` returns an envelope wrapping the `ExtractedDocument` — the
@@ -25,6 +25,9 @@ document lives under `.result` for `extract` and under `.results[]` for
 `batch`, with `content`, `metadata`, `tables`, and `images` as fields of
 that nested document. `--format text` prints just `content`.
 `--content-format` is what shows up inside that `content` field.
+
+Content is Markdown unless you ask for something else. Layout detection needs a structured format: a `layout`
+section with plain output is a validation error.
 
 ## Decision tree
 
@@ -61,7 +64,7 @@ Index a corpus into a RAG store with tables and headings preserved:
 
 ```bash
 xberg batch docs/*.pdf --format json --content-format markdown \
-  | jq -c '.result | {content: .content, tables: .tables}'
+  | jq -c '.results[] | {content: .content, tables: .tables}'
 ```
 
 Strip a file to bare text for a token-tight summarizer:
@@ -86,7 +89,8 @@ xberg extract file.pdf --format json | jq '.result.metadata'
 - Reach for `plain` only when downstream cannot tolerate any markup.
 - Reach for `djot` only if you're already in a djot/pandoc pipeline.
 - Reach for `html` only when re-rendering for the web.
-- Reach for `json` for a heading-driven content tree, or `doctags` for Docling-compatible output.
+- Reach for `json` for a heading-driven content tree, or `doc-tags` for Docling-compatible output (`doctags` in config
+  files and `XBERG_OUTPUT_FORMAT`).
 
 ## Token-reduction (orthogonal)
 

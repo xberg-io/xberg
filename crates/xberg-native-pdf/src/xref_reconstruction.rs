@@ -7,6 +7,7 @@
 //! This is a fallback mechanism used only when standard xref parsing fails.
 
 use crate::error::{Error, Result};
+use crate::limits::ResourceLimits;
 use crate::object::{Object, ObjectRef};
 use crate::parser::parse_object;
 use crate::xref::{CrossRefTable, XRefEntry};
@@ -26,18 +27,72 @@ static RE_XREF_TYPE: LazyLock<regex::bytes::Regex> =
 /// re-parses to end of file.
 const MAX_TRAILER_WINDOW: usize = 64 * 1024;
 
+/// A cap on the bytes parsed at keyword and object header matches, so that overlapping
+/// matches cannot make reconstruction cost more than linear in the file size.
+struct ScanBudget {
+    remaining: usize,
+    /// Bounds the object streams that loads charged to this budget go on to decode.
+    limits: ResourceLimits,
+    #[cfg(test)]
+    parses: usize,
+}
+
+impl ScanBudget {
+    fn new(remaining: usize) -> Self {
+        Self {
+            remaining,
+            limits: ResourceLimits::default(),
+            #[cfg(test)]
+            parses: 0,
+        }
+    }
+
+    fn is_spent(&self) -> bool {
+        self.remaining == 0
+    }
+
+    fn charge(&mut self, bytes: usize) {
+        #[cfg(test)]
+        {
+            self.parses += 1;
+        }
+        let was_spent = self.is_spent();
+        self.remaining = self.remaining.saturating_sub(bytes);
+        if self.is_spent() && !was_spent {
+            crate::diagnostics::diag_warn!("xref reconstruction scan budget spent; later matches are ignored");
+        }
+    }
+}
+
+/// Trailer windows and object loads are budgeted apart: junk `trailer` matches must not
+/// starve the Catalog search.
+struct ReconstructionBudget {
+    trailers: ScanBudget,
+    objects: ScanBudget,
+}
+
+impl ReconstructionBudget {
+    fn for_file(len: usize) -> Self {
+        let bytes = len.saturating_mul(8).saturating_add(16 * 1024 * 1024);
+        Self {
+            trailers: ScanBudget::new(bytes),
+            objects: ScanBudget::new(bytes),
+        }
+    }
+}
+
 fn trace_trailer_parse_failure(error: &nom::Err<nom::error::Error<&[u8]>>, input_len: usize, input_offset: usize) {
     match error {
         nom::Err::Error(parse_error) | nom::Err::Failure(parse_error) => {
             let error_offset = input_offset + input_len.saturating_sub(parse_error.input.len());
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 error_offset,
                 parser_error_kind = ?parse_error.code,
                 "failed to parse trailer dictionary"
             );
         }
         nom::Err::Incomplete(_) => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 error_offset = input_offset + input_len,
                 parser_error_kind = "incomplete",
                 "failed to parse trailer dictionary"
@@ -122,7 +177,7 @@ fn parse_object_candidate(contents: &[u8], capture: &regex::bytes::Captures) -> 
     let obj_num: u32 = match std::str::from_utf8(obj_num_bytes).ok().and_then(|s| s.parse().ok()) {
         Some(n) => n,
         None => {
-            tracing::warn!(offset = full_match.start(), "failed to parse object number");
+            crate::diagnostics::diag_warn!(offset = full_match.start(), "failed to parse object number");
             return None;
         }
     };
@@ -130,7 +185,7 @@ fn parse_object_candidate(contents: &[u8], capture: &regex::bytes::Captures) -> 
     let gen_num: u16 = match std::str::from_utf8(gen_num_bytes).ok().and_then(|s| s.parse().ok()) {
         Some(n) => n,
         None => {
-            tracing::warn!(offset = full_match.start(), "failed to parse generation number");
+            crate::diagnostics::diag_warn!(offset = full_match.start(), "failed to parse generation number");
             return None;
         }
     };
@@ -185,7 +240,15 @@ fn parse_object_candidate(contents: &[u8], capture: &regex::bytes::Captures) -> 
 /// # }
 /// ```
 pub fn reconstruct_xref<R: Read + Seek>(reader: &mut R) -> Result<(CrossRefTable, Object, Vec<(ObjectRef, Object)>)> {
-    tracing::warn!("xref table is corrupted or missing; reconstructing by scanning file");
+    reconstruct_xref_with_limits(reader, &ResourceLimits::default())
+}
+
+/// [`reconstruct_xref`] with the limits that bound each object stream decode.
+pub(crate) fn reconstruct_xref_with_limits<R: Read + Seek>(
+    reader: &mut R,
+    limits: &ResourceLimits,
+) -> Result<(CrossRefTable, Object, Vec<(ObjectRef, Object)>)> {
+    crate::diagnostics::diag_warn!("xref table is corrupted or missing; reconstructing by scanning file");
 
     reader.seek(SeekFrom::Start(0))?;
     let mut contents = Vec::new();
@@ -211,7 +274,9 @@ pub fn reconstruct_xref<R: Read + Seek>(reader: &mut R) -> Result<(CrossRefTable
         ));
     }
 
-    let (trailer, synthetic) = find_trailer(&contents, reader, &xref)?;
+    let mut budget = ReconstructionBudget::for_file(contents.len());
+    budget.objects.limits = limits.clone();
+    let (trailer, synthetic) = find_trailer(&contents, reader, &xref, &mut budget)?;
 
     Ok((xref, trailer, synthetic))
 }
@@ -273,7 +338,11 @@ fn process_trailer_match(
     mat: regex::bytes::Match,
     best_trailer: &mut Option<(Object, usize)>,
     salvaged: &mut HashMap<String, (Object, usize)>,
+    budget: &mut ScanBudget,
 ) {
+    if budget.is_spent() {
+        return;
+    }
     let trailer_start = mat.start();
     tracing::debug!(offset = trailer_start, "found trailer keyword");
 
@@ -283,14 +352,18 @@ fn process_trailer_match(
     let (rest, obj) = match parse_object(input) {
         Ok(parsed) => parsed,
         Err(e) => {
+            budget.charge(input.len());
             trace_trailer_parse_failure(&e, input.len(), trailer_keyword_end);
             return;
         }
     };
+    let consumed = input.len() - rest.len();
+    let closed = dictionary_end(&input[..consumed]).is_some();
+    budget.charge(if closed { consumed } else { input.len() });
 
     // The lenient parser treats the window edge as end of input, so a dictionary cut off
     // there parses "successfully" without its closing `>>`. ~keep
-    if window_end < contents.len() && dictionary_end(&input[..input.len() - rest.len()]).is_none() {
+    if window_end < contents.len() && !closed {
         tracing::debug!(
             offset = trailer_start,
             "trailer dictionary exceeds the parse window; skipping"
@@ -338,7 +411,7 @@ fn consider_trailer(
 
 /// The dictionaries of the file's xref streams, each with its object's offset. ISO 32000-1
 /// §7.5.8.2 puts the trailer entries there, so an xref-stream file has no `trailer` keyword.
-fn xref_stream_trailers(contents: &[u8]) -> Vec<(usize, Object)> {
+fn xref_stream_trailers(contents: &[u8], budget: &mut ScanBudget) -> Vec<(usize, Object)> {
     let mut type_entries = RE_XREF_TYPE.find_iter(contents).map(|m| m.start()).peekable();
     if type_entries.peek().is_none() {
         return Vec::new();
@@ -351,6 +424,9 @@ fn xref_stream_trailers(contents: &[u8]) -> Vec<(usize, Object)> {
     let mut found = Vec::new();
     let mut last_header = None;
     for type_entry in type_entries {
+        if budget.is_spent() {
+            break;
+        }
         let index = headers.partition_point(|&(_, end)| end <= type_entry);
         let Some(&(start, end)) = index.checked_sub(1).and_then(|i| headers.get(i)) else {
             continue;
@@ -359,7 +435,9 @@ fn xref_stream_trailers(contents: &[u8]) -> Vec<(usize, Object)> {
             continue;
         }
         let window = &contents[end..contents.len().min(end + MAX_TRAILER_WINDOW)];
-        let Some(dict_end) = dictionary_end(window) else {
+        let dict_end = dictionary_end(window);
+        budget.charge(dict_end.unwrap_or(window.len()));
+        let Some(dict_end) = dict_end else {
             continue;
         };
         let Ok((_, Object::Dictionary(mut dict))) = parse_object(&window[..dict_end]) else {
@@ -383,6 +461,7 @@ fn drop_dangling_roots<R: Read + Seek>(
     reader: &mut R,
     xref: &CrossRefTable,
     trailers: &mut [(usize, Object)],
+    budget: &mut ScanBudget,
 ) -> Vec<(ObjectRef, Object)> {
     let uncompressed = |id| xref.get(id).is_some_and(|entry| entry.in_use);
     let mut packed: Option<Vec<(ObjectRef, Object)>> = None;
@@ -400,13 +479,13 @@ fn drop_dangling_roots<R: Read + Seek>(
             None => false,
             Some(root) => match xref.get(root.id).filter(|entry| entry.in_use) {
                 Some(entry) => *read.entry(root.id).or_insert_with(|| {
-                    load_object_at_offset(reader, entry.offset).is_ok_and(|object| is_usable_root(&object))
+                    load_object_in_budget(reader, entry.offset, budget).is_ok_and(|object| is_usable_root(&object))
                 }),
                 // Encrypted object streams cannot be read here, so the reference is taken as it is. ~keep
                 None if dict.contains_key("Encrypt") => true,
                 None => packed
                     .get_or_insert_with(|| {
-                        let mut objects = scan_objstms_for_catalog_and_pages(reader, xref).0;
+                        let mut objects = scan_objstms_for_catalog_and_pages(reader, xref, budget).0;
                         objects.retain(|(object, _)| !uncompressed(object.id));
                         objects
                     })
@@ -452,6 +531,7 @@ fn find_trailer<R: Read + Seek>(
     contents: &[u8],
     reader: &mut R,
     xref: &CrossRefTable,
+    budget: &mut ReconstructionBudget,
 ) -> Result<(Object, Vec<(ObjectRef, Object)>)> {
     tracing::debug!("searching for trailer dictionary");
 
@@ -471,14 +551,14 @@ fn find_trailer<R: Read + Seek>(
     // occurrence wins — including over a /Root-bearing trailer that appears
     // earlier in the file. ~keep
     let mut salvaged: HashMap<String, (Object, usize)> = HashMap::new();
-    let mut stream_trailers = xref_stream_trailers(contents);
-    let mut packed = drop_dangling_roots(reader, xref, &mut stream_trailers);
+    let mut stream_trailers = xref_stream_trailers(contents, &mut budget.trailers);
+    let mut packed = drop_dangling_roots(reader, xref, &mut stream_trailers, &mut budget.objects);
     let mut stream_trailers = stream_trailers.into_iter().peekable();
     for mat in RE_TRAILER.find_iter(contents) {
         while let Some((offset, obj)) = stream_trailers.next_if(|(offset, _)| *offset < mat.start()) {
             consider_trailer(obj, offset, &mut best_trailer, &mut salvaged);
         }
-        process_trailer_match(contents, mat, &mut best_trailer, &mut salvaged);
+        process_trailer_match(contents, mat, &mut best_trailer, &mut salvaged, &mut budget.trailers);
     }
     for (offset, obj) in stream_trailers {
         consider_trailer(obj, offset, &mut best_trailer, &mut salvaged);
@@ -502,9 +582,9 @@ fn find_trailer<R: Read + Seek>(
     // No /Root-bearing trailer found — synthesize one by scanning objects
     // for /Type /Catalog (handles Linearized files whose only trailer is the
     // sparse, /Root-less end-of-file trailer). ~keep
-    tracing::warn!("no /Root-bearing trailer found; reconstructing minimal trailer via Catalog scan");
+    crate::diagnostics::diag_warn!("no /Root-bearing trailer found; reconstructing minimal trailer via Catalog scan");
     let salvaged_values: HashMap<String, Object> = salvaged.into_iter().map(|(k, (v, _))| (k, v)).collect();
-    reconstruct_minimal_trailer(reader, xref, &salvaged_values)
+    reconstruct_minimal_trailer(reader, xref, &salvaged_values, &mut budget.objects)
 }
 
 /// Reconstruct a minimal trailer dictionary.
@@ -517,6 +597,7 @@ fn reconstruct_minimal_trailer<R: Read + Seek>(
     reader: &mut R,
     xref: &CrossRefTable,
     salvaged: &HashMap<String, Object>,
+    budget: &mut ScanBudget,
 ) -> Result<(Object, Vec<(ObjectRef, Object)>)> {
     tracing::debug!("scanning objects to find catalog");
 
@@ -544,7 +625,7 @@ fn reconstruct_minimal_trailer<R: Read + Seek>(
             }
             checked += 1;
 
-            match load_object_at_offset(reader, entry.offset) {
+            match load_object_in_budget(reader, entry.offset, budget) {
                 Ok(obj) => {
                     if is_catalog(&obj) {
                         tracing::info!(object_id = obj_num, generation = entry.generation, "found catalog");
@@ -575,7 +656,7 @@ fn reconstruct_minimal_trailer<R: Read + Seek>(
     // object cache. ~keep
     let (root_ref, synthetic) = match catalog_ref {
         Some((cat_num, cat_gen)) => (ObjectRef::new(cat_num, cat_gen), Vec::new()),
-        None => synthesize_catalog_from_pages(reader, xref)?,
+        None => synthesize_catalog_from_pages(reader, xref, budget)?,
     };
 
     let mut trailer_dict = HashMap::new();
@@ -600,6 +681,7 @@ fn reconstruct_minimal_trailer<R: Read + Seek>(
 fn find_surviving_pages_and_page_objects<R: Read + Seek>(
     reader: &mut R,
     xref: &CrossRefTable,
+    budget: &mut ScanBudget,
 ) -> (Option<u32>, Option<u32>, Vec<u32>) {
     // Deterministic, low-first scan (the same bound the Catalog scan uses). ~keep
     const MAX_SCAN: usize = 4096;
@@ -615,7 +697,7 @@ fn find_surviving_pages_and_page_objects<R: Read + Seek>(
         if !entry.in_use {
             continue;
         }
-        let Ok(obj) = load_object_at_offset(reader, entry.offset) else {
+        let Ok(obj) = load_object_in_budget(reader, entry.offset, budget) else {
             continue;
         };
         let Some(dict) = obj.as_dict() else { continue };
@@ -678,6 +760,7 @@ fn build_orphan_pages_dict(page_objs: &[u32]) -> Object {
 fn synthesize_catalog_from_pages<R: Read + Seek>(
     reader: &mut R,
     xref: &CrossRefTable,
+    budget: &mut ScanBudget,
 ) -> Result<(ObjectRef, Vec<(ObjectRef, Object)>)> {
     // Free object numbers for the objects we invent: above every surviving one. ~keep
     let max_obj = xref.all_object_numbers().max().unwrap_or(0);
@@ -689,11 +772,11 @@ fn synthesize_catalog_from_pages<R: Read + Seek>(
     };
 
     // Look for a surviving /Type /Pages node - prefer a genuine ROOT (no /Parent). ~keep
-    let (pages_root, pages_any, mut page_objs) = find_surviving_pages_and_page_objects(reader, xref);
+    let (pages_root, pages_any, mut page_objs) = find_surviving_pages_and_page_objects(reader, xref, budget);
 
     // Case 1: a /Pages node survived - point a Catalog at the best one. ~keep
     if let Some(root) = pages_root.or(pages_any) {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             pages_object_id = root,
             "recovery: synthesizing Catalog over surviving /Pages object"
         );
@@ -712,7 +795,7 @@ fn synthesize_catalog_from_pages<R: Read + Seek>(
     // including /Contents streams, which live UNCOMPRESSED in the rebuilt xref -
     // resolve normally. ~keep
     if page_objs.is_empty() {
-        if let Some(result) = recover_from_objstms(reader, xref, catalog_num) {
+        if let Some(result) = recover_from_objstms(reader, xref, catalog_num, budget) {
             return Ok(result);
         }
         return Err(Error::InvalidPdf(
@@ -720,7 +803,7 @@ fn synthesize_catalog_from_pages<R: Read + Seek>(
         ));
     }
     page_objs.sort_unstable();
-    tracing::warn!(
+    crate::diagnostics::diag_warn!(
         count = page_objs.len(),
         "recovery: synthesizing flat /Pages over orphan pages"
     );
@@ -780,6 +863,7 @@ fn classify_objstm_member(
 fn scan_objstms_for_catalog_and_pages<R: Read + Seek>(
     reader: &mut R,
     xref: &CrossRefTable,
+    scan_budget: &mut ScanBudget,
 ) -> (
     Vec<(ObjectRef, Object)>,
     Option<u32>,
@@ -794,7 +878,7 @@ fn scan_objstms_for_catalog_and_pages<R: Read + Seek>(
     let mut pages_any: Option<u32> = None;
     let mut page_objs: Vec<u32> = Vec::new();
 
-    let budget = crate::objstm::ObjectStreamInflateBudget::default();
+    let budget = crate::objstm::ObjectStreamInflateBudget::new(scan_budget.limits.clone());
     for obj_num in xref.smallest_object_numbers(MAX_SCAN) {
         let Some(entry) = xref.get(obj_num) else {
             continue;
@@ -802,7 +886,7 @@ fn scan_objstms_for_catalog_and_pages<R: Read + Seek>(
         if !entry.in_use {
             continue;
         }
-        let Ok(container) = load_object_at_offset(reader, entry.offset) else {
+        let Ok(container) = load_object_in_budget(reader, entry.offset, scan_budget) else {
             continue;
         };
         // Only /Type /ObjStm streams carry other objects. ~keep
@@ -871,13 +955,14 @@ fn recover_from_objstms<R: Read + Seek>(
     reader: &mut R,
     xref: &CrossRefTable,
     catalog_num: u32,
+    budget: &mut ScanBudget,
 ) -> Option<(ObjectRef, Vec<(ObjectRef, Object)>)> {
     let (mut injected, catalog, pages_root, pages_any, mut page_objs) =
-        scan_objstms_for_catalog_and_pages(reader, xref);
+        scan_objstms_for_catalog_and_pages(reader, xref, budget);
 
     // A real Catalog was packed in - use it directly. ~keep
     if let Some(cat) = catalog {
-        tracing::warn!(object_id = cat, "recovery: Catalog recovered from an object stream");
+        crate::diagnostics::diag_warn!(object_id = cat, "recovery: Catalog recovered from an object stream");
         return Some((ObjectRef::new(cat, 0), injected));
     }
 
@@ -900,7 +985,7 @@ fn recover_from_objstms<R: Read + Seek>(
         return None;
     }
     page_objs.sort_unstable();
-    tracing::warn!(
+    crate::diagnostics::diag_warn!(
         count = page_objs.len(),
         "recovery: synthesizing flat /Pages over ObjStm-packed pages"
     );
@@ -919,20 +1004,38 @@ fn recover_from_objstms<R: Read + Seek>(
 /// This is a standalone function that doesn't require the full PdfDocument
 /// context, used during trailer reconstruction.
 pub(crate) fn load_object_at_offset<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<Object> {
+    let mut content = Vec::new();
+    read_object_bytes(reader, offset, &mut content)?;
+    parse_object_bytes(&content)
+}
+
+/// [`load_object_at_offset`], charging the bytes read to `budget`.
+fn load_object_in_budget<R: Read + Seek>(reader: &mut R, offset: u64, budget: &mut ScanBudget) -> Result<Object> {
+    if budget.is_spent() {
+        return Err(Error::InvalidPdf("xref reconstruction scan budget spent".to_string()));
+    }
+    let mut content = Vec::new();
+    let read = read_object_bytes(reader, offset, &mut content);
+    budget.charge(content.len());
+    read?;
+    parse_object_bytes(&content)
+}
+
+/// Appends to `content` the bytes from `offset` through the line holding `endobj`.
+fn read_object_bytes<R: Read + Seek>(reader: &mut R, offset: u64, content: &mut Vec<u8>) -> Result<()> {
     reader.seek(SeekFrom::Start(offset))?;
 
     const MAX_OBJECT_SIZE: usize = 1024 * 1024; // 1MB ~keep
 
     // `read_until` buffers a whole line, so the reader itself must be bounded. ~keep
     let mut buf_reader = BufReader::new(reader.take(MAX_OBJECT_SIZE as u64 + 1));
-    let mut content = Vec::new();
 
     // Read up to 1MB or until we find endobj
     // This is a conservative limit to avoid memory issues ~keep
     let mut bytes_read = 0;
 
     // The keyword has no line break, so only the line just read can newly contain it. ~keep
-    const ENDOBJ: &[u8] = b"endobj";
+    let mut scanner = crate::parser::EndobjScanner::default();
 
     loop {
         let mut line = Vec::new();
@@ -946,7 +1049,7 @@ pub(crate) fn load_object_at_offset<R: Read + Seek>(reader: &mut R, offset: u64)
                     return Err(Error::InvalidPdf("Object too large".to_string()));
                 }
 
-                if memchr::memmem::find(&line, ENDOBJ).is_some() {
+                if scanner.scan(&line, bytes_read - n).is_some() {
                     break;
                 }
             }
@@ -954,9 +1057,11 @@ pub(crate) fn load_object_at_offset<R: Read + Seek>(reader: &mut R, offset: u64)
         }
     }
 
-    use crate::lexer::token;
+    Ok(())
+}
 
-    let input = &content[..];
+fn parse_object_bytes(input: &[u8]) -> Result<Object> {
+    use crate::lexer::token;
 
     let (rest, _) = token(input).map_err(|e| Error::ParseError {
         offset: 0,
@@ -1008,7 +1113,7 @@ fn is_usable_root(obj: &Object) -> bool {
 /// When the reconstructed xref has slightly incorrect offsets, this function
 /// searches within a ±1KB window to find the actual object.
 pub fn search_nearby_for_object<R: Read + Seek>(reader: &mut R, obj_id: u32, approx_offset: u64) -> Result<Object> {
-    tracing::warn!(
+    crate::diagnostics::diag_warn!(
         object_id = obj_id,
         approx_offset,
         "xref offset is wrong; searching nearby for object"
@@ -1041,7 +1146,7 @@ pub fn search_nearby_for_object<R: Read + Seek>(reader: &mut R, obj_id: u32, app
 
     if let Some(mat) = re.find(buffer) {
         let obj_offset = start + mat.start() as u64;
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             object_id = obj_id,
             offset = obj_offset,
             approx_offset,
@@ -1149,6 +1254,33 @@ mod tests {
     }
 
     #[test]
+    fn trailer_parsing_stops_when_the_scan_budget_is_spent() {
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        for _ in 0..1_000 {
+            pdf.extend_from_slice(b"trailer<</K (");
+            pdf.extend(std::iter::repeat_n(b'a', 300));
+            pdf.push(b'\n');
+        }
+        let mut budget = ReconstructionBudget {
+            trailers: ScanBudget::new(3 * MAX_TRAILER_WINDOW),
+            objects: ScanBudget::new(usize::MAX),
+        };
+        let result = find_trailer(&pdf, &mut Cursor::new(&pdf[..]), &CrossRefTable::new(), &mut budget);
+        assert_eq!(budget.trailers.parses, 3);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn object_loads_charge_the_bytes_read_and_stop_when_the_budget_is_spent() {
+        let body = b"1 0 obj\n<< /Type /Catalog >>\nendobj\n";
+        let mut budget = ScanBudget::new(body.len());
+        assert!(load_object_in_budget(&mut Cursor::new(&body[..]), 0, &mut budget).is_ok());
+        assert_eq!(budget.remaining, 0);
+        assert!(load_object_in_budget(&mut Cursor::new(&body[..]), 0, &mut budget).is_err());
+        assert_eq!(budget.parses, 1);
+    }
+
+    #[test]
     fn trailer_cut_off_by_the_parse_window_is_not_accepted() {
         let head = b"<</Root 1 0 R /K (";
         let mut contents = b"%PDF-1.4\ntrailer".to_vec();
@@ -1159,7 +1291,13 @@ mod tests {
         let mat = RE_TRAILER.find(&contents).expect("trailer keyword");
         let mut best = None;
         let mut salvaged = HashMap::new();
-        process_trailer_match(&contents, mat, &mut best, &mut salvaged);
+        process_trailer_match(
+            &contents,
+            mat,
+            &mut best,
+            &mut salvaged,
+            &mut ScanBudget::new(usize::MAX),
+        );
         assert!(best.is_none(), "a window-truncated trailer must not be accepted");
     }
 
@@ -1175,7 +1313,13 @@ mod tests {
         let mat = RE_TRAILER.find(&contents).expect("trailer keyword");
         let mut best = None;
         let mut salvaged = HashMap::new();
-        process_trailer_match(&contents, mat, &mut best, &mut salvaged);
+        process_trailer_match(
+            &contents,
+            mat,
+            &mut best,
+            &mut salvaged,
+            &mut ScanBudget::new(usize::MAX),
+        );
         assert!(
             best.is_none(),
             "a trailer whose outer dictionary is cut off must not be accepted"
@@ -1188,7 +1332,13 @@ mod tests {
         let mat = RE_TRAILER.find(&contents).expect("trailer keyword");
         let mut best = None;
         let mut salvaged = HashMap::new();
-        process_trailer_match(&contents, mat, &mut best, &mut salvaged);
+        process_trailer_match(
+            &contents,
+            mat,
+            &mut best,
+            &mut salvaged,
+            &mut ScanBudget::new(usize::MAX),
+        );
         assert!(best.is_some());
     }
 
@@ -1244,5 +1394,40 @@ mod tests {
 
         assert!(is_usable_root(&dict(Object::Reference(ObjectRef::new(2, 0)))));
         assert!(!is_usable_root(&dict(Object::Null)));
+    }
+
+    #[test]
+    fn a_lowered_size_limit_is_applied_to_an_object_stream_read_while_rebuilding() {
+        // Catalog, page tree and page, each only inside an object stream; no trailer names a /Root.
+        let members = [
+            "<< /Type /Catalog /Pages 2 0 R >>\n",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n",
+            "<< /Type /Page /Parent 2 0 R >>\n",
+        ];
+        let header = format!("1 0 2 {} 3 {} ", members[0].len(), members[0].len() + members[1].len());
+        let decoded = format!("{header}{}", members.concat());
+        let mut data: String = decoded.bytes().map(|byte| format!("{byte:02x}")).collect();
+        data.push('>');
+        let pdf = format!(
+            "%PDF-1.7\n4 0 obj\n<< /Type /ObjStm /N 3 /First {} /Filter /ASCIIHexDecode /Length {} >>\n\
+             stream\n{data}\nendstream\nendobj\n",
+            header.len(),
+            data.len()
+        )
+        .into_bytes();
+        let rebuild = |limits: ResourceLimits| reconstruct_xref_with_limits(&mut Cursor::new(&pdf), &limits);
+
+        let (_, _, recovered) = rebuild(ResourceLimits::default()).unwrap();
+        let mut numbers: Vec<u32> = recovered.iter().map(|(reference, _)| reference.id).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, [1, 2, 3]);
+
+        let capped = rebuild(ResourceLimits::default().with_max_decompressed_size(16));
+        assert!(
+            matches!(&capped, Err(Error::InvalidPdf(message))
+                if message == "Could not find catalog or any page in reconstructed xref"),
+            "{:?}",
+            capped.map(|(_, trailer, _)| trailer)
+        );
     }
 }

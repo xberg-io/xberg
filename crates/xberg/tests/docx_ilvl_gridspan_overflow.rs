@@ -28,12 +28,9 @@
 //!    (1,024) back to `None`, so the cell falls back to its unspanned default of 1 column.
 //!
 //! 3. The DOCX extractor opens the source ZIP archive a second time (metadata parts:
-//!    `docProps/core.xml`, `docProps/app.xml`, ...) without ever calling
-//!    `validate_archive_security`, unlike the first (parsing) open. That gap is closed
-//!    directly in `extractors/docx.rs` and has no dedicated fixture-based test here: it
-//!    has no distinct externally observable symptom independent of the ZIP-bomb
-//!    protections already covered by existing archive-security tests in
-//!    `extraction/docx/parser.rs`'s own test module.
+//!    `docProps/core.xml`, `docProps/app.xml`, ...). That open goes through
+//!    `Package::open` under the same `SecurityLimits` as the parsing open. The parsing
+//!    open rejects an over-limit archive first, so the second open has no dedicated test.
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(feature = "office")]

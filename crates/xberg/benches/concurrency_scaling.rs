@@ -1,8 +1,8 @@
 //! Cores-vs-throughput benchmark for batch document concurrency.
 //!
 //! This is the benchmark referenced by `docs-site/src/content/docs/guides/concurrency.mdx`
-//! ("Layout inference: adding cores will not help"). It sweeps `ConcurrencyConfig::max_threads`
-//! against two batch cohorts and measures wall-clock throughput:
+//! ("Layout inference: adding cores will not help"). It sweeps the per-call thread budget
+//! (`ExtractOptions::with_max_threads`) against two batch cohorts and measures wall-clock throughput:
 //!
 //! - `non_layout_batch`: plain Markdown documents, no layout inference. Batch worker count
 //!   (`resolve_batch_execution_plan`'s `workers`) follows the normal ceiling, so throughput is
@@ -23,7 +23,7 @@
 //!    extraction work. Every [`ExtractionConfig`] below sets `use_cache: false`.
 //! 2. **First-run model loading.** The RT-DETR layout engine is held in a single-slot,
 //!    shape/config-keyed cache (`xberg::layout::take_or_create_engine`); switching
-//!    `max_threads` changes the per-session thread budget, which is part of that cache key
+//!    the thread budget changes the per-session thread budget, which is part of that cache key
 //!    (`LayoutEngine::matches_config`), so every new sweep point forces one cold ONNX Runtime
 //!    session load. Criterion's own warm-up phase runs the exact closure being measured before
 //!    any sample is recorded, so that cold load lands in warm-up, not in the measured samples —
@@ -35,17 +35,16 @@
 //!    document-level *worker* count (a `tokio::sync::Semaphore` permit count consumed by
 //!    `extract_batch`'s `JoinSet` scheduling) independently of ONNX Runtime's *intra-op* thread
 //!    count (set per-session via `with_intra_threads`, see `layout::session::build_session`).
-//!    Raising `max_threads` for an all-layout-PDF batch changes the latter (more intra-op
+//!    Raising the thread budget for an all-layout-PDF batch changes the latter (more intra-op
 //!    threads for the one active session) without changing the former (still one worker) — that
 //!    split is exactly the documented claim, so both effects must be free to move independently.
 //!    The confound to guard against is a *third*, unrelated pool: `xberg`'s global Rayon pool is
-//!    initialized at most once per process (`core::config::concurrency::init_thread_pools` is
-//!    guarded by a `std::sync::Once`), so if this benchmark's first extraction call happened to
-//!    run at a small `max_threads`, every later sweep point sharing this process would be
+//!    initialized at most once per process, from the size `xberg::configure_runtime` set, so if
+//!    the process were sized at a small budget, every later sweep point sharing this process would be
 //!    starved of Rayon threads regardless of its own configured budget — which would understate
 //!    scaling for `non_layout_batch` for reasons that have nothing to do with the documented
-//!    batch-worker policy. `warm_up_rayon_pool_at_max_threads` below forces that one-time
-//!    initialization to happen at the *largest* swept thread budget before any measurement
+//!    batch-worker policy. `warm_up_rayon_pool_at_max_threads` below configures the
+//!    process and forces that one-time initialization to happen at the *largest* swept thread budget before any measurement
 //!    begins, so no sweep point is ever bottlenecked on an undersized shared pool. This makes
 //!    the reported non-layout numbers, if anything, slightly conservative (small-budget samples
 //!    have access to more shared-pool capacity than a fresh process would give them) rather than
@@ -74,6 +73,7 @@ use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use sha2::{Digest, Sha256};
+use xberg::cancellation::ExtractOptions;
 use xberg::core::config::{
     AccelerationConfig, ConcurrencyConfig, ExecutionProviderType, ExtractInput, ExtractionConfig,
     LayoutDetectionConfig, OutputFormat,
@@ -137,17 +137,13 @@ fn tokio_runtime() -> tokio::runtime::Runtime {
         .expect("failed to build the Tokio runtime backing the concurrency-scaling benchmark")
 }
 
-fn extraction_config(max_threads: usize, layout_active: bool) -> ExtractionConfig {
+fn extraction_config(layout_active: bool) -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
         // Isolate document-worker/thread-budget scaling from Tesseract OCR latency: neither
         // fixture is a scanned document, but this keeps the claim under test (layout-model
         // inference speed) from being diluted by an unrelated OCR path.
         ocr_mode: xberg::OcrMode::Disabled,
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(max_threads),
-            max_concurrent_ocr: None,
-        }),
         layout: layout_active.then(|| LayoutDetectionConfig {
             acceleration: Some(AccelerationConfig {
                 provider: ExecutionProviderType::Cpu,
@@ -181,7 +177,12 @@ fn all_layout_pdf_inputs(fixture: &[u8]) -> Vec<ExtractInput> {
 /// Force the one-time global Rayon pool initialization (see the module-level doc comment,
 /// point 3) to happen at the largest swept thread budget, before any measurement begins.
 fn warm_up_rayon_pool_at_max_threads(runtime: &tokio::runtime::Runtime, non_layout_fixture: &[u8], max_threads: usize) {
-    let config = extraction_config(max_threads, false);
+    xberg::configure_runtime(&ConcurrencyConfig {
+        max_threads: Some(max_threads),
+        max_concurrent_ocr: None,
+    })
+    .expect("the benchmark sizes the process before its first extraction");
+    let config = extraction_config(false);
     let inputs = non_layout_inputs(non_layout_fixture);
     runtime
         .block_on(xberg::extract_batch(inputs, &config))
@@ -199,23 +200,24 @@ fn bench_concurrency_scaling(criterion: &mut Criterion) {
 
     let mut group = criterion.benchmark_group("concurrency_scaling");
     for &threads in &sweep {
-        let non_layout_config = extraction_config(threads, false);
+        let options = ExtractOptions::new().with_max_threads(threads);
+        let non_layout_config = extraction_config(false);
         group.bench_function(format!("non_layout_batch/threads_{threads}"), |bencher| {
             bencher.iter(|| {
                 let inputs = black_box(non_layout_inputs(&non_layout_fixture));
                 let result = runtime
-                    .block_on(xberg::extract_batch(inputs, &non_layout_config))
+                    .block_on(xberg::extract_batch_with_options(inputs, &non_layout_config, &options))
                     .expect("non-layout batch extraction failed");
                 black_box(result)
             })
         });
 
-        let layout_config = extraction_config(threads, true);
+        let layout_config = extraction_config(true);
         group.bench_function(format!("all_layout_pdf_batch/threads_{threads}"), |bencher| {
             bencher.iter(|| {
                 let inputs = black_box(all_layout_pdf_inputs(&layout_pdf_fixture));
                 let result = runtime
-                    .block_on(xberg::extract_batch(inputs, &layout_config))
+                    .block_on(xberg::extract_batch_with_options(inputs, &layout_config, &options))
                     .expect("all-layout-PDF batch extraction failed");
                 black_box(result)
             })

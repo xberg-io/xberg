@@ -52,7 +52,7 @@ classifiers = [
   "Topic :: Text Processing :: Indexing",
   "Typing :: Typed",
 ]
-dependencies = ["langchain-core>=1.6.12,<2.0", "xberg>=2.0.0,<2"]
+dependencies = ["langchain-core>=1.6.12,<2.0", "xberg>=2.0.0,<3"]
 
 [dependency-groups]
 dev = ["pytest>=9.1.1", "pytest-asyncio>=1.4.0", "pytest-cov>=7.1.0", "pyrefly>=1.4", "pre-commit>=4.0"]

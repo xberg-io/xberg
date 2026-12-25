@@ -16,7 +16,9 @@ use crate::types::document_structure::{
     DocumentNode, DocumentRelationship, DocumentStructure, GridCell, NodeContent, NodeId, NodeIndex, TableGrid,
 };
 use crate::types::extraction::{ExtractedDocument, ExtractionMethod};
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement, RelationshipTarget};
+use crate::types::internal::{
+    ADMONITION_BLOCKS_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, RelationshipTarget,
+};
 use crate::types::tables::Table;
 use std::sync::Arc;
 
@@ -61,16 +63,6 @@ pub(crate) use pages::render_plain_selected_pages;
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(crate) use pages::source_short_circuits_ocr_page_text;
 
-/// Internal marker consumed by page derivation before publishing metadata. ~keep
-pub(crate) const ADOPTED_OCR_DOCUMENT_KEY: &str = "xberg:internal:adopted-ocr-document";
-
-/// The picture text that the pipeline left out of prebuilt pages because the output format's
-/// renderer keeps none of it, as `(page number, text)` pairs. Consumed before publishing
-/// metadata: the plain fallback of a failed render writes that text, so page content gets it
-/// back. ~keep
-#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-pub(crate) const WITHHELD_PICTURE_TEXT_KEY: &str = "xberg:internal:withheld-picture-text";
-
 /// Add the OCR text of a picture to the prebuilt content of its page, if the document has one.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 pub(crate) fn append_page_picture_text(
@@ -109,11 +101,7 @@ pub(crate) fn has_ocr_structure(result: &ExtractedDocument) -> bool {
 
 #[cfg(any(feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")))]
 pub(crate) fn is_adopted_ocr_document(document: &InternalDocument) -> bool {
-    document
-        .metadata
-        .additional
-        .get(ADOPTED_OCR_DOCUMENT_KEY)
-        .is_some_and(|value| value.as_bool() == Some(true))
+    document.adopted_ocr_document
 }
 
 /// Copy the tables of a marked OCR document into the public `tables` of a result that holds them
@@ -359,7 +347,8 @@ fn process_document_element(
 
 /// Give an admonition node its body as a `Paragraph` child. `push_admonition` stores
 /// the label (title or kind) as the element text, so the text is a body only where the
-/// extractor recorded one; the body of a Markdown or MyST admonition is in its sibling elements.
+/// extractor recorded one; the body of a Markdown alert is in the elements that follow it, which
+/// become children too (see [`OpenAdmonition`]).
 fn push_admonition_body(ds: &mut DocumentStructure, admonition_idx: NodeIndex, elem: &mut InternalElement, index: u32) {
     if elem.admonition_body().is_none() {
         return;
@@ -486,7 +475,13 @@ fn handle_definition_term_or_description(
     elem_to_node[elem_idx] = Some(node_idx);
 }
 
+#[cfg(test)]
 fn derive_document_structure_inner(doc: &mut InternalDocument) -> DocumentStructure {
+    derive_document_structure_with_nodes(doc).0
+}
+
+/// The structure, and the node of each element by element index.
+fn derive_document_structure_with_nodes(doc: &mut InternalDocument) -> (DocumentStructure, Vec<Option<NodeIndex>>) {
     let mut ds = DocumentStructure::with_capacity(doc.elements.len());
     ds.source_format = Some(doc.source_format.to_string());
 
@@ -506,11 +501,30 @@ fn derive_document_structure_inner(doc: &mut InternalDocument) -> DocumentStruct
         }
     }
 
+    let mut open_admonitions: Vec<OpenAdmonition> = Vec::new();
     for (elem_idx, &was_consumed) in consumed.iter().enumerate() {
         if was_consumed {
             continue;
         }
+        let admonition_depth = doc.elements[elem_idx].admonition_depth();
+        while let Some(admonition) = open_admonitions.pop_if(|open| admonition_depth <= open.depth) {
+            admonition.close(&mut ds, &mut stack);
+        }
         process_document_element(&mut ds, &mut stack, &mut elem_to_node, doc, elem_idx, &def_pairs);
+        let holds_blocks = doc.elements[elem_idx]
+            .attributes
+            .as_ref()
+            .is_some_and(|attributes| attributes.contains_key(ADMONITION_BLOCKS_ATTRIBUTE));
+        if let Some(node) = elem_to_node[elem_idx].filter(|_| holds_blocks) {
+            open_admonitions.push(OpenAdmonition {
+                depth: admonition_depth,
+                node,
+                outer_stack: std::mem::take(&mut stack),
+            });
+        }
+    }
+    while let Some(admonition) = open_admonitions.pop() {
+        admonition.close(&mut ds, &mut stack);
     }
 
     for rel in &doc.relationships {
@@ -537,7 +551,28 @@ fn derive_document_structure_inner(doc: &mut InternalDocument) -> DocumentStruct
     );
 
     ds.finalize_node_types();
-    ds
+    (ds, elem_to_node)
+}
+
+/// An admonition whose body is in the elements that follow it. The body is built on a stack of
+/// its own, so that nothing in it joins or closes a container outside the admonition.
+struct OpenAdmonition {
+    /// How many admonitions hold the admonition itself; its body is deeper.
+    depth: usize,
+    node: NodeIndex,
+    outer_stack: Vec<(u16, NodeIndex)>,
+}
+
+impl OpenAdmonition {
+    /// Make the body's top-level nodes children of the admonition and restore the outer stack.
+    fn close(self, ds: &mut DocumentStructure, stack: &mut Vec<(u16, NodeIndex)>) {
+        for index in self.node.0 + 1..ds.len() as u32 {
+            if ds.nodes[index as usize].parent.is_none() {
+                ds.add_child(self.node, NodeIndex(index));
+            }
+        }
+        *stack = self.outer_stack;
+    }
 }
 
 /// Close the nearest explicit container matching an end marker.
@@ -937,6 +972,7 @@ fn derive_content_and_mime_type(
 /// `doc.pre_rendered_content` instead of re-rendering. `None` for `Plain`, since plain
 /// content is carried separately as `content`.
 fn compute_formatted_content_observed(
+    plugins: &crate::plugins::set::PluginSet,
     doc: &mut InternalDocument,
     output_format: &crate::core::config::OutputFormat,
     observer: &mut impl surfaces::DerivationObserver,
@@ -946,7 +982,7 @@ fn compute_formatted_content_observed(
 ) -> (Option<String>, Option<crate::rendering::PageSegments>) {
     // Taken before any renderer runs, so that no output publishes it. ~keep
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-    let withheld_picture_text = doc.metadata.additional.remove(WITHHELD_PICTURE_TEXT_KEY);
+    let withheld_picture_text = doc.withheld_picture_text.take();
     // A foreign-language extractor returns an `ExtractedDocument` with no element tree and often
     // no `metadata.output_format`. `From<ExtractedDocument>` stashes its content in
     // `pre_rendered_content`; without an element tree or a requested format to render from, that
@@ -960,6 +996,11 @@ fn compute_formatted_content_observed(
     }
     let (formatted_content, formatted_pages) = match output_format {
         crate::core::config::OutputFormat::Plain => (None, None),
+        // A registered renderer that has taken a built-in name serves that format too.
+        format if format.uses_replaced_renderer(plugins) => (
+            compute_registry_formatted_content(plugins, doc, format, observer, plain),
+            None,
+        ),
         crate::core::config::OutputFormat::Markdown => {
             if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown") {
                 let Some(text) = doc.pre_rendered_content.take() else {
@@ -1011,9 +1052,10 @@ fn compute_formatted_content_observed(
                 };
             (content, None)
         }
-        crate::core::config::OutputFormat::Custom(name) => {
-            (compute_custom_formatted_content(doc, name, observer, plain), None)
-        }
+        format @ crate::core::config::OutputFormat::Custom(_) => (
+            compute_registry_formatted_content(plugins, doc, format, observer, plain),
+            None,
+        ),
     };
     // No rendering means `content` is plain, which has the text of every picture. ~keep
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -1028,18 +1070,21 @@ fn compute_formatted_content_observed(
     (formatted_content, formatted_pages)
 }
 
-fn compute_custom_formatted_content(
+/// Render `doc` with the renderer of `plugins` registered under the name of `output_format`.
+fn compute_registry_formatted_content(
+    plugins: &crate::plugins::set::PluginSet,
     doc: &mut InternalDocument,
-    name: &str,
+    output_format: &crate::core::config::OutputFormat,
     observer: &mut impl surfaces::DerivationObserver,
     plain: &str,
 ) -> Option<String> {
+    let name = output_format.renderer_name()?;
     // A prior `clear_renderers()` call (e.g. by a sibling test, or any consumer
-    // resetting the plugin lifecycle) empties this global registry, including the
+    // resetting the plugin lifecycle) empties the registry, including the
     // built-ins. Self-heal before dispatch so a built-in reached only through
     // `Custom` (such as "dot") is never permanently lost. ~keep
-    crate::plugins::ensure_renderers_initialized();
-    let registry = crate::plugins::registry::get_renderer_registry();
+    crate::plugins::ensure_renderers_initialized(plugins);
+    let registry = plugins.renderers();
     let registry = registry.read();
     if observer.captures_verified_markup() && registry.renders_html(name) {
         let (rendered, verified) = crate::rendering::render_html_checked(doc, Some(plain));
@@ -1048,7 +1093,7 @@ fn compute_custom_formatted_content(
     }
     match registry.render(name, doc) {
         Ok(rendered) => {
-            if name == "html" {
+            if crate::core::config::OutputFormat::Html.renderer_name() == Some(name) {
                 observer.formatted_html(&rendered, false);
             }
             let written = registry.renders_markdown(name);
@@ -1059,23 +1104,23 @@ fn compute_custom_formatted_content(
             );
             if written {
                 observer.formatted_written();
-                if crate::plugins::registry::renders_from_markdown(name) {
+                if registry.renders_from_markdown(name) {
                     observer.formatted_binary();
                 }
             }
             Some(rendered)
         }
         Err(e) => {
-            tracing::warn!(renderer = %name, error = %e, "Custom renderer failed, falling back to plain");
+            tracing::warn!(renderer = %name, error = %e, "Renderer failed, falling back to plain");
             // #208: `tracing::warn!` is invisible to API/binding consumers — the
             // only channel they can observe is `processing_warnings`. Without
-            // this, a typo'd or unregistered custom format silently produced
-            // plain text with no way for the caller to detect the fallback. ~keep
+            // this, a failing or unregistered renderer silently produces plain
+            // text with no way for the caller to detect the fallback. ~keep
             crate::core::diagnostics::push_warning(
                 &mut doc.processing_warnings,
                 "output-format",
                 format!(
-                    "requested output format '{name}' has no registered renderer ({e}); \
+                    "requested output format '{name}' was not rendered ({e}); \
                      returned plain text instead"
                 ),
             );
@@ -1119,33 +1164,17 @@ fn derive_uris(doc: &mut InternalDocument) -> Option<Vec<crate::types::uri::Extr
 }
 
 /// `code_intelligence` is documented (types/extraction.rs) as carrying the full
-/// `tree_sitter_language_pack::ProcessResult` — metrics, structure, imports, exports,
-/// comments, docstrings, symbols, diagnostics, chunks and the hierarchical data tree.
-/// `extractors/code.rs` stashes that entire serialized result under
-/// `CODE_INTELLIGENCE_SCRATCH_KEY` in `metadata.additional` (the typed `CodeMetadata` on
-/// `Metadata::format` only carries `chunks`/`data`, so it has no room for the rest).
-/// Prefer that full payload; `.remove()` so it never leaks into the final
-/// `ExtractedDocument.metadata.additional` map. Fall back to serializing just
-/// `CodeMetadata` for documents that reach this point without going through
-/// `CodeExtractor` (e.g. synthetic `InternalDocument`s built by tests or other callers
-/// that set `FormatMetadata::Code` directly). ~keep
-#[cfg(feature = "tree-sitter")]
+/// `tree_sitter_language_pack::ProcessResult`, which `CodeExtractor` puts in
+/// `InternalDocument::code_intelligence` (the typed `CodeMetadata` on `Metadata::format` only
+/// carries `chunks`/`data`). Documents of code that reach this point without that payload, such
+/// as ones built by other callers, get the serialized `CodeMetadata`. ~keep
 fn derive_code_intelligence(doc: &mut InternalDocument) -> Option<serde_json::Value> {
-    let is_code_metadata = matches!(
-        doc.metadata.format.as_ref(),
-        Some(crate::types::metadata::FormatMetadata::Code(_))
-    );
-    let full_process_result = if is_code_metadata {
-        doc.metadata
-            .additional
-            .remove(crate::extractors::code::CODE_INTELLIGENCE_SCRATCH_KEY)
-    } else {
-        None
+    let Some(crate::types::metadata::FormatMetadata::Code(code_metadata)) = doc.metadata.format.as_ref() else {
+        return None;
     };
-    full_process_result.or_else(|| match doc.metadata.format.as_ref() {
-        Some(crate::types::metadata::FormatMetadata::Code(code_metadata)) => serde_json::to_value(code_metadata).ok(),
-        _ => None,
-    })
+    doc.code_intelligence
+        .take()
+        .or_else(|| serde_json::to_value(code_metadata).ok())
 }
 
 /// Derive a complete `ExtractedDocument` from an `InternalDocument`.
@@ -1164,7 +1193,22 @@ pub fn derive_extraction_result(
     include_document_structure: bool,
     output_format: crate::core::config::OutputFormat,
 ) -> ExtractedDocument {
-    derive(doc, include_document_structure, output_format, true, &mut ())
+    derive_extraction_result_in(
+        crate::plugins::set::default_plugin_set(),
+        doc,
+        include_document_structure,
+        output_format,
+    )
+}
+
+/// [`derive_extraction_result`] with the renderers of `plugins`.
+pub(crate) fn derive_extraction_result_in(
+    plugins: &crate::plugins::set::PluginSet,
+    doc: InternalDocument,
+    include_document_structure: bool,
+    output_format: crate::core::config::OutputFormat,
+) -> ExtractedDocument {
+    derive(plugins, doc, include_document_structure, output_format, true, &mut ())
 }
 
 #[cfg(all(test, feature = "redaction"))]
@@ -1176,12 +1220,16 @@ pub(crate) use surfaces::derive_with_surfaces;
 /// the renderer's output, not this `content`, so its pages are built as for every output
 /// that is not plain: from the text of their elements only. ~keep
 pub(crate) fn derive_renderer_input(doc: InternalDocument) -> ExtractedDocument {
-    derive(doc, true, crate::core::config::OutputFormat::Plain, false, &mut ())
+    // Plain output looks no renderer up.
+    let plugins = crate::plugins::set::default_plugin_set();
+    let plain = crate::core::config::OutputFormat::Plain;
+    derive(plugins, doc, true, plain, false, &mut ())
 }
 
 /// The derivation pipeline. `is_result` says that the caller gets this document: then its
 /// `content` is the output when no formatted content is rendered.
 fn derive(
+    plugins: &crate::plugins::set::PluginSet,
     mut doc: InternalDocument,
     include_document_structure: bool,
     output_format: crate::core::config::OutputFormat,
@@ -1207,7 +1255,7 @@ fn derive(
     }
     resolve_relationships(&mut doc);
     // Before the pages copy the tables. ~keep
-    crate::rendering::table_math::publish_cell_annotations(&mut doc);
+    crate::rendering::table_math::drop_invalid_cell_annotations(&mut doc.tables);
     align_header_flag_with_retained_grids(&mut doc);
 
     let page_of_element = if matches!(
@@ -1224,7 +1272,11 @@ fn derive(
     };
     let (content, mime_type, spans) = derive_content_and_mime_type(&mut doc, &output_format, observer);
     let plain_from_ir = spans.is_some();
+    // Before any later step can change the elements or `content`. ~keep
+    #[cfg(feature = "chunking")]
+    let mut plain_source_map = spans.as_ref().map(|spans| build_source_map(&doc, &content, spans));
     let (formatted_content, formatted_pages) = compute_formatted_content_observed(
+        plugins,
         &mut doc,
         &output_format,
         observer,
@@ -1232,12 +1284,23 @@ fn derive(
         &content,
         page_of_element.as_deref(),
     );
+    // Kept only when the plain ranges give pages too: an element without a page, or pages out of
+    // order, would give text to the wrong page. An adopted OCR document has no element pages. ~keep
+    #[cfg(feature = "chunking")]
+    if let Some(map) = plain_source_map.as_mut()
+        && map.page_boundaries(content.len()).is_some()
+        && let Some((formatted, segments)) = formatted_content.as_deref().zip(formatted_pages.as_ref())
+        && let Some(boundaries) = segments.page_boundaries(formatted.len())
+    {
+        map.set_formatted_pages(formatted, boundaries);
+    }
 
     // `content`, the plain rendering, is the output the caller gets exactly when the caller
     // gets this document and `formatted_content` is `None`: plain output, or a custom format
     // name with no renderer. The document for a registered renderer is not the caller's. ~keep
     let content_is_plain = is_result && formatted_content.is_none();
     let pages = derive_pages(
+        plugins,
         &mut doc,
         &content,
         &output_format,
@@ -1269,13 +1332,19 @@ fn derive(
     let formulas = derive_formulas(&mut doc);
 
     let document = if include_document_structure {
-        Some(derive_document_structure_inner(&mut doc))
+        let (structure, element_nodes) = derive_document_structure_with_nodes(&mut doc);
+        #[cfg(feature = "chunking")]
+        if let Some(map) = plain_source_map.as_mut() {
+            map.set_node_indices(&element_nodes);
+        }
+        #[cfg(not(feature = "chunking"))]
+        drop(element_nodes);
+        Some(structure)
     } else {
         None
     };
 
     let uris = derive_uris(&mut doc);
-    #[cfg(feature = "tree-sitter")]
     let code_intelligence = derive_code_intelligence(&mut doc);
 
     let images = if doc.images.is_empty() { None } else { Some(doc.images) };
@@ -1334,11 +1403,52 @@ fn derive(
         form_fields: std::mem::take(&mut doc.form_fields),
         ocr_page_failures: Some(std::mem::take(&mut doc.ocr_page_failures)).filter(|failures| !failures.is_empty()),
         formulas,
-        #[cfg(feature = "tree-sitter")]
         code_intelligence,
         formatted_content,
+        #[cfg(feature = "chunking")]
+        plain_source_map,
         ..Default::default()
     }
+}
+
+/// The byte ranges of `spans` in `content`, with each element's page and heading level.
+#[cfg(feature = "chunking")]
+fn build_source_map(
+    doc: &InternalDocument,
+    content: &str,
+    spans: &crate::rendering::ElementSpans,
+) -> crate::types::source_map::SourceMap {
+    // An adopted OCR document takes its pages from its OCR page marks, not from its elements. ~keep
+    let page_of_element = (!doc.adopted_ocr_document)
+        .then(|| pages::page_of_element_map(doc))
+        .flatten();
+    let source_spans = doc
+        .elements
+        .iter()
+        .zip(&spans.by_element)
+        .enumerate()
+        .filter_map(|(index, (element, span))| {
+            let (start, end) = (*span)?;
+            let text = content.get(start..end.min(content.len()))?;
+            let start = start + (text.len() - text.trim_start().len());
+            let trimmed_len = text.trim().len();
+            (trimmed_len > 0).then(|| crate::types::source_map::SourceSpan {
+                start,
+                end: start + trimmed_len,
+                element: index as u32,
+                page: page_of_element
+                    .as_ref()
+                    .and_then(|pages| pages.get(index).copied().flatten()),
+                heading_level: match element.kind {
+                    ElementKind::Title => Some(1),
+                    ElementKind::Heading { level } => Some(level),
+                    _ => None,
+                },
+                node_index: None,
+            })
+        })
+        .collect();
+    crate::types::source_map::SourceMap::new(content, spans.body_end, source_spans)
 }
 
 /// Map source format identifiers to MIME types.
@@ -1362,11 +1472,13 @@ fn source_format_to_mime_type(format: &str) -> &'static str {
         "pst" => "application/vnd.ms-outlook-pst",
         "rtf" => "application/rtf",
         "txt" | "text" => "text/plain",
-        "djot" => "text/djot",
+        "djot" => "text/x-djot",
         _ => "application/octet-stream",
     }
 }
 
+#[cfg(all(test, feature = "chunking"))]
+mod source_map_tests;
 #[cfg(test)]
 mod table_header_metadata_tests;
 #[cfg(test)]

@@ -168,6 +168,7 @@ fn table_hint_document_with_budget(
         crate::pdf::structure::types::PageLayoutResult {
             page_width_pts: 612.0,
             page_height_pts: 792.0,
+            page_origin_pts: (0.0, 0.0),
         };
         2
     ];
@@ -211,6 +212,126 @@ fn table_contents(document: &crate::types::internal::InternalDocument) -> Vec<(u
         .iter()
         .map(|table| (table.page_number, table.cells.clone(), crate::table_to_markdown(table)))
         .collect()
+}
+
+/// The table of one page whose MediaBox starts at `(origin_x, origin_y)`: segments and hint are in
+/// user space, as the text layer and the layout stage report them.
+#[cfg(feature = "layout-detection")]
+fn table_read_at_origin((origin_x, origin_y): (f32, f32)) -> (Vec<Vec<String>>, [f64; 4]) {
+    let rows = [
+        ["AA", "DD", "GG"],
+        ["BB", "EE", "HH"],
+        ["CC", "FF", "II"],
+        ["AB", "DE", "GH"],
+        ["BC", "EF", "HI"],
+    ];
+    let mut page = Vec::new();
+    for (row_index, row) in rows.iter().enumerate() {
+        let baseline_y = origin_y + 760.0 - row_index as f32 * 20.0;
+        for (column_index, cell) in row.iter().enumerate() {
+            let mut segment = seg(cell, origin_x + 50.0 + column_index as f32 * 200.0, 30.0);
+            segment.y = baseline_y;
+            segment.baseline_y = baseline_y;
+            page.push(segment);
+        }
+    }
+    let layout_hints = vec![vec![LayoutHint {
+        class_name: LayoutHintClass::Table,
+        confidence: 0.95,
+        left: origin_x,
+        bottom: origin_y + 660.0,
+        right: origin_x + 612.0,
+        top: origin_y + 780.0,
+    }]];
+    let layout_results = [crate::pdf::structure::types::PageLayoutResult {
+        page_width_pts: 612.0,
+        page_height_pts: 792.0,
+        page_origin_pts: (origin_x, origin_y),
+    }];
+    let document = build_document_structure(
+        vec![page],
+        SegmentStructureConfig {
+            k_clusters: 4,
+            tables: &[],
+            outline_entries: &[],
+            strip_repeating_text: false,
+            include_headers: true,
+            include_footers: true,
+            include_footnotes: true,
+            include_watermarks: true,
+            used_structure_tree: false,
+            ocr_text: false,
+            image_positions: &[],
+            images: None,
+            inject_placeholders: false,
+            layout_hints: Some(&layout_hints),
+            allow_single_column: true,
+            cancel_token: None,
+            layout_images: None,
+            layout_results: Some(&layout_results),
+            table_model: crate::core::config::layout::TableModel::Disabled,
+            table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
+            acceleration: None,
+            session_thread_budget: 0,
+            split_at_formula_regions: false,
+        },
+        NO_TABLE_MODELS,
+    )
+    .expect("structure extraction succeeds");
+    let [table] = document.tables.as_slice() else {
+        panic!("expected one table, got {}", document.tables.len());
+    };
+    let bbox = table.bounding_box.expect("a layout table has a box");
+    (table.cells.clone(), [bbox.x0, bbox.y0, bbox.x1, bbox.y1])
+}
+
+#[cfg(feature = "layout-detection")]
+#[test]
+fn a_table_is_read_the_same_on_a_page_whose_media_box_starts_off_the_origin() {
+    let (cells, [x0, y0, x1, y1]) = table_read_at_origin((0.0, 0.0));
+    assert_eq!(cells.len(), 5, "{cells:?}");
+    assert_eq!(cells[0], ["AA", "DD", "GG"]);
+
+    let (offset_cells, offset_bbox) = table_read_at_origin((0.0, 100.0));
+
+    assert_eq!(offset_cells, cells);
+    assert_eq!(offset_bbox, [x0, y0 + 100.0, x1, y1 + 100.0]);
+}
+
+/// A two-column block shaped like a letterhead, but below the top band of its page: its box in user
+/// space reaches into that band only because the MediaBox starts above zero.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn the_letterhead_check_measures_a_table_in_the_page_frame() {
+    let cells = [["Acme Health Plan", ""], ["", "North Region"]]
+        .iter()
+        .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+        .collect();
+    let mut tables = vec![crate::types::Table {
+        cells,
+        page_number: 1,
+        bounding_box: Some(crate::types::BoundingBox {
+            x0: 50.0,
+            y0: 560.0,
+            x1: 550.0,
+            y1: 600.0,
+        }),
+        ..Default::default()
+    }];
+    let results = [crate::pdf::structure::types::PageLayoutResult {
+        page_width_pts: 612.0,
+        page_height_pts: 792.0,
+        page_origin_pts: (0.0, 100.0),
+    }];
+
+    finish_layout_tables(&mut tables, &mut [], &[792.0], Some(&results));
+
+    let boxes: Vec<_> = tables
+        .iter()
+        .filter_map(|table| table.bounding_box)
+        .map(|bbox| [bbox.x0, bbox.y0, bbox.x1, bbox.y1])
+        .collect();
+    assert_eq!(boxes, [[50.0, 660.0, 550.0, 700.0]]);
 }
 
 #[cfg(feature = "layout-detection")]

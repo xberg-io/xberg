@@ -1,0 +1,21 @@
+{
+  "id": "clear_engine_caches",
+  "category": "engine_cache",
+  "description": "Drop the resident embedding, reranker, Whisper and PaddleOCR engines",
+  "docs": {
+    "topic": "plugin_api",
+    "title": "Drop resident model engines",
+    "description": "Drop the resident embedding, reranker, Whisper and PaddleOCR engines. GLiNER, Candle NER, tokenizer and Candle OCR engines are kept",
+    "side_effects": "safe"
+  },
+  "tags": [
+    "engine_cache",
+    "clear"
+  ],
+  "call": "clear_engine_caches",
+  "assertions": [
+    {
+      "type": "not_error"
+    }
+  ]
+}

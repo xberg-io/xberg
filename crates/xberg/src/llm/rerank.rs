@@ -2,14 +2,12 @@
 //!
 //! Sends `(query, documents)` to a provider-hosted rerank endpoint (e.g.
 //! Cohere `rerank-english-v3.0`, Jina, Voyage) and returns scored documents
-//! via the liter-llm client.
-//!
-
-#[cfg(feature = "reranker")]
-use liter_llm::{LlmClient, RerankDocument, RerankRequest};
+//! through the engine's LLM client.
 
 #[cfg(feature = "reranker")]
 use crate::core::config::LlmConfig;
+#[cfg(feature = "reranker")]
+use crate::engine::seams::RerankRequest;
 #[cfg(feature = "reranker")]
 use crate::reranking::RerankedDocument;
 
@@ -33,8 +31,10 @@ use crate::reranking::RerankedDocument;
 /// # Errors
 ///
 /// - `XbergError::Reranking` if the API call fails or returns unexpected data.
-/// - `XbergError::MissingDependency` if the liter-llm client cannot be created.
+/// - `XbergError::MissingDependency` if the default client cannot be created.
 ///
+/// `failure_kind()` on the error is `Transport`, `RateLimited`, `Rejected` or `Timeout` for a
+/// failed request and `Decode` for an unusable response.
 #[cfg(feature = "reranker")]
 pub(crate) async fn rerank_via_llm(
     query: &str,
@@ -46,34 +46,20 @@ pub(crate) async fn rerank_via_llm(
         return Ok((Vec::new(), None));
     }
 
-    let client = super::client::create_client(config)?;
+    let mut request = RerankRequest::new(query, documents.to_vec(), "reranking");
+    request.top_n = top_k;
 
-    let docs: Vec<RerankDocument> = documents.iter().map(|d| RerankDocument::Text(d.clone())).collect();
-
-    let request = RerankRequest {
-        model: super::client::request_model(config),
-        query: query.to_string(),
-        documents: docs,
-        top_n: top_k.map(|k| k as u32),
-        return_documents: Some(false),
-        extra_body: config.extra_body.clone(),
-    };
-
-    let response = client.rerank(request).await.map_err(|e| {
-        crate::XbergError::reranking_with_source(
-            format!("LLM rerank request failed (model={}): {e}", config.model),
-            super::provider_failure::ProviderCallFailure::new(e),
-        )
+    let (response, usage) = super::transport::rerank(config, request).await.map_err(|error| {
+        super::transport::rewrap_provider_error(error, |message, cause| {
+            crate::XbergError::reranking_with_source(
+                format!("LLM rerank request failed (model={}): {message}", config.model),
+                cause,
+            )
+        })
     })?;
 
-    let usage = extract_rerank_usage(&response, &config.model);
-
-    let mut results_raw = response.results;
-    results_raw.sort_by(|a, b| {
-        b.relevance_score
-            .partial_cmp(&a.relevance_score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let mut results_raw = response.scores;
+    results_raw.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
     if let Some(k) = top_k {
         results_raw.truncate(k);
@@ -81,19 +67,22 @@ pub(crate) async fn rerank_via_llm(
 
     let results: Vec<RerankedDocument> = results_raw
         .into_iter()
-        .map(|r| {
-            let index = r.index as usize;
+        .map(|(index, relevance)| {
+            let index = index as usize;
             let doc_text = documents.get(index).cloned().ok_or_else(|| {
-                crate::XbergError::reranking(format!(
+                let message = format!(
                     "LLM reranker returned out-of-range index {index} for a batch of {} documents \
                      (model={}). This is a provider bug.",
                     documents.len(),
                     config.model,
-                ))
+                );
+                let cause =
+                    crate::error::ClassifiedFailure::new(crate::error::FailureKind::Decode, message.clone(), None);
+                crate::XbergError::reranking_with_source(message, cause)
             })?;
             Ok(RerankedDocument {
                 index,
-                score: r.relevance_score as f32,
+                score: relevance as f32,
                 document: doc_text,
             })
         })
@@ -107,7 +96,10 @@ pub(crate) async fn rerank_via_llm(
 /// liter-llm's `RerankResponse` stores usage in `meta` as an opaque JSON value.
 /// We attempt a best-effort parse; failures produce `None` rather than an error.
 #[cfg(feature = "reranker")]
-fn extract_rerank_usage(response: &liter_llm::RerankResponse, model: &str) -> Option<crate::types::LlmUsage> {
+pub(crate) fn extract_rerank_usage(
+    response: &liter_llm::RerankResponse,
+    model: &str,
+) -> Option<crate::types::LlmUsage> {
     let (input_tokens, total_tokens) = response
         .meta
         .as_ref()
@@ -163,6 +155,26 @@ mod tests {
         let u = usage.unwrap();
         assert_eq!(u.input_tokens, Some(42_u64));
         assert_eq!(u.total_tokens, Some(42_u64));
+    }
+
+    #[tokio::test]
+    async fn rerank_async_uses_the_operation_client() {
+        use crate::core::config::{RerankerConfig, RerankerModelType};
+        use crate::llm::transport::scoped;
+        use crate::llm::transport::test_client::{RecordingClient, provider};
+
+        let client = RecordingClient::new("unused");
+        let (_server, llm) = provider("unused", 0).await;
+        let config = RerankerConfig {
+            model: RerankerModelType::Llm { llm: Box::new(llm) },
+            ..Default::default()
+        };
+        let call = crate::reranking::rerank_async("query".to_owned(), vec!["document".to_owned()], &config);
+
+        let results = scoped(client.slot(), call).await.expect("rerank succeeds");
+
+        assert!(results.is_empty(), "the client returns no scores");
+        assert_eq!(client.sources(), ["reranking"]);
     }
 
     #[tokio::test]

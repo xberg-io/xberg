@@ -57,7 +57,7 @@ impl OcrBackend for RevisionBackend {
         Ok(ExtractedDocument {
             content: format!(
                 "The model revision for this complete transcript is {}.",
-                self.revision(psm as u8, &config.effective_tesseract_language().join("+"))
+                self.revision(psm as u8, &config.tesseract_languages().join("+"))
             ),
             ..Default::default()
         })
@@ -117,23 +117,23 @@ async fn assert_primary_revision_misses(route: Route) {
     let (bytes, mime, extension) = source(false);
     let path = root.path().join(format!("source.{extension}"));
     std::fs::write(&path, &bytes).unwrap();
+    let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_cached_ocr_stand_in(
+        backend.clone(),
+    ));
     let engine = crate::engine::Engine::builder()
         .with_cache_backend(Arc::new(CountingCache::default()))
         .build();
-    crate::plugins::registry::with_test_ocr_backend(backend.clone(), async {
-        let first = Box::pin(read(route, &engine, &path, &bytes, mime, &config)).await;
-        assert_eq!(
-            first,
-            Box::pin(read(route, &engine, &path, &bytes, mime, &config)).await
-        );
-        assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
-        std::fs::write(&english, b"two, longer").unwrap();
-        let next = Box::pin(read(route, &engine, &path, &bytes, mime, &config)).await;
-        assert_ne!(first, next);
-        assert_eq!(next, Box::pin(read(route, &engine, &path, &bytes, mime, &config)).await);
-        assert_eq!(backend.calls.load(Ordering::SeqCst), 2);
-    })
-    .await;
+    let first = Box::pin(read(route, &engine, &path, &bytes, mime, &config)).await;
+    assert_eq!(
+        first,
+        Box::pin(read(route, &engine, &path, &bytes, mime, &config)).await
+    );
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
+    std::fs::write(&english, b"two, longer").unwrap();
+    let next = Box::pin(read(route, &engine, &path, &bytes, mime, &config)).await;
+    assert_ne!(first, next);
+    assert_eq!(next, Box::pin(read(route, &engine, &path, &bytes, mime, &config)).await);
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 2);
 }
 
 async fn stable_revision_case(route: Route, pdf: bool, psm: i32, pipeline: bool) {
@@ -155,35 +155,35 @@ async fn stable_revision_case(route: Route, pdf: bool, psm: i32, pipeline: bool)
     let language = if pipeline {
         "fra".to_owned()
     } else {
-        config.ocr.as_ref().unwrap().effective_tesseract_language().join("+")
+        config.ocr.as_ref().unwrap().tesseract_languages().join("+")
     };
     let (bytes, mime, extension) = source(pdf);
     let path = root.path().join(format!("source.{extension}"));
     std::fs::write(&path, &bytes).unwrap();
+    let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_cached_ocr_stand_in(
+        backend.clone(),
+    ));
     let engine = crate::engine::Engine::builder()
         .with_cache_backend(Arc::new(CountingCache::default()))
         .build();
-    crate::plugins::registry::with_test_ocr_backend(backend.clone(), async {
-        for (index, revision) in [b"revision one", b"revision two"].into_iter().enumerate() {
-            std::fs::write(&osd, revision).unwrap();
-            assert_eq!(std::fs::metadata(&osd).unwrap().len(), 12);
-            let expected = backend.revision(psm as u8, &language);
-            for _ in 0..2 {
-                let content = read(route, &engine, &path, &bytes, mime, &config).await;
-                assert!(
-                    content.contains(&expected),
-                    "PSM {psm}; revision {revision:?}; expected {expected}; observed {content}; backend calls {}",
-                    backend.calls.load(Ordering::SeqCst)
-                );
-                assert_eq!(
-                    backend.calls.load(Ordering::SeqCst),
-                    index + 1,
-                    "PSM {psm}; revision {revision:?} must miss once and then hit"
-                );
-            }
+    for (index, revision) in [b"revision one", b"revision two"].into_iter().enumerate() {
+        std::fs::write(&osd, revision).unwrap();
+        assert_eq!(std::fs::metadata(&osd).unwrap().len(), 12);
+        let expected = backend.revision(psm as u8, &language);
+        for _ in 0..2 {
+            let content = read(route, &engine, &path, &bytes, mime, &config).await;
+            assert!(
+                content.contains(&expected),
+                "PSM {psm}; revision {revision:?}; expected {expected}; observed {content}; backend calls {}",
+                backend.calls.load(Ordering::SeqCst)
+            );
+            assert_eq!(
+                backend.calls.load(Ordering::SeqCst),
+                index + 1,
+                "PSM {psm}; revision {revision:?} must miss once and then hit"
+            );
         }
-    })
-    .await;
+    }
 }
 
 async fn read(
@@ -254,22 +254,22 @@ async fn zero_mode_rejected_by_engine(batch: bool) {
         }),
         ..Default::default()
     };
+    let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_cached_ocr_stand_in(
+        backend.clone(),
+    ));
     let engine = crate::engine::Engine::builder().build();
-    crate::plugins::registry::with_test_ocr_backend(backend.clone(), async {
-        let input = ExtractInput::from_bytes(PDF.to_vec(), "application/pdf", None);
-        let result = if batch {
-            engine.extract_batch(vec![input], &config).await
-        } else {
-            engine.extract(input, &config).await
-        };
-        let error = result.expect_err("OSD-only mode must not become a public text extraction mode");
-        assert!(
-            error
-                .to_string()
-                .contains("PSM 0 is orientation and script detection (OSD) only")
-        );
-    })
-    .await;
+    let input = ExtractInput::from_bytes(PDF.to_vec(), "application/pdf", None);
+    let result = if batch {
+        engine.extract_batch(vec![input], &config).await
+    } else {
+        engine.extract(input, &config).await
+    };
+    let error = result.expect_err("OSD-only mode must not become a public text extraction mode");
+    assert!(
+        error
+            .to_string()
+            .contains("PSM 0 is orientation and script detection (OSD) only")
+    );
     assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
 }
 
@@ -305,8 +305,8 @@ fn revision_config(root: &std::path::Path, psm: i32, pipeline: bool) -> Extracti
         ocr.pipeline = Some(
             serde_json::from_value(serde_json::json!({
                 "stages": [{
-                    "backend": "tesseract", "language": ["eng"],
-                    "tesseract_config": {"psm": psm, "language": ["fra"]}
+                    "backend": "tesseract", "language": ["fra"],
+                    "tesseract_config": {"psm": psm}
                 }]
             }))
             .unwrap(),

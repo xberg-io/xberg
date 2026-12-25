@@ -198,8 +198,16 @@ pub struct DeepseekOCRVisionConfig {
     pub width: Width,
 }
 
+/// Highest number of tokens one page may generate, whatever `config.json` asks for.
+pub const MAX_NEW_TOKENS_LIMIT: usize = 4096;
+
 fn default_max_new_tokens() -> usize {
-    4096
+    MAX_NEW_TOKENS_LIMIT
+}
+
+/// The decode bound for a configured `max_new_tokens`, capped at [`MAX_NEW_TOKENS_LIMIT`].
+pub fn bounded_max_new_tokens(requested: usize) -> usize {
+    requested.min(MAX_NEW_TOKENS_LIMIT)
 }
 
 /// Complete DeepSeek-OCR model configuration.
@@ -212,7 +220,7 @@ fn default_max_new_tokens() -> usize {
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct DeepseekOCRConfig {
-    /// Upper bound on tokens generated for one page.
+    /// Upper bound on tokens generated for one page, capped at [`MAX_NEW_TOKENS_LIMIT`].
     ///
     /// ~keep: this was a bare `const` of 128 inside the decode loop, which truncated every
     /// dense page at roughly 400 to 650 characters and read as a model quality defect
@@ -279,4 +287,15 @@ pub struct DeepseekOCRConfig {
     pub v_head_dim: usize,
     /// Vocabulary size.
     pub vocab_size: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_max_new_tokens_is_capped() {
+        assert_eq!(bounded_max_new_tokens(usize::MAX), 4096);
+        assert_eq!(bounded_max_new_tokens(128), 128);
+    }
 }

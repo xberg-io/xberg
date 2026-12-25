@@ -81,7 +81,7 @@ fn budget_refused_run() -> FailedOcrRun {
 #[tokio::test]
 #[serial_test::serial]
 async fn the_gray_jpeg_render_recovery_admits_default_settings_without_an_ocr_section() {
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     let failed = budget_refused_run();
     let plain = bytes::Bytes::from_static(TALL_JPEG);
     let config = ExtractionConfig {
@@ -99,7 +99,7 @@ async fn the_gray_jpeg_render_recovery_admits_default_settings_without_an_ocr_se
 #[tokio::test]
 #[serial_test::serial]
 async fn the_gray_jpeg_render_recovery_reads_a_user_password_pdf_only_with_the_configured_password() {
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     let failed = budget_refused_run();
     let plain = bytes::Bytes::from_static(TALL_JPEG);
     let plain_text = try_gray_jpeg_render_recovery(Some(&plain), &config(None), &failed)
@@ -129,7 +129,7 @@ async fn the_gray_jpeg_render_recovery_reads_a_user_password_pdf_only_with_the_c
     let mut token = crate::cancellation::CancellationToken::new();
     token.pdf_page_limit = Some(1);
     let limited = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..config(None)
     };
     let limited_text = try_gray_jpeg_render_recovery(Some(&two_page), &limited, &failed)

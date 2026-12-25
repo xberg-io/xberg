@@ -230,12 +230,13 @@ def test_to_documents_without_chunking_yields_one_document_per_file(
     docs = pipeline.to_documents(paths)
 
     assert len(docs) == 2
-    ids = [doc_id for doc_id, _text, _tags in docs]
+    ids = [doc_id for doc_id, _data, _tags in docs]
     assert ids == paths
-    for _doc_id, text, tags in docs:
-        assert isinstance(text, str)
-        assert tags["source"] in paths
-        assert set(tags.keys()) == {"source", "mime_type", "title", "page_count"}
+    for _doc_id, data, tags in docs:
+        assert tags is None
+        assert isinstance(data["text"], str)
+        assert data["source"] in paths
+        assert set(data.keys()) == {"text", "source", "mime_type", "title", "page_count"}
 
 
 def test_to_documents_single_string_returns_flat_list(pipeline: XbergPipeline, sample_html_path: Path) -> None:
@@ -244,25 +245,26 @@ def test_to_documents_single_string_returns_flat_list(pipeline: XbergPipeline, s
     assert isinstance(docs, list)
     assert len(docs) == 1
     assert docs[0][0] == str(sample_html_path)
-    assert "Sample Document" in docs[0][1]
+    assert "Sample Document" in docs[0][1]["text"]
 
 
 def test_to_documents_with_chunking_splits_into_multiple_segments(
     sample_pdf_path: Path,
 ) -> None:
-    chunked = XbergPipeline(config=ExtractionConfig(chunking=ChunkingConfig(max_characters=200, overlap=20)))
+    chunked = XbergPipeline(config=ExtractionConfig(chunking=ChunkingConfig(max_size=200, overlap=20)))
 
     docs = chunked.to_documents(str(sample_pdf_path))
 
     # The three-page fixture yields many small chunks at 200 chars each. ~keep
     assert len(docs) > 1
-    first_id, first_text, first_tags = docs[0]
+    first_id, first_data, _tags = docs[0]
     assert first_id == f"{sample_pdf_path}#0"
-    assert len(first_text) > 0
-    assert first_tags["chunk_index"] == 0
-    assert first_tags["total_chunks"] == len(docs)
-    assert first_tags["source"] == str(sample_pdf_path)
-    assert set(first_tags.keys()) == {
+    assert len(first_data["text"]) > 0
+    assert first_data["chunk_index"] == 0
+    assert first_data["total_chunks"] == len(docs)
+    assert first_data["source"] == str(sample_pdf_path)
+    assert set(first_data.keys()) == {
+        "text",
         "source",
         "mime_type",
         "title",
@@ -276,12 +278,25 @@ def test_to_documents_with_chunking_splits_into_multiple_segments(
 
 
 def test_to_documents_chunk_ids_are_unique(sample_pdf_path: Path) -> None:
-    chunked = XbergPipeline(config=ExtractionConfig(chunking=ChunkingConfig(max_characters=200, overlap=20)))
+    chunked = XbergPipeline(config=ExtractionConfig(chunking=ChunkingConfig(max_size=200, overlap=20)))
 
     docs = chunked.to_documents(str(sample_pdf_path))
 
-    ids = [doc_id for doc_id, _text, _tags in docs]
+    ids = [doc_id for doc_id, _data, _tags in docs]
     assert len(ids) == len(set(ids))
+
+
+def test_to_documents_indexes_into_a_txtai_content_database(
+    pipeline: XbergPipeline,
+    sample_html_path: Path,
+) -> None:
+    txtai = pytest.importorskip("txtai")
+    embeddings = txtai.Embeddings(keyword=True, content=True)
+
+    embeddings.index(pipeline.to_documents(str(sample_html_path)))
+
+    rows = embeddings.search("select id, source, mime_type from txtai")
+    assert rows == [{"id": str(sample_html_path), "source": str(sample_html_path), "mime_type": "text/html"}]
 
 
 def test_to_documents_raises_on_missing_file(pipeline: XbergPipeline, tmp_path: Path) -> None:
@@ -340,3 +355,10 @@ def test_error_in_second_group_reports_index_in_full_input_list(
     assert errors[0].index == 35
     assert errors[0].source == str(missing)
     assert "input[35]" in str(exc_info.value)
+
+
+def test_sync_call_inside_a_running_event_loop(pipeline: XbergPipeline, sample_html_path: Path) -> None:
+    async def run() -> list[str]:
+        return [document_id for document_id, _data, _tags in pipeline.to_documents(str(sample_html_path))]
+
+    assert asyncio.run(run()) == [str(sample_html_path)]

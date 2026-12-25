@@ -281,7 +281,11 @@ fn source_numbers(
 }
 
 fn cancelled(config: &ExtractionConfig) -> bool {
-    config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+    config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .is_some_and(|token| token.is_cancelled())
 }
 
 struct Verification {
@@ -395,8 +399,16 @@ fn png_fits(source: &super::rendering::PageSource, allowance: usize) -> bool {
 }
 
 async fn recognize(work: Verification) -> Option<(Vec<Number>, Rect)> {
+    let permit = match super::page_permits::admit_proof_read(work.config.runtime.cancel_token.as_ref()).await {
+        Ok(permit) => permit,
+        Err(error) => {
+            tracing::warn!(%error, "Native numeric source verification was not admitted");
+            return None;
+        }
+    };
     let dispatcher = tracing::dispatcher::get_default(Clone::clone);
     let worker = crate::core::extractor::cacheability::blocking(move || {
+        let _permit = permit;
         tracing::dispatcher::with_default(&dispatcher, || verify_page(work))
     });
     match tokio::task::spawn_blocking(worker).await {
@@ -434,11 +446,9 @@ fn eligible(config: &ExtractionConfig, index: usize) -> bool {
             crate::OutputFormat::Plain | crate::OutputFormat::Markdown
         )
         && config.ocr.as_ref().is_some_and(|ocr| {
-            ocr.effective_tesseract_language()
-                .iter()
-                .map(String::as_str)
-                .eq(["eng"])
+            ocr.tesseract_languages().iter().map(String::as_str).eq(["eng"])
                 && ocr.tesseract_config.is_none()
+                && ocr.preprocessing.is_none()
                 && ocr.element_config.is_none()
                 && !ocr.has_tuning_backend_options()
                 && ocr.vlm_fallback == crate::core::config::VlmFallbackPolicy::Disabled
@@ -448,7 +458,7 @@ fn eligible(config: &ExtractionConfig, index: usize) -> bool {
 fn model_directory(config: &ExtractionConfig) -> Option<String> {
     let ocr = config.ocr.as_ref()?;
     let directory = existing_tessdata_dir_for(
-        &ocr.effective_tesseract_language(),
+        &ocr.tesseract_languages(),
         ocr.tessdata_path.as_deref(),
         &TessdataEnv::from_process().for_model(config.effective_tessdata_model()),
     )?;
@@ -628,7 +638,7 @@ fn verify_source_holding(
     let budget = CropBudget {
         limits: &limits,
         retained,
-        cancel_token: config.cancel_token.as_ref(),
+        cancel_token: config.runtime.cancel_token.as_ref(),
     };
     let numbers = verify_numbers(proof, &raster, processor, &mut recognition, &budget, (config, run))?;
     if cancelled(config) {

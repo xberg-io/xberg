@@ -34,7 +34,6 @@ use crate::object::Object;
 
 mod aes;
 mod algorithms;
-mod certificate;
 mod handler;
 pub mod permissions;
 // `pub(crate)` so the `crypto::RustCryptoProvider::SymmetricCipher`
@@ -44,41 +43,17 @@ pub mod permissions;
 // `provider.rc4() → rc4_crypt → provider.rc4()` cycle). RC4 is
 // required by PDF Standard Security Handler R≤4 (ISO 32000-1 §7.6.3). ~keep
 pub(crate) mod rc4;
-mod write_handler;
 
 pub use algorithms::{compute_encryption_key, compute_owner_password_hash, compute_user_password_hash};
-pub use certificate::{
-    CertEncryptDict, CertSubFilter, CertificateEncryption, CertificateEncryptionHandler, KeyTransportAlgorithm,
-    RecipientInfo, RecipientPermissions,
-};
 pub use handler::EncryptionHandler;
 pub use permissions::PdfPermissions;
-pub use write_handler::EncryptionWriteHandler;
 
-/// A fresh MD5 hasher for the ISO 32000-1 §7.6.3 Standard-Security-
-/// Handler password key-derivation, obtained through the active
-/// [`crate::crypto`] provider (#230 Phase C).
-///
-/// Routing the *primitive* through the provider — not just the
-/// operation gate in [`handler::EncryptionHandler::new`] /
-/// [`write_handler`] — lets a `strict`/`fips-strict`
-/// `SecurityPolicy` (or a FIPS provider) deny weak-crypto key
-/// derivation at the boundary it actually happens, closing the
-/// "operation-gated but primitive-ungated" gap (feature-230 §3.5 risk
-/// table). Under the default `compat` policy the returned hasher is
-/// the same `md5::Md5`, so every existing encrypted PDF still decrypts
-/// and newly written ones are **byte-for-byte unchanged**.
-///
-/// The *non-security* opaque MD5 uses — the file identifier
-/// ([`generate_file_id`]) and the embedded-file `/CheckSum`
-/// (`writer::embedded_files`) — are deliberately **not** routed here:
-/// they are not security decisions, and `AlgorithmUse` has no
-/// non-security variant, so gating them would make a strict policy
-/// refuse to write otherwise-compliant AES-256 documents. They remain
-/// direct `md5` calls (feature-230 §2.2).
+/// A fresh MD5 hasher for the ISO 32000-1 §7.6.3 Standard-Security-Handler
+/// password key derivation, obtained through the active [`crate::crypto`]
+/// provider so a provider that refuses MD5 refuses it here too.
 ///
 /// # Errors
-/// Maps the provider/policy denial
+/// Maps the provider denial
 /// ([`crate::crypto::Error::AlgorithmNotPermitted`]) to a clear
 /// [`Error::InvalidPdf`], consistent with the existing R≤4 / legacy
 /// rejection messages in this module.
@@ -315,7 +290,7 @@ impl EncryptDict {
                         Ok(Algorithm::Aes128)
                     }
                     Some(other) => {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             revision = self.revision,
                             cfm = other,
                             "unknown crypt filter method; falling back to AES-128"
@@ -328,11 +303,11 @@ impl EncryptDict {
             (5, 5) | (5, 6) => Ok(Algorithm::Aes256),
             // Lenient: V determines algorithm, R may be non-standard ~keep
             (1, r) => {
-                tracing::warn!(revision = r, "non-standard encryption V=1; using RC4-40");
+                crate::diagnostics::diag_warn!(revision = r, "non-standard encryption V=1; using RC4-40");
                 Ok(Algorithm::RC4_40)
             }
             (2, r) => {
-                tracing::warn!(revision = r, "non-standard encryption V=2; using RC4-128");
+                crate::diagnostics::diag_warn!(revision = r, "non-standard encryption V=2; using RC4-128");
                 Ok(Algorithm::Rc4_128)
             }
             _ => Err(Error::Unsupported(format!(
@@ -563,40 +538,19 @@ impl EncryptDictBuilder {
     }
 }
 
-/// Refuse to write a dictionary of `revision` when the crypto provider or policy forbids it.
+/// Refuse to write a dictionary of `revision` when the crypto provider forbids it.
 fn ensure_revision_writable(revision: u32) -> Result<()> {
     // Revision 0 is no encryption, and R≥5 uses neither MD5 nor RC4. ~keep
     if revision == 0 || revision > 4 {
         return Ok(());
     }
 
-    // FIPS gate: the FIPS-validated `AwsLcProvider`
-    // refuses MD5 / RC4 entirely, so writing an R≤4 dict under it
-    // would produce ciphertext that the same provider can't read
-    // back. Reject up front with a clear error rather than letting
-    // the deeper RC4 path return AlgorithmNotPermitted. ~keep
     if !crate::crypto::active().is_legacy_allowed() {
         return Err(crate::Error::InvalidPdf(format!(
             "active CryptoProvider '{}' rejects PDF Standard Security R={} \
              (R≤4 requires MD5 + RC4; FIPS 140-3 forbids both). \
-             Use Algorithm::Aes256 (R=6) or build xberg-native-pdf \
-             without the 'fips' feature.",
+             Use Algorithm::Aes256 (R=6).",
             crate::crypto::active().name(),
-            revision
-        )));
-    }
-
-    // Runtime crypto-governance policy (#230). No-op under the
-    // default `compat` policy (byte-stable); `strict`/`fips-strict`
-    // forbid *writing* legacy R≤4 (it fundamentally needs the MD5
-    // KDF, ISO 32000-1 §7.6.3) while still allowing legacy reads. ~keep
-    crate::crypto::record_algorithm_use(crate::crypto::AlgorithmId::HashMd5);
-    if !crate::crypto::active_policy().allows(crate::crypto::AlgorithmId::HashMd5, crate::crypto::AlgorithmUse::Write) {
-        return Err(crate::Error::InvalidPdf(format!(
-            "active crypto SecurityPolicy (mode={}) forbids writing PDF \
-             Standard Security R={} (R≤4 requires MD5; denied for write). \
-             Use Algorithm::Aes256 (R=6) or set a 'compat' crypto policy.",
-            crate::crypto::active_policy().mode().token(),
             revision
         )));
     }
@@ -665,58 +619,6 @@ impl Permissions {
     pub fn can_print_high_quality(&self) -> bool {
         self.decoded().print_high_res
     }
-}
-
-/// Generate a unique file ID for the PDF.
-///
-/// PDF Spec: Section 14.4 - File Identifiers
-///
-/// The file identifier array contains two strings:
-/// - First string: A permanent identifier based on file contents at creation
-/// - Second string: A changing identifier updated each time the file is saved
-///
-/// This function generates both strings as the same value (for new PDFs).
-/// For incremental updates, the first ID should be preserved.
-///
-/// # Returns
-///
-/// A tuple of (permanent_id, changing_id) as 16-byte vectors
-pub fn generate_file_id() -> (Vec<u8>, Vec<u8>) {
-    let uuid = uuid::Uuid::new_v4();
-    let uuid_bytes = uuid.as_bytes();
-
-    // SystemTime::now() is not available on wasm32-unknown-unknown.
-    // The UUID v4 already provides sufficient entropy for a unique opaque
-    // file identifier (ISO 32000-1 §14.4), so we skip the time contribution
-    // on that target. ~keep
-    #[cfg(not(target_arch = "wasm32"))]
-    let now_bytes: Option<[u8; 16]> = {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        Some(now.as_nanos().to_le_bytes())
-    };
-    #[cfg(target_arch = "wasm32")]
-    let now_bytes: Option<[u8; 16]> = None;
-
-    // PDF spec (ISO 32000-1 §14.4) specifies MD5 for the file identifier.
-    // #230 Phase C: intentionally a *direct* MD5 — the file identifier
-    // is a non-security opaque tag, not a key-derivation. It is NOT
-    // routed through `md5_kdf_hasher` (see that fn's docs): doing so
-    // would let a strict policy refuse to write an otherwise-compliant
-    // AES-256 document, and `AlgorithmUse` has no non-security variant. ~keep
-    let id = {
-        use md5::{Digest, Md5};
-        let mut h = Md5::new();
-        h.update(uuid_bytes);
-        if let Some(b) = now_bytes {
-            h.update(b);
-        }
-        h.finalize().to_vec()
-    };
-
-    // For new PDFs, both IDs are the same ~keep
-    (id.clone(), id)
 }
 
 #[cfg(test)]

@@ -59,7 +59,7 @@ fn test_cli_force_ocr_flag_parsing() {
     let config: ExtractionConfig = serde_json::from_str(config_str).expect("Failed to deserialize force_ocr config");
 
     assert!(config.ocr_mode.forces_all(), "force_ocr should be true");
-    assert!(config.use_cache, "use_cache should still be true by default");
+    assert!(!config.use_cache, "use_cache should still be false by default");
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn test_cli_empty_config_uses_defaults() {
 
     let config: ExtractionConfig = serde_json::from_str(config_str).expect("Failed to deserialize empty config");
 
-    assert!(config.use_cache, "Default use_cache should be true");
+    assert!(!config.use_cache, "Default use_cache should be false");
     assert!(
         config.enable_quality_processing,
         "Default enable_quality_processing should be true"

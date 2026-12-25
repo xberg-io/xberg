@@ -14,6 +14,7 @@ documentation = "https://docs.rs/xberg-native-pdf"
 readme = "README.md"
 keywords = ["pdf", "text-extraction", "pdf-parser", "pdf-rendering", "document-parser"]
 categories = ["parsing", "text-processing"]
+autotests = false
 include = [
   "/src/**",
   "/Cargo.toml",
@@ -22,7 +23,6 @@ include = [
   "/README*",
   "/ATTRIBUTIONS.md",
   "!/src/annotation_types/tests.rs",
-  "!/src/crypto/policy/tests.rs",
   "!/src/document/ink_dict_extractor_tests.rs",
   "!/src/document/open_signals_tests.rs",
   "!/src/document/tests/**",
@@ -94,7 +94,6 @@ harfrust = "0.16"
 hayro-jbig2 = { version = "0.5", default-features = false }
 hayro-jpeg2000 = { version = "0.6.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
-jiff = "1"
 jpeg-decoder = { version = "0.3.2", default-features = false }                            # rayon is enabled per target below ~keep
 md-5 = "0.11"
 memchr = "2"
@@ -119,15 +118,12 @@ tracing = "0.1"
 unicode-bidi = { version = "0.3", default-features = false, features = ["hardcoded-data"] }
 unicode-normalization = "0.1"
 unicode-script = "0.5"
-uuid = { version = "1.29", features = ["v4", "js"] }
 weezl = "0.2"
 zeroize = "1"
 zune-jpeg = "0.5.15"
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
-# `Timestamp::now()` panics on wasm32-unknown-unknown without the `js` clock source (cbom_json). ~keep
-jiff = { version = "1", features = ["js"] }
 
 # jpeg-decoder's default thread-per-component worker queues full-resolution coefficient rows without a
 # bound; its rayon worker converts each row as it is read. Reduced JPEG decoding relies on that. The
@@ -150,9 +146,114 @@ xberg-child-test = { workspace = true }
 name = "text_extraction"
 harness = false
 
+# `autotests = false`: a new test file runs only as a module of one of these groups or with its own entry. A test that
+# installs a global allocator, sets process-wide state, captures log events or is selected by name in CI stays alone. ~keep
+[[test]]
+name = "extraction"
+path = "tests/extraction/main.rs"
+
+[[test]]
+name = "parsing"
+path = "tests/parsing/main.rs"
+
+[[test]]
+name = "rendering"
+path = "tests/rendering/main.rs"
+
+[[test]]
+name = "security"
+path = "tests/security/main.rs"
+
+[[test]]
+name = "annotation_appearance_normal"
+
+[[test]]
+name = "extraction_api_regression"
+
+[[test]]
+name = "flate_bomb_early_abort"
+
+[[test]]
+name = "font_source"
+
+[[test]]
+name = "gh1795_differences_encoding_dict_warning"
+
+[[test]]
+name = "gh1798_page_tree_walk_warning"
+
+[[test]]
+name = "gh1900_jpx_dict_size_disagrees_with_codestream"
+
+[[test]]
+name = "global_font_cache"
+
+[[test]]
+name = "glyph_allocation_count_3888"
+
+[[test]]
+name = "glyph_fallback_allocation_4181"
+
+[[test]]
+name = "icc_document_cache_3886"
+
 [[test]]
 name = "image_budget_peak"
 required-features = ["budget-probe"]
+
+[[test]]
+name = "image_copy_removals_3887"
+
+[[test]]
+name = "own_colour_sidecar_mirror_peak"
+
+[[test]]
+name = "render_moves_raster_3887"
+
+[[test]]
+name = "resource_limits"
+
+[[test]]
+name = "save_raw_borrows_raster_3887"
+
+[[test]]
+name = "span_gap_split_allocation_5036"
+
+[[test]]
+name = "supported_surface"
+
+[[test]]
+name = "symbol_marker_extractor_owned"
+
+[[test]]
+name = "test_decoder_characterization"
+
+[[test]]
+name = "test_extraction_determinism"
+
+[[test]]
+name = "test_font_cache_cross_document"
+
+[[test]]
+name = "test_glyph_drop_reporting"
+
+[[test]]
+name = "test_path_dash_pattern"
+
+[[test]]
+name = "test_render_output_intent"
+
+[[test]]
+name = "test_render_resolution_pipeline_qa_wave5"
+
+[[test]]
+name = "test_signed_pdf_opens_and_renders"
+
+[[test]]
+name = "test_tagged_table_across_pages_is_held_once"
+
+[[test]]
+name = "test_type3_flipped_matrix_render"
 
 [lints]
 workspace = true

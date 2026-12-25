@@ -76,10 +76,8 @@ async fn replay(pdf: &[u8], position_control: bool, invisible_control: bool) {
                 min_level: OcrElementLevel::Word,
                 ..Default::default()
             }),
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()

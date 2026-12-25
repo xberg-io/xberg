@@ -192,18 +192,18 @@ pub(crate) fn eligible(config: &ExtractionConfig) -> bool {
                 && pdf.hierarchy.is_none()
                 && !pdf.has_nonzero_raw_margins()
         })
-        && config.ocr.as_ref().is_some_and(eligible_tesseract)
+        && config
+            .ocr
+            .as_ref()
+            .is_some_and(|ocr| eligible_tesseract(config.plugins(), ocr))
 }
 
-fn eligible_tesseract(ocr: &OcrConfig) -> bool {
-    ocr.backend == "tesseract"
-        && ocr.effective_tesseract_language() == ["eng"]
+fn eligible_tesseract(plugins: &crate::plugins::set::PluginSet, ocr: &OcrConfig) -> bool {
+    crate::plugins::registry::uses_stock_tesseract_profile(plugins, &ocr.backend)
+        && ocr.tesseract_languages() == ["eng"]
         && ocr.element_config.is_none()
         && certified_psm(ocr.tesseract_config.as_ref()).is_some()
-        && ocr
-            .tesseract_config
-            .as_ref()
-            .is_none_or(|config| config.preprocessing.is_none())
+        && ocr.preprocessing.is_none()
         && !ocr.has_tuning_backend_options()
         && ocr.pipeline.is_none()
         && ocr.quality_thresholds.is_none()
@@ -225,7 +225,7 @@ fn certified_psm(config: Option<&TesseractConfig>) -> Option<i32> {
 
 /// The config's backend, resolved once, when it is the built-in Tesseract backend.
 pub(crate) fn stock_backend(config: &ExtractionConfig) -> Option<super::ResolvedOcrBackend> {
-    let backend = super::resolve_ocr_backend(config.ocr.as_ref()?);
+    let backend = super::resolve_ocr_backend(config.plugins(), config.ocr.as_ref()?);
     backend.is_builtin_tesseract().then_some(backend)
 }
 
@@ -238,7 +238,7 @@ pub(crate) async fn process(
     word_boxes: &mut super::WordBoxes,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<(ExtractedImage, Option<String>)> {
-    check_cancelled(config.cancel_token.as_ref())?;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
     let mut images = [image];
     let task =
@@ -264,7 +264,7 @@ pub(crate) async fn process(
         async move { backend.process_image(&bytes, primary_config).await }
     };
     let mut primary = reads.first(page, read).await;
-    check_cancelled(config.cancel_token.as_ref())?;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     let addition = if let Ok(primary) = &primary {
         Box::pin(retry(
             &placement,
@@ -273,6 +273,7 @@ pub(crate) async fn process(
             primary,
             native,
             config,
+            warnings,
         ))
         .await?
     } else {
@@ -294,8 +295,9 @@ pub(crate) async fn recover_addition(
     backend: &super::ResolvedOcrBackend,
     config: &ExtractionConfig,
     native: &str,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<Option<String>> {
-    check_cancelled(config.cancel_token.as_ref())?;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
     let mut retry_config = ocr.clone();
     if let Some(limits) = config.security_limits.clone() {
@@ -304,7 +306,16 @@ pub(crate) async fn recover_addition(
     retry_config.inherit_output_format(&config.output_format);
     retry_config.element_config = Some(super::word_elements());
     let backend = backend.backend()?;
-    retry(placement, backend.as_ref(), retry_config, primary, native, config).await
+    retry(
+        placement,
+        backend.as_ref(),
+        retry_config,
+        primary,
+        native,
+        config,
+        warnings,
+    )
+    .await
 }
 
 async fn retry(
@@ -314,6 +325,7 @@ async fn retry(
     primary: &crate::types::ExtractedDocument,
     native: &str,
     extraction: &ExtractionConfig,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<Option<String>> {
     let Some(psm) = certified_psm(config.tesseract_config.as_ref()) else {
         return Ok(None);
@@ -322,15 +334,14 @@ async fn retry(
         return Ok(None);
     }
     config.backend_options = Some(serde_json::json!({"source_dpi": placement.dpi, "use_cache": false}));
+    config.call_context = Default::default();
     // The panel's faint line survives at a size Tesseract can lay out only with a local
     // threshold: at the 300 DPI default the exact words read at 0.839 line confidence, and
     // with no binarization the grey ink reads as "Relsy" at 0.758. Contrast enhancement
     // (background normalization and sharpening) plus Otsu at the recovery density reads the
     // line exactly at 0.938. ~keep
-    config
-        .tesseract_config
-        .get_or_insert_with(TesseractConfig::default)
-        .preprocessing = Some(ImagePreprocessingConfig {
+    config.tesseract_config.get_or_insert_with(TesseractConfig::default);
+    config.preprocessing = Some(ImagePreprocessingConfig {
         target_dpi: RECOVERY_DPI,
         deskew: false,
         contrast_enhance: true,
@@ -339,12 +350,16 @@ async fn retry(
     let limits = config.security_limits.clone().unwrap_or_default();
     let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&placement.bytes, &limits);
     let result = backend.process_image(&bytes, &config).await;
-    check_cancelled(extraction.cancel_token.as_ref())?;
+    check_cancelled(extraction.runtime.cancel_token.as_ref())?;
     match result {
         Ok(result) => Ok(occurrences::insert(primary, &result, placement, native, psm)),
-        Err(error) => {
+        Err(crate::XbergError::Cancelled) => {
             crate::core::extractor::cacheability::invalidate_current();
+            Ok(None)
+        }
+        Err(error) => {
             tracing::debug!(%error, "optional embedded image line OCR failed");
+            crate::extractors::image::optional_read_failed(warnings, "embedded line", &error);
             Ok(None)
         }
     }
@@ -502,9 +517,9 @@ mod tests {
             ocr: Some(OcrConfig {
                 tesseract_config: Some(crate::types::TesseractConfig {
                     psm: Some(6),
-                    use_cache: false,
                     ..Default::default()
                 }),
+                backend_options: Some(serde_json::json!({ "use_cache": false })),
                 ..Default::default()
             }),
             ..Default::default()
@@ -644,10 +659,73 @@ mod tests {
             &primary,
             "",
             &ExtractionConfig::default(),
+            &mut Vec::new(),
         )
         .await
         .expect("retry read");
 
         assert_eq!(*backend.seen.lock().unwrap(), [flattened_pixels()]);
+    }
+
+    struct FailingLineBackend;
+
+    impl crate::plugins::Plugin for FailingLineBackend {
+        fn name(&self) -> &str {
+            "failing-line-test-backend"
+        }
+
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for FailingLineBackend {
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            Err(crate::XbergError::Ocr {
+                message: "line read failed".to_string(),
+                source: None,
+            })
+        }
+
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+
+        fn backend_type(&self) -> crate::plugins::OcrBackendType {
+            crate::plugins::OcrBackendType::Custom
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_optional_retry_of_an_embedded_line_is_warned_about() {
+        let mut warnings = Vec::new();
+
+        let addition = retry(
+            &shaped_placement(),
+            &FailingLineBackend,
+            OcrConfig::default(),
+            &two_line_primary(),
+            "",
+            &ExtractionConfig::default(),
+            &mut warnings,
+        )
+        .await
+        .expect("a failed line read keeps the first read");
+
+        assert_eq!(addition, None);
+        let messages: Vec<&str> = warnings.iter().map(|warning| warning.message.as_ref()).collect();
+        assert_eq!(
+            messages,
+            ["Optional OCR retry (embedded line) failed (ocr); kept the first read."]
+        );
     }
 }

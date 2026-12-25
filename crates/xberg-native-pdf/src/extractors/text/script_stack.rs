@@ -688,6 +688,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
     #[should_panic(expected = "sorted by x")]
     fn should_refuse_members_that_are_not_sorted_by_x() {
         let base = span("R", 100.0, 100.0, 7.0, 10.0);

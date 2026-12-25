@@ -1,4 +1,5 @@
 use super::*;
+use crate::types::metadata::format_json;
 
 const IFC_SAMPLE: &str = "ISO-10303-21;
 HEADER;
@@ -69,11 +70,33 @@ fn warning_messages(doc: &InternalDocument) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn header_time_stamp_is_reported_as_rfc3339_or_kept_as_source_text() {
+    let cases = [
+        ("2026-01-02T03:04:05+01:00", Some("2026-01-02T03:04:05+01:00"), None),
+        ("2026-01-02", Some("2026-01-02T00:00:00Z"), None),
+        ("unknown", None, Some("unknown")),
+    ];
+    for (stamp, created_at, source_date) in cases {
+        let content = IFC_SAMPLE.replace("2026-01-02T03:04:05", stamp);
+        let doc = extract(content.as_bytes(), IFC_MIME_TYPE).await.unwrap();
+        assert_eq!(doc.metadata.created_at.as_deref(), created_at, "{stamp}");
+        assert_eq!(
+            doc.metadata
+                .additional
+                .get("source_date")
+                .and_then(serde_json::Value::as_str),
+            source_date,
+            "{stamp}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn ifc_header_names_units_and_property_sets_are_read() {
     let doc = extract(IFC_SAMPLE.as_bytes(), IFC_MIME_TYPE).await.unwrap();
     assert_eq!(doc.metadata.title.as_deref(), Some("Demo House"));
     assert_eq!(doc.metadata.authors, Some(vec!["Ada Lovelace".to_string()]));
-    assert_eq!(doc.metadata.created_at.as_deref(), Some("2026-01-02T03:04:05"));
+    assert_eq!(doc.metadata.created_at.as_deref(), Some("2026-01-02T03:04:05Z"));
 
     let spatial = table_starting_with(&doc, "Type");
     assert_eq!(spatial[1], ["IFCPROJECT", "Demo House", ""]);
@@ -89,7 +112,8 @@ async fn ifc_header_names_units_and_property_sets_are_read() {
     assert_eq!(properties[2][2..], ["IsExternal", "true"]);
     assert_eq!(properties[3][2..], ["Width", "200.5"]);
 
-    let summary = &doc.metadata.additional["ifc_summary"];
+    let summary = &format_json(&doc.metadata);
+    assert_eq!(summary["format_type"], "ifc");
     assert_eq!(summary["schemas"][0], "IFC4");
     assert_eq!(summary["units"][0], "LENGTHUNIT: MILLIMETRE");
     assert_eq!(summary["element_count"], 2);
@@ -107,7 +131,8 @@ async fn step_products_and_assemblies_are_read() {
     assert_eq!(products[2][..2], ["#2", "Bolt $5"]);
     let assemblies = table_starting_with(&doc, "Relation");
     assert_eq!(assemblies[1], ["Bolt in bracket", "Bracket", "Bolt $5"]);
-    let summary = &doc.metadata.additional["step_summary"];
+    let summary = &format_json(&doc.metadata);
+    assert_eq!(summary["format_type"], "step");
     assert_eq!(summary["product_count"], 2);
     assert_eq!(summary["assembly_count"], 1);
     assert!(warning_messages(&doc).is_empty(), "{:?}", warning_messages(&doc));

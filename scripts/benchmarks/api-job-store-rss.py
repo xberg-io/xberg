@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Peak and settled RSS of `xberg serve` after many async image jobs, and GET /jobs/{id} latency.
+"""Peak and settled RSS of `xberg serve` after many async image jobs, and GET /v2/jobs/{id} latency.
 
 usage: api-job-store-rss.py XBERG_BINARY IMAGE [IMAGE...] [--jobs 200] [--polls 20] [--port 8765]
 
-Starts the server, submits --jobs POST /extract-async requests (cycling through the images),
+Starts the server, submits --jobs POST /v2/extract-async requests (cycling through the images),
 waits for every job to complete, then reads each job --polls times. Prints the server RSS before
 the first submission, after the jobs finished and after the reads, and the GET p50/p95. Run it
 with nothing else compiling. The binary needs the `api` feature.
@@ -63,7 +63,7 @@ JOB_RETENTION_BUDGET_SECONDS = 240
 def submit(port: int, path: Path) -> str:
     body, content_type = multipart(path)
     while True:
-        status, reply = request_json(port, "/extract-async", body, content_type)
+        status, reply = request_json(port, "/v2/extract-async", body, content_type)
         if status != TOO_MANY_REQUESTS:
             return reply["job_id"]
         # The server bounds the pending and running jobs; wait for a slot.
@@ -72,7 +72,7 @@ def submit(port: int, path: Path) -> str:
 
 def wait_for(port: int, job_id: str) -> str:
     while True:
-        state = request_json(port, f"/jobs/{job_id}")[1]["state"]
+        state = request_json(port, f"/v2/jobs/{job_id}")[1]["state"]
         if state in TERMINAL_STATES:
             return state
         time.sleep(0.1)
@@ -135,7 +135,7 @@ def main() -> int:
         for job_id in job_ids:
             for _ in range(args.polls):
                 started = time.perf_counter()
-                reply = request_json(args.port, f"/jobs/{job_id}")[1]
+                reply = request_json(args.port, f"/v2/jobs/{job_id}")[1]
                 latencies_ms.append((time.perf_counter() - started) * 1000)
                 if reply.get("result") is None:
                     print(f"job {job_id} lost its result", file=sys.stderr)

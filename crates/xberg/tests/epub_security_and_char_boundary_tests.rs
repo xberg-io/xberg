@@ -154,26 +154,15 @@ fn patch_central_directory_uncompressed_size(buffer: &mut [u8], filename: &str, 
     panic!("could not locate a central directory record for '{filename}' to patch");
 }
 
-/// A link annotation whose recorded byte offsets no longer align with a character
-/// boundary after whitespace normalization must not panic. Before the fix,
-/// `collect_annotation_uris` guarded only the annotation's length against the text's
-/// byte length, not that `start`/`end` fell on a UTF-8 char boundary.
-///
-/// The fixture's raw text is `"a  xyééé"` (the `<a>` contributes no visible
-/// whitespace around it); `normalize_whitespace` collapses the double space and trims
-/// it to `"a xyééé"`. The link annotation recorded against the *raw* buffer as
-/// `start=4,end=5` therefore lands on `"a xyééé"` at a position where byte 4 begins
-/// the first 'é' (a 2-byte UTF-8 sequence: valid boundaries are 4 and 6, not 5). The
-/// unfixed code's length-only guard (`ann.end as usize <= text.len()`) passes, and
-/// `&text[4..5]` panics with:
-///
-///   byte index 5 is not a char boundary; it is inside 'é' (bytes 4..6) of `a xyééé`
+/// Whitespace cleanup shortens the text after the link offsets were recorded. The chapter's raw text
+/// is `"a  xyééé"` and the link covers bytes 4..5, which fall inside the first `é` of the cleaned
+/// `"a xyééé"`. The link must follow its word: no panic, and its label is still `y`.
 // `tokio::runtime::Runtime::new` needs tokio's `rt-multi-thread`, which the `office`
 // feature alone does not pull in, so an `office`-only build failed to compile this test
 // crate. The file's other tests are runtime-free; only this one needs the gate. ~keep
 #[cfg(feature = "tokio-runtime")]
 #[test]
-fn test_link_annotation_landing_mid_codepoint_does_not_panic() {
+fn a_link_after_collapsed_whitespace_keeps_its_label() {
     let bytes = build_epub_with_chapter_body(r#"<p>a  x<a href="http://example.com/e">y</a>ééé</p>"#);
     let config = ExtractionConfig::default();
 
@@ -187,16 +176,17 @@ fn test_link_annotation_landing_mid_codepoint_does_not_panic() {
         "extraction panicked on a link annotation whose offsets landed mid-codepoint"
     );
 
-    let document = outcome
-        .unwrap()
-        .expect("extraction must still succeed; only the label is dropped, not the document");
+    let document = outcome.unwrap().expect("extraction must succeed");
 
+    let labels: Vec<_> = document
+        .uris
+        .iter()
+        .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
+        .collect();
+    assert_eq!(labels, [("http://example.com/e", Some("y"))]);
     assert!(
-        document
-            .processing_warnings
-            .iter()
-            .any(|warning| warning.message.contains("did not align with a character boundary")),
-        "expected a warning documenting the dropped label, got: {:?}",
+        document.processing_warnings.is_empty(),
+        "{:?}",
         document.processing_warnings
     );
 }
@@ -304,16 +294,15 @@ async fn test_archive_with_too_many_entries_is_rejected() {
 /// The security validator trusts the ZIP central directory completely -- it never
 /// decompresses anything. A lying header (small declared uncompressed size, but a real
 /// compressed stream that decodes to far more) sails straight past it. This test proves
-/// the `.take(MAX_EPUB_MEMBER_SIZE)` added to `read_file_from_zip` is a second,
+/// the bounded member read behind `read_file_from_zip` is a second,
 /// independent line of defense that still bounds the read.
 ///
 /// The OPF payload here is built so that, read in full, it is a syntactically valid (if
 /// silly) OPF document: a real header, a giant filler XML comment, then the comment's
 /// closing `-->` and `</package>`. If the whole ~17 MiB were read (the pre-fix
 /// behavior), this would parse successfully and `extract_content` would return `Ok`.
-/// With the read capped at `MAX_EPUB_MEMBER_SIZE` (16 MiB), the read is truncated
-/// inside the filler comment, the XML is left unterminated, and `parse_opf` fails --
-/// proving the cap fired even though the (lied) declared size claimed only 10 bytes.
+/// With the read capped at 16 MiB the member is never returned whole: either the zip reader
+/// rejects it for exceeding its declared size or the cap reports a security error.
 #[tokio::test]
 async fn test_bounded_read_fires_even_when_declared_size_understates_real_content() {
     const REAL_PAYLOAD_LEN: usize = 17 * 1024 * 1024;
@@ -361,7 +350,35 @@ async fn test_bounded_read_fires_even_when_declared_size_understates_real_conten
 
     let message = error.to_string();
     assert!(
-        message.contains("Failed to parse OPF file") || message.contains("larger than its declared uncompressed size"),
-        "expected the read to be truncated mid-document or rejected by the zip reader, got: {error}"
+        message.contains("Content too large") || message.contains("larger than its declared uncompressed size"),
+        "expected the read to be rejected by the cap or by the zip reader, got: {error}"
     );
+}
+
+#[tokio::test]
+async fn test_member_over_the_configured_limit_is_a_security_error() {
+    let mut buffer = Vec::new();
+    {
+        let mut writer = ZipWriter::new(Cursor::new(&mut buffer));
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        writer
+            .start_file("META-INF/container.xml", options)
+            .expect("zip start_file failed");
+        writer.write_all(container_xml().as_bytes()).expect("zip write failed");
+        writer.finish().expect("zip finish failed");
+    }
+
+    let config = ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_content_size: 32,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let error = EpubExtractor
+        .extract_content(&buffer, EPUB_MIME_TYPE, &config)
+        .await
+        .expect_err("a member over max_content_size must be rejected");
+
+    assert!(matches!(error, xberg::XbergError::Security { .. }), "{error:?}");
 }

@@ -63,8 +63,8 @@ Legend: ✅ prebuilt shipped · ❌ not shipped · — not applicable
    within 5e-3 on their outputs. Both are enabled for `android-target` (so the x86_64 Android emulator
    detects page orientation and layout for the first time) and for `wasm-target`: the WASM build exposes
    `detectLayout` / `detectOrientation`, which take the `.onnx` weights as streamed bytes (the JS host
-   fetches them and hands them to the seam). PaddleOCR, TATR, SLANeXT, and PP-DocLayout-V3/V4 remain ONNX
-   Runtime-only.
+   fetches them and hands them to the seam). PaddleOCR runs on
+   `tract` too, through `paddle-ocr-tract` in `android-target`. TATR, SLANeXT, and PP-DocLayout-V3/V4 remain ONNX Runtime-only.
 9. **In-browser entity detection.** The WASM build exposes `NerModel`, which runs GLiNER2 named-entity
    recognition entirely inside the page — no server round-trip and no ONNX Runtime, through the
    pure-Rust candle backend (`ner-candle-wasm`, the no-tokio sibling of the native `ner-candle`).

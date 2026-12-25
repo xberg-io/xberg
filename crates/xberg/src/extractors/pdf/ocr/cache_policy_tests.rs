@@ -38,12 +38,11 @@ impl OcrBackend for CapturingBackend {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn pdf_cache_policy_should_forward_opt_out_to_the_executing_backend_only() {
     let backend = Arc::new(CapturingBackend {
         seen: Mutex::new(Vec::new()),
     });
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
     let images = [image::DynamicImage::new_rgb8(4, 4)];
     for (use_cache, explicit_pipeline) in [(true, false), (false, false), (true, true), (false, true)] {
         let config = ExtractionConfig {
@@ -60,7 +59,8 @@ async fn pdf_cache_policy_should_forward_opt_out_to_the_executing_backend_only()
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         extract_with_ocr(
             None,
             Some(&images),
@@ -72,7 +72,6 @@ async fn pdf_cache_policy_should_forward_opt_out_to_the_executing_backend_only()
         .await
         .unwrap();
     }
-    crate::plugins::unregister_ocr_backend(backend.name()).unwrap();
     let seen = backend.seen.lock().unwrap();
     assert_eq!(seen.len(), 4);
     assert_eq!(seen[2].backend_options, seen[0].backend_options);

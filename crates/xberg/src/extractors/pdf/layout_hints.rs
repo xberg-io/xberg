@@ -57,6 +57,7 @@ fn map_class(class: LayoutClass) -> LayoutHintClass {
 /// 1. Scaling x by `page_width_pts / image_width_px`.
 /// 2. Scaling y by `page_height_pts / image_height_px`.
 /// 3. Flipping y so the PDF-space y axis grows upward.
+/// 4. Adding `page_origin_pts`, the MediaBox's lower-left corner, where the image starts.
 ///
 /// `image_width_px` / `image_height_px` are the actual rendered image
 /// dimensions for the page, **not** the model's internal grid (e.g., 640×640).
@@ -68,7 +69,9 @@ pub(crate) fn pixel_detection_to_layout_hints_pdf_space(
     image_height_px: u32,
     page_width_pts: f32,
     page_height_pts: f32,
+    page_origin_pts: (f32, f32),
 ) -> Vec<LayoutHint> {
+    let (origin_x, origin_y) = page_origin_pts;
     let sx = page_width_pts / image_width_px.max(1) as f32;
     let sy = page_height_pts / image_height_px.max(1) as f32;
     detection
@@ -77,10 +80,10 @@ pub(crate) fn pixel_detection_to_layout_hints_pdf_space(
         .map(|det| LayoutHint {
             class_name: map_class(det.class_name),
             confidence: det.confidence,
-            left: det.bbox.x1 * sx,
-            right: det.bbox.x2 * sx,
-            top: page_height_pts - det.bbox.y1 * sy,
-            bottom: page_height_pts - det.bbox.y2 * sy,
+            left: origin_x + det.bbox.x1 * sx,
+            right: origin_x + det.bbox.x2 * sx,
+            top: origin_y + page_height_pts - det.bbox.y1 * sy,
+            bottom: origin_y + page_height_pts - det.bbox.y2 * sy,
         })
         .collect()
 }
@@ -130,7 +133,7 @@ mod tests {
             1754,
             vec![detection_at(LayoutClass::SectionHeader, 124.0, 100.0, 1116.0, 200.0)],
         );
-        let hints = pixel_detection_to_layout_hints_pdf_space(&det, 1240, 1754, 595.0, 842.0);
+        let hints = pixel_detection_to_layout_hints_pdf_space(&det, 1240, 1754, 595.0, 842.0, (0.0, 0.0));
 
         assert_eq!(hints.len(), 1);
         let h = &hints[0];
@@ -172,7 +175,7 @@ mod tests {
             792,
             vec![detection_at(LayoutClass::Title, 50.0, 50.0, 562.0, 100.0)],
         );
-        let hints = pixel_detection_to_layout_hints_pdf_space(&det, 612, 792, 612.0, 792.0);
+        let hints = pixel_detection_to_layout_hints_pdf_space(&det, 612, 792, 612.0, 792.0, (0.0, 0.0));
 
         assert_eq!(hints.len(), 1);
         let h = &hints[0];
@@ -194,7 +197,7 @@ mod tests {
                 detection_at(LayoutClass::SectionHeader, 0.0, 20.0, 50.0, 30.0),
             ],
         );
-        let hints = pixel_detection_to_layout_hints_pdf_space(&det, 100, 100, 100.0, 100.0);
+        let hints = pixel_detection_to_layout_hints_pdf_space(&det, 100, 100, 100.0, 100.0, (0.0, 0.0));
         assert_eq!(hints.len(), 2);
         assert_eq!(hints[0].class_name, LayoutHintClass::Title);
         assert_eq!(hints[1].class_name, LayoutHintClass::SectionHeader);
@@ -215,6 +218,21 @@ mod tests {
     #[test]
     fn pixel_to_pdf_zero_dim_does_not_panic() {
         let det = DetectionResult::new(0, 0, vec![detection_at(LayoutClass::Text, 0.0, 0.0, 10.0, 10.0)]);
-        let _ = pixel_detection_to_layout_hints_pdf_space(&det, 0, 0, 595.0, 842.0);
+        let _ = pixel_detection_to_layout_hints_pdf_space(&det, 0, 0, 595.0, 842.0, (0.0, 0.0));
+    }
+
+    /// A page with MediaBox `[0 100 612 892]`: the image starts at the box's corner.
+    #[test]
+    fn pixel_to_pdf_adds_the_media_box_origin() {
+        let det = DetectionResult::new(
+            612,
+            792,
+            vec![detection_at(LayoutClass::Title, 50.0, 50.0, 562.0, 100.0)],
+        );
+        let hints = pixel_detection_to_layout_hints_pdf_space(&det, 612, 792, 612.0, 792.0, (10.0, 100.0));
+
+        assert_eq!(hints.len(), 1);
+        let h = &hints[0];
+        assert_eq!((h.left, h.right, h.top, h.bottom), (60.0, 572.0, 842.0, 792.0));
     }
 }

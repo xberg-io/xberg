@@ -119,10 +119,8 @@ pub(in crate::pdf::structure) fn extract_tables_from_layout_hints(
                     .map(|p| row_start + p)
                     .unwrap_or(sorted.len());
 
-                let mut left_rights: Vec<(u32, u32)> = sorted[row_start..row_end]
-                    .iter()
-                    .map(|w| (w.left, w.left + w.width))
-                    .collect();
+                let mut left_rights: Vec<(u32, u32)> =
+                    sorted[row_start..row_end].iter().map(|w| (w.left, w.right())).collect();
                 left_rights.sort_by_key(|&(l, _)| l);
                 let n_col_gaps = left_rights
                     .windows(2)
@@ -302,8 +300,8 @@ pub(crate) fn compute_adaptive_column_gap(words: &[crate::pdf::table_reconstruct
         let mut sorted: Vec<(u32, u32, u32)> = words
             .iter()
             .map(|w| {
-                let yc = w.top + w.height / 2;
-                (yc, w.left, w.left + w.width)
+                let yc = w.mid_y();
+                (yc, w.left, w.right())
             })
             .collect();
         sorted.sort_by_key(|&(yc, x, _)| (yc, x));

@@ -28,7 +28,7 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::transform::normalize_line_endings;
-use crate::extractors::security::SecurityBudget;
+use crate::extractors::security::{SecurityBudget, SecurityError};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
@@ -77,6 +77,8 @@ struct ParseOutput {
     headers: Vec<String>,
     links: Vec<(String, String)>,
     code_blocks: Vec<(String, String)>,
+    /// The limit that expanded text ran into; the document is then refused.
+    exceeded: Option<SecurityError>,
 }
 
 /// Line-oriented AsciiDoc parser.
@@ -107,6 +109,8 @@ struct AsciiDocParser<'a> {
     budget: SecurityBudget,
     /// Whether the document has already emitted a warning about dropped table cells or spans.
     warned_table_cells: bool,
+    /// Set once expanded text no longer fits the content limit.
+    exceeded: Option<SecurityError>,
 }
 
 impl<'a> AsciiDocParser<'a> {
@@ -145,12 +149,13 @@ impl<'a> AsciiDocParser<'a> {
             authors: None,
             budget,
             warned_table_cells: false,
+            exceeded: None,
         }
     }
 
     fn parse(mut self) -> ParseOutput {
         self.parse_document_header();
-        while self.index < self.lines.len() {
+        while self.index < self.lines.len() && self.exceeded.is_none() {
             self.parse_block();
         }
         self.close_lists();
@@ -161,9 +166,10 @@ impl<'a> AsciiDocParser<'a> {
             ..Default::default()
         };
         for (key, value) in &self.attributes {
-            metadata
-                .additional
-                .insert(Cow::Owned(format!("asciidoc_{key}")), serde_json::json!(value));
+            metadata.additional.insert(
+                Cow::Owned([crate::types::metadata_keys::ASCIIDOC_PREFIX, key].concat()),
+                serde_json::json!(value),
+            );
         }
         self.builder.set_metadata(metadata);
         for warning in std::mem::take(&mut self.warnings) {
@@ -175,6 +181,7 @@ impl<'a> AsciiDocParser<'a> {
             headers: self.headers,
             links: self.links,
             code_blocks: self.code_blocks,
+            exceeded: self.exceeded,
         }
     }
 
@@ -416,8 +423,12 @@ impl<'a> AsciiDocParser<'a> {
             // than dropping the mathematics.
             #[cfg(feature = "office")]
             MathNotation::AsciiMath => {
-                let mut budget = SecurityBudget::with_defaults();
-                crate::extraction::asciimath::convert_asciimath_to_latex(source, &mut budget)
+                let mut budget = self.budget.clone();
+                let latex = crate::extraction::asciimath::convert_asciimath_to_latex(source, &mut budget);
+                if latex.is_none() {
+                    self.warn("an AsciiMath equation could not be converted; its source is kept");
+                }
+                latex.or_else(|| Some(source.to_string()))
             }
             #[cfg(not(feature = "office"))]
             MathNotation::AsciiMath => Some(source.to_string()),
@@ -502,11 +513,35 @@ impl<'a> AsciiDocParser<'a> {
     }
 
     /// Parse a `|===` delimited table into a structured table element.
+    /// Whether the table opening at the current line has a header row: a `header` option, or a
+    /// first row on the line after `|===` with a blank line under it.
+    fn table_declares_header(&self) -> bool {
+        let has_option = |name: &str| {
+            self.pending_attrs.iter().any(|attr| {
+                attr.split('%').skip(1).any(|option| option == name)
+                    || attr
+                        .strip_prefix("options=")
+                        .or_else(|| attr.strip_prefix("opts="))
+                        .is_some_and(|options| options.split(',').any(|option| option.trim() == name))
+            })
+        };
+        let blank_under_first_row = self
+            .lines
+            .get(self.index)
+            .is_some_and(|line| starts_table_row(line.trim()))
+            && self
+                .lines
+                .get(self.index + 1)
+                .is_some_and(|line| line.trim().is_empty());
+        has_option("header") || (blank_under_first_row && !has_option("noheader"))
+    }
+
     fn parse_table(&mut self) {
         self.close_lists();
         let expected_columns = self.pending_column_count();
         let title = self.pending_title.take();
         self.index += 1;
+        let has_header = self.table_declares_header();
 
         let mut cells: Vec<TableCell> = Vec::new();
         let mut first_row_len = 0usize;
@@ -553,6 +588,16 @@ impl<'a> AsciiDocParser<'a> {
             self.warn("unterminated table block closed at end of input");
         }
 
+        // A `*` duplication copies its cell's text, so the copies count against the content limit.
+        let max_copies = self.budget.remaining_table_cells();
+        let copied = cells.iter().fold(0usize, |total, cell| {
+            let copies = cell.repeat.saturating_sub(1).min(max_copies);
+            total.saturating_add(copies.saturating_mul(cell.text.len()))
+        });
+        if !self.charge_expansion(copied) {
+            return;
+        }
+
         // Inferred after the loop: continuation text lengthens the last first-row cell, which a `*` duplication is charged for.
         let (first_row_width, first_row_dropped) =
             infer_first_row_width(&cells[..first_row_len], self.budget.remaining_table_cells());
@@ -574,7 +619,9 @@ impl<'a> AsciiDocParser<'a> {
             self.pending_attrs.clear();
             return;
         }
-        let idx = self.builder.push_table_from_cells(&grid, None, None);
+        let idx = self
+            .builder
+            .push_table_from_cells_with_header(&grid, has_header, None, None, None);
         if let Some(title) = title {
             self.builder.set_attributes(idx, single_attribute("title", &title));
         }
@@ -749,11 +796,22 @@ impl<'a> AsciiDocParser<'a> {
         });
     }
 
+    /// Whether `len` more bytes of expanded text fit the content limit. The first refusal is kept
+    /// and makes the extraction fail.
+    fn charge_expansion(&mut self, len: usize) -> bool {
+        if self.exceeded.is_none()
+            && let Err(error) = self.budget.account_text(len)
+        {
+            self.exceeded = Some(error);
+        }
+        self.exceeded.is_none()
+    }
+
     /// Replace `{name}` references with defined document attributes.
     ///
     /// Undefined references are left verbatim: AsciiDoc treats them as literal text by
     /// default, and dropping them would silently lose content.
-    fn substitute_attributes(&self, text: &str) -> String {
+    fn substitute_attributes(&mut self, text: &str) -> String {
         if !text.contains('{') || self.attributes.is_empty() {
             return text.to_string();
         }
@@ -794,9 +852,10 @@ impl<'a> AsciiDocParser<'a> {
                     .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-'))
                     .unwrap_or(after.len());
                 if after[name_end..].starts_with('}')
-                    && let Some(value) = self.attributes.get(&after[..name_end])
+                    && let Some(value_len) = self.attributes.get(&after[..name_end]).map(String::len)
+                    && self.charge_expansion(value_len)
                 {
-                    out.push_str(value);
+                    out.push_str(&self.attributes[&after[..name_end]]);
                     rest = &after[name_end + 1..];
                     at_boundary = false;
                     continue;
@@ -1046,19 +1105,18 @@ impl Plugin for AsciiDocExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts structured content from AsciiDoc documents"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for AsciiDocExtractor {
+    // The parser charges every cell it emits and cuts the table with a warning. The finished
+    // check also counts the positions a short last row leaves empty, which would turn a table
+    // within the limit, or a cut one, into an error.
+    fn enforces_table_cell_limit(&self) -> bool {
+        false
+    }
+
     async fn extract_content(
         &self,
         content: &[u8],
@@ -1077,6 +1135,9 @@ impl InternalDocumentExtractor for AsciiDocExtractor {
         let source = normalize_line_endings(crate::utils::strip_bom(&outcome.text));
 
         let parsed = AsciiDocParser::with_security_budget(&source, budget).parse();
+        if let Some(error) = parsed.exceeded {
+            return Err(error.into());
+        }
         let mut document = parsed.document;
         document.mime_type = mime_type.to_string();
         if decoded_lossily {
@@ -1106,12 +1167,12 @@ impl InternalDocumentExtractor for AsciiDocExtractor {
         Ok(document)
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        // `text/x-asciidoc` is declared as an alias of `text/asciidoc` in core/mime.rs.
-        // The registry resolves extractors by exact string with no alias awareness, so an
-        // unclaimed alias would be advertised as supported and then fail as
-        // UnsupportedFormat (#229).
-        &["text/asciidoc", "text/x-asciidoc"]
+        &["text/asciidoc"]
     }
 
     fn priority(&self) -> i32 {

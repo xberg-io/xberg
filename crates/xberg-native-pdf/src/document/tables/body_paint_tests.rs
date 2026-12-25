@@ -1,4 +1,5 @@
 use super::*;
+use crate::content::parse_content_stream;
 use crate::structure::spatial_table_detector::TableDetectionConfig;
 
 fn fixture(extra: &str, split_row: bool) -> crate::PdfDocument {

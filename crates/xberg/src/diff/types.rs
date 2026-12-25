@@ -56,19 +56,27 @@ pub struct ExtractionDiff {
     /// Cell-level changes for table pairs that share the same index and dimensions.
     pub tables_changed: Vec<TableDiff>,
 
-    /// Metadata difference, encoded as a JSON object with three top-level keys:
-    /// `added` (keys present in `b` but not `a`), `removed` (keys present in `a`
-    /// but not `b`), and `changed` (keys whose values differ — each entry is
-    /// `{ "from": <value-in-a>, "to": <value-in-b> }`).
+    /// Top-level metadata fields that differ, sorted by field name.
     ///
-    /// This is NOT RFC 6902 JSON Patch — we deliberately chose a flatter shape
-    /// to avoid pulling in a json-patch crate. If you need RFC 6902 semantics
-    /// (with JSON Pointer paths) feed `a.metadata` and `b.metadata` to your
-    /// preferred json-patch impl directly.
-    pub metadata_changed: serde_json::Value,
+    /// Empty when the metadata is identical or was not compared.
+    pub metadata_changed: Vec<MetadataChange>,
 
     /// Changes to embedded archive children.
     pub embedded_changes: EmbeddedChanges,
+}
+
+/// One top-level metadata field that differs between `a` and `b`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct MetadataChange {
+    /// The field's name in the serialized metadata.
+    pub field: String,
+    /// Value in `a`; `None` when the field is only in `b`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<serde_json::Value>,
+    /// Value in `b`; `None` when the field is only in `a`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<serde_json::Value>,
 }
 
 /// A single contiguous hunk in a unified diff.
@@ -93,8 +101,6 @@ pub struct DiffHunk {
 pub struct TableDiff {
     /// Zero-based index of the table in both `a.tables` and `b.tables`.
     pub from_index: usize,
-    /// Zero-based index in `b.tables` (equal to `from_index` for same-dimension tables).
-    pub to_index: usize,
     /// Cell-level changes within the table.
     pub cell_changes: Vec<CellChange>,
 }

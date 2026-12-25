@@ -603,19 +603,19 @@ struct DocumentResultsCache {
 
 #[async_trait::async_trait]
 impl xberg::engine::seams::CacheBackend for DocumentResultsCache {
-    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
+    async fn get(&self, key: &xberg::engine::seams::CacheKey<'_>) -> xberg::Result<Option<bytes::Bytes>> {
         if let Some((path, bytes)) = self.install_osd_on_lookup.lock().unwrap().take() {
             std::fs::write(path, bytes).unwrap();
         }
-        let value = self.entries.lock().unwrap().get(key).cloned();
+        let value = self.entries.lock().unwrap().get(key.digest).cloned();
         if value.is_some() {
             self.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(value.map(bytes::Bytes::from))
     }
 
-    async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
-        self.entries.lock().unwrap().insert(key.into(), value);
+    async fn put(&self, key: &xberg::engine::seams::CacheKey<'_>, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+        self.entries.lock().unwrap().insert(key.digest.into(), value);
         self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }

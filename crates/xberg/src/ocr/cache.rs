@@ -1,5 +1,7 @@
 use super::error::OcrError;
+use super::preprocessing::ReadObservations;
 use super::utils::compute_hash;
+use crate::cache::cleanup_if_due;
 use crate::cache::version::cache_version_tag;
 use crate::core::config::OutputFormat;
 use crate::core::extractor::cacheability;
@@ -9,6 +11,11 @@ use crate::types::{OcrExtractionResult, formats::RawOcrSourceFrame};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+
+/// Limits of the OCR result cache, the same as those of the extraction result cache.
+const MAX_AGE_DAYS: f64 = 30.0;
+const MAX_CACHE_SIZE_MB: f64 = 2000.0;
+const MIN_FREE_SPACE_MB: f64 = 500.0;
 
 /// On-disk envelope for a cached OCR result.
 ///
@@ -36,6 +43,8 @@ struct CachedOcrResult {
     /// The document field of the same name, which its own `Serialize` impl skips.
     #[serde(default)]
     ocr_word_lines: Vec<Vec<OcrWordBox>>,
+    /// Required, so that an entry written without it is read again instead of reused. ~keep
+    observations: ReadObservations,
 }
 
 /// Borrowing counterpart of [`CachedOcrResult`] used on the write path.
@@ -52,6 +61,7 @@ struct CachedOcrResultRef<'a> {
     raw_ocr_source_frame: Option<RawOcrSourceFrame>,
     ocr_text_claimed_by_tables: bool,
     ocr_word_lines: &'a [Vec<OcrWordBox>],
+    observations: &'a ReadObservations,
 }
 
 impl CachedOcrResult {
@@ -61,6 +71,7 @@ impl CachedOcrResult {
         result.internal_document = self.internal_document;
         result.raw_ocr_source_frame = self.raw_ocr_source_frame;
         if let Some(document) = result.internal_document.as_mut() {
+            crate::rendering::table_math::drop_invalid_cached_internal_annotations(document);
             document.ocr_text_claimed_by_tables = self.ocr_text_claimed_by_tables;
             document.ocr_word_lines = self.ocr_word_lines;
         }
@@ -69,6 +80,10 @@ impl CachedOcrResult {
 }
 
 /// File-backed msgpack cache for OCR extraction results, keyed by image + config hash.
+///
+/// `ExtractionConfig::cache_namespace` and a non-zero `cache_ttl_secs` do not apply here: entries are
+/// shared by every namespace and expire after 30 days. `use_cache: false` and a TTL of `0` turn this
+/// cache off for the request.
 #[cfg_attr(alef, alef(skip))]
 #[derive(Clone)]
 pub struct OcrCache {
@@ -86,6 +101,7 @@ impl OcrCache {
         self.cache_dir.join(format!("{}.msgpack", cache_key))
     }
 
+    #[cfg(test)]
     pub(crate) fn get_cached_result(
         &self,
         image_hash: &str,
@@ -93,29 +109,42 @@ impl OcrCache {
         config: &str,
         output_format: Option<&OutputFormat>,
     ) -> Result<Option<OcrExtractionResult>, OcrError> {
+        let read = self.get_cached_read(image_hash, backend, config, output_format)?;
+        Ok(read.map(|(result, _)| result))
+    }
+
+    pub(crate) fn get_cached_read(
+        &self,
+        image_hash: &str,
+        backend: &str,
+        config: &str,
+        output_format: Option<&OutputFormat>,
+    ) -> Result<Option<(OcrExtractionResult, ReadObservations)>, OcrError> {
         let cache_key = self.generate_cache_key(image_hash, backend, config, output_format);
         let cache_path = self.get_cache_path(&cache_key);
 
-        if !cache_path.exists() {
-            Self::record_lookup(&cache_key, false);
-            return Ok(None);
-        }
-
-        let cached_bytes = fs::read(&cache_path).map_err(|e| {
-            tracing::warn!(
-                { conventions::OPERATION } = conventions::operations::CACHE_LOOKUP,
-                { conventions::CACHE_KEY } = cache_key.as_str(),
-                { conventions::OCR_BACKEND } = backend,
-                error = %e,
-                "Failed to read an existing OCR cache entry"
-            );
-            OcrError::CacheError(format!("Failed to read cache file: {}", e))
-        })?;
+        let cached_bytes = match fs::read(&cache_path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(
+                        { conventions::OPERATION } = conventions::operations::CACHE_LOOKUP,
+                        { conventions::CACHE_KEY } = cache_key.as_str(),
+                        { conventions::OCR_BACKEND } = backend,
+                        error = %e,
+                        "Failed to read an OCR cache entry; re-running OCR"
+                    );
+                }
+                Self::record_lookup(&cache_key, false);
+                return Ok(None);
+            }
+        };
 
         match rmp_serde::from_slice::<CachedOcrResult>(&cached_bytes) {
-            Ok(cached) => {
+            Ok(mut cached) => {
                 Self::record_lookup(&cache_key, true);
-                Ok(Some(cached.into_result()))
+                let observations = std::mem::take(&mut cached.observations);
+                Ok(Some((cached.into_result(), observations)))
             }
             Err(e) => {
                 tracing::warn!(
@@ -134,6 +163,7 @@ impl OcrCache {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn set_cached_result(
         &self,
         image_hash: &str,
@@ -142,9 +172,22 @@ impl OcrCache {
         output_format: Option<&OutputFormat>,
         result: &OcrExtractionResult,
     ) -> Result<(), OcrError> {
+        let observations = ReadObservations::default();
+        self.set_cached_read(image_hash, backend, config, output_format, result, &observations)
+    }
+
+    pub(crate) fn set_cached_read(
+        &self,
+        image_hash: &str,
+        backend: &str,
+        config: &str,
+        output_format: Option<&OutputFormat>,
+        result: &OcrExtractionResult,
+        observations: &ReadObservations,
+    ) -> Result<(), OcrError> {
         let cache_key = self.generate_cache_key(image_hash, backend, config, output_format);
         self.ensure_cache_dir(&cache_key)?;
-        let serialized = Self::serialize_cached_result(result, &cache_key)?;
+        let serialized = Self::serialize_cached_result(result, observations, &cache_key)?;
         if !self.write_cache_file(&cache_key, &serialized)? {
             return Ok(());
         }
@@ -156,6 +199,8 @@ impl OcrCache {
             size_bytes = serialized.len(),
             "OCR cache write"
         );
+
+        cleanup_if_due(&self.cache_dir, MAX_AGE_DAYS, MAX_CACHE_SIZE_MB, MIN_FREE_SPACE_MB);
 
         Ok(())
     }
@@ -172,7 +217,11 @@ impl OcrCache {
         })
     }
 
-    fn serialize_cached_result(result: &OcrExtractionResult, cache_key: &str) -> Result<Vec<u8>, OcrError> {
+    fn serialize_cached_result(
+        result: &OcrExtractionResult,
+        observations: &ReadObservations,
+        cache_key: &str,
+    ) -> Result<Vec<u8>, OcrError> {
         let envelope = CachedOcrResultRef {
             result,
             internal_document: &result.internal_document,
@@ -185,6 +234,7 @@ impl OcrCache {
                 .internal_document
                 .as_ref()
                 .map_or(&[], |document| document.ocr_word_lines.as_slice()),
+            observations,
         };
         rmp_serde::to_vec_named(&envelope).map_err(|e| {
             tracing::warn!(
@@ -383,6 +433,75 @@ mod tests {
 
         assert!(cached.is_some());
         assert_eq!(cached.unwrap().content, "Test OCR result");
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_read_is_a_miss() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = OcrCache::new(Some(temp_dir.path().to_path_buf())).unwrap();
+        let key = cache.generate_cache_key("abc123", "tesseract", "eng", None);
+        // A directory in the place of the entry fails the read for every user, root included.
+        fs::create_dir_all(cache.get_cache_path(&key)).unwrap();
+
+        let cached = cache.get_cached_result("abc123", "tesseract", "eng", None);
+
+        assert!(matches!(cached, Ok(None)), "{cached:?}");
+    }
+
+    fn write_aged(path: &std::path::Path, age_secs: u64) {
+        fs::write(path, b"data").unwrap();
+        let modified = std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs);
+        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(modified)).unwrap();
+    }
+
+    #[test]
+    fn a_write_should_remove_expired_entries_and_abandoned_temp_files() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = OcrCache::new(Some(temp_dir.path().to_path_buf())).unwrap();
+        let expired = temp_dir.path().join("expired.msgpack");
+        let old_temp = temp_dir.path().join("key.tmp.1.ThreadId(1).2");
+        let fresh_temp = temp_dir.path().join("key.tmp.1.ThreadId(1).3");
+        write_aged(&expired, 31 * 86400);
+        write_aged(&old_temp, 7200);
+        write_aged(&fresh_temp, 0);
+
+        cache
+            .set_cached_result("page", "tesseract", "eng", None, &Default::default())
+            .unwrap();
+
+        // The cleanup runs on its own thread.
+        let deadline = web_time::Instant::now() + std::time::Duration::from_secs(10);
+        while (expired.exists() || old_temp.exists()) && web_time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!expired.exists());
+        assert!(!old_temp.exists());
+        assert!(fresh_temp.exists());
+        assert!(
+            cache
+                .get_cached_result("page", "tesseract", "eng", None)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_write_within_the_cleanup_interval_should_not_start_another_scan() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = OcrCache::new(Some(temp_dir.path().to_path_buf())).unwrap();
+        let marker = temp_dir.path().join(".last_cleanup");
+        write_aged(&marker, 100);
+        let marked_at = fs::metadata(&marker).unwrap().modified().unwrap();
+        let expired = temp_dir.path().join("expired.msgpack");
+        write_aged(&expired, 31 * 86400);
+
+        cache
+            .set_cached_result("page", "tesseract", "eng", None, &Default::default())
+            .unwrap();
+
+        // A scan touches the marker on the writer's thread before it starts.
+        assert_eq!(fs::metadata(&marker).unwrap().modified().unwrap(), marked_at);
+        assert!(expired.exists());
     }
 
     #[test]
@@ -844,6 +963,50 @@ mod tests {
     // #174 / #207 — the OCR cache discards the structured document, so a
     // cache hit returns less than a cache miss for the same input.
     // ---------------------------------------------------------------------
+
+    #[test]
+    fn cached_document_drops_cell_annotations_that_do_not_fit_their_table() {
+        use crate::rendering::table_math::test_support::superscript_table;
+
+        let temp_dir = tempfile::tempdir().unwrap();
+        let cache = OcrCache::new(Some(temp_dir.path().to_path_buf())).unwrap();
+        let mut written = result_with_internal_document();
+        let document = written.internal_document.as_mut().unwrap();
+        document.tables = vec![superscript_table(1), superscript_table(0)];
+        document.prebuilt_pages = Some(vec![crate::types::PageContent {
+            page_number: 1,
+            content: String::new(),
+            tables: document.tables.iter().cloned().map(std::sync::Arc::new).collect(),
+            image_indices: Vec::new(),
+            image_preprocessing: None,
+            hierarchy: None,
+            is_blank: None,
+            layout_regions: None,
+            speaker_notes: None,
+            section_name: None,
+            sheet_name: None,
+            ocr_confidence: None,
+            native_content: None,
+            geometry: None,
+            viewports: None,
+        }]);
+        cache
+            .set_cached_result("img", "tesseract", "eng", None, &written)
+            .unwrap();
+
+        let cached = cache
+            .get_cached_result("img", "tesseract", "eng", None)
+            .unwrap()
+            .expect("the written entry reads back");
+
+        let document = cached.internal_document.expect("the structured document is cached");
+        let tables = document.tables;
+        assert_eq!(tables[0].cell_annotations, Vec::new());
+        assert_eq!(tables[1].cell_annotations, superscript_table(0).cell_annotations);
+        let page_tables = &document.prebuilt_pages.expect("the page is cached")[0].tables;
+        assert_eq!(page_tables[0].cell_annotations, Vec::new());
+        assert_eq!(page_tables[1].cell_annotations, superscript_table(0).cell_annotations);
+    }
 
     #[test]
     fn cached_result_should_preserve_the_internal_document() {

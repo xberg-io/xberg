@@ -1,4 +1,5 @@
-use crate::content::{Matrix, Operator, parse_content_stream};
+use crate::content::walk::{ContentVisitor, ContentWalk, UnmatchedRestore};
+use crate::content::{Matrix, Operator, parser::parse_content_stream_for};
 use crate::extractors::TextExtractor;
 use crate::geometry::{Point, Rect};
 use crate::layout::{TextChar, TextSpan};
@@ -62,7 +63,7 @@ fn page_paint(document: &crate::PdfDocument, page: usize) -> Option<Vec<Paint>> 
         return None;
     }
     let _warnings = document.warning_scope();
-    let operators = parse_content_stream(&data).ok()?;
+    let operators = parse_content_stream_for(&data, document.limits()).ok()?;
     if operators.len() > MAX_OPERATORS {
         return None;
     }
@@ -261,21 +262,34 @@ fn supported_graphics_states(
     })
 }
 
-fn paint_events(operators: Vec<Operator>, extractor: &mut TextExtractor<'_>) -> Option<Vec<Paint>> {
-    let mut events = Vec::new();
-    let mut matrices = Vec::new();
-    let mut ctm = Matrix::identity();
-    let mut path = Vec::new();
-    let mut in_text = false;
-    let mut restarts = Vec::new();
-    extractor.take_body_paint_chars();
-    for operator in operators {
+/// The page content stream of one body read. Its state is the CTM.
+struct BodyPaintStream<'a, 'e> {
+    extractor: &'a mut TextExtractor<'e>,
+    events: Vec<Paint>,
+    path: Vec<Point>,
+    in_text: bool,
+    restarts: Vec<usize>,
+}
+
+impl ContentVisitor for BodyPaintStream<'_, '_> {
+    type State = Matrix;
+    const UNMATCHED_RESTORE: UnmatchedRestore = UnmatchedRestore::Stop;
+
+    fn operator(&mut self, ctm: &mut Matrix, _depth: usize, operator: Operator) -> bool {
+        self.read(ctm, operator).is_some()
+    }
+}
+
+impl BodyPaintStream<'_, '_> {
+    /// `None` when the page is not one this recovery reads.
+    fn read(&mut self, ctm: &mut Matrix, operator: Operator) -> Option<()> {
         match &operator {
-            Operator::BeginText if !in_text => in_text = true,
-            Operator::EndText if in_text => {
-                events.push(Paint::Text(paint_glyphs(extractor.take_body_paint_chars(), &restarts)));
-                restarts.clear();
-                in_text = false;
+            Operator::BeginText if !self.in_text => self.in_text = true,
+            Operator::EndText if self.in_text => {
+                let glyphs = paint_glyphs(self.extractor.take_body_paint_chars(), &self.restarts);
+                self.events.push(Paint::Text(glyphs));
+                self.restarts.clear();
+                self.in_text = false;
             }
             Operator::BeginText
             | Operator::EndText
@@ -285,10 +299,8 @@ fn paint_events(operators: Vec<Operator>, extractor: &mut TextExtractor<'_>) -> 
             | Operator::ClipNonZero
             | Operator::ClipEvenOdd
             | Operator::BeginMarkedContentDict { .. } => return None,
-            Operator::SaveState => matrices.push(ctm),
-            Operator::RestoreState => ctm = matrices.pop()?,
             Operator::Cm { a, b, c, d, e, f } => {
-                ctm = Matrix {
+                *ctm = Matrix {
                     a: *a,
                     b: *b,
                     c: *c,
@@ -296,24 +308,26 @@ fn paint_events(operators: Vec<Operator>, extractor: &mut TextExtractor<'_>) -> 
                     e: *e,
                     f: *f,
                 }
-                .multiply(&ctm);
+                .multiply(ctm);
             }
             Operator::MoveTo { x, y } | Operator::LineTo { x, y } => {
-                path.push(ctm.transform_point(*x, *y));
+                self.path.push(ctm.transform_point(*x, *y));
             }
             Operator::Stroke => {
-                let paint = match path.as_slice() {
+                let paint = match self.path.as_slice() {
                     [start, end] => Paint::Rule(Rule {
                         start: *start,
                         end: *end,
                     }),
                     _ => Paint::Other,
                 };
-                events.push(paint);
-                path.clear();
+                self.events.push(paint);
+                self.path.clear();
             }
-            Operator::EndPath => path.clear(),
-            Operator::Tf { .. }
+            Operator::EndPath => self.path.clear(),
+            Operator::SaveState
+            | Operator::RestoreState
+            | Operator::Tf { .. }
             | Operator::Tm { .. }
             | Operator::Td { .. }
             | Operator::TD { .. }
@@ -330,13 +344,30 @@ fn paint_events(operators: Vec<Operator>, extractor: &mut TextExtractor<'_>) -> 
             | Operator::SetLineWidth { .. }
             | Operator::SetExtGState { .. } => {}
             _ => {
-                events.push(Paint::Other);
-                path.clear();
+                self.events.push(Paint::Other);
+                self.path.clear();
             }
         }
-        execute_paint_operator(extractor, operator, in_text.then_some(&mut restarts))?;
+        execute_paint_operator(self.extractor, operator, self.in_text.then_some(&mut self.restarts))
     }
-    (!in_text && matrices.is_empty()).then_some(events)
+}
+
+fn paint_events(operators: Vec<Operator>, extractor: &mut TextExtractor<'_>) -> Option<Vec<Paint>> {
+    extractor.take_body_paint_chars();
+    let mut state = ContentWalk::new(Matrix::identity());
+    let mut page = BodyPaintStream {
+        extractor,
+        events: Vec::new(),
+        path: Vec::new(),
+        in_text: false,
+        restarts: Vec::new(),
+    };
+    for operator in operators {
+        if !state.step(&mut page, operator) {
+            return None;
+        }
+    }
+    (!page.in_text && state.balanced()).then_some(page.events)
 }
 
 fn execute_paint_operator(

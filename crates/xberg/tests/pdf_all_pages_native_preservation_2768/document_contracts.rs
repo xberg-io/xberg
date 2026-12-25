@@ -79,11 +79,9 @@ async fn read(bytes: &[u8], config: &ExtractionConfig) -> ExtractedDocument {
 #[tokio::test]
 async fn one_native_khmer_digit_keeps_the_entire_english_document_on_its_original_route() {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
-    config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig {
-        use_cache: false,
-        ..Default::default()
-    });
+    let mut config = super::plain_config(models.path());
+    config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig::default());
+    config.ocr.as_mut().unwrap().backend_options = Some(serde_json::json!({ "use_cache": false }));
     let plain = super::undecodable_glyph_page(false);
     let bytes = english_page_with_one_khmer_digit();
     assert_eq!(
@@ -149,12 +147,12 @@ async fn assert_image_ocr_has_no_table(bytes: &[u8], config: &ExtractionConfig) 
 #[tokio::test]
 async fn replaced_text_without_an_ocr_table_keeps_native_tables_on_both_pages() {
     let models = tempfile::tempdir().unwrap();
-    let mut config = super::pinned_config(models.path());
+    let mut config = super::plain_config(models.path());
     config.ocr.as_mut().unwrap().tesseract_config = Some(xberg::TesseractConfig {
         enable_table_detection: false,
-        use_cache: false,
         ..Default::default()
     });
+    config.ocr.as_mut().unwrap().backend_options = Some(serde_json::json!({ "use_cache": false }));
     let bytes = two_visible_native_tables();
     let native = read(
         &bytes,

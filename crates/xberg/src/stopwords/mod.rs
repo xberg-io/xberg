@@ -47,7 +47,7 @@
 //! assert!(get_stopwords("EN").is_some());
 //! assert!(get_stopwords("En").is_some());
 //!
-//! // Locale codes are normalized to language code (first 2 chars)
+//! // Locale and ISO 639-3 codes are normalized to the language
 //! if let Some(en_us) = get_stopwords("en-US") {
 //!     if let Some(en_gb) = get_stopwords("en_GB") {
 //!         // Both point to "en" stopwords
@@ -212,11 +212,31 @@ pub(crate) fn language_stopwords(lang: &str) -> Option<&'static AHashSet<String>
     Some(cell.get_or_init(|| parse_language(lang, json)))
 }
 
+/// The stopword list key for a language code, or `None` when there is no list for it.
+///
+/// Accepts ISO 639-1, ISO 639-3 (what language detection emits), ISO 639-2/B and locales, in any
+/// case. Norwegian Bokmål and Nynorsk share the Norwegian list.
+#[cfg(any(
+    feature = "keywords-rake",
+    feature = "keywords-yake",
+    feature = "summarization",
+    feature = "quality",
+    test
+))]
+pub(crate) fn normalize_language(code: &str) -> Option<&'static str> {
+    let (_, iso1) = crate::text::language_codes::find(code)?;
+    let key = match iso1 {
+        "nb" | "nn" => "no",
+        other => other,
+    };
+    LANGUAGE_SETS.contains_key(key).then_some(key)
+}
+
 /// Get stopwords for a language with normalization.
 ///
 /// This function provides a user-friendly interface to the stopwords registry with:
 /// - **Case-insensitive lookup**: "EN", "en", "En" all work
-/// - **Locale normalization**: "en-US", "en_GB", "es-ES" extract to "en", "es"
+/// - **Code normalization**: "en-US", "eng" and "en_GB" all resolve to "en" (see [`normalize_language`])
 /// - **Consistent behavior**: Returns `None` for unsupported languages
 ///
 /// # Language Code Format
@@ -227,7 +247,9 @@ pub(crate) fn language_stopwords(lang: &str) -> Option<&'static AHashSet<String>
 /// - Locale codes with hyphen: `"en-US"`, `"es-ES"`, `"pt-BR"`
 /// - Locale codes with underscore: `"en_US"`, `"es_ES"`, `"pt_BR"`
 ///
-/// All formats are normalized to lowercase two-letter ISO 639-1 codes.
+/// - ISO 639-3 and 639-2/B codes: `"eng"`, `"spa"`, `"ger"`
+///
+/// All formats are normalized to the lowercase ISO 639-1 key of the list.
 ///
 /// # Returns
 ///
@@ -275,7 +297,7 @@ pub(crate) fn language_stopwords(lang: &str) -> Option<&'static AHashSet<String>
 /// # Performance
 ///
 /// This function performs two operations:
-/// 1. String normalization (lowercase + truncate) - O(1) for typical language codes
+/// 1. Code normalization against the language table
 /// 2. Lookup of the language's lazily parsed set - O(1) after the first call for that language
 ///
 /// Total overhead is negligible (~10-50ns on modern CPUs).
@@ -286,23 +308,7 @@ pub(crate) fn language_stopwords(lang: &str) -> Option<&'static AHashSet<String>
     test
 ))]
 pub(crate) fn get_stopwords(lang: &str) -> Option<&'static AHashSet<String>> {
-    let normalized = lang.to_lowercase();
-
-    // Take the first two *characters* (not bytes) as the language-code prefix. `-`/`_`
-    // are single-byte ASCII, so slicing at `pos` from `find` is always char-boundary-safe.
-    // The no-separator branch must instead find the byte offset of the third character
-    // (via `char_indices`), since a byte offset of 2 can land inside a multi-byte
-    // character (e.g. most CJK characters are 3 bytes in UTF-8) and panic otherwise.
-    let lang_code = if let Some(pos) = normalized.find(['-', '_']) {
-        &normalized[..pos]
-    } else {
-        match normalized.char_indices().nth(2) {
-            Some((byte_idx, _)) => &normalized[..byte_idx],
-            None => normalized.as_str(),
-        }
-    };
-
-    language_stopwords(lang_code)
+    language_stopwords(normalize_language(lang)?)
 }
 
 /// Get stopwords for a language with fallback support.
@@ -968,6 +974,44 @@ mod tests {
     }
 
     #[test]
+    fn should_map_language_codes_to_the_stopword_key() {
+        for (code, expected) in [
+            ("swe", Some("sv")),
+            ("est", Some("et")),
+            ("spa", Some("es")),
+            ("SPA", Some("es")),
+            ("en-US", Some("en")),
+            ("ger", Some("de")),
+            ("cmn", Some("zh")),
+            ("pes", Some("fa")),
+            ("nob", Some("no")),
+            ("nn", Some("no")),
+            ("kat", None),
+            ("xx", None),
+            ("english_model", Some("en")),
+            ("", None),
+        ] {
+            assert_eq!(normalize_language(code), expected, "{code}");
+        }
+    }
+
+    #[test]
+    fn should_reach_every_list_from_its_own_key() {
+        for (key, _) in all_sources() {
+            assert_eq!(normalize_language(key), Some(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn should_not_truncate_a_three_letter_code_to_another_language() {
+        let swedish = get_stopwords("swe").expect("Swedish list");
+        assert!(std::ptr::eq(swedish, get_stopwords("sv").expect("Swedish list")));
+        assert!(!std::ptr::eq(swedish, get_stopwords("sw").expect("Swahili list")));
+        let estonian = get_stopwords("est").expect("Estonian list");
+        assert!(std::ptr::eq(estonian, get_stopwords("et").expect("Estonian list")));
+    }
+
+    #[test]
     fn test_get_stopwords_multiple_separators() {
         assert!(get_stopwords("en-US-utf8").is_some());
         assert!(get_stopwords("es_MX_special").is_some());
@@ -1225,12 +1269,12 @@ mod tests {
         assert!(en.is_some());
         assert_eq!(eng.unwrap().len(), en.unwrap().len());
 
-        let spa = get_stopwords("spa");
-        assert!(spa.is_none(), "'spa' extracts to 'sp' which is invalid");
+        let spa = get_stopwords("spa").expect("'spa' is Spanish");
+        assert!(std::ptr::eq(spa, get_stopwords("es").expect("Spanish list")));
 
         let deu = get_stopwords("deu");
         let de = get_stopwords("de");
-        assert!(deu.is_some(), "'deu' should extract to 'de'");
+        assert!(deu.is_some(), "'deu' should map to 'de'");
         assert_eq!(deu.unwrap().len(), de.unwrap().len());
 
         let fra = get_stopwords("fra");

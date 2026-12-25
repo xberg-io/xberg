@@ -10,7 +10,7 @@ use helpers::pdf_picture::{PicturePlacement, with_full_page_picture};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use xberg::core::config::PageConfig;
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 use xberg::types::ExtractedDocument;
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
 
@@ -66,7 +66,7 @@ impl Drop for Guard {
 fn a_layer_over_a_picture_the_english_read_fails_on_is_read_as_a_scan() {
     let _guard = Guard;
     let backend = Arc::new(FailingFirst(AtomicUsize::new(0)));
-    register_ocr_backend(backend.clone()).unwrap();
+    replace_ocr_backend(backend.clone()).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Plain,

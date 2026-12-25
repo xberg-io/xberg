@@ -15,10 +15,7 @@ const DOCX_MIME: &str = "application/vnd.openxmlformats-officedocument.wordproce
 #[test]
 fn horizontal_merge_keeps_column_alignment() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/office/merged_cells.docx");
-    let Ok(bytes) = std::fs::read(&path) else {
-        eprintln!("skipping: fixture not present at {path:?}");
-        return;
-    };
+    let bytes = std::fs::read(&path).expect("read the committed fixture merged_cells.docx");
     let doc = extract_bytes_document_blocking(&bytes, DOCX_MIME, &ExtractionConfig::default())
         .expect("extraction must succeed");
     let table = doc.tables.first().expect("a table must be extracted");

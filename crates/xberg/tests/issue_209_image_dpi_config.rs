@@ -15,7 +15,7 @@
 //!
 //! The fixture is a flat mid-grey canvas (deliberately not white/bright): a
 //! bright "clean page" trips Tesseract's own auto-preprocessing heuristic
-//! (`should_apply_default_preprocessing` in `ocr/processor/execution.rs`),
+//! (`should_apply_default_preprocessing` in `ocr/processor/execution/preprocessing_decision.rs`),
 //! which would resample the image a second time and make the asserted
 //! dimensions depend on that unrelated heuristic instead of purely on
 //! `ImageExtractionConfig`.
@@ -40,7 +40,7 @@ const SOURCE_HEIGHT: u32 = 300;
 const CONFIGURED_TARGET_DPI: i32 = 144;
 /// Well below the 800x600-scaled intermediate size, so the resize is
 /// dimension-clamped to a precisely predictable (100, 75).
-const CONFIGURED_MAX_IMAGE_DIMENSION: i32 = 100;
+const CONFIGURED_MAX_IMAGE_DIMENSION: u32 = 100;
 
 fn grey_canvas_png() -> Vec<u8> {
     let canvas = image::RgbImage::from_pixel(SOURCE_WIDTH, SOURCE_HEIGHT, image::Rgb([PAGE_GREY; 3]));

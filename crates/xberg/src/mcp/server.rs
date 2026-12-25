@@ -2,9 +2,11 @@
 //!
 //! This module provides the main MCP server struct and startup functions.
 
-use super::format::build_config;
+use super::roots::{OUTSIDE_ROOTS, Roots};
 use crate::ExtractionConfig;
-use crate::service::{ExtractionRequest, ExtractionServiceBuilder};
+use crate::core::mcp_config::McpConfig;
+use crate::service::cache_admin::{self, WarmStatus};
+use crate::service::remote::{self, RemotePolicy};
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::{
@@ -18,7 +20,7 @@ use rmcp::{
     tool, tool_handler, tool_router,
     transport::stdio,
 };
-use tower::util::BoxCloneService;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Tool names materialized as SEP-2663 tasks (`tasks/get`, `tasks/update`,
 /// `tasks/cancel`) when the calling client declares the tasks extension
@@ -37,50 +39,56 @@ const EXTRACTION_TASK_TTL_MS: u64 = 15 * 60 * 1000;
 /// third-party hosts and can legitimately take longer than extraction.
 const CACHE_WARM_TASK_TTL_MS: u64 = 30 * 60 * 1000;
 
-/// Server environment variable that lets the MCP HTTP transport read local paths and `file://`
-/// URIs. The stdio transport always may.
+/// Characters of extracted output one tool call returns unless it asks for another number.
+const DEFAULT_MAX_OUTPUT_CHARS: usize = 100_000;
+
+/// Most characters of extracted output one tool call may ask for.
+const MAX_OUTPUT_CHARS_LIMIT: usize = 1_000_000;
+
+/// Fields of one result that `structured_content` repeats from the text block. The list admits
+/// fields rather than excluding them, so a new document field is not sent twice by default.
+const STRUCTURED_RESULT_FIELDS: &[&str] = &[
+    "mime_type",
+    "metadata",
+    "extraction_method",
+    "counts",
+    "detected_languages",
+    "detected_language_confidences",
+    "pdf_page_coordinate_frames",
+    "ocr_page_coordinate_frames",
+    "quality_score",
+    "processing_warnings",
+    "llm_usage",
+    "extraction_confidence",
+    "ocr_page_failures",
+];
+
+/// Tools that read a path the caller names, so need the client's roots.
+const PATH_TOOLS: &[&str] = &["extract", "extract_batch", "detect_mime_type"];
+
+/// Tools that change the cache, so need the admin token over HTTP.
+const ADMIN_TOOLS: &[&str] = &["cache_clear", "cache_warm"];
+
+/// The error of an HTTP call of one of [`ADMIN_TOOLS`] without the admin token.
+const ADMIN_TOKEN_REQUIRED: &str = "admin token required";
+
+/// The error of a tool call that found no free slot before its deadline, or too many calls
+/// already waiting for one.
+const SERVER_BUSY: &str = "server is busy; try again later";
+
+/// `extract`, `extract_batch` and `cache_warm` calls that may wait or run per tool slot. A waiting
+/// call keeps its arguments, so the number of waiting calls is bounded too.
 #[cfg(feature = "mcp-http")]
-const MCP_ALLOW_LOCAL_URI_INPUTS_ENV: &str = "XBERG_MCP_ALLOW_LOCAL_URI_INPUTS";
+const CALLS_PER_TOOL_SLOT: usize = 2;
+
+/// A call's place among the waiting and running calls, held until its work stops.
+type CallPermit = std::sync::Arc<OwnedSemaphorePermit>;
+
+/// How long a stdio client has to answer `roots/list`.
+const CLIENT_ROOTS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 const LOCAL_URI_INPUTS_DISABLED: &str = "Local path and file:// URI inputs are disabled on the MCP HTTP transport. \
      Set XBERG_MCP_ALLOW_LOCAL_URI_INPUTS=1 to enable server-side local file access.";
-
-#[cfg(any(
-    test,
-    paddle_ocr,
-    feature = "layout-detection",
-    feature = "embeddings",
-    feature = "ner-onnx"
-))]
-#[allow(dead_code)] // Individual dispositions are feature-dependent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CacheWarmDisposition {
-    AvailabilityConfirmed,
-    Downloaded,
-    AlreadyCached,
-}
-
-#[cfg(any(
-    test,
-    paddle_ocr,
-    feature = "layout-detection",
-    feature = "embeddings",
-    feature = "ner-onnx"
-))]
-fn record_warmed_model(
-    available: &mut Vec<String>,
-    downloaded: &mut Vec<String>,
-    already_cached: &mut Vec<String>,
-    label: String,
-    disposition: CacheWarmDisposition,
-) {
-    available.push(label.clone());
-    match disposition {
-        CacheWarmDisposition::AvailabilityConfirmed => {}
-        CacheWarmDisposition::Downloaded => downloaded.push(label),
-        CacheWarmDisposition::AlreadyCached => already_cached.push(label),
-    }
-}
 
 #[cfg(feature = "mcp-http")]
 use rmcp::transport::streamable_http_server::{
@@ -100,13 +108,6 @@ pub struct XbergMcp {
     prompt_router: PromptRouter<XbergMcp>,
     /// Default extraction configuration loaded from config file via discovery
     default_config: std::sync::Arc<ExtractionConfig>,
-    /// Tower service for extraction requests with tracing and optional metrics layers.
-    ///
-    /// Wrapped in `Mutex` because `BoxCloneService` is `Send` but not `Sync`,
-    /// while `XbergMcp` must be `Sync` for the MCP handler trait.
-    /// The lock is held only long enough to clone the service.
-    extraction_service:
-        std::sync::Mutex<BoxCloneService<ExtractionRequest, crate::types::ExtractedDocument, crate::XbergError>>,
     /// SEP-2663 task store for tools in [`TASK_ELIGIBLE_TOOLS`]. Cheaply
     /// cloneable; all clones of an `XbergMcp` share the same task state.
     tasks: TaskManager,
@@ -119,28 +120,43 @@ pub struct XbergMcp {
     /// Whether tools may read server-local paths and `file://` URIs: always on stdio, on the
     /// HTTP transport only when the operator sets `XBERG_MCP_ALLOW_LOCAL_URI_INPUTS`.
     allow_local_paths: bool,
+    /// Directories that local paths and `file://` URIs must resolve inside.
+    roots: Roots,
     /// Most inputs one `extract_batch` call may carry (`XBERG_MAX_INPUTS_PER_REQUEST`); `None`
     /// is unlimited. Read when the server is built, matching the API router.
     max_inputs: Option<usize>,
+    /// Slots for running tools, shared by every HTTP session; `None` on stdio and when
+    /// `XBERG_MAX_CONCURRENT_REQUESTS` is `0`.
+    tool_slots: Option<std::sync::Arc<Semaphore>>,
+    /// Places for calls waiting for or holding a tool slot, shared like `tool_slots`.
+    call_slots: Option<std::sync::Arc<Semaphore>>,
+    /// The place a task-mode call took before its task was spawned.
+    admitted: Option<CallPermit>,
+    /// The tool slot of a `cache_warm` call. The blocking download holds a clone of the server, so
+    /// the slot stays taken after the call itself is dropped.
+    warm_slot: Option<CallPermit>,
+    /// Deadline of one extraction call, including its wait for a slot; `None` on stdio and when
+    /// `XBERG_REQUEST_TIMEOUT_SECS` is `0`.
+    tool_timeout: Option<std::time::Duration>,
 }
 
 impl Clone for XbergMcp {
     fn clone(&self) -> Self {
-        let svc = self
-            .extraction_service
-            .lock()
-            .expect("extraction service lock poisoned")
-            .clone();
         Self {
             tool_router: self.tool_router.clone(),
             prompt_router: self.prompt_router.clone(),
             default_config: self.default_config.clone(),
-            extraction_service: std::sync::Mutex::new(svc),
             tasks: self.tasks.clone(),
             http_transport: self.http_transport,
             allow_caller_llm_env_credentials: self.allow_caller_llm_env_credentials,
             allow_local_paths: self.allow_local_paths,
+            roots: self.roots.clone(),
             max_inputs: self.max_inputs,
+            tool_slots: self.tool_slots.clone(),
+            call_slots: self.call_slots.clone(),
+            admitted: self.admitted.clone(),
+            warm_slot: self.warm_slot.clone(),
+            tool_timeout: self.tool_timeout,
         }
     }
 }
@@ -149,25 +165,26 @@ impl Clone for XbergMcp {
 impl XbergMcp {
     /// Create a new Xberg MCP server instance with default config.
     ///
-    /// Uses `ExtractionConfig::discover()` to search for xberg.toml/yaml/json
-    /// in current and parent directories. Falls back to default configuration if
-    /// no config file is found.
-    #[allow(clippy::manual_unwrap_or_default)]
+    /// Uses the config file found by `ExtractionConfig::discover_with_path()` and applies its
+    /// `concurrency` section. Falls back to default configuration if no config file is found.
     pub(crate) fn new() -> crate::Result<Self> {
-        let config = match ExtractionConfig::discover()? {
-            Some(config) => {
-                #[cfg(feature = "api")]
-                tracing::info!("Loaded extraction config from discovered file");
-                config
+        Ok(Self::with_config(Self::discover_config()?))
+    }
+
+    fn discover_config() -> crate::Result<ExtractionConfig> {
+        match ExtractionConfig::discover_with_runtime()? {
+            Some((path, config, runtime)) => {
+                if let Some(runtime) = runtime {
+                    crate::core::config::concurrency::configure_runtime(&runtime)?;
+                }
+                tracing::info!(path = %path.display(), "Loaded extraction config");
+                Ok(config)
             }
             None => {
-                #[cfg(feature = "api")]
                 tracing::info!("No config file found, using default configuration");
-                ExtractionConfig::default()
+                Ok(ExtractionConfig::default())
             }
-        };
-
-        Ok(Self::with_config(config))
+        }
     }
 
     /// Create a new Xberg MCP server instance with explicit config.
@@ -176,23 +193,126 @@ impl XbergMcp {
     ///
     /// * `config` - Default extraction configuration for all tool calls
     pub(crate) fn with_config(config: ExtractionConfig) -> Self {
-        let extraction_service_builder = ExtractionServiceBuilder::new().with_tracing();
-        #[cfg(feature = "otel")]
-        let extraction_service_builder = extraction_service_builder.with_metrics();
-        let extraction_service = extraction_service_builder
-            .build()
-            .expect("the built-in MCP extraction service uses a valid concurrency limit");
+        Self::build(config, Roots::resolve(&McpConfig::from_env().roots))
+    }
 
+    fn build(config: ExtractionConfig, roots: Roots) -> Self {
         Self {
             tool_router: Self::tool_router(),
             prompt_router: super::prompts::build_prompt_router(),
             default_config: std::sync::Arc::new(config),
-            extraction_service: std::sync::Mutex::new(extraction_service),
             tasks: TaskManager::new(),
             http_transport: false,
             allow_caller_llm_env_credentials: false,
             allow_local_paths: true,
-            max_inputs: crate::core::config::request_limits::max_inputs_from_env(),
+            roots,
+            max_inputs: Some(crate::core::ServerConfig::mcp_library_defaults().max_inputs_per_request)
+                .filter(|limit| *limit > 0),
+            tool_slots: None,
+            call_slots: None,
+            admitted: None,
+            warm_slot: None,
+            tool_timeout: None,
+        }
+    }
+
+    /// Hold tool calls to `slots` and extraction calls to `timeout`.
+    #[cfg_attr(not(any(test, feature = "mcp-http")), allow(dead_code))]
+    fn with_tool_bounds(
+        mut self,
+        slots: Option<std::sync::Arc<Semaphore>>,
+        timeout: Option<std::time::Duration>,
+    ) -> Self {
+        self.tool_slots = slots;
+        self.tool_timeout = timeout;
+        self
+    }
+
+    /// Refuse calls while `slots` has no free place.
+    #[cfg_attr(not(feature = "mcp-http"), allow(dead_code))]
+    fn with_call_slots(mut self, slots: Option<std::sync::Arc<Semaphore>>) -> Self {
+        self.call_slots = slots;
+        self
+    }
+
+    /// This call's place among the waiting and running calls, without waiting for one; `None`
+    /// when unlimited.
+    fn admit_call(&self) -> Result<Option<CallPermit>, rmcp::ErrorData> {
+        if self.admitted.is_some() {
+            return Ok(self.admitted.clone());
+        }
+        let Some(slots) = self.call_slots.clone() else {
+            return Ok(None);
+        };
+        slots
+            .try_acquire_owned()
+            .map(|permit| Some(std::sync::Arc::new(permit)))
+            .map_err(|_| rmcp::ErrorData::internal_error(SERVER_BUSY, None))
+    }
+
+    /// Run one extraction under the tool slot and deadline.
+    ///
+    /// A call that hits the deadline returns an error and drops the caller's cancellation guard,
+    /// which cancels the extraction. The slot stays taken until the extraction has stopped.
+    async fn run_extraction<F>(&self, work: F) -> Result<F::Output, rmcp::ErrorData>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        use tracing::Instrument;
+
+        let call = self.admit_call()?;
+        let deadline = self
+            .tool_timeout
+            .and_then(|timeout| Some((tokio::time::Instant::now().checked_add(timeout)?, timeout)));
+        let permit = match deadline {
+            Some((at, _)) => tokio::time::timeout_at(at, self.tool_slot())
+                .await
+                .map_err(|_| rmcp::ErrorData::internal_error(SERVER_BUSY, None))?,
+            None => self.tool_slot().await,
+        };
+        let run = async move {
+            let Some(permit) = permit else {
+                return Ok(work.await);
+            };
+            let task = tokio::spawn(
+                async move {
+                    let _permit = permit;
+                    let _call = call;
+                    work.await
+                }
+                .in_current_span(),
+            );
+            task.await.map_err(|error| match error.try_into_panic() {
+                Ok(payload) => std::panic::resume_unwind(payload),
+                Err(_) => rmcp::ErrorData::internal_error("extraction task was cancelled", None),
+            })
+        };
+        match deadline {
+            Some((at, timeout)) => tokio::time::timeout_at(at, run).await.map_err(|_| {
+                let seconds = timeout.as_secs();
+                tracing::warn!("MCP tool call exceeded its deadline of {seconds} seconds");
+                rmcp::ErrorData::internal_error(format!("request timed out after {seconds} seconds"), None)
+            })?,
+            None => run.await,
+        }
+    }
+
+    /// A slot for one running tool, waiting for one to free; `None` when unlimited.
+    async fn tool_slot(&self) -> Option<OwnedSemaphorePermit> {
+        // The semaphore is never closed, so acquiring cannot fail.
+        self.tool_slots.clone()?.acquire_owned().await.ok()
+    }
+
+    /// [`Self::tool_slot`], giving up when `cancelled` resolves first.
+    async fn tool_slot_unless_cancelled(
+        &self,
+        cancelled: impl std::future::Future<Output = ()>,
+    ) -> Result<Option<OwnedSemaphorePermit>, rmcp::ErrorData> {
+        tokio::select! {
+            biased;
+            () = cancelled => Err(rmcp::ErrorData::internal_error("request was cancelled", None)),
+            slot = self.tool_slot() => Ok(slot),
         }
     }
 
@@ -205,6 +325,75 @@ impl XbergMcp {
         self.allow_local_paths = allow_local_paths;
         self.allow_caller_llm_env_credentials = allow_caller_llm_env_credentials;
         self
+    }
+
+    /// Refuse a call of one of [`ADMIN_TOOLS`] over HTTP unless its own request carried the
+    /// admin token, which the bearer check records on the request.
+    #[cfg_attr(not(feature = "mcp-http"), allow(unused_variables))]
+    fn require_admin(&self, tool: &str, extensions: &Extensions) -> Result<(), rmcp::ErrorData> {
+        if !self.http_transport || !ADMIN_TOOLS.contains(&tool) {
+            return Ok(());
+        }
+        #[cfg(feature = "mcp-http")]
+        if extensions
+            .get::<axum::http::request::Parts>()
+            .is_some_and(|parts| parts.extensions.get::<crate::api::auth::AdminCredential>().is_some())
+        {
+            return Ok(());
+        }
+        Err(rmcp::ErrorData::invalid_request(ADMIN_TOKEN_REQUIRED, None))
+    }
+
+    /// The roots a stdio client declares, which replace the configured ones for this call.
+    /// An HTTP client is not asked: its directories are on its own machine.
+    #[allow(deprecated)] // `roots` is deprecated by SEP-2577 and still what current clients send.
+    async fn client_roots(
+        &self,
+        tool: &str,
+        context: &rmcp::service::RequestContext<rmcp::service::RoleServer>,
+    ) -> Option<Roots> {
+        if self.http_transport
+            || !PATH_TOOLS.contains(&tool)
+            || !context.client_capabilities().is_some_and(|caps| caps.roots.is_some())
+        {
+            return None;
+        }
+        match tokio::time::timeout(CLIENT_ROOTS_TIMEOUT, context.peer.list_roots()).await {
+            Ok(Ok(listed)) => Some(Roots::from_client(listed.roots.iter().map(|root| root.uri.as_str()))),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the client did not list its roots; using the configured ones");
+                None
+            }
+            Err(_) => {
+                tracing::warn!("the client did not list its roots in time; using the configured ones");
+                None
+            }
+        }
+    }
+
+    /// Replace a local input's path or `file://` URI with its canonical form, so the file that
+    /// is opened is the one that was checked against the roots.
+    fn confine_to_roots(&self, input: &mut crate::ExtractInput) -> Result<(), rmcp::ErrorData> {
+        if input.kind != crate::ExtractInputKind::Uri {
+            return Ok(());
+        }
+        let Some(uri) = input.uri.as_deref() else {
+            return Ok(());
+        };
+        let is_file_uri = uri.starts_with("file://");
+        // The engine rejects any other scheme without reading anything.
+        if remote::is_remote_uri(uri) || (!is_file_uri && uri.contains("://")) {
+            return Ok(());
+        }
+        let confined = self.roots.check(uri).and_then(|path| {
+            if is_file_uri {
+                url::Url::from_file_path(path).ok().map(String::from)
+            } else {
+                path.into_os_string().into_string().ok()
+            }
+        });
+        input.uri = Some(confined.ok_or_else(outside_roots)?);
+        Ok(())
     }
 
     /// Map an extraction error for the client. Over HTTP, server filesystem paths in the message
@@ -231,10 +420,6 @@ impl XbergMcp {
     }
 
     /// An internal error for a failed model download: `context` with the error's public message.
-    #[cfg_attr(
-        not(any(test, paddle_ocr, feature = "embeddings", feature = "ner-onnx")),
-        allow(dead_code)
-    )]
     fn download_error(&self, context: String, error: crate::XbergError) -> rmcp::ErrorData {
         if !self.http_transport {
             return rmcp::ErrorData::internal_error(format!("{context}: {error}"), None);
@@ -249,16 +434,28 @@ impl XbergMcp {
 
     /// An internal error for a failed model download whose error is not an `XbergError` and may
     /// name a path: over HTTP the client gets only `context` and the full error is logged.
-    #[cfg_attr(
-        not(any(test, feature = "formula-recognition", feature = "layout-detection")),
-        allow(dead_code)
-    )]
     fn opaque_download_error(&self, context: &str, error: &dyn std::fmt::Display) -> rmcp::ErrorData {
         if !self.http_transport {
             return rmcp::ErrorData::internal_error(format!("{context}: {error}"), None);
         }
         tracing::warn!(error = %error, "{context}");
         rmcp::ErrorData::internal_error(context.to_string(), None)
+    }
+
+    /// Word a failed warm-up for the client.
+    fn warm_failure(&self, error: cache_admin::WarmError) -> rmcp::ErrorData {
+        use cache_admin::WarmError;
+
+        let context = error.to_string();
+        match error {
+            WarmError::PaddleOcr(source) | WarmError::Embedding { source, .. } | WarmError::Ner { source, .. } => {
+                self.download_error(context, source)
+            }
+            WarmError::FormulaRecognition(source) => self.opaque_download_error(&context, &source),
+            WarmError::Layout(source) | WarmError::LayoutModel { source, .. } => {
+                self.opaque_download_error(&context, &source)
+            }
+        }
     }
 
     /// `message` as shown to the client: over HTTP, server filesystem paths become `<path>` and
@@ -290,18 +487,26 @@ impl XbergMcp {
         }
     }
 
+    /// The rules this server's transport applies to its callers.
+    fn policy(&self) -> RemotePolicy {
+        RemotePolicy {
+            remote_caller: self.http_transport,
+            allow_local_paths: self.allow_local_paths,
+            allow_caller_llm_env_credentials: self.allow_caller_llm_env_credentials,
+        }
+    }
+
     /// Merge the caller's request config over the server config.
     fn request_config(&self, caller: Option<serde_json::Value>) -> Result<ExtractionConfig, rmcp::ErrorData> {
-        let config = if self.http_transport {
-            crate::core::config::request_security::resolve_remote_caller_extraction_config(
-                &self.default_config,
-                caller.as_ref(),
-                self.allow_caller_llm_env_credentials,
-            )
-        } else {
-            build_config(&self.default_config, caller)
-        };
-        config.map_err(|e| rmcp::ErrorData::invalid_params(e, None))
+        self.policy()
+            .resolve_request(&self.default_config, caller.as_ref())
+            .map_err(|error| rmcp::ErrorData::invalid_params(error.reason, None))
+    }
+
+    fn hold_input_to_server_limits(&self, input: &mut crate::ExtractInput) {
+        if let Some(config) = input.config.as_mut() {
+            remote::hold_input_to_server_limits(config, &self.default_config);
+        }
     }
 
     /// On HTTP, reject a parsed per-input override whose LLM stage differs from the request's
@@ -311,13 +516,10 @@ impl XbergMcp {
         input: &crate::ExtractInput,
         effective: &ExtractionConfig,
     ) -> Result<(), rmcp::ErrorData> {
-        if let Some(config) = input.config.as_ref().filter(|_| self.http_transport) {
-            crate::core::config::request_security::reject_caller_input_llm_stages(
-                effective,
-                config,
-                self.allow_caller_llm_env_credentials,
-            )
-            .map_err(|message| rmcp::ErrorData::invalid_params(message, None))?;
+        if let Some(config) = input.config.as_ref() {
+            self.policy()
+                .check_input_llm_stages(effective, config)
+                .map_err(|error| rmcp::ErrorData::invalid_params(error.reason, None))?;
         }
         Ok(())
     }
@@ -325,15 +527,11 @@ impl XbergMcp {
     /// Without local access, disable local URLs for the request and its per-input overrides.
     /// Runs before the inputs are parsed so their overrides inherit the disabled flags.
     fn apply_local_path_policy(&self, config: &mut ExtractionConfig) {
-        if !self.allow_local_paths {
-            config.url.allow_local_file_inputs = false;
-            config.url.allow_file_uris = false;
-        }
+        self.policy().apply_local_path_policy(config);
     }
 
     fn reject_local_input(&self, input: &crate::ExtractInput) -> Result<(), rmcp::ErrorData> {
-        let is_local = input.kind == crate::ExtractInputKind::Uri && !input.uri.as_deref().is_some_and(is_remote_uri);
-        if is_local && !self.allow_local_paths {
+        if input.kind == crate::ExtractInputKind::Uri && self.policy().rejects_local(input.uri.as_deref()) {
             return Err(rmcp::ErrorData::invalid_params(LOCAL_URI_INPUTS_DISABLED, None));
         }
         Ok(())
@@ -342,40 +540,40 @@ impl XbergMcp {
     /// Extract content from bytes or a URI.
     #[tool(
         description = "Extract content from bytes, a local path, file:// URI, remote document URL, or website URL.",
-        annotations(title = "Extract", read_only_hint = true, idempotent_hint = true, open_world_hint = true),
+        annotations(title = "Extract", read_only_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = rmcp::handler::server::common::schema_for_output::<super::schema::ExtractionResult>()
     )]
     async fn extract(
         &self,
         Parameters(params): Parameters<super::params::ExtractParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
-        let use_toon = params
-            .response_format
-            .as_deref()
-            .is_some_and(|f| f.eq_ignore_ascii_case("toon"));
+        let use_toon = params.response_format == Some(super::params::ResponseFormat::Toon);
+        let max_chars = output_char_limit(params.max_output_chars)?;
 
         let mut config = self.request_config(params.config)?;
         apply_pdf_password(&mut config, params.pdf_password)?;
         self.apply_local_path_policy(&mut config);
-        let input = parse_extract_input(params.input, &config)?;
+        let mut input = parse_extract_input(params.input, &config)?;
+        self.hold_input_to_server_limits(&mut input);
         self.reject_remote_input_llm_stage(&input, &config)?;
         self.reject_local_input(&input)?;
+        self.confine_to_roots(&mut input)?;
 
         let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
-        let output = crate::extract_with_options(input, &config, &cancel_on_drop.options()).await;
+        let options = cancel_on_drop.options();
+        let output = self
+            .run_extraction(async move { crate::extract_with_options(input, &config, &options).await })
+            .await?;
         cancel_on_drop.disarm();
         let mut output = output.map_err(|error| self.xberg_error(error))?;
         self.redact_result_errors(&mut output);
-        let response = format_extraction_result_for_wire(&output, use_toon);
-        let mut tool_result = CallToolResult::success(vec![ContentBlock::text(response)]);
-        tool_result.structured_content = serde_json::to_value(&output).ok();
-        Ok(tool_result)
+        Ok(tool_output(&output, use_toon, max_chars))
     }
 
     /// Extract content from multiple bytes or URI inputs.
     #[tool(
         description = "Extract content from multiple bytes, local paths, file:// URIs, remote document URLs, or website URLs.",
-        annotations(title = "Extract Batch", read_only_hint = true, idempotent_hint = true, open_world_hint = true),
+        annotations(title = "Extract Batch", read_only_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = rmcp::handler::server::common::schema_for_output::<super::schema::ExtractionResult>()
     )]
     async fn extract_batch(
@@ -390,37 +588,36 @@ impl XbergMcp {
                 None,
             ));
         }
-        let use_toon = params
-            .response_format
-            .as_deref()
-            .is_some_and(|f| f.eq_ignore_ascii_case("toon"));
+        let use_toon = params.response_format == Some(super::params::ResponseFormat::Toon);
+        let max_chars = output_char_limit(params.max_output_chars)?;
 
         let mut config = self.request_config(params.config)?;
         apply_pdf_password(&mut config, params.pdf_password)?;
         self.apply_local_path_policy(&mut config);
-        let inputs = params
+        let mut inputs = params
             .inputs
             .into_iter()
             .map(|input| {
-                let options = parse_batch_extract_input(input, &config)?;
-                self.reject_remote_input_llm_stage(&options.input, &config)?;
-                Ok(options)
+                let mut input = parse_extract_input(input, &config)?;
+                self.hold_input_to_server_limits(&mut input);
+                self.reject_remote_input_llm_stage(&input, &config)?;
+                Ok(input)
             })
-            .collect::<Result<Vec<_>, _>>()?;
-        for options in &inputs {
-            self.reject_local_input(&options.input)?;
+            .collect::<Result<Vec<_>, rmcp::ErrorData>>()?;
+        for input in &mut inputs {
+            self.reject_local_input(input)?;
+            self.confine_to_roots(input)?;
         }
 
         let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
-        let output =
-            crate::extract_batch_with_input_options_and_call_options(inputs, &config, &cancel_on_drop.options()).await;
+        let options = cancel_on_drop.options();
+        let output = self
+            .run_extraction(async move { crate::extract_batch_with_options(inputs, &config, &options).await })
+            .await?;
         cancel_on_drop.disarm();
         let mut output = output.map_err(|error| self.xberg_error(error))?;
         self.redact_result_errors(&mut output);
-        let response = format_extraction_result_for_wire(&output, use_toon);
-        let mut tool_result = CallToolResult::success(vec![ContentBlock::text(response)]);
-        tool_result.structured_content = serde_json::to_value(&output).ok();
-        Ok(tool_result)
+        Ok(tool_output(&output, use_toon, max_chars))
     }
 
     /// Detect the MIME type of a file.
@@ -431,17 +628,25 @@ impl XbergMcp {
         annotations(title = "Detect MIME Type", read_only_hint = true, idempotent_hint = true),
         output_schema = rmcp::handler::server::common::schema_for_output::<super::schema::DetectMimeTypeOutput>()
     )]
-    fn detect_mime_type(
+    async fn detect_mime_type(
         &self,
         Parameters(params): Parameters<super::params::DetectMimeTypeParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
-        use crate::detect_mime_type;
-
         if !self.allow_local_paths {
             return Err(rmcp::ErrorData::invalid_params(LOCAL_URI_INPUTS_DISABLED, None));
         }
-        let mime_type =
-            detect_mime_type(params.path.clone(), params.use_content).map_err(|error| self.xberg_error(error))?;
+        let path = self.roots.check(&params.path).ok_or_else(outside_roots)?;
+        let limits = self.default_config.security_limits.clone().unwrap_or_default();
+        let mime_type = tokio::task::spawn_blocking(move || {
+            if params.use_content {
+                crate::service::file_mime::detect_file_mime_type(path, &limits)
+            } else {
+                crate::core::mime::detect_mime_type(path, false)
+            }
+        })
+        .await
+        .map_err(|join_error| rmcp::ErrorData::internal_error(format!("detect_mime_type failed: {join_error}"), None))?
+        .map_err(|error| self.xberg_error(error))?;
 
         let dto = super::schema::DetectMimeTypeOutput {
             mime_type: mime_type.clone(),
@@ -467,8 +672,7 @@ impl XbergMcp {
 
         let cache_dir = crate::cache_dir::resolve_cache_base();
 
-        let stats =
-            cache::get_cache_metadata(cache_dir.to_str().unwrap_or(".")).map_err(|error| self.xberg_error(error))?;
+        let stats = cache::get_cache_metadata(&cache_dir).map_err(|error| self.xberg_error(error))?;
 
         let response = format!(
             "Cache Statistics\n\
@@ -540,7 +744,7 @@ impl XbergMcp {
         let cache_dir = crate::cache_dir::resolve_cache_base();
 
         let (removed_files, freed_mb) =
-            cache::clear_cache_directory(cache_dir.to_str().unwrap_or(".")).map_err(|error| self.xberg_error(error))?;
+            cache::clear_cache_directory(&cache_dir).map_err(|error| self.xberg_error(error))?;
 
         let response = format!(
             "Xberg-managed cache cleared successfully\n\
@@ -598,45 +802,12 @@ impl XbergMcp {
         &self,
         Parameters(_): Parameters<super::params::EmptyParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
-        #[allow(unused_mut)]
-        let mut entries: Vec<serde_json::Value> = Vec::new();
-
-        #[cfg(paddle_ocr)]
-        {
-            let manifest = crate::paddle_ocr::ModelManager::manifest();
-            for entry in manifest {
-                entries.push(serde_json::to_value(&entry).unwrap_or_default());
-            }
-        }
-
-        #[cfg(feature = "layout-detection")]
-        {
-            let manifest = crate::layout::LayoutModelManager::manifest();
-            for entry in manifest {
-                entries.push(serde_json::to_value(&entry).unwrap_or_default());
-            }
-        }
-
-        #[cfg(feature = "formula-recognition")]
-        {
-            let manifest = crate::formula_recognition::manifest();
-            for entry in manifest {
-                entries.push(serde_json::to_value(&entry).unwrap_or_default());
-            }
-        }
-
-        #[cfg(feature = "ner-onnx")]
-        {
-            let manifest = crate::text::ner::manifest();
-            for entry in manifest {
-                entries.push(serde_json::to_value(&entry).unwrap_or_default());
-            }
-        }
-
-        let total_size_bytes: u64 = entries
+        let manifest = crate::models::manifest();
+        let total_size_bytes: u64 = manifest.iter().map(|entry| entry.size_bytes).sum();
+        let entries: Vec<serde_json::Value> = manifest
             .iter()
-            .filter_map(|e| e.get("size_bytes").and_then(|v| v.as_u64()))
-            .sum();
+            .map(|entry| serde_json::to_value(entry).unwrap_or_default())
+            .collect();
         let version = env!("CARGO_PKG_VERSION");
 
         let dto = super::schema::CacheManifestOutput {
@@ -665,11 +836,16 @@ impl XbergMcp {
         ),
         output_schema = rmcp::handler::server::common::schema_for_output::<super::schema::CacheWarmOutput>()
     )]
-    #[allow(unused_mut)]
-    fn cache_warm(
+    async fn cache_warm(
         &self,
         Parameters(params): Parameters<super::params::CacheWarmParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let server = self.clone();
+        run_blocking_warm(move || server.cache_warm_blocking(params)).await
+    }
+
+    /// The body of the `cache_warm` tool. Blocking.
+    fn cache_warm_blocking(&self, params: super::params::CacheWarmParams) -> Result<CallToolResult, rmcp::ErrorData> {
         if let Some(ref name) = params.embedding_model
             && name.trim().is_empty()
         {
@@ -688,166 +864,24 @@ impl XbergMcp {
         }
 
         let cache_base = resolve_cache_base();
-
-        let mut available: Vec<String> = Vec::new();
-        let mut downloaded: Vec<String> = Vec::new();
-        let mut already_cached: Vec<String> = Vec::new();
-
-        #[cfg(paddle_ocr)]
-        {
-            let paddle_dir = cache_base.join("paddle-ocr");
-            let manager = crate::paddle_ocr::ModelManager::new(paddle_dir);
-            manager
-                .ensure_all_models()
-                .map_err(|e| self.download_error("Failed to download PaddleOCR models".to_string(), e))?;
-            record_warmed_model(
-                &mut available,
-                &mut downloaded,
-                &mut already_cached,
-                "paddle-ocr v2 (server+mobile det, cls, doc_ori, unified+per-script rec)".to_string(),
-                CacheWarmDisposition::AvailabilityConfirmed,
-            );
-        }
-
-        #[cfg(feature = "formula-recognition")]
-        {
-            let formula_dir = cache_base.join("formula-recognition");
-            let was_cached = crate::formula_recognition::models_cached_in(Some(&formula_dir));
-            crate::formula_recognition::ensure_models_in(Some(&formula_dir))
-                .map_err(|e| self.opaque_download_error("Failed to download formula recognition models", &e))?;
-            record_warmed_model(
-                &mut available,
-                &mut downloaded,
-                &mut already_cached,
-                "formula-recognition (latex_ocr)".to_string(),
-                if was_cached {
-                    CacheWarmDisposition::AlreadyCached
-                } else {
-                    CacheWarmDisposition::Downloaded
-                },
-            );
-        }
-
-        #[cfg(feature = "layout-detection")]
-        {
-            let layout_dir = cache_base.join("layout");
-            let manager = crate::layout::LayoutModelManager::new(Some(layout_dir));
-            let rtdetr_was_cached = manager.is_rtdetr_cached();
-            let tatr_was_cached = manager.is_tatr_cached();
-            if rtdetr_was_cached && tatr_was_cached {
-                record_warmed_model(
-                    &mut available,
-                    &mut downloaded,
-                    &mut already_cached,
-                    "layout (rtdetr, tatr)".to_string(),
-                    CacheWarmDisposition::AlreadyCached,
-                );
-            } else {
-                manager
-                    .ensure_all_models()
-                    .map_err(|e| self.opaque_download_error("Failed to download layout models", &e))?;
-                let disposition = if !rtdetr_was_cached && !tatr_was_cached {
-                    CacheWarmDisposition::Downloaded
-                } else {
-                    CacheWarmDisposition::AvailabilityConfirmed
-                };
-                record_warmed_model(
-                    &mut available,
-                    &mut downloaded,
-                    &mut already_cached,
-                    "layout (rtdetr, tatr)".to_string(),
-                    disposition,
-                );
-            }
-        }
-
-        #[cfg(feature = "embeddings")]
-        {
-            let embeddings_dir = cache_base.join("embeddings");
-            let presets_to_warm: Vec<crate::EmbeddingPreset> = if params.all_embeddings {
-                crate::embeddings::EMBEDDING_PRESETS.clone()
-            } else if let Some(ref name) = params.embedding_model {
-                match crate::embeddings::get_preset(name) {
-                    Some(preset) => vec![preset],
-                    None => {
-                        let available: Vec<String> = crate::embeddings::list_presets();
-                        return Err(rmcp::ErrorData::invalid_params(
-                            format!(
-                                "Unknown embedding preset '{}'. Available: {}",
-                                name,
-                                available.join(", ")
-                            ),
-                            None,
-                        ));
-                    }
+        let options = cache_admin::WarmOptions::for_server_request(
+            params.all_embeddings,
+            params.embedding_model.as_deref(),
+            params.ner,
+            params.ner_model.as_deref(),
+            params.all_ner_models,
+        )
+        .map_err(|error| {
+            let message = match error {
+                crate::XbergError::Validation { message, .. } | crate::XbergError::MissingDependency(message) => {
+                    message
                 }
-            } else {
-                vec![]
+                other => other.to_string(),
             };
-
-            for preset in &presets_to_warm {
-                let label = format!("embedding ({})", preset.name);
-                crate::embeddings::warm_model(
-                    &crate::core::config::EmbeddingModelType::Preset {
-                        name: preset.name.clone(),
-                    },
-                    Some(embeddings_dir.clone()),
-                )
-                .map_err(|e| self.download_error(format!("Failed to download embedding model '{}'", preset.name), e))?;
-                record_warmed_model(
-                    &mut available,
-                    &mut downloaded,
-                    &mut already_cached,
-                    label,
-                    CacheWarmDisposition::AvailabilityConfirmed,
-                );
-            }
-        }
-
-        #[cfg(not(feature = "embeddings"))]
-        {
-            if params.all_embeddings || params.embedding_model.is_some() {
-                return Err(rmcp::ErrorData::invalid_params(
-                    "Embedding model warming requires the 'embeddings' feature to be enabled".to_string(),
-                    None,
-                ));
-            }
-        }
-
-        #[cfg(feature = "ner-onnx")]
-        {
-            if params.ner || params.all_ner_models || params.ner_model.is_some() {
-                let models_to_warm: Vec<String> = if params.all_ner_models {
-                    crate::text::ner::known_models().iter().map(|s| s.to_string()).collect()
-                } else if let Some(ref name) = params.ner_model {
-                    vec![name.clone()]
-                } else {
-                    vec![crate::text::ner::default_model_name().to_string()]
-                };
-
-                for model in &models_to_warm {
-                    crate::text::ner::download_model(model, None)
-                        .map_err(|e| self.download_error(format!("Failed to download NER model '{model}'"), e))?;
-                    record_warmed_model(
-                        &mut available,
-                        &mut downloaded,
-                        &mut already_cached,
-                        ner_warm_label(model),
-                        CacheWarmDisposition::AvailabilityConfirmed,
-                    );
-                }
-            }
-        }
-
-        #[cfg(not(feature = "ner-onnx"))]
-        {
-            if params.ner || params.all_ner_models || params.ner_model.is_some() {
-                return Err(rmcp::ErrorData::invalid_params(
-                    "NER model warming requires the 'ner-onnx' feature to be enabled".to_string(),
-                    None,
-                ));
-            }
-        }
+            rmcp::ErrorData::invalid_params(message, None)
+        })?;
+        let report = cache_admin::warm(&options).map_err(|error| self.warm_failure(error))?;
+        let (available, downloaded, already_cached) = warm_lists(report);
 
         let dto = super::schema::CacheWarmOutput {
             cache_dir: self.client_cache_dir(&cache_base),
@@ -859,7 +893,13 @@ impl XbergMcp {
         let response = serde_json::json!({
             "cache_dir": dto.cache_dir,
             "xberg_cache_dir": dto.cache_dir,
-            "hugging_face_cache": if params.ner || params.all_ner_models || params.ner_model.is_some() {
+            "hugging_face_cache": if cfg!(paddle_ocr)
+                || params.all_embeddings
+                || params.embedding_model.is_some()
+                || params.ner
+                || params.all_ner_models
+                || params.ner_model.is_some()
+            {
                 Some("HF_HUB_CACHE/HF_HOME/platform default")
             } else {
                 None
@@ -892,7 +932,8 @@ impl XbergMcp {
     /// checkpoint; `cache_warm` downloads may keep running to completion.
     fn spawn_task_for_tool(&self, request: CallToolRequestParams) -> Result<CallToolResponse, rmcp::ErrorData> {
         let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
-        let server = self.clone();
+        let mut server = self.clone();
+        server.admitted = server.admit_call()?;
 
         let task = match request.name.as_ref() {
             "extract" => {
@@ -927,18 +968,14 @@ impl XbergMcp {
                 self.tasks
                     .spawn(TaskOptions::new().with_ttl_ms(CACHE_WARM_TASK_TTL_MS), move |ctx| {
                         Box::pin(async move {
-                            // cache_warm is synchronous (blocking downloads/IO); run it off the
-                            // async runtime per the async-and-concurrency rule.
-                            let handle = tokio::task::spawn_blocking(move || server.cache_warm(Parameters(params)));
+                            // The slot frees when the download ends, not when the task is cancelled.
+                            let warm = async move {
+                                server.warm_slot = server.tool_slot().await.map(std::sync::Arc::new);
+                                server.cache_warm(Parameters(params)).await
+                            };
                             tokio::select! {
                                 _ = ctx.cancelled() => Err(TaskExit::Cancelled),
-                                joined = handle => match joined {
-                                    Ok(result) => result.map_err(TaskExit::Error),
-                                    Err(join_error) => Err(TaskExit::Error(rmcp::ErrorData::internal_error(
-                                        format!("cache_warm task panicked: {join_error}"),
-                                        None,
-                                    ))),
-                                },
+                                result = warm => result.map_err(TaskExit::Error),
                             }
                         })
                     })
@@ -955,21 +992,37 @@ impl XbergMcp {
     }
 }
 
-/// The label of a warmed NER model. It names the model, never its Hugging Face cache path.
-#[cfg(any(test, feature = "ner-onnx"))]
-fn ner_warm_label(model: &str) -> String {
-    format!("ner gliner ({model}) (Hugging Face cache)")
+/// Run model warm-up, which downloads and reads files, on the blocking thread pool.
+async fn run_blocking_warm<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, rmcp::ErrorData> + Send + 'static,
+) -> Result<T, rmcp::ErrorData> {
+    let span = tracing::Span::current();
+    tokio::task::spawn_blocking(move || span.in_scope(work))
+        .await
+        .map_err(|join_error| {
+            rmcp::ErrorData::internal_error(format!("cache_warm task panicked: {join_error}"), None)
+        })?
 }
 
-fn is_remote_uri(uri: &str) -> bool {
-    uri.starts_with("http://") || uri.starts_with("https://")
+/// The tool's `available`, `downloaded` and `already_cached` lists. Only a confirmed download
+/// counts as downloaded.
+fn warm_lists(report: cache_admin::WarmReport) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut available = Vec::new();
+    let mut downloaded = Vec::new();
+    let mut already_cached = Vec::new();
+    for model in report.models {
+        match model.status {
+            WarmStatus::Available => {}
+            WarmStatus::Downloaded => downloaded.push(model.label.clone()),
+            WarmStatus::AlreadyCached => already_cached.push(model.label.clone()),
+        }
+        available.push(model.label);
+    }
+    (available, downloaded, already_cached)
 }
 
-/// Whether the operator set [`MCP_ALLOW_LOCAL_URI_INPUTS_ENV`].
-#[cfg(feature = "mcp-http")]
-fn mcp_http_allows_local_paths() -> bool {
-    std::env::var(MCP_ALLOW_LOCAL_URI_INPUTS_ENV)
-        .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+fn outside_roots() -> rmcp::ErrorData {
+    rmcp::ErrorData::invalid_params(OUTSIDE_ROOTS, None)
 }
 
 /// Resolve the cache base directory.
@@ -982,49 +1035,15 @@ fn parse_extract_input(
     operator: &ExtractionConfig,
 ) -> Result<crate::ExtractInput, rmcp::ErrorData> {
     if let Some(config) = value.get_mut("config") {
-        crate::core::config::request_security::validate_caller_extraction_config(config)
-            .map_err(|message| rmcp::ErrorData::invalid_params(message, None))?;
-        crate::core::config::request_security::check_caller_tessdata_model(operator, config)
-            .map_err(|message| rmcp::ErrorData::invalid_params(message, None))?;
-        crate::core::config::request_security::strip_per_input_tessdata_model(operator, config)
-            .map_err(|message| rmcp::ErrorData::invalid_params(message, None))?;
-        crate::core::config::request_security::merge_html_override(operator, config)
-            .map_err(|message| rmcp::ErrorData::invalid_params(message, None))?;
+        remote::prepare_input_override(operator, config)
+            .map_err(|error| rmcp::ErrorData::invalid_params(error.reason, None))?;
     }
     let mut input = serde_json::from_value::<crate::ExtractInput>(value)
         .map_err(|error| rmcp::ErrorData::invalid_params(format!("Invalid ExtractInput: {error}"), None))?;
     if let Some(config) = input.config.as_mut() {
-        crate::core::config::request_security::adopt_file_operator_policy(config, operator);
+        remote::adopt_input_operator_policy(config, operator);
     }
     Ok(input)
-}
-
-fn parse_batch_extract_input(
-    value: serde_json::Value,
-    operator: &ExtractionConfig,
-) -> Result<crate::ExtractInputWithOptions, rmcp::ErrorData> {
-    let use_layout_for_markdown = value
-        .get("use_layout_for_markdown")
-        .filter(|value| !value.is_null())
-        .map(|value| {
-            value
-                .as_bool()
-                .ok_or_else(|| rmcp::ErrorData::invalid_params("use_layout_for_markdown must be a boolean", None))
-        })
-        .transpose()?;
-    let pdf_page_limit = value
-        .get("pdf_page_limit")
-        .filter(|value| !value.is_null())
-        .map(|value| {
-            value
-                .as_i64()
-                .ok_or_else(|| rmcp::ErrorData::invalid_params("pdf_page_limit must be an integer", None))
-        })
-        .transpose()?;
-    let mut options = crate::ExtractInputWithOptions::new(parse_extract_input(value, operator)?);
-    options.pdf_page_limit = pdf_page_limit;
-    options.use_layout_for_markdown = use_layout_for_markdown;
-    Ok(options)
 }
 
 fn format_extraction_result_for_wire(output: &crate::ExtractionResult, use_toon: bool) -> String {
@@ -1035,6 +1054,63 @@ fn format_extraction_result_for_wire(output: &crate::ExtractionResult, use_toon:
         })
     } else {
         serde_json::to_string(output).unwrap_or_default()
+    }
+}
+
+/// The text block's character limit for a call that asked for `requested`.
+fn output_char_limit(requested: Option<usize>) -> Result<usize, rmcp::ErrorData> {
+    match requested {
+        Some(0) => Err(rmcp::ErrorData::invalid_params(
+            "max_output_chars must be greater than zero".to_string(),
+            None,
+        )),
+        Some(limit) => Ok(limit.min(MAX_OUTPUT_CHARS_LIMIT)),
+        None => Ok(DEFAULT_MAX_OUTPUT_CHARS),
+    }
+}
+
+/// The result of an extraction tool: the document content in the text block, cut at
+/// `max_chars` characters, and its metadata in `structured_content`.
+fn tool_output(output: &crate::ExtractionResult, use_toon: bool, max_chars: usize) -> CallToolResult {
+    let mut text = format_extraction_result_for_wire(output, use_toon);
+    let total_chars = text.chars().count();
+    let truncated = match text.char_indices().nth(max_chars) {
+        Some((cut, _)) => {
+            text.truncate(cut);
+            true
+        }
+        None => false,
+    };
+
+    let structured = serde_json::to_value(output).ok().map(|mut value| {
+        let results = value.get_mut("results").and_then(serde_json::Value::as_array_mut);
+        for result in results.into_iter().flatten() {
+            if let Some(fields) = result.as_object_mut() {
+                fields.retain(|name, _| STRUCTURED_RESULT_FIELDS.contains(&name.as_str()));
+                drop_code_content(fields);
+            }
+        }
+        value["truncated"] = truncated.into();
+        value["total_chars"] = total_chars.into();
+        value
+    });
+
+    let mut tool_result = CallToolResult::success(vec![ContentBlock::text(text)]);
+    tool_result.structured_content = structured;
+    tool_result
+}
+
+/// Source code metadata carries the file's text in `chunks` and `data`.
+fn drop_code_content(result: &mut serde_json::Map<String, serde_json::Value>) {
+    let format = result
+        .get_mut("metadata")
+        .and_then(|metadata| metadata.get_mut("format"))
+        .and_then(serde_json::Value::as_object_mut);
+    if let Some(format) = format
+        && format.get("format_type").and_then(serde_json::Value::as_str) == Some("code")
+    {
+        format.remove("chunks");
+        format.remove("data");
     }
 }
 
@@ -1091,53 +1167,51 @@ fn complete_impl(request: CompleteRequestParams) -> Result<CompleteResult, rmcp:
     Ok(CompleteResult::new(completion))
 }
 
-/// Return OCR language code completions filtered by the given prefix.
+/// Return completions of the last code of a comma-separated OCR language list. A completion value
+/// replaces the whole argument, so each one keeps the codes typed before it.
 fn complete_ocr_languages(prefix: &str) -> Vec<String> {
-    let all = [
-        "afr", "amh", "ara", "asm", "aze", "bel", "ben", "bod", "bos", "bul", "cat", "ceb", "ces", "chi_sim",
-        "chi_tra", "chr", "cos", "cym", "dan", "deu", "div", "dzo", "ell", "eng", "enm", "epo", "est", "eus", "fao",
-        "fas", "fil", "fin", "fra", "frm", "gle", "glg", "grc", "guj", "hat", "heb", "hin", "hrv", "hun", "hye", "iku",
-        "ind", "isl", "ita", "ita_old", "jav", "jpn", "kan", "kat", "kaz", "khm", "kir", "kor", "kur", "lao", "lat",
-        "lav", "lit", "ltz", "mal", "mar", "mkd", "mlt", "mon", "mri", "msa", "mya", "nep", "nor", "oci", "ori", "pan",
-        "pol", "por", "pus", "ron", "rus", "san", "sin", "slk", "slv", "snd", "spa", "spa_old", "sqi", "srp", "swa",
-        "swe", "syr", "tam", "tat", "tel", "tgk", "tgl", "tha", "tir", "ton", "tur", "uig", "ukr", "urd", "uzb", "vie",
-        "yid", "yor",
-    ];
-    let last = prefix.split(',').next_back().unwrap_or(prefix).trim();
-    all.iter()
-        .filter(|lang| lang.starts_with(last))
-        .map(|s| s.to_string())
+    let last = prefix.rsplit(',').next().unwrap_or(prefix).trim_start();
+    let typed = &prefix[..prefix.len() - last.len()];
+    super::resources::OCR_LANGUAGE_CODES
+        .iter()
+        .filter(|lang| lang.starts_with(last.trim_end()))
+        .map(|lang| format!("{typed}{lang}"))
         .take(20)
         .collect()
 }
 
 /// Return embedding preset completions filtered by prefix.
 fn complete_embedding_presets(prefix: &str) -> Vec<String> {
-    let presets = ["speed", "balanced", "quality"];
-    presets
-        .iter()
-        .filter(|p| p.starts_with(prefix))
-        .map(|s| s.to_string())
-        .collect()
+    #[cfg(feature = "embedding-presets")]
+    let presets = crate::embeddings::list_presets();
+    #[cfg(not(feature = "embedding-presets"))]
+    let presets: Vec<String> = Vec::new();
+    presets.into_iter().filter(|p| p.starts_with(prefix)).collect()
 }
 
 /// Return chunker type completions filtered by prefix.
 fn complete_chunker_types(prefix: &str) -> Vec<String> {
-    let types = ["text", "markdown", "yaml", "semantic"];
-    types
-        .iter()
-        .filter(|t| t.starts_with(prefix))
-        .map(|s| s.to_string())
-        .collect()
+    use crate::core::config::ChunkerType;
+
+    [
+        ChunkerType::Text,
+        ChunkerType::Markdown,
+        ChunkerType::Yaml,
+        ChunkerType::Semantic,
+    ]
+    .iter()
+    .filter_map(|chunker| serde_json::to_value(chunker).ok()?.as_str().map(str::to_string))
+    .filter(|name| name.starts_with(prefix))
+    .collect()
 }
 
 /// Return output format completions filtered by prefix.
 fn complete_output_formats(prefix: &str) -> Vec<String> {
-    let formats = ["json", "toon"];
-    formats
+    super::params::ResponseFormat::ALL
         .iter()
-        .filter(|f| f.starts_with(prefix))
-        .map(|s| s.to_string())
+        .map(|format| format.as_str())
+        .filter(|name| name.starts_with(prefix))
+        .map(str::to_string)
         .collect()
 }
 
@@ -1180,14 +1254,38 @@ impl ServerHandler for XbergMcp {
         request: CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::service::RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        self.require_admin(&request.name, &context.extensions)?;
         let client_supports_tasks = context.client_capabilities().is_some_and(|caps| caps.supports_tasks());
+        let scoped;
+        let server = match self.client_roots(&request.name, &context).await {
+            Some(roots) => {
+                scoped = Self { roots, ..self.clone() };
+                &scoped
+            }
+            None => self,
+        };
 
         if client_supports_tasks && TASK_ELIGIBLE_TOOLS.contains(&request.name.as_ref()) {
-            return self.spawn_task_for_tool(request);
+            return server.spawn_task_for_tool(request);
         }
 
-        let tcc = ToolCallContext::new(self, request, context);
-        self.tool_router.call(tcc).await
+        // A model download legitimately runs for minutes, so `cache_warm` takes a slot and no
+        // deadline, like the REST cache routes.
+        let warming;
+        let server = if request.name == "cache_warm" {
+            let admitted = server.admit_call()?;
+            let slot = server.tool_slot_unless_cancelled(context.ct.cancelled()).await?;
+            warming = Self {
+                admitted,
+                warm_slot: slot.map(std::sync::Arc::new),
+                ..server.clone()
+            };
+            &warming
+        } else {
+            server
+        };
+        let tcc = ToolCallContext::new(server, request, context);
+        server.tool_router.call(tcc).await
     }
 
     /// SEP-2663 `tasks/get`: return the current task state.
@@ -1334,48 +1432,24 @@ pub async fn start_mcp_server_with_config(
     Ok(())
 }
 
-/// Wait for a shutdown signal: SIGTERM on Unix platforms or Ctrl-C on all platforms.
+/// Start the MCP server on stdio with an extraction config and MCP settings.
 ///
-/// The future resolves as soon as the first signal arrives, allowing axum's
-/// `with_graceful_shutdown` to drain in-flight connections before the process exits.
-#[cfg(feature = "mcp-http")]
-async fn mcp_shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
+/// `settings.roots` bounds local paths when the client declares no roots; empty means the
+/// working directory.
+///
+/// # Errors
+///
+/// Returns an error if the server fails to start or encounters a fatal error.
+#[cfg_attr(alef, alef(skip))]
+pub async fn start_mcp_server_with_settings(
+    config: ExtractionConfig,
+    settings: McpConfig,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let server = XbergMcp::build(config, Roots::resolve(&settings.roots));
+    let service = server.serve(stdio()).await?;
 
-        let mut sigterm = match signal(SignalKind::terminate()) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!("Failed to install SIGTERM handler: {}", e);
-                tokio::signal::ctrl_c()
-                    .await
-                    .unwrap_or_else(|e| tracing::warn!("Failed to listen for Ctrl-C: {}", e));
-                tracing::info!("MCP server shutting down gracefully on signal...");
-                return;
-            }
-        };
-
-        tokio::select! {
-            _ = sigterm.recv() => {
-                tracing::info!("MCP server shutting down gracefully on signal...");
-            }
-            result = tokio::signal::ctrl_c() => {
-                if let Err(e) = result {
-                    tracing::warn!("Failed to listen for Ctrl-C: {}", e);
-                }
-                tracing::info!("MCP server shutting down gracefully on signal...");
-            }
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        tokio::signal::ctrl_c()
-            .await
-            .unwrap_or_else(|e| tracing::warn!("Failed to listen for Ctrl-C: {}", e));
-        tracing::info!("MCP server shutting down gracefully on signal...");
-    }
+    service.waiting().await?;
+    Ok(())
 }
 
 /// Build the rmcp Streamable HTTP server config, extending (never replacing) the
@@ -1385,9 +1459,15 @@ async fn mcp_shutdown_signal() {
 /// the server also needs to accept a reverse-proxy or ingress hostname in the `Host`
 /// header. Entries are trimmed and de-duplicated against the existing list; blank hosts
 /// are ignored. An empty `extra_allowed_hosts` leaves rmcp's default unchanged.
+///
+/// `max_request_body_bytes` replaces rmcp's own body limit, so `/mcp` and the REST API accept
+/// bodies of the same size.
 #[cfg(feature = "mcp-http")]
-fn build_streamable_http_config(extra_allowed_hosts: &[String]) -> StreamableHttpServerConfig {
-    let mut config = StreamableHttpServerConfig::default();
+fn build_streamable_http_config(
+    extra_allowed_hosts: &[String],
+    max_request_body_bytes: usize,
+) -> StreamableHttpServerConfig {
+    let mut config = StreamableHttpServerConfig::default().with_max_request_body_bytes(max_request_body_bytes);
     for host in extra_allowed_hosts {
         let host = host.trim();
         if !host.is_empty() && !config.allowed_hosts.iter().any(|existing| existing == host) {
@@ -1428,36 +1508,8 @@ pub async fn start_mcp_server_http(
     port: u16,
     extra_allowed_hosts: &[String],
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    use axum::Router;
-
-    let allow_local_paths = mcp_http_allows_local_paths();
-    let allow_llm_env = crate::core::config::request_security::caller_llm_env_credentials_allowed();
-    let http_service = StreamableHttpService::new(
-        move || {
-            XbergMcp::new()
-                .map(|server| server.for_http(allow_local_paths, allow_llm_env))
-                .map_err(|e| std::io::Error::other(e.to_string()))
-        },
-        LocalSessionManager::default().into(),
-        build_streamable_http_config(extra_allowed_hosts),
-    );
-
-    let (addr, router) = prepare_mcp_http(
-        host.as_ref(),
-        port,
-        &crate::api::auth::ApiAuth::from_env(),
-        Router::new().nest_service("/mcp", http_service),
-    )?;
-
-    #[cfg(feature = "api")]
-    tracing::info!("Starting MCP HTTP server on http://{}", addr);
-
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router)
-        .with_graceful_shutdown(mcp_shutdown_signal())
-        .await?;
-
-    Ok(())
+    let config = XbergMcp::discover_config()?;
+    start_mcp_server_http_with_config(host, port, config, extra_allowed_hosts).await
 }
 
 /// Start MCP HTTP server with custom extraction config.
@@ -1496,49 +1548,153 @@ pub async fn start_mcp_server_http_with_config(
     config: ExtractionConfig,
     extra_allowed_hosts: &[String],
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    use axum::Router;
+    let settings = McpConfig {
+        allowed_hosts: extra_allowed_hosts.to_vec(),
+        ..McpConfig::from_env()
+    };
+    start_mcp_server_http_with_settings(host, port, config, settings).await
+}
 
-    let allow_local_paths = mcp_http_allows_local_paths();
-    let allow_llm_env = crate::core::config::request_security::caller_llm_env_credentials_allowed();
-    let http_service = StreamableHttpService::new(
-        move || Ok(XbergMcp::with_config(config.clone()).for_http(allow_local_paths, allow_llm_env)),
-        LocalSessionManager::default().into(),
-        build_streamable_http_config(extra_allowed_hosts),
-    );
+/// Start the MCP HTTP server with an extraction config and MCP settings.
+///
+/// `settings.allowed_hosts` extends the loopback-only `Host` allowlist. `settings.roots` bounds
+/// local paths once `settings.allow_local_uri_inputs` enables them; empty means the working
+/// directory.
+///
+/// `/mcp` has the request limits and token of the REST API, read from the same variables. It also
+/// accepts the admin token (`XBERG_ADMIN_TOKEN`), which `cache_clear` and `cache_warm` require. Each
+/// extraction tool call is held to the request deadline and the concurrency limit.
+///
+/// # Errors
+///
+/// Returns an error if the host does not resolve, a size limit variable is invalid, the bind is
+/// refused or the server fails.
+#[cfg(feature = "mcp-http")]
+#[cfg_attr(alef, alef(skip))]
+pub async fn start_mcp_server_http_with_settings(
+    host: impl AsRef<str>,
+    port: u16,
+    config: ExtractionConfig,
+    settings: McpConfig,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut server = crate::ServerConfig::default();
+    server.apply_mcp_http_env_overrides()?;
+    let limits = HttpLimits::from_server(&server);
+    let routes = mcp_http_routes(config, &settings, server.allow_caller_llm_env_credentials, &limits);
 
-    let (addr, router) = prepare_mcp_http(
+    let (addresses, router) = prepare_mcp_http(
         host.as_ref(),
         port,
-        &crate::api::auth::ApiAuth::from_env(),
-        Router::new().nest_service("/mcp", http_service),
+        &crate::api::auth::ApiAuth::from_server(&server),
+        routes,
+        &limits,
     )?;
 
-    #[cfg(feature = "api")]
-    tracing::info!("Starting MCP HTTP server on http://{}", addr);
+    let listener = tokio::net::TcpListener::bind(addresses.as_slice()).await?;
 
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router)
-        .with_graceful_shutdown(mcp_shutdown_signal())
-        .await?;
+    #[cfg(feature = "api")]
+    tracing::info!("Starting MCP HTTP server on http://{}", listener.local_addr()?);
+
+    crate::api::serve_connections(
+        listener,
+        router,
+        crate::api::HEADER_READ_TIMEOUT,
+        crate::api::DRAIN_DEADLINE,
+        crate::api::shutdown_signal(),
+    )
+    .await;
 
     Ok(())
 }
 
-/// Parse the bind address, refuse an unauthenticated off-loopback bind, and put the bearer
-/// check (`XBERG_API_TOKEN`) in front of the MCP routes.
+/// The `/mcp` route: every session shares the tool slots of `limits` and has its deadline.
+#[cfg(feature = "mcp-http")]
+fn mcp_http_routes(
+    config: ExtractionConfig,
+    settings: &McpConfig,
+    allow_llm_env: bool,
+    limits: &HttpLimits,
+) -> axum::Router {
+    let roots = Roots::resolve(&settings.roots);
+    let allow_local_paths = settings.allow_local_uri_inputs;
+    let tool_slots = limits.tool_slots.clone();
+    let call_slots = limits.call_slots.clone();
+    let tool_timeout = limits.bounds.request_timeout;
+    let max_inputs = limits.bounds.max_inputs;
+    let http_service = StreamableHttpService::new(
+        move || {
+            let mut server = XbergMcp::build(config.clone(), roots.clone());
+            server.max_inputs = max_inputs;
+            Ok(server
+                .for_http(allow_local_paths, allow_llm_env)
+                .with_tool_bounds(tool_slots.clone(), tool_timeout)
+                .with_call_slots(call_slots.clone()))
+        },
+        LocalSessionManager::default().into(),
+        build_streamable_http_config(&settings.allowed_hosts, limits.size.max_request_body_bytes),
+    );
+    axum::Router::new().nest_service("/mcp", http_service)
+}
+
+/// The limits of the MCP HTTP transport, the ones the REST API applies.
+#[cfg(feature = "mcp-http")]
+struct HttpLimits {
+    size: crate::api::ApiSizeLimits,
+    bounds: crate::api::RequestBounds,
+    /// `0` is unlimited.
+    max_concurrent_requests: usize,
+    /// Slots for running tools, as many as `max_concurrent_requests` and counted apart from them.
+    tool_slots: Option<std::sync::Arc<Semaphore>>,
+    /// Places for calls waiting for or holding a tool slot, [`CALLS_PER_TOOL_SLOT`] per slot.
+    call_slots: Option<std::sync::Arc<Semaphore>>,
+}
+
+#[cfg(feature = "mcp-http")]
+impl HttpLimits {
+    fn from_server(server: &crate::ServerConfig) -> Self {
+        Self::new(
+            crate::api::ApiSizeLimits::new(server.max_request_body_bytes, server.max_multipart_field_bytes),
+            crate::api::RequestBounds::from_server(server),
+            crate::api::resolve_max_concurrent_requests(server),
+        )
+    }
+
+    fn new(size: crate::api::ApiSizeLimits, bounds: crate::api::RequestBounds, max_concurrent_requests: usize) -> Self {
+        let slots = |count: usize| (count > 0).then(|| std::sync::Arc::new(Semaphore::new(count)));
+        let calls = max_concurrent_requests
+            .saturating_mul(CALLS_PER_TOOL_SLOT)
+            .min(Semaphore::MAX_PERMITS);
+        Self {
+            size,
+            bounds,
+            max_concurrent_requests,
+            tool_slots: slots(max_concurrent_requests),
+            call_slots: slots(calls),
+        }
+    }
+}
+
+/// Resolve the bind addresses, refuse an unauthenticated off-loopback bind, and put the MCP routes
+/// behind the bearer check (`XBERG_API_TOKEN` or `XBERG_ADMIN_TOKEN`) and the request limits.
 #[cfg(feature = "mcp-http")]
 fn prepare_mcp_http(
     host: &str,
     port: u16,
     auth: &crate::api::auth::ApiAuth,
     router: axum::Router,
-) -> Result<(std::net::SocketAddr, axum::Router), Box<dyn std::error::Error + Send + Sync>> {
-    let addr: std::net::SocketAddr = format!("{host}:{port}")
-        .parse()
-        .map_err(|e| format!("Invalid address: {}", e))?;
+    limits: &HttpLimits,
+) -> Result<(Vec<std::net::SocketAddr>, axum::Router), Box<dyn std::error::Error + Send + Sync>> {
     auth.validate()?;
-    auth.check_bind(addr.ip())?;
-    Ok((addr, auth.protect(router)))
+    let addresses = auth.bind_addresses(host, port)?;
+    let router = crate::api::harden_mcp_routes(
+        router,
+        auth,
+        limits.size,
+        limits.bounds,
+        limits.max_concurrent_requests,
+        TASK_ELIGIBLE_TOOLS,
+    );
+    Ok((addresses, router))
 }
 
 #[cfg(test)]
@@ -1547,15 +1703,402 @@ mod tests {
 
     #[cfg(feature = "mcp-http")]
     mod http_auth {
-        use super::super::prepare_mcp_http;
+        use super::super::{HttpLimits, mcp_http_routes, prepare_mcp_http};
+        use crate::ExtractionConfig;
         use crate::api::auth::ApiAuth;
+        use crate::api::{ApiSizeLimits, RequestBounds};
+        use crate::core::mcp_config::McpConfig;
         use axum::{
             Router,
-            body::Body,
+            body::{Body, Bytes},
             http::{Request, StatusCode, header},
-            routing::get,
+            response::Response,
+            routing::{get, post},
         };
+        use serde_json::{Value, json};
+        use std::time::Duration;
+        use tokio::sync::Semaphore;
         use tower::ServiceExt;
+
+        const ADMIN: &str = "adm1n-token";
+
+        fn limits() -> HttpLimits {
+            HttpLimits::new(ApiSizeLimits::default(), RequestBounds::default(), 4)
+        }
+
+        /// The real `/mcp` service behind its limits, with one request slot, one tool slot and a
+        /// 5 second deadline.
+        fn mcp_app() -> (Router, std::sync::Arc<Semaphore>) {
+            let bounds = RequestBounds {
+                request_timeout: Some(Duration::from_secs(5)),
+                ..RequestBounds::default()
+            };
+            let limits = HttpLimits::new(ApiSizeLimits::default(), bounds, 1);
+            let routes = mcp_http_routes(ExtractionConfig::default(), &McpConfig::default(), false, &limits);
+            let slots = limits.tool_slots.clone().expect("a limit of one");
+            (admin_protected(None, routes, &limits), slots)
+        }
+
+        /// Send `message` with the admin token.
+        async fn post_json(app: &Router, headers: &[(&str, &str)], message: Value) -> Response {
+            let authorization = format!("Bearer {ADMIN}");
+            let mut headers = headers.to_vec();
+            headers.push(("authorization", &authorization));
+            post_json_as_sent(app, &headers, message).await
+        }
+
+        /// Send `message` with `headers` only.
+        async fn post_json_as_sent(app: &Router, headers: &[(&str, &str)], message: Value) -> Response {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header(header::HOST, "localhost")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream");
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            let request = request.body(Body::from(message.to_string())).unwrap();
+            app.clone().oneshot(request).await.unwrap()
+        }
+
+        /// The last JSON-RPC message of an event stream.
+        async fn last_message(response: Response) -> Value {
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            std::str::from_utf8(&body)
+                .unwrap()
+                .lines()
+                .filter_map(|line| line.strip_prefix("data:"))
+                .rfind(|data| !data.trim().is_empty())
+                .map(|data| serde_json::from_str(data).expect("JSON-RPC"))
+                .expect("a message")
+        }
+
+        /// Open a session that declares `capabilities`, and return its id.
+        async fn open_session(app: &Router, capabilities: Value) -> String {
+            let initialize = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": capabilities,
+                "clientInfo": {"name": "test", "version": "1"},
+            }});
+            let response = post_json(app, &[], initialize).await;
+            let session = response.headers()["mcp-session-id"].to_str().unwrap().to_owned();
+            last_message(response).await;
+            let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+            let response = post_json(app, &[("mcp-session-id", &session)], initialized).await;
+            assert_eq!(response.status(), StatusCode::ACCEPTED);
+            session
+        }
+
+        async fn session_request(app: &Router, session: &str, method: &str, params: Value) -> Response {
+            let message = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+            post_json(app, &[("mcp-session-id", session)], message).await
+        }
+
+        /// A request of the sessionless lifecycle, which names its protocol version in `_meta`.
+        async fn per_request(app: &Router, method: &str, mut params: Value) -> Response {
+            params["_meta"] = json!({
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            });
+            let name = params["name"].as_str().map(str::to_owned);
+            let mut headers = vec![("mcp-protocol-version", "2026-07-28"), ("mcp-method", method)];
+            if let Some(name) = &name {
+                headers.push(("mcp-name", name));
+            }
+            post_json(
+                app,
+                &headers,
+                json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}),
+            )
+            .await
+        }
+
+        /// The answer to `params` on the `/mcp` routes built from `settings` and `max_inputs`.
+        async fn call_tool(settings: &McpConfig, max_inputs: Option<usize>, params: Value) -> Value {
+            let bounds = RequestBounds {
+                max_inputs,
+                ..RequestBounds::default()
+            };
+            let limits = HttpLimits::new(ApiSizeLimits::default(), bounds, 1);
+            let config = ExtractionConfig {
+                use_cache: false,
+                ..ExtractionConfig::default()
+            };
+            let app = protected(None, mcp_http_routes(config, settings, false, &limits), &limits);
+            let session = open_session(&app, json!({})).await;
+            last_message(session_request(&app, &session, "tools/call", params).await).await
+        }
+
+        #[tokio::test]
+        async fn mcp_http_reads_local_paths_only_when_the_settings_allow_them() {
+            let directory = tempfile::tempdir().expect("tempdir");
+            let path = directory.path().join("note.txt");
+            std::fs::write(&path, "hello").expect("write input");
+            let call = json!({"name": "extract", "arguments": {"input": {"kind": "uri", "uri": path}}});
+            let closed = McpConfig {
+                roots: vec![directory.path().to_path_buf()],
+                ..McpConfig::default()
+            };
+            let open = McpConfig {
+                allow_local_uri_inputs: true,
+                ..closed.clone()
+            };
+
+            let refused = call_tool(&closed, None, call.clone()).await;
+            let read = call_tool(&open, None, call).await;
+
+            assert_eq!(refused["error"]["message"], super::super::LOCAL_URI_INPUTS_DISABLED);
+            assert_eq!(read["result"]["structuredContent"]["results"][0]["content"], "hello");
+        }
+
+        #[tokio::test]
+        async fn mcp_http_holds_a_batch_to_the_input_limit_of_the_server() {
+            let input = json!({"kind": "bytes", "bytes": "aGk=", "mime_type": "text/plain"});
+            let call = json!({"name": "extract_batch", "arguments": {"inputs": [input.clone(), input]}});
+
+            let answer = call_tool(&McpConfig::default(), Some(1), call).await;
+
+            assert_eq!(
+                answer["error"]["message"],
+                "Too many inputs: 2 exceeds the limit of 1 per request"
+            );
+        }
+
+        fn extract_call() -> Value {
+            json!({"name": "extract", "arguments": {
+                "input": {"kind": "bytes", "bytes": "aGk=", "mime_type": "text/plain"},
+            }})
+        }
+
+        /// A `cache_warm` call that is refused for its argument as soon as it runs, so no test
+        /// downloads a model.
+        fn refused_warm_call() -> Value {
+            json!({"name": "cache_warm", "arguments": {"embedding_model": " "}})
+        }
+
+        const REFUSED_WARM: &str =
+            "Field 'embedding_model' must not be empty. Omit the field or provide a valid preset name.";
+
+        #[tokio::test(start_paused = true)]
+        async fn mcp_http_shares_the_tool_slots_between_sessions() {
+            let (app, slots) = mcp_app();
+            let held = std::sync::Arc::clone(&slots).acquire_owned().await.unwrap();
+
+            for _ in 0..2 {
+                let session = open_session(&app, json!({})).await;
+                let response = session_request(&app, &session, "tools/call", extract_call()).await;
+                assert_eq!(
+                    last_message(response).await["error"]["message"],
+                    "server is busy; try again later"
+                );
+            }
+            drop(held);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn mcp_http_starts_cache_warm_only_with_a_free_tool_slot() {
+            let (app, slots) = mcp_app();
+            let held = std::sync::Arc::clone(&slots).acquire_owned().await.unwrap();
+            let plain = open_session(&app, json!({})).await;
+
+            let response = session_request(&app, &plain, "tools/call", refused_warm_call()).await;
+            let waiting = tokio::spawn(last_message(response));
+            let tasks = json!({"extensions": {"io.modelcontextprotocol/tasks": {}}});
+            let tasked = open_session(&app, tasks).await;
+            let response = session_request(&app, &tasked, "tools/call", refused_warm_call()).await;
+            let task_id = last_message(response).await["result"]["taskId"].clone();
+            tokio::time::sleep(Duration::from_secs(60)).await;
+
+            assert!(!waiting.is_finished(), "cache_warm ran without a tool slot");
+            let response = session_request(&app, &tasked, "tasks/get", json!({"taskId": task_id.clone()})).await;
+            assert_eq!(last_message(response).await["result"]["status"], "working");
+
+            drop(held);
+            assert_eq!(waiting.await.unwrap()["error"]["message"], REFUSED_WARM);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let response = session_request(&app, &tasked, "tasks/get", json!({"taskId": task_id})).await;
+            let task = last_message(response).await;
+            assert_eq!(task["result"]["status"], "failed");
+            assert_eq!(task["result"]["error"]["message"], REFUSED_WARM);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn mcp_http_answers_busy_to_a_call_over_the_waiting_limit() {
+            let (app, slots) = mcp_app();
+            let held = std::sync::Arc::clone(&slots).acquire_owned().await.unwrap();
+            let tasks = json!({"extensions": {"io.modelcontextprotocol/tasks": {}}});
+            let plain = open_session(&app, json!({})).await;
+            let tasked = open_session(&app, tasks).await;
+
+            let response = session_request(&app, &plain, "tools/call", refused_warm_call()).await;
+            let waiting = tokio::spawn(last_message(response));
+            let response = session_request(&app, &tasked, "tools/call", refused_warm_call()).await;
+            let task_id = last_message(response).await["result"]["taskId"].clone();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+
+            let other = open_session(&app, json!({})).await;
+            for (session, call) in [
+                (&other, refused_warm_call()),
+                (&other, extract_call()),
+                (&tasked, refused_warm_call()),
+                (&tasked, extract_call()),
+            ] {
+                let response = session_request(&app, session, "tools/call", call).await;
+                let message = tokio::time::timeout(Duration::from_secs(1), last_message(response))
+                    .await
+                    .expect("a call over the limit is answered at once");
+                assert_eq!(message["error"]["message"], "server is busy; try again later");
+            }
+
+            drop(held);
+            assert_eq!(waiting.await.unwrap()["error"]["message"], REFUSED_WARM);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let response = session_request(&app, &tasked, "tasks/get", json!({"taskId": task_id})).await;
+            assert_eq!(last_message(response).await["result"]["status"], "failed");
+            // Both places are free again, so two more calls are taken.
+            let _held = std::sync::Arc::clone(&slots).acquire_owned().await.unwrap();
+            for _ in 0..2 {
+                let response = session_request(&app, &tasked, "tools/call", refused_warm_call()).await;
+                assert_eq!(last_message(response).await["result"]["status"], "working");
+            }
+        }
+
+        #[tokio::test]
+        async fn mcp_http_stops_waiting_for_a_slot_when_cache_warm_is_cancelled() {
+            let (app, slots) = mcp_app();
+            let _held = std::sync::Arc::clone(&slots).acquire_owned().await.unwrap();
+            let session = open_session(&app, json!({})).await;
+            // A queued call holds its own handle to the semaphore.
+            let idle = std::sync::Arc::strong_count(&slots);
+            let handles = |count: usize| {
+                let slots = &slots;
+                tokio::time::timeout(Duration::from_secs(5), async move {
+                    while std::sync::Arc::strong_count(slots) != count {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+            };
+
+            let _pending = session_request(&app, &session, "tools/call", refused_warm_call()).await;
+            handles(idle + 1).await.expect("the call queues for the tool slot");
+            let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}});
+            post_json(&app, &[("mcp-session-id", &session)], cancel).await;
+
+            handles(idle).await.expect("the cancelled call leaves the queue");
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn mcp_http_answers_a_per_request_extract_with_the_tool_error() {
+            let (app, slots) = mcp_app();
+            let _held = std::sync::Arc::clone(&slots).acquire_owned().await.unwrap();
+
+            let response = per_request(&app, "tools/call", extract_call()).await;
+
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                last_message(response).await,
+                json!({"jsonrpc": "2.0", "id": 1, "error": {
+                    "code": -32603,
+                    "message": "server is busy; try again later",
+                }})
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn mcp_http_keeps_a_per_request_cache_warm_past_the_deadline_without_a_request_slot() {
+            let (app, slots) = mcp_app();
+            let held = std::sync::Arc::clone(&slots).acquire_owned().await.unwrap();
+            let warm = {
+                let app = app.clone();
+                tokio::spawn(async move { per_request(&app, "tools/call", refused_warm_call()).await })
+            };
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            assert!(!warm.is_finished(), "cache_warm has no deadline");
+
+            let listed = per_request(&app, "tools/list", json!({})).await;
+            assert_eq!(listed.status(), StatusCode::OK);
+
+            drop(held);
+            let response = warm.await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(last_message(response).await["error"]["message"], REFUSED_WARM);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn mcp_http_answers_504_to_a_body_that_does_not_end() {
+            let (app, _slots) = mcp_app();
+            let body = Body::from_stream(futures::stream::pending::<Result<Vec<u8>, std::convert::Infallible>>());
+            let request = Request::builder().method("POST").uri("/mcp").body(body).unwrap();
+
+            let response = app.oneshot(request).await.unwrap();
+
+            assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+        }
+
+        fn protected(token: Option<&str>, routes: Router, limits: &HttpLimits) -> Router {
+            let auth = ApiAuth::new(token, false);
+            prepare_mcp_http("127.0.0.1", 0, &auth, routes, limits).unwrap().1
+        }
+
+        fn admin_protected(token: Option<&str>, routes: Router, limits: &HttpLimits) -> Router {
+            let auth = ApiAuth::new(token, false).with_admin_token(Some(ADMIN));
+            prepare_mcp_http("127.0.0.1", 0, &auth, routes, limits).unwrap().1
+        }
+
+        /// The answer to a `tools/call` sent with `credential` alone, in a session of its own.
+        async fn call_with(app: &Router, credential: Option<&str>, params: Value, tasks: bool) -> Value {
+            let capabilities = if tasks {
+                json!({"extensions": {"io.modelcontextprotocol/tasks": {}}})
+            } else {
+                json!({})
+            };
+            let session = open_session(app, capabilities).await;
+            let mut headers = vec![("mcp-session-id", session.as_str())];
+            let authorization = credential.map(|token| format!("Bearer {token}"));
+            if let Some(authorization) = &authorization {
+                headers.push(("authorization", authorization));
+            }
+            let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params});
+            last_message(post_json_as_sent(app, &headers, message).await).await
+        }
+
+        #[tokio::test]
+        async fn mcp_http_changes_the_cache_only_for_the_admin_token() {
+            let limits = limits();
+            let routes = mcp_http_routes(ExtractionConfig::default(), &McpConfig::default(), false, &limits);
+            let app = admin_protected(Some("api-token"), routes, &limits);
+            let clear = json!({"name": "cache_clear", "arguments": {}});
+
+            for tasks in [false, true] {
+                for params in [clear.clone(), refused_warm_call()] {
+                    // The session is opened with the admin token, so each call is judged by its own.
+                    let answer = call_with(&app, Some("api-token"), params, tasks).await;
+                    assert_eq!(answer["error"]["message"], "admin token required", "tasks: {tasks}");
+                }
+            }
+            let admitted = call_with(&app, Some(ADMIN), refused_warm_call(), false).await;
+            assert_eq!(admitted["error"]["message"], REFUSED_WARM);
+            let version = call_with(
+                &app,
+                Some("api-token"),
+                json!({"name": "get_version", "arguments": {}}),
+                false,
+            )
+            .await;
+            assert!(version["error"].is_null(), "{version}");
+        }
+
+        #[tokio::test]
+        async fn mcp_http_without_tokens_refuses_cache_changes() {
+            let limits = limits();
+            let routes = mcp_http_routes(ExtractionConfig::default(), &McpConfig::default(), false, &limits);
+            let app = protected(None, routes, &limits);
+
+            let answer = call_with(&app, None, json!({"name": "cache_clear", "arguments": {}}), false).await;
+
+            assert_eq!(answer["error"]["message"], "admin token required");
+        }
 
         fn inner() -> Router {
             Router::new().route("/mcp", get(|| async { "ok" }))
@@ -1575,7 +2118,7 @@ mod tests {
 
         #[tokio::test]
         async fn mcp_http_requires_the_token_when_set() {
-            let (_, router) = prepare_mcp_http("127.0.0.1", 0, &ApiAuth::new(Some("tok"), false), inner()).unwrap();
+            let router = protected(Some("tok"), inner(), &limits());
             assert_eq!(status(router.clone(), None).await, StatusCode::UNAUTHORIZED);
             assert_eq!(
                 status(router.clone(), Some("Bearer nope")).await,
@@ -1586,19 +2129,163 @@ mod tests {
 
         #[tokio::test]
         async fn mcp_http_on_loopback_without_token_is_open() {
-            let (_, router) = prepare_mcp_http("127.0.0.1", 0, &ApiAuth::new(None, false), inner()).unwrap();
+            let router = protected(None, inner(), &limits());
             assert_eq!(status(router, None).await, StatusCode::OK);
         }
 
         #[test]
         fn mcp_http_refuses_off_loopback_without_token() {
-            let err = prepare_mcp_http("0.0.0.0", 8001, &ApiAuth::new(None, false), inner())
-                .unwrap_err()
-                .to_string();
+            let bind = |auth: ApiAuth| prepare_mcp_http("0.0.0.0", 8001, &auth, inner(), &limits());
+            let err = bind(ApiAuth::new(None, false)).unwrap_err().to_string();
             assert!(err.contains("XBERG_API_TOKEN"), "{err}");
-            assert!(prepare_mcp_http("0.0.0.0", 8001, &ApiAuth::new(Some("t"), false), inner()).is_ok());
-            assert!(prepare_mcp_http("0.0.0.0", 8001, &ApiAuth::new(None, true), inner()).is_ok());
+            assert!(bind(ApiAuth::new(Some("t"), false)).is_ok());
+            assert!(bind(ApiAuth::new(None, true)).is_ok());
         }
+
+        #[tokio::test]
+        async fn mcp_http_answers_413_to_a_body_over_the_limit() {
+            let limits = HttpLimits {
+                size: ApiSizeLimits::new(64, 64),
+                ..limits()
+            };
+            let router = protected(
+                None,
+                Router::new().route("/mcp", post(|_body: Bytes| async { "ok" })),
+                &limits,
+            );
+
+            for (length, expected) in [(64, StatusCode::OK), (65, StatusCode::PAYLOAD_TOO_LARGE)] {
+                let request = Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header(header::CONTENT_LENGTH, length)
+                    .body(Body::from(vec![b'x'; length]))
+                    .unwrap();
+                let response = router.clone().oneshot(request).await.unwrap();
+                assert_eq!(response.status(), expected, "{length} byte body");
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn mcp_http_answers_504_to_a_request_past_the_deadline() {
+            let limits = HttpLimits {
+                bounds: RequestBounds {
+                    request_timeout: Some(Duration::from_millis(100)),
+                    ..RequestBounds::default()
+                },
+                ..limits()
+            };
+            let routes = Router::new().route("/mcp", get(std::future::pending::<&'static str>));
+            let router = protected(None, routes, &limits);
+
+            assert_eq!(status(router, None).await, StatusCode::GATEWAY_TIMEOUT);
+        }
+
+        #[tokio::test]
+        async fn mcp_http_checks_the_token_before_waiting_for_a_slot() {
+            let limits = HttpLimits {
+                max_concurrent_requests: 1,
+                ..limits()
+            };
+            let entered = std::sync::Arc::new(tokio::sync::Notify::new());
+            let routes = {
+                let entered = std::sync::Arc::clone(&entered);
+                Router::new().route(
+                    "/mcp",
+                    get(move || {
+                        let entered = std::sync::Arc::clone(&entered);
+                        async move {
+                            entered.notify_one();
+                            std::future::pending::<()>().await;
+                        }
+                    }),
+                )
+            };
+            let router = protected(Some("tok"), routes, &limits);
+            let holder = tokio::spawn(status(router.clone(), Some("Bearer tok")));
+            entered.notified().await;
+
+            let refused = tokio::time::timeout(Duration::from_secs(5), status(router, None))
+                .await
+                .expect("a request without the token must not wait for a slot");
+
+            assert_eq!(refused, StatusCode::UNAUTHORIZED);
+            holder.abort();
+        }
+
+        #[tokio::test]
+        async fn mcp_http_leaves_event_streams_uncompressed_and_allows_no_origin() {
+            let routes = Router::new().route(
+                "/mcp",
+                get(|| async { ([(header::CONTENT_TYPE, "text/event-stream")], "data: x\n\n".repeat(64)) }),
+            );
+            let request = Request::builder()
+                .uri("/mcp")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .header(header::ORIGIN, "https://example.com")
+                .body(Body::empty())
+                .unwrap();
+
+            let response = protected(None, routes, &limits()).oneshot(request).await.unwrap();
+
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.headers().get(header::CONTENT_ENCODING), None);
+            assert_eq!(response.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN), None);
+        }
+    }
+
+    /// An HTTP-transport server with one tool slot, already taken.
+    fn server_without_a_free_slot(timeout: std::time::Duration) -> XbergMcp {
+        XbergMcp::with_config(ExtractionConfig::default())
+            .for_http(false, false)
+            .with_tool_bounds(Some(std::sync::Arc::new(Semaphore::new(0))), Some(timeout))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_answer_busy_when_no_tool_slot_frees_before_the_deadline() {
+        let server = server_without_a_free_slot(std::time::Duration::from_secs(5));
+        let input = serde_json::json!({"kind": "bytes", "bytes": "aGk=", "mime_type": "text/plain"});
+
+        let single = serde_json::from_value(serde_json::json!({ "input": input.clone() })).unwrap();
+        let batch = serde_json::from_value(serde_json::json!({ "inputs": [input] })).unwrap();
+
+        let single = server.extract(Parameters(single)).await.unwrap_err();
+        let batch = server.extract_batch(Parameters(batch)).await.unwrap_err();
+
+        assert_eq!(single.message, "server is busy; try again later");
+        assert_eq!(batch.message, "server is busy; try again later");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn should_keep_the_tool_slot_until_the_timed_out_work_stops() {
+        let slots = std::sync::Arc::new(Semaphore::new(1));
+        let server = XbergMcp::with_config(ExtractionConfig::default()).with_tool_bounds(
+            Some(std::sync::Arc::clone(&slots)),
+            Some(std::time::Duration::from_secs(5)),
+        );
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let work = {
+            let release = std::sync::Arc::clone(&release);
+            async move { release.notified().await }
+        };
+
+        let error = server.run_extraction(work).await.unwrap_err();
+
+        assert_eq!(error.message, "request timed out after 5 seconds");
+        assert_eq!(slots.available_permits(), 0);
+        release.notify_one();
+        let _regained = slots.acquire().await.unwrap();
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn warm_up_work_leaves_the_async_worker_free() {
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let other_task = tokio::spawn(async move { release.send(()) });
+
+        let outcome = run_blocking_warm(move || Ok(released.recv_timeout(std::time::Duration::from_secs(5)))).await;
+
+        assert!(matches!(outcome, Ok(Ok(()))));
+        other_task.await.unwrap().unwrap();
     }
 
     #[tokio::test]
@@ -1643,7 +2330,7 @@ mod tests {
     fn should_reject_llm_transport_config_in_mcp_per_input_override() {
         let value = serde_json::json!({
             "kind": "bytes",
-            "data": [115, 97, 102, 101],
+            "bytes": [115, 97, 102, 101],
             "mime_type": "text/plain",
             "config": {
                 "summarization": {
@@ -1669,7 +2356,7 @@ mod tests {
     fn should_reject_redaction_llm_transport_config_in_mcp_per_input_override() {
         let value = serde_json::json!({
             "kind": "bytes",
-            "data": [115, 97, 102, 101],
+            "bytes": [115, 97, 102, 101],
             "mime_type": "text/plain",
             "config": {
                 "redaction": {
@@ -1695,6 +2382,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "redaction", feature = "ner"))]
     fn should_reject_mcp_http_redaction_llm_stage_that_would_use_server_env_credentials() {
         let server = XbergMcp::with_config(ExtractionConfig::default()).for_http(false, false);
         let config = serde_json::json!({
@@ -1712,7 +2400,7 @@ mod tests {
 
         let input = serde_json::json!({
             "kind": "bytes",
-            "data": [115, 97, 102, 101],
+            "bytes": [115, 97, 102, 101],
             "mime_type": "text/plain",
             "config": config
         });
@@ -1726,7 +2414,7 @@ mod tests {
     fn vlm_stage_input() -> serde_json::Value {
         serde_json::json!({
             "kind": "bytes",
-            "data": [115, 97, 102, 101],
+            "bytes": [115, 97, 102, 101],
             "mime_type": "text/plain",
             "config": {"ocr": {"vlm_config": {"model": "openai/gpt-4o-mini"}}}
         })
@@ -1806,9 +2494,10 @@ mod tests {
         operator.url.crawl.browser.session_affinity = false;
         operator.url.crawl.document_output_dir = Some("/operator/documents".into());
         operator.url.crawl.warc_output = Some("/operator/archive.warc".into());
+        operator.url.crawl.max_depth = Some(10);
         let value = serde_json::json!({
             "kind": "bytes",
-            "data": [115, 97, 102, 101],
+            "bytes": [115, 97, 102, 101],
             "mime_type": "text/plain",
             "config": {"url": {"crawl": {
                 "max_depth": 3,
@@ -1844,6 +2533,7 @@ mod tests {
     #[cfg(feature = "html")]
     fn mcp_preserves_omitted_per_input_html_settings() {
         use crate::core::config::{HtmlOutputConfig, HtmlTheme};
+        use crate::mcp::format::build_config;
 
         let operator = ExtractionConfig {
             html_output: Some(HtmlOutputConfig {
@@ -1859,7 +2549,7 @@ mod tests {
         )
         .unwrap();
         let input = parse_extract_input(
-            serde_json::json!({"kind": "bytes", "data": [65], "config": {"html_output": {"embed_css": false}}}),
+            serde_json::json!({"kind": "bytes", "bytes": [65], "config": {"html_output": {"embed_css": false}}}),
             &effective,
         )
         .unwrap();
@@ -1871,11 +2561,26 @@ mod tests {
     }
 
     #[test]
+    fn should_merge_a_per_input_section_over_the_request_config() {
+        let operator: ExtractionConfig =
+            serde_json::from_value(serde_json::json!({"chunking": {"max_size": 1024, "overlap": 100}})).unwrap();
+
+        let input = parse_extract_input(
+            serde_json::json!({"kind": "bytes", "bytes": [65], "config": {"chunking": {"overlap": 50}}}),
+            &operator,
+        )
+        .unwrap();
+
+        let chunking = input.config.unwrap().chunking.unwrap();
+        assert_eq!((chunking.max_size, chunking.overlap), (1024, 50));
+    }
+
+    #[test]
     fn should_explain_a_per_input_tessdata_model_and_drop_a_restated_one() {
         let input = |model: &str| {
             serde_json::json!({
                 "kind": "bytes",
-                "data": [115, 97, 102, 101],
+                "bytes": [115, 97, 102, 101],
                 "mime_type": "text/plain",
                 "config": {"tessdata_model": model}
             })
@@ -1896,7 +2601,7 @@ mod tests {
     fn should_reject_server_css_file_in_mcp_per_input_override() {
         let value = serde_json::json!({
             "kind": "bytes",
-            "data": [115, 97, 102, 101],
+            "bytes": [115, 97, 102, 101],
             "mime_type": "text/plain",
             "config": {"html_output": {"css_file": "/proc/self/environ"}}
         });
@@ -1913,27 +2618,33 @@ mod tests {
     #[test]
     fn should_cap_mcp_per_input_timeout_at_request_timeout() {
         let request = ExtractionConfig {
-            extraction_timeout_secs: Some(30),
+            extraction_timeout_secs: 30,
             ..Default::default()
         };
         let input_with_timeout = |timeout: u64| {
             serde_json::json!({
                 "kind": "bytes",
-                "data": [115, 97, 102, 101],
+                "bytes": [115, 97, 102, 101],
                 "mime_type": "text/plain",
-                "config": {"timeout_secs": timeout}
+                "config": {"extraction_timeout_secs": timeout}
             })
         };
 
         let raised = parse_extract_input(input_with_timeout(86_400), &request).expect("timeout override parses");
         assert_eq!(
-            raised.config.expect("per-input config is present").timeout_secs,
+            raised
+                .config
+                .expect("per-input config is present")
+                .extraction_timeout_secs,
             Some(30)
         );
 
         let lowered = parse_extract_input(input_with_timeout(5), &request).expect("timeout override parses");
         assert_eq!(
-            lowered.config.expect("per-input config is present").timeout_secs,
+            lowered
+                .config
+                .expect("per-input config is present")
+                .extraction_timeout_secs,
             Some(5)
         );
     }
@@ -1946,7 +2657,7 @@ mod tests {
         request.url.max_total_urls = Some(10);
         let value = serde_json::json!({
             "kind": "bytes",
-            "data": [115, 97, 102, 101],
+            "bytes": [115, 97, 102, 101],
             "mime_type": "text/plain",
             "config": {"url": {
                 "allow_local_file_inputs": true,
@@ -2153,7 +2864,11 @@ mod tests {
 
         for name in ["extract", "extract_batch"] {
             let a = annotations_for(name);
-            assert_eq!(a.read_only_hint, Some(true), "{name} should be read-only");
+            assert_eq!(
+                a.read_only_hint,
+                Some(false),
+                "{name} writes the cache and may download models"
+            );
             assert_eq!(a.idempotent_hint, Some(true), "{name} should be idempotent");
             assert_eq!(a.open_world_hint, Some(true), "{name} may fetch URLs");
         }
@@ -2318,6 +3033,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cache_manifest_tool_and_resource_list_the_model_registry() {
+        let expected = serde_json::to_value(crate::models::manifest()).expect("manifest serializes");
+        let server = XbergMcp::with_config(ExtractionConfig::default());
+
+        let tool = server
+            .cache_manifest(rmcp::handler::server::wrapper::Parameters(
+                crate::mcp::params::EmptyParams {},
+            ))
+            .expect("manifest tool succeeds")
+            .structured_content
+            .expect("structured content");
+        assert_eq!(tool["models"], expected);
+
+        let resource = crate::mcp::resources::read_resource(crate::mcp::resources::URI_MODELS)
+            .expect("models resource is readable");
+        let rmcp::model::ResourceContents::TextResourceContents { text, .. } = &resource.contents[0] else {
+            panic!("expected text contents");
+        };
+        let resource: serde_json::Value = serde_json::from_str(text).expect("resource is JSON");
+        assert_eq!(resource["models"], expected);
+    }
+
     #[tokio::test]
     async fn should_dispatch_mixed_layout_overrides_in_mcp_batch() {
         use crate::batch_layout_probe::BatchLayoutProbe;
@@ -2339,10 +3077,71 @@ mod tests {
                 config: None,
                 pdf_password: None,
                 response_format: None,
+                max_output_chars: None,
             };
             let result = server.extract_batch(Parameters(params)).await.unwrap();
-            let output = serde_json::from_value(result.structured_content.unwrap()).unwrap();
+            let output = serde_json::from_str(text_block(&result)).unwrap();
             BatchLayoutProbe::assert_output(&output, base_layout);
+        }
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    #[tokio::test]
+    async fn should_hold_a_per_input_limit_to_the_server_value_when_the_request_drops_the_section() {
+        let server = XbergMcp::with_config(ExtractionConfig {
+            keywords: Some(crate::keywords::KeywordConfig {
+                max_input_bytes: 40,
+                ..Default::default()
+            }),
+            use_cache: false,
+            ..Default::default()
+        });
+        let input = serde_json::json!({
+            "kind": "bytes",
+            "bytes": b"alpha beta gamma delta epsilon zeta eta theta iota kappa lambda omicron sigma".to_vec(),
+            "mime_type": "text/plain",
+            "config": {"keywords": {"max_input_bytes": 1_000_000}}
+        });
+        let request_config = serde_json::json!({"keywords": null});
+
+        let single = server
+            .extract(Parameters(crate::mcp::params::ExtractParams {
+                input: input.clone(),
+                config: Some(request_config.clone()),
+                pdf_password: None,
+                response_format: None,
+                max_output_chars: None,
+            }))
+            .await
+            .unwrap();
+        let batch = server
+            .extract_batch(Parameters(crate::mcp::params::ExtractBatchParams {
+                inputs: vec![input],
+                config: Some(request_config),
+                pdf_password: None,
+                response_format: None,
+                max_output_chars: None,
+            }))
+            .await
+            .unwrap();
+
+        for result in [single, batch] {
+            let output: serde_json::Value = serde_json::from_str(text_block(&result)).unwrap();
+            let warning = output["results"][0]["processing_warnings"]
+                .as_array()
+                .and_then(|warnings| {
+                    warnings
+                        .iter()
+                        .find(|warning| warning["source"] == "keyword_extraction")
+                })
+                .and_then(|warning| warning["message"].as_str());
+            assert_eq!(
+                warning
+                    .and_then(|message| message.split_once(';'))
+                    .map(|(limit, _)| limit),
+                Some("Document exceeds keywords.max_input_bytes (40 bytes)"),
+                "{output}"
+            );
         }
     }
 
@@ -2350,12 +3149,31 @@ mod tests {
     fn batch_input_preserves_the_pdf_page_limit() {
         let config = ExtractionConfig::default();
         let input = serde_json::json!({"kind": "uri", "uri": "preview.pdf", "pdf_page_limit": 2});
-        assert_eq!(
-            parse_batch_extract_input(input, &config).unwrap().pdf_page_limit,
-            Some(2)
-        );
+        assert_eq!(parse_extract_input(input, &config).unwrap().pdf_page_limit, Some(2));
         let invalid = serde_json::json!({"kind": "uri", "uri": "preview.pdf", "pdf_page_limit": 1.5});
-        assert!(parse_batch_extract_input(invalid, &config).is_err());
+        assert!(parse_extract_input(invalid, &config).is_err());
+    }
+
+    #[test]
+    fn should_reject_unknown_key_but_accept_batch_item_options_in_mcp_batch() {
+        let config = ExtractionConfig::default();
+        let input = serde_json::json!({
+            "kind": "uri",
+            "uri": "preview.pdf",
+            "pdf_page_limit": 1,
+            "use_layout_for_markdown": true
+        });
+        let options = parse_extract_input(input, &config).expect("batch item options parse");
+        assert_eq!(options.pdf_page_limit, Some(1));
+        assert_eq!(options.use_layout_for_markdown, Some(true));
+
+        let unknown = serde_json::json!({"kind": "uri", "uri": "preview.pdf", "pdf_page_limits": 1});
+        let error = parse_extract_input(unknown, &config).expect_err("an unknown key must be rejected");
+        assert!(
+            error.message.contains("unknown field `pdf_page_limits`"),
+            "{}",
+            error.message
+        );
     }
 
     #[tokio::test]
@@ -2369,13 +3187,17 @@ mod tests {
             config: None,
             pdf_password: None,
             response_format: None,
+            max_output_chars: None,
         };
         let error = server
             .extract_batch(rmcp::handler::server::wrapper::Parameters(params))
             .await
             .unwrap_err();
 
-        assert_eq!(error.message, "use_layout_for_markdown must be a boolean");
+        assert_eq!(
+            error.message,
+            "Invalid ExtractInput: invalid type: string \"false\", expected a boolean"
+        );
     }
 
     fn http_server_without_local_paths() -> XbergMcp {
@@ -2392,6 +3214,7 @@ mod tests {
                 config: None,
                 pdf_password: None,
                 response_format: None,
+                max_output_chars: None,
             };
             let error = server.extract(Parameters(params)).await.unwrap_err();
             assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{uri}");
@@ -2405,6 +3228,7 @@ mod tests {
                 config: None,
                 pdf_password: None,
                 response_format: None,
+                max_output_chars: None,
             };
             let error = server.extract_batch(Parameters(params)).await.unwrap_err();
             assert_eq!(error.message, LOCAL_URI_INPUTS_DISABLED, "{uri}");
@@ -2435,7 +3259,7 @@ mod tests {
             errors: vec![crate::ExtractionErrorItem {
                 index: 1,
                 code: 2,
-                error_type: "parsing".to_string(),
+                error_type: crate::core::config::ExtractionErrorType::Parsing,
                 source: "report.pdf".to_string(),
                 message: "Parsing error: cannot open /srv/xberg/tmp/upload-7.pdf: truncated".to_string(),
             }],
@@ -2513,14 +3337,6 @@ mod tests {
     }
 
     #[test]
-    fn should_label_warmed_ner_model_without_its_cache_path() {
-        assert_eq!(
-            ner_warm_label("gliner-small"),
-            "ner gliner (gliner-small) (Hugging Face cache)"
-        );
-    }
-
-    #[test]
     fn should_hide_cache_directory_from_cache_stats_only_on_http_transport() {
         let cache_dir = crate::cache_dir::resolve_cache_base().to_string_lossy().into_owned();
 
@@ -2542,8 +3358,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn should_reject_detect_mime_type_on_http_transport_without_opt_in() {
+    #[tokio::test]
+    async fn should_reject_detect_mime_type_on_http_transport_without_opt_in() {
         let params = crate::mcp::params::DetectMimeTypeParams {
             path: "/etc/passwd".to_string(),
             use_content: true,
@@ -2551,6 +3367,7 @@ mod tests {
 
         let error = http_server_without_local_paths()
             .detect_mime_type(Parameters(params))
+            .await
             .unwrap_err();
 
         assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
@@ -2622,6 +3439,7 @@ mod tests {
             config: None,
             pdf_password: None,
             response_format: None,
+            max_output_chars: None,
         };
 
         let error = server
@@ -2644,6 +3462,7 @@ mod tests {
             config: None,
             pdf_password: None,
             response_format: None,
+            max_output_chars: None,
         };
 
         let result = server
@@ -2661,6 +3480,7 @@ mod tests {
             config: None,
             pdf_password: None,
             response_format: None,
+            max_output_chars: None,
         };
 
         let result = server
@@ -2675,7 +3495,7 @@ mod tests {
     }
 
     #[test]
-    fn test_wire_text_is_compact_and_equals_structured_content() {
+    fn test_wire_text_is_compact_and_equals_the_serialized_result() {
         let output = crate::ExtractionResult::default();
         let text = format_extraction_result_for_wire(&output, false);
         assert!(!text.contains('\n'), "wire text must be compact JSON, got: {text}");
@@ -2772,32 +3592,20 @@ mod tests {
     }
 
     #[test]
-    fn test_record_warmed_model_reports_only_confirmed_cache_dispositions() {
-        let mut available = Vec::new();
-        let mut downloaded = Vec::new();
-        let mut already_cached = Vec::new();
+    fn warm_lists_report_only_confirmed_cache_dispositions() {
+        let model = |label: &str, status| cache_admin::WarmedModel {
+            label: label.to_string(),
+            status,
+        };
+        let report = cache_admin::WarmReport {
+            models: vec![
+                model("availability-only", WarmStatus::Available),
+                model("downloaded", WarmStatus::Downloaded),
+                model("cached", WarmStatus::AlreadyCached),
+            ],
+        };
 
-        record_warmed_model(
-            &mut available,
-            &mut downloaded,
-            &mut already_cached,
-            "availability-only".to_string(),
-            CacheWarmDisposition::AvailabilityConfirmed,
-        );
-        record_warmed_model(
-            &mut available,
-            &mut downloaded,
-            &mut already_cached,
-            "downloaded".to_string(),
-            CacheWarmDisposition::Downloaded,
-        );
-        record_warmed_model(
-            &mut available,
-            &mut downloaded,
-            &mut already_cached,
-            "cached".to_string(),
-            CacheWarmDisposition::AlreadyCached,
-        );
+        let (available, downloaded, already_cached) = warm_lists(report);
 
         assert_eq!(
             available,
@@ -2852,6 +3660,8 @@ mod tests {
 
     #[test]
     fn test_complete_ocr_language_by_prefix() {
+        assert_eq!(complete_ocr_languages("eng,de"), ["eng,deu"]);
+        assert_eq!(complete_ocr_languages("eng, fr"), ["eng, fra", "eng, frm"]);
         let candidates = complete_ocr_languages("en");
         assert!(!candidates.is_empty(), "should return candidates for prefix 'en'");
         assert!(
@@ -2860,16 +3670,29 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "embedding-presets")]
     #[test]
     fn test_complete_embedding_presets() {
         let candidates = complete_embedding_presets("b");
         assert_eq!(candidates, vec!["balanced"]);
     }
 
+    #[cfg(feature = "embedding-presets")]
+    #[test]
+    fn every_completed_embedding_preset_exists() {
+        let candidates = complete_embedding_presets("");
+
+        assert_eq!(candidates, crate::embeddings::list_presets());
+        assert!(!candidates.is_empty());
+        for name in candidates {
+            assert!(crate::embeddings::get_preset(&name).is_some(), "{name}");
+        }
+    }
+
     #[test]
     fn test_complete_chunker_types_empty_prefix_returns_all() {
         let candidates = complete_chunker_types("");
-        assert_eq!(candidates.len(), 4);
+        assert_eq!(candidates, ["text", "markdown", "yaml", "semantic"]);
     }
 
     #[test]
@@ -2881,7 +3704,8 @@ mod tests {
     #[cfg(feature = "mcp-http")]
     #[test]
     fn test_build_streamable_http_config_empty_preserves_rmcp_default() {
-        let config = build_streamable_http_config(&[]);
+        let config = build_streamable_http_config(&[], 1024);
+        assert_eq!(config.max_request_body_bytes, 1024);
         let default_config = StreamableHttpServerConfig::default();
         assert_eq!(
             config.allowed_hosts, default_config.allowed_hosts,
@@ -2893,7 +3717,7 @@ mod tests {
     #[test]
     fn test_build_streamable_http_config_extends_default_without_replacing_it() {
         let default_hosts = StreamableHttpServerConfig::default().allowed_hosts;
-        let config = build_streamable_http_config(&["proxy.example.com".to_string()]);
+        let config = build_streamable_http_config(&["proxy.example.com".to_string()], 1024);
 
         for host in &default_hosts {
             assert!(
@@ -2910,7 +3734,7 @@ mod tests {
     #[cfg(feature = "mcp-http")]
     #[test]
     fn test_build_streamable_http_config_trims_and_deduplicates_hosts() {
-        let config = build_streamable_http_config(&[" proxy.example.com ".to_string(), "localhost".to_string()]);
+        let config = build_streamable_http_config(&[" proxy.example.com ".to_string(), "localhost".to_string()], 1024);
 
         let occurrences = config.allowed_hosts.iter().filter(|h| *h == "localhost").count();
         assert_eq!(
@@ -2954,13 +3778,393 @@ mod tests {
         );
     }
 
+    /// A root holding `inside.txt`, a sibling `secret.txt` outside it, and both paths' parent.
+    struct RootedTree {
+        _dir: tempfile::TempDir,
+        base: std::path::PathBuf,
+        root: std::path::PathBuf,
+    }
+
+    impl RootedTree {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let base = std::fs::canonicalize(dir.path()).expect("canonical tempdir");
+            let root = base.join("root");
+            std::fs::create_dir(&root).expect("root");
+            std::fs::write(root.join("inside.txt"), "inside the root").expect("write");
+            std::fs::write(base.join("secret.txt"), "outside the root").expect("write");
+            Self { _dir: dir, base, root }
+        }
+
+        /// The stdio server and the HTTP server with local inputs enabled.
+        fn servers(&self) -> [XbergMcp; 2] {
+            let config = ExtractionConfig {
+                use_cache: false,
+                ..Default::default()
+            };
+            let server = XbergMcp::build(config, Roots::new([self.root.clone()]));
+            [server.clone(), server.for_http(true, false)]
+        }
+    }
+
+    fn path_text(path: &std::path::Path) -> String {
+        path.to_str().expect("UTF-8 path").to_string()
+    }
+
+    fn file_uri(path: &std::path::Path) -> String {
+        url::Url::from_file_path(path).expect("absolute path").into()
+    }
+
+    fn extract_params(uri: &str) -> crate::mcp::params::ExtractParams {
+        serde_json::from_value(serde_json::json!({"input": {"kind": "uri", "uri": uri}})).expect("valid params")
+    }
+
+    fn detect_params(path: String) -> crate::mcp::params::DetectMimeTypeParams {
+        crate::mcp::params::DetectMimeTypeParams {
+            path,
+            use_content: true,
+        }
+    }
+
+    async fn assert_outside_roots(server: &XbergMcp, uri: &str) {
+        let error = server.extract(Parameters(extract_params(uri))).await.unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{uri}");
+        assert_eq!(error.message, OUTSIDE_ROOTS, "{uri}");
+
+        let batch = serde_json::from_value(serde_json::json!({"inputs": [
+            {"kind": "bytes", "bytes": [65], "mime_type": "text/plain"},
+            {"kind": "uri", "uri": uri},
+        ]}))
+        .expect("valid params");
+        let error = server.extract_batch(Parameters(batch)).await.unwrap_err();
+        assert_eq!(error.message, OUTSIDE_ROOTS, "{uri}");
+    }
+
+    #[tokio::test]
+    async fn should_detect_a_type_from_content_only_when_asked() {
+        let tree = RootedTree::new();
+        let misnamed = tree.root.join("misnamed.txt");
+        std::fs::write(&misnamed, b"%PDF-1.7\n").expect("write");
+        let [server, _] = tree.servers();
+
+        for (use_content, expected) in [(true, "application/pdf"), (false, "text/plain")] {
+            let params = crate::mcp::params::DetectMimeTypeParams {
+                path: path_text(&misnamed),
+                use_content,
+            };
+            let detected = server.detect_mime_type(Parameters(params)).await.expect("inside");
+            assert_eq!(detected.structured_content.expect("structure")["mime_type"], expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_extract_a_path_and_a_file_uri_inside_a_root() {
+        let tree = RootedTree::new();
+        let inside = tree.root.join("inside.txt");
+        for server in tree.servers() {
+            for uri in [path_text(&inside), file_uri(&inside)] {
+                let result = server.extract(Parameters(extract_params(&uri))).await.expect("inside");
+                assert_eq!(result.structured_content.expect("structure")["summary"]["results"], 1);
+            }
+            let detected = server
+                .detect_mime_type(Parameters(detect_params(path_text(&inside))))
+                .await
+                .expect("inside");
+            assert_eq!(
+                detected.structured_content.expect("structure")["mime_type"],
+                "text/plain"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn should_reject_local_inputs_that_resolve_outside_the_roots() {
+        let tree = RootedTree::new();
+        let secret = tree.base.join("secret.txt");
+        for server in tree.servers() {
+            for uri in [
+                path_text(&tree.root.join("..").join("secret.txt")),
+                path_text(&secret),
+                file_uri(&secret),
+                path_text(&tree.root.join("missing.txt")),
+            ] {
+                assert_outside_roots(&server, &uri).await;
+            }
+            let error = server
+                .detect_mime_type(Parameters(detect_params(path_text(&secret))))
+                .await
+                .unwrap_err();
+            assert_eq!(error.message, OUTSIDE_ROOTS);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn should_resolve_a_symlink_before_comparing_it_with_the_roots() {
+        let tree = RootedTree::new();
+        let link = tree.root.join("link.txt");
+        std::os::unix::fs::symlink(tree.base.join("secret.txt"), &link).expect("symlink");
+        for server in tree.servers() {
+            assert_outside_roots(&server, &path_text(&link)).await;
+            assert_outside_roots(&server, &file_uri(&link)).await;
+        }
+    }
+
+    fn text_block(result: &CallToolResult) -> &str {
+        match result.content.as_slice() {
+            [ContentBlock::Text(text)] => &text.text,
+            other => panic!("expected one text block, got {other:?}"),
+        }
+    }
+
+    const MARKER: &str = "zqxmarker";
+
+    async fn extract_text(document: &str, max_output_chars: Option<usize>) -> CallToolResult {
+        let server = XbergMcp::with_config(ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        });
+        let params = serde_json::from_value(serde_json::json!({
+            "input": {"kind": "bytes", "bytes": document.as_bytes(), "mime_type": "text/plain"},
+            "max_output_chars": max_output_chars,
+        }))
+        .expect("valid params");
+        server.extract(Parameters(params)).await.expect("extraction succeeds")
+    }
+
+    #[tokio::test]
+    async fn should_cut_the_text_block_at_max_output_chars() {
+        let document = format!("{MARKER} {}", "word ".repeat(1000));
+        let result = extract_text(&document, Some(100)).await;
+
+        assert_eq!(text_block(&result).chars().count(), 100);
+        let structured = result.structured_content.expect("structure");
+        assert_eq!(structured["truncated"], true);
+        let total_chars = structured["total_chars"].as_u64().expect("a length");
+        assert!(total_chars > document.len() as u64, "{total_chars}");
+        assert_eq!(structured.to_string().matches(MARKER).count(), 0);
+        assert_eq!(structured["results"][0]["mime_type"], "text/plain");
+    }
+
+    #[tokio::test]
+    async fn should_send_the_document_content_once() {
+        let result = extract_text(&format!("{MARKER} short"), None).await;
+
+        let text = text_block(&result);
+        assert_eq!(text.matches(MARKER).count(), 1);
+        let structured = result.structured_content.clone().expect("structure");
+        assert_eq!(structured.to_string().matches(MARKER).count(), 0);
+        assert_eq!(structured["truncated"], false);
+        assert_eq!(structured["total_chars"], text.chars().count());
+    }
+
+    #[cfg(feature = "tree-sitter")]
+    #[tokio::test]
+    async fn should_send_source_code_chunks_only_in_the_text_block() {
+        let server = XbergMcp::with_config(ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        });
+        let source = format!("#!/usr/bin/env python3\ndef greet():\n    return \"{MARKER}\"\n");
+        let params = serde_json::from_value(serde_json::json!({
+            "input": {"kind": "bytes", "bytes": source.as_bytes(), "mime_type": "text/x-source-code"},
+            "config": {"tree_sitter": {"process": {"chunk_max_size": 1000}}},
+        }))
+        .expect("valid params");
+        let result = server.extract(Parameters(params)).await.expect("extraction succeeds");
+
+        let text: serde_json::Value = serde_json::from_str(text_block(&result)).expect("JSON text block");
+        let chunk = &text["results"][0]["metadata"]["format"]["chunks"][0]["text"];
+        assert!(chunk.as_str().expect("chunk text").contains(MARKER), "{chunk}");
+
+        let structured = result.structured_content.expect("structure");
+        assert_eq!(structured["results"][0]["metadata"]["format"]["format_type"], "code");
+        assert_eq!(structured.to_string().matches(MARKER).count(), 0);
+    }
+
+    #[test]
+    fn should_leave_the_source_code_data_tree_out_of_structured_content() {
+        use crate::types::metadata::{CodeDataNode, CodeDataNodeKind, CodeMetadata, FormatMetadata};
+
+        let output = crate::ExtractionResult::single(crate::types::ExtractedDocument {
+            metadata: crate::types::Metadata {
+                format: Some(FormatMetadata::Code(CodeMetadata {
+                    chunks: Vec::new(),
+                    data: Some(CodeDataNode {
+                        kind: CodeDataNodeKind::KeyValue,
+                        key: Some("name".to_string()),
+                        value: Some(MARKER.to_string()),
+                        attributes: Vec::new(),
+                        children: Vec::new(),
+                        byte_start: 0,
+                        byte_end: 1,
+                    }),
+                })),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let result = tool_output(&output, false, DEFAULT_MAX_OUTPUT_CHARS);
+
+        assert_eq!(text_block(&result).matches(MARKER).count(), 1);
+        let structured = result.structured_content.expect("structure");
+        assert_eq!(structured["results"][0]["metadata"]["format"]["format_type"], "code");
+        assert_eq!(structured.to_string().matches(MARKER).count(), 0);
+    }
+
+    #[test]
+    fn should_cut_multi_byte_text_between_characters() {
+        let output = crate::ExtractionResult::single(crate::types::ExtractedDocument {
+            content: "é€𝄞".repeat(100),
+            ..Default::default()
+        });
+        let full = format_extraction_result_for_wire(&output, false);
+        let first_multi_byte = full.chars().position(|c| !c.is_ascii()).expect("multi-byte content");
+
+        for max_chars in first_multi_byte..first_multi_byte + 4 {
+            let result = tool_output(&output, false, max_chars);
+            assert_eq!(text_block(&result), full.chars().take(max_chars).collect::<String>());
+            let structured = result.structured_content.expect("structure");
+            assert_eq!(structured["truncated"], true);
+            assert_eq!(structured["total_chars"], full.chars().count());
+        }
+    }
+
+    #[test]
+    fn should_default_and_cap_max_output_chars_and_reject_zero() {
+        assert_eq!(output_char_limit(None).unwrap(), 100_000);
+        assert_eq!(output_char_limit(Some(7)).unwrap(), 7);
+        assert_eq!(output_char_limit(Some(usize::MAX)).unwrap(), 1_000_000);
+        let error = output_char_limit(Some(0)).unwrap_err();
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert_eq!(error.message, "max_output_chars must be greater than zero");
+    }
+
+    #[tokio::test]
+    async fn should_extract_a_base64_bytes_input() {
+        let server = XbergMcp::with_config(ExtractionConfig {
+            use_cache: false,
+            output_format: crate::core::config::OutputFormat::Plain,
+            ..Default::default()
+        });
+        let params = serde_json::from_value(serde_json::json!({
+            "input": {"kind": "bytes", "bytes": "aGVsbG8gYmFzZTY0", "mime_type": "text/plain"}
+        }))
+        .expect("valid params");
+
+        let result = server.extract(Parameters(params)).await.expect("extraction succeeds");
+
+        let output: serde_json::Value = serde_json::from_str(text_block(&result)).expect("JSON");
+        assert_eq!(output["results"][0]["content"], "hello base64");
+    }
+
+    #[test]
+    fn should_leave_remote_and_byte_inputs_as_they_are() {
+        let tree = RootedTree::new();
+        for server in tree.servers() {
+            for uri in [
+                "https://example.com/report.pdf",
+                "http://example.com/",
+                "s3://bucket/key",
+            ] {
+                let mut input = crate::ExtractInput {
+                    kind: crate::ExtractInputKind::Uri,
+                    uri: Some(uri.to_string()),
+                    ..Default::default()
+                };
+                server.confine_to_roots(&mut input).expect("not a local input");
+                assert_eq!(input.uri.as_deref(), Some(uri));
+            }
+            let mut bytes = crate::ExtractInput::from_bytes(b"x".to_vec(), "text/plain", None);
+            server.confine_to_roots(&mut bytes).expect("not a local input");
+        }
+    }
+
+    /// Drives `server` as a JSON-RPC client that declares `declared` as its only root, and
+    /// returns the response to a `detect_mime_type` call for `path`.
+    async fn detect_as_client_with_root(
+        server: XbergMcp,
+        declared: &std::path::Path,
+        path: &std::path::Path,
+    ) -> serde_json::Value {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let (server_io, client_io) = tokio::io::duplex(64 * 1024);
+        let serving = tokio::spawn(async move {
+            let service = server.serve(tokio::io::split(server_io)).await.expect("initialize");
+            let _ = service.waiting().await;
+        });
+        let (read, mut write) = tokio::io::split(client_io);
+        let mut lines = BufReader::new(read).lines();
+
+        let opening = [
+            serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {"roots": {}},
+                "clientInfo": {"name": "test", "version": "1"},
+            }}),
+            serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                "name": "detect_mime_type",
+                "arguments": {"path": path_text(path)},
+            }}),
+        ];
+        for message in opening {
+            write.write_all(format!("{message}\n").as_bytes()).await.expect("send");
+        }
+
+        let response = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let line = lines.next_line().await.expect("read").expect("an open stream");
+                let message: serde_json::Value = serde_json::from_str(&line).expect("JSON-RPC");
+                if message["method"] == "roots/list" {
+                    let reply = serde_json::json!({"jsonrpc": "2.0", "id": message["id"], "result": {
+                        "roots": [{"uri": file_uri(declared)}],
+                    }});
+                    write.write_all(format!("{reply}\n").as_bytes()).await.expect("send");
+                } else if message["id"] == 2 {
+                    return message;
+                }
+            }
+        })
+        .await
+        .expect("the server answers the call");
+        serving.abort();
+        response
+    }
+
+    #[tokio::test]
+    async fn should_use_the_roots_a_stdio_client_declares_instead_of_the_configured_ones() {
+        let tree = RootedTree::new();
+        let [configured, _] = tree.servers();
+
+        let declared = detect_as_client_with_root(configured.clone(), &tree.base, &tree.base.join("secret.txt")).await;
+        assert_eq!(declared["result"]["structuredContent"]["mime_type"], "text/plain");
+
+        let narrowed = tree.base.join("other");
+        std::fs::create_dir(&narrowed).expect("dir");
+        let rejected = detect_as_client_with_root(configured, &narrowed, &tree.root.join("inside.txt")).await;
+        assert_eq!(rejected["error"]["message"], OUTSIDE_ROOTS);
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_configured_roots_when_an_http_client_declares_its_own() {
+        let tree = RootedTree::new();
+        let [_, http] = tree.servers();
+
+        let response = detect_as_client_with_root(http, &tree.base, &tree.base.join("secret.txt")).await;
+
+        assert_eq!(response["error"]["message"], OUTSIDE_ROOTS);
+    }
+
     #[tokio::test]
     async fn test_spawn_task_for_tool_extract_task_reaches_terminal_state() {
-        let server = XbergMcp::with_config(ExtractionConfig::default());
+        let tree = RootedTree::new();
+        let [server, _] = tree.servers();
         let mut arguments = rmcp::model::JsonObject::new();
         arguments.insert(
             "input".to_string(),
-            serde_json::json!({"kind": "uri", "uri": "/nonexistent/xberg-mcp-task-test.bin"}),
+            serde_json::json!({"kind": "uri", "uri": path_text(&tree.root.join("missing.bin"))}),
         );
         let request = CallToolRequestParams::new("extract").with_arguments(arguments);
 
@@ -3140,22 +4344,20 @@ mod document_concurrency_tests {
         if crate::utils::test_support::child_test_root(CASE).is_none() {
             return;
         }
+        crate::configure_runtime(&ConcurrencyConfig {
+            max_threads: Some(1),
+            max_concurrent_ocr: None,
+        })
+        .expect("one document slot");
         let probe = Arc::new(ConcurrencyProbe::new());
         register_post_processor(Arc::new(ProbeHandle(Arc::clone(&probe)))).expect("register probe");
 
         let config = ExtractionConfig {
             use_cache: false,
-            concurrency: Some(ConcurrencyConfig {
-                max_threads: Some(1),
-                ..Default::default()
-            }),
             ..Default::default()
         };
-        let router = crate::api::create_router_with_auth(
-            config.clone(),
-            crate::api::ApiSizeLimits::default(),
-            crate::api::ApiAuth::new(None, false),
-        );
+        let router =
+            crate::api::router(config.clone(), crate::ServerConfig::default()).expect("valid server configuration");
         let mcp = XbergMcp::with_config(config);
 
         let api_sync = {
@@ -3165,7 +4367,7 @@ mod document_concurrency_tests {
                     .oneshot(
                         Request::builder()
                             .method("POST")
-                            .uri("/extract")
+                            .uri("/v2/extract")
                             .header("content-type", "application/json")
                             .body(Body::from(
                                 r#"{"inputs":[{"kind":"text","text":"concurrency-probe api","mime_type":"text/plain"}]}"#,
@@ -3191,6 +4393,7 @@ mod document_concurrency_tests {
                     config: None,
                     pdf_password: None,
                     response_format: None,
+                    max_output_chars: None,
                 };
                 mcp.extract(Parameters(params)).await.map(|_| ())
             })
@@ -3201,7 +4404,7 @@ mod document_concurrency_tests {
                 .oneshot(
                     Request::builder()
                         .method("POST")
-                        .uri("/extract-async")
+                        .uri("/v2/extract-async")
                         .header("content-type", "application/json")
                         .body(Body::from(
                             r#"{"inputs":[{"kind":"text","text":"concurrency-probe async","mime_type":"text/plain"}]}"#,
@@ -3277,7 +4480,7 @@ mod document_concurrency_tests {
                     .clone()
                     .oneshot(
                         Request::builder()
-                            .uri(format!("/jobs/{job_id}"))
+                            .uri(format!("/v2/jobs/{job_id}"))
                             .body(Body::empty())
                             .unwrap(),
                     )
@@ -3294,6 +4497,35 @@ mod document_concurrency_tests {
         })
         .await
         .expect("async job must complete");
+    }
+}
+
+/// Proves `XbergMcp::new` applies the `concurrency` section of a discovered config file.
+#[cfg(test)]
+mod discovered_runtime_tests {
+    use super::XbergMcp;
+
+    const CASE: &str = "XBERG_MCP_DISCOVERED_RUNTIME_CASE";
+    const CHILD: &str = "mcp::server::discovered_runtime_tests::discovered_runtime_child";
+
+    #[test]
+    fn mcp_applies_the_concurrency_section_of_a_discovered_file() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        std::fs::write(dir.path().join("xberg.toml"), "[concurrency]\nmax_threads = 2\n").expect("write the config");
+        crate::utils::test_support::run_child_test(CHILD, CASE, "discovered-runtime", |command| {
+            command.current_dir(dir.path());
+        });
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by mcp_applies_the_concurrency_section_of_a_discovered_file"]
+    fn discovered_runtime_child() {
+        if crate::utils::test_support::child_test_root(CASE).is_none() {
+            return;
+        }
+        XbergMcp::new().expect("server from the discovered config");
+
+        assert_eq!(crate::core::config::concurrency::resolve_thread_budget(None), 2);
     }
 }
 
@@ -3342,6 +4574,7 @@ mod max_inputs_env_tests {
             config: None,
             pdf_password: None,
             response_format: None,
+            max_output_chars: None,
         };
         server
             .extract_batch(Parameters(at_cap))
@@ -3352,6 +4585,7 @@ mod max_inputs_env_tests {
             config: None,
             pdf_password: None,
             response_format: None,
+            max_output_chars: None,
         };
         let error = server
             .extract_batch(Parameters(over_cap))

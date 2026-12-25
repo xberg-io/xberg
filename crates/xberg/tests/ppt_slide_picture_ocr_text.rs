@@ -294,16 +294,49 @@ fn json_dot_and_custom_renderer_slide_content_has_no_picture_words() {
     );
 }
 
+/// A registered renderer whose render call fails, so its output falls back to plain `content`.
+struct UnwritableRenderer(&'static str);
+
+impl xberg::plugins::Plugin for UnwritableRenderer {
+    fn name(&self) -> &str {
+        self.0
+    }
+}
+
+impl xberg::plugins::Renderer for UnwritableRenderer {
+    fn render_result(&self, _result: &xberg::ExtractedDocument) -> xberg::Result<String> {
+        Err(xberg::XbergError::validation("the renderer failed"))
+    }
+}
+
 #[test]
-fn a_custom_format_name_with_no_renderer_gives_plain_slide_content_with_the_picture_words_once() {
+fn a_format_name_with_no_renderer_is_a_validation_error() {
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Custom("no-such-renderer".to_string()),
+        ..Default::default()
+    };
+
+    let error = extract_bytes_document_blocking(&deck(), POWERPOINT_97_MIME_TYPE, &config)
+        .expect_err("an unregistered renderer name is rejected");
+
+    assert!(
+        matches!(error, xberg::XbergError::Validation { ref message, .. } if message.contains("`no-such-renderer`")),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_failing_custom_renderer_gives_plain_slide_content_with_the_picture_words_once() {
+    const UNWRITABLE: &str = "ppt-slide-picture-unwritable";
+    register_renderer(Arc::new(UnwritableRenderer(UNWRITABLE))).expect("the renderer registers");
     let backends = [
-        "ppt-slide-picture-no-renderer-append-on",
-        "ppt-slide-picture-no-renderer-append-off",
+        "ppt-slide-picture-failing-renderer-append-on",
+        "ppt-slide-picture-failing-renderer-append-off",
     ];
 
     for ((setting, append_ocr_text), backend) in APPEND_ON_AND_OFF.into_iter().zip(backends) {
         let run = extract(backend, PICTURE_WORDS, |config| {
-            config.output_format = OutputFormat::Custom("no-such-renderer".to_string());
+            config.output_format = OutputFormat::Custom(UNWRITABLE.to_string());
             config.images = Some(ImageExtractionConfig {
                 append_ocr_text,
                 ..Default::default()

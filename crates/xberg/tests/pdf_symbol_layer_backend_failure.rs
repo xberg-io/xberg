@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use xberg::ExtractedDocument;
 use xberg::core::config::{ExtractionConfig, OcrConfig, PageConfig};
 use xberg::plugins::{
-    OcrBackend, OcrBackendType, Plugin, clear_ocr_backends, register_ocr_backend, unregister_ocr_backend,
+    OcrBackend, OcrBackendType, Plugin, clear_ocr_backends, replace_ocr_backend, unregister_ocr_backend,
 };
 
 const FAILURE: &str = "stub backend failure";
@@ -177,10 +177,10 @@ impl OcrBackend for HangingBackend {
 fn a_read_that_does_not_come_back_returns_the_symbol_layer_at_the_time_limit() {
     let _registry = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(HangingBackend)).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(HangingBackend)).expect("the stub backend registers");
     // The limit leaves time for a debug build to render the page, so that the read starts.
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(30),
+        extraction_timeout_secs: 30,
         ..default_config()
     };
     let result = extract_bytes_document_blocking(&symbol_layer_scan(), "application/pdf", &config);
@@ -226,7 +226,7 @@ fn without_an_ocr_backend_the_symbol_layer_is_not_read() {
 fn a_failing_backend_keeps_the_symbol_layer_and_reports_the_failure() {
     let _registry = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(FailingBackend)).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(FailingBackend)).expect("the stub backend registers");
     let config = default_config();
     let result = extract_bytes_document_blocking(&symbol_layer_scan(), "application/pdf", &config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
@@ -294,7 +294,7 @@ impl OcrBackend for ReadingBackend {
 fn a_button_caption_does_not_keep_a_symbol_layer_from_ocr() {
     let _registry = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(ReadingBackend)).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(ReadingBackend)).expect("the stub backend registers");
     // Few and short words: a tenth of the characters, and nothing else that judges a page sees them.
     let read: Vec<String> = [&[][..], &["Print page", "Go to top of it"]]
         .into_iter()

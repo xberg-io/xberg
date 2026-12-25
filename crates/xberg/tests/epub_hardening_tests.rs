@@ -396,7 +396,7 @@ async fn test_metadata_keeps_first_title_all_creators_and_epub3_cover() {
         document.metadata.authors.as_deref(),
         Some(&["Alice Author".to_string(), "Ivan Illustrator".to_string()][..])
     );
-    assert_eq!(document.metadata.created_at.as_deref(), Some("1999-01-01"));
+    assert_eq!(document.metadata.created_at.as_deref(), Some("1999-01-01T00:00:00Z"));
     assert_eq!(
         document.metadata.keywords.as_deref(),
         Some(&["Fiction".to_string(), "Adventure".to_string()][..])

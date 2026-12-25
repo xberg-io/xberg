@@ -301,9 +301,10 @@ fn unmeasured_scripts_keep_the_tesseract_read() {
 fn any_explicit_ocr_setting_keeps_the_tesseract_read() {
     for json in [
         r#"{}"#,
-        r#"{"language":["eng"]}"#,
-        r#"{"use_cache":false}"#,
+        r#"{"psm":3}"#,
         r#"{"psm":11}"#,
+        r#"{"oem":1}"#,
+        r#"{"min_confidence":0.0}"#,
     ] {
         let ocr = OcrConfig {
             tesseract_config: Some(serde_json::from_str(json).expect("valid tesseract_config")),
@@ -418,8 +419,18 @@ fn multi_backend_policies_layout_languages_and_tiff_keep_the_tesseract_read() {
 
 #[test]
 fn the_cache_key_depends_on_the_models_only_for_requests_the_fallback_may_serve() {
-    let config = ExtractionConfig::default();
-    for mime in [None, Some(""), Some("image/jpeg"), Some("image/webp; q=1")] {
+    let config = ExtractionConfig {
+        use_cache: true,
+        ..Default::default()
+    };
+    for mime in [
+        None,
+        Some(""),
+        Some("image/jpeg"),
+        Some("image/jpg"),
+        Some("image/pjpeg"),
+        Some("image/webp; q=1"),
+    ] {
         assert!(model_request(&config, mime).is_some(), "{mime:?}");
     }
     for mime in ["image/png", "application/pdf", "text/plain", "image/tiff"] {
@@ -431,6 +442,7 @@ fn the_cache_key_depends_on_the_models_only_for_requests_the_fallback_may_serve(
     };
     assert!(model_request(&no_cache, Some("image/jpeg")).is_none());
     let opted_out = ExtractionConfig {
+        use_cache: true,
         ocr: Some(OcrConfig {
             image_paddle_fallback: false,
             ..Default::default()
@@ -442,7 +454,10 @@ fn the_cache_key_depends_on_the_models_only_for_requests_the_fallback_may_serve(
 
 #[test]
 fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
-    let config = ExtractionConfig::default();
+    let config = ExtractionConfig {
+        use_cache: true,
+        ..Default::default()
+    };
     let docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     for (mime, registered) in [
         ("application/zip", cfg!(feature = "archives")),
@@ -455,6 +470,7 @@ fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
         assert_eq!(model_request(&config, Some(mime)).is_some(), registered, "{mime}");
     }
     let flat = ExtractionConfig {
+        use_cache: true,
         max_archive_depth: 0,
         ..Default::default()
     };
@@ -463,6 +479,7 @@ fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
         "an Office file with no depth left extracts no children"
     );
     let disabled = ExtractionConfig {
+        use_cache: true,
         ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
@@ -567,6 +584,7 @@ struct MockPaddle {
     name: &'static str,
     read: Option<ExtractedDocument>,
     calls: AtomicUsize,
+    options_read: std::sync::Mutex<Option<serde_json::Value>>,
 }
 
 impl MockPaddle {
@@ -575,6 +593,7 @@ impl MockPaddle {
             name,
             read,
             calls: AtomicUsize::new(0),
+            options_read: std::sync::Mutex::new(None),
         })
     }
 }
@@ -600,6 +619,7 @@ impl OcrBackend for MockPaddle {
         assert_eq!(config.backend, PADDLE_BACKEND);
         assert!(config.tesseract_config.is_none());
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.options_read.lock().unwrap().clone_from(&config.backend_options);
         Ok(self.read.clone().expect("this case must not read the image again"))
     }
     fn supports_language(&self, _: &str) -> bool {
@@ -619,6 +639,7 @@ async fn run(
     let config = OcrConfig::default();
     cacheability::scope(async {
         let (selected, backend) = retry_with(
+            crate::plugins::set::default_plugin_set(),
             paddle.map(|paddle| paddle as Arc<dyn OcrBackend>),
             Arc::new(Vec::<u8>::new()).into(),
             (&config, &config),
@@ -683,6 +704,34 @@ async fn a_sparse_photo_leaves_the_operation_cacheable_for_the_other_items() {
 }
 
 #[tokio::test]
+async fn a_stand_in_under_the_other_spelling_receives_the_call_hints() {
+    let (primary, candidate) = receipt();
+    let stand_in = MockPaddle::new("paddleocr", Some(candidate));
+    let mut effective = OcrConfig::default();
+    effective.call_context.source_dpi = Some(150.0);
+    effective.call_context.page_number = Some(2);
+
+    let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(Arc::clone(&stand_in) as Arc<dyn OcrBackend>);
+    retry_with(
+        &plugins,
+        Some(Arc::clone(&stand_in) as Arc<dyn OcrBackend>),
+        Arc::new(Vec::<u8>::new()).into(),
+        (&effective, &effective),
+        None,
+        primary,
+        async |_: &OcrConfig| true,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(stand_in.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        *stand_in.options_read.lock().unwrap(),
+        Some(serde_json::json!({ "source_dpi": 150.0, "page_number": 2 }))
+    );
+}
+
+#[tokio::test]
 async fn a_rejected_paddle_read_keeps_the_tesseract_read_unmarked() {
     let (primary, _) = receipt();
     let paddle = MockPaddle::new("paddle-ocr", Some(paddle_text("TOTAL 91000")));
@@ -700,22 +749,57 @@ async fn a_rejected_paddle_read_keeps_the_tesseract_read_unmarked() {
 
 #[tokio::test]
 async fn a_failed_paddle_read_keeps_the_tesseract_read() {
+    use crate::core::extractor::cacheability;
+
     let (primary, _) = receipt();
-    let (selected, adopted) = read_if_better(
-        None,
-        async || {
-            Err(crate::XbergError::Ocr {
-                message: "model missing".to_string(),
-                source: None,
-            })
-        },
-        primary.clone(),
-        &OcrQualityThresholds::default(),
-    )
-    .await
-    .unwrap();
+    let (selected, adopted, cacheable) = cacheability::scope(async {
+        let (selected, adopted) = read_if_better(
+            None,
+            async || {
+                Err(crate::XbergError::Ocr {
+                    message: "model missing".to_string(),
+                    source: None,
+                })
+            },
+            primary.clone(),
+            &OcrQualityThresholds::default(),
+        )
+        .await
+        .unwrap();
+        (selected, adopted, cacheability::is_cacheable())
+    })
+    .await;
     assert!(!adopted);
+    assert!(!cacheable, "a failed read must not be cached");
     assert_eq!(selected.content, primary.content);
+    let warnings: Vec<&str> = selected
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert_eq!(
+        warnings,
+        ["Optional OCR retry (paddle fallback) failed (ocr); kept the first read."]
+    );
+}
+
+#[tokio::test]
+async fn an_adopted_paddle_read_keeps_the_warnings_of_the_tesseract_read() {
+    let (mut primary, candidate) = receipt();
+    primary.processing_warnings.push(crate::types::ProcessingWarning {
+        source: "ocr".into(),
+        message: "primary warning".into(),
+    });
+    let (selected, adopted) = read_if_better(None, async || Ok(candidate), primary, &OcrQualityThresholds::default())
+        .await
+        .unwrap();
+    assert!(adopted);
+    let warnings: Vec<&str> = selected
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert_eq!(warnings, ["primary warning"]);
 }
 
 #[tokio::test]
@@ -792,7 +876,7 @@ async fn the_fallback_span_and_skip_event_use_the_ocr_target() {
         .lock()
         .unwrap()
         .iter()
-        .filter(|(name, _)| *name == "xberg::ocr::paddle_fallback")
+        .filter(|(name, _)| *name == "xberg.ocr.paddle_fallback")
         .map(|(_, target)| *target)
         .collect();
     assert_eq!(fallback_targets, vec!["xberg::ocr"]);
@@ -933,7 +1017,7 @@ fn only_the_two_builtin_backends_pair_up_on_a_photo() {
     );
 
     registry
-        .register(MockPaddle::new(PADDLE_BACKEND, None))
+        .replace(MockPaddle::new(PADDLE_BACKEND, None))
         .expect("register a replacement PaddleOCR");
     assert!(
         backend(&registry, &tesseract, (&config, &ocr), &photo, "image/jpeg").is_none(),
@@ -942,7 +1026,7 @@ fn only_the_two_builtin_backends_pair_up_on_a_photo() {
 
     let mut registry = OcrBackendRegistry::new();
     registry
-        .register(Arc::new(crate::ocr::tesseract_backend::TesseractBackend::new()))
+        .replace(Arc::new(crate::ocr::tesseract_backend::TesseractBackend::new()))
         .expect("register a replacement Tesseract");
     let replaced = registry.get("tesseract").expect("replacement Tesseract");
     assert!(

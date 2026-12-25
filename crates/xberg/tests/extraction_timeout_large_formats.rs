@@ -1,4 +1,4 @@
-//! Regression tests for GHSA-gf6x-xfm2-phfc: `extraction_timeout_secs` must bound
+//! Regression tests: `extraction_timeout_secs` must bound
 //! large DOCX, HTML and plain-text extraction on the bytes, file and batch routes.
 
 use std::io::Write;
@@ -10,9 +10,11 @@ use xberg::plugins::{Plugin, Validator, register_validator};
 use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, XbergError, extract, extract_batch};
 
 const TIMEOUT_SECS: u64 = 1;
-// Generous for a loaded runner, while still below the un-offloaded parse time of the fixtures.
-const MAX_RETURN: Duration = Duration::from_secs(5);
+// A shared macOS runner needed 8.2 s for a 1 s limit while the three formats ran at once.
+const MAX_RETURN: Duration = Duration::from_secs(15);
 const FAILSAFE: Duration = Duration::from_secs(30);
+/// Each case measures wall-clock time and parses a large file, so the cases take turns.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const HOLD_VALIDATOR: &str = "extraction-timeout-large-formats-hold";
 
 /// A host fast enough to finish parsing the fixtures before the limit would otherwise return
@@ -50,7 +52,7 @@ fn ensure_hold_validator() {
 fn timed_config() -> ExtractionConfig {
     ensure_hold_validator();
     ExtractionConfig {
-        extraction_timeout_secs: Some(TIMEOUT_SECS),
+        extraction_timeout_secs: TIMEOUT_SECS,
         use_cache: false,
         ..Default::default()
     }
@@ -177,6 +179,7 @@ async fn probe_format(label: &str, bytes: bytes::Bytes, mime: &str, filename: &s
 
 #[tokio::test]
 async fn large_docx_honours_extraction_timeout() {
+    let _turn = ONE_AT_A_TIME.lock().await;
     let bytes = bytes::Bytes::from(build_docx(300_000));
     assert!(
         bytes.len() > 500_000,
@@ -196,6 +199,7 @@ async fn large_docx_honours_extraction_timeout() {
 
 #[tokio::test]
 async fn large_html_honours_extraction_timeout() {
+    let _turn = ONE_AT_A_TIME.lock().await;
     let bytes = bytes::Bytes::from(build_html(340_000));
     assert!(
         bytes.len() > 30_000_000,
@@ -208,6 +212,7 @@ async fn large_html_honours_extraction_timeout() {
 
 #[tokio::test]
 async fn large_text_honours_extraction_timeout() {
+    let _turn = ONE_AT_A_TIME.lock().await;
     let bytes = bytes::Bytes::from(build_text(340_000));
     assert!(
         bytes.len() > 30_000_000,

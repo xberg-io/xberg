@@ -22,11 +22,12 @@ fn embed_preset(name: &str) -> Vec<Vec<f32>> {
         ..Default::default()
     };
     xberg::embed_texts(
-        vec![
+        &[
             "The quick brown fox jumps over the lazy dog.".to_string(),
             "A treatise on the migratory patterns of arctic terns.".to_string(),
         ],
         &config,
+        xberg::EmbedRole::Raw,
     )
     .unwrap_or_else(|e| panic!("embed with preset {name}: {e}"))
 }

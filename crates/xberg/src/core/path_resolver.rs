@@ -100,6 +100,12 @@ pub(crate) fn read_image_file(path: &Path, base_dir: &Path, image_index: u32) ->
     // link to `/etc/shadow`) would otherwise be followed by `fs::read` below, since
     // `fs::metadata`/`fs::read` both follow symlinks by default.
     let canonical_path = std::fs::canonicalize(path).ok()?;
+    // The parent of a bare file name is empty, which names no directory to the filesystem. ~keep
+    let base_dir = if base_dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        base_dir
+    };
     let canonical_base = std::fs::canonicalize(base_dir).ok()?;
     if !canonical_path.starts_with(&canonical_base) {
         return None;
@@ -150,7 +156,9 @@ pub(crate) fn read_image_file(path: &Path, base_dir: &Path, image_index: u32) ->
 /// Resolve image URIs in an `InternalDocument` to actual image data.
 ///
 /// Iterates over all `UriKind::Image` entries, resolves them relative to
-/// `base_dir`, reads the file, and appends the result to `doc.images`.
+/// `base_dir`, reads each file once, and appends the result to `doc.images`.
+/// `security_limits` bounds the images together: their bytes by `max_content_size`
+/// and their number by `max_files_in_archive`.
 /// No-op when image extraction is disabled in `config`.
 pub(crate) fn resolve_image_uris(doc: &mut InternalDocument, base_dir: &Path, config: &ExtractionConfig) {
     if !config.needs_image_data() {
@@ -158,6 +166,10 @@ pub(crate) fn resolve_image_uris(doc: &mut InternalDocument, base_dir: &Path, co
     }
 
     let mut image_index = doc.images.len() as u32;
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let mut remaining_bytes = limits.max_content_size;
+    let mut remaining_images = limits.max_files_in_archive;
+    let mut seen = std::collections::HashSet::new();
 
     let image_uri_indices: Vec<usize> = doc
         .uris
@@ -168,14 +180,32 @@ pub(crate) fn resolve_image_uris(doc: &mut InternalDocument, base_dir: &Path, co
         .collect();
 
     for idx in image_uri_indices {
-        if let Some(resolved) = resolve_image_path(base_dir, &doc.uris[idx].url)
-            && let Some(img) = read_image_file(&resolved, base_dir, image_index)
-        {
-            doc.images.push(img);
-            image_index += 1;
+        let Some(resolved) = resolve_image_path(base_dir, &doc.uris[idx].url) else {
+            continue;
+        };
+        // The cache key describes the document, not the files it names, present or not. ~keep
+        crate::core::extractor::cacheability::block_outer_result_publication();
+        if !seen.insert(resolved.clone()) {
+            continue;
         }
+        let Some(img) = read_image_file(&resolved, base_dir, image_index) else {
+            continue;
+        };
+        let Some(bytes_left) = remaining_bytes
+            .checked_sub(img.data.len())
+            .filter(|_| remaining_images > 0)
+        else {
+            crate::core::diagnostics::push_warning(&mut doc.processing_warnings, "image_resolution", IMAGES_LEFT_OUT);
+            break;
+        };
+        remaining_bytes = bytes_left;
+        remaining_images -= 1;
+        doc.images.push(img);
+        image_index += 1;
     }
 }
+
+const IMAGES_LEFT_OUT: &str = "Some referenced local images were left out to stay within security_limits";
 
 /// Read a path, extract content, then resolve image URIs.
 ///
@@ -388,5 +418,94 @@ mod tests {
         assert_eq!(image.data.as_ref(), b"inside".as_slice());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn an_image_beside_a_bare_file_name_is_read() {
+        let file = tempfile::Builder::new().suffix(".png").tempfile_in(".").unwrap();
+        std::fs::write(file.path(), b"beside").unwrap();
+        let name = Path::new(file.path().file_name().unwrap());
+
+        let resolved = resolve_image_path(Path::new(""), name.to_str().unwrap()).expect("in bounds");
+        let image = read_image_file(&resolved, Path::new(""), 0).expect("the image is read");
+
+        assert_eq!(image.data.as_ref(), b"beside".as_slice());
+    }
+
+    #[test]
+    fn referenced_images_are_read_once_each_and_within_the_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.png", "b.png", "c.png"] {
+            std::fs::write(dir.path().join(name), b"four").unwrap();
+        }
+        let limits = |max_content_size, max_files_in_archive| crate::extractors::security::SecurityLimits {
+            max_content_size,
+            max_files_in_archive,
+            ..Default::default()
+        };
+
+        for (limits, expected_images, expected_warnings) in
+            [(limits(100, 100), 3, 0), (limits(8, 100), 2, 1), (limits(100, 1), 1, 1)]
+        {
+            let config = ExtractionConfig {
+                images: Some(crate::core::config::ImageExtractionConfig {
+                    extract_images: true,
+                    ..Default::default()
+                }),
+                security_limits: Some(limits),
+                ..Default::default()
+            };
+            let mut doc = InternalDocument::new("markdown");
+            for name in ["a.png", "a.png", "./a.png", "b.png", "c.png"] {
+                doc.push_uri(crate::types::uri::ExtractedUri {
+                    url: name.to_string(),
+                    label: None,
+                    page: None,
+                    kind: UriKind::Image,
+                });
+            }
+
+            resolve_image_uris(&mut doc, dir.path(), &config);
+
+            assert_eq!(doc.images.len(), expected_images);
+            assert_eq!(doc.processing_warnings.len(), expected_warnings);
+        }
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn a_changed_referenced_image_is_read_again_with_caching_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let document = dir.path().join("page.md");
+        std::fs::write(&document, "![figure](img.png)\n").unwrap();
+        let config = ExtractionConfig {
+            use_cache: true,
+            cache_namespace: Some(format!(
+                "markup-image-{}",
+                dir.path().file_name().unwrap().to_str().unwrap()
+            )),
+            images: Some(crate::core::config::ImageExtractionConfig {
+                extract_images: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .with_plugin_set(std::sync::Arc::new(crate::plugins::set::PluginSet::cached_for_test()));
+
+        for image in [None, Some("first image"), Some("second image")] {
+            if let Some(bytes) = image {
+                std::fs::write(dir.path().join("img.png"), bytes).unwrap();
+            }
+            let input = crate::core::config::ExtractInput::from_uri(document.to_string_lossy());
+            let output = crate::extract(input, &config).await.unwrap();
+
+            let images: Vec<&[u8]> = output.results[0]
+                .images
+                .iter()
+                .flatten()
+                .map(|extracted| extracted.data.as_ref())
+                .collect();
+            assert_eq!(images, image.map(str::as_bytes).into_iter().collect::<Vec<_>>());
+        }
     }
 }

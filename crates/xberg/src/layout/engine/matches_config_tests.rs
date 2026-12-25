@@ -35,9 +35,11 @@ fn shared_pool_matches_config_across_thread_budgets() {
         thread_budget: 1,
     };
     assert!(engine.matches_config(&config, 1));
-    assert!(
+    // `sceptre-ocr-ort` supplies the environment, which has no shared pool. ~keep
+    assert_eq!(
         engine.matches_config(&config, 8),
-        "under the shared pool a different thread budget must reuse the cached engine"
+        cfg!(not(feature = "sceptre-ocr-ort")),
+        "only under the shared pool may a different thread budget reuse the cached engine"
     );
     let different = LayoutEngineConfig {
         confidence_threshold: Some(0.5),

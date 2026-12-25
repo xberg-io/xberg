@@ -1,7 +1,8 @@
 //! VLM-based OCR using liter-llm vision models.
 //!
 //! Provides text extraction from images by sending them to a vision language
-//! model (e.g., GPT-4o, Claude) via the liter-llm client.  This is an
+//! model (e.g., GPT-4o, Claude) through the
+//! engine's LLM client.  This is an
 //! alternative to traditional OCR backends (Tesseract, PaddleOCR) and can
 //! produce higher-quality results for complex layouts, handwriting, or
 //! low-quality scans.
@@ -10,20 +11,14 @@ use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
-use base64::Engine;
-use liter_llm::types::ContentPart;
-use liter_llm::{ChatCompletionRequest, ImageUrl, LlmClient, Message, UserContent, UserMessage};
+use bytes::Bytes;
 use regex::Regex;
 
 use crate::core::config::LlmConfig;
+use crate::engine::seams::{ChatPart, ChatRequest};
+use crate::error::{ClassifiedFailure, FailureKind};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
-use crate::types::{FormatMetadata, Formula, Metadata, OcrMetadata};
-
-// Taken from the ungated `crate::ocr_metadata_keys` rather than `crate::ocr`, which is
-// gated on `feature = "ocr"` / `"ocr-wasm"` — neither of which `liter-llm` implies, so a
-// VLM-only build cannot see it. ~keep
-use crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY as PROCESSED_HEIGHT_KEY;
-use crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY as PROCESSED_WIDTH_KEY;
+use crate::types::Formula;
 
 /// Default request timeout for VLM OCR when `vlm_config.timeout_secs` is unset.
 ///
@@ -31,19 +26,7 @@ use crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY as PROCESSE
 /// 60-second client default, so an unset timeout would otherwise fail long
 /// extractions. Applied only to the VLM OCR path; callers that set
 /// `timeout_secs` explicitly always win.
-const DEFAULT_VLM_TIMEOUT_SECS: u64 = 300;
-
-/// Return the config to use for the VLM client, applying [`DEFAULT_VLM_TIMEOUT_SECS`]
-/// when the caller left `timeout_secs` unset. An explicit value is preserved.
-fn effective_vlm_config(config: &LlmConfig) -> Cow<'_, LlmConfig> {
-    if config.timeout_secs.is_none() {
-        let mut owned = config.clone();
-        owned.timeout_secs = Some(DEFAULT_VLM_TIMEOUT_SECS);
-        Cow::Owned(owned)
-    } else {
-        Cow::Borrowed(config)
-    }
-}
+pub(crate) const DEFAULT_VLM_TIMEOUT_SECS: u64 = 300;
 
 /// VLM-based OCR backend using liter-llm vision models.
 ///
@@ -79,6 +62,11 @@ impl OcrBackend for VlmOcrBackend {
         image_bytes: &[u8],
         config: &crate::OcrConfig,
     ) -> crate::Result<crate::ExtractedDocument> {
+        crate::core::config::ocr::options::parse_backend_options::<crate::core::config::ocr::options::VlmOptions>(
+            "vlm",
+            config.backend_options.as_ref(),
+            config.call_context,
+        )?;
         let vlm_config = config
             .vlm_config
             .as_ref()
@@ -186,8 +174,10 @@ pub(crate) struct RequestParams {
 /// # Errors
 ///
 /// - `XbergError::Ocr` if the VLM returns no content or the API call fails
-/// - `XbergError::MissingDependency` if the liter-llm client cannot be created
-#[allow(clippy::field_reassign_with_default)]
+/// - `XbergError::MissingDependency` if the default client cannot be created
+///
+/// `failure_kind()` on the error is `Transport`, `RateLimited`, `Rejected` or `Timeout` for a
+/// failed request and `Decode` for an unusable response.
 pub(crate) async fn vlm_ocr(
     image_bytes: &[u8],
     image_mime_type: &str,
@@ -196,68 +186,64 @@ pub(crate) async fn vlm_ocr(
     vlm_prompt: Option<&str>,
     params: RequestParams,
 ) -> crate::Result<(String, Option<crate::types::LlmUsage>)> {
-    // liter-llm applies its own 60s default when no timeout is set, which is too
-    // short for full-page VLM transcription. Supply a VLM-appropriate default when
-    // the caller left `timeout_secs` unset; an explicit value always takes priority. ~keep
-    let effective_config = effective_vlm_config(config);
-    let client = super::client::create_client(&effective_config)?;
-
-    let b64 = base64::engine::general_purpose::STANDARD.encode(image_bytes);
-    let data_url = format!("data:{image_mime_type};base64,{b64}");
-
     let template = vlm_prompt.unwrap_or(super::prompts::VLM_OCR_TEMPLATE);
     let ctx = minijinja::context! { language => language };
     let prompt = super::prompts::render_template(template, &ctx)?;
 
-    let message = Message::User(UserMessage {
-        content: UserContent::Parts(vec![
-            ContentPart::Text {
-                text: prompt,
-                cache_control: None,
+    let mut request = ChatRequest::new(
+        vec![
+            ChatPart::Text(prompt),
+            ChatPart::Image {
+                mime_type: image_mime_type.to_owned(),
+                data: Bytes::copy_from_slice(image_bytes),
             },
-            ContentPart::ImageUrl {
-                image_url: ImageUrl {
-                    url: data_url,
-                    detail: None,
-                },
-                cache_control: None,
-            },
-        ]),
-        name: None,
-    });
+        ],
+        "vlm_ocr",
+    );
+    request.temperature = params.temperature;
+    request.max_tokens = params.max_tokens;
 
-    let mut request = ChatCompletionRequest::default();
-    // ~keep No prefix normalization here: the client is built with `config.model` as its model
-    // hint, and liter-llm strips a hint provider's `provider/` prefix itself whenever a
-    // `base_url` is set, so OpenAI's own endpoint receives the bare model name (#1339, #3590).
-    request.model = super::client::request_model(config);
-    request.messages = vec![message];
-    super::client::apply_request_time_params(&mut request, config)?;
-    request.temperature = params.temperature.or(request.temperature);
-    request.max_tokens = params.max_tokens.or(request.max_tokens);
-
-    let response = client.chat(request).await.map_err(|e| {
-        crate::XbergError::ocr_with_source(
-            format!(
-                "VLM OCR request failed: model={}, language={}, image_size={}KB: {e}",
-                config.model,
-                language,
-                image_bytes.len() / 1024
-            ),
-            super::provider_failure::ProviderCallFailure::new(e),
-        )
+    let (response, usage) = super::transport::chat(config, request).await.map_err(|error| {
+        super::transport::rewrap_provider_error(error, |message, cause| {
+            crate::XbergError::ocr_with_source(
+                format!(
+                    "VLM OCR request failed: model={}, language={}, image_size={}KB: {message}",
+                    config.model,
+                    language,
+                    image_bytes.len() / 1024
+                ),
+                cause,
+            )
+        })
     })?;
 
-    let usage = super::usage::extract_usage_from_chat(&response, "vlm_ocr");
+    let usage = with_reply_reason(usage, response.finish_reason, response.model);
 
-    let text = response
-        .choices
-        .first()
-        .and_then(|choice| choice.message.content.as_ref().and_then(|m| m.as_text()))
-        .ok_or_else(|| crate::XbergError::ocr(format!("VLM OCR returned no content (model={})", config.model)))?
-        .into_owned();
+    let text = response.content.ok_or_else(|| {
+        let message = format!("VLM OCR returned no content (model={})", config.model);
+        let cause = ClassifiedFailure::new(FailureKind::Decode, message.clone(), None);
+        super::usage::with_usage(crate::XbergError::ocr_with_source(message, cause), usage.clone())
+    })?;
 
     Ok((text, usage))
+}
+
+/// Put the reply's finish reason on the usage, creating one when the client reported none.
+///
+/// Truncation is checked on the usage, and a client may report the reason on the reply alone.
+fn with_reply_reason(
+    usage: Option<crate::types::LlmUsage>,
+    finish_reason: Option<String>,
+    model: String,
+) -> Option<crate::types::LlmUsage> {
+    let Some(reason) = finish_reason else { return usage };
+    let mut usage = usage.unwrap_or_else(|| crate::types::LlmUsage {
+        model,
+        source: "vlm_ocr".to_owned(),
+        ..Default::default()
+    });
+    usage.finish_reason.get_or_insert(reason);
+    Some(usage)
 }
 
 /// Turn one VLM response into the OCR result.
@@ -295,16 +281,24 @@ pub(crate) fn build_vlm_result(
     let table_count = ocr_internal_document
         .as_ref()
         .map_or(tables.len(), |document| document.tables.len());
-    let metadata = build_metadata(image_bytes, table_count as u32);
+    let metadata = crate::ocr_metadata_keys::ocr_page_metadata(image_bytes, table_count as u32);
+
+    let processing_warnings = usage
+        .as_ref()
+        .filter(|usage| super::usage::is_truncated(usage))
+        .map(|_| crate::core::diagnostics::warning("vlm_ocr", "VLM OCR text was cut off at the token limit"))
+        .into_iter()
+        .collect();
 
     Ok(crate::ExtractedDocument {
+        processing_warnings,
         content: text,
         mime_type: Cow::Borrowed("text/plain"),
         llm_usage: usage.map(|u| vec![u]),
         formulas,
         metadata,
         tables: tables.into_iter().map(std::sync::Arc::new).collect(),
-        detected_languages: Some(languages),
+        detected_languages: Some(crate::text::language_codes::to_iso639_3(&languages)),
         ocr_internal_document,
         ..Default::default()
     })
@@ -334,42 +328,6 @@ static FORMULA_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     .expect("VLM formula regex pattern is valid and should compile")
 });
 
-/// Build OCR metadata for a VLM OCR result: `FormatMetadata::Ocr` with the
-/// table count, `ocr_used`, and processed image dimensions (best-effort; a
-/// decode failure just omits the dimensions rather than failing the OCR call).
-///
-/// Mirrors `candle_ocr::ocr_result::build_metadata`; not shared with it because the
-/// two sit in separate feature domains (VLM vs. `candle-*`), issue #179. Only the key
-/// names are shared, via `crate::ocr_metadata_keys`.
-fn build_metadata(image_bytes: &[u8], table_count: u32) -> Metadata {
-    let mut metadata = Metadata {
-        format: Some(FormatMetadata::Ocr(OcrMetadata {
-            table_count,
-            ..Default::default()
-        })),
-        ocr_used: true,
-        ..Default::default()
-    };
-
-    if let Some((width, height)) = probe_image_dimensions(image_bytes) {
-        metadata
-            .additional
-            .insert(Cow::Borrowed(PROCESSED_WIDTH_KEY), serde_json::json!(width));
-        metadata
-            .additional
-            .insert(Cow::Borrowed(PROCESSED_HEIGHT_KEY), serde_json::json!(height));
-    }
-
-    metadata
-}
-
-/// Read image dimensions from the header without decoding pixel data.
-fn probe_image_dimensions(image_bytes: &[u8]) -> Option<(u32, u32)> {
-    crate::extraction::image_decode::probe_standard_image_with_default_security_limits(image_bytes)
-        .ok()
-        .map(|(width, height, _)| (width, height))
-}
-
 /// Extract LaTeX formulas from VLM OCR output text.
 ///
 /// The VLM path has no layout detection, so recognized formulas carry no
@@ -396,6 +354,100 @@ fn extract_formulas(text: &str) -> Vec<Formula> {
 
 #[cfg(test)]
 mod tests {
+
+    #[tokio::test]
+    async fn a_read_refuses_an_unknown_backend_option() {
+        use crate::plugins::OcrBackend as _;
+
+        let config = crate::OcrConfig {
+            backend: "vlm".to_string(),
+            backend_options: Some(serde_json::json!({ "use_cahce": false })),
+            ..Default::default()
+        };
+
+        let error = super::VlmOcrBackend
+            .process_image(b"png", &config)
+            .await
+            .expect_err("an unknown option must not be ignored");
+
+        assert!(
+            matches!(&error, crate::XbergError::Validation { message, .. }
+                if message.starts_with("invalid vlm backend_options: unknown field `use_cahce`")),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_reply_finish_reason_reaches_the_usage() {
+        use crate::llm::transport::scoped;
+        use crate::llm::transport::test_client::RecordingClient;
+        use crate::types::LlmUsage;
+
+        let billed = LlmUsage {
+            model: "billed-model".to_owned(),
+            source: "vlm_ocr".to_owned(),
+            input_tokens: Some(3),
+            ..Default::default()
+        };
+        let config = crate::core::config::LlmConfig {
+            model: "openai/gpt-4o".to_owned(),
+            ..Default::default()
+        };
+
+        for (reported, model, input_tokens) in [(None, "host-model", None), (Some(billed), "billed-model", Some(3))] {
+            let client = RecordingClient::stopping("cut", "length", reported);
+            let call = super::vlm_ocr(b"png", "image/png", "eng", &config, None, Default::default());
+
+            let (_, usage) = scoped(client.slot(), call).await.expect("VLM answer");
+
+            let usage = usage.expect("usage");
+            assert_eq!(usage.model, model);
+            assert_eq!(usage.source, "vlm_ocr");
+            assert_eq!(usage.input_tokens, input_tokens);
+            assert_eq!(usage.finish_reason.as_deref(), Some("length"));
+        }
+    }
+
+    /// A timeout written into the configuration would give VLM OCR a client of its own.
+    #[tokio::test]
+    async fn the_client_gets_the_configuration_as_it_was_written() {
+        use crate::llm::transport::scoped;
+        use crate::llm::transport::test_client::RecordingClient;
+
+        let config = crate::core::config::LlmConfig {
+            model: "openai/gpt-4o".to_owned(),
+            ..Default::default()
+        };
+        let client = RecordingClient::new("text");
+        let call = super::vlm_ocr(b"png", "image/png", "eng", &config, None, Default::default());
+
+        scoped(client.slot(), call).await.expect("VLM answer");
+
+        assert_eq!(client.chat_timeouts(), [None]);
+    }
+
+    #[test]
+    fn a_truncated_answer_keeps_its_text_and_warns_once() {
+        for (finish_reason, warnings) in [("length", 1), ("stop", 0)] {
+            let usage = crate::types::LlmUsage {
+                finish_reason: Some(finish_reason.to_owned()),
+                ..Default::default()
+            };
+
+            let result = super::build_vlm_result("# Half a pa".to_owned(), Some(usage), b"", Vec::new(), false, None)
+                .expect("VLM result");
+
+            assert_eq!(result.content, "# Half a pa");
+            assert_eq!(result.processing_warnings.len(), warnings, "{finish_reason}");
+            assert!(
+                result
+                    .processing_warnings
+                    .iter()
+                    .all(|warning| warning.source == "vlm_ocr"
+                        && warning.message == "VLM OCR text was cut off at the token limit")
+            );
+        }
+    }
 
     fn render_ocr_prompt(language: &str) -> String {
         let ctx = minijinja::context! { language => language };
@@ -540,31 +592,6 @@ mod tests {
             Some("openai/gpt-4o"),
             "a gateway must receive the configured org/model id verbatim"
         );
-    }
-
-    /// Regression test for issue #1273: an unset VLM `timeout_secs` must not inherit
-    /// liter-llm's 60s default, which is too short for full-page transcription.
-    #[test]
-    fn test_effective_vlm_config_applies_default_timeout_when_unset() {
-        let config = crate::core::config::LlmConfig {
-            model: "openai/gpt-4o".to_string(),
-            ..Default::default()
-        };
-        assert!(config.timeout_secs.is_none());
-        let effective = super::effective_vlm_config(&config);
-        assert_eq!(effective.timeout_secs, Some(super::DEFAULT_VLM_TIMEOUT_SECS));
-        assert_ne!(effective.timeout_secs, Some(60));
-    }
-
-    #[test]
-    fn test_effective_vlm_config_preserves_explicit_timeout() {
-        let config = crate::core::config::LlmConfig {
-            model: "openai/gpt-4o".to_string(),
-            timeout_secs: Some(1200),
-            ..Default::default()
-        };
-        let effective = super::effective_vlm_config(&config);
-        assert_eq!(effective.timeout_secs, Some(1200));
     }
 
     /// Regression test for issue #760: OcrConfig.vlm_prompt must be honoured.
@@ -726,14 +753,22 @@ mod tests {
         assert_eq!(firsts, ["Item", "North America", "South America", "x"]);
     }
 
+    #[test]
+    fn should_report_detected_languages_as_iso_639_3() {
+        let result = super::build_vlm_result("text".to_string(), None, &[], vec!["de".to_string()], false, None)
+            .expect("plain response");
+
+        assert_eq!(result.detected_languages, Some(vec!["deu".to_string()]));
+    }
+
     /// Regression test for issue #179: `process_image` must populate
     /// `FormatMetadata::Ocr` / `ocr_used`, not leave `metadata` at its default.
     #[test]
     fn test_build_metadata_reports_ocr_used_and_table_count() {
-        let metadata = super::build_metadata(&[], 2);
+        let metadata = crate::ocr_metadata_keys::ocr_page_metadata(&[], 2);
 
         assert!(metadata.ocr_used, "ocr_used must be true for a VLM OCR result");
-        let Some(super::FormatMetadata::Ocr(ocr_metadata)) = metadata.format else {
+        let Some(crate::types::FormatMetadata::Ocr(ocr_metadata)) = metadata.format else {
             panic!("expected FormatMetadata::Ocr; got: {:?}", metadata.format);
         };
         assert_eq!(ocr_metadata.table_count, 2);

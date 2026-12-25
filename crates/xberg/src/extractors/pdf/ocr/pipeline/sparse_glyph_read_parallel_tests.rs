@@ -103,6 +103,8 @@ fn a_slow_trial_does_not_hold_the_pages_without_one_and_a_declined_trial_is_read
         .unwrap();
         let config = ExtractionConfig {
             use_cache: false,
+            // The trial runs for plain output only, and the default is Markdown. ~keep
+            output_format: crate::core::config::OutputFormat::Plain,
             security_limits: Some(crate::extractors::security::SecurityLimits {
                 max_archive_size: IMPLICIT_PARALLEL_CASE,
                 ..Default::default()
@@ -111,10 +113,10 @@ fn a_slow_trial_does_not_hold_the_pages_without_one_and_a_declined_trial_is_read
                 extract_pages: true,
                 ..Default::default()
             }),
-            concurrency: Some(crate::core::config::concurrency::ConcurrencyConfig {
+            runtime: crate::core::config::ExtractionRuntime {
                 max_threads: Some(PARALLEL_CASE_WORKERS),
                 ..Default::default()
-            }),
+            },
             ocr: Some(OcrConfig {
                 tessdata_path: Some(models.path().to_path_buf()),
                 quality_thresholds: Some(crate::core::config::OcrQualityThresholds {

@@ -21,6 +21,9 @@ pub(super) const TABLE_STITCH_TRAILING_RECOVERY_MAX_ROWS: usize = 6;
 /// `row_gap_split`; reimplemented here because that clustering helper is
 /// private to the `native::table` module, which this pass cannot depend on.
 pub(super) const TABLE_STITCH_TRAILING_ROW_GAP_MULTIPLIER: f32 = 1.8;
+/// Most rows a fragment can hold and still be read as the wrapped lines of one logical row. A
+/// longer grid is a table with rows of its own.
+pub(super) const TABLE_STITCH_MAX_WRAPPED_LINES: usize = 3;
 
 /// Stitch table fragments that `native::table`'s row-gap region clustering split
 /// out of one physical table back into a single table.
@@ -32,12 +35,13 @@ pub(super) const TABLE_STITCH_TRAILING_ROW_GAP_MULTIPLIER: f32 = 1.8;
 /// independently goes through header/data-row post-processing, which corrupts
 /// a real multi-line header (see `post_process_table_inner`'s header cap) and
 /// mis-promotes a lone data row to a fake header. This pass reassembles those
-/// fragments after the fact: each fragment's own rows are themselves raw
+/// fragments after the fact: when no fragment holds more than
+/// [`TABLE_STITCH_MAX_WRAPPED_LINES`] rows, each fragment's rows are read as
 /// word-wrapped sub-lines of a single logical row (there is no reliable way to
 /// tell, post hoc, which fragment "really" had a header split correctly), so
 /// stitching column-merges every fragment's rows into exactly one row — the
-/// topmost fragment in a chain becomes the header, the rest become data rows —
-/// and then attempts to recover any trailing data rows that fell below the
+/// topmost fragment in a chain becomes the header, the rest become data rows.
+/// A chain with a longer fragment keeps every row. The pass then attempts to recover any trailing data rows that fell below the
 /// last known fragment without ever becoming a table fragment at all (e.g.
 /// because the row-gap clustering merged them into an unrelated, rejected
 /// region).
@@ -152,12 +156,10 @@ fn turned_fragment(
 /// Fragments of one physical table that [`stitch_page_tables`] merged into a
 /// single [`crate::types::Table`] naturally share one id, since by this point
 /// they are already one entry; distinct tables receive distinct ids because
-/// they remain distinct entries. Cross-page continuations of one physical
-/// table are not linked: [`fragments_are_stitchable`] only merges fragments on
-/// the same page, so a table split across a page boundary is intentionally
-/// emitted as separate `tables[]` entries with separate ids today. Sharing an
-/// id across page-boundary fragments is a known possible future extension,
-/// not attempted here.
+/// they remain distinct entries. [`fragments_are_stitchable`] only merges
+/// fragments on the same page, so a table split across a page boundary stays
+/// one entry per page. The PDF extractor later gives those entries one id, once
+/// it has the finished page flow (`extractors::pdf::reconcile`).
 pub(super) fn assign_deterministic_table_ids(tables: &mut [crate::types::Table]) {
     for (index, table) in tables.iter_mut().enumerate() {
         table.table_id = Some(format!("table-{}", index + 1));
@@ -240,10 +242,10 @@ pub(super) fn fragments_are_stitchable(
 
 /// Merge a chain of >= 2 stitchable fragments into one table.
 ///
-/// The topmost fragment's rows collapse into the first row; every other
-/// fragment's rows collapse into one data row apiece. See
+/// Short fragments collapse into one row apiece; see
 /// [`stitch_fragmented_tables`] for why a whole-fragment column merge is used
-/// instead of trying to re-derive a header/data split.
+/// instead of trying to re-derive a header/data split. When any fragment is
+/// longer, the fragments' rows are concatenated as they are.
 pub(super) fn merge_table_chain(
     chain: &[&crate::types::Table],
     all_page_segments: &[Vec<SegmentData>],
@@ -275,13 +277,49 @@ pub(super) fn merge_table_chain(
         }
     }
 
-    let mut rows: Vec<Vec<String>> = chain
+    let collapse = chain
         .iter()
-        .map(|table| crate::pdf::table_reconstruct::merge_rows_columnwise(&table.cells, column_count))
-        .collect();
+        .all(|table| table.cells.len() <= TABLE_STITCH_MAX_WRAPPED_LINES);
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut cell_styles = Vec::new();
+    let mut cell_annotations = Vec::new();
+    for table in chain {
+        let first_row = rows.len() as u32;
+        if collapse {
+            rows.push(crate::pdf::table_reconstruct::merge_rows_columnwise(
+                &table.cells,
+                column_count,
+            ));
+        } else {
+            rows.extend(table.cells.iter().cloned());
+        }
+        for style in &table.cell_styles {
+            let mut style = style.clone();
+            style.row = first_row + if collapse { 0 } else { style.row };
+            cell_styles.push(style);
+        }
+        for annotation in &table.cell_annotations {
+            let mut moved = annotation.clone();
+            if collapse && !move_into_merged_cell(&mut moved, &table.cells) {
+                continue;
+            }
+            moved.row = first_row + if collapse { 0 } else { annotation.row };
+            cell_annotations.push(moved);
+        }
+    }
+    cell_annotations.sort_by_key(|annotation| (annotation.row, annotation.col));
+    let line_count: usize = chain.iter().map(|table| table.cells.len()).sum();
+    let row_pitch = (bbox.y1 - bbox.y0) as f32 / line_count.max(1) as f32;
 
     if let Some(page_segments) = all_page_segments.get((page_number.saturating_sub(1)) as usize) {
-        recover_trailing_continuation_rows(&mut rows, &mut bbox, column_count, page_segments, completed_bboxes);
+        recover_trailing_continuation_rows(
+            &mut rows,
+            &mut bbox,
+            column_count,
+            row_pitch,
+            page_segments,
+            completed_bboxes,
+        );
     }
 
     let columns = if chain[0].has_header_row() {
@@ -294,8 +332,35 @@ pub(super) fn merge_table_chain(
         page_number,
         bounding_box: Some(bbox),
         columns,
+        has_header: chain[0].has_header,
+        cell_styles,
+        cell_annotations,
         ..Default::default()
     }
+}
+
+/// Re-base the byte range of an annotation from its own cell to the column-wise merge of its
+/// fragment. `false` when the annotated cell or range is not part of the merged text.
+fn move_into_merged_cell(annotation: &mut crate::types::TableCellAnnotation, cells: &[Vec<String>]) -> bool {
+    let (row, col) = (annotation.row as usize, annotation.col as usize);
+    let Some(cell) = cells.get(row).and_then(|cells| cells.get(col)) else {
+        return false;
+    };
+    let offset: usize = cells[..row]
+        .iter()
+        .filter_map(|cells| cells.get(col))
+        .map(|earlier| earlier.trim())
+        .filter(|earlier| !earlier.is_empty())
+        .map(|earlier| earlier.len() + 1)
+        .sum();
+    let leading = cell.len() - cell.trim_start().len();
+    let length = cell.trim().len();
+    let range = &mut annotation.annotation;
+    let start = (range.start as usize).saturating_sub(leading).min(length);
+    let end = (range.end as usize).saturating_sub(leading).min(length);
+    range.start = (offset + start) as u32;
+    range.end = (offset + end) as u32;
+    start < end
 }
 
 /// Recover trailing data rows that never became their own table fragment.
@@ -307,7 +372,8 @@ pub(super) fn merge_table_chain(
 /// instead of table data. This scans the raw page segments strictly below the
 /// stitched chain's known bottom edge, within its column span, and — bounded
 /// by [`TABLE_STITCH_TRAILING_RECOVERY_MAX_ROWS`] iterations — pulls one
-/// row-gap-bounded entity band at a time. A band is only accepted if
+/// row-gap-bounded entity band at a time. A band is only accepted if it starts within a row gap
+/// of the rows above it (measured with the larger of the band's text height and `row_pitch`) and
 /// reconstructing it independently yields the same column count as the
 /// stitched table; any mismatch (e.g. the band actually contains an unrelated
 /// heading below the table) stops recovery immediately rather than skipping
@@ -316,6 +382,7 @@ pub(super) fn recover_trailing_continuation_rows(
     rows: &mut Vec<Vec<String>>,
     bbox: &mut crate::types::BoundingBox,
     column_count: usize,
+    row_pitch: f32,
     page_segments: &[SegmentData],
     completed_bboxes: &[crate::types::BoundingBox],
 ) {
@@ -352,6 +419,9 @@ pub(super) fn recover_trailing_continuation_rows(
         let Some((entity_words, _)) = take_next_entity_band(&band_words) else {
             break;
         };
+        if !band_follows_within_row_gap(&entity_words, page_height, search_floor, row_pitch) {
+            break;
+        }
         // A completed rejoined table below already owns its content. If the
         // band spans its top edge, keep only the rows above that edge and
         // recover them as a separate row; rows inside or below the table are
@@ -365,7 +435,7 @@ pub(super) fn recover_trailing_continuation_rows(
                 .collect(),
             None => entity_words,
         };
-        let Some(entity_bottom_image_y) = entity_words.iter().map(|word| word.top + word.height).max() else {
+        let Some(entity_bottom_image_y) = entity_words.iter().map(|word| word.bottom()).max() else {
             break;
         };
 
@@ -375,13 +445,19 @@ pub(super) fn recover_trailing_continuation_rows(
             break;
         }
 
-        let merged_row = crate::pdf::table_reconstruct::merge_rows_columnwise(&grid, column_count);
-        if merged_row.iter().all(|cell| cell.trim().is_empty()) {
+        if grid.iter().flatten().all(|cell| cell.trim().is_empty()) {
             break;
         }
 
         let entity_bottom_pdf_y = page_height - entity_bottom_image_y as f32;
-        rows.push(merged_row);
+        if grid.len() <= TABLE_STITCH_MAX_WRAPPED_LINES {
+            rows.push(crate::pdf::table_reconstruct::merge_rows_columnwise(
+                &grid,
+                column_count,
+            ));
+        } else {
+            rows.extend(grid);
+        }
         bbox.y0 = bbox.y0.min(entity_bottom_pdf_y as f64);
         search_floor = entity_bottom_pdf_y;
         if completed_top.is_some() {
@@ -390,8 +466,25 @@ pub(super) fn recover_trailing_continuation_rows(
     }
 }
 
+/// Whether the top of a band lies close enough below `floor` (PDF y) to continue the rows above.
+fn band_follows_within_row_gap(
+    words: &[crate::pdf::table_reconstruct::HocrWord],
+    page_height: f32,
+    floor: f32,
+    row_pitch: f32,
+) -> bool {
+    let mut heights: Vec<u32> = words.iter().map(|word| word.height).collect();
+    heights.sort_unstable();
+    let median_height = heights.get(heights.len() / 2).copied().unwrap_or(0).max(1) as f32;
+    words
+        .iter()
+        .map(|word| page_height - word.top as f32)
+        .reduce(f32::max)
+        .is_some_and(|top| floor - top <= median_height.max(row_pitch) * TABLE_STITCH_TRAILING_ROW_GAP_MULTIPLIER)
+}
+
 pub(super) fn word_pdf_bottom(word: &crate::pdf::table_reconstruct::HocrWord, page_height: f32) -> f32 {
-    page_height - (word.top + word.height) as f32
+    page_height - word.bottom() as f32
 }
 
 /// Top edge of the topmost completed table that this band crosses, if any.
@@ -455,10 +548,10 @@ pub(super) fn take_next_entity_band(
     let mut last_row_yc: Option<u32> = None;
     let mut idx = 0;
     while idx < sorted.len() {
-        let row_yc = sorted[idx].top + sorted[idx].height / 2;
+        let row_yc = sorted[idx].mid_y();
         let mut end = idx + 1;
         while end < sorted.len() {
-            let yc = sorted[end].top + sorted[end].height / 2;
+            let yc = sorted[end].mid_y();
             if yc.abs_diff(row_yc) <= row_tolerance {
                 end += 1;
             } else {
@@ -475,7 +568,7 @@ pub(super) fn take_next_entity_band(
         }
 
         for word in &sorted[idx..end] {
-            band_bottom = band_bottom.max(word.top + word.height);
+            band_bottom = band_bottom.max(word.bottom());
             band.push((*word).clone());
         }
         last_row_yc = Some(row_yc);

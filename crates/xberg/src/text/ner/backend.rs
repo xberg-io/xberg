@@ -1,10 +1,11 @@
 //! Backend trait shared by every NER implementation.
 
 use crate::Result;
+use crate::types::LlmUsage;
 use crate::types::entity::{Entity, EntityCategory};
 use async_trait::async_trait;
 
-/// One-method trait that every NER backend implements.
+/// The trait every NER backend implements; only [`detect`](NerBackend::detect) is required.
 ///
 /// The redaction engine and the NER post-processor both consume backends through
 /// this trait so they can be swapped without rewriting consumer code.
@@ -46,5 +47,21 @@ pub trait NerBackend: Send + Sync {
             all.push(EntityCategory::Custom(label.clone()));
         }
         self.detect(text, &all).await
+    }
+
+    /// [`detect_with_custom`](Self::detect_with_custom) that adds the usage of each provider
+    /// request to `usages`, so the caller keeps it when the detection fails.
+    ///
+    /// The default adds nothing: only a backend that calls a billed provider overrides it.
+    #[cfg_attr(alef, alef(skip))]
+    async fn detect_with_usage(
+        &self,
+        text: &str,
+        categories: &[EntityCategory],
+        custom_labels: &[String],
+        usages: &mut Vec<LlmUsage>,
+    ) -> Result<Vec<Entity>> {
+        let _ = usages;
+        self.detect_with_custom(text, categories, custom_labels).await
     }
 }

@@ -1,14 +1,14 @@
 use crate::enums::{TessPageIteratorLevel, TessPageSegMode};
 use crate::error::{Result, TesseractError};
 use crate::monitor::TessMonitor;
-use crate::mutable_iterator::MutableIterator;
 use crate::page_iterator::{TessBaseAPIGetIterator, TessPageIteratorBoundingBox, TessPageIteratorDelete};
-use crate::result_iterator::{TessResultIteratorDelete, copy_and_delete_tess_text};
-use crate::result_renderer::TessResultRenderer;
+use crate::result_iterator::copy_and_delete_tess_text;
 use crate::{PageIterator, ResultIterator};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_double, c_float, c_int, c_void};
+#[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
+use std::os::raw::c_float;
+use std::os::raw::{c_char, c_double, c_int, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,102 +29,23 @@ unsafe fn copy_owned_native_text(pointer: *mut c_char) -> Result<String> {
     unsafe { copy_and_delete_tess_text(pointer, |owned| TessDeleteText(owned)) }
 }
 
-/// Unique temporary directory removed on drop; holds the text renderer's output for
-/// [`TesseractAPI::process_pages`].
-struct ScratchDir {
-    path: std::path::PathBuf,
-}
-
-impl ScratchDir {
-    /// Claims a fresh directory with `create_dir`, which fails on an existing name, so a
-    /// pre-planted path is skipped rather than reused. ~keep
-    fn create() -> Result<Self> {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        const MAX_ATTEMPTS: u32 = 1024;
-        for _ in 0..MAX_ATTEMPTS {
-            let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!("xberg-tess-pages-{unique}"));
-            match std::fs::create_dir(&path) {
-                Ok(()) => return Ok(ScratchDir { path }),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(_) => return Err(TesseractError::IoError),
-            }
-        }
-        Err(TesseractError::IoError)
-    }
-}
-
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-/// Batch bounding box results from Tesseract layout analysis.
-///
-/// Holds all bounding boxes returned in a single FFI call, along with optional
-/// block and paragraph IDs when available (e.g., from `get_textlines`).
-///
-/// Each box is represented as `(x, y, width, height)` in image coordinates.
-///
-/// # Examples
-///
-/// ```rust,no_run
-/// # use xberg_tesseract::TesseractAPI;
-/// # let api = TesseractAPI::new().unwrap();
-/// # api.init("/tessdata", "eng").unwrap();
-/// # api.set_image(&[], 1, 1, 1, 1).unwrap();
-/// let words = api.get_words().unwrap();
-/// for i in 0..words.len() {
-///     if let Some((x, y, w, h)) = words.get(i) {
-///         println!("Word at ({x},{y}) size {w}x{h}");
-///     }
-/// }
-/// ```
-pub struct BoundingBoxArray {
-    boxes: Vec<(i32, i32, i32, i32)>,
-    block_ids: Option<Vec<i32>>,
-    para_ids: Option<Vec<i32>>,
-}
-
-impl BoundingBoxArray {
-    /// Returns the number of bounding boxes in the array.
-    pub fn len(&self) -> usize {
-        self.boxes.len()
-    }
-
-    /// Returns `true` if the array contains no bounding boxes.
-    pub fn is_empty(&self) -> bool {
-        self.boxes.is_empty()
-    }
-
-    /// Returns the bounding box at `index` as `(x, y, width, height)`, or `None` if out of range.
-    pub fn get(&self, index: usize) -> Option<(i32, i32, i32, i32)> {
-        self.boxes.get(index).copied()
-    }
-
-    /// Returns the block ID for the box at `index`, if block IDs were captured.
-    pub fn block_id(&self, index: usize) -> Option<i32> {
-        self.block_ids.as_ref()?.get(index).copied()
-    }
-
-    /// Returns the paragraph ID for the box at `index`, if paragraph IDs were captured.
-    pub fn para_id(&self, index: usize) -> Option<i32> {
-        self.para_ids.as_ref()?.get(index).copied()
-    }
-
-    /// Returns an iterator over all `(x, y, width, height)` tuples.
-    pub fn iter(&self) -> impl Iterator<Item = &(i32, i32, i32, i32)> {
-        self.boxes.iter()
-    }
-}
-
-#[derive(Clone)]
 pub struct TesseractConfiguration {
-    datapath: String,
-    language: String,
+    /// What [`TesseractAPI::try_clone`] replays; `None` unless the engine is initialised from a
+    /// data directory.
+    source: Option<InitSource>,
     variables: HashMap<String, String>,
 }
+
+/// The arguments of an initialisation that reads its models from a data directory.
+#[derive(Clone)]
+struct InitSource {
+    datapath: String,
+    language: String,
+    oem: c_int,
+}
+
+/// `OEM_DEFAULT`, the engine mode `TessBaseAPIInit3` uses.
+const OEM_DEFAULT: c_int = 3;
 
 /// Main interface to the Tesseract OCR engine.
 #[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
@@ -207,21 +128,6 @@ fn validate_image_buffer(
     Ok(())
 }
 
-/// Converts Leptonica's `boxa->n` element count (a C `int`) into a `usize`.
-///
-/// `boxaGetCount` returns the raw `c_int` field of a Leptonica `Boxa`. It is
-/// documented to be non-negative for a valid `Boxa`, but that is an invariant
-/// enforced by the C library, not by this FFI signature: a corrupted or
-/// exhausted `Boxa` handed back across the boundary could carry a negative
-/// count. A bare `as usize` cast wraps a negative value into a huge `usize`,
-/// which panics with "capacity overflow" the moment it reaches
-/// `Vec::with_capacity`. Treat a negative count the same as zero, matching the
-/// empty result every caller already returns for a null `boxa`.
-#[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
-fn boxa_count_to_usize(count: c_int) -> usize {
-    usize::try_from(count).unwrap_or(0)
-}
-
 /// Reports whether the engine currently holds a recognition result with at least one block.
 ///
 /// Tesseract reports an empty page by building a `PAGE_RES` with no blocks and leaving its own
@@ -288,11 +194,42 @@ impl TesseractAPI {
             recognized: AtomicBool::new(false),
             generation,
             config: Arc::new(Mutex::new(TesseractConfiguration {
-                datapath: String::new(),
-                language: String::new(),
+                source: None,
                 variables: HashMap::new(),
             })),
         })
+    }
+
+    /// Creates a second engine initialised like this one, with the variables set through
+    /// [`Self::set_variable`]. The page segmentation mode set through
+    /// [`Self::set_page_seg_mode`], the image and the results are not copied.
+    ///
+    /// xberg does not call this. It is public for callers that need one engine per thread, and
+    /// replaces a `Clone` implementation that could return an unusable engine.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TesseractError::UninitializedError`] when the engine was never initialised from
+    /// a data directory, which includes one initialised from memory with [`Self::init_5`].
+    /// Returns the error of creating, initialising or configuring the new engine.
+    pub fn try_clone(&self) -> Result<Self> {
+        let (source, variables) = {
+            let config = self.config.lock().map_err(|_| TesseractError::MutexLockError)?;
+            let source = config.source.clone().ok_or(TesseractError::UninitializedError)?;
+            (source, config.variables.clone())
+        };
+        let clone = Self::new()?;
+        clone.init_2(&source.datapath, &source.language, source.oem)?;
+        for (name, value) in &variables {
+            clone.set_variable(name, value)?;
+        }
+        Ok(clone)
+    }
+
+    /// Replaces what [`Self::try_clone`] replays.
+    fn record_init_source(&self, source: Option<InitSource>) -> Result<()> {
+        self.config.lock().map_err(|_| TesseractError::MutexLockError)?.source = source;
+        Ok(())
     }
 
     pub(crate) fn results_epoch(&self) -> u64 {
@@ -366,13 +303,16 @@ impl TesseractAPI {
     }
 
     /// Returns `true` once the process-exit cleanup has started.
+    ///
+    /// xberg does not call this. It is public for the exit-cleanup tests, which run in their own
+    /// processes.
     #[doc(hidden)]
     pub fn exit_cleanup_started() -> bool {
         PROCESS_EXITING.load(Ordering::SeqCst)
     }
 
     /// Counts the engines that `Drop` has freed in this process, so a test can tell a
-    /// leaked engine from a freed one.
+    /// leaked engine from a freed one. xberg does not call this.
     #[doc(hidden)]
     pub fn engines_freed_by_drop() -> u64 {
         ENGINES_FREED_BY_DROP.load(Ordering::SeqCst)
@@ -418,22 +358,20 @@ impl TesseractAPI {
     ///
     /// Returns `Ok(())` if initialization is successful, otherwise returns an error.
     pub fn init<P: AsRef<Path>>(&self, datapath: P, language: &str) -> Result<()> {
-        let datapath_str = datapath
-            .as_ref()
-            .to_str()
-            .ok_or(TesseractError::InvalidParameterError)?
-            .to_owned();
-        let language_str = language.to_owned();
+        let source = InitSource {
+            datapath: datapath
+                .as_ref()
+                .to_str()
+                .ok_or(TesseractError::InvalidParameterError)?
+                .to_owned(),
+            language: language.to_owned(),
+            oem: OEM_DEFAULT,
+        };
 
-        {
-            let mut config = self.config.lock().map_err(|_| TesseractError::MutexLockError)?;
-            config.datapath = datapath_str.clone();
-            config.language = language_str.clone();
-        }
-
-        let datapath = CString::new(datapath_str).map_err(|_| TesseractError::NullByteInString)?;
-        let language = CString::new(language_str).map_err(|_| TesseractError::NullByteInString)?;
+        let datapath = CString::new(source.datapath.as_str()).map_err(|_| TesseractError::NullByteInString)?;
+        let language = CString::new(source.language.as_str()).map_err(|_| TesseractError::NullByteInString)?;
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
+        self.record_init_source(None)?;
         self.invalidate_results();
         let _call = NativeCall::start().ok_or(TesseractError::InitError)?;
         // SAFETY: `datapath` and `language` are NUL-terminated buffers that outlive the call.
@@ -442,45 +380,8 @@ impl TesseractAPI {
         if result != 0 {
             Err(TesseractError::InitError)
         } else {
-            Ok(())
+            self.record_init_source(Some(source))
         }
-    }
-
-    /// Gets the confidence values for all recognized words.
-    ///
-    /// # Returns
-    ///
-    /// Returns a vector of confidence values (0-100) for each recognized word.
-    pub fn get_word_confidences(&self) -> Result<Vec<i32>> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.with_lazy_recognition(*handle, || {
-            let _call = NativeCall::start().ok_or(TesseractError::OcrError)?;
-
-            // SAFETY: The returned int array is a new allocation this function adopts below;
-            // The held handle lock keeps the engine live and unchanged for the call.
-            let confidences_ptr = unsafe { TessBaseAPIAllWordConfidences(*handle) };
-            if confidences_ptr.is_null() {
-                return Ok(Vec::new());
-            }
-            let mut confidences = Vec::new();
-            let mut i = 0;
-            // SAFETY: A non-null result from a valid native call is an owned int array
-            // terminated by -1. Starting at zero and advancing only past a non-sentinel
-            // entry keeps the read within the allocation, including the sentinel. ~keep
-            while unsafe { *confidences_ptr.offset(i) } != -1 {
-                // SAFETY: The loop condition just read this entry. The index and owning
-                // pointer have not changed since that in-bounds read. ~keep
-                confidences.push(unsafe { *confidences_ptr.offset(i) });
-                i += 1;
-            }
-            // SAFETY: This passes the original returned allocation to its matching
-            // native deleter once, after all confidence values have been copied. ~keep
-            unsafe { TessDeleteIntArray(confidences_ptr) };
-            Ok(confidences)
-        })
     }
 
     /// Gets the mean text confidence.
@@ -509,22 +410,18 @@ impl TesseractAPI {
     ///
     /// Returns `Ok(())` if setting the variable is successful, otherwise returns an error.
     pub fn set_variable(&self, name: &str, value: &str) -> Result<()> {
-        {
-            let mut config = self.config.lock().map_err(|_| TesseractError::MutexLockError)?;
-            config.variables.insert(name.to_owned(), value.to_owned());
-        }
-
-        let name = CString::new(name).map_err(|_| TesseractError::NullByteInString)?;
-        let value = CString::new(value).map_err(|_| TesseractError::NullByteInString)?;
+        let c_name = CString::new(name).map_err(|_| TesseractError::NullByteInString)?;
+        let c_value = CString::new(value).map_err(|_| TesseractError::NullByteInString)?;
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
         // SAFETY: Both C strings keep their buffers for the call, during which Tesseract copies them.
         // The held handle lock keeps the engine live and unchanged for the call.
-        let result = unsafe { TessBaseAPISetVariable(*handle, name.as_ptr(), value.as_ptr()) };
+        let result = unsafe { TessBaseAPISetVariable(*handle, c_name.as_ptr(), c_value.as_ptr()) };
         if result != 1 {
-            Err(TesseractError::SetVariableError)
-        } else {
-            Ok(())
+            return Err(TesseractError::SetVariableError);
         }
+        let mut config = self.config.lock().map_err(|_| TesseractError::MutexLockError)?;
+        config.variables.insert(name.to_owned(), value.to_owned());
+        Ok(())
     }
 
     /// Gets a string variable.
@@ -599,6 +496,9 @@ impl TesseractAPI {
 
     /// Gets a double variable.
     ///
+    /// xberg does not call this. It is public so that every variable type has a reader, which the
+    /// accessor tests check.
+    ///
     /// # Arguments
     ///
     /// * `name` - Name of the variable.
@@ -637,19 +537,6 @@ impl TesseractAPI {
         Ok(())
     }
 
-    /// Gets the page segmentation mode.
-    ///
-    /// # Returns
-    ///
-    /// Returns the page segmentation mode.
-    pub fn get_page_seg_mode(&self) -> Result<TessPageSegMode> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: The call only reads the engine's page segmentation mode.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let mode = unsafe { TessBaseAPIGetPageSegMode(*handle) };
-        TessPageSegMode::try_from_int(mode).ok_or(TesseractError::InvalidEnumValue(mode))
-    }
-
     /// Recognizes the text in the current image.
     ///
     /// Once process exit has begun, a recognition fails to start, and a running one stops
@@ -684,7 +571,7 @@ impl TesseractAPI {
             reached.set(true);
             PROCESS_EXITING.load(Ordering::SeqCst) || stop()
         };
-        let result = TessMonitor::new().with_cancel(&stop, |monitor| self.recognize_monitored(monitor));
+        let result = TessMonitor::new()?.with_cancel(&stop, |monitor| self.recognize_monitored(monitor));
         // Tesseract makes its first stop check before the first word, after initialization
         // and layout analysis, so an engine that reached the check is initialized as for a
         // successful recognition, and a stopped recognition must not leave the exit cleanup
@@ -750,30 +637,6 @@ impl TesseractAPI {
         })
     }
 
-    /// Gets the ALTO text for the specified page.
-    ///
-    /// # Arguments
-    ///
-    /// * `page` - Page number.
-    ///
-    /// # Returns
-    ///
-    /// Returns the ALTO text for the specified page as a string.
-    pub fn get_alto_text(&self, page: i32) -> Result<String> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.with_lazy_recognition(*handle, || {
-            // SAFETY: `page` is a plain index; the returned allocation is checked for null before it is copied
-            // and released.
-            let text_ptr = unsafe { TessBaseAPIGetAltoText(*handle, page) };
-            if text_ptr.is_null() {
-                return Err(TesseractError::OcrError);
-            }
-            // SAFETY: `text_ptr` is non-null and was returned by the Tesseract text API, which hands over a
-            // NUL-terminated allocation released only by TessDeleteText; the guard frees it exactly once. ~keep
-            unsafe { copy_owned_native_text(text_ptr) }
-        })
-    }
-
     /// Gets the TSV text for the specified page.
     ///
     /// # Arguments
@@ -799,101 +662,6 @@ impl TesseractAPI {
         })
     }
 
-    /// Sets the input name.
-    ///
-    /// # Arguments
-    ///
-    /// * `name` - Name of the input.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if setting the input name is successful, otherwise returns an error.
-    pub fn set_input_name(&self, name: &str) -> Result<()> {
-        let name = CString::new(name).map_err(|_| TesseractError::NullByteInString)?;
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: `name` keeps its NUL-terminated buffer for the call, during which Tesseract copies it.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        unsafe { TessBaseAPISetInputName(*handle, name.as_ptr()) };
-        Ok(())
-    }
-
-    /// Gets the input name.
-    ///
-    /// # Returns
-    ///
-    /// Returns the input name as a string.
-    pub fn get_input_name(&self) -> Result<String> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: A non-null result points at the engine's internal input name, which is copied while the
-        // lock is still held.
-        let name_ptr = unsafe { TessBaseAPIGetInputName(*handle) };
-        if name_ptr.is_null() {
-            return Err(TesseractError::NullPointerError);
-        }
-        // SAFETY: `name_ptr` is non-null and points at the engine's NUL-terminated internal string; the held
-        // lock keeps it valid for this copy.
-        let c_str = unsafe { CStr::from_ptr(name_ptr) };
-        Ok(c_str.to_str()?.to_owned())
-    }
-
-    /// Gets the data path.
-    ///
-    /// # Returns
-    ///
-    /// Returns the data path as a string.
-    pub fn get_datapath(&self) -> Result<String> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: A non-null result points at the engine's internal data path, which is copied while the
-        // lock is still held.
-        let path_ptr = unsafe { TessBaseAPIGetDatapath(*handle) };
-        if path_ptr.is_null() {
-            return Err(TesseractError::NullPointerError);
-        }
-        // SAFETY: `path_ptr` is non-null and points at the engine's NUL-terminated internal string; the held
-        // lock keeps it valid for this copy.
-        let c_str = unsafe { CStr::from_ptr(path_ptr) };
-        Ok(c_str.to_str()?.to_owned())
-    }
-
-    /// Gets the source Y resolution.
-    ///
-    /// # Returns
-    ///
-    /// Returns the source Y resolution as an integer.
-    pub fn get_source_y_resolution(&self) -> Result<i32> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Sound only if the handle is a live engine, per the note above. The call
-        // then returns a scalar, -1 when no image has created a thresholder.
-        Ok(unsafe { TessBaseAPIGetSourceYResolution(*handle) })
-    }
-
-    /// Gets the thresholded image.
-    ///
-    /// # Returns
-    ///
-    /// Returns one extra reference to the engine's own binary `PIX`, not a copy. The caller
-    /// releases it with `pixDestroy` and must not read its pixels while or after `recognize`
-    /// runs on this engine, which edits them in place. Use `thresholded_image` for an
-    /// independent copy.
-    pub fn get_thresholded_image(&self) -> Result<*mut c_void> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Sound only if the handle is a live engine, per the note above. This is not a
-        // pure query: it thresholds lazily, writing the engine's binary image under the lock.
-        // A non-null result is pixClone of that PIX, the same object with one more reference.
-        let pix = unsafe { TessBaseAPIGetThresholdedImage(*handle) };
-        if pix.is_null() {
-            Err(TesseractError::NullPointerError)
-        } else {
-            Ok(pix)
-        }
-    }
-
     /// The binary image the last `recognize` read, owned by the caller; a second engine can read
     /// the same pixels with `set_image_2` after the source image is gone.
     #[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
@@ -902,98 +670,6 @@ impl TesseractAPI {
         // SAFETY: The locked engine returns null or one owned clone of its binary image.
         // Keep the lock held while copying and releasing that reference.
         unsafe { crate::Pix::copy_owned_reference(TessBaseAPIGetThresholdedImage(*handle)) }
-    }
-
-    /// Gets the box text for the specified page.
-    ///
-    /// # Arguments
-    ///
-    /// * `page` - Page number.
-    ///
-    /// # Returns
-    ///
-    /// Returns the box text for the specified page as a string.
-    pub fn get_box_text(&self, page: i32) -> Result<String> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.with_lazy_recognition(*handle, || {
-            // SAFETY: `page` is a plain index; the returned text allocation is null-checked and then adopted by
-            // `copy_owned_native_text` below.
-            let text_ptr = unsafe { TessBaseAPIGetBoxText(*handle, page) };
-            if text_ptr.is_null() {
-                return Err(TesseractError::OcrError);
-            }
-            // SAFETY: `text_ptr` is non-null and was returned by the Tesseract text API, which hands over a
-            // NUL-terminated allocation released only by TessDeleteText; the guard frees it exactly once. ~keep
-            unsafe { copy_owned_native_text(text_ptr) }
-        })
-    }
-
-    /// Gets the LSTM box text for the specified page.
-    ///
-    /// # Arguments
-    ///
-    /// * `page` - Page number.
-    ///
-    /// # Returns
-    ///
-    /// Returns the LSTM box text for the specified page as a string.
-    pub fn get_lstm_box_text(&self, page: i32) -> Result<String> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.with_lazy_recognition(*handle, || {
-            // SAFETY: `page` is a plain index; the returned text allocation is null-checked and then adopted by
-            // `copy_owned_native_text` below.
-            let text_ptr = unsafe { TessBaseAPIGetLSTMBoxText(*handle, page) };
-            if text_ptr.is_null() {
-                return Err(TesseractError::OcrError);
-            }
-            // SAFETY: `text_ptr` is non-null and was returned by the Tesseract text API, which hands over a
-            // NUL-terminated allocation released only by TessDeleteText; the guard frees it exactly once. ~keep
-            unsafe { copy_owned_native_text(text_ptr) }
-        })
-    }
-
-    /// Gets the word str box text for the specified page.
-    ///
-    /// # Arguments
-    ///
-    /// * `page` - Page number.
-    ///
-    /// # Returns
-    ///
-    /// Returns the word str box text for the specified page as a string.
-    pub fn get_word_str_box_text(&self, page: i32) -> Result<String> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.with_lazy_recognition(*handle, || {
-            // SAFETY: `page` is a plain index; the returned text allocation is null-checked and then adopted by
-            // `copy_owned_native_text` below.
-            let text_ptr = unsafe { TessBaseAPIGetWordStrBoxText(*handle, page) };
-            if text_ptr.is_null() {
-                return Err(TesseractError::OcrError);
-            }
-            // SAFETY: `text_ptr` is non-null and was returned by the Tesseract text API, which hands over a
-            // NUL-terminated allocation released only by TessDeleteText; the guard frees it exactly once. ~keep
-            unsafe { copy_owned_native_text(text_ptr) }
-        })
-    }
-
-    /// Gets the UNLV text.
-    ///
-    /// # Returns
-    ///
-    /// Returns the UNLV text as a string.
-    pub fn get_unlv_text(&self) -> Result<String> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.with_lazy_recognition(*handle, || {
-            // SAFETY: The returned text allocation is null-checked and then adopted by `copy_owned_native_text`
-            // below.
-            let text_ptr = unsafe { TessBaseAPIGetUNLVText(*handle) };
-            if text_ptr.is_null() {
-                return Err(TesseractError::OcrError);
-            }
-            // SAFETY: `text_ptr` is non-null and was returned by the Tesseract text API, which hands over a
-            // NUL-terminated allocation released only by TessDeleteText; the guard frees it exactly once. ~keep
-            unsafe { copy_owned_native_text(text_ptr) }
-        })
     }
 
     /// Gets all word confidences.
@@ -1024,28 +700,6 @@ impl TesseractAPI {
             unsafe { TessDeleteIntArray(confidences_ptr) };
             Ok(confidences)
         })
-    }
-
-    /// Adapts to the word string.
-    ///
-    /// # Arguments
-    ///
-    /// * `mode` - Mode.
-    /// * `wordstr` - Word string.
-    ///
-    /// # Returns
-    ///
-    /// Returns `true` if adaptation is successful, otherwise returns `false`.
-    pub fn adapt_to_word_str(&self, mode: i32, wordstr: &str) -> Result<bool> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        let _call = NativeCall::start().ok_or(TesseractError::OcrError)?;
-        // AdaptToWordStr may recognize on demand and then replaces the page results. ~keep
-        self.invalidate_results();
-        let wordstr = CString::new(wordstr).map_err(|_| TesseractError::NullByteInString)?;
-        // SAFETY: `wordstr` keeps its NUL-terminated buffer for the call; the results were invalidated
-        // above because adaptation may replace them.
-        let result = unsafe { TessBaseAPIAdaptToWordStr(*handle, mode, wordstr.as_ptr()) };
-        Ok(result != 0)
     }
 
     /// Detects the orientation and script.
@@ -1135,105 +789,6 @@ impl TesseractAPI {
         Ok(unsafe { PageIterator::from_raw(self, self.results_epoch(), iterator) })
     }
 
-    /// Sets the input image.
-    ///
-    /// # Arguments
-    ///
-    /// * `pix` - Pointer to the input image.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if setting the input image is successful, otherwise returns an error.
-    pub fn set_input_image(&self, pix: *mut c_void) -> Result<()> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.invalidate_results();
-        // SAFETY: `pix` is the caller's Leptonica PIX, whose liveness this signature cannot check (#3228);
-        // the engine takes it as its input image for the call's duration.
-        unsafe { TessBaseAPISetInputImage(*handle, pix) };
-        Ok(())
-    }
-
-    /// Gets the input image.
-    ///
-    /// # Returns
-    ///
-    /// Returns a pointer to the input image.
-    pub fn get_input_image(&self) -> Result<*mut c_void> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: A non-null result is the engine's own PIX, valid only while the engine keeps it; the lock
-        // is held for that reason and the pointer is not freed here.
-        let pix = unsafe { TessBaseAPIGetInputImage(*handle) };
-        if pix.is_null() {
-            Err(TesseractError::NullPointerError)
-        } else {
-            Ok(pix)
-        }
-    }
-
-    /// Sets the output name.
-    ///
-    /// # Arguments
-    ///
-    /// * `name` - Name of the output.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if setting the output name is successful, otherwise returns an error.
-    pub fn set_output_name(&self, name: &str) -> Result<()> {
-        let name = CString::new(name).map_err(|_| TesseractError::NullByteInString)?;
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: `name` keeps its NUL-terminated buffer for the call, during which Tesseract copies it.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        unsafe { TessBaseAPISetOutputName(*handle, name.as_ptr()) };
-        Ok(())
-    }
-
-    /// Sets the debug variable.
-    ///
-    /// # Arguments
-    ///
-    /// * `name` - Name of the variable.
-    /// * `value` - Value of the variable.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if setting the debug variable is successful, otherwise returns an error.
-    pub fn set_debug_variable(&self, name: &str, value: &str) -> Result<()> {
-        let name = CString::new(name).map_err(|_| TesseractError::NullByteInString)?;
-        let value = CString::new(value).map_err(|_| TesseractError::NullByteInString)?;
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Both C strings keep their buffers for the call, during which Tesseract copies them.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let result = unsafe { TessBaseAPISetDebugVariable(*handle, name.as_ptr(), value.as_ptr()) };
-        if result != 1 {
-            Err(TesseractError::SetVariableError)
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Prints the variables to a file.
-    ///
-    /// # Arguments
-    ///
-    /// * `filename` - Name of the file to print the variables to.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if printing the variables to the file is successful, otherwise returns an error.
-    pub fn print_variables_to_file(&self, filename: &str) -> Result<()> {
-        let filename = CString::new(filename).map_err(|_| TesseractError::NullByteInString)?;
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: `filename` keeps its NUL-terminated buffer for the call.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let result = unsafe { TessBaseAPIPrintVariablesToFile(*handle, filename.as_ptr()) };
-        if result != 0 {
-            Err(TesseractError::IoError)
-        } else {
-            Ok(())
-        }
-    }
-
     /// Initializes for analysing a page.
     ///
     /// # Returns
@@ -1247,152 +802,14 @@ impl TesseractAPI {
         unsafe { TessBaseAPIInitForAnalysePage(*handle) };
         Ok(())
     }
-    /// Reads the configuration file.
-    ///
-    /// # Arguments
-    ///
-    /// * `filename` - Name of the configuration file.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if reading the configuration file is successful, otherwise returns an error.
-    pub fn read_config_file(&self, filename: &str) -> Result<()> {
-        let filename = CString::new(filename).map_err(|_| TesseractError::NullByteInString)?;
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: `filename` keeps its NUL-terminated buffer for the call.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        unsafe { TessBaseAPIReadConfigFile(*handle, filename.as_ptr()) };
-        Ok(())
-    }
-
-    /// Reads the debug configuration file.
-    ///
-    /// # Arguments
-    ///
-    /// * `filename` - Name of the debug configuration file.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if reading the debug configuration file is successful, otherwise returns an error.
-    pub fn read_debug_config_file(&self, filename: &str) -> Result<()> {
-        let filename = CString::new(filename).map_err(|_| TesseractError::NullByteInString)?;
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: `filename` keeps its NUL-terminated buffer for the call.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        unsafe { TessBaseAPIReadDebugConfigFile(*handle, filename.as_ptr()) };
-        Ok(())
-    }
-
-    /// Gets the thresholded image scale factor.
-    ///
-    /// # Returns
-    ///
-    /// Returns the thresholded image scale factor as an integer.
-    pub fn get_thresholded_image_scale_factor(&self) -> Result<i32> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Sound only if the handle is a live engine, per the note above. The call
-        // then returns a scalar, zero when no image has created a thresholder.
-        Ok(unsafe { TessBaseAPIGetThresholdedImageScaleFactor(*handle) })
-    }
-
-    /// Processes the pages.
-    ///
-    /// # Arguments
-    ///
-    /// * `filename` - Name of the file to process.
-    /// * `retry_config` - Retry configuration.
-    /// * `timeout_millisec` - Timeout in milliseconds.
-    ///
-    /// # Returns
-    ///
-    /// Returns the text of every processed page as a string.
-    pub fn process_pages(&self, filename: &str, retry_config: Option<&str>, timeout_millisec: i32) -> Result<String> {
-        let filename = CString::new(filename).map_err(|_| TesseractError::NullByteInString)?;
-        let retry_config_cstr = retry_config
-            .map(|s| CString::new(s).map_err(|_| TesseractError::NullByteInString))
-            .transpose()?;
-        let retry_ptr = retry_config_cstr.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
-        let scratch = ScratchDir::create()?;
-        let output_base = scratch.path.join("pages");
-        let output_base = output_base.to_str().ok_or(TesseractError::IoError)?;
-        let renderer = TessResultRenderer::new_text_renderer(output_base)?;
-        let renderer_handle = renderer.raw_handle()?;
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.invalidate_results();
-        // `TessBaseAPIProcessPages` returns a success flag; the text of every page is written
-        // by the renderer, so it is read back from the renderer's output file. ~keep
-        // SAFETY: `filename` and `retry_ptr` (when non-null) stay live for the call, and `renderer_handle`
-        // is borrowed from the renderer kept alive until after the lock is dropped.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let succeeded = unsafe {
-            TessBaseAPIProcessPages(*handle, filename.as_ptr(), retry_ptr, timeout_millisec, renderer_handle)
-        } != 0;
-        drop(handle);
-        drop(renderer);
-        if !succeeded {
-            return Err(TesseractError::ProcessPagesError);
-        }
-        let bytes = std::fs::read(scratch.path.join("pages.txt")).map_err(|_| TesseractError::IoError)?;
-        Ok(String::from_utf8(bytes).map_err(|e| e.utf8_error())?)
-    }
-
-    /// Gets the initial languages as a string.
-    ///
-    /// # Returns
-    ///
-    /// Returns the initial languages as a string.
-    pub fn get_init_languages_as_string(&self) -> Result<String> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Sound only if the handle is a live engine, per the note above. The
-        // query then returns a pointer into the engine-owned `language_` string and
-        // transfers no ownership. ~keep
-        let result = unsafe { TessBaseAPIGetInitLanguagesAsString(*handle) };
-        if result.is_null() {
-            Err(TesseractError::NullPointerError)
-        } else {
-            // SAFETY: The pointer is non-null and NUL-terminated. `language_` changes only
-            // through the Init and End calls, which take the handle lock held here, and
-            // the `mark_idle` contract keeps `finalize_idle_engines` from freeing an
-            // engine in use, so the string outlives this copy. The engine keeps ownership. ~keep
-            let c_str = unsafe { CStr::from_ptr(result) };
-            Ok(c_str.to_str()?.to_owned())
-        }
-    }
-
-    /// Gets the loaded languages as a vector of strings.
-    ///
-    /// # Returns
-    ///
-    /// Returns a vector of loaded languages.
-    pub fn get_loaded_languages(&self) -> Result<Vec<String>> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Sound only if the handle is a live engine, per the note above. The
-        // query then returns a new null-terminated array from MakeTextArray, which
-        // string_vec_to_rust takes ownership of and frees. ~keep
-        let vec_ptr = unsafe { TessBaseAPIGetLoadedLanguagesAsVector(*handle) };
-        self.string_vec_to_rust(vec_ptr)
-    }
-
     /// Gets the available languages as a vector of strings.
     ///
     /// # Returns
     ///
     /// Returns a vector of available languages.
     pub fn get_available_languages(&self) -> Result<Vec<String>> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Sound only if the handle is a live engine, per the note above. The
+        // SAFETY: The handle is the engine `new` checked for null, freed only by `Drop` or the exit cleanup. The
         // query then returns a new null-terminated array from MakeTextArray, which
         // string_vec_to_rust takes ownership of and frees. ~keep
         let vec_ptr = unsafe { TessBaseAPIGetAvailableLanguagesAsVector(*handle) };
@@ -1481,24 +898,13 @@ impl TesseractAPI {
         }
     }
 
-    /// Ends the OCR engine.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if ending the OCR engine is successful, otherwise returns an error.
-    pub fn end(&self) -> Result<()> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.invalidate_results();
-        // SAFETY: The engine stays allocated; End only releases its recognition state.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        unsafe { TessBaseAPIEnd(*handle) };
-        Ok(())
-    }
-
     /// Whether `utf8_character` is a unichar of the engine's character set.
     ///
     /// The legacy engine's ambiguity tables add n-grams such as `rn` to that set, so this also
     /// reports whether an engine loaded them.
+    ///
+    /// xberg does not call this. It is public for the model-loading test
+    /// `tests/lstm_only_legacy_tables.rs`.
     #[cfg(all(feature = "build-tesseract", not(target_arch = "wasm32")))]
     pub fn is_valid_character(&self, utf8_character: &str) -> Result<bool> {
         let utf8_character = CString::new(utf8_character).map_err(|_| TesseractError::NullByteInString)?;
@@ -1529,72 +935,6 @@ impl TesseractAPI {
         Ok(unsafe { TessBaseAPIIsValidWord(*handle, word.as_ptr()) })
     }
 
-    /// Gets the baseline direction of the first text line.
-    ///
-    /// # Returns
-    ///
-    /// Returns a tuple of the baseline offset in pixels and its slope. The pair is only returned
-    /// when Tesseract reports success; layout analysis failure is an error.
-    pub fn get_text_direction(&self) -> Result<(i32, f32)> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        let _call = NativeCall::start().ok_or(TesseractError::AnalyseLayoutError)?;
-        // GetTextDirection runs AnalyseLayout, which deletes the page results of a finished recognition. ~keep
-        self.invalidate_results();
-        let mut out_offset = 0;
-        let mut out_slope = 0.0;
-        // SAFETY: Both out slots are initialized locals Tesseract writes through; the results were
-        // invalidated above because layout analysis replaces them.
-        let succeeded = unsafe { TessBaseAPIGetTextDirection(*handle, &mut out_offset, &mut out_slope) } != 0;
-        if succeeded {
-            Ok((out_offset, out_slope))
-        } else {
-            Err(TesseractError::AnalyseLayoutError)
-        }
-    }
-
-    /// Initializes the OCR engine.
-    ///
-    /// # Arguments
-    ///
-    /// * `datapath` - Path to the data directory.
-    /// * `language` - Language to use.
-    /// * `oem` - OCR engine mode.
-    /// * `configs` - Configuration strings.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if initializing the OCR engine is successful, otherwise returns an error.
-    pub fn init_1(&self, datapath: &str, language: &str, oem: i32, configs: &[&str]) -> Result<()> {
-        let datapath = CString::new(datapath).map_err(|_| TesseractError::NullByteInString)?;
-        let language = CString::new(language).map_err(|_| TesseractError::NullByteInString)?;
-        let config_ptrs: Vec<_> = configs
-            .iter()
-            .map(|&s| CString::new(s).map_err(|_| TesseractError::NullByteInString))
-            .collect::<Result<_>>()?;
-        let config_ptr_ptrs: Vec<_> = config_ptrs.iter().map(|cs| cs.as_ptr()).collect();
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.invalidate_results();
-        let _call = NativeCall::start().ok_or(TesseractError::InitError)?;
-        // SAFETY: `datapath` and `language` are NUL-terminated buffers, `config_ptrs` keeps the config
-        // strings alive, and `config_ptr_ptrs` holds their pointers; all outlive the call.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let result = unsafe {
-            TessBaseAPIInit1(
-                *handle,
-                datapath.as_ptr(),
-                language.as_ptr(),
-                oem,
-                config_ptr_ptrs.as_ptr(),
-                config_ptrs.len() as c_int,
-            )
-        };
-        if result != 0 {
-            Err(TesseractError::InitError)
-        } else {
-            Ok(())
-        }
-    }
-
     /// Initializes the OCR engine.
     ///
     /// # Arguments
@@ -1607,9 +947,15 @@ impl TesseractAPI {
     ///
     /// Returns `Ok(())` if initializing the OCR engine is successful, otherwise returns an error.
     pub fn init_2(&self, datapath: &str, language: &str, oem: i32) -> Result<()> {
+        let source = InitSource {
+            datapath: datapath.to_owned(),
+            language: language.to_owned(),
+            oem,
+        };
         let datapath = CString::new(datapath).map_err(|_| TesseractError::NullByteInString)?;
         let language = CString::new(language).map_err(|_| TesseractError::NullByteInString)?;
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
+        self.record_init_source(None)?;
         self.invalidate_results();
         let _call = NativeCall::start().ok_or(TesseractError::InitError)?;
         // SAFETY: `datapath` and `language` are NUL-terminated buffers that outlive the call.
@@ -1618,7 +964,7 @@ impl TesseractAPI {
         if result != 0 {
             Err(TesseractError::InitError)
         } else {
-            Ok(())
+            self.record_init_source(Some(source))
         }
     }
 
@@ -1626,7 +972,7 @@ impl TesseractAPI {
     ///
     /// # Arguments
     ///
-    /// * `datapath` - Path to the data directory.
+    /// * `data` - Contents of a `.traineddata` file.
     /// * `language` - Language to use.
     /// * `oem` - OCR engine mode.
     /// * `configs` - Configuration strings.
@@ -1634,8 +980,9 @@ impl TesseractAPI {
     /// # Returns
     ///
     /// Returns `Ok(())` if initializing the OCR engine is successful, otherwise returns an error.
-    pub fn init_4(&self, datapath: &str, language: &str, oem: i32, configs: &[&str]) -> Result<()> {
-        let datapath = CString::new(datapath).map_err(|_| TesseractError::NullByteInString)?;
+    /// Data longer than `i32::MAX` bytes is [`TesseractError::InvalidParameterError`].
+    pub fn init_5(&self, data: &[u8], language: &str, oem: i32, configs: &[&str]) -> Result<()> {
+        let data_len = c_int::try_from(data.len()).map_err(|_| TesseractError::InvalidParameterError)?;
         let language = CString::new(language).map_err(|_| TesseractError::NullByteInString)?;
         let config_ptrs: Vec<_> = configs
             .iter()
@@ -1643,64 +990,17 @@ impl TesseractAPI {
             .collect::<Result<_>>()?;
         let config_ptr_ptrs: Vec<_> = config_ptrs.iter().map(|cs| cs.as_ptr()).collect();
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
+        self.record_init_source(None)?;
         self.invalidate_results();
         let _call = NativeCall::start().ok_or(TesseractError::InitError)?;
-        // SAFETY: `datapath` and `language` are NUL-terminated buffers, `config_ptrs` keeps the config
-        // strings alive, and the null var arrays are paired with zero counts, so nothing is read
-        // through them.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let result = unsafe {
-            TessBaseAPIInit4(
-                *handle,
-                datapath.as_ptr(),
-                language.as_ptr(),
-                oem,
-                config_ptr_ptrs.as_ptr(),
-                config_ptrs.len() as c_int,
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-                0,
-            )
-        };
-        if result != 0 {
-            Err(TesseractError::InitError)
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Initializes the OCR engine.
-    ///
-    /// # Arguments
-    ///
-    /// * `data` - Raw data.
-    /// * `data_size` - Size of the data.
-    /// * `language` - Language to use.
-    /// * `oem` - OCR engine mode.
-    /// * `configs` - Configuration strings.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` if initializing the OCR engine is successful, otherwise returns an error.
-    pub fn init_5(&self, data: &[u8], data_size: i32, language: &str, oem: i32, configs: &[&str]) -> Result<()> {
-        let language = CString::new(language).map_err(|_| TesseractError::NullByteInString)?;
-        let config_ptrs: Vec<_> = configs
-            .iter()
-            .map(|&s| CString::new(s).map_err(|_| TesseractError::NullByteInString))
-            .collect::<Result<_>>()?;
-        let config_ptr_ptrs: Vec<_> = config_ptrs.iter().map(|cs| cs.as_ptr()).collect();
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.invalidate_results();
-        let _call = NativeCall::start().ok_or(TesseractError::InitError)?;
-        // SAFETY: The call reads `data_size` bytes from `data`, a bound the caller must keep within the
-        // slice; the language and config strings outlive the call.
+        // SAFETY: The call reads `data_len` bytes, the length of `data`; the language and config strings
+        // outlive the call.
         // The held handle lock keeps the engine live and unchanged for the call.
         let result = unsafe {
             TessBaseAPIInit5(
                 *handle,
                 data.as_ptr(),
-                data_size,
+                data_len,
                 language.as_ptr(),
                 oem,
                 config_ptr_ptrs.as_ptr(),
@@ -1737,13 +1037,10 @@ impl TesseractAPI {
     ) -> Result<()> {
         validate_image_buffer(image_data.len(), width, height, bytes_per_pixel, bytes_per_line)?;
 
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
         self.invalidate_results();
 
-        // SAFETY: Sound only if the handle is a live engine, per the note above.
+        // SAFETY: The handle is the engine `new` checked for null, freed only by `Drop` or the exit cleanup.
         // validate_image_buffer checked that `image_data` holds `height` rows of
         // `bytes_per_line` bytes, each at least `width * bytes_per_pixel` wide. The
         // thresholder copies the buffer into its own PIX and keeps no pointer to it.
@@ -1760,32 +1057,17 @@ impl TesseractAPI {
         Ok(())
     }
 
-    /// Sets the image for OCR processing.
+    /// Sets a Leptonica image for OCR processing.
     ///
-    /// # Arguments
-    ///
-    /// * `pix` - Valid Leptonica `PIX *` pointer that remains alive for this call.
-    ///
-    /// # Returns
-    ///
-    /// Returns `Ok(())` after Tesseract has synchronously copied the image.
-    ///
-    /// The caller must also exclude concurrent access while Tesseract can mutate
-    /// the input. This raw-pointer contract is tracked in #3228.
-    pub fn set_image_2(&self, pix: *mut c_void) -> Result<()> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
+    /// Tesseract copies the image before this returns and keeps no reference to `pix`. It first
+    /// removes a PNG alpha channel by rewriting `pix` in place. `Pix` owns its allocation and is
+    /// not `Sync`, so no other thread reads it meanwhile.
+    pub fn set_image_2(&self, pix: &crate::Pix) -> Result<()> {
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
         self.invalidate_results();
-        // This safe function cannot check `pix`. Soundness rests on the caller passing a live
-        // PIX that no other thread uses during the call, the contract tracked in #3228. The
-        // thresholder copies the image and keeps no reference to `pix`, but Tesseract strips
-        // a PNG alpha channel by rewriting `pix` in place first. ~keep
-        // SAFETY: The safe signature cannot check `pix`: soundness rests on the caller passing a live PIX
-        // that no other thread uses during the call (the contract in #3228), and Tesseract may
-        // rewrite it in place before copying it.
-        unsafe { TessBaseAPISetImage2(*handle, pix) };
+        // SAFETY: `pix` borrows a live, independently owned PIX for the whole call, and the held
+        // handle lock keeps the engine live and unchanged.
+        unsafe { TessBaseAPISetImage2(*handle, pix.as_ptr()) };
         Ok(())
     }
 
@@ -1800,11 +1082,8 @@ impl TesseractAPI {
     /// Always returns `Ok(())`. Tesseract ignores the value when no image is set, and every
     /// `set_image` resets it, so call this after `set_image`.
     pub fn set_source_resolution(&self, ppi: i32) -> Result<()> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: Sound only if the handle is a live engine, per the note above. The call
+        // SAFETY: The handle is the engine `new` checked for null, freed only by `Drop` or the exit cleanup. The call
         // passes only a scalar to the thresholder, if one exists.
         unsafe { TessBaseAPISetSourceResolution(*handle, ppi) };
         Ok(())
@@ -1823,12 +1102,9 @@ impl TesseractAPI {
     ///
     /// Returns `Ok(())` if setting the rectangle is successful, otherwise returns an error.
     pub fn set_rectangle(&self, left: i32, top: i32, width: i32, height: i32) -> Result<()> {
-        // The lock serializes access to the pointer slot. It cannot prove that the
-        // pointer is a live TessBaseAPI: the slot is private and only `new` and `clone` fill it, but a
-        // Clone whose TessBaseAPICreate failed stores null there (#3228). ~keep
         let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
         self.invalidate_results();
-        // SAFETY: Sound only if the handle is a live engine, per the note above. The call
+        // SAFETY: The handle is the engine `new` checked for null, freed only by `Drop` or the exit cleanup. The call
         // passes only scalars to the thresholder and is a no-op when none exists.
         unsafe { TessBaseAPISetRectangle(*handle, left, top, width, height) };
         Ok(())
@@ -1887,459 +1163,6 @@ impl TesseractAPI {
             Ok(unsafe { ResultIterator::from_raw(self, self.results_epoch(), iterator) })
         }
     }
-
-    /// Gets the mutable iterator for the OCR results.
-    ///
-    /// # Returns
-    ///
-    /// Returns the mutable iterator for the OCR results as a `MutableIterator` if successful, otherwise returns an error.
-    pub fn get_mutable_iterator(&self) -> Result<MutableIterator<'_>> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: A non-null result is a new mutable iterator allocation for the current result; the null
-        // check rejects failure and `MutableIterator` adopts it below.
-        let iterator = unsafe { TessBaseAPIGetMutableIterator(*handle) };
-        if iterator.is_null() {
-            Err(TesseractError::NullPointerError)
-        } else {
-            // SAFETY: `iterator` is non-null and was created by this engine, whose handle lock is held, from
-            // the result at the current epoch; nothing else owns it. ~keep
-            Ok(unsafe { MutableIterator::from_raw(self, self.results_epoch(), iterator) })
-        }
-    }
-
-    /// Analyzes the layout of the image.
-    ///
-    /// # Returns
-    ///
-    /// Returns the layout of the image as a `PageIterator` if successful, otherwise returns an error.
-    pub fn analyse_layout(&self) -> Result<PageIterator<'_>> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.invalidate_results();
-        let _call = NativeCall::start().ok_or(TesseractError::AnalyseLayoutError)?;
-        // SAFETY: A non-null result is a new iterator over the layout analysis just run; the null check
-        // rejects failure and `PageIterator` adopts it below.
-        let iterator = unsafe { TessBaseAPIAnalyseLayout(*handle) };
-        if iterator.is_null() {
-            Err(TesseractError::NullPointerError)
-        } else {
-            // SAFETY: `iterator` is non-null and was created by this engine, whose handle lock is held, from
-            // the result at the current epoch; nothing else owns it. ~keep
-            Ok(unsafe { PageIterator::from_raw(self, self.results_epoch(), iterator) })
-        }
-    }
-
-    /// Gets the Unicode character for a given ID.
-    ///
-    /// # Arguments
-    ///
-    /// * `unichar_id` - ID of the Unicode character.
-    ///
-    /// # Returns
-    ///
-    /// Returns the Unicode character as a String if successful, otherwise returns an error.
-    pub fn get_unichar(&self, unichar_id: i32) -> Result<String> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: A non-null result points at Tesseract's NUL-terminated static string for the id; it is
-        // copied below and must not be freed by the caller.
-        let char_ptr = unsafe { TessBaseAPIGetUnichar(*handle, unichar_id) };
-        if char_ptr.is_null() {
-            Err(TesseractError::NullPointerError)
-        } else {
-            // SAFETY: `char_ptr` is non-null and points at Tesseract's static NUL-terminated string; the copy
-            // completes before the pointer is dropped.
-            let c_str = unsafe { CStr::from_ptr(char_ptr) };
-            Ok(c_str.to_str()?.to_owned())
-        }
-    }
-
-    /// Gets a page iterator for analyzing layout and getting bounding boxes
-    pub fn analyze_layout(&self) -> Result<PageIterator<'_>> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.invalidate_results();
-        let _call = NativeCall::start().ok_or(TesseractError::AnalyseLayoutError)?;
-        // SAFETY: A non-null result is a new iterator over the layout analysis just run; the null check
-        // rejects failure and `PageIterator` adopts it below.
-        let iterator = unsafe { TessBaseAPIAnalyseLayout(*handle) };
-        if iterator.is_null() {
-            return Err(TesseractError::NullPointerError);
-        }
-        // SAFETY: `iterator` is non-null and was created by this engine, whose handle lock is held, from
-        // the result at the current epoch; nothing else owns it. ~keep
-        Ok(unsafe { PageIterator::from_raw(self, self.results_epoch(), iterator) })
-    }
-
-    /// Get all word bounding boxes in a single FFI call.
-    ///
-    /// Calls `TessBaseAPIGetWords` and returns every word bounding box as a
-    /// [`BoundingBoxArray`].  This is more efficient than iterating via
-    /// [`get_iterator`](Self::get_iterator) when only bounding boxes are needed.
-    ///
-    /// # Returns
-    ///
-    /// Returns a [`BoundingBoxArray`] containing `(x, y, width, height)` for every
-    /// word detected on the current page, or an error if the engine returns null.
-    ///
-    /// # Examples
-    ///
-    /// ```rust,no_run
-    /// # use xberg_tesseract::TesseractAPI;
-    /// # let api = TesseractAPI::new().unwrap();
-    /// # api.init("/tessdata", "eng").unwrap();
-    /// # api.set_image(&[], 1, 1, 1, 1).unwrap();
-    /// let words = api.get_words().unwrap();
-    /// println!("{} words found", words.len());
-    /// ```
-    pub fn get_words(&self) -> Result<BoundingBoxArray> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: A non-null result is a new Leptonica BOXA this function owns; null is the documented
-        // empty result and is returned without touching it.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let boxa = unsafe { TessBaseAPIGetWords(*handle, std::ptr::null_mut()) };
-        if boxa.is_null() {
-            return Ok(BoundingBoxArray {
-                boxes: Vec::new(),
-                block_ids: None,
-                para_ids: None,
-            });
-        }
-        // SAFETY: `boxa` is the non-null BOXA returned above and owned by this function for the rest of the
-        // call; the count is read from it before any box is touched.
-        let count = unsafe { boxaGetCount(boxa) };
-        let mut boxes = Vec::with_capacity(boxa_count_to_usize(count));
-        for i in 0..count {
-            let mut x = 0_i32;
-            let mut y = 0_i32;
-            let mut w = 0_i32;
-            let mut h = 0_i32;
-            // SAFETY: `boxa` owns its boxes and `i` is below the count just read; the returned box is borrowed
-            // from `boxa` and only used before `boxaDestroy`.
-            let bx = unsafe { boxaGetBox(boxa, i, 0) };
-            if !bx.is_null() {
-                // SAFETY: `bx` is non-null and borrowed from the live `boxa`; the four out slots are initialized
-                // locals, and level 0 returns a reference to `bx` only for the duration of the call.
-                let ok = unsafe { boxGetGeometry(bx, &mut x, &mut y, &mut w, &mut h) };
-                if ok != 0 {
-                    boxes.push((x, y, w, h));
-                }
-            }
-        }
-        let mut boxa_mut = boxa;
-        // SAFETY: The BOXA is owned by this function and released exactly once, after every geometry has
-        // been copied; `boxa_mut` is the only alias.
-        unsafe { boxaDestroy(&mut boxa_mut) };
-        Ok(BoundingBoxArray {
-            boxes,
-            block_ids: None,
-            para_ids: None,
-        })
-    }
-
-    /// Get all region bounding boxes in a single FFI call.
-    ///
-    /// Calls `TessBaseAPIGetRegions` and returns every layout region as a
-    /// [`BoundingBoxArray`].
-    ///
-    /// # Returns
-    ///
-    /// Returns a [`BoundingBoxArray`] containing `(x, y, width, height)` for every
-    /// region on the current page, or an error if the engine returns null.
-    ///
-    /// # Examples
-    ///
-    /// ```rust,no_run
-    /// # use xberg_tesseract::TesseractAPI;
-    /// # let api = TesseractAPI::new().unwrap();
-    /// # api.init("/tessdata", "eng").unwrap();
-    /// # api.set_image(&[], 1, 1, 1, 1).unwrap();
-    /// let regions = api.get_regions().unwrap();
-    /// println!("{} regions found", regions.len());
-    /// ```
-    pub fn get_regions(&self) -> Result<BoundingBoxArray> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        // SAFETY: A non-null result is a new Leptonica BOXA this function owns; null is the documented
-        // empty result and is returned without touching it.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let boxa = unsafe { TessBaseAPIGetRegions(*handle, std::ptr::null_mut()) };
-        if boxa.is_null() {
-            return Ok(BoundingBoxArray {
-                boxes: Vec::new(),
-                block_ids: None,
-                para_ids: None,
-            });
-        }
-        // SAFETY: `boxa` is the non-null BOXA returned above and owned by this function for the rest of the
-        // call; the count is read before any box is touched.
-        let count = unsafe { boxaGetCount(boxa) };
-        let mut boxes = Vec::with_capacity(boxa_count_to_usize(count));
-        for i in 0..count {
-            let mut x = 0_i32;
-            let mut y = 0_i32;
-            let mut w = 0_i32;
-            let mut h = 0_i32;
-            // SAFETY: `boxa` owns its boxes and `i` is below the count just read; the returned box is borrowed
-            // from `boxa` and only used before `boxaDestroy`.
-            let bx = unsafe { boxaGetBox(boxa, i, 0) };
-            if !bx.is_null() {
-                // SAFETY: `bx` is non-null and borrowed from the live `boxa`; the four out slots are initialized
-                // locals, and level 0 returns a reference to `bx` only for the duration of the call.
-                let ok = unsafe { boxGetGeometry(bx, &mut x, &mut y, &mut w, &mut h) };
-                if ok != 0 {
-                    boxes.push((x, y, w, h));
-                }
-            }
-        }
-        let mut boxa_mut = boxa;
-        // SAFETY: The BOXA is owned by this function and released exactly once, after every geometry has
-        // been copied.
-        unsafe { boxaDestroy(&mut boxa_mut) };
-        Ok(BoundingBoxArray {
-            boxes,
-            block_ids: None,
-            para_ids: None,
-        })
-    }
-
-    /// Get all textline bounding boxes with block and paragraph IDs.
-    ///
-    /// Calls `TessBaseAPIGetTextlines1` with `raw_image=FALSE` and `raw_padding=0`,
-    /// capturing both the `blockids` and `paraids` arrays alongside the bounding boxes.
-    ///
-    /// # Returns
-    ///
-    /// Returns a [`BoundingBoxArray`] where [`BoundingBoxArray::block_id`] and
-    /// [`BoundingBoxArray::para_id`] return the corresponding IDs for each textline.
-    ///
-    /// # Examples
-    ///
-    /// ```rust,no_run
-    /// # use xberg_tesseract::TesseractAPI;
-    /// # let api = TesseractAPI::new().unwrap();
-    /// # api.init("/tessdata", "eng").unwrap();
-    /// # api.set_image(&[], 1, 1, 1, 1).unwrap();
-    /// let lines = api.get_textlines().unwrap();
-    /// for i in 0..lines.len() {
-    ///     let (x, y, w, h) = lines.get(i).unwrap();
-    ///     let block = lines.block_id(i).unwrap_or(-1);
-    ///     println!("Line {i}: ({x},{y},{w},{h}) block={block}");
-    /// }
-    /// ```
-    pub fn get_textlines(&self) -> Result<BoundingBoxArray> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        let mut blockids_ptr: *mut c_int = std::ptr::null_mut();
-        let mut paraids_ptr: *mut c_int = std::ptr::null_mut();
-        // SAFETY: The two out slots start null and receive owned int arrays (or stay null) exactly as the
-        // null checks below expect.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let boxa = unsafe {
-            TessBaseAPIGetTextlines1(*handle, 0, 0, std::ptr::null_mut(), &mut blockids_ptr, &mut paraids_ptr)
-        };
-        if boxa.is_null() {
-            return Ok(BoundingBoxArray {
-                boxes: Vec::new(),
-                block_ids: None,
-                para_ids: None,
-            });
-        }
-        // SAFETY: `boxa` is the non-null BOXA returned above and owned by this function for the rest of the
-        // call.
-        let count = unsafe { boxaGetCount(boxa) };
-        let n = boxa_count_to_usize(count);
-        let mut boxes = Vec::with_capacity(n);
-        let mut block_ids_vec: Option<Vec<i32>> = if blockids_ptr.is_null() {
-            None
-        } else {
-            Some(Vec::with_capacity(n))
-        };
-        let mut para_ids_vec: Option<Vec<i32>> = if paraids_ptr.is_null() {
-            None
-        } else {
-            Some(Vec::with_capacity(n))
-        };
-        for i in 0..count {
-            let mut x = 0_i32;
-            let mut y = 0_i32;
-            let mut w = 0_i32;
-            let mut h = 0_i32;
-            // SAFETY: `boxa` owns its boxes and `i` is below the count just read; the returned box is borrowed
-            // from `boxa` and only used before `boxaDestroy`.
-            let bx = unsafe { boxaGetBox(boxa, i, 0) };
-            if !bx.is_null() {
-                // SAFETY: `bx` is non-null and borrowed from the live `boxa`; the four out slots are initialized
-                // locals, and level 0 returns a reference to `bx` only for the duration of the call.
-                let ok = unsafe { boxGetGeometry(bx, &mut x, &mut y, &mut w, &mut h) };
-                if ok != 0 {
-                    boxes.push((x, y, w, h));
-                    if let Some(ref mut ids) = block_ids_vec {
-                        // SAFETY: `blockids_ptr` is the non-null array Tesseract returned for this boxa, with one
-                        // box, and `i` is below that count.
-                        ids.push(unsafe { *blockids_ptr.offset(i as isize) });
-                    }
-                    if let Some(ref mut ids) = para_ids_vec {
-                        // SAFETY: `paraids_ptr` is the non-null array Tesseract returned for this boxa, with one
-                        // box, and `i` is below that count.
-                        ids.push(unsafe { *paraids_ptr.offset(i as isize) });
-                    }
-                }
-            }
-        }
-        if !blockids_ptr.is_null() {
-            // SAFETY: The array was returned by Tesseract for this call and is released once, after every id has
-            // been copied.
-            unsafe { TessDeleteIntArray(blockids_ptr) };
-        }
-        if !paraids_ptr.is_null() {
-            // SAFETY: The array was returned by Tesseract for this call and is released once, after every id has
-            // been copied.
-            unsafe { TessDeleteIntArray(paraids_ptr) };
-        }
-        let mut boxa_mut = boxa;
-        // SAFETY: The BOXA is owned by this function and released exactly once, after every geometry and id
-        // has been copied.
-        unsafe { boxaDestroy(&mut boxa_mut) };
-        Ok(BoundingBoxArray {
-            boxes,
-            block_ids: block_ids_vec,
-            para_ids: para_ids_vec,
-        })
-    }
-
-    /// Get all component bounding boxes at the specified iterator level.
-    ///
-    /// Calls `TessBaseAPIGetComponentImages` and returns every matching component as a
-    /// [`BoundingBoxArray`].
-    ///
-    /// # Arguments
-    ///
-    /// * `level` - The [`TessPageIteratorLevel`] granularity (block, paragraph, line, word, symbol).
-    /// * `text_only` - If `true`, only text components are returned; if `false`, all components.
-    ///
-    /// # Returns
-    ///
-    /// Returns a [`BoundingBoxArray`] containing `(x, y, width, height)` for every
-    /// matching component, or an error if the engine returns null.
-    ///
-    /// # Examples
-    ///
-    /// ```rust,no_run
-    /// # use xberg_tesseract::{TesseractAPI, TessPageIteratorLevel};
-    /// # let api = TesseractAPI::new().unwrap();
-    /// # api.init("/tessdata", "eng").unwrap();
-    /// # api.set_image(&[], 1, 1, 1, 1).unwrap();
-    /// let components = api.get_component_images(TessPageIteratorLevel::RIL_WORD, true).unwrap();
-    /// println!("{} text components at word level", components.len());
-    /// ```
-    pub fn get_component_images(&self, level: TessPageIteratorLevel, text_only: bool) -> Result<BoundingBoxArray> {
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        let mut blockids_ptr: *mut c_int = std::ptr::null_mut();
-        // SAFETY: The block-id out slot starts null and receives an owned array (or stays null) exactly as
-        // the null check below expects.
-        // The held handle lock keeps the engine live and unchanged for the call.
-        let boxa = unsafe {
-            TessBaseAPIGetComponentImages(
-                *handle,
-                level as c_int,
-                text_only as c_int,
-                std::ptr::null_mut(),
-                &mut blockids_ptr,
-            )
-        };
-        if boxa.is_null() {
-            return Ok(BoundingBoxArray {
-                boxes: Vec::new(),
-                block_ids: None,
-                para_ids: None,
-            });
-        }
-        // SAFETY: `boxa` is the non-null BOXA returned above and owned by this function for the rest of the
-        // call.
-        let count = unsafe { boxaGetCount(boxa) };
-        let n = boxa_count_to_usize(count);
-        let mut boxes = Vec::with_capacity(n);
-        let mut block_ids_vec: Option<Vec<i32>> = if blockids_ptr.is_null() {
-            None
-        } else {
-            Some(Vec::with_capacity(n))
-        };
-        for i in 0..count {
-            let mut x = 0_i32;
-            let mut y = 0_i32;
-            let mut w = 0_i32;
-            let mut h = 0_i32;
-            // SAFETY: `boxa` owns its boxes and `i` is below the count just read; the returned box is borrowed
-            // from `boxa` and only used before `boxaDestroy`.
-            let bx = unsafe { boxaGetBox(boxa, i, 0) };
-            if !bx.is_null() {
-                // SAFETY: `bx` is non-null and borrowed from the live `boxa`; the four out slots are initialized
-                // locals, and level 0 returns a reference to `bx` only for the duration of the call.
-                let ok = unsafe { boxGetGeometry(bx, &mut x, &mut y, &mut w, &mut h) };
-                if ok != 0 {
-                    boxes.push((x, y, w, h));
-                    if let Some(ref mut ids) = block_ids_vec {
-                        // SAFETY: `blockids_ptr` is the non-null array Tesseract returned for this boxa, with one
-                        // box, and `i` is below that count.
-                        ids.push(unsafe { *blockids_ptr.offset(i as isize) });
-                    }
-                }
-            }
-        }
-        if !blockids_ptr.is_null() {
-            // SAFETY: The array was returned by Tesseract for this call and is released once, after every id has
-            // been copied.
-            unsafe { TessDeleteIntArray(blockids_ptr) };
-        }
-        let mut boxa_mut = boxa;
-        // SAFETY: The BOXA is owned by this function and released exactly once, after every geometry and id
-        // has been copied.
-        unsafe { boxaDestroy(&mut boxa_mut) };
-        Ok(BoundingBoxArray {
-            boxes,
-            block_ids: block_ids_vec,
-            para_ids: None,
-        })
-    }
-
-    /// Gets a page iterator from a fresh layout analysis and a result iterator from the engine's results.
-    ///
-    /// The layout analysis replaces the recognition result, so the iterators describe the layout
-    /// pass, not the finished recognition; recognized text is only reliable through the engine's getters.
-    pub fn get_iterators(&self) -> Result<(PageIterator<'_>, ResultIterator<'_>)> {
-        self.recognize()?;
-
-        let handle = self.handle.lock().map_err(|_| TesseractError::MutexLockError)?;
-        self.invalidate_results();
-        let _call = NativeCall::start().ok_or(TesseractError::AnalyseLayoutError)?;
-
-        // SAFETY: The result is checked together with the result iterator below; on partial failure the
-        // non-null iterator is deleted there.
-        let page_iter = unsafe { TessBaseAPIAnalyseLayout(*handle) };
-        // SAFETY: The result is checked together with the page iterator below; on partial failure the
-        // non-null iterator is deleted there.
-        let result_iter = unsafe { TessBaseAPIGetIterator(*handle) };
-
-        if page_iter.is_null() || result_iter.is_null() {
-            if !page_iter.is_null() {
-                // SAFETY: `page_iter` is non-null here, was created by this engine under the held lock, and is
-                // deleted once because it is not handed to a wrapper.
-                unsafe { TessPageIteratorDelete(page_iter) };
-            }
-            if !result_iter.is_null() {
-                // SAFETY: `result_iter` is non-null here, was created by this engine under the held lock, and is
-                // deleted once because it is not handed to a wrapper.
-                unsafe { TessResultIteratorDelete(result_iter) };
-            }
-            return Err(TesseractError::NullPointerError);
-        }
-
-        let epoch = self.results_epoch();
-        // SAFETY: both iterators are non-null, were created by this engine under its held handle lock from the
-        // result at `epoch`, and nothing else owns them. ~keep
-        Ok(unsafe {
-            (
-                PageIterator::from_raw(self, epoch, page_iter),
-                ResultIterator::from_raw(self, epoch, result_iter),
-            )
-        })
-    }
 }
 
 #[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
@@ -2371,50 +1194,6 @@ impl Drop for TesseractAPI {
             TessBaseAPIDelete(*handle);
         }
         ENGINES_FREED_BY_DROP.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-#[cfg(any(feature = "build-tesseract", feature = "build-tesseract-wasm"))]
-impl Clone for TesseractAPI {
-    /// Clones the TesseractAPI instance, attempting to clone its configuration and state.
-    ///
-    /// If the mutex is poisoned, defaults to empty configuration.
-    /// Initialization errors during cloning are silently ignored to prevent panics
-    /// in Clone::clone() (which returns Self, not Result).
-    fn clone(&self) -> Self {
-        let config = self
-            .config
-            .lock()
-            .map(|guard| guard.clone())
-            .unwrap_or_else(|_| TesseractConfiguration {
-                datapath: String::new(),
-                language: String::new(),
-                variables: HashMap::new(),
-            });
-
-        // SAFETY: The constructor takes no pointers; a non-null result is a new engine allocation stored in
-        // the clone's own handle slot.
-        let new_handle = unsafe { TessBaseAPICreate() };
-        let generation = if new_handle.is_null() {
-            0
-        } else {
-            register_engine(new_handle)
-        };
-        let new_api = TesseractAPI {
-            handle: Arc::new(Mutex::new(new_handle)),
-            results_epoch: AtomicU64::new(0),
-            recognized: AtomicBool::new(false),
-            generation,
-            config: Arc::new(Mutex::new(config.clone())),
-        };
-
-        if !config.datapath.is_empty() && new_api.init(&config.datapath, &config.language).is_ok() {
-            for (name, value) in &config.variables {
-                let _ = new_api.set_variable(name, value);
-            }
-        }
-
-        new_api
     }
 }
 
@@ -2701,20 +1480,13 @@ ffi_extern! {
     fn TessBaseAPIGetBoolVariable(handle: *mut c_void, name: *const c_char, value: *mut c_int) -> c_int;
     fn TessBaseAPIGetDoubleVariable(handle: *mut c_void, name: *const c_char, value: *mut c_double) -> c_int;
     fn TessBaseAPISetPageSegMode(handle: *mut c_void, mode: c_int);
-    fn TessBaseAPIGetPageSegMode(handle: *mut c_void) -> c_int;
     #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIRecognize(handle: *mut c_void, monitor: *mut c_void) -> c_int;
     #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIGetHOCRText(handle: *mut c_void, page: c_int) -> *mut c_char;
 
-    fn TessBaseAPIGetAltoText(handle: *mut c_void, page: c_int) -> *mut c_char;
     fn TessBaseAPIGetTsvText(handle: *mut c_void, page: c_int) -> *mut c_char;
-    fn TessBaseAPIGetBoxText(handle: *mut c_void, page: c_int) -> *mut c_char;
-    fn TessBaseAPIGetLSTMBoxText(handle: *mut c_void, page: c_int) -> *mut c_char;
-    fn TessBaseAPIGetWordStrBoxText(handle: *mut c_void, page: c_int) -> *mut c_char;
-    fn TessBaseAPIGetUNLVText(handle: *mut c_void) -> *mut c_char;
     fn TessBaseAPIAllWordConfidences(handle: *mut c_void) -> *const c_int;
-    fn TessBaseAPIAdaptToWordStr(handle: *mut c_void, mode: c_int, wordstr: *const c_char) -> c_int;
     #[cfg(any(target_arch = "wasm32", not(feature = "build-tesseract")))]
     fn TessBaseAPIDetectOrientationScript(
         handle: *mut c_void,
@@ -2724,20 +1496,8 @@ ffi_extern! {
         script_conf: *mut c_float,
     ) -> c_int;
     fn TessBaseAPISetMinOrientationMargin(handle: *mut c_void, margin: c_double);
-    fn TessBaseAPIGetMutableIterator(handle: *mut c_void) -> *mut c_void;
     fn TessDeleteIntArray(arr: *const c_int);
-    fn TessBaseAPISetInputImage(handle: *mut c_void, pix: *mut c_void);
-    fn TessBaseAPIGetInputImage(handle: *mut c_void) -> *mut c_void;
-    fn TessBaseAPISetOutputName(handle: *mut c_void, name: *const c_char);
-    fn TessBaseAPISetDebugVariable(handle: *mut c_void, name: *const c_char, value: *const c_char) -> c_int;
-    fn TessBaseAPIPrintVariablesToFile(handle: *mut c_void, filename: *const c_char) -> c_int;
     fn TessBaseAPIInitForAnalysePage(handle: *mut c_void);
-    fn TessBaseAPIReadConfigFile(handle: *mut c_void, filename: *const c_char);
-    fn TessBaseAPIReadDebugConfigFile(handle: *mut c_void, filename: *const c_char);
-    fn TessBaseAPIGetThresholdedImageScaleFactor(handle: *mut c_void) -> c_int;
-    fn TessBaseAPIAnalyseLayout(handle: *mut c_void) -> *mut c_void;
-    fn TessBaseAPIGetInitLanguagesAsString(handle: *mut c_void) -> *const c_char;
-    fn TessBaseAPIGetLoadedLanguagesAsVector(handle: *mut c_void) -> *mut *mut c_char;
     fn TessBaseAPIGetAvailableLanguagesAsVector(handle: *mut c_void) -> *mut *mut c_char;
     fn TessBaseAPIClearAdaptiveClassifier(handle: *mut c_void);
     fn TessDeleteTextArray(arr: *mut *mut c_char);
@@ -2746,27 +1506,7 @@ ffi_extern! {
     fn TessBaseAPICreate() -> *mut c_void;
     fn TessBaseAPIDelete(handle: *mut c_void);
     fn TessBaseAPIInit3(handle: *mut c_void, datapath: *const c_char, language: *const c_char) -> c_int;
-    fn TessBaseAPIInit1(
-        handle: *mut c_void,
-        datapath: *const c_char,
-        language: *const c_char,
-        oem: c_int,
-        configs: *const *const c_char,
-        configs_size: c_int,
-    ) -> c_int;
     fn TessBaseAPIInit2(handle: *mut c_void, datapath: *const c_char, language: *const c_char, oem: c_int) -> c_int;
-    fn TessBaseAPIInit4(
-        handle: *mut c_void,
-        datapath: *const c_char,
-        language: *const c_char,
-        oem: c_int,
-        configs: *const *const c_char,
-        configs_size: c_int,
-        vars_vec: *const *const c_char,
-        vars_values: *const *const c_char,
-        vars_vec_size: usize,
-        set_only_non_debug_params: c_int,
-    ) -> c_int;
     fn TessBaseAPIInit5(
         handle: *mut c_void,
         data: *const u8,
@@ -2797,48 +1537,9 @@ ffi_extern! {
     fn TessBaseAPIClear(handle: *mut c_void);
     fn TessBaseAPIEnd(handle: *mut c_void);
     fn TessBaseAPIIsValidWord(handle: *mut c_void, word: *const c_char) -> c_int;
-    fn TessBaseAPIGetTextDirection(handle: *mut c_void, out_offset: *mut c_int, out_slope: *mut c_float) -> c_int;
     pub fn TessDeleteText(text: *mut c_char);
 
-    fn TessBaseAPIGetUnichar(handle: *mut c_void, unichar_id: c_int) -> *const c_char;
-
-    fn TessBaseAPIProcessPages(
-        handle: *mut c_void,
-        filename: *const c_char,
-        retry_config: *const c_char,
-        timeout_millisec: c_int,
-        renderer: *mut c_void,
-    ) -> c_int;
-
-    fn TessBaseAPIGetInputName(handle: *mut c_void) -> *const c_char;
-    fn TessBaseAPISetInputName(handle: *mut c_void, name: *const c_char);
-    fn TessBaseAPIGetSourceYResolution(handle: *mut c_void) -> c_int;
-    fn TessBaseAPIGetDatapath(handle: *mut c_void) -> *const c_char;
     fn TessBaseAPIGetThresholdedImage(handle: *mut c_void) -> *mut c_void;
-
-    fn TessBaseAPIGetWords(handle: *mut c_void, pixa: *mut *mut c_void) -> *mut c_void;
-    fn TessBaseAPIGetRegions(handle: *mut c_void, pixa: *mut *mut c_void) -> *mut c_void;
-    fn TessBaseAPIGetTextlines1(
-        handle: *mut c_void,
-        raw_image: c_int,
-        raw_padding: c_int,
-        pixa: *mut *mut c_void,
-        blockids: *mut *mut c_int,
-        paraids: *mut *mut c_int,
-    ) -> *mut c_void;
-    fn TessBaseAPIGetComponentImages(
-        handle: *mut c_void,
-        level: c_int,
-        text_only: c_int,
-        pixa: *mut *mut c_void,
-        blockids: *mut *mut c_int,
-    ) -> *mut c_void;
-
-    fn boxaGetCount(boxa: *mut c_void) -> c_int;
-    fn boxaGetBox(boxa: *mut c_void, index: c_int, accessflag: c_int) -> *mut c_void;
-    fn boxGetGeometry(bx: *mut c_void, px: *mut c_int, py: *mut c_int, pw: *mut c_int, ph: *mut c_int) -> c_int;
-    fn boxaDestroy(pboxa: *mut *mut c_void);
-
 }
 
 #[cfg(all(feature = "build-tesseract", not(target_arch = "wasm32")))]
@@ -3044,10 +1745,8 @@ mod live_engine_tests {
         assert!(matches!(busy.recognize(), Err(TesseractError::OcrError)));
         assert!(matches!(busy.clear(), Err(TesseractError::OcrError)));
         assert!(matches!(busy.get_utf8_text(), Err(TesseractError::OcrError)));
-        assert!(matches!(busy.get_word_confidences(), Err(TesseractError::OcrError)));
         assert!(matches!(busy.all_word_confidences(), Err(TesseractError::OcrError)));
         assert!(matches!(busy.mean_text_conf(), Err(TesseractError::OcrError)));
-        assert!(busy.get_iterators().is_err());
         assert_eq!(NATIVE_CALLS.load(Ordering::SeqCst), 0, "a refused call leaves no count");
         let freed = TesseractAPI::engines_freed_by_drop();
         drop(busy);
@@ -3144,6 +1843,46 @@ mod live_engine_tests {
         api.mark_in_use().expect("a live engine can be taken back");
         finalize_idle_engines();
         assert!(is_registered(addr));
+    }
+
+    #[test]
+    fn try_clone_refuses_an_engine_that_was_never_initialised() {
+        let api = TesseractAPI::new().expect("create engine");
+        assert!(matches!(api.try_clone(), Err(TesseractError::UninitializedError)));
+    }
+
+    #[cfg(feature = "bundle-tessdata-eng")]
+    #[test]
+    fn try_clone_copies_a_directory_engine_and_refuses_a_memory_engine() {
+        let english = crate::bundled_eng_traineddata().expect("the bundled English model");
+        let models = tempfile::tempdir().expect("temporary model directory");
+        std::fs::write(models.path().join("eng.traineddata"), english).expect("write the English model");
+        let api = TesseractAPI::new().expect("create engine");
+        api.init(models.path(), "eng").expect("initialize from the directory");
+        api.set_variable("edges_max_children_per_outline", "17")
+            .expect("set variable");
+
+        let clone = api.try_clone().expect("clone a directory engine");
+        assert_eq!(
+            clone
+                .get_int_variable("edges_max_children_per_outline")
+                .expect("read variable"),
+            17
+        );
+        // Only an initialised engine can be cloned.
+        assert!(clone.try_clone().is_ok());
+
+        assert!(matches!(
+            api.init(models.path(), "e\0ng"),
+            Err(TesseractError::NullByteInString)
+        ));
+        assert!(
+            api.try_clone().is_ok(),
+            "a rejected argument leaves the engine as it was"
+        );
+
+        api.init_5(english, "eng", 1, &[]).expect("initialize from memory");
+        assert!(matches!(api.try_clone(), Err(TesseractError::UninitializedError)));
     }
 
     #[test]
@@ -3365,60 +2104,6 @@ mod set_image_validation_tests {
             validate_image_buffer(0, 10, 10, -3, 30),
             Err(TesseractError::InvalidBytesPerPixel)
         ));
-    }
-}
-
-#[cfg(all(test, any(feature = "build-tesseract", feature = "build-tesseract-wasm")))]
-mod boxa_count_tests {
-    use super::*;
-
-    /// Positive control: an ordinary non-negative count must convert exactly,
-    /// unchanged from the plain `as usize` cast it replaces.
-    #[test]
-    fn converts_non_negative_count_exactly() {
-        assert_eq!(boxa_count_to_usize(0), 0);
-        assert_eq!(boxa_count_to_usize(42), 42);
-        assert_eq!(boxa_count_to_usize(c_int::MAX), c_int::MAX as usize);
-    }
-
-    /// Against the unfixed `count as usize` cast, a negative `boxaGetCount`
-    /// result wraps to a `usize` near `usize::MAX` (e.g. `-1i32 as usize` is
-    /// `18446744073709551615` on 64-bit targets), which panics with "capacity
-    /// overflow" the moment it reaches `Vec::with_capacity`. The fixed
-    /// conversion must instead treat any negative count as empty, matching
-    /// the empty `BoundingBoxArray` every caller already returns for a null
-    /// `boxa`.
-    #[test]
-    fn treats_negative_count_as_zero() {
-        assert_eq!(boxa_count_to_usize(-1), 0);
-        assert_eq!(boxa_count_to_usize(c_int::MIN), 0);
-    }
-}
-
-#[cfg(test)]
-mod native_signature_contract_tests {
-    use super::*;
-
-    #[test]
-    fn text_direction_returns_a_boolean_status() {
-        #[cfg(not(target_arch = "wasm32"))]
-        type NativeFunction = unsafe extern "C-unwind" fn(*mut c_void, *mut c_int, *mut c_float) -> c_int;
-        #[cfg(target_arch = "wasm32")]
-        type NativeFunction = unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_float) -> c_int;
-
-        let _: NativeFunction = super::TessBaseAPIGetTextDirection;
-    }
-
-    #[test]
-    fn process_pages_returns_a_boolean_status_instead_of_text() {
-        #[cfg(not(target_arch = "wasm32"))]
-        type NativeFunction =
-            unsafe extern "C-unwind" fn(*mut c_void, *const c_char, *const c_char, c_int, *mut c_void) -> c_int;
-        #[cfg(target_arch = "wasm32")]
-        type NativeFunction =
-            unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, c_int, *mut c_void) -> c_int;
-
-        let _: NativeFunction = super::TessBaseAPIProcessPages;
     }
 }
 

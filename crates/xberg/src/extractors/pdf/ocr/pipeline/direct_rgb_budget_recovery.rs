@@ -69,7 +69,8 @@ fn certified_rgb_document(
 ) -> crate::Result<bool> {
     let limits = ocr.security_limits.clone().unwrap_or_default();
     let mut budget = SecurityBudget::from_config(config);
-    let mut context = super::XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref());
+    let mut context =
+        super::XObjectRecoveryContext::with_budget(config.plugins(), &mut budget, config.runtime.cancel_token.as_ref());
     for page in 0..page_count {
         context.check_cancelled()?;
         if !super::super::document::budget_recovery_preserves_native(config, (page + 1) as u32)
@@ -120,7 +121,7 @@ mod tests {
     use crate::extractors::pdf::ocr::rendering::render_selected_pages_with_dpi;
 
     fn configuration() -> ExtractionConfig {
-        crate::plugins::ensure_ocr_backends_initialized();
+        crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
         ExtractionConfig {
             use_cache: false,
             ocr: Some(OcrConfig::default()),
@@ -162,6 +163,21 @@ mod tests {
             super::super::budget_retry_backend(&config, &ocr, &failed_image(false)).is_none(),
             "an unrelated decoder failure is not a budget refusal"
         );
+    }
+
+    #[test]
+    fn retry_admission_reads_an_english_alias_as_the_default_language() {
+        let failed = failed_image(true);
+        for (language, admitted) in [("eng", true), ("en", true), ("english", true), ("deu", false)] {
+            let mut config = configuration();
+            config.ocr.as_mut().expect("an OCR section").language = vec![language.to_string()];
+            let ocr = super::super::super::resolve_ocr_config(&config);
+            assert_eq!(
+                super::super::budget_retry_backend(&config, &ocr, &failed).is_some(),
+                admitted,
+                "{language}"
+            );
+        }
     }
 
     #[test]
@@ -222,18 +238,15 @@ mod tests {
         assert!(admitted.is_empty(), "retry admitted {admitted:?}");
     }
 
-    #[tokio::test]
-    async fn retry_admission_requires_the_registered_builtin_tesseract() {
-        let config = configuration();
+    #[test]
+    fn retry_admission_requires_the_registered_builtin_tesseract() {
+        let replacement = std::sync::Arc::new(crate::ocr::tesseract_backend::TesseractBackend::new());
+        let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(replacement);
+        let config = configuration().with_plugin_set(plugins.clone());
         let ocr = super::super::super::resolve_ocr_config(&config);
         let failed = failed_image(true);
-        let replacement = std::sync::Arc::new(crate::ocr::tesseract_backend::TesseractBackend::new());
-        crate::plugins::registry::with_test_ocr_backend(replacement, async {
-            let registry = crate::plugins::registry::get_ocr_backend_registry();
-            assert!(registry.read().get(&ocr.backend).is_ok());
-            assert!(super::super::budget_retry_backend(&config, &ocr, &failed).is_none());
-        })
-        .await;
+        assert!(plugins.ocr().read().get(&ocr.backend).is_ok());
+        assert!(super::super::budget_retry_backend(&config, &ocr, &failed).is_none());
     }
 
     const SCAN: &[u8] = include_bytes!(concat!(
@@ -410,7 +423,11 @@ mod tests {
         let mut single_image_text = String::new();
         for (count, expected) in [(1, Some(11)), (2, None)] {
             let mut budget = SecurityBudget::from_limits(&limits);
-            let context = super::super::XObjectRecoveryContext::with_budget(&mut budget, None);
+            let context = super::super::XObjectRecoveryContext::with_budget(
+                crate::plugins::set::default_plugin_set(),
+                &mut budget,
+                None,
+            );
             let outcome =
                 super::super::super::rendering::recover_image_xobjects(&backend, &images[..count], 0, 1, &ocr, context)
                     .await
@@ -517,7 +534,7 @@ mod tests {
         let mut config = configuration();
         let mut token = crate::cancellation::CancellationToken::new();
         token.pdf_page_limit = Some(1);
-        config.cancel_token = Some(token);
+        config.runtime.cancel_token = Some(token);
         let limited = try_recovery(Some(&two_page), &config, None, &failed)
             .await
             .expect("the direct recovery does not fail")

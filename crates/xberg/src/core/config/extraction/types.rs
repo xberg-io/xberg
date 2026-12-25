@@ -299,6 +299,10 @@ pub struct ExtractInput {
     ///
     /// `None` inherits the containing batch or base configuration.
     pub use_layout_for_markdown: Option<bool>,
+    /// Extract up to this many physical pages (including blank pages) of a PDF input. Must be positive.
+    ///
+    /// `None` reads every page. URLs discovered while following the input are not limited.
+    pub pdf_page_limit: Option<i64>,
 }
 
 /// Wire shape for deserializing [`ExtractInput`] with its custom byte codecs.
@@ -308,7 +312,7 @@ pub struct ExtractInput {
 /// JSON still omits the field (alef#1220). Manual serde impls leave
 /// `ExtractInput.bytes` a plain optional `Bytes` field. ~keep
 #[derive(Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct ExtractInputWire {
     kind: ExtractInputKind,
     #[serde(default, deserialize_with = "deserialize_optional_bytes")]
@@ -318,6 +322,7 @@ struct ExtractInputWire {
     filename: Option<String>,
     config: Option<super::FileExtractionConfig>,
     use_layout_for_markdown: Option<bool>,
+    pdf_page_limit: Option<i64>,
 }
 
 impl Default for ExtractInputWire {
@@ -330,6 +335,7 @@ impl Default for ExtractInputWire {
             filename: None,
             config: None,
             use_layout_for_markdown: None,
+            pdf_page_limit: None,
         }
     }
 }
@@ -357,7 +363,8 @@ impl Serialize for ExtractInput {
             + usize::from(self.mime_type.is_some())
             + usize::from(self.filename.is_some())
             + usize::from(self.config.is_some())
-            + usize::from(self.use_layout_for_markdown.is_some());
+            + usize::from(self.use_layout_for_markdown.is_some())
+            + usize::from(self.pdf_page_limit.is_some());
         let mut state = serializer.serialize_struct("ExtractInput", 1 + present)?;
         state.serialize_field("kind", &self.kind)?;
         if self.bytes.is_some() {
@@ -378,6 +385,9 @@ impl Serialize for ExtractInput {
         if let Some(use_layout_for_markdown) = &self.use_layout_for_markdown {
             state.serialize_field("use_layout_for_markdown", use_layout_for_markdown)?;
         }
+        if let Some(pdf_page_limit) = &self.pdf_page_limit {
+            state.serialize_field("pdf_page_limit", pdf_page_limit)?;
+        }
         state.end()
     }
 }
@@ -396,6 +406,7 @@ impl<'de> Deserialize<'de> for ExtractInput {
             filename: wire.filename,
             config: wire.config,
             use_layout_for_markdown: wire.use_layout_for_markdown,
+            pdf_page_limit: wire.pdf_page_limit,
         })
     }
 }
@@ -410,6 +421,7 @@ impl Default for ExtractInput {
             filename: None,
             config: None,
             use_layout_for_markdown: None,
+            pdf_page_limit: None,
         }
     }
 }
@@ -433,6 +445,7 @@ impl ExtractInput {
     /// Returns an error if the metadata is invalid or includes an inline byte payload.
     pub fn from_json_with_bytes(bytes: impl Into<bytes::Bytes>, metadata_json: String) -> crate::Result<Self> {
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct Metadata {
             #[serde(default = "bytes_kind")]
             kind: ExtractInputKind,
@@ -443,6 +456,8 @@ impl ExtractInput {
             config: Option<super::FileExtractionConfig>,
             #[serde(default)]
             use_layout_for_markdown: Option<bool>,
+            #[serde(default)]
+            pdf_page_limit: Option<i64>,
         }
 
         fn bytes_kind() -> ExtractInputKind {
@@ -469,6 +484,7 @@ impl ExtractInput {
             filename: metadata.filename,
             config: metadata.config,
             use_layout_for_markdown: metadata.use_layout_for_markdown,
+            pdf_page_limit: metadata.pdf_page_limit,
         })
     }
 
@@ -482,43 +498,118 @@ impl ExtractInput {
     }
 }
 
-/// An extraction input with additional per-input options.
-///
-/// The contained input retains its existing file overrides and its own
-/// [`ExtractInput::use_layout_for_markdown`]. An omitted wrapper layout option
-/// inherits the nested input's option (or the batch setting when both are omitted);
-/// an explicit wrapper boolean overrides it for this input.
-/// Construct with [`Self::new`] or [`Default`] to allow future options to be added.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// The kind of failure an [`ExtractionErrorItem`] reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-#[serde(deny_unknown_fields)]
-#[non_exhaustive]
-#[expect(
-    clippy::manual_non_exhaustive,
-    reason = "Alef requires a private field for Default-based Dart/PHP construction"
-)]
-pub struct ExtractInputWithOptions {
-    /// The bytes or URI input, including its existing file overrides.
-    pub input: ExtractInput,
-    /// Override the existing native PDF layout setting for this input.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub use_layout_for_markdown: Option<bool>,
-    /// Extract up to this many physical pages (including blank pages) of a PDF input. Must be positive.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pdf_page_limit: Option<i64>,
-    #[serde(skip)]
-    _private: (),
+#[serde(rename_all = "snake_case")]
+pub enum ExtractionErrorType {
+    /// A file or stream could not be read or written.
+    Io,
+    /// The input could not be parsed.
+    Parsing,
+    /// OCR failed.
+    Ocr,
+    /// The input or configuration was invalid.
+    Validation,
+    /// A cache operation failed.
+    Cache,
+    /// Image processing failed.
+    ImageProcessing,
+    /// Serialization or deserialization failed.
+    Serialization,
+    /// A runtime dependency or model is missing.
+    MissingDependency,
+    /// A plugin failed.
+    Plugin,
+    /// A lock was poisoned by a panic.
+    LockPoisoned,
+    /// The format is not supported.
+    UnsupportedFormat,
+    /// Embedding generation failed.
+    Embedding,
+    /// Reranking failed.
+    Reranking,
+    /// Transcription failed.
+    Transcription,
+    /// A time limit expired.
+    Timeout,
+    /// The extraction was cancelled.
+    Cancelled,
+    /// A security limit was exceeded.
+    Security,
+    /// Any other failure.
+    Other,
+    /// A plugin registry was in use.
+    RegistryBusy,
+    /// The document is encrypted.
+    Encrypted,
+    /// The extraction runtime failed.
+    Runtime,
+    /// Model inference failed.
+    Inference,
+    /// OCR failed on every page.
+    OcrAllPagesFailed,
+    /// A network request failed.
+    Network,
+    /// The seed page of a crawl could not be loaded.
+    Crawl,
+    /// A streamed batch ended before every input was processed.
+    BatchFailed,
+    /// The server contained a panic; the original message is only in its log.
+    InternalPanic,
 }
 
-impl ExtractInputWithOptions {
-    /// Wrap an input while inheriting the batch's layout setting.
-    pub const fn new(input: ExtractInput) -> Self {
-        Self {
-            input,
-            use_layout_for_markdown: None,
-            pdf_page_limit: None,
-            _private: (),
+impl ExtractionErrorType {
+    /// The serialized, snake_case spelling.
+    #[cfg_attr(alef, alef(skip))]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Io => "io",
+            Self::Parsing => "parsing",
+            Self::Ocr => "ocr",
+            Self::Validation => "validation",
+            Self::Cache => "cache",
+            Self::ImageProcessing => "image_processing",
+            Self::Serialization => "serialization",
+            Self::MissingDependency => "missing_dependency",
+            Self::Plugin => "plugin",
+            Self::LockPoisoned => "lock_poisoned",
+            Self::UnsupportedFormat => "unsupported_format",
+            Self::Embedding => "embedding",
+            Self::Reranking => "reranking",
+            Self::Transcription => "transcription",
+            Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
+            Self::Security => "security",
+            Self::Other => "other",
+            Self::RegistryBusy => "registry_busy",
+            Self::Encrypted => "encrypted",
+            Self::Runtime => "runtime",
+            Self::Inference => "inference",
+            Self::OcrAllPagesFailed => "ocr_all_pages_failed",
+            Self::Network => "network",
+            Self::Crawl => "crawl",
+            Self::BatchFailed => "batch_failed",
+            Self::InternalPanic => "internal_panic",
         }
+    }
+}
+
+impl std::fmt::Display for ExtractionErrorType {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl PartialEq<&str> for ExtractionErrorType {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl From<ExtractionErrorType> for serde_json::Value {
+    fn from(error_type: ExtractionErrorType) -> Self {
+        Self::String(error_type.as_str().to_string())
     }
 }
 
@@ -531,7 +622,7 @@ pub struct ExtractionErrorItem {
     /// Stable numeric error code.
     pub code: u32,
     /// Stable snake_case error kind.
-    pub error_type: String,
+    pub error_type: ExtractionErrorType,
     /// Best-effort source identifier.
     pub source: String,
     /// Error message.
@@ -708,7 +799,7 @@ pub struct ImageExtractionConfig {
 
     /// Maximum dimension for images (width or height). `None` leaves it unset: 4096.
     #[serde(default)]
-    pub max_image_dimension: Option<i32>,
+    pub max_image_dimension: Option<u32>,
 
     /// Whether to inject image reference placeholders into markdown output.
     /// When `true` (default), image references like `![Image 1](embedded:p1_i0)`
@@ -777,8 +868,10 @@ pub struct ImageExtractionConfig {
     /// Append the OCR text of an image after its placeholder in Markdown and HTML output.
     ///
     /// When `true` (default), the text that `run_ocr_on_images` recognizes follows the
-    /// placeholder. Set to `false` to show the placeholder alone. Plain and Djot output
-    /// hold the text with either value. Has no effect when `ocr_text_only` is `true`.
+    /// placeholder. Set to `false` to show the placeholder alone. Plain, Djot, JSON and DocTags
+    /// output hold the text of an image element with either value. An image that the document
+    /// only references inline, inside a paragraph, gets the text in any format only when this is
+    /// `true`. Has no effect when `ocr_text_only` is `true`.
     #[serde(default = "default_true")]
     pub append_ocr_text: bool,
 
@@ -828,13 +921,44 @@ pub struct ImageExtractionConfig {
     pub text_layer_max_image_dimension: Option<u32>,
 }
 
+/// Intensity level for the token-reduction pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ReductionLevel {
+    /// No reduction applied; text is returned as-is.
+    #[default]
+    Off = 0,
+    /// Tidy whitespace and repeated punctuation and remove HTML comments; no words are removed.
+    Light = 1,
+    /// `Light`, plus stopword removal.
+    Moderate = 2,
+    /// `Moderate`, plus removal of further words judged by length and repetition and, in a text
+    /// of more than two sentences, of the lower scoring sentences.
+    Aggressive = 3,
+    /// Gives the same output as `Aggressive`.
+    Maximum = 4,
+}
+
+impl From<&str> for ReductionLevel {
+    fn from(s: &str) -> Self {
+        match s.to_lowercase().as_str() {
+            "off" => ReductionLevel::Off,
+            "light" => ReductionLevel::Light,
+            "moderate" => ReductionLevel::Moderate,
+            "aggressive" => ReductionLevel::Aggressive,
+            "maximum" => ReductionLevel::Maximum,
+            _ => ReductionLevel::Moderate,
+        }
+    }
+}
+
 /// Token reduction configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenReductionOptions {
-    /// Reduction mode: "off", "light", "moderate", "aggressive", "maximum"
-    #[serde(default = "default_reduction_mode")]
-    pub mode: String,
+    /// Reduction intensity. Default: `off`.
+    #[serde(default)]
+    pub mode: ReductionLevel,
 
     /// Preserve important words (capitalized, technical terms)
     #[serde(default = "default_true")]
@@ -867,11 +991,7 @@ impl ImageExtractionConfig {
     pub(crate) fn effective_text_layer_max_image_dimension(&self) -> u32 {
         self.text_layer_max_image_dimension
             .filter(|&value| value > 0)
-            .or_else(|| {
-                self.max_image_dimension
-                    .filter(|&value| value > 0)
-                    .and_then(|value| u32::try_from(value).ok())
-            })
+            .or_else(|| self.max_image_dimension.filter(|&value| value > 0))
             .unwrap_or(4096)
     }
 }
@@ -904,7 +1024,7 @@ impl Default for ImageExtractionConfig {
 impl Default for TokenReductionOptions {
     fn default() -> Self {
         Self {
-            mode: default_reduction_mode(),
+            mode: ReductionLevel::default(),
             preserve_important_words: true,
         }
     }
@@ -924,10 +1044,6 @@ fn default_true() -> bool {
     true
 }
 
-fn default_reduction_mode() -> String {
-    "off".to_string()
-}
-
 fn default_confidence() -> f64 {
     0.8
 }
@@ -935,7 +1051,68 @@ fn default_confidence() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_extraction_error_type_keeps_its_wire_spelling() {
+        let cases = [
+            (ExtractionErrorType::Io, "io"),
+            (ExtractionErrorType::Parsing, "parsing"),
+            (ExtractionErrorType::Ocr, "ocr"),
+            (ExtractionErrorType::Validation, "validation"),
+            (ExtractionErrorType::Cache, "cache"),
+            (ExtractionErrorType::ImageProcessing, "image_processing"),
+            (ExtractionErrorType::Serialization, "serialization"),
+            (ExtractionErrorType::MissingDependency, "missing_dependency"),
+            (ExtractionErrorType::Plugin, "plugin"),
+            (ExtractionErrorType::LockPoisoned, "lock_poisoned"),
+            (ExtractionErrorType::UnsupportedFormat, "unsupported_format"),
+            (ExtractionErrorType::Embedding, "embedding"),
+            (ExtractionErrorType::Reranking, "reranking"),
+            (ExtractionErrorType::Transcription, "transcription"),
+            (ExtractionErrorType::Timeout, "timeout"),
+            (ExtractionErrorType::Cancelled, "cancelled"),
+            (ExtractionErrorType::Security, "security"),
+            (ExtractionErrorType::Other, "other"),
+            (ExtractionErrorType::RegistryBusy, "registry_busy"),
+            (ExtractionErrorType::Encrypted, "encrypted"),
+            (ExtractionErrorType::Runtime, "runtime"),
+            (ExtractionErrorType::Inference, "inference"),
+            (ExtractionErrorType::OcrAllPagesFailed, "ocr_all_pages_failed"),
+            (ExtractionErrorType::Network, "network"),
+            (ExtractionErrorType::Crawl, "crawl"),
+            (ExtractionErrorType::BatchFailed, "batch_failed"),
+            (ExtractionErrorType::InternalPanic, "internal_panic"),
+        ];
+        for (error_type, wire) in cases {
+            let json = serde_json::to_value(error_type).expect("serializes");
+            assert_eq!(json, serde_json::Value::String(wire.to_string()));
+            assert_eq!(error_type.as_str(), wire);
+            let parsed: ExtractionErrorType = serde_json::from_value(json).expect("deserializes");
+            assert_eq!(parsed, error_type);
+        }
+    }
     use bytes::Bytes;
+
+    #[test]
+    fn should_keep_every_reduction_level_spelling() {
+        for (name, level) in [
+            ("off", ReductionLevel::Off),
+            ("light", ReductionLevel::Light),
+            ("moderate", ReductionLevel::Moderate),
+            ("aggressive", ReductionLevel::Aggressive),
+            ("maximum", ReductionLevel::Maximum),
+        ] {
+            let options: TokenReductionOptions =
+                serde_json::from_value(serde_json::json!({ "mode": name })).expect(name);
+            assert_eq!(options.mode, level);
+            assert_eq!(serde_json::to_value(level).expect(name), name);
+        }
+        assert!(serde_json::from_str::<TokenReductionOptions>(r#"{"mode":"Moderate"}"#).is_err());
+        assert_eq!(
+            serde_json::to_value(TokenReductionOptions::default()).expect("the default serializes"),
+            serde_json::json!({ "mode": "off", "preserve_important_words": true })
+        );
+    }
 
     #[test]
     fn test_image_extraction_config_default_booleans() {
@@ -1138,17 +1315,13 @@ mod tests {
     }
 
     #[test]
-    fn test_effective_text_layer_max_image_dimension_ignores_nonpositive_bounds() {
+    fn test_effective_text_layer_max_image_dimension_ignores_zero_bounds() {
         let zero_max = ImageExtractionConfig {
             max_image_dimension: Some(0),
             ..Default::default()
         };
         assert_eq!(zero_max.effective_text_layer_max_image_dimension(), 4096);
-        let negative_max = ImageExtractionConfig {
-            max_image_dimension: Some(-20),
-            ..Default::default()
-        };
-        assert_eq!(negative_max.effective_text_layer_max_image_dimension(), 4096);
+        assert!(serde_json::from_str::<ImageExtractionConfig>(r#"{"max_image_dimension":-20}"#).is_err());
         let zero_text_layer = ImageExtractionConfig {
             text_layer_max_image_dimension: Some(0),
             max_image_dimension: Some(2048),
@@ -1340,6 +1513,53 @@ mod tests {
             .is_err(),
             "invalid base64 must be rejected"
         );
+    }
+
+    #[test]
+    fn should_reject_unknown_extract_input_key() {
+        let error = serde_json::from_value::<ExtractInput>(serde_json::json!({
+            "kind": "uri",
+            "uri": "a.pdf",
+            "mime": "application/pdf"
+        }))
+        .expect_err("an unknown key must be rejected");
+
+        assert!(error.to_string().contains("unknown field `mime`"), "{error}");
+    }
+
+    #[test]
+    fn should_accept_every_extract_input_key() {
+        let input: ExtractInput = serde_json::from_value(serde_json::json!({
+            "kind": "uri",
+            "bytes": "AQID",
+            "uri": "a.pdf",
+            "mime_type": "application/pdf",
+            "filename": "a.pdf",
+            "config": {},
+            "use_layout_for_markdown": true,
+            "pdf_page_limit": 2
+        }))
+        .expect("every known key parses");
+
+        assert_eq!(input.kind, ExtractInputKind::Uri);
+        assert_eq!(input.bytes.as_deref(), Some([1, 2, 3].as_slice()));
+        assert_eq!(input.uri.as_deref(), Some("a.pdf"));
+        assert_eq!(input.mime_type.as_deref(), Some("application/pdf"));
+        assert_eq!(input.filename.as_deref(), Some("a.pdf"));
+        assert!(input.config.is_some());
+        assert_eq!(input.use_layout_for_markdown, Some(true));
+        assert_eq!(input.pdf_page_limit, Some(2));
+    }
+
+    #[test]
+    fn should_reject_unknown_key_in_bytes_metadata() {
+        let error = ExtractInput::from_json_with_bytes(
+            b"payload".to_vec(),
+            r#"{"kind":"bytes","mime":"text/plain"}"#.to_string(),
+        )
+        .expect_err("an unknown metadata key must be rejected");
+
+        assert!(error.to_string().contains("unknown field `mime`"), "{error}");
     }
 
     #[test]

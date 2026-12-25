@@ -72,7 +72,6 @@ fn should_use_per_page_ocr_only_when_effective_margins_are_nonzero() {
 /// accumulated per-page and returned from `extract_with_ocr`.
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn test_llm_usage_propagated_through_extract_with_ocr() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -124,7 +123,8 @@ async fn test_llm_usage_propagated_through_extract_with_ocr() {
         ..Default::default()
     };
 
-    crate::plugins::register_ocr_backend(backend).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend]);
+    let config = config.with_plugin_set(plugins.clone());
 
     let tiny_png = {
         use image::ImageEncoder;
@@ -151,8 +151,6 @@ async fn test_llm_usage_propagated_through_extract_with_ocr() {
     )
     .await;
 
-    crate::plugins::unregister_ocr_backend("vlm-mock").unwrap();
-
     let (_, _, tables, _, _, llm_usage, _, _, formulas, preprocessing, _) =
         result.expect("extract_with_ocr should succeed");
     assert_eq!(
@@ -176,7 +174,6 @@ async fn test_llm_usage_propagated_through_extract_with_ocr() {
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn accepted_fallback_retains_prior_stage_diagnostics() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -264,8 +261,10 @@ async fn accepted_fallback_retains_prior_stage_diagnostics() {
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(FailedPrimaryBackend)).unwrap();
-    crate::plugins::register_ocr_backend(Arc::new(AcceptedFallbackBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([
+        Arc::new(FailedPrimaryBackend),
+        Arc::new(AcceptedFallbackBackend),
+    ]);
 
     let pipeline = OcrPipelineConfig {
         stages: vec![
@@ -273,6 +272,7 @@ async fn accepted_fallback_retains_prior_stage_diagnostics() {
                 backend: FAILED_BACKEND.to_string(),
                 priority: 120,
                 language: None,
+                preprocessing: None,
                 tesseract_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
@@ -282,6 +282,7 @@ async fn accepted_fallback_retains_prior_stage_diagnostics() {
                 backend: UNAVAILABLE_BACKEND.to_string(),
                 priority: 110,
                 language: None,
+                preprocessing: None,
                 tesseract_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
@@ -291,6 +292,7 @@ async fn accepted_fallback_retains_prior_stage_diagnostics() {
                 backend: FALLBACK_BACKEND.to_string(),
                 priority: 100,
                 language: None,
+                preprocessing: None,
                 tesseract_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
@@ -308,7 +310,8 @@ async fn accepted_fallback_retains_prior_stage_diagnostics() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let images = vec![image::DynamicImage::new_rgb8(16, 16)];
 
     let result = run_ocr_pipeline(
@@ -322,9 +325,6 @@ async fn accepted_fallback_retains_prior_stage_diagnostics() {
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend(FAILED_BACKEND).unwrap();
-    crate::plugins::unregister_ocr_backend(FALLBACK_BACKEND).unwrap();
 
     let (text, _, _, doc, _, _, _, _, _, _) = result.expect("fallback stage must be accepted");
     assert_eq!(text, FALLBACK_TEXT);
@@ -424,7 +424,6 @@ fn test_render_selected_pages_for_ocr_wide_pdf_does_not_fail() {
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
 async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, OcrQualityThresholds};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -485,7 +484,7 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(FailSquarePageBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(FailSquarePageBackend)]);
 
     let pdf = build_minimal_pdf_with_media_boxes(&[(612, 792), (504, 504), (612, 792)]);
     let native_pages = ["native page one", "native page two", "native page three"];
@@ -511,7 +510,8 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extract_mixed_ocr_native(
         &native_text,
@@ -524,21 +524,21 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
     .await;
 
     let result = result.expect("one failed page must not discard the two successful OCR pages");
-    assert_eq!(result.1.len(), 2);
-    assert_eq!(result.1.get(&1).map(String::as_str), Some(OCR_TEXT));
-    assert_eq!(result.1.get(&3).map(String::as_str), Some(OCR_TEXT));
-    assert_eq!(result.1.get(&2), None);
-    assert!(result.0.contains("native page two"));
+    assert_eq!(result.results_map.len(), 2);
+    assert_eq!(result.results_map.get(&1).map(String::as_str), Some(OCR_TEXT));
+    assert_eq!(result.results_map.get(&3).map(String::as_str), Some(OCR_TEXT));
+    assert_eq!(result.results_map.get(&2), None);
+    assert!(result.text.contains("native page two"));
     assert_eq!(
         result
-            .8
+            .warnings
             .iter()
             .filter(|warning| warning.message.contains("OCR of page 2 failed"))
             .count(),
         1
     );
     assert_eq!(
-        result.9,
+        result.page_failures,
         vec![crate::types::OcrPageFailure {
             page: 2,
             error: "OCR error: mock backend failure for square page".to_string(),
@@ -554,6 +554,7 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
                     backend: BACKEND_NAME.to_string(),
                     priority: 100,
                     language: None,
+                    preprocessing: None,
                     tesseract_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
@@ -567,7 +568,8 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let pipeline_result = extract_mixed_ocr_native(
         &native_text,
         &boundaries,
@@ -578,19 +580,19 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
     )
     .await
     .expect("the pipeline loop must isolate the same middle-page failure");
-    assert_eq!(pipeline_result.1.len(), 2);
-    assert_eq!(pipeline_result.1.get(&2), None);
+    assert_eq!(pipeline_result.results_map.len(), 2);
+    assert_eq!(pipeline_result.results_map.get(&2), None);
     assert_eq!(
         pipeline_result
-            .8
+            .warnings
             .iter()
             .filter(|warning| warning.message.contains("OCR of page 2 failed"))
             .count(),
         1
     );
-    assert_eq!(pipeline_result.9.len(), 1);
-    assert_eq!(pipeline_result.9[0].page, 2);
-    assert!(pipeline_result.9[0].recovered);
+    assert_eq!(pipeline_result.page_failures.len(), 1);
+    assert_eq!(pipeline_result.page_failures[0].page, 2);
+    assert!(pipeline_result.page_failures[0].recovered);
 
     let blank_native = "native page one\n";
     let blank_boundaries = vec![
@@ -616,14 +618,14 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
     .await
     .expect("the successful first page must keep the partial extraction available");
     assert_eq!(
-        blank_native_result.9,
+        blank_native_result.page_failures,
         vec![crate::types::OcrPageFailure {
             page: 2,
             error: "OCR error: mock backend failure for square page".to_string(),
             recovered: false,
         }]
     );
-    assert!(blank_native_result.8.iter().any(|warning| {
+    assert!(blank_native_result.warnings.iter().any(|warning| {
         warning.message
             == "OCR of page 2 failed (OCR error: mock backend failure for square page); the page had no native text to retain."
     }));
@@ -651,7 +653,8 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
             ocr_mode: crate::OcrMode::ForcePages { pages: vec![1, 2] },
             ocr: config.ocr.clone(),
             ..Default::default()
-        },
+        }
+        .with_plugin_set(plugins.clone()),
         None,
     )
     .await
@@ -670,15 +673,14 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
         &ExtractionConfig {
             ocr: config.ocr.clone(),
             ..Default::default()
-        },
+        }
+        .with_plugin_set(plugins.clone()),
         None,
     )
     .await
     .expect("an automatic per-page route must preserve native text when every OCR page fails");
-    assert_eq!(automatic_result.0, square_native);
-    assert_eq!(automatic_result.8.len(), 2);
-
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
+    assert_eq!(automatic_result.text, square_native);
+    assert_eq!(automatic_result.warnings.len(), 2);
 }
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
@@ -931,7 +933,7 @@ fn batch_width_shrinks_for_pages_that_cost_more_to_render() {
 /// #1724 review: the pipeline route's `include_page_rasters` branch validated the whole
 /// batch against `max_content_size`, the accounting the single-backend path below stopped
 /// doing. That limit bounds what one page costs to render and encode, so summing a batch
-/// against it makes the ceiling a function of the thread budget. `images: Some(..)` renders
+/// against it makes the ceiling a function of the thread budget. `target_dpi: 300` renders
 /// a Letter page at 300 DPI, which is 2550x3300: one such page fits the 100 MiB default and
 /// two do not, so every thread budget of two or more failed the whole extraction with a
 /// validation error instead of returning pages.
@@ -939,9 +941,50 @@ fn batch_width_shrinks_for_pages_that_cost_more_to_render() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial_test::serial]
 async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_page() {
+    // One stage over a no-op backend, which is what puts this call on the pipeline route
+    // rather than the single-backend one.
+    let pipeline = crate::core::config::OcrPipelineConfig {
+        stages: vec![crate::core::config::OcrPipelineStage {
+            backend: RASTER_PROBE_BACKEND.to_string(),
+            priority: 100,
+            language: None,
+            preprocessing: None,
+            tesseract_config: None,
+            paddle_ocr_settings: None,
+            vlm_config: None,
+            backend_options: None,
+        }],
+        quality_thresholds: OcrQualityThresholds {
+            pipeline_min_quality: 0.0,
+            ..Default::default()
+        },
+    };
+
+    assert_eq!(captured_raster_geometry(Some(pipeline)).await, TWO_LETTER_RASTERS);
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial]
+async fn mixed_ocr_single_backend_route_captures_rasters_for_a_batch_wider_than_one_page() {
+    assert_eq!(captured_raster_geometry(None).await, TWO_LETTER_RASTERS);
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+const RASTER_PROBE_BACKEND: &str = "mixed-ocr-raster-batch-probe-backend";
+
+/// Page number, width and height of two Letter pages rendered at 300 DPI.
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+const TWO_LETTER_RASTERS: [(Option<u32>, Option<u32>, Option<u32>); 2] =
+    [(Some(1), Some(2550), Some(3300)), (Some(2), Some(2550), Some(3300))];
+
+/// The page rasters that a mixed read of two Letter pages returns under a thread budget of two.
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+async fn captured_raster_geometry(
+    pipeline: Option<crate::core::config::OcrPipelineConfig>,
+) -> Vec<(Option<u32>, Option<u32>, Option<u32>)> {
     use std::sync::Arc;
 
-    const BACKEND: &str = "mixed-ocr-raster-batch-probe-backend";
     const PAGES: usize = 2;
     const BUDGET: usize = 2;
 
@@ -949,7 +992,7 @@ async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_pa
 
     impl crate::plugins::Plugin for NoOpPipelineBackend {
         fn name(&self) -> &str {
-            BACKEND
+            RASTER_PROBE_BACKEND
         }
 
         fn version(&self) -> String {
@@ -987,15 +1030,7 @@ async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_pa
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(NoOpPipelineBackend))
-        .expect("registering the raster-batch probe backend must succeed");
-    struct Unregister;
-    impl Drop for Unregister {
-        fn drop(&mut self) {
-            let _ = crate::plugins::unregister_ocr_backend(BACKEND);
-        }
-    }
-    let _unregister = Unregister;
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(NoOpPipelineBackend)]);
 
     // Far above the bound, so the batch width is the thread budget and this test asserts
     // the validation rather than how much memory the machine running it has free.
@@ -1005,36 +1040,22 @@ async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_pa
     let ocr_pages: Vec<u32> = (1..=PAGES as u32).collect();
     let config = ExtractionConfig {
         ocr: Some(crate::core::config::OcrConfig {
-            backend: BACKEND.to_string(),
-            // One stage over a no-op backend, which is what puts this call on the
-            // pipeline route rather than the single-backend one.
-            pipeline: Some(crate::core::config::OcrPipelineConfig {
-                stages: vec![crate::core::config::OcrPipelineStage {
-                    backend: BACKEND.to_string(),
-                    priority: 100,
-                    language: None,
-                    tesseract_config: None,
-                    paddle_ocr_settings: None,
-                    vlm_config: None,
-                    backend_options: None,
-                }],
-                quality_thresholds: OcrQualityThresholds {
-                    pipeline_min_quality: 0.0,
-                    ..Default::default()
-                },
-            }),
+            backend: RASTER_PROBE_BACKEND.to_string(),
+            pipeline,
             ..Default::default()
         }),
         images: Some(crate::core::config::ImageExtractionConfig {
             include_page_rasters: true,
+            target_dpi: Some(300),
             ..Default::default()
         }),
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(BUDGET),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let rasters = extract_mixed_ocr_native(
         "native",
@@ -1049,15 +1070,13 @@ async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_pa
         "a two-page raster batch must not be rejected wholesale against max_content_size; \
                  a Validation error here means the batch is summed against that limit again",
     )
-    .4
+    .page_rasters
     .expect("include_page_rasters must return the captured rasters");
 
-    assert_eq!(
-        rasters.len(),
-        PAGES,
-        "every page in the batch must be captured, got {} of {PAGES}",
-        rasters.len()
-    );
+    rasters
+        .iter()
+        .map(|raster| (raster.page_number, raster.width, raster.height))
+        .collect()
 }
 
 /// #1724 review: a memory reading of zero and a reading that failed are the same value here,
@@ -1182,19 +1201,11 @@ async fn mixed_ocr_keeps_as_many_pages_in_flight_as_the_thread_budget() {
 
     let in_flight = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(InFlightProbeBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(InFlightProbeBackend {
         in_flight: Arc::clone(&in_flight),
         peak: Arc::clone(&peak),
         barrier: tokio::sync::Barrier::new(BUDGET),
-    }))
-    .expect("registering the in-flight probe backend must succeed");
-    struct Unregister;
-    impl Drop for Unregister {
-        fn drop(&mut self) {
-            let _ = crate::plugins::unregister_ocr_backend(BACKEND);
-        }
-    }
-    let _unregister = Unregister;
+    })]);
 
     // Pin the free-memory figure the batch width is computed from. Letter pages cost about
     // 29 MB each here, and the route reserves the document plus 512 MB, so a runner with
@@ -1209,15 +1220,12 @@ async fn mixed_ocr_keeps_as_many_pages_in_flight_as_the_thread_budget() {
     // and fails. A 200pt square costs 2 MB, where that ceiling computed 52 and never bit.
     let pdf = build_minimal_multi_page_pdf_with_media_box(PAGES, 612, 792);
     let ocr_pages: Vec<u32> = (1..=PAGES as u32).collect();
-    let mut config = ExtractionConfig::default();
+    let mut config = ExtractionConfig::default().with_plugin_set(plugins.clone());
     config.ocr = Some(crate::core::config::OcrConfig {
         backend: BACKEND.to_string(),
         ..Default::default()
     });
-    config.concurrency = Some(crate::core::config::ConcurrencyConfig {
-        max_threads: Some(BUDGET),
-        max_concurrent_ocr: None,
-    });
+    config.runtime.max_threads = Some(BUDGET);
 
     extract_mixed_ocr_native(
         "native",
@@ -1245,6 +1253,7 @@ fn pipeline_batch_is_bounded_only_when_every_stage_is_tesseract() {
         backend: backend.to_string(),
         priority: 100,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
@@ -1332,16 +1341,22 @@ fn recognition_sessions_bound_only_the_direct_route() {
     };
 
     assert_eq!(
-        direct_route_recognition_sessions(None, Some(&probe)),
+        direct_route_recognition_sessions(crate::plugins::set::default_plugin_set(), None, Some(&probe)),
         None,
         "a custom backend has no admission limit, so its batch keeps the thread budget's width"
     );
-    assert_eq!(direct_route_recognition_sessions(None, None), None);
+    assert_eq!(
+        direct_route_recognition_sessions(crate::plugins::set::default_plugin_set(), None, None),
+        None
+    );
 
     let _pin = PinnedRecognitionSessions::set(2);
-    assert_eq!(direct_route_recognition_sessions(None, Some(&probe)), Some(2));
     assert_eq!(
-        direct_route_recognition_sessions(Some(&pipeline), Some(&probe)),
+        direct_route_recognition_sessions(crate::plugins::set::default_plugin_set(), None, Some(&probe)),
+        Some(2)
+    );
+    assert_eq!(
+        direct_route_recognition_sessions(crate::plugins::set::default_plugin_set(), Some(&pipeline), Some(&probe)),
         None,
         "the pipeline route reads through its stages' backends, so no one admission limit bounds it"
     );
@@ -1356,14 +1371,14 @@ fn recognition_sessions_bound_only_the_direct_route() {
 #[test]
 #[serial_test::serial]
 fn builtin_tesseract_batch_follows_the_process_recognition_limit() {
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
     let tesseract = crate::plugins::registry::get_ocr_backend_registry()
         .read()
         .get("tesseract")
         .expect("the built-in Tesseract backend must be registered");
 
     assert_eq!(
-        direct_route_recognition_sessions(None, Some(&tesseract)),
+        direct_route_recognition_sessions(crate::plugins::set::default_plugin_set(), None, Some(&tesseract)),
         Some(crate::core::config::concurrency::recognition_concurrency())
     );
 }
@@ -1383,23 +1398,15 @@ fn pipeline_route_is_bounded_only_by_builtin_tesseract_stages() {
     use std::sync::Arc;
 
     const PROBE: &str = "pipeline-recognition-session-probe-backend";
-    crate::plugins::ensure_ocr_backends_initialized();
     let probe: Arc<dyn crate::plugins::OcrBackend> = Arc::new(RasterWidthProbeBackend {
         name: PROBE,
         in_flight: Default::default(),
         peak: Default::default(),
         calls: Default::default(),
     });
-    crate::plugins::register_ocr_backend(Arc::clone(&probe))
-        .expect("registering the pipeline recognition-session probe backend must succeed");
-    struct Unregister;
-    impl Drop for Unregister {
-        fn drop(&mut self) {
-            let _ = crate::plugins::unregister_ocr_backend(PROBE);
-        }
-    }
-    let _unregister = Unregister;
-    let tesseract = crate::plugins::registry::get_ocr_backend_registry()
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::clone(&probe)]);
+    let tesseract = plugins
+        .ocr()
         .read()
         .get("tesseract")
         .expect("the built-in Tesseract backend must be registered");
@@ -1408,6 +1415,7 @@ fn pipeline_route_is_bounded_only_by_builtin_tesseract_stages() {
         backend: backend.to_string(),
         priority: 100,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
@@ -1419,34 +1427,35 @@ fn pipeline_route_is_bounded_only_by_builtin_tesseract_stages() {
     };
 
     assert_eq!(
-        route_recognition_sessions(Some(&pipeline(&["tesseract"])), None),
+        route_recognition_sessions(&plugins, Some(&pipeline(&["tesseract"])), None),
         sessions,
         "a Tesseract-only pipeline waits on the recognition sessions, so its batch is bounded by them"
     );
     assert_eq!(
-        route_recognition_sessions(Some(&pipeline(&["tesseract", "tesseract"])), Some(&probe)),
+        route_recognition_sessions(&plugins, Some(&pipeline(&["tesseract", "tesseract"])), Some(&probe)),
         sessions,
         "the pipeline's stages, not the direct backend, decide the pipeline route's bound"
     );
     assert_eq!(
-        route_recognition_sessions(Some(&pipeline(&["tesseract", PROBE])), Some(&tesseract)),
+        route_recognition_sessions(&plugins, Some(&pipeline(&["tesseract", PROBE])), Some(&tesseract)),
         None,
         "a custom stage reads pages no recognition session gates"
     );
     assert_eq!(
-        route_recognition_sessions(Some(&pipeline(&[PROBE])), Some(&tesseract)),
+        route_recognition_sessions(&plugins, Some(&pipeline(&[PROBE])), Some(&tesseract)),
         None
     );
     assert_eq!(
         route_recognition_sessions(
+            &plugins,
             Some(&pipeline(&["tesseract", "unregistered-pipeline-stage-backend"])),
             Some(&tesseract)
         ),
         None,
         "a stage whose backend is not registered is not the built-in Tesseract"
     );
-    assert_eq!(route_recognition_sessions(None, Some(&tesseract)), sessions);
-    assert_eq!(route_recognition_sessions(None, Some(&probe)), None);
+    assert_eq!(route_recognition_sessions(&plugins, None, Some(&tesseract)), sessions);
+    assert_eq!(route_recognition_sessions(&plugins, None, Some(&probe)), None);
 }
 
 /// Batch sizing runs before any stage dispatch re-seeds the registry, so after the public
@@ -1467,6 +1476,7 @@ fn pipeline_route_bound_survives_cleared_registry() {
             backend: "tesseract".to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -1475,8 +1485,8 @@ fn pipeline_route_bound_survives_cleared_registry() {
         quality_thresholds: Default::default(),
     };
 
-    let bound = route_recognition_sessions(Some(&pipeline), None);
-    crate::plugins::ensure_ocr_backends_initialized();
+    let bound = route_recognition_sessions(crate::plugins::set::default_plugin_set(), Some(&pipeline), None);
+    crate::plugins::ensure_ocr_backends_initialized(crate::plugins::set::default_plugin_set());
 
     assert_eq!(
         bound,
@@ -1507,20 +1517,12 @@ async fn mixed_ocr_holds_no_more_rasters_than_recognition_reads() {
     let in_flight = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(RasterWidthProbeBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(RasterWidthProbeBackend {
         name: BACKEND,
         in_flight: Arc::clone(&in_flight),
         peak: Arc::clone(&peak),
         calls: Arc::clone(&calls),
-    }))
-    .expect("registering the recognition-width probe backend must succeed");
-    struct Unregister;
-    impl Drop for Unregister {
-        fn drop(&mut self) {
-            let _ = crate::plugins::unregister_ocr_backend(BACKEND);
-        }
-    }
-    let _unregister = Unregister;
+    })]);
     let _memory = PinnedAvailableMemory::set(8 * 1024 * 1024 * 1024);
 
     // Every page is 8pt wider than the one before, so each renders to a distinct width.
@@ -1551,15 +1553,13 @@ async fn mixed_ocr_holds_no_more_rasters_than_recognition_reads() {
             pages: ocr_pages.clone(),
         },
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     config.ocr = Some(crate::core::config::OcrConfig {
         backend: BACKEND.to_string(),
         ..Default::default()
     });
-    config.concurrency = Some(crate::core::config::ConcurrencyConfig {
-        max_threads: Some(BUDGET),
-        max_concurrent_ocr: None,
-    });
+    config.runtime.max_threads = Some(BUDGET);
 
     let bounded = {
         let _sessions = PinnedRecognitionSessions::set(SESSIONS);
@@ -1605,21 +1605,25 @@ async fn mixed_ocr_holds_no_more_rasters_than_recognition_reads() {
     );
 
     assert_eq!(
-        bounded.0, unbounded.0,
+        bounded.text, unbounded.text,
         "the combined text must not depend on batch width"
     );
     let sorted = |reads: &ahash::AHashMap<u32, String>| -> std::collections::BTreeMap<u32, String> {
         reads.iter().map(|(page, text)| (*page, text.clone())).collect()
     };
-    assert_eq!(sorted(&bounded.1), sorted(&unbounded.1));
-    assert_eq!(format!("{:?}", bounded.8), format!("{:?}", unbounded.8), "warnings");
+    assert_eq!(sorted(&bounded.results_map), sorted(&unbounded.results_map));
     assert_eq!(
-        format!("{:?}", bounded.9),
-        format!("{:?}", unbounded.9),
+        format!("{:?}", bounded.warnings),
+        format!("{:?}", unbounded.warnings),
+        "warnings"
+    );
+    assert_eq!(
+        format!("{:?}", bounded.page_failures),
+        format!("{:?}", unbounded.page_failures),
         "page failures"
     );
 
-    let widths: Vec<u32> = sorted(&bounded.1)
+    let widths: Vec<u32> = sorted(&bounded.results_map)
         .into_iter()
         .map(|(page, text)| {
             text.rsplit(' ')

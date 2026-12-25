@@ -35,7 +35,7 @@ thread_local! {
 }
 
 pub(crate) fn record_missing_tounicode_warning(doc: &PdfDocument, base_font: &str) {
-    use crate::extractors::warnings::{Warning, WarningCategory};
+    use crate::diagnostics::warnings::{Warning, WarningCategory};
 
     doc.push_structured_warning(Warning {
         category: WarningCategory::ToUnicodeMissing,
@@ -525,7 +525,7 @@ fn warn_unsupported_predefined_cmap_once(name: &str, base_font: &str) {
     if !first_unsupported_predefined_cmap_warning(name) {
         return;
     }
-    tracing::warn!(
+    crate::diagnostics::diag_warn!(
         target: crate::LOG_TARGET_ROOT,
         operation = "code_to_cid",
         error_code = "unsupported_predefined_cmap",
@@ -591,7 +591,7 @@ impl FontInfo {
                         // A descendant CIDFontType2 program is routinely subset without a
                         // cmap table; that is not a defect worth a warning per font. ~keep
                         if self.subtype != "Type0" {
-                            tracing::warn!(
+                            crate::diagnostics::diag_warn!(
                                 target: crate::LOG_TARGET_ROOT,
                                 operation = "extract_truetype_cmap",
                                 error_code = "invalid_font_data",
@@ -887,7 +887,7 @@ impl FontInfo {
                 "Font '{}' is Type 3 - may require special glyph name mapping",
                 base_font
             );
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: crate::LOG_TARGET_ROOT,
                 operation = "load_font",
                 error_code = "type3_font",
@@ -898,8 +898,8 @@ impl FontInfo {
             // user-defined CharProcs glyph-program model; the
             // standard glyph name registry doesn't apply, so
             // extraction may fall back to glyph-name heuristics. ~keep
-            doc.push_structured_warning(crate::extractors::warnings::Warning {
-                category: crate::extractors::warnings::WarningCategory::Type3Font,
+            doc.push_structured_warning(crate::diagnostics::warnings::Warning {
+                category: crate::diagnostics::warnings::WarningCategory::Type3Font,
                 page: None,
                 message: msg,
                 spec_section: Some("9.6.4"),
@@ -1021,7 +1021,7 @@ impl FontInfo {
             }
         } else {
             if subtype == "Type0" {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "load_font",
                     error_code = "missing_tounicode",
@@ -1365,7 +1365,7 @@ impl FontInfo {
                 (None, _) => None,
             };
             if collection.is_some() {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "load_cid_font",
                     error_code = "predefined_font_substitution",
@@ -1376,14 +1376,14 @@ impl FontInfo {
         } else {
             if subtype == "Type0" && super::predefined_cidfont::is_predefined(&base_font).is_some() {
                 if has_font_program && embedded_font_data.is_none() {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "load_cid_font",
                         error_code = "embedded_font_unavailable",
                         "skipping predefined CID font substitution"
                     );
                 } else if !has_font_program && !matches!(encoding, Encoding::Identity) {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "load_cid_font",
                         error_code = "unsupported_predefined_encoding",
@@ -1639,8 +1639,7 @@ impl FontInfo {
                         .ok()
                 })
         } else {
-            object
-                .decode_stream_data()
+            doc.decode_stream(object)
                 .inspect_err(|error| crate::error::trace_recovery("decode_type3_charproc", error))
                 .ok()
         };
@@ -1648,8 +1647,9 @@ impl FontInfo {
             return false;
         };
         let _warnings = doc.warning_scope();
-        let Ok(operators) = crate::content::parse_content_stream(&decoded)
-            .inspect_err(|error| crate::error::trace_recovery("parse_type3_charproc", error))
+        let Ok(operators) =
+            crate::content::parser::parse_content_stream_with_limit(&decoded, doc.limits().max_operators)
+                .inspect_err(|error| crate::error::trace_recovery("parse_type3_charproc", error))
         else {
             return false;
         };
@@ -1762,8 +1762,7 @@ impl FontInfo {
             // reports that as an empty map, and an empty map is treated
             // identically to "no embedded map" by every caller. ~keep
             embedded_cid_map = if matches!(resolved_enc_obj, Object::Stream { .. }) {
-                resolved_enc_obj
-                    .decode_stream_data()
+                doc.decode_stream(&resolved_enc_obj)
                     .ok()
                     .and_then(|bytes| super::cid_cmap::parse_cid_cmap(&bytes).ok())
                     .filter(|cid_map| !cid_map.is_empty())
@@ -2006,7 +2005,7 @@ impl FontInfo {
 
         // Use first element (PDF spec: "Usually contains a single element") ~keep
         if array.len() > 1 {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: crate::LOG_TARGET_ROOT,
                 operation = "parse_descendant_fonts",
                 error_code = "extra_descendants",
@@ -2039,7 +2038,7 @@ impl FontInfo {
             None => {
                 // Inline-dict path — accept it per §9.7.6 lenient
                 // reader posture. ~keep
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "parse_descendant_fonts",
                     error_code = "inline_descendant",
@@ -2216,7 +2215,7 @@ impl FontInfo {
             if name == "Identity" {
                 tracing::debug!("Font '{}': CIDToGIDMap is Identity", base_font);
             } else {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "parse_cid_to_gid_map",
                     error_code = "invalid_map_name",
@@ -2227,7 +2226,7 @@ impl FontInfo {
         }
 
         let Some(stream_ref) = cidtogid_obj.as_reference() else {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: crate::LOG_TARGET_ROOT,
                 operation = "parse_cid_to_gid_map",
                 error_code = "invalid_map_type",
@@ -2251,7 +2250,7 @@ impl FontInfo {
         };
 
         if stream_data.len() % 2 != 0 {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: crate::LOG_TARGET_ROOT,
                 operation = "parse_cid_to_gid_map",
                 error_code = "odd_stream_length",
@@ -2261,7 +2260,7 @@ impl FontInfo {
             return Some(CIDToGIDMap::Identity);
         }
         if stream_data.is_empty() {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: crate::LOG_TARGET_ROOT,
                 operation = "parse_cid_to_gid_map",
                 error_code = "empty_stream",
@@ -2552,7 +2551,7 @@ impl FontInfo {
         // logs a spurious "dictionary used where stream expected" WARN for
         // a perfectly valid encoding dictionary. ~keep
         let stream_wmode = if matches!(enc_obj, Object::Stream { .. }) {
-            match enc_obj.decode_stream_data() {
+            match doc.decode_stream(enc_obj) {
                 Ok(bytes) => {
                     let content = String::from_utf8_lossy(&bytes);
                     crate::fonts::cmap::parse_wmode_directive_public(&content)
@@ -2648,7 +2647,7 @@ impl FontInfo {
             // Compute CID with overflow detection BEFORE writing. saturating_add(emitted)
             // would collapse every overflowing slot onto u16::MAX; instead we stop. ~keep
             let Some(cid) = (cid_start as u32).checked_add(emitted) else {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "parse_cid_vertical_metrics",
                     error_code = "cid_overflow",
@@ -2659,7 +2658,7 @@ impl FontInfo {
                 break;
             };
             if cid > u16::MAX as u32 {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     target: crate::LOG_TARGET_ROOT,
                     operation = "parse_cid_vertical_metrics",
                     error_code = "cid_out_of_range",
@@ -2674,7 +2673,7 @@ impl FontInfo {
                     metrics.insert(cid as u16, VerticalMetrics { w1y, v_x, v_y });
                 }
                 _ => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_cid_vertical_metrics",
                         error_code = "invalid_metric_triple",
@@ -2708,7 +2707,7 @@ impl FontInfo {
             let cid_start = match &w2_array[i] {
                 Object::Integer(c) => *c as u16,
                 _ => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_cid_vertical_metrics",
                         error_code = "invalid_start_cid",
@@ -2734,7 +2733,7 @@ impl FontInfo {
                     let cid_end = *cid_end_int as u16;
                     i += 1;
                     if i + 2 >= w2_array.len() {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             target: crate::LOG_TARGET_ROOT,
                             operation = "parse_cid_vertical_metrics",
                             error_code = "truncated_range",
@@ -2779,7 +2778,7 @@ impl FontInfo {
                     }
                 }
                 _ => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_cid_vertical_metrics",
                         error_code = "invalid_range_type",
@@ -2815,10 +2814,10 @@ impl FontInfo {
 
     /// Charges one `cfirst clast` range against the per-font insert budget. Each range can touch 65536 CIDs, so
     /// an unbounded run of them costs billions of inserts into a map that never exceeds 65536 keys. ~keep
-    fn spend_cid_range_budget(budget: &mut usize, cid_start: u16, cid_end: u16, operation: &str) -> bool {
+    fn spend_cid_range_budget(budget: &mut usize, cid_start: u16, cid_end: u16, operation: &'static str) -> bool {
         let span = (cid_end as usize).saturating_sub(cid_start as usize) + 1;
         if span > *budget {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: crate::LOG_TARGET_ROOT,
                 operation,
                 error_code = "range_budget_exhausted",
@@ -2861,7 +2860,7 @@ impl FontInfo {
             let cid_start = match &w_array[i] {
                 Object::Integer(c) => *c as u16,
                 _ => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_cid_widths",
                         error_code = "invalid_start_cid",
@@ -2891,7 +2890,7 @@ impl FontInfo {
                     i += 1;
 
                     if i >= w_array.len() {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             target: crate::LOG_TARGET_ROOT,
                             operation = "parse_cid_widths",
                             error_code = "missing_range_width",
@@ -2906,7 +2905,7 @@ impl FontInfo {
                         Object::Integer(w) => *w as f32,
                         Object::Real(w) => *w as f32,
                         _ => {
-                            tracing::warn!(
+                            crate::diagnostics::diag_warn!(
                                 target: crate::LOG_TARGET_ROOT,
                                 operation = "parse_cid_widths",
                                 error_code = "invalid_range_width",
@@ -2930,7 +2929,7 @@ impl FontInfo {
                     }
                 }
                 _ => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_cid_widths",
                         error_code = "invalid_range_type",
@@ -3095,7 +3094,7 @@ impl FontInfo {
         let diff_obj = resolved_diff.as_ref().unwrap_or(differences_obj);
 
         let Some(diff_array) = diff_obj.as_array() else {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: crate::LOG_TARGET_ROOT,
                 operation = "parse_font_encoding",
                 error_code = "invalid_differences_type",
@@ -3180,7 +3179,7 @@ impl FontInfo {
                     current_code += 1;
                 }
                 _ => {
-                    tracing::warn!(
+                    crate::diagnostics::diag_warn!(
                         target: crate::LOG_TARGET_ROOT,
                         operation = "parse_font_encoding",
                         error_code = "invalid_differences_entry",

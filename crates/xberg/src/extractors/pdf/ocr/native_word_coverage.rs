@@ -8,6 +8,7 @@ use crate::ocr_metadata_keys::{
     OCR_TESSERACT_DICT_INVALID_WORD_RATIO_METADATA_KEY,
 };
 use crate::types::internal::InternalDocument;
+use crate::types::metadata_keys::PSM;
 use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel};
 use xberg_native_pdf::{PdfDocument, geometry::Rect};
 
@@ -1054,7 +1055,7 @@ fn is_hocr_bookkeeping(key: &str, value: &serde_json::Value) -> bool {
     match key {
         "source_format" => value.as_str() == Some("hocr"),
         "language" => value.as_str().is_some_and(|language| !language.is_empty()),
-        "psm" => value
+        PSM => value
             .as_str()
             .and_then(|mode| mode.parse::<u8>().ok())
             .is_some_and(|mode| mode <= 13),

@@ -17,6 +17,8 @@ use serde_json::json;
 use std::path::Path;
 use std::path::PathBuf;
 use xberg::cache;
+#[cfg(any(feature = "embeddings", feature = "paddle-ocr", feature = "layout-detection"))]
+use xberg::service::cache_admin;
 
 use crate::{WireFormat, style};
 
@@ -101,51 +103,16 @@ pub fn seed_classic_ocr_command(cache_dir: PathBuf, format: WireFormat) -> Resul
     Ok(())
 }
 
-#[cfg(any(
-    feature = "paddle-ocr",
-    feature = "layout-detection",
-    feature = "ner-onnx",
-    feature = "formula-recognition"
-))]
-#[derive(Debug, Clone, serde::Serialize)]
-struct CacheManifestEntry {
-    relative_path: String,
-    sha256: String,
-    size_bytes: u64,
-    source_url: String,
-}
-
-#[cfg(any(
-    feature = "paddle-ocr",
-    feature = "layout-detection",
-    feature = "ner-onnx",
-    feature = "formula-recognition"
-))]
-impl CacheManifestEntry {
-    fn new(relative_path: String, sha256: String, size_bytes: u64, source_url: String) -> Self {
-        Self {
-            relative_path,
-            sha256,
-            size_bytes,
-            source_url,
-        }
-    }
-}
-
 /// Execute cache stats command
 #[expect(
     clippy::print_stdout,
     reason = "cache statistics are the command's stdout result output"
 )]
 pub fn stats_command(cache_dir: Option<PathBuf>, format: WireFormat) -> Result<()> {
-    let default_cache_dir = std::env::current_dir()
-        .context("Failed to get current directory")?
-        .join(".xberg");
-
-    let cache_path = cache_dir.unwrap_or(default_cache_dir);
+    let cache_path = resolve_cache_base(cache_dir);
     let cache_dir_str = cache_path.to_string_lossy();
 
-    let stats = cache::get_cache_metadata(&cache_dir_str).with_context(|| {
+    let stats = cache::get_cache_metadata(&cache_path).with_context(|| {
         format!(
             "Failed to get cache statistics from directory '{}'. Ensure the directory exists and is readable.",
             cache_dir_str
@@ -214,14 +181,10 @@ pub fn stats_command(cache_dir: Option<PathBuf>, format: WireFormat) -> Result<(
     reason = "cache clear summary is the command's stdout result output"
 )]
 pub fn clear_command(cache_dir: Option<PathBuf>, format: WireFormat) -> Result<()> {
-    let default_cache_dir = std::env::current_dir()
-        .context("Failed to get current directory")?
-        .join(".xberg");
-
-    let cache_path = cache_dir.unwrap_or(default_cache_dir);
+    let cache_path = resolve_cache_base(cache_dir);
     let cache_dir_str = cache_path.to_string_lossy();
 
-    let (removed_files, freed_mb) = cache::clear_cache_directory(&cache_dir_str).with_context(|| {
+    let (removed_files, freed_mb) = cache::clear_cache_directory(&cache_path).with_context(|| {
         format!(
             "Failed to clear cache directory '{}'. Ensure you have write permissions.",
             cache_dir_str
@@ -267,92 +230,23 @@ pub fn clear_command(cache_dir: Option<PathBuf>, format: WireFormat) -> Result<(
 
 /// Execute cache manifest command - outputs expected model files with checksums.
 pub fn manifest_command(format: WireFormat) -> Result<()> {
-    // below is `#[cfg]`-stripped and `entries: Vec<_>` has no anchor for
-    #[cfg(not(any(
-        feature = "paddle-ocr",
-        feature = "layout-detection",
-        feature = "ner-onnx",
-        feature = "formula-recognition"
-    )))]
-    {
-        let _ = format;
+    let entries = xberg::models::manifest();
+    if entries.is_empty() {
         anyhow::bail!(
-            "manifest command unavailable: build xberg-cli with at least one of \
-             --features \"paddle-ocr\", \"layout-detection\", or \"ner-onnx\""
+            "manifest command unavailable: no model family with pinned files is compiled in; build xberg-cli with \
+             at least one of --features \"ocr\", \"paddle-ocr\", \"layout-detection\", \"ner-onnx\", \"embeddings\", \
+             \"transcription\", \"classification-onnx\", \"captioning-onnx\" or a \"candle-*\" OCR model"
         );
     }
-
-    #[cfg(any(
-        feature = "paddle-ocr",
-        feature = "layout-detection",
-        feature = "ner-onnx",
-        feature = "formula-recognition"
-    ))]
-    {
-        manifest_command_inner(format)
-    }
-}
-
-/// Gather the manifest entries for every model source compiled into this binary.
-#[cfg(any(
-    feature = "paddle-ocr",
-    feature = "layout-detection",
-    feature = "ner-onnx",
-    feature = "formula-recognition"
-))]
-fn collect_manifest_entries() -> Vec<CacheManifestEntry> {
-    let mut entries: Vec<CacheManifestEntry> = Vec::new();
-
-    #[cfg(feature = "paddle-ocr")]
-    {
-        entries.extend(xberg::paddle_ocr::ModelManager::manifest().into_iter().map(|entry| {
-            CacheManifestEntry::new(entry.relative_path, entry.sha256, entry.size_bytes, entry.source_url)
-        }));
-    }
-
-    #[cfg(feature = "layout-detection")]
-    {
-        entries.extend(xberg::layout::LayoutModelManager::manifest().into_iter().map(|entry| {
-            CacheManifestEntry::new(entry.relative_path, entry.sha256, entry.size_bytes, entry.source_url)
-        }));
-    }
-
-    #[cfg(feature = "formula-recognition")]
-    {
-        entries.extend(xberg::formula_recognition::manifest().into_iter().map(|entry| {
-            CacheManifestEntry::new(entry.relative_path, entry.sha256, entry.size_bytes, entry.source_url)
-        }));
-    }
-
-    #[cfg(feature = "paddle-ocr")]
-    {
-        entries.extend(xberg::ocr::TessdataManager::manifest().into_iter().map(|entry| {
-            CacheManifestEntry::new(entry.relative_path, entry.sha256, entry.size_bytes, entry.source_url)
-        }));
-    }
-
-    #[cfg(feature = "ner-onnx")]
-    {
-        entries.extend(xberg::text::ner::manifest().into_iter().map(|entry| {
-            CacheManifestEntry::new(entry.relative_path, entry.sha256, entry.size_bytes, entry.source_url)
-        }));
-    }
-
-    entries
+    print_manifest(format, &entries)
 }
 
 /// Print the model manifest as a human-readable table.
-#[cfg(any(
-    feature = "paddle-ocr",
-    feature = "layout-detection",
-    feature = "ner-onnx",
-    feature = "formula-recognition"
-))]
 #[expect(
     clippy::print_stdout,
     reason = "model manifest is the command's stdout result output"
 )]
-fn print_manifest_text(entries: &[CacheManifestEntry], version: &str, total_size_bytes: u64) {
+fn print_manifest_text(entries: &[xberg::ModelManifestEntry], version: &str, total_size_bytes: u64) {
     println!(
         "{} {}",
         style::header("Model Manifest"),
@@ -381,7 +275,7 @@ fn print_manifest_text(entries: &[CacheManifestEntry], version: &str, total_size
         };
         println!(
             "{:<50} {:>12} {}",
-            entry.relative_path,
+            format!("{}/{}", entry.repo, entry.relative_path),
             size_str,
             style::dim(sha_display)
         );
@@ -395,45 +289,37 @@ fn print_manifest_text(entries: &[CacheManifestEntry], version: &str, total_size
     );
 }
 
-#[cfg(any(
-    feature = "paddle-ocr",
-    feature = "layout-detection",
-    feature = "ner-onnx",
-    feature = "formula-recognition"
-))]
+/// The machine-readable form of the model manifest.
+fn manifest_report(entries: &[xberg::ModelManifestEntry]) -> serde_json::Value {
+    json!({
+        "xberg_version": env!("CARGO_PKG_VERSION"),
+        "total_size_bytes": entries.iter().map(|e| e.size_bytes).sum::<u64>(),
+        "model_count": entries.len(),
+        "models": entries,
+    })
+}
+
 #[expect(
     clippy::print_stdout,
     reason = "model manifest is the command's stdout result output"
 )]
-fn manifest_command_inner(format: WireFormat) -> Result<()> {
-    let entries = collect_manifest_entries();
+fn print_manifest(format: WireFormat, entries: &[xberg::ModelManifestEntry]) -> Result<()> {
     let total_size_bytes: u64 = entries.iter().map(|e| e.size_bytes).sum();
     let version = env!("CARGO_PKG_VERSION");
 
     match format {
-        WireFormat::Text => print_manifest_text(&entries, version, total_size_bytes),
+        WireFormat::Text => print_manifest_text(entries, version, total_size_bytes),
         WireFormat::Json => {
-            let output = json!({
-                "xberg_version": version,
-                "total_size_bytes": total_size_bytes,
-                "model_count": entries.len(),
-                "models": entries,
-            });
             println!(
                 "{}",
-                serde_json::to_string_pretty(&output).context("Failed to serialize manifest to JSON")?
+                serde_json::to_string_pretty(&manifest_report(entries))
+                    .context("Failed to serialize manifest to JSON")?
             );
         }
         WireFormat::Toon => {
-            let output = json!({
-                "xberg_version": version,
-                "total_size_bytes": total_size_bytes,
-                "model_count": entries.len(),
-                "models": entries,
-            });
             println!(
                 "{}",
-                serde_toon::to_string(&output).context("Failed to serialize manifest to TOON")?
+                serde_toon::to_string(&manifest_report(entries)).context("Failed to serialize manifest to TOON")?
             );
         }
     }
@@ -561,45 +447,13 @@ fn resolve_hf_cache_label(
     })
 }
 
-/// Download (or confirm already cached) the PaddleOCR v2 model set.
-#[cfg(feature = "paddle-ocr")]
-fn warm_paddle_ocr_models(hf_cache_dir: Option<PathBuf>, downloaded: &mut Vec<String>) -> Result<()> {
-    let manager = hf_cache_dir
-        .map(xberg::paddle_ocr::ModelManager::new)
-        .unwrap_or_default();
-
-    manager
-        .ensure_all_models()
-        .context("Failed to download PaddleOCR v2 models")?;
-    downloaded.push("paddle-ocr v2 (server+mobile det, cls, doc_ori, unified+per-script rec)".to_string());
-    Ok(())
-}
-
-/// Download (or confirm already cached) the formula-recognition model set.
-#[cfg(feature = "formula-recognition")]
-fn warm_formula_recognition(
-    cache_base: &Path,
-    downloaded: &mut Vec<String>,
-    already_cached: &mut Vec<String>,
-) -> Result<()> {
-    let formula_dir = cache_base.join("formula-recognition");
-    if xberg::formula_recognition::models_cached_in(Some(&formula_dir)) {
-        already_cached.push("formula-recognition (latex_ocr)".to_string());
-    } else {
-        xberg::formula_recognition::ensure_models_in(Some(&formula_dir))
-            .map_err(|e| anyhow::anyhow!(e))
-            .context("Failed to download formula recognition models")?;
-        downloaded.push("formula-recognition (latex_ocr)".to_string());
-    }
-    Ok(())
-}
-
 #[cfg(feature = "layout-detection")]
 fn parse_layout_model(layout_model: Option<&str>) -> Result<xberg::LayoutDetectionModel> {
     match layout_model {
-        Some(name) => name
-            .parse()
-            .map_err(|error: String| anyhow::anyhow!("Invalid --layout-model: {error}")),
+        Some(name) => name.parse().map_err(|error: xberg::XbergError| {
+            let error = anyhow::anyhow!("Invalid --layout-model: {error}");
+            crate::exit::CliError::tagged(crate::exit::CliExit::Usage, error)
+        }),
         None => Ok(xberg::LayoutDetectionModel::default()),
     }
 }
@@ -616,66 +470,79 @@ fn selected_model_needs_download(selected: xberg::LayoutDetectionModel) -> bool 
     )
 }
 
-/// Download (or confirm already cached) the layout-detection model set.
-#[cfg(feature = "layout-detection")]
-fn warm_layout_detection(
-    cache_base: &Path,
-    all_table_models: bool,
-    layout_model: Option<&str>,
-    downloaded: &mut Vec<String>,
-    already_cached: &mut Vec<String>,
-) -> Result<()> {
-    let layout_dir = cache_base.join("layout");
-    let manager = xberg::layout::LayoutModelManager::new(Some(layout_dir));
-    let selected = parse_layout_model(layout_model)?;
+/// The model families this binary fetches before Tesseract's: PaddleOCR, formula recognition
+/// and layout.
+#[cfg(any(feature = "paddle-ocr", feature = "layout-detection"))]
+fn vision_warm_options(
+    #[cfg_attr(not(feature = "layout-detection"), allow(unused_variables))] options: &WarmOptions,
+    cache_dir: Option<&Path>,
+) -> Result<cache_admin::WarmOptions> {
+    #[allow(unused_mut)]
+    let mut warm = cache_admin::WarmOptions::for_extraction(cache_dir);
 
-    if all_table_models {
-        let was_cached = manager.is_rtdetr_cached() && manager.is_tatr_cached();
-        if was_cached {
-            already_cached.push("layout (rtdetr, tatr, slanet variants)".to_string());
-        } else {
-            manager
-                .ensure_all_models()
-                .context("Failed to download layout models")?;
-            downloaded.push("layout (rtdetr, tatr, slanet variants)".to_string());
-        }
-    } else {
-        let was_cached = manager.is_rtdetr_cached() && manager.is_tatr_cached();
-        if was_cached {
-            already_cached.push("layout (rtdetr, tatr)".to_string());
-        } else {
-            manager
-                .ensure_default_models()
-                .context("Failed to download layout models")?;
-            downloaded.push("layout (rtdetr, tatr)".to_string());
+    #[cfg(feature = "layout-detection")]
+    {
+        let selected = parse_layout_model(options.layout_model.as_deref())?;
+        if let Some(layout) = warm.layout.as_mut() {
+            if options.all_table_models {
+                layout.set = cache_admin::LayoutSet::AllTables;
+            }
+            layout.extra_model = selected_model_needs_download(selected).then_some(selected);
         }
     }
-    if selected_model_needs_download(selected) {
-        match selected {
-            xberg::LayoutDetectionModel::PpDocLayoutV3 => {
-                if manager.is_pp_doclayout_v3_cached() {
-                    already_cached.push("layout (pp_doc_layout_v3)".to_string());
-                } else {
-                    manager
-                        .ensure_pp_doclayout_v3_model()
-                        .context("Failed to download the PP-DocLayout-V3 model")?;
-                    downloaded.push("layout (pp_doc_layout_v3)".to_string());
-                }
+
+    Ok(warm)
+}
+
+/// The embedding presets to fetch into `hf_cache_dir`.
+#[cfg(feature = "embeddings")]
+fn embedding_warm_options(
+    presets: &[xberg::EmbeddingPreset],
+    hf_cache_dir: Option<PathBuf>,
+) -> cache_admin::WarmOptions {
+    let mut warm = cache_admin::WarmOptions::default();
+    warm.embedding_presets
+        .extend(presets.iter().map(|preset| preset.name.clone()));
+    warm.embedding_cache_dir = hf_cache_dir;
+    warm
+}
+
+/// Fetch the models `options` names and add their labels to the summary lists.
+#[cfg(any(feature = "embeddings", feature = "paddle-ocr", feature = "layout-detection"))]
+fn warm_shared_models(
+    options: &cache_admin::WarmOptions,
+    downloaded: &mut Vec<String>,
+    #[cfg(feature = "layout-detection")] already_cached: &mut Vec<String>,
+) -> Result<()> {
+    for model in cache_admin::warm(options).map_err(warm_failure)?.models {
+        match model.status {
+            cache_admin::WarmStatus::AlreadyCached => {
+                // Only the layout and formula sets report this, and both need `layout-detection`. ~keep
+                #[cfg(feature = "layout-detection")]
+                already_cached.push(model.label);
             }
-            xberg::LayoutDetectionModel::PpDocLayoutV4 => {
-                if manager.is_pp_doclayout_v4_cached() {
-                    already_cached.push("layout (pp_doc_layout_v4)".to_string());
-                } else {
-                    manager
-                        .ensure_pp_doclayout_v4_model()
-                        .context("Failed to download the PP-DocLayout-V4 model")?;
-                    downloaded.push("layout (pp_doc_layout_v4)".to_string());
-                }
+            cache_admin::WarmStatus::Downloaded | cache_admin::WarmStatus::Available => {
+                downloaded.push(model.label);
             }
-            xberg::LayoutDetectionModel::RtDetr => {}
         }
     }
     Ok(())
+}
+
+/// Word a failed warm-up. A missing dependency stays in the error chain, which sets the exit code.
+#[cfg(any(feature = "embeddings", feature = "paddle-ocr", feature = "layout-detection"))]
+fn warm_failure(error: cache_admin::WarmError) -> anyhow::Error {
+    use cache_admin::WarmError;
+
+    let context = error.to_string();
+    match error {
+        WarmError::PaddleOcr(source) => anyhow::Error::new(source).context("Failed to download PaddleOCR v2 models"),
+        WarmError::FormulaRecognition(source) => anyhow::Error::new(source).context(context),
+        WarmError::Layout(source) | WarmError::LayoutModel { source, .. } => anyhow::anyhow!(source).context(context),
+        WarmError::Embedding { source, .. } => anyhow::anyhow!("{context}: {source}"),
+        WarmError::Ner { source, .. } => anyhow::Error::new(source).context(context),
+        other => anyhow::Error::new(other),
+    }
 }
 
 /// Download (or confirm already cached) the Tesseract language data files of each requested
@@ -757,47 +624,34 @@ fn tessdata_requested(options: &WarmOptions) -> bool {
         || !options.tessdata_languages.is_empty()
 }
 
-/// Download the requested embedding model preset(s).
+/// The embedding presets that `--all-embeddings` or `--embedding-model` asks for.
 #[cfg(feature = "embeddings")]
-fn warm_embeddings(
+fn select_embedding_presets(
     all_embeddings: bool,
-    embedding_model: Option<String>,
-    hf_cache_dir: Option<PathBuf>,
-    downloaded: &mut Vec<String>,
-) -> Result<()> {
-    let presets_to_warm: Vec<xberg::EmbeddingPreset> = if all_embeddings {
+    embedding_model: Option<&str>,
+) -> Result<Vec<xberg::EmbeddingPreset>> {
+    let presets = if all_embeddings {
         xberg::list_embedding_presets()
             .into_iter()
             .filter_map(|name| xberg::get_embedding_preset(&name))
             .collect()
-    } else if let Some(ref name) = embedding_model {
+    } else if let Some(name) = embedding_model {
         match xberg::get_embedding_preset(name) {
             Some(preset) => vec![preset],
             None => {
                 let available = xberg::list_embedding_presets();
-                anyhow::bail!(
+                let error = anyhow::anyhow!(
                     "Unknown embedding preset '{}'. Available: {}",
                     name,
                     available.join(", ")
                 );
+                return Err(crate::exit::CliError::tagged(crate::exit::CliExit::Usage, error));
             }
         }
     } else {
         vec![]
     };
-
-    for preset in &presets_to_warm {
-        let label = format!("embedding ({})", preset.name);
-        xberg::embeddings::warm_model(
-            &xberg::core::config::EmbeddingModelType::Preset {
-                name: preset.name.clone(),
-            },
-            hf_cache_dir.clone(),
-        )
-        .map_err(|e| anyhow::anyhow!("Failed to download embedding model '{}': {}", preset.name, e))?;
-        downloaded.push(label);
-    }
-    Ok(())
+    Ok(presets)
 }
 
 /// Download the requested tree-sitter grammar(s).
@@ -873,16 +727,8 @@ fn warm_ner_models(
 ))]
 fn warm_model_families(
     options: &WarmOptions,
-    #[cfg_attr(
-        not(any(
-            feature = "ocr",
-            feature = "paddle-ocr",
-            feature = "formula-recognition",
-            feature = "layout-detection"
-        )),
-        allow(unused_variables)
-    )]
-    cache_base: &Path,
+    #[cfg_attr(not(any(feature = "ocr", feature = "paddle-ocr")), allow(unused_variables))] cache_base: &Path,
+    #[cfg(any(feature = "paddle-ocr", feature = "layout-detection"))] cache_dir: Option<&Path>,
     #[cfg(any(
         feature = "embeddings",
         feature = "ner-onnx",
@@ -909,30 +755,30 @@ fn warm_model_families(
         return warm_tessdata(cache_base, options, downloaded, already_cached);
     }
 
-    #[cfg(feature = "paddle-ocr")]
-    warm_paddle_ocr_models(hf_cache_dir.clone(), downloaded)?;
+    // Resolved before the first download, so an unknown preset name fails at once. ~keep
+    #[cfg(feature = "embeddings")]
+    let embedding_presets = select_embedding_presets(options.all_embeddings, options.embedding_model.as_deref())?;
 
-    #[cfg(feature = "formula-recognition")]
-    warm_formula_recognition(cache_base, downloaded, already_cached)?;
-
-    #[cfg(feature = "layout-detection")]
-    warm_layout_detection(
-        cache_base,
-        options.all_table_models,
-        options.layout_model.as_deref(),
-        downloaded,
-        already_cached,
-    )?;
+    #[cfg(any(feature = "paddle-ocr", feature = "layout-detection"))]
+    {
+        let vision = vision_warm_options(options, cache_dir)?;
+        warm_shared_models(
+            &vision,
+            downloaded,
+            #[cfg(feature = "layout-detection")]
+            already_cached,
+        )?;
+    }
 
     #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
     warm_tessdata(cache_base, options, downloaded, already_cached)?;
 
     #[cfg(feature = "embeddings")]
-    warm_embeddings(
-        options.all_embeddings,
-        options.embedding_model.clone(),
-        hf_cache_dir.clone(),
+    warm_shared_models(
+        &embedding_warm_options(&embedding_presets, hf_cache_dir.clone()),
         downloaded,
+        #[cfg(feature = "layout-detection")]
+        already_cached,
     )?;
 
     #[cfg(feature = "tree-sitter")]
@@ -1001,7 +847,7 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
         feature = "captioning-onnx"
     )))]
     let hf_cache_label: Option<String> = None;
-    let cache_base = resolve_cache_base(cache_dir);
+    let cache_base = resolve_cache_base(cache_dir.clone());
 
     let mut downloaded: Vec<String> = Vec::new();
     #[cfg(any(
@@ -1027,6 +873,8 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
     warm_model_families(
         &options,
         &cache_base,
+        #[cfg(any(feature = "paddle-ocr", feature = "layout-detection"))]
+        cache_dir.as_deref(),
         #[cfg(any(
             feature = "embeddings",
             feature = "ner-onnx",
@@ -1063,16 +911,8 @@ pub fn warm_command(cache_dir: Option<PathBuf>, format: WireFormat, options: War
 ///
 /// An explicit `--cache-dir` wins; otherwise this is the same root the library reads from
 /// (`XBERG_CACHE_DIR`, then the platform cache directory), so `cache warm` stages models
-/// where `serve` and `extract` look for them.
-#[cfg(any(
-    feature = "embeddings",
-    feature = "layout-detection",
-    feature = "paddle-ocr",
-    feature = "tree-sitter",
-    feature = "ner-onnx",
-    feature = "classification-onnx",
-    feature = "captioning-onnx"
-))]
+/// where `serve` and `extract` look for them, and `cache stats` and `cache clear` see the
+/// results they cached.
 fn resolve_cache_base(cache_dir: Option<PathBuf>) -> PathBuf {
     cache_dir.unwrap_or_else(xberg::cache::resolve_cache_base_dir)
 }
@@ -1124,6 +964,7 @@ mod layout_warm_tests {
         );
         let error = parse_layout_model(Some("yolo")).unwrap_err();
         assert!(error.to_string().contains("Invalid --layout-model"));
+        assert_eq!(crate::exit::exit_code(&error), crate::exit::CliExit::Usage);
     }
 }
 
@@ -1235,5 +1076,32 @@ mod tessdata_warm_tests {
             .collect();
         top_level.sort();
         assert_eq!(top_level, ["tessdata"]);
+    }
+}
+
+#[cfg(all(
+    test,
+    any(
+        feature = "ocr",
+        feature = "paddle-ocr",
+        feature = "layout-detection",
+        feature = "ner-onnx"
+    )
+))]
+mod manifest_report_tests {
+    use super::*;
+
+    #[test]
+    fn manifest_report_lists_the_model_registry() {
+        let entries = xberg::models::manifest();
+        assert!(!entries.is_empty());
+
+        let report = manifest_report(&entries);
+
+        assert_eq!(
+            report["models"],
+            serde_json::to_value(xberg::models::manifest()).expect("registry serializes")
+        );
+        assert_eq!(report["model_count"], entries.len());
     }
 }

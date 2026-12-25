@@ -183,6 +183,7 @@ fn per_page_config(with_pipeline: bool) -> ExtractionConfig {
             backend: "tesseract".to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -635,6 +636,7 @@ fn two_stage_pipeline() -> OcrPipelineConfig {
         backend: backend.to_string(),
         priority,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
@@ -910,7 +912,6 @@ impl OcrBackend for CancellingBackend {
 /// The first stage of a two-stage pipeline cancels the extraction during the fallback for the
 /// whole document. A typed cancellation stops the extraction (#3175) rather than returning the
 /// native text with an OCR failure record.
-#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 #[serial_test::serial]
 fn a_cancelled_whole_document_fallback_returns_cancelled() {
@@ -923,23 +924,27 @@ fn a_cancelled_whole_document_fallback_returns_cancelled() {
             pipeline: Some(pipeline),
             ..Default::default()
         }),
-        cancel_token: Some(token.clone()),
         use_cache: false,
         ..Default::default()
     };
     let _ = unregister_ocr_backend(CANCELLING_STAGE);
     register_ocr_backend(Arc::new(CancellingBackend { token: token.clone() })).expect("the backend registers");
 
-    let result = extract_with_backends(
+    let second = TwoOutcomeBackend {
+        name: SECOND_STAGE,
+        page: Read::Blank,
+        raster: Read::Blank,
+    };
+    let _ = unregister_ocr_backend(SECOND_STAGE);
+    register_ocr_backend(Arc::new(second)).expect("the backend registers");
+    let options = xberg::cancellation::ExtractOptions::new().with_cancel(token.clone());
+    let result = helpers::extract_bytes_document_with_options_blocking(
         &pdf_with_text_cover_and_two_scans(3),
         "application/pdf",
-        vec![TwoOutcomeBackend {
-            name: SECOND_STAGE,
-            page: Read::Blank,
-            raster: Read::Blank,
-        }],
         &config,
+        &options,
     );
+    unregister_ocr_backend(SECOND_STAGE).expect("the backend unregisters");
     unregister_ocr_backend(CANCELLING_STAGE).expect("the backend unregisters");
     assert!(token.is_cancelled(), "the first stage ran and cancelled the extraction");
     assert!(

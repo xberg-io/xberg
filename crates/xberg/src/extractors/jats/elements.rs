@@ -1,22 +1,17 @@
-//! Element extraction (title, abstract, body, references, tables).
+//! Article metadata extraction.
 
 use super::metadata::JatsMetadataExtracted;
-use super::parser::{extract_formula_latex, extract_text_content};
+use super::parser::extract_text_content;
 use crate::Result;
 use crate::extractors::security::SecurityBudget;
-use crate::types::Table;
 use quick_xml::events::Event;
 
 use crate::utils::xml_utils::EntityReader;
 
-/// Extract all content in a single optimized pass.
-/// Combines metadata extraction, content parsing, and table extraction into one pass.
-pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtracted, String, String, Vec<Table>)> {
+/// Read the article metadata.
+pub(super) fn extract_jats_metadata(content: &str, budget: &mut SecurityBudget) -> Result<JatsMetadataExtracted> {
     let mut reader = EntityReader::from_str(content);
-    let mut budget = SecurityBudget::with_defaults();
     let mut metadata = JatsMetadataExtracted::default();
-    let mut body_content = String::new();
-    let mut title = String::new();
 
     let mut in_article_meta = false;
     let mut in_article_title = false;
@@ -34,18 +29,9 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
     let mut abstract_content = String::new();
     let mut current_contrib_type = String::new();
 
-    let mut in_body = false;
-    let mut in_section = false;
-    let mut in_para = false;
-
+    // A table cell is read as a unit, so its text is not taken for the abstract around it. ~keep
     let mut in_table = false;
-    let mut in_thead = false;
-    let mut in_tbody = false;
     let mut in_row = false;
-    let mut current_table: Vec<Vec<String>> = Vec::new();
-    let mut current_row: Vec<String> = Vec::new();
-    let mut tables = Vec::new();
-    let mut table_index = 0;
 
     loop {
         budget.step()?;
@@ -105,7 +91,7 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                             }
                         }
 
-                        let id_text = extract_text_content(&mut reader, &mut budget)?;
+                        let id_text = extract_text_content(&mut reader, budget)?;
                         match id_type.as_str() {
                             "doi" => metadata.doi = Some(id_text),
                             "pii" => metadata.pii = Some(id_text),
@@ -114,17 +100,17 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         continue;
                     }
                     "volume" if in_article_meta => {
-                        let vol_text = extract_text_content(&mut reader, &mut budget)?;
+                        let vol_text = extract_text_content(&mut reader, budget)?;
                         metadata.volume = Some(vol_text);
                         continue;
                     }
                     "issue" if in_article_meta => {
-                        let issue_text = extract_text_content(&mut reader, &mut budget)?;
+                        let issue_text = extract_text_content(&mut reader, budget)?;
                         metadata.issue = Some(issue_text);
                         continue;
                     }
                     "fpage" | "lpage" if in_article_meta => {
-                        let page_text = extract_text_content(&mut reader, &mut budget)?;
+                        let page_text = extract_text_content(&mut reader, budget)?;
                         if let Some(pages) = &mut metadata.pages {
                             pages.push('-');
                             pages.push_str(&page_text);
@@ -134,14 +120,14 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         continue;
                     }
                     "pub-date" if in_article_meta => {
-                        let date_text = extract_text_content(&mut reader, &mut budget)?;
+                        let date_text = read_publication_date(&mut reader, budget)?;
                         if metadata.publication_date.is_none() {
                             metadata.publication_date = Some(date_text);
                         }
                         continue;
                     }
                     "journal-title" if in_article_meta => {
-                        let journal_text = extract_text_content(&mut reader, &mut budget)?;
+                        let journal_text = extract_text_content(&mut reader, budget)?;
                         if metadata.journal_title.is_none() {
                             metadata.journal_title = Some(journal_text);
                         }
@@ -158,7 +144,7 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         in_kwd = true;
                     }
                     "corresp" if in_article_meta => {
-                        let corresp_text = extract_text_content(&mut reader, &mut budget)?;
+                        let corresp_text = extract_text_content(&mut reader, budget)?;
                         metadata.corresponding_author = Some(corresp_text);
                         continue;
                     }
@@ -175,7 +161,7 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                                 date_type = val.to_string();
                             }
                         }
-                        let date_text = extract_text_content(&mut reader, &mut budget)?;
+                        let date_text = extract_text_content(&mut reader, budget)?;
                         if !date_text.is_empty() && !date_type.is_empty() {
                             metadata.history_dates.push((date_type, date_text));
                         }
@@ -185,103 +171,29 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         in_permissions = true;
                     }
                     "copyright-statement" if in_permissions => {
-                        let text = extract_text_content(&mut reader, &mut budget)?;
+                        let text = extract_text_content(&mut reader, budget)?;
                         if !text.is_empty() {
                             metadata.copyright_statement = Some(text);
                         }
                         continue;
                     }
                     "license" if in_permissions => {
-                        let text = extract_text_content(&mut reader, &mut budget)?;
+                        let text = extract_text_content(&mut reader, budget)?;
                         if !text.is_empty() {
                             metadata.license = Some(text);
                         }
                         continue;
                     }
-                    "body" => {
-                        in_body = true;
-                    }
-                    "sec" if in_body => {
-                        in_section = true;
-                    }
-                    "title" if (in_section || in_body) && !in_article_title => {
-                        let section_title = extract_text_content(&mut reader, &mut budget)?;
-                        if !section_title.is_empty() {
-                            body_content.push_str("## ");
-                            body_content.push_str(&section_title);
-                            body_content.push_str("\n\n");
-                        }
-                        continue;
-                    }
-                    "p" if in_body || in_section => {
-                        in_para = true;
-                    }
-                    "inline-formula" if in_body => {
-                        let latex = extract_formula_latex(&mut reader, &mut budget)?;
-                        if !latex.is_empty() {
-                            body_content.push('$');
-                            body_content.push_str(&latex);
-                            body_content.push_str("$ ");
-                        }
-                        continue;
-                    }
                     "table" => {
                         in_table = true;
-                        current_table.clear();
-                    }
-                    "thead" if in_table => {
-                        in_thead = true;
-                    }
-                    "tbody" if in_table => {
-                        in_tbody = true;
                     }
                     // A row can sit in `thead`, `tbody` or `tfoot`, or directly in `table` ~keep
                     "tr" if in_table => {
                         in_row = true;
-                        current_row.clear();
                     }
                     "td" | "th" if in_row => {
-                        let mut cell_text = String::new();
-                        let mut cell_depth = 0;
-
-                        loop {
-                            budget.step()?;
-                            match reader.read_event() {
-                                Ok(Event::Start(_)) => {
-                                    budget.enter()?;
-                                    cell_depth += 1;
-                                }
-                                Ok(Event::End(e)) => {
-                                    budget.leave();
-                                    let tag = e.name().as_ref().to_string();
-                                    if (tag == "td" || tag == "th") && cell_depth == 0 {
-                                        break;
-                                    }
-                                    if cell_depth > 0 {
-                                        cell_depth -= 1;
-                                    }
-                                }
-                                Ok(Event::Text(t)) => {
-                                    let decoded = t.as_ref().to_string();
-                                    if !decoded.trim().is_empty() {
-                                        budget.check_entity(decoded.trim())?;
-                                        budget.account_text(decoded.trim().len())?;
-                                        if !cell_text.is_empty() {
-                                            cell_text.push(' ');
-                                        }
-                                        cell_text.push_str(decoded.trim());
-                                    }
-                                }
-                                Ok(Event::Eof) => break,
-                                Err(e) => {
-                                    return Err(crate::error::XbergError::parsing(format!("XML parsing error: {}", e)));
-                                }
-                                _ => {}
-                            }
-                        }
-
-                        budget.add_cells(1)?;
-                        current_row.push(cell_text);
+                        extract_text_content(&mut reader, budget)?;
+                        continue;
                     }
                     _ => {}
                 }
@@ -339,39 +251,10 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                     "kwd" if in_kwd => {
                         in_kwd = false;
                     }
-                    "body" => {
-                        in_body = false;
-                    }
-                    "sec" if in_section => {
-                        in_section = false;
-                    }
-                    "p" if in_para => {
-                        in_para = false;
-                    }
                     "table" if in_table => {
-                        if !current_table.is_empty() {
-                            tables.push(Table {
-                                cells: current_table.clone(),
-                                page_number: table_index + 1,
-                                bounding_box: None,
-                                ..Default::default()
-                            });
-                            table_index += 1;
-                            current_table.clear();
-                        }
                         in_table = false;
                     }
-                    "thead" if in_thead => {
-                        in_thead = false;
-                    }
-                    "tbody" if in_tbody => {
-                        in_tbody = false;
-                    }
                     "tr" if in_row => {
-                        if !current_row.is_empty() {
-                            current_table.push(current_row.clone());
-                            current_row.clear();
-                        }
                         in_row = false;
                     }
                     _ => {}
@@ -405,9 +288,6 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                         abstract_content.push_str(trimmed);
                     } else if in_kwd {
                         metadata.keywords.push(trimmed.to_string());
-                    } else if in_para && in_body {
-                        body_content.push_str(trimmed);
-                        body_content.push_str("\n\n");
                     }
                 }
             }
@@ -419,11 +299,52 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
         }
     }
 
-    let mut final_output = body_content;
-    if !metadata.title.is_empty() {
-        final_output = format!("# {}\n\n{}", metadata.title, final_output);
-        title = metadata.title.clone();
+    Ok(metadata)
+}
+
+/// The date of a `pub-date` element: `year-month-day` from its parts, or the text of whatever
+/// parts it has.
+fn read_publication_date(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<String> {
+    let [mut year, mut month, mut day] = [const { String::new() }; 3];
+    let mut other = String::new();
+
+    loop {
+        budget.step()?;
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                budget.enter()?;
+                let name = e.local_name();
+                let part = match name.as_ref() {
+                    "year" => &mut year,
+                    "month" => &mut month,
+                    "day" => &mut day,
+                    _ => &mut other,
+                };
+                let text = extract_text_content(reader, budget)?;
+                part.push_str(text.trim());
+            }
+            Ok(Event::Text(t)) => {
+                let text = t.as_ref().trim();
+                budget.account_text(text.len())?;
+                other.push_str(text);
+            }
+            Ok(Event::End(_)) => {
+                budget.leave();
+                break;
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(crate::XbergError::parsing(format!("Invalid JATS XML: {e}"))),
+            _ => {}
+        }
     }
 
-    Ok((metadata, final_output.trim().to_string(), title, tables))
+    if !year.is_empty() && !month.is_empty() && !day.is_empty() {
+        return Ok(format!("{year}-{month:0>2}-{day:0>2}"));
+    }
+    let parts = [year, month, day, other];
+    Ok(parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" "))
 }

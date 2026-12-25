@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::sync::Arc;
 
 const BAND: &str = "band-page-backend";
@@ -48,13 +49,6 @@ impl OcrBackend for BandBackend {
     }
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(BAND);
-    }
-}
-
 fn config() -> ExtractionConfig {
     ExtractionConfig {
         ocr: Some(OcrConfig {
@@ -81,6 +75,7 @@ fn pipeline_config_accepting(min_quality: f64) -> ExtractionConfig {
                 backend: BAND.to_owned(),
                 priority: 100,
                 language: None,
+                preprocessing: None,
                 tesseract_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
@@ -121,8 +116,7 @@ async fn selected_page_with(
     band_kept: &[u32],
     config: &ExtractionConfig,
 ) -> String {
-    register_ocr_backend(backend).unwrap();
-    let _guard = BackendGuard;
+    let config = &config.clone().with_plugin_set(PluginSet::with_ocr_backends([backend]));
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
         byte_end: native.len(),
@@ -153,12 +147,11 @@ async fn selected_page_with(
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
-    run.output.0
+    run.pages.text
 }
 
 async fn whole_document_page(band_kept: &[u32]) -> String {
-    register_ocr_backend(Arc::new(BandBackend(TWIN))).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(BandBackend(TWIN))]);
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
         byte_end: 0,
@@ -182,18 +175,17 @@ async fn whole_document_page(band_kept: &[u32]) -> String {
             raster_dpis: None,
         },
         &PAGE_BYTES,
-        &config(),
+        &config().with_plugin_set(plugins),
         AllPagesFailedPolicy::ReturnError,
         #[cfg(feature = "layout-detection")]
         MixedLayoutInputs::Resolve(None),
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
-    run.output.0
+    run.pages.text
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_listed_page_keeps_its_native_band_line_once_on_the_selected_page_route() {
     let text = selected_page(&[1]).await;
     assert!(text.contains(HEADER), "the native band line is kept: {text:?}");
@@ -202,7 +194,6 @@ async fn a_listed_page_keeps_its_native_band_line_once_on_the_selected_page_rout
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_page_that_is_not_listed_is_replaced_by_the_ocr_read_on_the_selected_page_route() {
     let text = selected_page(&[]).await;
     assert!(!text.contains(HEADER), "{text:?}");
@@ -210,7 +201,6 @@ async fn a_page_that_is_not_listed_is_replaced_by_the_ocr_read_on_the_selected_p
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_listed_page_keeps_its_native_band_line_once_on_the_whole_document_route() {
     let text = whole_document_page(&[1]).await;
     assert!(text.contains(HEADER), "the native band line is kept: {text:?}");
@@ -219,7 +209,6 @@ async fn a_listed_page_keeps_its_native_band_line_once_on_the_whole_document_rou
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_page_that_is_not_listed_is_replaced_by_the_ocr_read_on_the_whole_document_route() {
     let text = whole_document_page(&[]).await;
     assert!(!text.contains(HEADER), "{text:?}");
@@ -229,7 +218,6 @@ async fn a_page_that_is_not_listed_is_replaced_by_the_ocr_read_on_the_whole_docu
 const RULE: &str = "***** *****";
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_listed_page_whose_band_text_has_no_clean_layer_still_keeps_it_on_the_selected_page_route() {
     let text = selected_page_of(RULE, &[1]).await;
     assert!(text.contains(RULE), "the band text is kept as a layer: {text:?}");
@@ -237,14 +225,12 @@ async fn a_listed_page_whose_band_text_has_no_clean_layer_still_keeps_it_on_the_
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_page_that_is_not_listed_loses_a_band_text_with_no_clean_layer_on_the_selected_page_route() {
     let text = selected_page_of(RULE, &[]).await;
     assert!(!text.contains(RULE), "{text:?}");
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn an_ocr_twin_in_markdown_emphasis_leaves_for_the_native_band_line_on_the_selected_page_route() {
     let text = selected_page_read(HEADER, "**Quarterly Review 2025**", &[1]).await;
     assert!(text.contains(HEADER), "the native band line is kept: {text:?}");
@@ -254,7 +240,6 @@ async fn an_ocr_twin_in_markdown_emphasis_leaves_for_the_native_band_line_on_the
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn two_equal_band_lines_take_two_ocr_twins_in_markdown_emphasis_on_the_selected_page_route() {
     let text = selected_page_read("Page 7\nPage 7", "**Page 7**\n**Page 7**", &[1]).await;
     let native = text.lines().filter(|line| line.trim() == "Page 7").count();
@@ -265,8 +250,7 @@ async fn two_equal_band_lines_take_two_ocr_twins_in_markdown_emphasis_on_the_sel
 
 #[cfg(feature = "tokio-runtime")]
 async fn per_page_pipeline_page(band_kept: Vec<u32>) -> String {
-    register_ocr_backend(Arc::new(BandBackend(TWIN))).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(BandBackend(TWIN))]);
     let hints = PageOcrHints {
         band_kept,
         native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, HEADER.to_owned())]))),
@@ -274,7 +258,7 @@ async fn per_page_pipeline_page(band_kept: Vec<u32>) -> String {
     };
     let output = extract_pages_with_per_page_pipeline(
         &PAGE_BYTES,
-        &config(),
+        &config().with_plugin_set(plugins),
         None,
         Some(hints),
         #[cfg(feature = "layout-detection")]
@@ -287,7 +271,6 @@ async fn per_page_pipeline_page(band_kept: Vec<u32>) -> String {
 
 #[cfg(feature = "tokio-runtime")]
 #[tokio::test]
-#[serial_test::serial]
 async fn the_per_page_pipeline_reads_the_band_pages_from_its_hints() {
     let kept = per_page_pipeline_page(vec![1]).await;
     assert!(kept.contains(HEADER), "the native band line is kept: {kept:?}");
@@ -322,8 +305,7 @@ async fn whole_document_read_with(
     band_kept: Vec<u32>,
     config: &ExtractionConfig,
 ) -> String {
-    register_ocr_backend(backend).unwrap();
-    let _guard = BackendGuard;
+    let config = &config.clone().with_plugin_set(PluginSet::with_ocr_backends([backend]));
     let hints = PageOcrHints {
         band_kept,
         native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, layer.to_owned())]))),
@@ -346,7 +328,6 @@ async fn whole_document_read_with(
 /// The whole-document read in one OCR run puts the native band line of a listed page first and drops
 /// its plain OCR twin, as the per-page pipeline does.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_listed_page_keeps_its_native_band_line_once_on_the_one_run_whole_document_read() {
     let text = whole_document_read(vec![1]).await;
     assert_eq!(words_of(&text, "quarterly"), 1, "the OCR twin left: {text:?}");
@@ -358,7 +339,6 @@ async fn a_listed_page_keeps_its_native_band_line_once_on_the_one_run_whole_docu
 /// A mark inside a number is content: a body row `Rev 12` is no read of the band line `Rev 1.2`, so both
 /// print.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_body_row_without_the_decimal_point_of_a_band_line_stays_on_the_selected_page_route() {
     let text = selected_page_read("Rev 1.2", "Rev 12", &[1]).await;
     let rows = |key: &str| text.lines().filter(|line| line.trim() == key).count();
@@ -489,7 +469,6 @@ fn a_later_page_of_the_read_does_not_judge_the_header_line_of_the_first() {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_selected_page_route() {
     let text = selected_page_with(Arc::new(MacosBackend), &SCAN_BYTES, SCAN_HEADER, &[1], &config()).await;
     assert!(text.contains(SCAN_HEADER), "the native header is kept: {text:?}");
@@ -499,7 +478,6 @@ async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_selected_pa
 
 /// The default macOS build reads each page through an OCR pipeline, whose page reads take their own hints.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_header_read_with_letters_for_its_marks_prints_once_when_a_pipeline_reads_the_selected_page() {
     let text = selected_page_with(
         Arc::new(MacosBackend),
@@ -517,7 +495,6 @@ async fn a_header_read_with_letters_for_its_marks_prints_once_when_a_pipeline_re
 /// The three pages of the scan read alike: the layer of page 1 puts the native header first and drops the
 /// OCR row, pages 2 and 3 keep their OCR row.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_one_run_whole_document_read() {
     let text = whole_document_read_with(Arc::new(MacosBackend), &SCAN_BYTES, SCAN_HEADER, vec![1], &config()).await;
     assert!(text.contains(SCAN_HEADER), "the native header is kept: {text:?}");
@@ -531,7 +508,6 @@ async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_one_run_who
 /// The same read through an OCR pipeline whose stage read is accepted, and through one whose stage read
 /// falls short of its quality bar and is kept as the best effort: both routes carry the redrawn rows.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_header_read_with_letters_for_its_marks_prints_once_when_a_pipeline_reads_the_whole_document() {
     for (route, config) in [
         ("accepted", pipeline_config_accepting(0.0)),
@@ -553,8 +529,9 @@ async fn a_header_read_with_letters_for_its_marks_prints_once_when_a_pipeline_re
 /// The text the stages of an OCR pipeline return for the whole document, before the caller puts the layers
 /// first a second time: the stage that ends the run puts them first with the redrawn rows of its own read.
 async fn pipeline_stage_read(config: &ExtractionConfig) -> String {
-    register_ocr_backend(Arc::new(MacosBackend)).unwrap();
-    let _guard = BackendGuard;
+    let config = &config
+        .clone()
+        .with_plugin_set(PluginSet::with_ocr_backends([Arc::new(MacosBackend)]));
     let hints = PageOcrHints {
         band_kept: vec![1],
         native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, SCAN_HEADER.to_owned())]))),
@@ -583,7 +560,6 @@ async fn pipeline_stage_read(config: &ExtractionConfig) -> String {
 /// A stage read that the pipeline accepts, and one it keeps as the best effort, each print the header of
 /// page 1 once without the second pass of the caller.
 #[tokio::test]
-#[serial_test::serial]
 async fn the_stages_of_a_pipeline_put_the_header_first_once_with_the_rows_of_their_own_read() {
     for (route, config) in [
         ("accepted", pipeline_config_accepting(0.0)),
@@ -605,7 +581,6 @@ async fn the_stages_of_a_pipeline_put_the_header_first_once_with_the_rows_of_the
 /// A page with raw margins is read from a raster the boxes of the read do not fit: no row is proved to be a
 /// redrawn row, and both rows print on the selected-page route and on the whole-document route.
 #[tokio::test]
-#[serial_test::serial]
 async fn a_header_read_with_letters_for_its_marks_prints_twice_when_the_page_has_raw_margins() {
     let margins = |config: ExtractionConfig| ExtractionConfig {
         pdf_options: Some(crate::core::config::PdfConfig {

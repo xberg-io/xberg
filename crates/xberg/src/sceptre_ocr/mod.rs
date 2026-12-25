@@ -12,15 +12,18 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use async_trait::async_trait;
 use sceptre::{Backend, Image, Language, OcrResult, ReadOptions, Reader, TextLine};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::core::config::ocr::options::{SceptreOptions, parse_backend_options};
 use crate::core::config::{ExecutionProviderType, OcrConfig};
+use crate::extractors::security::SecurityLimits;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::sceptre_languages::{language_group, language_group_name, supported_language_aliases};
+use crate::text::language_codes::to_iso639_3;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{
     BoundingBox, ExtractedDocument, FormatMetadata, Metadata, OcrBoundingGeometry, OcrConfidence, OcrElement,
@@ -36,8 +39,6 @@ const DEFAULT_LANGUAGE: &str = "eng";
 // The metadata key names come from the ungated `crate::ocr_metadata_keys` rather than
 // `crate::ocr`, which is gated on `feature = "ocr"` / `"ocr-wasm"` — neither of which a
 // Sceptre-only build implies. ~keep
-use crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY as PROCESSED_HEIGHT_KEY;
-use crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY as PROCESSED_WIDTH_KEY;
 #[cfg(auto_rotate)]
 use crate::ocr_metadata_keys::{
     OCR_AUTO_ROTATED_METADATA_KEY as AUTO_ROTATED_KEY,
@@ -54,8 +55,10 @@ const ORIENTATION_DETECTOR_CACHE_CAPACITY: usize = 4;
 const READER_OVERFLOW_CAPACITY: usize = 1;
 // A Sceptre reader already parallelizes detection and recognition internally.
 // Admit one operation at a time so cached readers cannot multiply the process
-// thread budget during concurrent extraction. ~keep
+// thread budget during concurrent extraction. The slots are process-wide because
+// each plugin set holds its own backend instance. ~keep
 const EXECUTION_CAPACITY: usize = 1;
+static EXECUTION_SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(EXECUTION_CAPACITY)));
 
 type ReaderCell = Arc<ReaderSlot>;
 
@@ -220,7 +223,7 @@ impl ReaderCache {
 /// Reader construction resolves model files and creates inference sessions, so
 /// it is deferred until the first call for an effective configuration. The
 /// initialized reader is reused without holding the cache lock during inference;
-/// backend-wide admission prevents cached readers from oversubscribing the host.
+/// process-wide admission prevents cached readers from oversubscribing the host.
 #[cfg_attr(alef, alef(skip))]
 pub struct SceptreOcrBackend {
     readers: Arc<Mutex<ReaderCache>>,
@@ -236,7 +239,7 @@ impl SceptreOcrBackend {
         Ok(Self {
             readers: Arc::new(Mutex::new(ReaderCache::new())),
             overflow_slots: Arc::new(Semaphore::new(READER_OVERFLOW_CAPACITY)),
-            execution_slots: Arc::new(Semaphore::new(EXECUTION_CAPACITY)),
+            execution_slots: Arc::clone(&EXECUTION_SLOTS),
             #[cfg(auto_rotate)]
             orientation_detectors: Arc::new(Mutex::new(OrientationDetectorCache::new())),
         })
@@ -350,16 +353,21 @@ impl SceptreOcrBackend {
         #[cfg(not(auto_rotate))]
         let rotation = RotationContext {};
 
-        let deskew = crate::image::deskew::requested(config);
+        let deskew = crate::core::config::ocr::deskew_request::requested(config);
+        let security_limits = config.security_limits.clone();
         let output = tokio::task::spawn_blocking(move || {
             let _execution_permit = execution_permit;
-            run_blocking(&image_bytes[..], sceptre_config, reader_cell, rotation, deskew)
+            run_blocking(
+                &image_bytes[..],
+                security_limits.as_ref(),
+                sceptre_config,
+                reader_cell,
+                rotation,
+                deskew,
+            )
         })
         .await
-        .map_err(|error| XbergError::Plugin {
-            message: format!("Sceptre OCR blocking task failed: {error}"),
-            plugin_name: BACKEND_NAME.to_string(),
-        })??;
+        .map_err(crate::core::runtime::join_error)??;
 
         Ok(build_document(output, languages, config))
     }
@@ -401,6 +409,38 @@ impl OcrBackend for SceptreOcrBackend {
         language_group(language).is_some()
     }
 
+    #[cfg_attr(alef, alef(skip))]
+    fn probe(&self, config: &OcrConfig) -> crate::doctor::DoctorCheck {
+        let cached = Self::effective_config(config)
+            .map_err(|error| error.to_string())
+            .and_then(|(sceptre_config, _)| {
+                let model = &sceptre_config.model;
+                for (option, path) in [
+                    ("detector_path", &model.detector_path),
+                    ("recognizer_path", &model.recognizer_path),
+                ] {
+                    if let Some(path) = path
+                        && !path.is_file()
+                    {
+                        return Err(format!(
+                            "backend_options.model.{option} is not a file: {}",
+                            path.display()
+                        ));
+                    }
+                }
+                sceptre::model_manifest(&sceptre_config)
+                    .map(|manifest| {
+                        // A configured local file replaces the download for its role. ~keep
+                        manifest.iter().all(|entry| match entry.role {
+                            sceptre::ModelRole::Detector => entry.cached || model.detector_path.is_some(),
+                            _ => entry.cached || model.recognizer_path.is_some(),
+                        })
+                    })
+                    .map_err(|error| error.to_string())
+            });
+        crate::doctor::ocr_backend_check("ocr.sceptre", cached)
+    }
+
     fn backend_type(&self) -> OcrBackendType {
         // Built-in OCR stages are selected by registry name; keep the exhaustive
         // v1 enum stable while adding Sceptre in a minor release. ~keep
@@ -423,6 +463,7 @@ impl OcrBackend for SceptreOcrBackend {
             // This is the same value as the trait default, made explicit here because it is a
             // measurement, not an unverified inheritance.
             page_orientation_handling: crate::plugins::PageOrientationHandling::RequiresUpright,
+            deskews_raster: true,
             ..Default::default()
         }
     }
@@ -436,6 +477,17 @@ struct BlockingOutput {
     orientation: Option<crate::doc_orientation::OrientationResult>,
     #[cfg(auto_rotate)]
     auto_rotated: bool,
+    /// Orientation detection was requested and failed, so the image was read as it is.
+    #[cfg(auto_rotate)]
+    orientation_failed: bool,
+}
+
+#[cfg(auto_rotate)]
+struct Rotation {
+    image: image::RgbImage,
+    orientation: Option<crate::doc_orientation::OrientationResult>,
+    rotated: bool,
+    failed: bool,
 }
 
 struct RotationContext {
@@ -447,6 +499,7 @@ struct RotationContext {
 
 fn run_blocking(
     image_bytes: &[u8],
+    security_limits: Option<&SecurityLimits>,
     config: sceptre::OcrConfig,
     reader_cell: ReaderCell,
     rotation: RotationContext,
@@ -459,10 +512,14 @@ fn run_blocking(
         crate::ort_discovery::preload_ort_runtime()
             .map_err(|error| XbergError::ocr_with_source(format!("Could not load ONNX Runtime: {error}"), error))?;
     }
-    let decoded = decode_sceptre_image(image_bytes)?;
+    let decoded = decode_sceptre_image(image_bytes, security_limits)?;
     #[cfg(auto_rotate)]
-    let (decoded, orientation, was_rotated) =
-        rotate_if_detected(decoded, rotation.enabled, rotation.detector.as_deref())?;
+    let Rotation {
+        image: decoded,
+        orientation,
+        rotated: was_rotated,
+        failed: orientation_failed,
+    } = rotate_if_detected(decoded, rotation.enabled, rotation.detector.as_deref())?;
     let decoded = crate::image::deskew::deskew_if(deskew, decoded);
     let image = Image::from_rgb8(decoded.width(), decoded.height(), decoded.into_raw()).map_err(map_sceptre_error)?;
     let width = image.width();
@@ -481,15 +538,21 @@ fn run_blocking(
         orientation,
         #[cfg(auto_rotate)]
         auto_rotated: was_rotated,
+        #[cfg(auto_rotate)]
+        orientation_failed,
     })
 }
 
-fn decode_sceptre_image(image_bytes: &[u8]) -> Result<image::RgbImage> {
-    crate::extraction::image_decode::decode_standard_rgb8_with_default_security_limits(image_bytes).map_err(|error| {
-        XbergError::Ocr {
-            message: "Sceptre OCR operation failed".to_string(),
-            source: Some(Box::new(error)),
-        }
+fn decode_sceptre_image(image_bytes: &[u8], security_limits: Option<&SecurityLimits>) -> Result<image::RgbImage> {
+    use crate::extraction::image_decode;
+
+    match security_limits {
+        Some(limits) => image_decode::decode_standard_rgb8_with_security_limits(image_bytes, limits),
+        None => image_decode::decode_standard_rgb8_with_default_security_limits(image_bytes),
+    }
+    .map_err(|error| XbergError::Ocr {
+        message: "Sceptre OCR operation failed".to_string(),
+        source: Some(Box::new(error)),
     })
 }
 
@@ -498,9 +561,15 @@ fn rotate_if_detected(
     decoded: image::RgbImage,
     auto_rotate: bool,
     detector: Option<&crate::doc_orientation::DocOrientationDetector>,
-) -> Result<(image::RgbImage, Option<crate::doc_orientation::OrientationResult>, bool)> {
+) -> Result<Rotation> {
+    let unrotated = |image, failed| Rotation {
+        image,
+        orientation: None,
+        rotated: false,
+        failed,
+    };
     if !auto_rotate {
-        return Ok((decoded, None, false));
+        return Ok(unrotated(decoded, false));
     }
     let detector = detector.ok_or_else(|| ocr_error("Sceptre orientation detector was not initialized"))?;
 
@@ -508,7 +577,7 @@ fn rotate_if_detected(
         Ok(orientation) => orientation,
         Err(error) => {
             tracing::warn!(error = %error, "Sceptre orientation detection failed; using the original image");
-            return Ok((decoded, None, false));
+            return Ok(unrotated(decoded, true));
         }
     };
     let should_rotate = orientation.degrees != 0 && orientation.confidence >= crate::doc_orientation::MIN_CONFIDENCE;
@@ -517,7 +586,12 @@ fn rotate_if_detected(
     } else {
         decoded
     };
-    Ok((rotated, Some(orientation), should_rotate))
+    Ok(Rotation {
+        image: rotated,
+        orientation: Some(orientation),
+        rotated: should_rotate,
+        failed: false,
+    })
 }
 
 #[cfg(auto_rotate)]
@@ -542,14 +616,27 @@ fn build_document(output: BlockingOutput, languages: Vec<String>, config: &OcrCo
     let internal_document = build_internal_document(&line_elements);
     let ocr_elements = select_output_elements(&line_elements, config);
     let metadata = build_metadata(&languages, &output);
+    #[cfg_attr(not(auto_rotate), allow(unused_mut))]
+    let mut processing_warnings = Vec::new();
+    #[cfg(auto_rotate)]
+    if output.orientation_failed {
+        crate::core::diagnostics::push_warning(
+            &mut processing_warnings,
+            BACKEND_NAME,
+            crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING,
+        );
+        // The model may load on the next run, so this read is not cached. ~keep
+        crate::core::extractor::cacheability::block_outer_result_publication();
+    }
 
     ExtractedDocument {
         content,
         mime_type: Cow::Borrowed("text/plain"),
         metadata,
-        detected_languages: Some(languages),
+        detected_languages: Some(to_iso639_3(&languages)),
         ocr_elements,
         ocr_internal_document: Some(internal_document),
+        processing_warnings,
         ..Default::default()
     }
 }
@@ -733,12 +820,7 @@ fn build_metadata(languages: &[String], output: &BlockingOutput) -> Metadata {
         ocr_used: true,
         ..Default::default()
     };
-    metadata
-        .additional
-        .insert(Cow::Borrowed(PROCESSED_WIDTH_KEY), serde_json::json!(output.width));
-    metadata
-        .additional
-        .insert(Cow::Borrowed(PROCESSED_HEIGHT_KEY), serde_json::json!(output.height));
+    crate::ocr_receipt::set_processed_size(&mut metadata.additional, output.width, output.height);
     insert_confidence_stats(&mut metadata, &output.result.lines);
     #[cfg(auto_rotate)]
     if let Some(orientation) = output.orientation {
@@ -760,7 +842,7 @@ fn build_metadata(languages: &[String], output: &BlockingOutput) -> Metadata {
     metadata
 }
 
-/// `object.get("detection")` is how `sceptre::DetectionConfig::detect_orientation` reaches
+/// The `detection` option is how `sceptre::DetectionConfig::detect_orientation` reaches
 /// this backend: any caller can already flip it on today with
 /// `backend_options: {"detection": {"detect_orientation": true}}`. Nothing here defaults it
 /// to `true`, and that is a deliberate decision (#662), not an oversight to "finish wiring".
@@ -795,23 +877,22 @@ fn build_metadata(languages: &[String], output: &BlockingOutput) -> Metadata {
 /// xberg has not independently validated. Revisit if `crate::doc_orientation` is ever removed,
 /// or if a corpus-backed measurement on xberg's own fixtures justifies the cost.
 fn parse_sceptre_options(config: &OcrConfig) -> Result<sceptre::OcrConfig> {
-    let Some(options) = config.backend_options.as_ref() else {
-        return Ok(sceptre::OcrConfig::default());
-    };
-    let object = options
-        .as_object()
-        .ok_or_else(|| ocr_error("Invalid `backend_options` configuration: expected an object"))?;
+    let options: SceptreOptions = parse_backend_options(
+        crate::plugins::registry::SCEPTRE,
+        config.backend_options.as_ref(),
+        config.call_context,
+    )?;
     let mut parsed = sceptre::OcrConfig::default();
-    if let Some(value) = object.get("detection") {
+    if let Some(value) = options.detection.as_ref() {
         parsed.detection = parse_sceptre_section("detection", value)?;
     }
-    if let Some(value) = object.get("recognition") {
+    if let Some(value) = options.recognition.as_ref() {
         parsed.recognition = parse_sceptre_section("recognition", value)?;
     }
-    if let Some(value) = object.get("concurrency") {
+    if let Some(value) = options.concurrency.as_ref() {
         parsed.concurrency = parse_sceptre_section("concurrency", value)?;
     }
-    if let Some(value) = object.get("model") {
+    if let Some(value) = options.model.as_ref() {
         parsed.model = parse_sceptre_section("model", value)?;
     }
     Ok(parsed)
@@ -873,6 +954,7 @@ fn effective_languages(config: &OcrConfig) -> Vec<String> {
     let languages: Vec<String> = config
         .language
         .iter()
+        .flat_map(|entry| entry.split('+'))
         .map(|language| language.trim().to_ascii_lowercase())
         .filter(|language| !language.is_empty())
         .collect();
@@ -886,15 +968,7 @@ fn effective_languages(config: &OcrConfig) -> Vec<String> {
 fn resolve_language_group(languages: &[String]) -> Result<Language> {
     let mut selected = Language::English;
     for language in languages {
-        let group = language_group(language).ok_or_else(|| {
-            ocr_error(format!(
-                concat!(
-                    "Sceptre does not support OCR language `{}`; choose an English, Latin, ",
-                    "simplified Chinese, Japanese, Korean, Telugu, Kannada, or Cyrillic language"
-                ),
-                language
-            ))
-        })?;
+        let group = language_group(language).ok_or_else(|| crate::ocr_language::unreadable(language, BACKEND_NAME))?;
         if group == Language::English {
             continue;
         }
@@ -953,5 +1027,7 @@ fn ocr_error(message: impl Into<String>) -> XbergError {
     }
 }
 
+#[cfg(test)]
+mod probe_tests;
 #[cfg(test)]
 mod tests;

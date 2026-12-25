@@ -45,10 +45,14 @@ pub(super) fn lint_config(config: &ExtractionConfig) -> Vec<DoctorCheck> {
     }
 
     #[cfg(paddle_ocr)]
-    if ocr.backend == "paddle-ocr" || ocr.backend == "paddleocr" {
-        let (_model, warnings) = crate::paddle_ocr::select_paddle_language(&ocr.effective_languages());
-        for warning in warnings {
-            checks.push(DoctorCheck::fail("config.ocr.languages", warning.message.into_owned()));
+    if crate::plugins::registry::backend_is(&ocr.backend, crate::plugins::registry::PADDLE_OCR) {
+        match crate::paddle_ocr::select_paddle_language(&ocr.effective_languages()) {
+            Ok((_model, warnings)) => {
+                for warning in warnings {
+                    checks.push(DoctorCheck::fail("config.ocr.languages", warning.message.into_owned()));
+                }
+            }
+            Err(error) => checks.push(DoctorCheck::fail("config.ocr.languages", error.to_string())),
         }
     }
 
@@ -67,13 +71,16 @@ fn config_with_registered_custom_backends_substituted(config: &ExtractionConfig)
     };
     let mut validation = config.clone();
     if let Some(ocr) = validation.ocr.as_mut() {
+        // A custom backend's options mean nothing to the stand-in, which would refuse them.
         if custom_names.contains(&ocr.backend) {
             ocr.backend = "tesseract".to_string();
+            ocr.backend_options = None;
         }
         if let Some(pipeline) = ocr.pipeline.as_mut() {
             for stage in &mut pipeline.stages {
                 if custom_names.contains(&stage.backend) {
                     stage.backend = "tesseract".to_string();
+                    stage.backend_options = None;
                 }
             }
         }
@@ -196,7 +203,7 @@ mod tests {
             .registered_snapshot()
             .into_iter()
             .find(|(name, _)| name == "vlm");
-        registry.write().register(Arc::new(CustomDoctorBackend("vlm"))).unwrap();
+        registry.write().replace(Arc::new(CustomDoctorBackend("vlm"))).unwrap();
         let config = ExtractionConfig {
             ocr: Some(OcrConfig {
                 backend: "vlm".to_string(),
@@ -206,7 +213,7 @@ mod tests {
         };
         let report = crate::doctor::doctor(&config);
         if let Some((_, backend)) = original {
-            registry.write().register(backend).unwrap();
+            registry.write().replace(backend).unwrap();
         } else {
             registry.write().remove("vlm").unwrap();
         }
@@ -249,6 +256,7 @@ mod tests {
                         backend: "not-a-backend".to_string(),
                         priority: 100,
                         language: None,
+                        preprocessing: None,
                         tesseract_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,

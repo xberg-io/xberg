@@ -334,7 +334,7 @@ fn language_detection_stage_span_should_be_emitted_when_configured() {
 fn token_reduction_stage_span_should_be_emitted_when_configured() {
     let config = ExtractionConfig {
         token_reduction: Some(xberg::TokenReductionOptions {
-            mode: "moderate".to_string(),
+            mode: xberg::ReductionLevel::Moderate,
             preserve_important_words: true,
         }),
         ..uncached_config()

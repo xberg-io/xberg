@@ -13,4 +13,6 @@ pub(crate) mod mel;
 #[cfg(feature = "transcription")]
 pub mod model;
 #[cfg(feature = "transcription")]
+pub(crate) mod mpeg_ps;
+#[cfg(feature = "transcription")]
 pub mod tags;

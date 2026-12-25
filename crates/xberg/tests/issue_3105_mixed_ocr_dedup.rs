@@ -52,10 +52,8 @@ async fn verify_intel_page(pipeline: Option<xberg::OcrPipelineConfig>) {
             }),
             language: vec!["eng".into()],
             tessdata_path: Some(tessdata.path().to_path_buf()),
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()

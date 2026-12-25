@@ -8,6 +8,8 @@
 
 use image::DynamicImage;
 
+use super::trocr_backend::MAX_LINE_CROP_HEIGHT_PX;
+
 /// A text-line region in original page pixel coordinates with a top-left origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LineRegion {
@@ -20,12 +22,16 @@ pub(crate) struct LineRegion {
 /// Blank rows bridged inside one line: tiny vertical breaks in a stroke do not split a line.
 const MAX_BRIDGED_BLANK_ROWS: u32 = 1;
 
+/// On a page, an unbroken vertical run of ink taller than this is a rule, a table border or a
+/// scanner edge and not part of a letter (72pt capitals at 150 DPI).
+const MIN_VERTICAL_RULE_PX: u32 = 150;
+
 /// Segment a page raster into line regions ordered top-to-bottom.
 ///
 /// Returns an empty list for a blank or uniform-tone page. Each region is the tight
 /// bounding box of the ink in that line, clamped to the image.
 pub(crate) fn segment_lines(image: &DynamicImage) -> Vec<LineRegion> {
-    let gray = image.to_luma8();
+    let mut gray = image.to_luma8();
     let (width, height) = gray.dimensions();
     if width == 0 || height == 0 {
         return Vec::new();
@@ -33,6 +39,11 @@ pub(crate) fn segment_lines(image: &DynamicImage) -> Vec<LineRegion> {
     let Some(threshold) = otsu_threshold(gray.as_raw()) else {
         return Vec::new();
     };
+
+    // An image no taller than one line is a crop, where a tall stroke is a letter.
+    if height > MAX_LINE_CROP_HEIGHT_PX {
+        erase_vertical_rules(&mut gray, threshold);
+    }
 
     let mut row_ink = vec![0u32; height as usize];
     for (row, pixels) in gray.as_raw().chunks_exact(width as usize).enumerate() {
@@ -51,6 +62,26 @@ pub(crate) fn segment_lines(image: &DynamicImage) -> Vec<LineRegion> {
         }
     }
     regions
+}
+
+/// Whiten vertical runs of ink longer than [`MIN_VERTICAL_RULE_PX`]: left in place they put ink in
+/// every row they cross and join all those lines into one.
+fn erase_vertical_rules(gray: &mut image::GrayImage, threshold: u8) {
+    let (width, height) = gray.dimensions();
+    for column in 0..width {
+        let mut run_start = 0;
+        for row in 0..=height {
+            if row < height && gray.get_pixel(column, row).0[0] <= threshold {
+                continue;
+            }
+            if row - run_start > MIN_VERTICAL_RULE_PX {
+                for inked in run_start..row {
+                    gray.put_pixel(column, inked, image::Luma([u8::MAX]));
+                }
+            }
+            run_start = row + 1;
+        }
+    }
 }
 
 /// Crop one segmented line from the page raster.
@@ -241,5 +272,20 @@ mod tests {
         let crop = crop_line(&image, region);
         assert_eq!((crop.width(), crop.height()), (30, 12));
         assert_eq!(*crop.to_rgb8().get_pixel(0, 0), Rgb([0, 0, 0]));
+    }
+
+    #[test]
+    fn a_full_height_rule_does_not_join_the_lines_of_a_page() {
+        let text = [(40, 20, 100, 18), (40, 200, 100, 18), (40, 380, 100, 18)];
+        let mut marks = text.to_vec();
+        marks.extend([(5, 0, 3, 500), (180, 10, 12, 480)]);
+        let image = page_with_lines(200, 500, &marks);
+
+        let boxes: Vec<(u32, u32, u32, u32)> = segment_lines(&image)
+            .iter()
+            .map(|region| (region.left, region.top, region.width, region.height))
+            .collect();
+
+        assert_eq!(boxes, text.to_vec());
     }
 }

@@ -259,7 +259,7 @@ def _raw_member_paths(members: Sequence[tuple[str, bool]]) -> list[str]:
 
 
 def _raw_member_selected(name: str, selected: set[str] | None) -> bool:
-    return name.lower().endswith((".dll", ".exe", ".pyd")) if selected is None else name.lower() in selected
+    return name.lower().endswith((".dll", ".exe", ".pyd", ".node")) if selected is None else name.lower() in selected
 
 
 def _windows_file_attributes(path: Path) -> int:
@@ -457,6 +457,9 @@ def raw_external_policy(
         raise ValueError("PHP host executable is required")
 
     def allowed(key: str, name: str) -> bool:
+        # A Node addon may import its host executable. ~keep
+        if key.endswith(".node") and name == "node.exe":
+            return True
         return (external(name) and re.fullmatch(r"python3(?:\d+)?\.dll", name) is None) or (
             key in native and name == host_abi
         )

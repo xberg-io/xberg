@@ -1,7 +1,7 @@
 {
   "name": "@xberg-io/n8n-nodes-xberg",
   "version": "2.0.0",
-  "description": "n8n community node for Xberg — extract text, tables, and metadata from 116 document formats with optional OCR.",
+  "description": "n8n community node for Xberg — extract text, tables, and metadata from 134 document formats with optional OCR.",
   "keywords": [
     "n8n-community-node-package",
     "n8n",
@@ -37,6 +37,7 @@
   "scripts": {
     "build": "tsc && gulp build:icons",
     "dev": "tsc --watch",
+    "test": "node --test tests/*.test.ts",
     "prepublishOnly": "npm run build"
   },
   "files": [

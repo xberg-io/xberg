@@ -1,0 +1,43 @@
+{
+	"id": "embed_multi_vector",
+	"description": "Embed two texts as multi-vectors with the colbert preset",
+	"docs": {
+		"topic": "contract",
+		"title": "Embed two texts as multi-vectors with the colbert preset",
+		"description": "Embed two texts as multi-vectors with the colbert preset",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"embeddings",
+		"late-interaction"
+	],
+	"call": "embed_multi_vector",
+	"input": {
+		"texts": [
+			"The cat sat on the mat.",
+			"Quarterly revenue rose."
+		],
+		"config": {
+			"model": {
+				"type": "preset",
+				"name": "colbert"
+			}
+		},
+		"role": "document"
+	},
+	"assertions": [
+		{
+			"type": "not_error"
+		},
+		{
+			"type": "count_equals",
+			"value": 2
+		},
+		{
+			"type": "equals",
+			"field": "[0].dim",
+			"value": 96
+		}
+	]
+}

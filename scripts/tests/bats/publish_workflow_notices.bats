@@ -332,7 +332,8 @@ def job(name):
 
 upload = job("upload-dart-release")
 steps = re.findall(r"^      - .*?(?=^      - |\Z)", upload, re.M | re.S)
-checkouts = [(index, step) for index, step in enumerate(steps) if "uses: actions/checkout@" in step]
+# The workflow-revision tools checkout sits under .release-tools and is not the source.
+checkouts = [(index, step) for index, step in enumerate(steps) if "uses: actions/checkout@" in step and "path: .release-tools" not in step]
 assert len(checkouts) == 1, f"Dart upload needs one source checkout, found {len(checkouts)}"
 packaging = [index for index, step in enumerate(steps) if "name: Package server natives as tarballs" in step]
 assert len(packaging) == 1, f"expected one Dart archive packaging step, found {len(packaging)}"
@@ -362,7 +363,7 @@ import re, sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
 start = source.index("  upload-dart-release:\n")
-end = source.index("\n  swift-target:", start)
+end = source.index("\n  swift-package:", start)
 job = source[start:end]
 job = re.sub(r"^      - uses: actions/checkout@.*?(?=^      - |\Z)", "", job, flags=re.M | re.S)
 Path(sys.argv[2]).write_text(source[:start] + job + source[end:])

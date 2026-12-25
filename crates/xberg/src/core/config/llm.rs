@@ -72,6 +72,9 @@ pub struct LlmConfig {
     /// Request timeout in seconds. When `None`, liter-llm's built-in 60s default
     /// applies, except the VLM OCR path which uses a 300s default (a single page
     /// image transcription routinely exceeds 60s). Set explicitly to override.
+    ///
+    /// `0` means no limit, which reaches the provider client as seven days; values
+    /// above 604800 are rejected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
 
@@ -355,6 +358,9 @@ impl LlmConfig {
     pub fn validate(&self) -> crate::Result<()> {
         self.validate_sampling_parameters()?;
         validate_response_byte_cap(self.max_response_bytes)?;
+        if let Some(timeout_secs) = self.timeout_secs {
+            crate::core::config_validation::validate_timeout_secs("timeout_secs", timeout_secs)?;
+        }
         #[cfg(target_arch = "wasm32")]
         validate_wasm_credential_provider(self.credential_provider.as_deref())?;
         Ok(())
@@ -773,6 +779,8 @@ pub struct StructuredExtractionConfig {
     /// - `{{ schema }}` — The JSON schema as a formatted string.
     /// - `{{ schema_name }}` — The schema name.
     /// - `{{ schema_description }}` — The schema description (may be empty).
+    ///
+    /// A custom template must use `{{ content }}`; a template without it is a validation error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
 
@@ -805,12 +813,10 @@ impl StructuredExtractionConfig {
     }
 }
 
-/// How a structured-extraction preset is dispatched to the model.
+/// How extracted content is sent to the model: text, page images, or both.
 ///
-/// This is the preset-facing call mode (the `preferred_call_mode` field of a
-/// `Preset`). The structured pipeline has a richer
-/// runtime-only decision enum with skip and fallback states; this 3-variant
-/// type is the stable, serializable surface presets and bindings depend on.
+/// Distinct from `StructuredCallMode`, which adds skip and
+/// fallback states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
@@ -826,19 +832,23 @@ pub enum CallMode {
 
 /// How partial results from multiple model calls (e.g. per page batch) are combined.
 ///
-/// Canonical home for the merge strategy referenced by presets and by the
-/// structured pipeline's post-processing. There is intentionally only one merge
-/// type across the crate — do not introduce a second.
+/// The merge strategy of the structured pipeline's post-processing. There is
+/// intentionally only one merge type across the crate — do not introduce a second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MergeMode {
-    /// Deep-merge JSON objects field by field (later calls fill missing fields).
+    /// Deep-merge JSON objects in call order. A field that is missing or `null` takes a
+    /// later call's value, nested objects merge the same way, arrays concatenate and any
+    /// other earlier value stays. A result that is not an object is reported as an error.
     #[default]
     ObjectMerge,
-    /// Concatenate top-level arrays across calls.
+    /// Concatenate top-level arrays across calls. A result that is not an array is
+    /// reported as an error.
     ArrayConcat,
-    /// Keep the first non-empty result; ignore subsequent calls.
+    /// Keep the first non-empty result of any JSON type; ignore subsequent calls. `null`,
+    /// a blank string and a container holding only empty values are empty. When every
+    /// result is empty the first one is kept.
     ObjectFirst,
 }
 

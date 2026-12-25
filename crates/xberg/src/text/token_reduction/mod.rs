@@ -3,10 +3,18 @@ mod config;
 mod core;
 mod filters;
 mod semantic;
+// The `summarization` feature may be off, so the splitter it shares is compiled from its file.
+#[cfg(not(feature = "summarization"))]
+#[path = "../summarization/sentences.rs"]
+mod sentences;
 mod simd_text;
 
-pub use config::{ReductionLevel, TokenReductionConfig};
-pub use core::TokenReducer;
+#[cfg(feature = "summarization")]
+use crate::text::summarization::sentences;
+
+pub use config::ReductionLevel;
+pub(crate) use config::TokenReductionConfig;
+pub(crate) use core::TokenReducer;
 
 /// Reduces token count in text while preserving meaning and structure.
 ///
@@ -30,19 +38,8 @@ pub use core::TokenReducer;
 ///
 /// # Examples
 ///
-/// Not run as a doctest: this function is `pub(crate)`. Downstream crates reach it by
-/// setting [`crate::TokenReductionConfig`] on the extraction config; only the config
-/// types ([`crate::TokenReductionConfig`], [`crate::ReductionLevel`]) are public.
-///
-/// ```ignore
-/// use xberg::text::token_reduction::{reduce_tokens, TokenReductionConfig, ReductionLevel};
-///
-/// let text = "This is a simple example text with some stopwords.";
-/// let config = TokenReductionConfig::default();
-/// let reduced = reduce_tokens(text, &config, Some("eng"))?;
-/// println!("Reduced: {}", reduced);
-/// # Ok::<(), xberg::error::XbergError>(())
-/// ```
+/// Callers outside the crate set [`crate::core::config::TokenReductionOptions`] on the extraction
+/// config.
 pub(crate) fn reduce_tokens(
     text: &str,
     config: &TokenReductionConfig,

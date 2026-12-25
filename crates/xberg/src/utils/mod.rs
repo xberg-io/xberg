@@ -1,12 +1,10 @@
-//! Text utility functions for quality processing and string manipulation.
+//! Text utility functions for string manipulation.
 //!
 //! This module provides:
-//! - Quality processing: clean OCR artifacts, calculate quality scores
 //! - String utilities: safe decoding, mojibake fixing, encoding detection
 
-#[cfg(feature = "quality")]
-/// OCR quality analysis helpers (artifact detection, scoring, confidence aggregation).
-pub mod quality;
+#[cfg(any(feature = "heuristics", all(feature = "liter-llm", not(target_arch = "wasm32"))))]
+pub(crate) mod fence;
 
 #[cfg(feature = "quality")]
 /// String utilities: mojibake repair, encoding detection, safe truncation.
@@ -98,12 +96,10 @@ pub(crate) fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{FEFF}').unwrap_or(s)
 }
 
-/// JSON helper utilities for safe value traversal and extraction.
-pub mod json_utils;
+/// RFC 3339 normalisation of the dates documents declare.
+pub(crate) mod datetime;
 /// Markdown post-processing helpers used by extractors that emit Markdown output.
 pub mod markdown_utils;
-/// Interned string pool for reducing allocation pressure on repeated strings.
-pub mod string_pool;
 /// XML helper utilities for tag-name extraction and attribute traversal.
 pub mod xml_utils;
 

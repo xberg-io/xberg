@@ -224,30 +224,22 @@ fn detect_letterhead(text: &str) -> bool {
 /// characters of the page text.
 ///
 /// Matching is case-insensitive.  Checks:
-/// - `"page 1"` (standalone via word-boundary-like suffix check: followed by
-///   non-digit or end-of-window)
-/// - `"1 of "` (common "1 of N" pattern, case-insensitive)
+/// - `"page 1"`, not followed by another digit
+/// - `"1 of N"`, where the `1` does not end a longer number or word and `N` is a digit
 fn detect_page_one_marker(text: &str) -> bool {
     let window: String = text.chars().take(PAGE_ONE_MARKER_WINDOW).collect();
     let lower = window.to_ascii_lowercase();
+    let digit = |c: char| c.is_ascii_digit();
 
-    if lower.contains("1 of ") {
-        return true;
-    }
+    let page_one = lower
+        .match_indices("page 1")
+        .any(|(start, found)| !lower[start + found.len()..].starts_with(digit));
+    let one_of_n = lower.match_indices("1 of ").any(|(start, found)| {
+        let joined = |c: char| c.is_alphanumeric() || c == '.' || c == ',';
+        !lower[..start].ends_with(joined) && lower[start + found.len()..].starts_with(digit)
+    });
 
-    let mut search = lower.as_str();
-    while let Some(pos) = search.find("page 1") {
-        let after = &search[pos + "page 1".len()..];
-        let next_char = after.chars().next();
-        match next_char {
-            None => return true,
-            Some(c) if !c.is_ascii_digit() => return true,
-            _ => {}
-        }
-        search = &search[pos + 1..];
-    }
-
-    false
+    page_one || one_of_n
 }
 
 /// Detect a signature block anywhere on the page.
@@ -361,7 +353,7 @@ fn approximate_text_density(text: &str) -> f32 {
 /// Detect document boundaries in a multi-document PDF.
 ///
 /// Returns a list of detected boundaries, always including implicit boundaries
-/// at start (page 1) and end (page_count).  Boundaries are returned in ascending
+/// at start (the first page's number) and end (the last page's number).  Boundaries are returned in ascending
 /// order of `start_page`.
 ///
 /// # Arguments
@@ -373,13 +365,16 @@ fn approximate_text_density(text: &str) -> f32 {
 ///
 /// Ordered list of document boundaries.
 pub fn detect_boundaries(input: &MultidocInput, thresholds: &MultidocThresholds) -> Vec<DocumentBoundary> {
-    if input.page_count == 0 || input.pages.is_empty() {
+    let (Some(first), Some(last)) = (input.pages.first(), input.pages.last()) else {
+        return vec![];
+    };
+    if input.page_count == 0 {
         return vec![];
     }
 
     let mut boundaries = vec![DocumentBoundary {
-        start_page: 1,
-        end_page: 1,
+        start_page: first.page_number,
+        end_page: first.page_number,
         confidence: 1.0,
         reason: BoundaryReason::Start,
     }];
@@ -393,14 +388,12 @@ pub fn detect_boundaries(input: &MultidocInput, thresholds: &MultidocThresholds)
         }
     }
 
-    if input.page_count > 0 {
-        boundaries.push(DocumentBoundary {
-            start_page: input.page_count,
-            end_page: input.page_count,
-            confidence: 1.0,
-            reason: BoundaryReason::End,
-        });
-    }
+    boundaries.push(DocumentBoundary {
+        start_page: last.page_number,
+        end_page: last.page_number,
+        confidence: 1.0,
+        reason: BoundaryReason::End,
+    });
 
     boundaries
 }
@@ -411,7 +404,7 @@ fn detect_page_transition(
     next: &PageSignals,
     thresholds: &MultidocThresholds,
 ) -> Option<DocumentBoundary> {
-    if next.has_page_number_one_marker || has_page_one_pattern(&next.text_excerpt) {
+    if next.has_page_number_one_marker {
         return Some(DocumentBoundary {
             start_page: next.page_number,
             end_page: next.page_number,
@@ -474,12 +467,6 @@ fn extract_bigrams(text: &str) -> HashSet<String> {
     (0..chars.len().saturating_sub(1))
         .map(|i| format!("{}{}", chars[i], chars[i + 1]))
         .collect()
-}
-
-/// Check if text contains "page 1" or "1 of N" pattern (case-insensitive).
-fn has_page_one_pattern(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    lower.contains("page 1") || lower.contains("1 of ")
 }
 
 #[cfg(test)]
@@ -571,6 +558,49 @@ mod tests {
         assert!(
             !signals.has_page_number_one_marker,
             "page 10 must not trigger page-one marker"
+        );
+    }
+
+    #[test]
+    fn page_one_marker_ignores_longer_numbers_and_prose() {
+        for text in [
+            "Page 12 of 20",
+            "11 of 20",
+            "21 of 30",
+            "Chapter 1 of the report",
+            "Section 2.1 of 3",
+            "Item 3,1 of 4",
+        ] {
+            assert!(!detect_page_one_marker(text), "{text:?} is not a page-one marker");
+        }
+        for text in [
+            "page 1",
+            "(1 of 3)",
+            "Page 10 is missing. Page 1 of 3",
+            "21 of 30, 1 of 2",
+        ] {
+            assert!(detect_page_one_marker(text), "{text:?} is a page-one marker");
+        }
+    }
+
+    #[test]
+    fn pages_nine_to_twelve_of_one_document_are_not_split() {
+        let result = make_extraction_result(vec![
+            ("Page 9 of 20\nDocument body text.", 9),
+            ("Page 10 of 20\nDocument body text.", 10),
+            ("Page 11 of 20\nDocument body text.", 11),
+            ("Page 12 of 20\nDocument body text.", 12),
+        ]);
+
+        let boundaries = boundaries_from_extraction_result(&result, &MultidocThresholds::default()).unwrap();
+        let ranges: Vec<(u32, u32, BoundaryReason)> = boundaries
+            .iter()
+            .map(|b| (b.start_page, b.end_page, b.reason.clone()))
+            .collect();
+
+        assert_eq!(
+            ranges,
+            vec![(9, 9, BoundaryReason::Start), (12, 12, BoundaryReason::End)]
         );
     }
 

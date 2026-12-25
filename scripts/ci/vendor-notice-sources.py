@@ -69,7 +69,7 @@ SPECS = (
         "MPL-2.0",
         "WordPerfect parser (built from the vendored source archive)",
         (("COPYING.MPL", "COPYING.MPL"),),
-        repo_archive="crates/xberg-libwpd/vendor/libwpd-0.10.3.tar.gz",
+        repo_archive="crates/xberg-libwpd/vendor/libwpd-0.10.3+git95274434.tar.gz",
     ),
     Spec(
         "librevenge",

@@ -815,11 +815,9 @@ async fn a_request_that_chooses_pages_prints_each_line_once() {
             [&UPPER[..], &LOWER[..]].concat(),
         ));
 
-        let mut limited = xberg::core::config::ExtractInputWithOptions::new(input());
+        let mut limited = input();
         limited.pdf_page_limit = Some(1);
-        let first = xberg::core::extract::extract_with_input_options(limited, &config)
-            .await
-            .expect("the first page extracts");
+        let first = xberg::extract(limited, &config).await.expect("the first page extracts");
         printed.push(("a limit of 1 page", first.results[0].content.clone(), UPPER.to_vec()));
 
         let forced = ExtractionConfig {

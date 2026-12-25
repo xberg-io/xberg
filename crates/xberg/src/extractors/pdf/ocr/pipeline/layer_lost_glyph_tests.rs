@@ -1,6 +1,7 @@
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use crate::plugins::set::PluginSet;
+use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use std::sync::Arc;
 
 const NOISE: &str = "layer-lost-glyph-noise-backend";
@@ -40,13 +41,6 @@ impl OcrBackend for NoiseBackend {
     }
 }
 
-struct BackendGuard;
-impl Drop for BackendGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(NOISE);
-    }
-}
-
 fn config() -> ExtractionConfig {
     ExtractionConfig {
         ocr: Some(OcrConfig {
@@ -59,8 +53,8 @@ fn config() -> ExtractionConfig {
 }
 
 fn warns_of_lost_glyphs(run: &MixedOcrRun) -> bool {
-    run.output
-        .8
+    run.pages
+        .warnings
         .iter()
         .any(|warning| warning.source == "pdf" && warning.message.contains("no Unicode"))
 }
@@ -68,10 +62,8 @@ fn warns_of_lost_glyphs(run: &MixedOcrRun) -> bool {
 /// The selected-page route builds the layer from its own native text: the row put first lost a
 /// glyph, so the warning names the loss. ~keep
 #[tokio::test]
-#[serial_test::serial]
 async fn a_selected_page_whose_marked_layer_is_kept_warns_of_its_lost_glyphs() {
-    register_ocr_backend(Arc::new(NoiseBackend)).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(NoiseBackend)]);
     let native = "Reliable native source words remain available beside the missing character boundary.\nA\u{FFFD}B";
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -96,27 +88,25 @@ async fn a_selected_page_whose_marked_layer_is_kept_warns_of_its_lost_glyphs() {
             raster_dpis: None,
         },
         &bytes::Bytes::copy_from_slice(PAGE),
-        &config(),
+        &config().with_plugin_set(plugins),
         AllPagesFailedPolicy::PreserveNative,
         MixedLayoutInputs::Resolve(None),
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
     assert!(
-        run.output.0.contains("A B"),
+        run.pages.text.contains("A B"),
         "the marked layer is kept: {:?}",
-        run.output.0
+        run.pages.text
     );
-    assert!(warns_of_lost_glyphs(&run), "{:?}", run.output.8);
+    assert!(warns_of_lost_glyphs(&run), "{:?}", run.pages.warnings);
 }
 
 /// A whole-document caller hands the layer beside a text that holds no native page, as the
 /// per-page pipeline route does: the layer keeps its markers, and the row put first counts them. ~keep
 #[tokio::test]
-#[serial_test::serial]
 async fn a_caller_supplied_layer_warns_of_the_glyphs_its_page_lost() {
-    register_ocr_backend(Arc::new(NoiseBackend)).unwrap();
-    let _guard = BackendGuard;
+    let plugins = PluginSet::with_ocr_backends([Arc::new(NoiseBackend)]);
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
         byte_end: 0,
@@ -141,14 +131,18 @@ async fn a_caller_supplied_layer_warns_of_the_glyphs_its_page_lost() {
             raster_dpis: None,
         },
         &bytes::Bytes::copy_from_slice(PAGE),
-        &config(),
+        &config().with_plugin_set(plugins),
         AllPagesFailedPolicy::ReturnError,
         MixedLayoutInputs::Resolve(None),
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
-    assert!(run.output.0.contains("A B"), "the layer is kept: {:?}", run.output.0);
-    assert!(warns_of_lost_glyphs(&run), "{:?}", run.output.8);
+    assert!(
+        run.pages.text.contains("A B"),
+        "the layer is kept: {:?}",
+        run.pages.text
+    );
+    assert!(warns_of_lost_glyphs(&run), "{:?}", run.pages.warnings);
 }
 
 const MISREAD: &str = "layer-lost-glyph-misread-backend";
@@ -200,23 +194,14 @@ impl OcrBackend for MisreadBackend {
     }
 }
 
-struct NamedGuard(&'static str);
-impl Drop for NamedGuard {
-    fn drop(&mut self) {
-        let _ = unregister_ocr_backend(self.0);
-    }
-}
-
 /// The mixed route drops the OCR row that misreads a restored native row on a page of plain OCR
 /// text, and keeps it on a page whose OCR payload is rich. ~keep
 #[tokio::test]
-#[serial_test::serial]
 async fn the_mixed_route_drops_a_misread_ocr_row_on_a_plain_page_only() {
     for rich in [false, true] {
         let backend = MisreadBackend { rich };
         let name = if rich { MISREAD_RICH } else { MISREAD };
-        register_ocr_backend(Arc::new(backend)).unwrap();
-        let _guard = NamedGuard(name);
+        let plugins = PluginSet::with_ocr_backends([Arc::new(backend)]);
         let native = concat!(
             "Reliable native source words remain available beside the missing character boundary.\n",
             "Total 12 cm3 of water"
@@ -226,7 +211,7 @@ async fn the_mixed_route_drops_a_misread_ocr_row_on_a_plain_page_only() {
             byte_end: native.len(),
             page_number: 1,
         }];
-        let mut config = config();
+        let mut config = config().with_plugin_set(plugins);
         config.ocr.as_mut().unwrap().backend = name.to_owned();
         let run = extract_mixed_ocr_native_with_layout_inputs(
             native,
@@ -252,7 +237,7 @@ async fn the_mixed_route_drops_a_misread_ocr_row_on_a_plain_page_only() {
         )
         .await
         .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
-        let text = &run.output.0;
+        let text = &run.pages.text;
         assert!(
             text.contains("Total 12 cm3 of water"),
             "rich {rich}: the native row is kept: {text:?}"
@@ -356,7 +341,7 @@ async fn recovered_number_cannot_confirm_the_native_layer() {
     )
     .await
     .unwrap_or_else(|failed| panic!("the page reads: {:?}", failed.error));
-    for text in [&run.output.0, &run.output.1[&1]] {
+    for text in [&run.pages.text, &run.pages.results_map[&1]] {
         assert!(
             text.contains("The office keeps the current monthly service records"),
             "{text}"

@@ -3,8 +3,8 @@
 //! This extractor handles DocBook XML documents in both traditional (4.x, no namespace)
 //! and modern (5.x, with <http://docbook.org/ns/docbook> namespace) formats.
 //!
-//! Single-pass architecture that extracts in one document traversal:
-//! - Document metadata (title, author, date, abstract)
+//! Metadata is read in one traversal and the document elements in another:
+//! - Document metadata (title, author, date, publisher, copyright)
 //! - Section hierarchy and content
 //! - Paragraphs and text content
 //! - Lists (itemizedlist, orderedlist)
@@ -15,22 +15,16 @@
 //! - Tables
 //! - Cross-references and links
 
-// TODO(xberg-io/xberg#1567): 5 cyclomatic-complexity and 36 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
+use super::jats::push_collapsed;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extraction::cells_to_text;
-use crate::extraction::markdown::cells_to_markdown;
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::text::utf8_validation;
+use crate::types::Metadata;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::uri::ExtractedUri;
-use crate::types::{Metadata, Table};
 use async_trait::async_trait;
 use quick_xml::events::Event;
 
@@ -41,6 +35,71 @@ use std::path::Path;
 
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const DOCBOOK_WARNING_SOURCE: &str = "docbook";
+
+/// DocBook elements that sit inside a line of text, so their text joins the text around them as
+/// written. The text of any other element is set apart.
+const INLINE_ELEMENTS: &[&str] = &[
+    "abbrev",
+    "acronym",
+    "anchor",
+    "application",
+    "citerefentry",
+    "citetitle",
+    "classname",
+    "code",
+    "command",
+    "computeroutput",
+    "constant",
+    "email",
+    "emphasis",
+    "envar",
+    "errorcode",
+    "filename",
+    "firstterm",
+    "foreignphrase",
+    "function",
+    "glossterm",
+    "guibutton",
+    "guilabel",
+    "guimenu",
+    "guimenuitem",
+    "inlinecode",
+    "interfacename",
+    "keycap",
+    "link",
+    "literal",
+    "manvolnum",
+    "markup",
+    "methodname",
+    "option",
+    "optional",
+    "package",
+    "parameter",
+    "phrase",
+    "productname",
+    "prompt",
+    "property",
+    "quote",
+    "refentrytitle",
+    "replaceable",
+    "returnvalue",
+    "structfield",
+    "structname",
+    "subscript",
+    "superscript",
+    "symbol",
+    "systemitem",
+    "tag",
+    "token",
+    "trademark",
+    "type",
+    "ulink",
+    "uri",
+    "userinput",
+    "varname",
+    "wordasword",
+    "xref",
+];
 
 /// Strip namespace prefix from XML tag names.
 /// Converts "{http://docbook.org/ns/docbook}title" to "title"
@@ -59,18 +118,6 @@ fn strip_namespace(tag: &str) -> &str {
     }
 }
 
-/// State machine for tracking nested elements during extraction
-#[derive(Debug, Clone, Copy)]
-struct ParsingState {
-    in_info: bool,
-    in_table: bool,
-    in_tgroup: bool,
-    in_thead: bool,
-    in_tbody: bool,
-    in_row: bool,
-    in_list: bool,
-    in_list_item: bool,
-}
 #[cfg_attr(alef, alef(skip))]
 /// DocBook document extractor.
 ///
@@ -88,17 +135,6 @@ impl DocbookExtractor {
         Self
     }
 }
-
-/// Type alias for DocBook parsing results: (content, title, author, date, tables, publisher, copyright)
-type DocBookParseResult = (
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    Vec<Table>,
-    Option<String>,
-    Option<String>,
-);
 
 /// Wrap DocBook content in a synthetic root element if it lacks one.
 ///
@@ -250,6 +286,32 @@ fn resolve_xref_text(linkend: Option<&str>, xreflabel: Option<&str>, xref_titles
     String::new()
 }
 
+/// Elements whose text is metadata, markup for an index or an editor's note, not body text.
+fn is_metadata_element(tag: &str) -> bool {
+    tag.ends_with("info")
+        || matches!(
+            tag,
+            "author"
+                | "authorgroup"
+                | "copyright"
+                | "indexterm"
+                | "keywordset"
+                | "refmeta"
+                | "remark"
+                | "subjectset"
+                | "titleabbrev"
+        )
+}
+
+/// Push the text gathered outside the handled elements as a paragraph.
+fn flush_loose_text(builder: &mut InternalDocumentBuilder, loose: &mut String) {
+    let text = loose.trim();
+    if !text.is_empty() {
+        builder.push_paragraph(text, vec![], None, None);
+    }
+    loose.clear();
+}
+
 /// Build an `InternalDocument` from DocBook XML content.
 fn build_docbook_internal_document(
     content: &str,
@@ -266,12 +328,17 @@ fn build_docbook_internal_document(
     let mut title_extracted = false;
     let mut in_info = false;
     let mut in_table = false;
-    let mut in_tgroup = false;
     let mut in_thead = false;
-    let mut in_tbody = false;
+    let mut table_has_header = false;
+    let mut in_tfoot = false;
     let mut in_row = false;
     let mut current_table: Vec<Vec<String>> = Vec::new();
+    // A `tfoot` may stand before the body it closes, so its rows are appended last.
+    let mut footer_rows: Vec<Vec<String>> = Vec::new();
     let mut current_row: Vec<String> = Vec::new();
+    // Text that no handled element reads, and the number of metadata elements open around it.
+    let mut loose = String::new();
+    let mut metadata_depth: u32 = 0;
     let mut section_depth: u8 = 0;
     let mut title_depth: u8 = 0;
     let mut footnote_counter: u32 = 0;
@@ -296,6 +363,13 @@ fn build_docbook_internal_document(
                     if key == "language" {
                         language_attr = Some(val.to_string());
                     }
+                }
+
+                if !is_inline(tag) {
+                    flush_loose_text(&mut builder, &mut loose);
+                }
+                if is_metadata_element(tag) {
+                    metadata_depth += 1;
                 }
 
                 match tag {
@@ -364,8 +438,8 @@ fn build_docbook_internal_document(
                             builder.push_formula(latex.trim(), None, None);
                         }
                     }
-                    "programlisting" | "screen" => {
-                        let text = extract_element_text(&mut reader, budget)?;
+                    "programlisting" | "screen" | "literallayout" | "synopsis" => {
+                        let text = extract_verbatim_text(&mut reader, budget)?;
                         if !text.is_empty() {
                             builder.push_code(&text, language_attr.as_deref(), None, None);
                         }
@@ -444,22 +518,24 @@ fn build_docbook_internal_document(
                     }
                     "table" | "informaltable" => {
                         in_table = true;
+                        table_has_header = false;
                         current_table.clear();
+                        footer_rows.clear();
                     }
-                    "tgroup" if in_table => {
-                        in_tgroup = true;
-                    }
-                    "thead" if in_tgroup => {
+                    "thead" if in_table => {
                         in_thead = true;
+                        table_has_header = true;
                     }
-                    "tbody" if in_tgroup => {
-                        in_tbody = true;
+                    "tfoot" if in_table => {
+                        in_tfoot = true;
                     }
-                    "row" if (in_thead || in_tbody) && in_tgroup => {
+                    // CALS `row` / `entry` and HTML `tr` / `td` / `th` ~keep
+                    "row" | "tr" if in_table => {
                         in_row = true;
                         current_row.clear();
                     }
-                    "entry" if in_row => {
+                    "entry" | "td" | "th" if in_row => {
+                        table_has_header |= tag == "th" && current_table.is_empty() && !in_tfoot;
                         let text = extract_element_text(&mut reader, budget)?;
                         current_row.push(text);
                     }
@@ -471,6 +547,13 @@ fn build_docbook_internal_document(
                 let name = e.name();
                 let tag_cow = crate::utils::xml_tag_name(name.as_ref());
                 let tag = strip_namespace(&tag_cow);
+
+                if !is_inline(tag) {
+                    flush_loose_text(&mut builder, &mut loose);
+                }
+                if is_metadata_element(tag) {
+                    metadata_depth = metadata_depth.saturating_sub(1);
+                }
 
                 match tag {
                     "info" | "articleinfo" | "bookinfo" | "chapterinfo" => {
@@ -487,39 +570,56 @@ fn build_docbook_internal_document(
                         in_variablelist = false;
                     }
                     "table" | "informaltable" if in_table => {
+                        current_table.append(&mut footer_rows);
                         if !current_table.is_empty() {
-                            builder.push_table_from_cells(&current_table, None, None);
+                            builder.push_table_from_cells_with_header(
+                                &current_table,
+                                table_has_header,
+                                None,
+                                None,
+                                None,
+                            );
                             current_table.clear();
                         }
                         in_table = false;
                     }
-                    "tgroup" if in_tgroup => {
-                        in_tgroup = false;
-                    }
                     "thead" if in_thead => {
                         in_thead = false;
                     }
-                    "tbody" if in_tbody => {
-                        in_tbody = false;
+                    "tfoot" if in_tfoot => {
+                        in_tfoot = false;
                     }
-                    "row" if in_row => {
+                    "row" | "tr" if in_row => {
                         if !current_row.is_empty() {
-                            current_table.push(std::mem::take(&mut current_row));
+                            let rows = if in_tfoot { &mut footer_rows } else { &mut current_table };
+                            rows.push(std::mem::take(&mut current_row));
                         }
                         in_row = false;
                     }
                     _ => {}
                 }
             }
+            Ok(Event::Empty(e)) => {
+                let name = e.name();
+                if !is_inline_name(name.as_ref()) {
+                    flush_loose_text(&mut builder, &mut loose);
+                }
+            }
             Ok(Event::Text(t)) => {
                 let s = std::borrow::Cow::Borrowed(t.as_ref());
                 budget.check_entity(&s)?;
                 budget.account_text(s.trim().len())?;
+                if metadata_depth == 0 {
+                    push_collapsed(&mut loose, &s);
+                }
             }
             Ok(Event::CData(t)) => {
                 let s = std::borrow::Cow::Borrowed(t.as_ref());
                 budget.check_entity(&s)?;
                 budget.account_text(s.trim().len())?;
+                if metadata_depth == 0 {
+                    push_collapsed(&mut loose, &s);
+                }
             }
             Ok(Event::Eof) => break,
             Err(e) => {
@@ -529,41 +629,30 @@ fn build_docbook_internal_document(
         }
     }
 
+    flush_loose_text(&mut builder, &mut loose);
     Ok(builder.build())
 }
 
-/// Single-pass DocBook parser that extracts all content in one document traversal.
-/// Returns: (content, title, author, date, tables, publisher, copyright)
-fn parse_docbook_single_pass(content: &str, plain: bool, budget: &mut SecurityBudget) -> Result<DocBookParseResult> {
-    let mut id_budget = budget.clone();
-    let xref_titles = collect_id_titles(content, &mut id_budget)?;
+/// The document-level metadata of a DocBook source.
+#[derive(Default)]
+struct DocBookMetadata {
+    title: String,
+    author: Option<String>,
+    date: Option<String>,
+    publisher: Option<String>,
+    copyright: Option<String>,
+}
 
+/// Read the metadata alone. Elements whose text belongs to the body are read past, so a title or
+/// author nested in them is not taken for the document's own.
+fn parse_docbook_metadata(content: &str, budget: &mut SecurityBudget) -> Result<DocBookMetadata> {
     let wrapped = ensure_root_element(content);
     let mut reader = EntityReader::from_str(&wrapped);
-    let mut output = String::new();
-    let mut title = String::new();
-    let mut author = Option::None;
-    let mut date = Option::None;
-    let mut publisher = Option::None;
-    let mut copyright = Option::None;
-    let mut tables = Vec::new();
-    let mut table_index = 0;
-
-    let mut state = ParsingState {
-        in_info: false,
-        in_table: false,
-        in_tgroup: false,
-        in_thead: false,
-        in_tbody: false,
-        in_row: false,
-        in_list: false,
-        in_list_item: false,
-    };
-
+    let mut metadata = DocBookMetadata::default();
     let mut title_extracted = false;
-    let mut current_table: Vec<Vec<String>> = Vec::new();
-    let mut current_row: Vec<String> = Vec::new();
-    let mut list_type = "";
+    let mut in_info = false;
+    let mut in_table = false;
+    let mut in_list = false;
     let mut in_variablelist = false;
 
     loop {
@@ -575,205 +664,50 @@ fn parse_docbook_single_pass(content: &str, plain: bool, budget: &mut SecurityBu
                 let tag_cow = crate::utils::xml_tag_name(name.as_ref());
                 let tag = strip_namespace(&tag_cow);
 
-                let mut language_attr: Option<String> = None;
                 for attr in e.attributes().flatten() {
                     let key = std::borrow::Cow::Borrowed(attr.key.as_ref());
                     let val = std::borrow::Cow::Borrowed(attr.value.as_ref());
                     budget.check_attr(&key, &val)?;
-                    if key == "language" {
-                        language_attr = Some(val.to_string());
-                    }
                 }
 
+                let non_empty = |text: String| (!text.is_empty()).then_some(text);
                 match tag {
-                    "info" | "articleinfo" | "bookinfo" | "chapterinfo" => {
-                        state.in_info = true;
-                    }
-                    "title" if !title_extracted && state.in_info => {
-                        title = extract_element_text(&mut reader, budget)?;
-                        title_extracted = true;
-                    }
+                    "info" | "articleinfo" | "bookinfo" | "chapterinfo" => in_info = true,
+                    "itemizedlist" | "orderedlist" => in_list = true,
+                    "variablelist" => in_variablelist = true,
+                    "table" | "informaltable" => in_table = true,
                     "title" if !title_extracted => {
-                        title = extract_element_text(&mut reader, budget)?;
+                        metadata.title = extract_element_text(&mut reader, budget)?;
                         title_extracted = true;
                     }
-                    "title" if title_extracted => {
-                        let section_title = extract_element_text(&mut reader, budget)?;
-                        if !section_title.is_empty() {
-                            if !plain {
-                                output.push_str("## ");
-                            }
-                            output.push_str(&section_title);
-                            output.push_str("\n\n");
-                        }
+                    "author" | "personname" if in_info && metadata.author.is_none() => {
+                        metadata.author = Some(extract_element_text(&mut reader, budget)?);
                     }
-                    "author" | "personname" if state.in_info && author.is_none() => {
-                        author = Some(extract_element_text(&mut reader, budget)?);
+                    "date" if in_info && metadata.date.is_none() => {
+                        metadata.date = non_empty(extract_element_text(&mut reader, budget)?);
                     }
-                    "date" if state.in_info && date.is_none() => {
-                        let date_text = extract_element_text(&mut reader, budget)?;
-                        if !date_text.is_empty() {
-                            date = Some(date_text);
-                        }
+                    "publishername" | "publisher" if in_info && metadata.publisher.is_none() => {
+                        metadata.publisher = non_empty(extract_element_text(&mut reader, budget)?);
                     }
-                    "publishername" if state.in_info && publisher.is_none() => {
-                        let pub_text = extract_element_text(&mut reader, budget)?;
-                        if !pub_text.is_empty() {
-                            publisher = Some(pub_text);
-                        }
+                    "copyright" if in_info && metadata.copyright.is_none() => {
+                        metadata.copyright = non_empty(extract_element_text(&mut reader, budget)?);
                     }
-                    "publisher" if state.in_info && publisher.is_none() => {
-                        let pub_text = extract_element_text(&mut reader, budget)?;
-                        if !pub_text.is_empty() {
-                            publisher = Some(pub_text);
-                        }
+                    "title" | "para" | "simpara" | "programlisting" | "screen" | "literallayout" | "synopsis"
+                    | "blockquote" | "note" | "warning" | "tip" | "caution" | "important" | "footnote" => {
+                        extract_element_text(&mut reader, budget)?;
                     }
-                    "copyright" if state.in_info && copyright.is_none() => {
-                        let cr_text = extract_element_text(&mut reader, budget)?;
-                        if !cr_text.is_empty() {
-                            copyright = Some(cr_text);
-                        }
+                    "figure" => {
+                        extract_figure_with_caption(&mut reader, budget)?;
                     }
-
-                    "para" | "simpara" => {
-                        let para_text = extract_element_text_with_inline(&mut reader, plain, budget, &xref_titles)?;
-                        if !para_text.is_empty() {
-                            output.push_str(&para_text);
-                            output.push_str("\n\n");
-                        }
-                    }
-
-                    "programlisting" | "screen" => {
-                        let code_text = extract_element_text(&mut reader, budget)?;
-                        if !code_text.is_empty() {
-                            if !plain {
-                                output.push_str("```");
-                                if let Some(lang) = language_attr.as_deref() {
-                                    output.push_str(lang);
-                                }
-                                output.push('\n');
-                            }
-                            output.push_str(&code_text);
-                            if !plain {
-                                output.push_str("\n```");
-                            }
-                            output.push_str("\n\n");
-                        }
-                    }
-
-                    "itemizedlist" => {
-                        state.in_list = true;
-                        list_type = "itemized";
-                    }
-                    "orderedlist" => {
-                        state.in_list = true;
-                        list_type = "ordered";
-                    }
-                    "listitem" if state.in_list => {
-                        state.in_list_item = true;
-                        if !plain {
-                            let prefix = if list_type == "ordered" { "1. " } else { "- " };
-                            output.push_str(prefix);
-                        }
-                        let item_text = extract_element_text(&mut reader, budget)?;
-                        if !item_text.is_empty() {
-                            output.push_str(&item_text);
-                        }
-                        output.push('\n');
-                        state.in_list_item = false;
-                    }
-                    "variablelist" => {
-                        in_variablelist = true;
+                    "listitem" if in_list || in_variablelist => {
+                        extract_element_text(&mut reader, budget)?;
                     }
                     "term" if in_variablelist => {
-                        let term_text = extract_element_text(&mut reader, budget)?;
-                        if !term_text.is_empty() {
-                            if !plain {
-                                output.push_str("**");
-                                output.push_str(&term_text);
-                                output.push_str("**: ");
-                            } else {
-                                output.push_str(&term_text);
-                                output.push_str(": ");
-                            }
-                        }
+                        extract_element_text(&mut reader, budget)?;
                     }
-                    "listitem" if in_variablelist => {
-                        let def_text = extract_element_text(&mut reader, budget)?;
-                        if !def_text.is_empty() {
-                            output.push_str(&def_text);
-                        }
-                        output.push_str("\n\n");
+                    "entry" | "td" | "th" if in_table => {
+                        extract_element_text(&mut reader, budget)?;
                     }
-
-                    "blockquote" => {
-                        if !plain {
-                            output.push_str("> ");
-                        }
-                        let quote_text = extract_element_text(&mut reader, budget)?;
-                        if !quote_text.is_empty() {
-                            output.push_str(&quote_text);
-                        }
-                        output.push_str("\n\n");
-                    }
-
-                    "note" | "warning" | "tip" | "caution" | "important" => {
-                        let admonition_type = tag.to_string();
-                        let admonition_text = extract_element_text(&mut reader, budget)?;
-                        if !admonition_text.is_empty() {
-                            if !plain {
-                                let label = admonition_type[..1].to_uppercase() + &admonition_type[1..];
-                                output.push_str(&format!("**{}:** ", label));
-                            }
-                            output.push_str(&admonition_text);
-                            output.push_str("\n\n");
-                        }
-                    }
-
-                    "figure" => {
-                        let figure_text = extract_figure_with_caption(&mut reader, budget)?;
-                        if !figure_text.is_empty() {
-                            if !plain {
-                                output.push_str("**Figure:** ");
-                            } else {
-                                output.push_str("Figure: ");
-                            }
-                            output.push_str(&figure_text);
-                            output.push_str("\n\n");
-                        }
-                    }
-
-                    "footnote" => {
-                        output.push('[');
-                        let footnote_text = extract_element_text(&mut reader, budget)?;
-                        if !footnote_text.is_empty() {
-                            output.push_str(&footnote_text);
-                        }
-                        output.push(']');
-                    }
-
-                    "table" | "informaltable" => {
-                        state.in_table = true;
-                        current_table.clear();
-                    }
-                    "tgroup" if state.in_table => {
-                        state.in_tgroup = true;
-                    }
-                    "thead" if state.in_tgroup => {
-                        state.in_thead = true;
-                    }
-                    "tbody" if state.in_tgroup => {
-                        state.in_tbody = true;
-                    }
-                    "row" if (state.in_thead || state.in_tbody) && state.in_tgroup => {
-                        state.in_row = true;
-                        current_row.clear();
-                    }
-                    "entry" if state.in_row => {
-                        let entry_text = extract_element_text(&mut reader, budget)?;
-                        current_row.push(entry_text);
-                    }
-
                     _ => {}
                 }
             }
@@ -781,53 +715,11 @@ fn parse_docbook_single_pass(content: &str, plain: bool, budget: &mut SecurityBu
                 budget.leave();
                 let name = e.name();
                 let tag_cow = crate::utils::xml_tag_name(name.as_ref());
-                let tag = strip_namespace(&tag_cow);
-
-                match tag {
-                    "info" | "articleinfo" | "bookinfo" | "chapterinfo" => {
-                        state.in_info = false;
-                    }
-                    "itemizedlist" | "orderedlist" if state.in_list => {
-                        output.push('\n');
-                        state.in_list = false;
-                    }
-                    "variablelist" if in_variablelist => {
-                        in_variablelist = false;
-                    }
-                    "table" | "informaltable" if state.in_table => {
-                        if !current_table.is_empty() {
-                            let markdown = cells_to_markdown(&current_table);
-                            if plain {
-                                output.push_str(&cells_to_text(&current_table));
-                            } else {
-                                output.push_str(&markdown);
-                            }
-                            output.push('\n');
-                            tables.push(Table {
-                                cells: std::mem::take(&mut current_table),
-                                page_number: table_index + 1,
-                                bounding_box: None,
-                                ..Default::default()
-                            });
-                            table_index += 1;
-                        }
-                        state.in_table = false;
-                    }
-                    "tgroup" if state.in_tgroup => {
-                        state.in_tgroup = false;
-                    }
-                    "thead" if state.in_thead => {
-                        state.in_thead = false;
-                    }
-                    "tbody" if state.in_tbody => {
-                        state.in_tbody = false;
-                    }
-                    "row" if state.in_row => {
-                        if !current_row.is_empty() {
-                            current_table.push(std::mem::take(&mut current_row));
-                        }
-                        state.in_row = false;
-                    }
+                match strip_namespace(&tag_cow) {
+                    "info" | "articleinfo" | "bookinfo" | "chapterinfo" => in_info = false,
+                    "itemizedlist" | "orderedlist" => in_list = false,
+                    "variablelist" => in_variablelist = false,
+                    "table" | "informaltable" => in_table = false,
                     _ => {}
                 }
             }
@@ -849,202 +741,7 @@ fn parse_docbook_single_pass(content: &str, plain: bool, budget: &mut SecurityBu
         }
     }
 
-    let mut final_output = output;
-    if !title.is_empty() {
-        final_output = format!("{}\n\n{}", title, final_output);
-    }
-
-    Ok((
-        final_output.trim().to_string(),
-        title,
-        author,
-        date,
-        tables,
-        publisher,
-        copyright,
-    ))
-}
-
-/// Extract text content with inline formatting from a DocBook element.
-/// Handles `<emphasis>`, `<emphasis role="bold">`, `<literal>`, `<command>`,
-/// `<link>`, and `<ulink>` elements.
-fn extract_element_text_with_inline(
-    reader: &mut EntityReader<'_>,
-    plain: bool,
-    budget: &mut SecurityBudget,
-    xref_titles: &HashMap<String, String>,
-) -> Result<String> {
-    let mut text = String::new();
-    let mut depth = 0;
-    let mut emphasis_bold_stack: Vec<bool> = Vec::new();
-
-    loop {
-        budget.step()?;
-        match reader.read_event() {
-            Ok(Event::Start(e)) => {
-                budget.enter()?;
-                let name = e.name();
-                let tag_cow = crate::utils::xml_tag_name(name.as_ref());
-                let tag = strip_namespace(&tag_cow);
-
-                if !plain {
-                    match tag {
-                        "emphasis" => {
-                            let mut is_bold = false;
-                            for attr in e.attributes().flatten() {
-                                let attr_name = std::borrow::Cow::Borrowed(attr.key.as_ref());
-                                let val = std::borrow::Cow::Borrowed(attr.value.as_ref());
-                                budget.check_attr(&attr_name, &val)?;
-                                if attr_name == "role" && (val == "bold" || val == "strong") {
-                                    is_bold = true;
-                                }
-                            }
-                            emphasis_bold_stack.push(is_bold);
-                            if is_bold {
-                                text.push_str("**");
-                            } else {
-                                text.push('*');
-                            }
-                        }
-                        "literal" | "command" => {
-                            for attr in e.attributes().flatten() {
-                                let key = std::borrow::Cow::Borrowed(attr.key.as_ref());
-                                let val = std::borrow::Cow::Borrowed(attr.value.as_ref());
-                                budget.check_attr(&key, &val)?;
-                            }
-                            text.push('`');
-                        }
-                        "link" | "ulink" => {
-                            for attr in e.attributes().flatten() {
-                                let key = std::borrow::Cow::Borrowed(attr.key.as_ref());
-                                let val = std::borrow::Cow::Borrowed(attr.value.as_ref());
-                                budget.check_attr(&key, &val)?;
-                            }
-                            text.push('[');
-                        }
-                        _ => {
-                            for attr in e.attributes().flatten() {
-                                let key = std::borrow::Cow::Borrowed(attr.key.as_ref());
-                                let val = std::borrow::Cow::Borrowed(attr.value.as_ref());
-                                budget.check_attr(&key, &val)?;
-                            }
-                        }
-                    }
-                } else {
-                    for attr in e.attributes().flatten() {
-                        let key = std::borrow::Cow::Borrowed(attr.key.as_ref());
-                        let val = std::borrow::Cow::Borrowed(attr.value.as_ref());
-                        budget.check_attr(&key, &val)?;
-                    }
-                }
-                depth += 1;
-            }
-            Ok(Event::End(e)) => {
-                if depth == 0 {
-                    break;
-                }
-                budget.leave();
-                let name = e.name();
-                let tag_cow = crate::utils::xml_tag_name(name.as_ref());
-                let tag = strip_namespace(&tag_cow);
-
-                if !plain {
-                    match tag {
-                        "emphasis" => {
-                            let is_bold = emphasis_bold_stack.pop().unwrap_or(false);
-                            if is_bold {
-                                text.push_str("**");
-                            } else {
-                                text.push('*');
-                            }
-                        }
-                        "literal" | "command" => {
-                            text.push('`');
-                        }
-                        "link" | "ulink" => {
-                            text.push(']');
-                        }
-                        _ => {}
-                    }
-                }
-                depth -= 1;
-            }
-            Ok(Event::Empty(e)) => {
-                budget.enter()?;
-                let name = e.name();
-                let tag_cow = crate::utils::xml_tag_name(name.as_ref());
-                let tag = strip_namespace(&tag_cow);
-
-                let mut linkend: Option<String> = None;
-                let mut xreflabel: Option<String> = None;
-                for attr in e.attributes().flatten() {
-                    let key = std::borrow::Cow::Borrowed(attr.key.as_ref());
-                    let val = std::borrow::Cow::Borrowed(attr.value.as_ref());
-                    budget.check_attr(&key, &val)?;
-                    if key == "linkend" {
-                        linkend = Some(val.to_string());
-                    } else if key == "xreflabel" {
-                        xreflabel = Some(val.to_string());
-                    }
-                }
-
-                if tag == "xref" || tag == "link" {
-                    let resolved = resolve_xref_text(linkend.as_deref(), xreflabel.as_deref(), xref_titles);
-                    if !resolved.is_empty() {
-                        budget.account_text(resolved.len())?;
-                        if !text.is_empty() && !text.ends_with(' ') && !text.ends_with('\n') {
-                            text.push(' ');
-                        }
-                        if !plain && tag == "link" {
-                            text.push('[');
-                            text.push_str(&resolved);
-                            text.push(']');
-                        } else {
-                            text.push_str(&resolved);
-                        }
-                    }
-                }
-                budget.leave();
-            }
-            Ok(Event::Text(t)) => {
-                let decoded = std::borrow::Cow::Borrowed(t.as_ref());
-                budget.check_entity(&decoded)?;
-                let trimmed = decoded.trim();
-                if !trimmed.is_empty() {
-                    budget.account_text(trimmed.len())?;
-                    if !text.is_empty()
-                        && !text.ends_with(' ')
-                        && !text.ends_with('\n')
-                        && !text.ends_with('*')
-                        && !text.ends_with('`')
-                        && !text.ends_with('[')
-                    {
-                        text.push(' ');
-                    }
-                    text.push_str(trimmed);
-                }
-            }
-            Ok(Event::CData(t)) => {
-                let decoded_str = t.as_ref();
-                budget.check_entity(decoded_str)?;
-                let trimmed = decoded_str.trim();
-                if !trimmed.is_empty() {
-                    budget.account_text(trimmed.len())?;
-                    if !text.is_empty() {
-                        text.push(' ');
-                    }
-                    text.push_str(trimmed);
-                }
-            }
-            Ok(Event::Eof) => break,
-            Err(e) => {
-                return Err(crate::error::XbergError::parsing(format!("XML parsing error: {}", e)));
-            }
-            _ => {}
-        }
-    }
-
-    Ok(text.trim().to_string())
+    Ok(metadata)
 }
 
 /// Extract figure element, capturing the `<title>` as the caption.
@@ -1152,6 +849,10 @@ fn extract_para_with_annotations(
                 let name = e.name();
                 let tag_cow = crate::utils::xml_tag_name(name.as_ref());
                 let tag = strip_namespace(&tag_cow);
+                // A nested block (a list in the paragraph) is set apart from the text before it ~keep
+                if !is_inline(tag) {
+                    push_collapsed(&mut text, " ");
+                }
 
                 match tag {
                     // A paragraph carries its equations inline. The formula
@@ -1235,22 +936,28 @@ fn extract_para_with_annotations(
                     }
                 }
             }
-            Ok(Event::End(_)) => {
+            Ok(Event::End(e)) => {
+                // The caller entered the element this end tag closes.
+                budget.leave();
                 if depth == 0 {
                     break;
                 }
-                budget.leave();
+                if !is_inline_name(e.name().as_ref()) {
+                    push_collapsed(&mut text, " ");
+                }
 
                 if let Some(&(kind, open_depth, start, ref href)) = inline_stack.last()
                     && open_depth == depth
                 {
-                    let end = text.len() as u32;
-                    let actual_start = if (start as usize) < text.len() {
-                        let span = &text[start as usize..end as usize];
-                        let trimmed = span.trim_start();
-                        end - trimmed.len() as u32
+                    let text_end = text.len() as u32;
+                    // The span without the whitespace around it ~keep
+                    let (actual_start, end) = if (start as usize) < text.len() {
+                        let span = &text[start as usize..text_end as usize];
+                        let leading = (span.len() - span.trim_start().len()) as u32;
+                        let trailing = (span.len() - span.trim_end().len()) as u32;
+                        (start + leading, text_end.saturating_sub(trailing).max(start + leading))
                     } else {
-                        start
+                        (start, text_end)
                     };
                     if end > actual_start {
                         let href_clone = href.clone();
@@ -1300,9 +1007,6 @@ fn extract_para_with_annotations(
                     let resolved = resolve_xref_text(linkend.as_deref(), xreflabel.as_deref(), xref_titles);
                     if !resolved.is_empty() {
                         budget.account_text(resolved.len())?;
-                        if !text.is_empty() && !text.ends_with(' ') && !text.ends_with('\n') {
-                            text.push(' ');
-                        }
                         let start = text.len() as u32;
                         text.push_str(&resolved);
                         let end = text.len() as u32;
@@ -1312,19 +1016,16 @@ fn extract_para_with_annotations(
                         }
                     }
                 }
+                if !is_inline(tag) {
+                    push_collapsed(&mut text, " ");
+                }
                 budget.leave();
             }
             Ok(Event::Text(t)) => {
                 let decoded = std::borrow::Cow::Borrowed(t.as_ref());
                 budget.check_entity(&decoded)?;
-                let trimmed = decoded.trim();
-                if !trimmed.is_empty() {
-                    budget.account_text(trimmed.len())?;
-                    if !text.is_empty() && !text.ends_with(' ') && !text.ends_with('\n') {
-                        text.push(' ');
-                    }
-                    text.push_str(trimmed);
-                }
+                budget.account_text(decoded.trim().len())?;
+                push_collapsed(&mut text, &decoded);
             }
             Ok(Event::CData(t)) => {
                 let decoded_str = t.as_ref();
@@ -1332,9 +1033,7 @@ fn extract_para_with_annotations(
                 let trimmed = decoded_str.trim();
                 if !trimmed.is_empty() {
                     budget.account_text(trimmed.len())?;
-                    if !text.is_empty() {
-                        text.push(' ');
-                    }
+                    push_collapsed(&mut text, " ");
                     text.push_str(trimmed);
                 }
             }
@@ -1352,19 +1051,34 @@ fn extract_para_with_annotations(
 /// Extract text content from a DocBook element and its children.
 /// Used for extracting nested content within elements.
 fn extract_element_text(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<String> {
-    extract_text_parts(reader, budget, false).map(|(_, text)| text)
+    extract_text_parts(reader, budget, false, false).map(|(_, text)| text)
+}
+
+/// Like [`extract_element_text`], for preformatted text, whose white space is kept.
+fn extract_verbatim_text(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<String> {
+    extract_text_parts(reader, budget, false, true).map(|(_, text)| text)
+}
+
+fn is_inline(tag: &str) -> bool {
+    INLINE_ELEMENTS.contains(&tag)
+}
+
+/// [`is_inline`] of a tag name as written, with its namespace prefix.
+fn is_inline_name(name: &str) -> bool {
+    is_inline(strip_namespace(&crate::utils::xml_tag_name(name)))
 }
 
 /// Like [`extract_element_text`], but the text of a `<title>` child is returned apart, as
 /// `(title, text)`: an admonition's title is not part of its body.
 fn extract_text_and_title(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<(String, String)> {
-    extract_text_parts(reader, budget, true)
+    extract_text_parts(reader, budget, true, false)
 }
 
 fn extract_text_parts(
     reader: &mut EntityReader<'_>,
     budget: &mut SecurityBudget,
     split_title: bool,
+    verbatim: bool,
 ) -> Result<(String, String)> {
     let mut text = String::new();
     let mut title = String::new();
@@ -1386,12 +1100,22 @@ fn extract_text_parts(
                     in_title = strip_namespace(&crate::utils::xml_tag_name(name.as_ref())) == "title";
                 }
                 depth += 1;
+                if !verbatim && !is_inline_name(e.name().as_ref()) {
+                    push_collapsed(if in_title { &mut title } else { &mut text }, " ");
+                }
             }
-            Ok(Event::End(_)) => {
+            Ok(Event::Empty(e)) if !verbatim && !is_inline_name(e.name().as_ref()) => {
+                push_collapsed(if in_title { &mut title } else { &mut text }, " ");
+            }
+            Ok(Event::End(e)) => {
+                // The caller entered the element this end tag closes.
+                budget.leave();
                 if depth == 0 {
                     break;
                 }
-                budget.leave();
+                if !verbatim && !is_inline_name(e.name().as_ref()) {
+                    push_collapsed(if in_title { &mut title } else { &mut text }, " ");
+                }
                 depth -= 1;
                 if depth == 0 {
                     in_title = false;
@@ -1400,14 +1124,12 @@ fn extract_text_parts(
             Ok(Event::Text(t)) => {
                 let decoded = std::borrow::Cow::Borrowed(t.as_ref());
                 budget.check_entity(&decoded)?;
-                let trimmed = decoded.trim();
-                if !trimmed.is_empty() {
-                    budget.account_text(trimmed.len())?;
-                    let text = if in_title { &mut title } else { &mut text };
-                    if !text.is_empty() && !text.ends_with(' ') && !text.ends_with('\n') {
-                        text.push(' ');
-                    }
-                    text.push_str(trimmed);
+                budget.account_text(decoded.trim().len())?;
+                let text = if in_title { &mut title } else { &mut text };
+                if verbatim {
+                    text.push_str(&decoded);
+                } else {
+                    push_collapsed(text, &decoded);
                 }
             }
             Ok(Event::CData(t)) => {
@@ -1417,10 +1139,12 @@ fn extract_text_parts(
                 if !trimmed.is_empty() {
                     budget.account_text(trimmed.len())?;
                     let text = if in_title { &mut title } else { &mut text };
-                    if !text.is_empty() {
-                        text.push(' ');
+                    if verbatim {
+                        text.push_str(decoded_str);
+                    } else {
+                        push_collapsed(text, " ");
+                        text.push_str(trimmed);
                     }
-                    text.push_str(trimmed);
                 }
             }
             Ok(Event::Eof) => break,
@@ -1460,8 +1184,8 @@ impl InternalDocumentExtractor for DocbookExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -1479,8 +1203,15 @@ impl InternalDocumentExtractor for DocbookExtractor {
         };
 
         let mut budget = SecurityBudget::from_config(config);
-        let (_extracted_content, title, author, date, _tables, publisher, copyright) =
-            parse_docbook_single_pass(&docbook_content, true, &mut budget)?;
+        // Both traversals read the same source, so each gets the whole budget rather than the
+        // second paying for the first. ~keep
+        let DocBookMetadata {
+            title,
+            author,
+            date,
+            publisher,
+            copyright,
+        } = parse_docbook_metadata(&docbook_content, &mut budget.clone())?;
 
         let mut metadata = Metadata::default();
         let mut subject_parts = Vec::new();
@@ -1499,19 +1230,21 @@ impl InternalDocumentExtractor for DocbookExtractor {
         }
 
         if let Some(date_val) = date {
-            metadata.created_at = Some(date_val);
+            crate::extractors::frontmatter_utils::set_created_date(&mut metadata, &date_val);
         }
 
         if let Some(pub_val) = publisher {
-            metadata
-                .additional
-                .insert(std::borrow::Cow::Borrowed("publisher"), serde_json::json!(pub_val));
+            metadata.additional.insert(
+                std::borrow::Cow::Borrowed(crate::types::metadata_keys::PUBLISHER),
+                serde_json::json!(pub_val),
+            );
         }
 
         if let Some(cr_val) = copyright {
-            metadata
-                .additional
-                .insert(std::borrow::Cow::Borrowed("copyright"), serde_json::json!(cr_val));
+            metadata.additional.insert(
+                std::borrow::Cow::Borrowed(crate::types::metadata_keys::COPYRIGHT),
+                serde_json::json!(cr_val),
+            );
         }
 
         let inject_placeholders = config
@@ -1519,8 +1252,7 @@ impl InternalDocumentExtractor for DocbookExtractor {
             .as_ref()
             .map(|img| img.inject_placeholders)
             .unwrap_or(true);
-        let mut budget2 = SecurityBudget::from_config(config);
-        let mut doc = build_docbook_internal_document(&docbook_content, inject_placeholders, &mut budget2)?;
+        let mut doc = build_docbook_internal_document(&docbook_content, inject_placeholders, &mut budget)?;
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
 
@@ -1541,7 +1273,7 @@ impl InternalDocumentExtractor for DocbookExtractor {
         tracing::instrument(
             skip(self, path, config),
             fields(
-                extractor.name = self.name(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
             )
         )
     )]
@@ -1549,8 +1281,12 @@ impl InternalDocumentExtractor for DocbookExtractor {
         crate::core::path_resolver::extract_file_with_image_resolution(self, path, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/docbook+xml", "text/docbook"]
+        &["application/docbook+xml"]
     }
 
     fn priority(&self) -> i32 {
@@ -1573,16 +1309,80 @@ mod tests {
     #[test]
     fn test_docbook_extractor_supported_mime_types() {
         let extractor = DocbookExtractor::new();
-        let mime_types = extractor.supported_mime_types();
-        assert_eq!(mime_types.len(), 2);
-        assert!(mime_types.contains(&"application/docbook+xml"));
-        assert!(mime_types.contains(&"text/docbook"));
+        assert_eq!(extractor.supported_mime_types(), &["application/docbook+xml"]);
     }
 
     #[test]
     fn test_docbook_extractor_priority() {
         let extractor = DocbookExtractor::new();
         assert_eq!(extractor.priority(), 50);
+    }
+
+    #[test]
+    fn should_not_count_sibling_elements_as_nesting() {
+        const ELEMENTS: usize = 1100;
+        assert!(ELEMENTS > crate::extractors::security::SecurityLimits::default().max_nesting_depth);
+
+        for (element, prefix) in [("para", "Paragraph"), ("title", "Title")] {
+            let mut docbook = String::from("<article>");
+            for index in 0..ELEMENTS {
+                docbook.push_str(&format!("<{element}>{prefix} {index}</{element}>"));
+            }
+            docbook.push_str("</article>");
+
+            let mut budget = SecurityBudget::with_defaults();
+            let document = build_docbook_internal_document(&docbook, false, &mut budget)
+                .unwrap_or_else(|error| panic!("{ELEMENTS} sibling <{element}> elements: {error}"));
+
+            let texts: Vec<&str> = document.elements.iter().map(|e| e.text.as_str()).collect();
+            let expected: Vec<String> = (0..ELEMENTS).map(|index| format!("{prefix} {index}")).collect();
+            assert_eq!(texts, expected, "<{element}>");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_report_the_info_date_as_rfc3339() {
+        let docbook = "<article><info><date>2024-03-05</date></info><para>a</para></article>";
+
+        let document = DocbookExtractor::new()
+            .extract_content(
+                docbook.as_bytes(),
+                "application/docbook+xml",
+                &ExtractionConfig::default(),
+            )
+            .await
+            .expect("extraction should succeed");
+
+        assert_eq!(document.metadata.created_at.as_deref(), Some("2024-03-05T00:00:00Z"));
+    }
+
+    fn docbook_markdown(docbook: &str, inject_placeholders: bool) -> String {
+        let mut budget = SecurityBudget::with_defaults();
+        let doc = build_docbook_internal_document(docbook, inject_placeholders, &mut budget).expect("Parse failed");
+        crate::rendering::render_markdown(&doc)
+    }
+
+    #[test]
+    fn should_report_a_header_row_only_for_tables_with_a_thead() {
+        let docbook = "<article>\
+            <table><tgroup cols=\"1\"><thead><row><entry>a</entry></row></thead>\
+            <tbody><row><entry>1</entry></row></tbody></tgroup></table>\
+            <informaltable><tgroup cols=\"1\"><tbody><row><entry>b</entry></row></tbody></tgroup></informaltable>\
+            </article>";
+        let mut budget = SecurityBudget::with_defaults();
+        let document = build_docbook_internal_document(docbook, false, &mut budget).expect("Parse failed");
+
+        let headers: Vec<bool> = document.tables.iter().map(|table| table.has_header).collect();
+
+        assert_eq!(headers, [true, false]);
+    }
+
+    #[test]
+    fn should_not_take_a_title_from_a_note_as_the_document_title() {
+        let docbook = r#"<article><note><title>Aside</title><para>a</para></note><title>Real</title></article>"#;
+        let mut budget = SecurityBudget::with_defaults();
+        let metadata = parse_docbook_metadata(docbook, &mut budget).expect("Parse failed");
+        assert_eq!(metadata.title, "Real");
     }
 
     #[test]
@@ -1596,10 +1396,9 @@ mod tests {
 </article>"#;
 
         let mut budget = SecurityBudget::with_defaults();
-        let (content, title, _, _, _, _, _) =
-            parse_docbook_single_pass(docbook, false, &mut budget).expect("Parse failed");
-        assert_eq!(title, "Test Article");
-        assert!(content.contains("Test content"));
+        let metadata = parse_docbook_metadata(docbook, &mut budget).expect("Parse failed");
+        assert_eq!(metadata.title, "Test Article");
+        assert!(docbook_markdown(docbook, false).contains("Test content."));
     }
 
     #[test]
@@ -1625,11 +1424,9 @@ mod tests {
 </article>"#;
 
         let mut budget = SecurityBudget::with_defaults();
-        let (_, _, _, _, tables, _, _) =
-            parse_docbook_single_pass(docbook, false, &mut budget).expect("Table extraction failed");
-        assert_eq!(tables.len(), 1);
-        assert_eq!(tables[0].cells.len(), 2);
-        assert_eq!(tables[0].cells[0], vec!["Col1", "Col2"]);
+        let doc = build_docbook_internal_document(docbook, false, &mut budget).expect("Table extraction failed");
+        assert_eq!(doc.tables.len(), 1);
+        assert_eq!(doc.tables[0].cells, vec![vec!["Col1", "Col2"], vec!["Data1", "Data2"]]);
     }
 
     #[test]
@@ -1641,12 +1438,17 @@ mod tests {
   <para>Use <literal>code_here</literal> and <command>ls -la</command> commands.</para>
 </article>"#;
 
-        let mut budget = SecurityBudget::with_defaults();
-        let (content, _, _, _, _, _, _) = parse_docbook_single_pass(docbook, false, &mut budget).expect("Parse failed");
-        assert!(content.contains("*italic*"), "expected italic markup, got: {content}");
-        assert!(content.contains("**bold**"), "expected bold markup, got: {content}");
-        assert!(content.contains("`code_here`"), "expected code markup, got: {content}");
-        assert!(content.contains("`ls -la`"), "expected command markup, got: {content}");
+        let markdown = docbook_markdown(docbook, false);
+        assert!(markdown.contains("*italic*"), "expected italic markup, got: {markdown}");
+        assert!(markdown.contains("**bold**"), "expected bold markup, got: {markdown}");
+        assert!(
+            markdown.contains("`code_here`"),
+            "expected code markup, got: {markdown}"
+        );
+        assert!(
+            markdown.contains("`ls -la`"),
+            "expected command markup, got: {markdown}"
+        );
     }
 
     #[test]
@@ -1659,17 +1461,15 @@ mod tests {
   <tip><para>This is a tip.</para></tip>
 </article>"#;
 
-        let mut budget = SecurityBudget::with_defaults();
-        let (content, _, _, _, _, _, _) = parse_docbook_single_pass(docbook, false, &mut budget).expect("Parse failed");
-        assert!(
-            content.contains("**Note:**"),
-            "expected note admonition, got: {content}"
-        );
-        assert!(
-            content.contains("**Warning:**"),
-            "expected warning admonition, got: {content}"
-        );
-        assert!(content.contains("**Tip:**"), "expected tip admonition, got: {content}");
+        let markdown = docbook_markdown(docbook, false);
+        for (kind, body) in [
+            ("NOTE", "This is a note."),
+            ("WARNING", "This is a warning."),
+            ("TIP", "This is a tip."),
+        ] {
+            let expected = format!("> [!{kind}]\n> {body}");
+            assert!(markdown.contains(&expected), "expected {expected:?}, got: {markdown}");
+        }
     }
 
     #[test]
@@ -1712,11 +1512,11 @@ mod tests {
 </article>"#;
 
         let mut budget = SecurityBudget::with_defaults();
-        let (_, _, _, _, _, publisher, copyright) =
-            parse_docbook_single_pass(docbook, false, &mut budget).expect("Parse failed");
-        assert_eq!(publisher, Some("O'Reilly Media".to_string()));
-        assert!(copyright.is_some());
-        assert!(copyright.unwrap().contains("2024"));
+        let metadata = parse_docbook_metadata(docbook, &mut budget).expect("Parse failed");
+        assert_eq!(metadata.title, "Test Article");
+        assert_eq!(metadata.author, Some("John Doe".to_string()));
+        assert_eq!(metadata.publisher, Some("O'Reilly Media".to_string()));
+        assert_eq!(metadata.copyright, Some("2024 John Doe".to_string()));
     }
 
     #[test]
@@ -1730,11 +1530,10 @@ mod tests {
   </figure>
 </article>"#;
 
-        let mut budget = SecurityBudget::with_defaults();
-        let (content, _, _, _, _, _, _) = parse_docbook_single_pass(docbook, false, &mut budget).expect("Parse failed");
+        let markdown = docbook_markdown(docbook, true);
         assert!(
-            content.contains("Architecture Diagram"),
-            "expected figure caption, got: {content}"
+            markdown.contains("Architecture Diagram"),
+            "expected figure caption, got: {markdown}"
         );
     }
 
@@ -1859,9 +1658,11 @@ mod tests {
   <para>Visit <ulink url="http://example.com">the site</ulink> for details.</para>
 </article>"#;
 
-        let mut budget = SecurityBudget::with_defaults();
-        let (content, _, _, _, _, _, _) = parse_docbook_single_pass(docbook, false, &mut budget).expect("Parse failed");
-        assert!(content.contains("[the site]"), "expected link markup, got: {content}");
+        let markdown = docbook_markdown(docbook, false);
+        assert!(
+            markdown.contains("[the site](http://example.com)"),
+            "expected link markup, got: {markdown}"
+        );
     }
 
     #[test]
@@ -1893,5 +1694,51 @@ mod tests {
             !has_figure,
             "expected no figure placeholder with inject_placeholders=false"
         );
+    }
+
+    #[test]
+    fn should_not_put_spaces_around_inline_elements() {
+        let docbook = "<article><para>H<subscript>2</subscript>O is <emphasis>un</emphasis>wet \
+                       (<literal>x</literal>).</para><itemizedlist><listitem><para>a<literal>b</literal></para>\
+                       <para>c</para></listitem></itemizedlist></article>";
+        let mut budget = SecurityBudget::with_defaults();
+        let document = build_docbook_internal_document(docbook, true, &mut budget).expect("parse");
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        let texts: Vec<&str> = texts.into_iter().filter(|text| !text.is_empty()).collect();
+        assert_eq!(texts, ["H2O is unwet (x).", "ab c"]);
+        let subscript = &document.elements[0].annotations[0];
+        assert_eq!((subscript.start, subscript.end), (1, 2));
+    }
+
+    #[test]
+    fn should_keep_the_text_of_elements_without_a_handler() {
+        let docbook = "<article><articleinfo><subtitle>meta</subtitle></articleinfo>\
+            <literallayout>line one\nline two</literallayout>\
+            <simplelist><member>Alpha</member><member><emphasis>Be</emphasis>ta</member></simplelist>\
+            <refentry><refmeta><refentrytitle>ls</refentrytitle></refmeta><refnamediv><refname>ls</refname>\
+            <refpurpose>list <command>files</command></refpurpose></refnamediv></refentry>\
+            <glossentry><glossterm>Term</glossterm><glossdef><para>Meaning</para></glossdef></glossentry>\
+            <informaltable><tr><th>H</th></tr><tr><td>1</td></tr></informaltable>\
+            <table><tgroup cols=\"1\"><tfoot><row><entry>foot</entry></row></tfoot>\
+            <tbody><row><entry>body</entry></row></tbody></tgroup></table></article>";
+        let mut budget = SecurityBudget::with_defaults();
+        let document = build_docbook_internal_document(docbook, true, &mut budget).expect("parse");
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        let texts: Vec<&str> = texts.into_iter().filter(|text| !text.is_empty()).collect();
+        assert_eq!(
+            texts,
+            [
+                "line one\nline two",
+                "Alpha",
+                "Beta",
+                "ls",
+                "list files",
+                "Term",
+                "Meaning"
+            ]
+        );
+        assert_eq!(document.tables[0].cells, [["H"], ["1"]]);
+        assert!(document.tables[0].has_header);
+        assert_eq!(document.tables[1].cells, [["body"], ["foot"]]);
     }
 }

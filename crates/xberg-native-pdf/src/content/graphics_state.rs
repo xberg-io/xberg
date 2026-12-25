@@ -643,6 +643,16 @@ pub struct GraphicsStateStack {
     /// Frames `Q` popped, kept so the next `q` copies into their buffers instead of allocating the
     /// state's strings again. Never more than the stack ever held. ~keep
     spare: Vec<GraphicsState>,
+    /// Depth, overflow included, below which `Q` does not pop: the frame of the innermost nested
+    /// content stream. ~keep
+    floor: usize,
+}
+
+/// What [`GraphicsStateStack::enter_isolated`] saved for [`GraphicsStateStack::leave_isolated`].
+pub(crate) struct IsolatedFrame {
+    depth: usize,
+    floor: usize,
+    overflow_state: Option<Box<GraphicsState>>,
 }
 
 /// Deepest `q` nesting that keeps its own state. ISO 32000-1 Annex C suggests 28; hostile streams
@@ -666,6 +676,7 @@ impl GraphicsStateStack {
             overflow: 0,
             overflow_state: None,
             spare: Vec::new(),
+            floor: 0,
         }
     }
 
@@ -757,6 +768,9 @@ impl GraphicsStateStack {
     /// assert_eq!(stack.depth(), 1);
     /// ```
     pub fn restore(&mut self) {
+        if self.stack.len() + self.overflow <= self.floor {
+            return;
+        }
         if self.overflow > 0 {
             self.overflow -= 1;
             if self.overflow == 0 {
@@ -767,6 +781,29 @@ impl GraphicsStateStack {
         {
             self.spare.push(state);
         }
+    }
+
+    /// Save the state for a nested content stream (ISO 32000-1 §8.10.1). Until
+    /// [`Self::leave_isolated`], `Q` cannot pop below this save.
+    pub(crate) fn enter_isolated(&mut self) -> IsolatedFrame {
+        let frame = IsolatedFrame {
+            depth: self.stack.len() + self.overflow,
+            floor: self.floor,
+            overflow_state: self.overflow_state.clone(),
+        };
+        self.save();
+        self.floor = self.stack.len() + self.overflow;
+        frame
+    }
+
+    /// Return to the state at [`Self::enter_isolated`], whatever `q` and `Q` ran since.
+    pub(crate) fn leave_isolated(&mut self, frame: IsolatedFrame) {
+        self.floor = 0;
+        while self.stack.len() + self.overflow > frame.depth {
+            self.restore();
+        }
+        self.overflow_state = frame.overflow_state;
+        self.floor = frame.floor;
     }
 
     /// Get the current stack depth.

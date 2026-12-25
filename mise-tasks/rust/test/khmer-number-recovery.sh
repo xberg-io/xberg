@@ -18,6 +18,8 @@ PY
 export RUST_MIN_STACK="${RUST_MIN_STACK:-16777216}"
 features="pdf,ocr,tokio-runtime,bundle-tessdata-eng"
 args=(test --locked -p xberg --no-default-features --features "$features" --test pdf_khmer_number_2408)
+# Each list names the controls that must be collected. More tests may match a filter; every collected one
+# must run and pass, so adding a test does not require a change here. ~keep
 expected_names=(
   a_number_in_a_blank_source_crop_is_not_recovered
   deskewed_primary_does_not_promote_a_number_in_the_original_source_frame
@@ -37,8 +39,8 @@ expected="${#expected_names[@]}"
 listed="$(cargo "${args[@]}" -- --skip helpers:: --include-ignored --list --color never)"
 printf '%s\n' "$listed"
 observed="$(awk '/: test$/ { count++ } END { print count + 0 }' <<<"$listed")"
-[ "$observed" -eq "$expected" ] || {
-  echo "Expected $expected collected numeric-recovery tests; observed $observed" >&2
+[ "$observed" -ge "$expected" ] || {
+  echo "Expected at least $expected collected numeric-recovery tests; observed $observed" >&2
   exit 1
 }
 for name in "${expected_names[@]}"; do
@@ -49,11 +51,11 @@ for name in "${expected_names[@]}"; do
 done
 log="$(mktemp "${TMPDIR:-/tmp}/xberg-2408.XXXXXX")"
 cargo "${args[@]}" -- --skip helpers:: --include-ignored --test-threads=1 --color never 2>&1 | tee "$log"
-grep -qF "test result: ok. $expected passed; 0 failed; 0 ignored;" "$log" || {
-  echo "Expected $expected executed tests with no ignored tests; inspect $log" >&2
+grep -qF "test result: ok. $observed passed; 0 failed; 0 ignored;" "$log" || {
+  echo "Expected $observed executed tests with no ignored tests; inspect $log" >&2
   exit 1
 }
-echo "Native-number recovery: expected $expected, passed $expected; log $log"
+echo "Native-number recovery: required $expected, passed $observed; log $log"
 
 unit_args=(test --locked -p xberg --no-default-features --features "$features" --lib number_recovery::tests::)
 unit_names=(
@@ -102,13 +104,17 @@ unit_names=(
   run_controls_tests::should_enforce_source_reservation_as_an_allocation_ceiling
   run_controls_tests::should_fail_closed_when_measured_source_work_exceeds_its_reservation
   run_controls_tests::should_warn_without_a_model_even_when_accepted_geometry_is_unavailable
+  run_controls_tests::should_bound_the_png_of_a_narrow_raster
+  run_controls_tests::should_charge_the_held_rgb_of_a_raster_page_to_the_recovery_budget
+  run_controls_tests::should_refuse_an_unencoded_raster_without_encoding_it_when_the_png_cannot_fit
+  recognize_waits_for_a_recognition_permit
 )
 expected_units="${#unit_names[@]}"
 unit_listed="$(cargo "${unit_args[@]}" -- --include-ignored --list --color never)"
 printf '%s\n' "$unit_listed"
 observed_units="$(awk '/: test$/ { count++ } END { print count + 0 }' <<<"$unit_listed")"
-[ "$observed_units" -eq "$expected_units" ] || {
-  echo "Expected $expected_units collected numeric-recovery unit controls; observed $observed_units" >&2
+[ "$observed_units" -ge "$expected_units" ] || {
+  echo "Expected at least $expected_units collected numeric-recovery unit controls; observed $observed_units" >&2
   exit 1
 }
 for name in "${unit_names[@]}"; do
@@ -119,11 +125,11 @@ for name in "${unit_names[@]}"; do
 done
 unit_log="$(mktemp "${TMPDIR:-/tmp}/xberg-2408-units.XXXXXX")"
 cargo "${unit_args[@]}" -- --include-ignored --test-threads=1 --color never 2>&1 | tee "$unit_log"
-grep -qF "test result: ok. $expected_units passed; 0 failed; 0 ignored;" "$unit_log" || {
-  echo "Expected $expected_units executed unit controls with no ignored tests; inspect $unit_log" >&2
+grep -qF "test result: ok. $observed_units passed; 0 failed; 0 ignored;" "$unit_log" || {
+  echo "Expected $observed_units executed unit controls with no ignored tests; inspect $unit_log" >&2
   exit 1
 }
-echo "Native-number unit controls: expected $expected_units, passed $expected_units; log $unit_log"
+echo "Native-number unit controls: required $expected_units, passed $observed_units; log $unit_log"
 
 shape_args=(test --locked -p xberg --no-default-features --features "$features" --lib number_recovery::shape_proof::)
 shape_names=(
@@ -183,8 +189,8 @@ expected_shapes="${#shape_names[@]}"
 shape_listed="$(cargo "${shape_args[@]}" -- --include-ignored --list --color never)"
 printf '%s\n' "$shape_listed"
 observed_shapes="$(awk '/: test$/ { count++ } END { print count + 0 }' <<<"$shape_listed")"
-[ "$observed_shapes" -eq "$expected_shapes" ] || {
-  echo "Expected $expected_shapes collected glyph-shape controls; observed $observed_shapes" >&2
+[ "$observed_shapes" -ge "$expected_shapes" ] || {
+  echo "Expected at least $expected_shapes collected glyph-shape controls; observed $observed_shapes" >&2
   exit 1
 }
 for name in "${shape_names[@]}"; do
@@ -195,11 +201,11 @@ for name in "${shape_names[@]}"; do
 done
 shape_log="$(mktemp "${TMPDIR:-/tmp}/xberg-2408-shapes.XXXXXX")"
 cargo "${shape_args[@]}" -- --include-ignored --test-threads=1 --color never 2>&1 | tee "$shape_log"
-grep -qF "test result: ok. $expected_shapes passed; 0 failed; 0 ignored;" "$shape_log" || {
-  echo "Expected $expected_shapes executed glyph-shape controls with no ignored tests; inspect $shape_log" >&2
+grep -qF "test result: ok. $observed_shapes passed; 0 failed; 0 ignored;" "$shape_log" || {
+  echo "Expected $observed_shapes executed glyph-shape controls with no ignored tests; inspect $shape_log" >&2
   exit 1
 }
-echo "Native glyph-shape controls: expected $expected_shapes, passed $expected_shapes; log $shape_log"
+echo "Native glyph-shape controls: required $expected_shapes, passed $observed_shapes; log $shape_log"
 
 page_args=(test --locked -p xberg --no-default-features --features "$features" --lib number_recovery::page_ranges_tests::)
 page_names=(
@@ -212,8 +218,8 @@ expected_pages="${#page_names[@]}"
 page_listed="$(cargo "${page_args[@]}" -- --list --color never)"
 printf '%s\n' "$page_listed"
 observed_pages="$(awk '/: test$/ { count++ } END { print count + 0 }' <<<"$page_listed")"
-[ "$observed_pages" -eq "$expected_pages" ] || {
-  echo "Expected $expected_pages model-free page controls; observed $observed_pages" >&2
+[ "$observed_pages" -ge "$expected_pages" ] || {
+  echo "Expected at least $expected_pages model-free page controls; observed $observed_pages" >&2
   exit 1
 }
 for name in "${page_names[@]}"; do
@@ -224,8 +230,8 @@ for name in "${page_names[@]}"; do
 done
 page_log="$(mktemp "${TMPDIR:-/tmp}/xberg-2408-pages.XXXXXX")"
 cargo "${page_args[@]}" -- --test-threads=1 --color never 2>&1 | tee "$page_log"
-grep -qF "test result: ok. $expected_pages passed; 0 failed; 0 ignored;" "$page_log" || {
-  echo "Expected $expected_pages executed model-free page controls; inspect $page_log" >&2
+grep -qF "test result: ok. $observed_pages passed; 0 failed; 0 ignored;" "$page_log" || {
+  echo "Expected $observed_pages executed model-free page controls; inspect $page_log" >&2
   exit 1
 }
-echo "Model-free page controls: expected $expected_pages, passed $expected_pages; log $page_log"
+echo "Model-free page controls: required $expected_pages, passed $observed_pages; log $page_log"

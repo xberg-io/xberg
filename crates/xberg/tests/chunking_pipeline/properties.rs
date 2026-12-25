@@ -42,6 +42,27 @@ pub fn assert_structure(name: &str, text: &str, cfg: &ChunkingConfig, pages: Opt
     );
     assert_eq!(result.chunk_count, result.chunks.len(), "{label}: chunk_count");
 
+    // Semantic overlap reaches a chunk back into its predecessor, while its heading stays that of
+    // the text it starts without overlap.
+    let own_starts: Vec<usize> = if semantic && cfg.overlap > 0 {
+        let without_overlap = ChunkingConfig {
+            overlap: 0,
+            ..cfg.clone()
+        };
+        run(text, &without_overlap, pages)
+            .chunks
+            .iter()
+            .map(|chunk| chunk.metadata.byte_start)
+            .collect()
+    } else {
+        result.chunks.iter().map(|chunk| chunk.metadata.byte_start).collect()
+    };
+    assert_eq!(
+        own_starts.len(),
+        result.chunks.len(),
+        "{label}: overlap changed the chunk count"
+    );
+
     let mut previous: Option<&ChunkMetadata> = None;
     for (index, chunk) in result.chunks.iter().enumerate() {
         let meta = &chunk.metadata;
@@ -69,38 +90,34 @@ pub fn assert_structure(name: &str, text: &str, cfg: &ChunkingConfig, pages: Opt
             );
         }
 
-        // The semantic chunker reports approximate offsets for groups it re-splits and prepends
-        // overlap text to chunk content, so only the splitter-backed chunkers keep content == span.
-        if !semantic {
-            let slice = text
-                .get(meta.byte_start..meta.byte_end)
-                .unwrap_or_else(|| panic!("{label}: chunk {index} offsets are not char boundaries"));
-            assert_eq!(
-                chunk.content, slice,
-                "{label}: chunk {index} content differs from its source span"
-            );
-            match previous {
-                None => assert!(
-                    is_blank(&text[..meta.byte_start]),
-                    "{label}: text before first chunk is not blank"
-                ),
-                Some(prev) => {
-                    assert!(meta.byte_end > prev.byte_end, "{label}: chunk {index} does not advance");
-                    if meta.byte_start >= prev.byte_end {
-                        assert!(
-                            is_blank(&text[prev.byte_end..meta.byte_start]),
-                            "{label}: non-whitespace lost between chunks {} and {index}",
-                            index - 1
-                        );
-                    } else {
-                        let overlap_chars = text[meta.byte_start..prev.byte_end].chars().count();
-                        assert!(
-                            overlap_chars <= cfg.overlap,
-                            "{label}: chunks {} and {index} overlap by {overlap_chars} chars (> {})",
-                            index - 1,
-                            cfg.overlap
-                        );
-                    }
+        let slice = text
+            .get(meta.byte_start..meta.byte_end)
+            .unwrap_or_else(|| panic!("{label}: chunk {index} offsets are not char boundaries"));
+        assert_eq!(
+            chunk.content, slice,
+            "{label}: chunk {index} content differs from its source span"
+        );
+        match previous {
+            None => assert!(
+                is_blank(&text[..meta.byte_start]),
+                "{label}: text before first chunk is not blank"
+            ),
+            Some(prev) => {
+                assert!(meta.byte_end > prev.byte_end, "{label}: chunk {index} does not advance");
+                if meta.byte_start >= prev.byte_end {
+                    assert!(
+                        is_blank(&text[prev.byte_end..meta.byte_start]),
+                        "{label}: non-whitespace lost between chunks {} and {index}",
+                        index - 1
+                    );
+                } else {
+                    let overlap_chars = text[meta.byte_start..prev.byte_end].chars().count();
+                    assert!(
+                        overlap_chars <= cfg.overlap,
+                        "{label}: chunks {} and {index} overlap by {overlap_chars} chars (> {})",
+                        index - 1,
+                        cfg.overlap
+                    );
                 }
             }
         }
@@ -117,9 +134,7 @@ pub fn assert_structure(name: &str, text: &str, cfg: &ChunkingConfig, pages: Opt
             assert_eq!(spans, hit, "{label}: page spans of chunk {index}");
         }
     }
-    if let Some(last) = previous
-        && !semantic
-    {
+    if let Some(last) = previous {
         assert!(
             is_blank(&text[last.byte_end..]),
             "{label}: text after last chunk is not blank"
@@ -142,7 +157,7 @@ pub fn assert_structure(name: &str, text: &str, cfg: &ChunkingConfig, pages: Opt
     if matches!(cfg.chunker_type, ChunkerType::Markdown | ChunkerType::Semantic) {
         let entries = oracle::heading_entries(text);
         for (index, chunk) in result.chunks.iter().enumerate() {
-            let expected = oracle::heading_context(&entries, chunk.metadata.byte_start, pages);
+            let expected = oracle::heading_context(&entries, own_starts[index], pages);
             assert_eq!(
                 flatten(chunk.metadata.heading_context.as_ref()),
                 flatten(expected.as_ref()),

@@ -156,11 +156,11 @@ fn config_with_preprocessing(psm: i32, shaded: bool, downstream_otsu: bool) -> E
             backend: "tesseract".to_string(),
             tesseract_config: Some(TesseractConfig {
                 psm: Some(psm),
-                use_cache: false,
                 enable_table_detection: true,
-                preprocessing: Some(preprocessing),
                 ..Default::default()
             }),
+            preprocessing: Some(preprocessing),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()
@@ -592,7 +592,7 @@ fn measure_1837_raw_tsv_against_reconstructed_rows() {
         .as_mut()
         .and_then(|ocr| ocr.tesseract_config.as_mut())
         .expect("the measurement config must carry an explicit Tesseract config")
-        .output_format = "tsv".to_string();
+        .output_format = xberg::TesseractOutputFormat::Tsv;
     let document = extract_bytes_document_blocking(SCANNED_TABLE, "application/pdf", &config)
         .expect("forced OCR of the scanned table must succeed");
 

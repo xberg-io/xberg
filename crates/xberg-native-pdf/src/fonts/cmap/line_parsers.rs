@@ -32,7 +32,7 @@ fn take_range_codes(start: u32, end: u32, cost: usize, budget: &mut usize) -> Op
     let granted = u32::try_from(*budget / cost).map_or(wanted, |affordable| affordable.min(wanted));
     *budget -= granted as usize * cost;
     if granted < end.saturating_sub(start).saturating_add(1) {
-        tracing::warn!("ToUnicode range 0x{start:X}-0x{end:X} cut after {granted} codes");
+        crate::diagnostics::diag_warn!("ToUnicode range 0x{start:X}-0x{end:X} cut after {granted} codes");
     }
     Some(granted)
 }
@@ -298,7 +298,7 @@ fn parse_bfrange_array_form(caps: &regex::Captures) -> Option<Vec<(u32, String)>
     // Current behavior (lenient): Use what's available, ignore extras/missing.
     // Proper strict mode: Should fail if array size doesn't match range_size. ~keep
     if dst_hexes.len() != range_size {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             "ToUnicode bfrange array size mismatch: expected {} entries for range 0x{:X}-0x{:X}, got {}",
             range_size,
             start,

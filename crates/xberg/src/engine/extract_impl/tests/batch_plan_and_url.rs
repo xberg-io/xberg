@@ -16,10 +16,10 @@ fn engine_batch_execution_plan_clamps_explicit_zero_to_one() {
 #[test]
 fn engine_batch_execution_plan_without_layout_respects_input_count() {
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(4),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let inputs = vec![ExtractInput::default()];
@@ -27,14 +27,36 @@ fn engine_batch_execution_plan_without_layout_respects_input_count() {
     assert_eq!(resolve_engine_batch_execution_plan(&config, &inputs).workers, 1);
 }
 
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn bytes_input_records_its_source_as_typed_metadata() {
+    let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", Some("note.txt".to_string()));
+
+    let output = crate::extract(input, &ExtractionConfig::default()).await.unwrap();
+
+    let metadata = &output.results[0].metadata;
+    assert_eq!(
+        metadata.source,
+        Some(crate::types::SourceInfo {
+            index: 0,
+            uri: "note.txt".to_string(),
+            kind: "bytes".to_string(),
+            final_uri: "note.txt".to_string(),
+        })
+    );
+    for key in ["source_index", "source_kind", "source_uri", "final_uri"] {
+        assert!(!metadata.additional.contains_key(key), "{key}");
+    }
+}
+
 #[cfg(layout_detection)]
 #[test]
 fn engine_batch_classifies_all_markdown_pdfs_for_single_layout_worker() {
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         layout: Some(Default::default()),
         use_layout_for_markdown: true,
         ocr_mode: crate::OcrMode::Disabled,
@@ -52,10 +74,10 @@ fn engine_batch_classifies_all_markdown_pdfs_for_single_layout_worker() {
 #[test]
 fn engine_batch_classifies_disabled_layout_as_none_when_ocr_is_disabled() {
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         layout: Some(Default::default()),
         use_layout_for_markdown: false,
         ocr_mode: crate::OcrMode::Disabled,
@@ -71,10 +93,10 @@ fn engine_batch_classifies_disabled_layout_as_none_when_ocr_is_disabled() {
 #[test]
 fn engine_batch_classifies_partial_input_layout_override_as_mixed() {
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         use_layout_for_markdown: true,
         ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
@@ -103,10 +125,10 @@ fn engine_batch_classifies_partial_input_layout_override_as_mixed() {
 #[test]
 fn engine_batch_classifies_ocr_capable_layout_as_mixed() {
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         layout: Some(Default::default()),
         use_layout_for_markdown: false,
         ..Default::default()
@@ -121,10 +143,10 @@ fn engine_batch_classifies_ocr_capable_layout_as_mixed() {
 #[test]
 fn engine_batch_classifies_ordinary_batch_as_non_layout() {
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let inputs = vec![ExtractInput::from_uri("document.txt"); 4];
@@ -137,10 +159,10 @@ fn engine_batch_classifies_ordinary_batch_as_non_layout() {
 #[test]
 fn engine_batch_plan_ignores_shared_url_count_and_layout_overrides() {
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let shared = ExtractInput {
@@ -167,10 +189,10 @@ fn engine_batch_plan_ignores_shared_url_count_and_layout_overrides() {
 #[test]
 fn engine_batch_concurrency_detects_per_input_layout_override() {
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(4),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let inputs = vec![ExtractInput {
@@ -190,19 +212,24 @@ fn engine_batch_concurrency_detects_per_input_layout_override() {
 #[tokio::test]
 async fn url_markdown_page_runs_through_pipeline_and_preserves_source_mime() {
     let config = ExtractionConfig::default();
-    let links = vec![ExtractedUri {
-        url: "https://example.com/next".to_string(),
-        label: Some("next".to_string()),
+    let link = |url: &str, label: &str| ExtractedUri {
+        url: url.to_string(),
+        label: Some(label.to_string()),
         page: None,
         kind: UriKind::Hyperlink,
-    }];
+    };
+    let links = vec![
+        link("https://example.com/next", "next"),
+        link("https://example.com/start#top", "top"),
+    ];
 
     let result = run_url_page_pipeline(
-        "alpha beta gamma delta epsilon zeta eta theta".to_string(),
+        "alpha beta gamma delta epsilon zeta eta theta [next](/next) [top](#top)".to_string(),
         true,
         "text/html; charset=utf-8",
         "",
         links,
+        "https://example.com/start",
         &config,
     )
     .await
@@ -210,7 +237,16 @@ async fn url_markdown_page_runs_through_pipeline_and_preserves_source_mime() {
 
     assert_eq!(result.mime_type, "text/html");
     assert_eq!(result.metadata.output_format.as_deref(), Some("markdown"));
-    assert_eq!(result.uris.as_ref().map(Vec::len), Some(1));
+    let uris: Vec<(&str, Option<&str>)> = result
+        .uris
+        .iter()
+        .flatten()
+        .map(|uri| (uri.url.as_str(), uri.label.as_deref()))
+        .collect();
+    assert_eq!(
+        uris,
+        [("https://example.com/next", Some("next")), ("#top", Some("top"))]
+    );
 }
 
 #[cfg(feature = "url-ingestion")]
@@ -222,6 +258,7 @@ async fn url_page_rejects_untrusted_content_type_as_public_mime() {
         "text/html\r\nx-injected: value",
         "",
         Vec::new(),
+        "https://example.com/",
         &ExtractionConfig::default(),
     )
     .await
@@ -244,6 +281,7 @@ async fn url_html_page_recovers_format_metadata_from_source_html_when_content_is
         "text/html",
         source_html,
         Vec::new(),
+        "https://example.com/",
         &ExtractionConfig::default(),
     )
     .await
@@ -267,6 +305,7 @@ async fn url_page_without_source_html_leaves_format_metadata_unset() {
         "text/html",
         "",
         Vec::new(),
+        "https://example.com/",
         &ExtractionConfig::default(),
     )
     .await
@@ -564,7 +603,7 @@ fn fill_dropped_shared_slots_synthesizes_when_no_captured_error() {
 #[tokio::test]
 async fn shared_url_duration_includes_fetch_without_extending_conversion_timeout() {
     let config = ExtractionConfig {
-        extraction_timeout_secs: Some(1),
+        extraction_timeout_secs: 1,
         ..ExtractionConfig::default()
     };
     let shared = SharedUrlItem {
@@ -652,9 +691,10 @@ async fn streamed_recursive_url_config_delivers_bounded_windows_with_global_indi
     let sink_deliveries = Arc::clone(&deliveries);
     crate::engine::Engine::new_default()
         .extract_batch_streaming(
-            inputs.into_iter().map(ExtractInputWithOptions::new).collect(),
+            inputs,
             &config,
             move |item| sink_deliveries.lock().unwrap().push(item),
+            &crate::cancellation::ExtractOptions::new(),
         )
         .await
         .unwrap();
@@ -668,7 +708,7 @@ async fn streamed_recursive_url_config_delivers_bounded_windows_with_global_indi
     let mut indices: Vec<u64> = deliveries
         .iter()
         .flat_map(|output| &output.results)
-        .map(|result| result.metadata.additional["source_index"].as_u64().unwrap())
+        .map(|result| result.metadata.source.as_ref().unwrap().index)
         .collect();
     indices.sort_unstable();
     assert_eq!(indices, (0..total as u64).collect::<Vec<_>>());
@@ -687,10 +727,10 @@ async fn stream_recursive_errors(
 
     let dir = tempdir().unwrap();
     let total = RECURSIVE_STREAM_WINDOW + 4;
-    let inputs: Vec<ExtractInputWithOptions> = (0..total)
+    let inputs: Vec<ExtractInput> = (0..total)
         .map(|n| {
             if let Some((_, uri)) = http_inputs.iter().find(|(at, _)| *at == n) {
-                return ExtractInputWithOptions::new(ExtractInput::from_uri(*uri));
+                return ExtractInput::from_uri(*uri);
             }
             let body = bodies
                 .iter()
@@ -698,14 +738,19 @@ async fn stream_recursive_errors(
                 .map_or_else(|| format!("body {n}"), |(_, body)| body.clone());
             let path = dir.path().join(format!("doc{n}.txt"));
             File::create(&path).unwrap().write_all(body.as_bytes()).unwrap();
-            ExtractInputWithOptions::new(ExtractInput::from_uri(path.to_string_lossy()))
+            ExtractInput::from_uri(path.to_string_lossy())
         })
         .collect();
 
     let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
     let sink_deliveries = Arc::clone(&deliveries);
     crate::engine::Engine::new_default()
-        .extract_batch_streaming(inputs, config, move |item| sink_deliveries.lock().unwrap().push(item))
+        .extract_batch_streaming(
+            inputs,
+            config,
+            move |item| sink_deliveries.lock().unwrap().push(item),
+            &crate::cancellation::ExtractOptions::new(),
+        )
         .await
         .unwrap();
     let deliveries = deliveries.lock().unwrap();
@@ -726,23 +771,22 @@ async fn streamed_error_in_a_later_window_names_its_whole_list_position() {
     let config = recursive_config();
     let total = RECURSIVE_STREAM_WINDOW + 4;
     let missing = RECURSIVE_STREAM_WINDOW + 2;
-    let mut inputs: Vec<ExtractInputWithOptions> = (0..total)
-        .map(|n| {
-            ExtractInputWithOptions::new(ExtractInput::from_bytes(
-                format!("body {n}").into_bytes(),
-                "text/plain",
-                None,
-            ))
-        })
+    let mut inputs: Vec<ExtractInput> = (0..total)
+        .map(|n| ExtractInput::from_bytes(format!("body {n}").into_bytes(), "text/plain", None))
         .collect();
-    inputs[missing] = ExtractInputWithOptions::new(ExtractInput::from_uri("/nonexistent/streamed-window-missing.txt"));
+    inputs[missing] = ExtractInput::from_uri("/nonexistent/streamed-window-missing.txt");
 
     let errors = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let sink_errors = std::sync::Arc::clone(&errors);
     crate::engine::Engine::new_default()
-        .extract_batch_streaming(inputs, &config, move |item| {
-            sink_errors.lock().unwrap().extend(item.errors);
-        })
+        .extract_batch_streaming(
+            inputs,
+            &config,
+            move |item| {
+                sink_errors.lock().unwrap().extend(item.errors);
+            },
+            &crate::cancellation::ExtractOptions::new(),
+        )
         .await
         .unwrap();
 
@@ -760,20 +804,19 @@ async fn streamed_follow_flag_without_depth_delivers_one_output_per_input() {
     config.url.crawl.follow_document_urls = true;
     config.url.crawl.document_url_depth = Some(0);
     let total = RECURSIVE_STREAM_WINDOW + 4;
-    let inputs: Vec<ExtractInputWithOptions> = (0..total)
-        .map(|n| {
-            ExtractInputWithOptions::new(ExtractInput::from_bytes(
-                format!("body {n}").into_bytes(),
-                "text/plain",
-                None,
-            ))
-        })
+    let inputs: Vec<ExtractInput> = (0..total)
+        .map(|n| ExtractInput::from_bytes(format!("body {n}").into_bytes(), "text/plain", None))
         .collect();
 
     let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
     let sink_deliveries = Arc::clone(&deliveries);
     crate::engine::Engine::new_default()
-        .extract_batch_streaming(inputs, &config, move |item| sink_deliveries.lock().unwrap().push(item))
+        .extract_batch_streaming(
+            inputs,
+            &config,
+            move |item| sink_deliveries.lock().unwrap().push(item),
+            &crate::cancellation::ExtractOptions::new(),
+        )
         .await
         .unwrap();
 
@@ -892,7 +935,7 @@ fn a_shallower_rediscovery_expands_the_links_of_an_already_fetched_url() {
 
 /// Serves each `(path, links)` page as plain text naming the absolute URL of every linked path.
 #[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
-async fn linked_pages(pages: &[(&str, &[&str])]) -> wiremock::MockServer {
+pub(super) async fn linked_pages(pages: &[(&str, &[&str])]) -> wiremock::MockServer {
     let server = wiremock::MockServer::start().await;
     for (page, links) in pages {
         let body = links
@@ -930,28 +973,33 @@ async fn stream_two_linking_windows(first: String, second: String, depth: u32) -
     config.url.mode = crate::UrlExtractionMode::Document;
     config.url.crawl = crawl;
 
-    let inputs: Vec<ExtractInputWithOptions> = (0..RECURSIVE_STREAM_WINDOW + 4)
+    let inputs: Vec<ExtractInput> = (0..RECURSIVE_STREAM_WINDOW + 4)
         .map(|n| {
             let body = match n {
                 0 => first.clone(),
                 RECURSIVE_STREAM_WINDOW => second.clone(),
                 _ => format!("body {n}"),
             };
-            ExtractInputWithOptions::new(ExtractInput::from_bytes(body.into_bytes(), "text/plain", None))
+            ExtractInput::from_bytes(body.into_bytes(), "text/plain", None)
         })
         .collect();
 
     let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
     let sink_deliveries = Arc::clone(&deliveries);
     crate::engine::Engine::new_default()
-        .extract_batch_streaming(inputs, &config, move |item| sink_deliveries.lock().unwrap().push(item))
+        .extract_batch_streaming(
+            inputs,
+            &config,
+            move |item| sink_deliveries.lock().unwrap().push(item),
+            &crate::cancellation::ExtractOptions::new(),
+        )
         .await
         .unwrap();
     std::mem::take(&mut *deliveries.lock().unwrap())
 }
 
 #[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
-async fn fetched_paths(server: &wiremock::MockServer) -> Vec<String> {
+pub(super) async fn fetched_paths(server: &wiremock::MockServer) -> Vec<String> {
     let mut paths: Vec<String> = server
         .received_requests()
         .await
@@ -1009,7 +1057,7 @@ async fn streamed_discovered_url_of_a_later_window_keeps_its_number() {
     let source_indices: Vec<u64> = deliveries[1]
         .results
         .iter()
-        .map(|result| result.metadata.additional["source_index"].as_u64().unwrap())
+        .map(|result| result.metadata.source.as_ref().unwrap().index)
         .collect();
     assert_eq!(
         source_indices,

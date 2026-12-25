@@ -58,13 +58,8 @@ OCR_BACKEND_FLAGS="--ocr-backend tesseract"
 
 START=$(date +%s%N)
 
-if command -v timeout &>/dev/null; then
-  CONTENT=$(timeout 180s lit parse "$FILE_PATH" --format "$LIT_FORMAT" $LIT_EXTRA_FLAGS $OCR_BACKEND_FLAGS $OCR_FLAG ${OCR_LANGUAGE_FLAGS[@]+"${OCR_LANGUAGE_FLAGS[@]}"} --quiet)
-elif command -v gtimeout &>/dev/null; then
-  CONTENT=$(gtimeout 180s lit parse "$FILE_PATH" --format "$LIT_FORMAT" $LIT_EXTRA_FLAGS $OCR_BACKEND_FLAGS $OCR_FLAG ${OCR_LANGUAGE_FLAGS[@]+"${OCR_LANGUAGE_FLAGS[@]}"} --quiet)
-else
-  CONTENT=$(lit parse "$FILE_PATH" --format "$LIT_FORMAT" $LIT_EXTRA_FLAGS $OCR_BACKEND_FLAGS $OCR_FLAG ${OCR_LANGUAGE_FLAGS[@]+"${OCR_LANGUAGE_FLAGS[@]}"} --quiet)
-fi
+# The harness enforces the run timeout, the same for every framework, so none is set here.
+CONTENT=$(lit parse "$FILE_PATH" --format "$LIT_FORMAT" $LIT_EXTRA_FLAGS $OCR_BACKEND_FLAGS $OCR_FLAG ${OCR_LANGUAGE_FLAGS[@]+"${OCR_LANGUAGE_FLAGS[@]}"} --quiet)
 
 END=$(date +%s%N)
 DURATION_MS=$(((END - START) / 1000000))

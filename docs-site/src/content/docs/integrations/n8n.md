@@ -45,6 +45,6 @@ The node has one resource, **Document**, with three operations.
 
 ## Output
 
-Each Extract output item's JSON holds the extracted content (default field `text`), plus `mimeType`, `extractionMethod`, `detectedLanguages`, and `counts` (pages, tables, images). `metadata`, `tables`, and `chunks` are attached when their toggles are set, and `formattedContent`, `qualityScore`, `entities`, and `summary` appear when populated. Enabling **Return As Binary** also attaches the content as a binary property.
+Each Extract output item's JSON holds the extracted content (default field `text`), plus `mimeType`, `extractionMethod`, `detectedLanguages`, and `counts` (pages, tables, images). `metadata`, `tables`, and `chunks` are attached when their toggles are set, and `qualityScore`, `entities`, and `summary` appear when populated. With **Extract Images** on, each image is attached as a binary property (`image_0`, `image_1`, ...) and listed under `images` with its format, page number and size. Enabling **Return As Binary** also attaches the content as a binary property.
 
 For the full parameter reference and workflow examples, see the [package readme](https://github.com/xberg-io/xberg/tree/main/integrations/node/n8n-nodes-xberg). For the list of supported file types, see [format support](/reference/formats/).

@@ -1,4 +1,4 @@
-baseline = "v1.27.2"
+baseline = "v1.28.0"
 task_sets = [
   "alef-bindings",
   "alef-version",

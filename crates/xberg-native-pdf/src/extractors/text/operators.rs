@@ -1019,16 +1019,12 @@ impl<'doc> TextExtractor<'doc> {
                 // attribute to its enclosing scope. Blanking
                 // `current_mcid` here would orphan that `Tj`'s span
                 // (MAJOR-1 regression #...). ~keep
-                if !self.marked_content_stack.is_empty() {
+                if self.marked_content_stack.len() > self.marked_content_floor {
                     self.marked_content_stack.pop();
                     self.update_artifact_state();
                     self.update_layer_state();
                 }
-                let restored = self
-                    .marked_content_stack
-                    .iter()
-                    .rev()
-                    .find_map(|ctx| ctx.own_mcid.as_ref().map(|(mcid, _)| *mcid));
+                let restored = self.enclosing_mcid();
                 if let Some(prev) = self.current_mcid {
                     tracing::trace!(target: LOG_TARGET,
                         "Exited marked content with MCID: {} -> restoring to {:?}",
@@ -1057,8 +1053,11 @@ impl<'doc> TextExtractor<'doc> {
                 // Form XObjects can contain text that is not duplicated in the main stream.
                 // We track processed XObjects to avoid infinite loops and duplicates. ~keep
                 if let Err(error) = self.process_xobject(&name) {
+                    if matches!(error, Error::Cancelled) {
+                        return Err(error);
+                    }
                     // Log error but continue processing - don't fail the entire extraction ~keep
-                    tracing::warn!(target: LOG_TARGET,
+                    crate::diagnostics::diag_warn!(target: LOG_TARGET,
                         error_code = error.telemetry_code(),
                         error_offset = ?error.telemetry_offset(),
                         "failed to process XObject"

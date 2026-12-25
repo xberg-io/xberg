@@ -302,7 +302,7 @@ fn pptx_parts_read_alike_in_every_encoding() {
         (
             "ppt/slides/_rels/slide1.xml.rels",
             format!(
-                r#"<Relationships xmlns="{PACKAGE_RELS}"><Relationship Id="rId1" Type="{RELS}/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>"#
+                r#"<Relationships xmlns="{PACKAGE_RELS}"><Relationship Id="rId1" Type="{RELS}/notesSlide" Target="../notesSlides/notesSlide1.xml"/><Relationship Id="rId2" Type="{RELS}/comments" Target="../comments/comment1.xml"/></Relationships>"#
             ),
         ),
         (

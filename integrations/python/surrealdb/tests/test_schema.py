@@ -191,6 +191,17 @@ def test_pipeline_schema_custom_chunk_table_name() -> None:
     assert any("HNSW DIMENSION 384" in s for s in stmts)
 
 
+def test_pipeline_schema_deletes_chunks_with_their_document() -> None:
+    stmts = build_pipeline_schema(table="my_docs", chunk_table="my_chunks", embed=False, embedding_dimension=384)
+
+    assert [s for s in stmts if s.startswith("DEFINE EVENT")] == [
+        (
+            "DEFINE EVENT IF NOT EXISTS my_chunks_cascade ON TABLE my_docs WHEN $event = 'DELETE' "
+            "THEN (DELETE my_chunks WHERE document = $before.id);"
+        ),
+    ]
+
+
 def test_pipeline_schema_custom_hnsw_params() -> None:
     stmts = build_pipeline_schema(
         table="documents",

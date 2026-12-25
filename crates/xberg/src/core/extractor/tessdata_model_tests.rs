@@ -56,19 +56,19 @@ fn config(ocr: Option<OcrConfig>) -> ExtractionConfig {
 
 async fn seen_models(config: &ExtractionConfig, from_file: bool) -> Vec<Option<TessdataModel>> {
     let backend = Arc::new(CapturingBackend::default());
-    crate::plugins::registry::with_test_ocr_backend(backend.clone(), async {
-        if from_file {
-            let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("scan.pdf");
-            std::fs::write(&path, PDF).unwrap();
-            super::extract_file(&path, Some("application/pdf"), config)
-                .await
-                .unwrap();
-        } else {
-            super::extract_bytes(PDF, "application/pdf", config).await.unwrap();
-        }
-    })
-    .await;
+    let config = &config
+        .clone()
+        .with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend.clone()));
+    if from_file {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("scan.pdf");
+        std::fs::write(&path, PDF).unwrap();
+        super::extract_file(&path, Some("application/pdf"), config)
+            .await
+            .unwrap();
+    } else {
+        super::extract_bytes(PDF, "application/pdf", config).await.unwrap();
+    }
     backend.seen.lock().unwrap().clone()
 }
 

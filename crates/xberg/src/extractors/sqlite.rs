@@ -83,14 +83,6 @@ impl Plugin for SqliteExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "SQLite and GeoPackage tabular extraction"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[async_trait]
@@ -104,13 +96,13 @@ impl InternalDocumentExtractor for SqliteExtractor {
         let limits = config.security_limits.clone().unwrap_or_default();
         enforce_input_size(content.len(), &limits)?;
         ensure_sqlite_magic(content)?;
-        check_cancelled(config.cancel_token.as_ref())?;
+        check_cancelled(config.runtime.cancel_token.as_ref())?;
 
         let geopackage = has_geopackage_application_id(content);
         // Copy straight into SQLite's own buffer here: the connection owns it and can move to the
         // blocking task, while the borrowed input cannot.
-        let connection = open_database(content, config.cancel_token.as_ref())?;
-        let cancel_token = config.cancel_token.clone();
+        let connection = open_database(content, config.runtime.cancel_token.as_ref())?;
+        let cancel_token = config.runtime.cancel_token.clone();
         let work_token = cancel_token.clone();
         crate::core::runtime::run_blocking(&tokio::runtime::Handle::current(), cancel_token.as_ref(), move |_| {
             extract_database(connection, geopackage, &limits, work_token)
@@ -129,9 +121,9 @@ impl InternalDocumentExtractor for SqliteExtractor {
         let limits = config.security_limits.clone().unwrap_or_default();
         enforce_input_size(content.len(), &limits)?;
         ensure_sqlite_magic(&content)?;
-        check_cancelled(config.cancel_token.as_ref())?;
+        check_cancelled(config.runtime.cancel_token.as_ref())?;
 
-        let cancel_token = config.cancel_token.clone();
+        let cancel_token = config.runtime.cancel_token.clone();
         let work_token = cancel_token.clone();
         crate::core::runtime::run_blocking(&tokio::runtime::Handle::current(), cancel_token.as_ref(), move |_| {
             let connection = open_database(&content, work_token.as_ref())?;
@@ -148,7 +140,7 @@ impl InternalDocumentExtractor for SqliteExtractor {
     }
 
     fn supported_mime_types(&self) -> &[&str] {
-        &[SQLITE_MIME_TYPE, GEOPACKAGE_MIME_TYPE, "application/x-sqlite3"]
+        &[SQLITE_MIME_TYPE, GEOPACKAGE_MIME_TYPE]
     }
 
     fn priority(&self) -> i32 {
@@ -160,12 +152,12 @@ fn extract_sqlite_bytes(content: &[u8], _mime_type: &str, config: &ExtractionCon
     let limits = config.security_limits.clone().unwrap_or_default();
     enforce_input_size(content.len(), &limits)?;
     ensure_sqlite_magic(content)?;
-    check_cancelled(config.cancel_token.as_ref())?;
+    check_cancelled(config.runtime.cancel_token.as_ref())?;
     extract_database(
-        open_database(content, config.cancel_token.as_ref())?,
+        open_database(content, config.runtime.cancel_token.as_ref())?,
         has_geopackage_application_id(content),
         &limits,
-        config.cancel_token.clone(),
+        config.runtime.cancel_token.clone(),
     )
 }
 
@@ -211,7 +203,7 @@ fn extract_database(
             .map_err(|error| sqlite_error("install the cancellation handler for", error, cancel_token.as_ref()))?;
     }
 
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = SecurityBudget::from_limits(limits).with_cancel(cancel_token.as_ref());
     let table_specs = user_table_specs(&connection, geopackage, &mut budget, cancel_token.as_ref())?;
     let mut tables = Vec::with_capacity(table_specs.len());
     for spec in table_specs {
@@ -559,7 +551,7 @@ mod tests {
         assert_eq!(extractor.priority(), 50);
         assert_eq!(
             extractor.supported_mime_types(),
-            &[SQLITE_MIME_TYPE, GEOPACKAGE_MIME_TYPE, "application/x-sqlite3"]
+            &[SQLITE_MIME_TYPE, GEOPACKAGE_MIME_TYPE]
         );
     }
 }

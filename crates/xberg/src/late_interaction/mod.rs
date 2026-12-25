@@ -14,7 +14,7 @@
 
 use std::sync::LazyLock;
 
-use serde::{Deserialize, Serialize};
+pub use crate::types::ranking::{LateInteractionMatch, LateInteractionPreset, MultiVectorEmbedding};
 
 #[cfg(feature = "late-interaction")]
 pub mod engine;
@@ -25,33 +25,16 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 #[cfg(feature = "late-interaction")]
+use crate::deadline::Deadline;
+#[cfg(feature = "late-interaction")]
 use engine::LateInteractionEngine;
 
 #[cfg(feature = "late-interaction")]
-use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
+use crate::onnx::family::{ModelFiles, RetrievalFamily};
 
 /// Default ONNX file for a `Custom` ColBERT repo when none is specified.
 #[cfg(feature = "late-interaction")]
 const DEFAULT_MODEL_FILE: &str = "onnx/model.onnx";
-
-/// A ColBERT multi-vector embedding: one row per attention-live token.
-///
-/// `data` is a flat, row-major buffer of length `num_tokens * dim` — row `i`
-/// (the embedding for token `i`) occupies `data[i*dim .. (i+1)*dim]`. Flat
-/// storage keeps the type FFI-friendly across binding boundaries; use
-/// [`MultiVectorEmbedding::rows`] internally to iterate per-token slices.
-///
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct MultiVectorEmbedding {
-    /// Number of attention-live token rows (padding rows are dropped, not
-    /// zeroed — see [`engine::normalize_tokens`]).
-    pub num_tokens: u32,
-    /// Dimensionality of each per-token vector.
-    pub dim: u32,
-    /// Flat row-major buffer, length `num_tokens * dim`.
-    pub data: Vec<f32>,
-}
 
 #[cfg(all(test, feature = "late-interaction"))]
 mod engine_cache_key_tests {
@@ -65,6 +48,22 @@ mod engine_cache_key_tests {
         query_max_length: usize,
         acceleration: &AccelerationConfig,
     ) -> LateInteractionEngineCacheKey {
+        key_at(
+            Some("revision"),
+            additional_files,
+            max_length,
+            query_max_length,
+            acceleration,
+        )
+    }
+
+    fn key_at(
+        revision: Option<&str>,
+        additional_files: &[String],
+        max_length: usize,
+        query_max_length: usize,
+        acceleration: &AccelerationConfig,
+    ) -> LateInteractionEngineCacheKey {
         LateInteractionEngineCacheKey::new(
             EngineModel {
                 repo_name: "owner/model",
@@ -72,8 +71,9 @@ mod engine_cache_key_tests {
                 additional_files,
                 max_length,
                 query_max_length,
+                revision: None,
             },
-            "revision",
+            revision,
             "cache-root".to_string(),
             crate::onnx::OnnxAccelerationCacheKey::from_resolved(acceleration.provider.clone(), acceleration.device_id),
         )
@@ -103,26 +103,74 @@ mod engine_cache_key_tests {
         assert_eq!(cache.get(&key(&[], 512, 32, &cpu)), None);
         assert_eq!(cache.get(&key(&reversed_files, 512, 32, &cpu)), None);
     }
+
+    #[test]
+    fn engine_cache_key_tells_custom_revisions_apart() {
+        let cpu = AccelerationConfig {
+            provider: ExecutionProviderType::Cpu,
+            device_id: 0,
+        };
+        let at = |revision| key_at(revision, &[], 512, 32, &cpu);
+        let mut cache = AHashMap::new();
+        cache.insert(at(Some("v2")), 2_u8);
+        cache.insert(at(None), 1_u8);
+
+        assert_eq!(cache.get(&at(Some("v2"))), Some(&2));
+        assert_eq!(cache.get(&at(Some("main"))), Some(&1));
+        assert_ne!(at(Some("main")), at(Some("v2")));
+    }
+}
+
+#[cfg(all(test, feature = "late-interaction"))]
+mod role_marker_tests {
+    use super::*;
+    use tokenizers::models::wordlevel::WordLevel;
+
+    fn tokenizer_with_every_marker() -> tokenizers::Tokenizer {
+        let vocab = ["[UNK]", "[unused0]", "[unused1]", "[Q] ", "[D] ", "[Q]", "[D]"];
+        let model = WordLevel::builder()
+            .vocab(
+                vocab
+                    .iter()
+                    .zip(0_u32..)
+                    .map(|(token, id)| (token.to_string(), id))
+                    .collect(),
+            )
+            .unk_token("[UNK]".into())
+            .build()
+            .expect("word-level vocabulary");
+        tokenizers::Tokenizer::new(model)
+    }
+
+    #[test]
+    fn each_preset_takes_its_own_models_markers_and_other_models_keep_q_and_d() {
+        let tokenizer = tokenizer_with_every_marker();
+        let preset_ids = |name: &str| {
+            let preset = LATE_INTERACTION_PRESETS
+                .iter()
+                .find(|preset| preset.name == name)
+                .expect("preset");
+            role_marker_ids(&tokenizer, &preset.model_repo, &preset.model_file)
+        };
+
+        assert_eq!(preset_ids("colbert"), (Some(1), Some(2)));
+        assert_eq!(preset_ids("gte-moderncolbert"), (Some(3), Some(4)));
+        assert_eq!(
+            role_marker_ids(&tokenizer, "someone/own-colbert", DEFAULT_MODEL_FILE),
+            (Some(5), Some(6))
+        );
+        for preset in LATE_INTERACTION_PRESETS.iter() {
+            assert_ne!(
+                role_marker_tokens(&preset.model_repo, &preset.model_file),
+                ("[Q]", "[D]"),
+                "{} has no marker entry",
+                preset.name
+            );
+        }
+    }
 }
 
 impl MultiVectorEmbedding {
-    /// Returns `true` if `data` holds exactly `num_tokens * dim` values — i.e.
-    /// the flat buffer matches the declared shape.
-    ///
-    /// All fields are `pub` and the type is `Deserialize`, so a value coming
-    /// from an untrusted source (FFI caller, JSON, a store row) may be
-    /// malformed. [`max_sim_score`] guards on this so a length-mismatched
-    /// buffer scores `0.0` rather than silently mis-scoring (a shorter `data`
-    /// would make [`rows`](Self::rows)' `chunks_exact` drop a trailing partial
-    /// chunk). Uses `checked_mul` so an overflowing `num_tokens * dim` is
-    /// reported as malformed instead of wrapping.
-    ///
-    pub fn is_well_formed(&self) -> bool {
-        (self.num_tokens as usize)
-            .checked_mul(self.dim as usize)
-            .is_some_and(|expected| expected == self.data.len())
-    }
-
     /// Iterate over this embedding's per-token vectors as `&[f32]` slices.
     ///
     /// Internal helper for MaxSim scoring; not part of the FFI-facing surface.
@@ -136,29 +184,6 @@ impl MultiVectorEmbedding {
     }
 }
 
-/// Static metadata for a bundled ColBERT preset (WASM/Android-safe, no ORT).
-///
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct LateInteractionPreset {
-    /// Stable preset name referenced from config.
-    pub name: String,
-    /// HuggingFace repository hosting the ONNX model.
-    pub model_repo: String,
-    /// Path to the ONNX file within the repo.
-    pub model_file: String,
-    /// Sibling files that must be downloaded alongside `model_file`.
-    pub additional_files: Vec<String>,
-    /// Maximum document token sequence length.
-    pub max_length: usize,
-    /// Fixed padded query length (ColBERT query augmentation).
-    pub query_max_length: usize,
-    /// Per-token embedding dimensionality.
-    pub dim: usize,
-    /// Human-readable description.
-    pub description: String,
-}
-
 /// Bundled ColBERT presets.
 ///
 /// Self-hosted on `xberg-io/late-interaction-models` (mirror of the Apache-2.0
@@ -170,7 +195,7 @@ pub struct LateInteractionPreset {
 pub(crate) const LATE_INTERACTION_SHA256_MANIFEST: &str = include_str!("presets.sha256sum");
 
 #[cfg(feature = "late-interaction")]
-const LATE_INTERACTION_REVISION: &str = "bcaafd6b4e8f0e1da252661f80ca894c714d1f62";
+pub(crate) const LATE_INTERACTION_REVISION: &str = "bcaafd6b4e8f0e1da252661f80ca894c714d1f62";
 
 pub static LATE_INTERACTION_PRESETS: LazyLock<Vec<LateInteractionPreset>> = LazyLock::new(|| {
     vec![
@@ -214,18 +239,6 @@ pub fn get_preset(name: &str) -> Option<LateInteractionPreset> {
 #[cfg_attr(alef, alef(skip))]
 pub fn list_presets() -> Vec<String> {
     LATE_INTERACTION_PRESETS.iter().map(|p| p.name.clone()).collect()
-}
-
-/// A single document match returned by [`max_sim_rank`], with its position in
-/// the input and MaxSim score.
-///
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct LateInteractionMatch {
-    /// Position of this document in the original input slice.
-    pub index: usize,
-    /// MaxSim relevance score. Higher means more relevant to the query.
-    pub score: f32,
 }
 
 /// Score a query against a document using ColBERT's MaxSim operator: for each
@@ -305,13 +318,15 @@ struct EngineModel<'a> {
     additional_files: &'a [String],
     max_length: usize,
     query_max_length: usize,
+    /// The revision a `Custom` model asks for.
+    revision: Option<&'a str>,
 }
 
 #[cfg(feature = "late-interaction")]
 impl LateInteractionEngineCacheKey {
     fn new(
         model: EngineModel<'_>,
-        revision: &str,
+        revision: Option<&str>,
         cache_root: String,
         acceleration: crate::onnx::OnnxAccelerationCacheKey,
     ) -> Self {
@@ -319,7 +334,7 @@ impl LateInteractionEngineCacheKey {
             repo_name: model.repo_name.to_string(),
             model_file: model.model_file.to_string(),
             additional_files: model.additional_files.to_vec(),
-            revision: revision.to_string(),
+            revision: revision.unwrap_or("main").to_string(),
             max_length: model.max_length,
             query_max_length: model.query_max_length,
             cache_root,
@@ -329,15 +344,25 @@ impl LateInteractionEngineCacheKey {
 }
 
 #[cfg(feature = "late-interaction")]
-static ENGINE_CACHE: LazyLock<EngineCache<LateInteractionEngineCacheKey, LateInteractionEngine>> =
-    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
-
-/// Bounds concurrent blocking inference tasks spawned by [`embed_multi_vector_async`].
-#[cfg(all(feature = "late-interaction", feature = "tokio-runtime"))]
-static LATE_INTERACTION_SEMAPHORE: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| {
-    let permits = crate::core::config::concurrency::resolve_batch_concurrency(None, true).max(1);
-    Arc::new(tokio::sync::Semaphore::new(permits))
+static FAMILY: LazyLock<RetrievalFamily<LateInteractionEngineCacheKey, LateInteractionEngine>> = LazyLock::new(|| {
+    RetrievalFamily::new(
+        "xberg-io/late-interaction-models",
+        LATE_INTERACTION_REVISION,
+        LATE_INTERACTION_SHA256_MANIFEST,
+        late_err,
+    )
 });
+
+#[cfg(feature = "late-interaction")]
+impl crate::onnx::family::EngineKey for LateInteractionEngineCacheKey {
+    fn repo_name(&self) -> &str {
+        &self.repo_name
+    }
+
+    fn model_file(&self) -> &str {
+        &self.model_file
+    }
+}
 
 /// Module-tagged error constructor threaded into the shared onnx helpers.
 #[cfg(feature = "late-interaction")]
@@ -371,6 +396,7 @@ fn resolve_model_info(
             model_file,
             additional_files,
             max_length,
+            ..
         } => {
             let file = model_file.clone().unwrap_or_else(|| DEFAULT_MODEL_FILE.to_string());
             let max_len = match max_length {
@@ -391,6 +417,41 @@ fn resolve_model_info(
     }
 }
 
+/// Whether the files a load of `config` resolves are cached. Reads no network.
+#[cfg(all(feature = "late-interaction", not(target_arch = "wasm32")))]
+pub(crate) fn model_cached(config: &crate::core::config::LateInteractionConfig) -> crate::Result<bool> {
+    let (repo, model_file, additional_files, _, _) =
+        resolve_model_info(&config.model, config.max_length, config.query_max_length)?;
+    let revision = (repo == "xberg-io/late-interaction-models").then_some(LATE_INTERACTION_REVISION);
+    crate::model_download::hf_model_cached(
+        &repo,
+        &model_file,
+        &additional_files,
+        revision,
+        config.cache_dir.as_deref(),
+    )
+    .map_err(|error| late_err(error.to_string()))
+}
+
+/// The query and document marker tokens of `model_file` in `repo_name`. Each preset names the
+/// tokens its model was trained with; any other model is read as defining `[Q]` and `[D]`.
+#[cfg(feature = "late-interaction")]
+fn role_marker_tokens(repo_name: &str, model_file: &str) -> (&'static str, &'static str) {
+    match (repo_name, model_file) {
+        ("xberg-io/late-interaction-models", "colbert-small-v1/model.onnx") => ("[unused0]", "[unused1]"),
+        // The trailing space is part of the token. ~keep
+        ("xberg-io/late-interaction-models", "gte-moderncolbert-v1/model.onnx") => ("[Q] ", "[D] "),
+        _ => ("[Q]", "[D]"),
+    }
+}
+
+/// The vocabulary ids of [`role_marker_tokens`], each `None` if the tokenizer lacks the token.
+#[cfg(feature = "late-interaction")]
+fn role_marker_ids(tokenizer: &tokenizers::Tokenizer, repo_name: &str, model_file: &str) -> (Option<u32>, Option<u32>) {
+    let (query, document) = role_marker_tokens(repo_name, model_file);
+    (tokenizer.token_to_id(query), tokenizer.token_to_id(document))
+}
+
 /// Get or initialize a late-interaction engine from cache.
 #[cfg(feature = "late-interaction")]
 fn get_or_init_engine(
@@ -405,33 +466,28 @@ fn get_or_init_engine(
         additional_files,
         max_length,
         query_max_length,
+        revision,
     } = model;
-    let revision = (repo_name == "xberg-io/late-interaction-models").then_some(LATE_INTERACTION_REVISION);
+    let (revision, manifest) = FAMILY.pinned_source(repo_name, revision)?;
     let engine_key = LateInteractionEngineCacheKey::new(
         model,
-        revision.unwrap_or("main"),
+        revision,
         crate::model_download::hf_cache_key(cache_dir.as_deref()),
         crate::onnx::OnnxAccelerationCacheKey::new(accel.as_ref()),
     );
 
-    ENGINE_CACHE.get_or_try_init(engine_key, || {
-        crate::ort_discovery::ensure_ort_available();
-
-        let files = crate::onnx::download_model_files(
-            repo_name,
-            model_file,
-            additional_files,
-            revision,
-            cache_dir.as_deref(),
-            progress,
-            Some(LATE_INTERACTION_SHA256_MANIFEST),
-            late_err,
-        )?;
-        let tokenizer = crate::onnx::load_tokenizer(&files, max_length, late_err)?;
+    let files = ModelFiles {
+        repo_name,
+        model_file,
+        additional_files,
+        revision,
+        manifest,
+    };
+    FAMILY.get_or_init(engine_key, files, cache_dir.as_deref(), progress, |files| {
+        let tokenizer = crate::onnx::load_tokenizer(files, max_length, late_err)?;
         let sessions = crate::onnx::build_session_pool(&files.model, accel.as_ref(), late_err)?;
 
-        let query_marker_id = tokenizer.token_to_id("[Q]");
-        let doc_marker_id = tokenizer.token_to_id("[D]");
+        let (query_marker_id, doc_marker_id) = role_marker_ids(&tokenizer, repo_name, model_file);
         let mask_id = tokenizer.token_to_id("[MASK]");
 
         Ok(LateInteractionEngine::pooled(
@@ -443,6 +499,45 @@ fn get_or_init_engine(
             query_max_length,
         ))
     })
+}
+
+/// Fetch or build the cached engine for `config`; embedding and warming share it so both resolve
+/// the same cache key.
+#[cfg(feature = "late-interaction")]
+fn engine_for(config: &crate::core::config::LateInteractionConfig) -> crate::Result<Arc<LateInteractionEngine>> {
+    let (repo, model_file, additional, max_len, query_max_len) =
+        resolve_model_info(&config.model, config.max_length, config.query_max_length)?;
+    let revision = match &config.model {
+        crate::core::config::LateInteractionModelType::Custom { revision, .. } => revision.as_deref(),
+        _ => None,
+    };
+    get_or_init_engine(
+        EngineModel {
+            repo_name: &repo,
+            model_file: &model_file,
+            additional_files: &additional,
+            max_length: max_len,
+            query_max_length: query_max_len,
+            revision,
+        },
+        config.cache_dir.clone(),
+        config.into(),
+        config.acceleration.clone(),
+    )
+}
+
+/// Load the engine an embedding with `config` will request; see [`crate::models::warm`].
+#[cfg(feature = "late-interaction")]
+pub(crate) fn warm_engine(config: &crate::core::config::LateInteractionConfig) -> crate::Result<()> {
+    if matches!(
+        config.model,
+        crate::core::config::LateInteractionModelType::Plugin { .. }
+    ) {
+        return Err(crate::XbergError::validation(
+            "startup warming supports local preset and custom late-interaction models, not plugin backends",
+        ));
+    }
+    engine_for(config).map(|_| ())
 }
 
 /// Resolve the repository and model file that identify `model` in the engine cache.
@@ -481,14 +576,14 @@ fn resolve_model_identity(model: &crate::core::config::LateInteractionModelType)
 #[cfg_attr(alef, alef(skip))]
 pub fn evict_model(model: &crate::core::config::LateInteractionModelType) -> crate::Result<usize> {
     let (repo_name, model_file) = resolve_model_identity(model)?;
-    Ok(ENGINE_CACHE.evict_where(|key| key.repo_name == repo_name && key.model_file == model_file))
+    Ok(FAMILY.evict(&repo_name, &model_file))
 }
 
 /// Drop every resident late-interaction engine. Returns the number of engines removed.
 #[cfg(feature = "late-interaction")]
 #[cfg_attr(alef, alef(skip))]
 pub fn clear_engine_cache() -> usize {
-    ENGINE_CACHE.clear()
+    FAMILY.clear()
 }
 
 /// Bound the number of late-interaction engines kept resident, or lift the bound with `None`.
@@ -498,12 +593,12 @@ pub fn clear_engine_cache() -> usize {
 #[cfg(feature = "late-interaction")]
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limit(max_resident: Option<NonZeroUsize>) {
-    ENGINE_CACHE.set_limit(max_resident);
+    FAMILY.set_limit(max_resident);
 }
 
 #[cfg(all(test, feature = "late-interaction"))]
 pub(crate) fn resident_limit() -> NonZeroUsize {
-    ENGINE_CACHE.limit()
+    FAMILY.limit()
 }
 
 #[cfg(feature = "late-interaction")]
@@ -511,26 +606,19 @@ fn map_engine_err(e: engine::LateInteractionError) -> crate::XbergError {
     use engine::LateInteractionError as E;
     match e {
         E::Tokenizer(m) => late_err(format!("Tokenization failed: {m}")),
-        E::Ort(err) => {
-            let msg = err.to_string();
-            if crate::onnx::looks_like_ort_error(&msg) {
-                crate::XbergError::MissingDependency(format!(
-                    "ONNX Runtime - {}",
-                    crate::onnx::onnx_runtime_install_message()
-                ))
-            } else {
-                late_err(format!("Late-interaction inference failed: {err}"))
-            }
-        }
+        E::Ort(err) => late_err(format!("Late-interaction inference failed: {err}")),
         E::Shape(m) => late_err(format!("Unexpected model output shape: {m}")),
         E::NoOutput => late_err("Late-interaction model produced no output".to_string()),
+        E::Deadline(error) => error,
     }
 }
 
 /// Generate ColBERT multi-vector embeddings for a batch of texts.
 ///
-/// `is_query` selects marker-token insertion (query `[Q]` vs. document `[D]`)
-/// and, when `true`, applies fixed-length query augmentation padding.
+/// `role` selects marker-token insertion: a query takes the model's query marker and fixed-length
+/// query augmentation padding, a document takes its document marker, and
+/// [`EmbedRole::Raw`](crate::EmbedRole::Raw) takes neither. The presets use the markers their models
+/// define; a `Custom` model is read as defining `[Q]` and `[D]`.
 ///
 /// Returns one [`MultiVectorEmbedding`] per input text, in order.
 ///
@@ -538,68 +626,190 @@ fn map_engine_err(e: engine::LateInteractionError) -> crate::XbergError {
 ///
 /// Returns an error if the model cannot be downloaded/loaded, if ONNX Runtime
 /// is unavailable, or if a `Plugin` model is selected (not yet supported).
+/// Returns [`XbergError::Timeout`](crate::XbergError::Timeout) if the call runs longer than
+/// [`embed_timeout_secs`](crate::core::config::LateInteractionConfig::embed_timeout_secs).
 ///
-#[cfg_attr(alef, alef(skip))]
 #[cfg(feature = "late-interaction")]
-pub fn embed_multi_vector<T: AsRef<str>>(
+pub fn embed_multi_vector(
+    texts: &[String],
+    config: &crate::core::config::LateInteractionConfig,
+    role: crate::core::config::EmbedRole,
+) -> crate::Result<Vec<MultiVectorEmbedding>> {
+    embed_multi_vector_ref(texts, config, role)
+}
+
+/// [`embed_multi_vector`] for a caller that holds borrowed texts.
+#[cfg(feature = "late-interaction")]
+pub(crate) fn embed_multi_vector_ref<T: AsRef<str>>(
     texts: &[T],
     config: &crate::core::config::LateInteractionConfig,
-    is_query: bool,
+    role: crate::core::config::EmbedRole,
+) -> crate::Result<Vec<MultiVectorEmbedding>> {
+    embed_multi_vector_on(texts, config, role, engine_for)
+}
+
+/// [`embed_multi_vector_ref`] on the engine `load` returns for `config`.
+#[cfg(feature = "late-interaction")]
+fn embed_multi_vector_on<T: AsRef<str>>(
+    texts: &[T],
+    config: &crate::core::config::LateInteractionConfig,
+    role: crate::core::config::EmbedRole,
+    load: impl FnOnce(&crate::core::config::LateInteractionConfig) -> crate::Result<Arc<LateInteractionEngine>>,
 ) -> crate::Result<Vec<MultiVectorEmbedding>> {
     if texts.is_empty() {
         return Ok(Vec::new());
     }
 
-    let (repo, model_file, additional, max_len, query_max_len) =
-        resolve_model_info(&config.model, config.max_length, config.query_max_length)?;
-    let engine = get_or_init_engine(
-        EngineModel {
-            repo_name: &repo,
-            model_file: &model_file,
-            additional_files: &additional,
-            max_length: max_len,
-            query_max_length: query_max_len,
-        },
-        config.cache_dir.clone(),
-        config.into(),
-        config.acceleration.clone(),
-    )?;
+    check_config(config)?;
 
-    engine.embed(texts, config.batch_size, is_query).map_err(map_engine_err)
+    let engine = load(config)?;
+    let deadline = Deadline::start(config.embed_timeout_secs);
+    embed_loaded(&engine, texts, config.batch_size, role, &deadline)
+}
+
+/// Reject a `config` no call can run with, before a model is loaded for it.
+#[cfg(feature = "late-interaction")]
+fn check_config(config: &crate::core::config::LateInteractionConfig) -> crate::Result<()> {
+    if config.batch_size == 0 {
+        return Err(crate::XbergError::validation("batch_size must be greater than zero"));
+    }
+    crate::core::config_validation::validate_timeout_secs("embed_timeout_secs", config.embed_timeout_secs)
+}
+
+/// Embed `texts` on a loaded engine, failing with [`crate::XbergError::Timeout`] once `deadline`
+/// runs out between or after its batches.
+#[cfg(feature = "late-interaction")]
+fn embed_loaded<T: AsRef<str>>(
+    engine: &LateInteractionEngine,
+    texts: &[T],
+    batch_size: usize,
+    role: crate::core::config::EmbedRole,
+    deadline: &Deadline,
+) -> crate::Result<Vec<MultiVectorEmbedding>> {
+    let embeddings = engine
+        .embed(texts, batch_size, role, deadline)
+        .map_err(map_engine_err)?;
+    deadline.check()?;
+    Ok(embeddings)
 }
 
 /// Async wrapper over [`embed_multi_vector`]: runs the blocking ONNX inference
 /// on a bounded blocking-task pool so it does not stall the async runtime.
 ///
 #[cfg(all(feature = "late-interaction", feature = "tokio-runtime"))]
-#[cfg_attr(alef, alef(skip))]
 pub async fn embed_multi_vector_async(
     texts: Vec<String>,
     config: &crate::core::config::LateInteractionConfig,
-    is_query: bool,
+    role: crate::core::config::EmbedRole,
+) -> crate::Result<Vec<MultiVectorEmbedding>> {
+    embed_multi_vector_async_on(texts, config, role, engine_for).await
+}
+
+/// [`embed_multi_vector_async`] on the engine `load` returns for `config`.
+#[cfg(all(feature = "late-interaction", feature = "tokio-runtime"))]
+async fn embed_multi_vector_async_on(
+    texts: Vec<String>,
+    config: &crate::core::config::LateInteractionConfig,
+    role: crate::core::config::EmbedRole,
+    load: impl FnOnce(&crate::core::config::LateInteractionConfig) -> crate::Result<Arc<LateInteractionEngine>>
+    + Send
+    + 'static,
 ) -> crate::Result<Vec<MultiVectorEmbedding>> {
     if texts.is_empty() {
         return Ok(Vec::new());
     }
 
-    let config = config.clone();
-    let permit = LATE_INTERACTION_SEMAPHORE
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|e| late_err(format!("Late-interaction semaphore closed: {e}")))?;
+    check_config(config)?;
 
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        embed_multi_vector(&texts, &config, is_query)
-    })
+    let config = config.clone();
+    let limit_secs = config.embed_timeout_secs;
+    let batch_size = config.batch_size;
+    crate::deadline::run_holding_permit(
+        FAMILY.semaphore(),
+        limit_secs,
+        "Late-interaction",
+        late_err,
+        move || load(&config),
+        move |engine, deadline| embed_loaded(&engine, &texts, batch_size, role, &deadline),
+    )
     .await
-    .map_err(|e| late_err(format!("Late-interaction task failed: {e}")))?
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "late-interaction")]
+    #[test]
+    fn preset_manifest_pins_only_the_owned_repository() {
+        assert_eq!(FAMILY.pinned_source("org/custom", None).unwrap(), (None, None));
+        assert_eq!(
+            FAMILY.pinned_source("org/custom", Some("v2")).unwrap(),
+            (Some("v2"), None)
+        );
+        assert_eq!(
+            FAMILY
+                .pinned_source("xberg-io/late-interaction-models", Some(LATE_INTERACTION_REVISION))
+                .unwrap(),
+            (Some(LATE_INTERACTION_REVISION), Some(LATE_INTERACTION_SHA256_MANIFEST))
+        );
+        assert!(matches!(
+            FAMILY.pinned_source("xberg-io/late-interaction-models", Some("main")),
+            Err(crate::XbergError::Validation { .. })
+        ));
+        assert_eq!(
+            FAMILY.pinned_source("xberg-io/late-interaction-models", None).unwrap(),
+            (Some(LATE_INTERACTION_REVISION), Some(LATE_INTERACTION_SHA256_MANIFEST))
+        );
+        for preset in LATE_INTERACTION_PRESETS.iter() {
+            assert_eq!(
+                FAMILY.pinned_source(&preset.model_repo, None).unwrap().1,
+                Some(LATE_INTERACTION_SHA256_MANIFEST),
+                "{}",
+                preset.name
+            );
+        }
+    }
+
+    #[cfg(feature = "late-interaction")]
+    #[test]
+    fn a_zero_batch_size_is_rejected_before_the_model_loads() {
+        let config = crate::core::config::LateInteractionConfig {
+            batch_size: 0,
+            ..Default::default()
+        };
+
+        let error = embed_multi_vector(&["text".to_string()], &config, crate::core::config::EmbedRole::Document)
+            .expect_err("zero batch size");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: batch_size must be greater than zero"
+        );
+    }
+
+    #[cfg(feature = "late-interaction")]
+    #[test]
+    fn an_onnx_runtime_inference_error_stays_an_embedding_error_whatever_its_text() {
+        // Building an `ort::Error` needs the runtime loaded.
+        if crate::ort_discovery::test_ort_environment(
+            "an_onnx_runtime_inference_error_stays_an_embedding_error_whatever_its_text",
+        )
+        .is_none()
+        {
+            return;
+        }
+        let cause = ort::Error::new("ORT: An error occurred while attempting to load libonnxruntime");
+
+        let error = map_engine_err(engine::LateInteractionError::Ort(cause));
+
+        assert!(matches!(error, crate::XbergError::Embedding { .. }), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "Embedding error: Late-interaction inference failed: \
+             ORT: An error occurred while attempting to load libonnxruntime"
+        );
+    }
 
     /// Fail-closed guarantee: every hosted late-interaction preset's weight file (and
     /// any external-data sibling) must be pinned in `presets.sha256sum`.
@@ -793,5 +1003,25 @@ mod tests {
         assert_eq!(ranked[2].index, 2);
         assert!(ranked[0].score >= ranked[1].score);
         assert!(ranked[1].score >= ranked[2].score);
+    }
+
+    #[cfg(feature = "late-interaction")]
+    #[test]
+    fn embed_multi_vector_rejects_a_time_limit_above_seven_days() {
+        let config = crate::core::config::LateInteractionConfig {
+            model: crate::core::config::LateInteractionModelType::Preset {
+                name: "no-such-preset".to_string(),
+            },
+            embed_timeout_secs: 604_801,
+            ..Default::default()
+        };
+
+        let error = embed_multi_vector(&["text".to_string()], &config, crate::core::config::EmbedRole::Document)
+            .expect_err("limit above seven days");
+
+        assert_eq!(
+            error.to_string(),
+            "Validation error: embed_timeout_secs must be at most 604800 seconds (0 disables the limit), got 604801"
+        );
     }
 }

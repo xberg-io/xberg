@@ -51,12 +51,15 @@ pub type CustomProperties = HashMap<String, Value>;
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn extract_custom_properties<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<CustomProperties> {
-    let xml_content = match super::read_zip_entry_to_string(archive, "docProps/custom.xml", "custom.xml")? {
-        Some(content) => content,
-        None => return Ok(HashMap::new()),
-    };
+    match super::read_zip_entry_to_string(archive, "docProps/custom.xml", "custom.xml")? {
+        Some(xml) => parse_custom_properties(&xml),
+        None => Ok(HashMap::new()),
+    }
+}
 
-    let doc = roxmltree::Document::parse(&xml_content)
+/// Parse the text of `docProps/custom.xml`.
+pub(crate) fn parse_custom_properties(xml: &str) -> Result<CustomProperties> {
+    let doc = roxmltree::Document::parse(xml)
         .map_err(|e| XbergError::parsing(format!("Failed to parse custom.xml: {}", e)))?;
 
     let root = doc.root_element();

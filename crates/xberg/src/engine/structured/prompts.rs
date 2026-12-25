@@ -8,21 +8,7 @@
 //! type, no embedded instruction template, and no environment read live here.
 
 use crate::heuristics::StructuredCallMode;
-
-/// Build a per-call random nonce used to fence untrusted content (extracted
-/// text + prior LLM JSON) inside the prompt. An attacker who can plant content
-/// in the document cannot predict the nonce, so they cannot close the fence
-/// and inject instructions at the same nesting level as the legitimate ones.
-///
-/// Randomness is drawn from `std`'s [`std::collections::hash_map::RandomState`],
-/// which is seeded from OS entropy and randomized per instance, so the mechanism
-/// stays dependency-light (no `uuid`/`rand`) while preserving unpredictability.
-fn fence_nonce() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    let hi = std::collections::hash_map::RandomState::new().build_hasher().finish();
-    let lo = std::collections::hash_map::RandomState::new().build_hasher().finish();
-    format!("{hi:016x}{lo:016x}")
-}
+use crate::utils::fence;
 
 /// Truncate `text` to at most `max_bytes` bytes, backing off to the nearest
 /// UTF-8 char boundary so the slice never panics on multi-byte input.
@@ -55,7 +41,8 @@ pub struct BuiltPrompt {
 /// - System prompt is `system_prompt` with `{{var}}` substitution from `user_context`.
 /// - `citation_instruction` is appended to the system prompt when `Some`.
 /// - User text includes `context_template` (if present) + the extracted excerpt,
-///   truncated at `max_excerpt_bytes`.
+///   truncated at `max_excerpt_bytes` and placed between `BEGIN EXTRACTED_TEXT_<nonce>` and
+///   `END EXTRACTED_TEXT_<nonce>` marker lines. An empty excerpt gets no markers.
 /// - VisionOnly / Skip modes set `user_text` to None.
 pub fn build_prompt(
     system_prompt: &str,
@@ -90,10 +77,12 @@ pub fn build_prompt(
 
             let excerpt = truncate_to_char_boundary(extracted_text_excerpt, max_excerpt_bytes);
 
-            if !content.is_empty() && !excerpt.is_empty() {
-                content.push_str("\n\n---\n\n");
+            if !excerpt.is_empty() {
+                if !content.is_empty() {
+                    content.push_str("\n\n---\n\n");
+                }
+                content.push_str(&fence::fenced("EXTRACTED_TEXT", excerpt));
             }
-            content.push_str(excerpt);
 
             Some(content)
         }
@@ -136,29 +125,23 @@ pub fn build_vision_fallback_prompt(
 
     let excerpt = truncate_to_char_boundary(extracted_text_excerpt, max_excerpt_bytes);
 
-    let nonce = fence_nonce();
+    let nonce = fence::nonce();
 
     if !excerpt.is_empty() {
         if !content.is_empty() {
             content.push_str("\n\n");
         }
-        content.push_str(&format!("--- BEGIN EXTRACTED_TEXT_{nonce} ---\n"));
-        content.push_str(excerpt);
-        content.push_str(&format!("\n--- END EXTRACTED_TEXT_{nonce} ---\n"));
+        content.push_str(&fence::fenced_with(&nonce, "EXTRACTED_TEXT", excerpt));
+        content.push('\n');
     }
 
     content.push_str("\nPrior text-only extraction (low confidence):\n");
-    content.push_str(&format!("--- BEGIN PRIOR_JSON_{nonce} ---\n"));
-    match serde_json::to_string_pretty(prior_json) {
-        Ok(pretty) => content.push_str(&pretty),
-        Err(_) => {
-            let fallback = serde_json::json!({"error": "prior extraction unavailable"});
-            if let Ok(s) = serde_json::to_string_pretty(&fallback) {
-                content.push_str(&s);
-            }
-        }
-    }
-    content.push_str(&format!("\n--- END PRIOR_JSON_{nonce} ---\n\n"));
+    let prior = serde_json::to_string_pretty(prior_json).unwrap_or_else(|_| {
+        let fallback = serde_json::json!({"error": "prior extraction unavailable"});
+        serde_json::to_string_pretty(&fallback).unwrap_or_default()
+    });
+    content.push_str(&fence::fenced_with(&nonce, "PRIOR_JSON", &prior));
+    content.push_str("\n\n");
 
     content.push_str("Confidence breakdown of prior extraction:\n");
     content.push_str(&format!(
@@ -630,6 +613,34 @@ mod tests {
     }
 
     #[test]
+    fn the_excerpt_is_delimited_with_a_nonce_that_changes_per_prompt() {
+        let build = |excerpt: &str| {
+            build_prompt(
+                "system",
+                Some("Context"),
+                excerpt,
+                None,
+                StructuredCallMode::TextOnly,
+                None,
+                TEST_MAX_EXCERPT,
+            )
+            .user_text
+            .expect("text-only mode yields user text")
+        };
+        let first = build("Total: 12 EUR");
+        let second = build("Total: 12 EUR");
+
+        let (first_nonce, excerpt) = fence::delimited(&first, "EXTRACTED_TEXT");
+        assert_eq!(excerpt, "Total: 12 EUR");
+        assert_ne!(first_nonce, fence::delimited(&second, "EXTRACTED_TEXT").0);
+        assert!(
+            first.starts_with("Context\n\n---\n\n--- BEGIN EXTRACTED_TEXT_"),
+            "{first}"
+        );
+        assert_eq!(build(""), "Context");
+    }
+
+    #[test]
     fn multibyte_excerpt_truncation_does_not_panic() {
         let multibyte = "世".repeat(200);
         let max_bytes = 100usize;
@@ -644,8 +655,9 @@ mod tests {
             max_bytes,
         );
         let user_text = prompt.user_text.expect("text-only mode yields user text");
-        assert!(user_text.len() <= max_bytes);
-        assert!(user_text.chars().all(|c| c == '世'));
+        let (_, excerpt) = fence::delimited(&user_text, "EXTRACTED_TEXT");
+        assert!(excerpt.len() <= max_bytes);
+        assert!(excerpt.chars().all(|c| c == '世'));
 
         let confidence = ExtractionConfidence {
             text_coverage: 1.0,

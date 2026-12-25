@@ -5,12 +5,14 @@
 //! - Legacy format conversion (DOC, PPT)
 //! - Extraction pipeline orchestration
 
+#[cfg(feature = "url-ingestion")]
+use super::DocumentSupplement;
+use super::mime_resolution::{MimeSource, reject_legacy_office_without_feature, resolve_mime};
+use super::supplement::DocumentHooks;
 use crate::Result;
-#[cfg(not(feature = "office"))]
-use crate::XbergError;
 use crate::core::config::ExtractionConfig;
-use crate::core::mime::{LEGACY_POWERPOINT_MIME_TYPE, LEGACY_WORD_MIME_TYPE};
 use crate::types::ExtractedDocument;
+use crate::types::internal::InternalDocument;
 
 /// Extract content from a byte array.
 ///
@@ -53,7 +55,7 @@ use crate::types::ExtractedDocument;
 /// # }
 /// ```
 #[cfg_attr(
-    not(any(feature = "office", feature = "archives", feature = "email", feature = "ocr", test)),
+    not(any(feature = "office", feature = "archives", feature = "email", test)),
     allow(
         dead_code,
         reason = "only embedded-document and archive extractors call the borrowed-slice entry"
@@ -89,11 +91,19 @@ pub(crate) async fn extract_shared_bytes_with_layout_pages(
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> Result<ExtractedDocument> {
-    extract_bytes_impl(content, Some(content), mime_type, config, pages).await
+    extract_bytes_impl(
+        content,
+        Some(content),
+        mime_type,
+        config,
+        pages,
+        DocumentHooks::default(),
+    )
+    .await
 }
 
 #[cfg_attr(
-    not(any(feature = "office", feature = "archives", feature = "email", feature = "ocr", test)),
+    not(any(feature = "office", feature = "archives", feature = "email", test)),
     allow(dead_code, reason = "only called through extract_bytes")
 )]
 pub(crate) async fn extract_bytes_with_layout_pages(
@@ -102,7 +112,42 @@ pub(crate) async fn extract_bytes_with_layout_pages(
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> Result<ExtractedDocument> {
-    extract_bytes_impl(content, None, mime_type, config, pages).await
+    extract_bytes_impl(content, None, mime_type, config, pages, DocumentHooks::default()).await
+}
+
+/// [`extract_bytes`] that also returns the extractor's document as it was before the pipeline
+/// rendered it, for a caller that embeds its elements in another document. `None` when no
+/// extractor document exists, as after a plain-text recovery.
+#[cfg_attr(not(feature = "email"), allow(dead_code, reason = "only email inlines attachments"))]
+pub(crate) async fn extract_bytes_with_source(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<(ExtractedDocument, Option<InternalDocument>)> {
+    let mut source = None;
+    let hooks = DocumentHooks {
+        keep_document: Some(&mut source),
+        ..Default::default()
+    };
+    let result = extract_bytes_impl(content, None, mime_type, config, None, hooks).await?;
+    Ok((result, source))
+}
+
+/// Extraction of a payload whose caller holds more of the document than the payload does, such as
+/// the links of a fetched page. `supplement` goes through the pipeline with the document.
+#[cfg(feature = "url-ingestion")]
+pub(crate) async fn extract_bytes_supplemented(
+    content: &[u8],
+    shared: Option<&bytes::Bytes>,
+    mime_type: &str,
+    config: &ExtractionConfig,
+    supplement: &DocumentSupplement,
+) -> Result<ExtractedDocument> {
+    let hooks = DocumentHooks {
+        supplement: Some(supplement),
+        ..Default::default()
+    };
+    extract_bytes_impl(content, shared, mime_type, config, None, hooks).await
 }
 
 async fn extract_bytes_impl(
@@ -111,11 +156,12 @@ async fn extract_bytes_impl(
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    hooks: DocumentHooks<'_>,
 ) -> Result<ExtractedDocument> {
     let config_with_tessdata_model = config.resolved_for_extraction();
     let config: &ExtractionConfig = config_with_tessdata_model.as_deref().unwrap_or(config);
 
-    // `token.cancel()` below needs a token to signal, but `config.cancel_token` is
+    // `token.cancel()` below needs a token to signal, but `config.runtime.cancel_token` is
     // `None` on every binding-driven and CLI-driven call (see
     // `ExtractionConfig::ensure_cancel_token`) — install an internal fallback so a
     // timeout actually stops the extraction instead of merely returning
@@ -128,53 +174,9 @@ async fn extract_bytes_impl(
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let config: &ExtractionConfig = owned_config_with_cancel_token.as_deref().unwrap_or(config);
 
-    let work = super::document_slot::scoped(config, extract_bytes_ungated(content, shared, mime_type, config, pages));
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let work: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractedDocument>> + Send + '_>> =
-        Box::pin(work);
-
-    // without a JS/WASI shim), which aborts the whole module with an uncatchable
-    // `unreachable` trap. `tokio-runtime` can be enabled transitively on that target
-    // (e.g. by `layout-tract` inside `wasm-target`), so gating on the feature alone is
-    // not enough — explicitly exclude wasm32 here, matching `run_timed_extraction` in
-    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let result = if let Some(secs) = config.extraction_timeout_secs {
-        let started = web_time::Instant::now();
-        let mut work = work;
-        match tokio::time::timeout(std::time::Duration::from_secs(secs), &mut work).await {
-            Ok(inner) => {
-                if let Some(token) = config.cancel_token.as_ref().filter(|token| token.time_limit_reached()) {
-                    super::time_limit::finish_grace(Ok(inner), token, secs, started)
-                } else {
-                    inner
-                }
-            }
-            Err(_elapsed) => match super::time_limit::begin_grace(config.cancel_token.as_ref(), secs, started) {
-                Ok(token) => {
-                    let outcome = tokio::time::timeout(super::time_limit::PARTIAL_RESULT_GRACE, &mut work).await;
-                    super::time_limit::finish_grace(outcome, token, secs, started)
-                }
-                Err(timeout) => Err(timeout),
-            },
-        }
-    } else {
-        work.await
-    };
-
-    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-    let result = {
-        // Without a usable tokio timer (no 'tokio-runtime' feature, or the WASM build,
-        // where `std::time::Instant::now()` panics) there is no timer to enforce a
-        // timeout, but the default ExtractionConfig sets extraction_timeout_secs, so
-        // erroring here would reject every default call. Ignore the unenforceable
-        // limit and run the extraction instead. ~keep
-        if config.extraction_timeout_secs.is_some() {
-            tracing::debug!(
-                "extraction_timeout_secs is ignored on this target (no usable tokio timer); running without a timeout"
-            );
-        }
-        work.await
-    };
+    let ungated = extract_bytes_ungated(content, shared, mime_type, config, pages, hooks);
+    let work: super::deadline::TimedWork<'_> = Box::pin(super::document_slot::scoped(config, ungated));
+    let result = super::deadline::run_with_time_limit(config, work).await;
 
     #[cfg(feature = "otel")]
     if let Err(ref e) = result {
@@ -190,8 +192,9 @@ async fn extract_bytes_ungated(
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    hooks: DocumentHooks<'_>,
 ) -> Result<ExtractedDocument> {
-    let extraction_future = Box::pin(run_byte_extraction(content, shared, mime_type, config, pages));
+    let extraction_future = Box::pin(run_byte_extraction(content, shared, mime_type, config, pages, hooks));
     // Type-erase before adding the OCR scope to bound the Send proof for native batches. ~keep
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let extraction_future: std::pin::Pin<
@@ -199,49 +202,12 @@ async fn extract_bytes_ungated(
     > = extraction_future;
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let extraction_future = Box::pin(super::cacheability::with_ocr_request(
-        config.cancel_token.as_ref(),
-        config.use_cache,
+        config.runtime.cancel_token.as_ref(),
+        config.use_cache && config.cache_ttl_secs != Some(0),
         extraction_future,
     ));
 
     extraction_future.await
-}
-
-/// Resolve the MIME type extraction should run under.
-///
-/// A caller-supplied `application/octet-stream` carries no information, so the
-/// bytes are sniffed instead; anything else is validated as given.
-fn resolve_validated_mime(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<String> {
-    use crate::core::mime;
-
-    let validated_mime = if mime::is_generic_mime_type(mime_type) {
-        #[cfg(feature = "tree-sitter")]
-        {
-            if config.tree_sitter.is_some() {
-                if let Ok(text) = std::str::from_utf8(content) {
-                    let trimmed = text.trim_start();
-                    if tree_sitter_language_pack::detect_language_from_content(trimmed).is_some() {
-                        mime::SOURCE_CODE_MIME_TYPE.to_string()
-                    } else {
-                        mime::detect_mime_type_from_bytes(content)?
-                    }
-                } else {
-                    mime::detect_mime_type_from_bytes(content)?
-                }
-            } else {
-                mime::detect_mime_type_from_bytes(content)?
-            }
-        }
-        #[cfg(not(feature = "tree-sitter"))]
-        {
-            let _ = config;
-            mime::detect_mime_type_from_bytes(content)?
-        }
-    } else {
-        mime::validate_mime_type(mime_type)?
-    };
-
-    Ok(validated_mime)
 }
 
 /// Validate the configuration, resolve the MIME type, and run the extractor chain.
@@ -254,33 +220,17 @@ async fn run_byte_extraction(
     mime_type: &str,
     config: &ExtractionConfig,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+    hooks: DocumentHooks<'_>,
 ) -> Result<ExtractedDocument> {
     super::validate_forced_ocr(config)?;
 
-    let validated_mime = resolve_validated_mime(content, mime_type, config)?;
+    let limits = config.security_limits.clone().unwrap_or_default();
+    crate::core::mime::reject_encrypted_ooxml(std::io::Cursor::new(content), mime_type, &limits)?;
+    let validated_mime = resolve_mime(MimeSource::Bytes(content), Some(mime_type), config).await?;
     let scoped_config = config.without_pdf_limit_for_other_formats(&validated_mime);
     let config = scoped_config.as_deref().unwrap_or(config);
 
-    #[cfg(not(feature = "office"))]
-    match validated_mime.as_str() {
-        LEGACY_WORD_MIME_TYPE => {
-            return Err(XbergError::UnsupportedFormat(
-                "Legacy Word extraction requires the `office` feature".to_string(),
-            ));
-        }
-        LEGACY_POWERPOINT_MIME_TYPE => {
-            return Err(XbergError::UnsupportedFormat(
-                "Legacy PowerPoint extraction requires the `office` feature".to_string(),
-            ));
-        }
-        _ => {}
-    }
-
-    #[cfg(feature = "office")]
-    {
-        let _ = LEGACY_WORD_MIME_TYPE;
-        let _ = LEGACY_POWERPOINT_MIME_TYPE;
-    }
+    reject_legacy_office_without_feature(&validated_mime)?;
 
     if pages.is_some() && validated_mime != "application/pdf" {
         return Err(crate::XbergError::validation(
@@ -293,9 +243,111 @@ async fn run_byte_extraction(
         &validated_mime,
         config,
         pages,
+        hooks,
     ))
     .await
 }
 
 #[cfg(test)]
 mod declared_type_tests;
+
+#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
+mod ocr_cache_ttl_tests {
+    use crate::core::config::{ExtractionConfig, OcrConfig};
+    use crate::core::extractor::cacheability::ocr_result_cache_disabled;
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::ExtractedDocument;
+    use serial_test::serial;
+    use std::sync::{Arc, Mutex};
+
+    const NAME: &str = "result-cache-recording-ocr";
+
+    /// Records, on every recognition, whether the request turned the OCR result cache off.
+    #[derive(Default)]
+    struct Recording {
+        disabled: Mutex<Vec<bool>>,
+    }
+
+    impl Plugin for Recording {
+        fn name(&self) -> &str {
+            NAME
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for Recording {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            self.disabled.lock().unwrap().push(ocr_result_cache_disabled());
+            Ok(ExtractedDocument {
+                content: "recognized text".to_string(),
+                ..Default::default()
+            })
+        }
+    }
+
+    /// A PNG no earlier run can have cached: decoders ignore the bytes after its end.
+    fn unique_png() -> Vec<u8> {
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgb8(64, 64)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        png.extend_from_slice(&nonce.to_le_bytes());
+        png
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn a_zero_cache_ttl_turns_the_ocr_result_cache_off_for_bytes_and_files() {
+        let directory = tempfile::tempdir().unwrap();
+
+        for (cache_ttl_secs, disabled) in [(Some(0), true), (Some(60), false)] {
+            let config = ExtractionConfig {
+                use_cache: true,
+                cache_ttl_secs,
+                ocr: Some(OcrConfig {
+                    backend: NAME.to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            for from_file in [false, true] {
+                let backend = Arc::new(Recording::default());
+                let png = unique_png();
+                let path = directory.path().join("page.png");
+                std::fs::write(&path, &png).unwrap();
+
+                let config = config
+                    .clone()
+                    .with_plugin_set(crate::plugins::set::PluginSet::with_cached_ocr_stand_in(
+                        backend.clone(),
+                    ));
+                let read = if from_file {
+                    crate::core::extractor::extract_file(&path, Some("image/png"), &config).await
+                } else {
+                    super::extract_bytes(&png, "image/png", &config).await
+                };
+                read.expect("image OCR succeeds");
+
+                let seen = backend.disabled.lock().unwrap().clone();
+                assert!(!seen.is_empty(), "the OCR backend must run, from_file: {from_file}");
+                assert!(
+                    seen.iter().all(|value| *value == disabled),
+                    "ttl {cache_ttl_secs:?}, from_file {from_file}: {seen:?}"
+                );
+            }
+        }
+    }
+}

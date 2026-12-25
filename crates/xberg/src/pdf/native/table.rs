@@ -17,9 +17,12 @@
 //! runs only on pages with neither strict nor bordered tables.
 
 use super::NativeDocument;
+use crate::cancellation::CancellationToken;
+use crate::core::config::ExtractionConfig;
 use crate::pdf::error::{PdfError, Result};
 use crate::pdf::structure::pipeline::{HyphenWitnesses, WrapHyphen, classify_wrap, record_hyphen_witnesses};
 use crate::pdf::table_reconstruct::table_to_markdown;
+use crate::table_core::median_word_height;
 use crate::types::{BoundingBox, ProcessingWarning, Table};
 use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
@@ -29,6 +32,8 @@ pub(crate) mod closed_box;
 mod definition_grid;
 mod leading_titles;
 mod open_columns;
+mod pass_bounds;
+mod repair_index;
 pub(crate) mod repeated_schema_header;
 pub(crate) mod scripts;
 mod source_columns;
@@ -36,6 +41,9 @@ pub(crate) mod source_members;
 mod titled_sections;
 mod trailing_notes;
 mod wrapped_labels;
+
+use pass_bounds::{FootIndex, RegionExtents, WordSpans, WorkBudget};
+use repair_index::RepairIndex;
 
 #[derive(Debug)]
 pub(crate) struct NativeTable {
@@ -257,15 +265,87 @@ fn bordered_table_config() -> xberg_native_pdf::structure::spatial_table_detecto
     }
 }
 
+/// Whether a table page loop must end before its next page because the time limit asked for a
+/// stop; a cancelled token is an error.
+fn stop_before_page(cancel: Option<&CancellationToken>) -> Result<bool> {
+    let Some(token) = cancel else {
+        return Ok(false);
+    };
+    if token.is_cancelled() {
+        return Err(PdfError::Cancelled);
+    }
+    if !token.stop_requested() {
+        return Ok(false);
+    }
+    token.note_page_pass_cut();
+    Ok(true)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The 0-based page after which the ruled table loop on this thread asks for a stop, standing in
+    /// for a time limit that ends inside the loop.
+    pub(crate) static STOP_AFTER_RULED_PAGE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn request_stop_after_marked_page(cancel: Option<&CancellationToken>, page_idx: usize) {
+    if STOP_AFTER_RULED_PAGE.get() == Some(page_idx)
+        && let Some(token) = cancel
+    {
+        token.request_stop();
+    }
+}
+
+/// `pages` pages, each holding one ruled two by two table.
+#[cfg(test)]
+pub(crate) fn ruled_table_pages_pdf(pages: usize) -> Vec<u8> {
+    let content = "50 600 m 350 600 l S 50 650 m 350 650 l S 50 700 m 350 700 l S \
+                   50 600 m 50 700 l S 200 600 m 200 700 l S 350 600 m 350 700 l S \
+                   BT /F1 10 Tf 60 670 Td (Name) Tj 150 0 Td (Count) Tj -150 -50 Td (Apples) Tj 150 0 Td (12) Tj ET";
+    let kids: Vec<String> = (0..pages).map(|page| format!("{} 0 R", 4 + page * 2)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{}] /Count {pages} >>", kids.join(" ")),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    for page in 0..pages {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R \
+             /Resources << /Font << /F1 3 0 R >> >> >>",
+            5 + page * 2
+        ));
+        objects.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
+    }
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    let size = objects.len() + 1;
+    pdf.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    pdf
+}
+
 /// Run both ruled detectors on each page, then keep strict detections first
 /// and append bordered detections outside their regions.
+///
+/// A cancelled token in `config` fails the call. Once the time limit asks for a stop, the tables of the
+/// pages already read are returned and the first page left is recorded as unread.
 pub(crate) fn extract_ruled_tables(
     doc: &NativeDocument,
     page_paths: &mut TablePagePaths,
+    config: &ExtractionConfig,
 ) -> Result<RuledTableExtraction> {
     use xberg_native_pdf::structure::spatial_table_detector::TableDetectionConfig;
 
-    let span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::ruled_tables",
+    let span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.ruled_tables",
         page_count = tracing::field::Empty,
         tables = tracing::field::Empty
     );
@@ -284,10 +364,15 @@ pub(crate) fn extract_ruled_tables(
     let mut recovered_only = HashMap::new();
     let mut tagged = Vec::new();
     let mut bordered_warnings = Vec::new();
+    let mut admission = TableAdmission::new(config);
+    let cancel = config.runtime.cancel_token.as_ref();
+    let _page_loop = cancel.map(CancellationToken::enter_page_loop);
     for page_idx in 0..page_count {
+        if stop_before_page(cancel)? {
+            break;
+        }
         let _page_span =
-            tracing::trace_span!(target: "xberg::pdf", "xberg::pdf::ruled_tables_page", page_index = page_idx)
-                .entered();
+            tracing::trace_span!(target: "xberg::pdf", "xberg.pdf.ruled_tables_page", page_index = page_idx).entered();
         let page_number = (page_idx + 1) as u32;
         let extracted = doc
             .doc
@@ -319,6 +404,7 @@ pub(crate) fn extract_ruled_tables(
                     &HashSet::new(),
                     &mut strict,
                     &mut strict_warnings,
+                    &mut admission,
                 );
                 // `append_bordered_tables` drops a bordered table whose region a strict table of
                 // the same page owns, so such a table is not converted at all. ~keep
@@ -335,6 +421,7 @@ pub(crate) fn extract_ruled_tables(
                     &strict_regions,
                     &mut bordered,
                     &mut bordered_warnings,
+                    &mut admission,
                 );
                 if recovered_from_empty {
                     let mut page_tables = strict[strict_start..].iter().chain(&bordered[bordered_start..]);
@@ -351,7 +438,14 @@ pub(crate) fn extract_ruled_tables(
                     .chain(&bordered[bordered_start..])
                     .map(|entry| entry.table.bounding_box)
                     .collect();
-                append_tagged_tables(doc, page_idx, &ruled_bounds, &mut tagged, &mut strict_warnings);
+                append_tagged_tables(
+                    doc,
+                    page_idx,
+                    &ruled_bounds,
+                    &mut tagged,
+                    &mut strict_warnings,
+                    &mut admission,
+                );
                 let covered = (strict.len() > strict_start || bordered.len() > bordered_start)
                     && !recovered_only.contains_key(&page_number);
                 if !covered {
@@ -367,11 +461,14 @@ pub(crate) fn extract_ruled_tables(
                 bordered_warnings.push(bordered_table_extraction_failure_warning(page_number, &error));
             }
         }
+        #[cfg(test)]
+        request_stop_after_marked_page(cancel, page_idx);
     }
 
     append_bordered_tables(&mut strict, bordered);
     span.record("tables", strict.len());
     strict_warnings.extend(bordered_warnings);
+    strict_warnings.extend(admission.skipped);
     Ok(RuledTableExtraction {
         tables: strict,
         tagged,
@@ -382,13 +479,14 @@ pub(crate) fn extract_ruled_tables(
 
 /// Append the tables the page's structure tree declares (ISO 32000-1:2008 §14.8.4.3.4) where no
 /// ruled table of the page lies. A ruled detection keeps its region because it recovers merged
-/// cells from the rules, while the structure parser does not read `/ColSpan` or `/RowSpan`.
+/// cells from the rules, also where the tags declare no `/ColSpan` or `/RowSpan`.
 fn append_tagged_tables(
     doc: &NativeDocument,
     page_idx: usize,
     ruled_bounds: &[Option<BoundingBox>],
     tables: &mut Vec<NativeTable>,
     warnings: &mut Vec<ProcessingWarning>,
+    admission: &mut TableAdmission<'_>,
 ) {
     let page_number = (page_idx + 1) as u32;
     let tagged = match doc.doc.extract_tagged_tables(page_idx) {
@@ -417,7 +515,9 @@ fn append_tagged_tables(
         {
             continue;
         }
-        let (cells, grid) = convert_extracted_table(&extracted);
+        let Some((cells, grid)) = admit_extracted_table(&extracted, page_number, admission) else {
+            continue;
+        };
         if table_to_markdown(&cells).trim().is_empty() || cells.len() < 2 || cells.iter().all(|row| row.len() < 2) {
             continue;
         }
@@ -447,6 +547,7 @@ fn append_page_tables(
     owned_regions: &HashSet<TableRegionKey>,
     tables: &mut Vec<NativeTable>,
     warnings: &mut Vec<ProcessingWarning>,
+    admission: &mut TableAdmission<'_>,
 ) {
     if extracted.is_empty() {
         return;
@@ -460,14 +561,14 @@ fn append_page_tables(
         source_spans: sources.spans,
         owned_regions,
         capture_members: extracted.len() <= source_members::MAX_CAPTURE_TABLES,
-        source_chars: std::cell::OnceCell::new(),
+        repairs: std::cell::OnceCell::new(),
     };
     for extracted_table in extracted {
         // A ruled detector joins adjacent tables when their rules line up; each
         // table's own title then survives as a full-width row. Split before the
         // row repairs and grid conversion so every section keeps its own spans.
         for section in titled_sections::split_ruled_sections(extracted_table) {
-            append_extracted_table(&context, section, tables);
+            append_extracted_table(&context, section, tables, admission);
         }
     }
 }
@@ -490,27 +591,29 @@ struct PageTableContext<'a> {
     /// Regions whose tables a later pass discards, so converting them is wasted.
     owned_regions: &'a HashSet<TableRegionKey>,
     capture_members: bool,
-    source_chars: std::cell::OnceCell<std::sync::Arc<Vec<xberg_native_pdf::layout::TextChar>>>,
+    repairs: std::cell::OnceCell<RepairIndex<'a>>,
 }
 
 fn append_extracted_table(
     context: &PageTableContext<'_>,
     mut extracted_table: xberg_native_pdf::structure::table_extractor::Table,
     tables: &mut Vec<NativeTable>,
+    admission: &mut TableAdmission<'_>,
 ) {
     if extracted_table.rows.is_empty() || extracted_table.col_count == 0 {
         return;
     }
-    let characters = || {
-        context
-            .source_chars
-            .get_or_init(|| context.doc.doc.cached_page_chars(context.page_idx).unwrap_or_default())
-            .as_slice()
+    let repairs = || {
+        context.repairs.get_or_init(|| {
+            RepairIndex::new(
+                context.doc.doc.cached_page_chars(context.page_idx).unwrap_or_default(),
+                &context.source_spans.spans,
+                context.source_paths,
+            )
+        })
     };
-    let repaired = restore_ruled_decimal_rows(&mut extracted_table, || (characters(), context.source_paths));
-    let recovered_sources = restore_open_year_columns(&mut extracted_table, &context.source_spans.spans, || {
-        (characters(), context.source_paths)
-    });
+    let repaired = restore_ruled_decimal_rows(&mut extracted_table, repairs);
+    let recovered_sources = restore_open_year_columns(&mut extracted_table, repairs);
     open_columns::restore_open_trailing_columns(
         &mut extracted_table,
         &context.source_spans.spans,
@@ -526,7 +629,9 @@ fn append_extracted_table(
     if region_key(page_number, bounding_box).is_some_and(|region| context.owned_regions.contains(&region)) {
         return;
     }
-    let (cells, grid) = convert_extracted_table(&extracted_table);
+    let Some((cells, grid)) = admit_extracted_table(&extracted_table, page_number, admission) else {
+        return;
+    };
     if table_to_markdown(&cells).trim().is_empty() || cells.len() < 2 || cells.iter().all(|row| row.len() < 2) {
         return;
     }
@@ -558,13 +663,9 @@ fn append_extracted_table(
     });
 }
 
-fn restore_open_year_columns<'a>(
+fn restore_open_year_columns<'a, 'page: 'a>(
     table: &mut xberg_native_pdf::structure::table_extractor::Table,
-    spans: &[xberg_native_pdf::layout::TextSpan],
-    source: impl FnOnce() -> (
-        &'a [xberg_native_pdf::layout::TextChar],
-        &'a [xberg_native_pdf::elements::PathContent],
-    ),
+    source: impl FnOnce() -> &'a RepairIndex<'page>,
 ) -> Vec<Vec<xberg_native_pdf::layout::TextSpan>> {
     let Some(bounds) = table.bbox else { return Vec::new() };
     let Some(header) = table.rows.first() else {
@@ -594,14 +695,14 @@ fn restore_open_year_columns<'a>(
     let inner_left = left.x;
     let inner_right = right.right();
     let outer_right = inner_right + right.width;
-    let (glyphs, rules) = source();
-    let Some(outer_left) = year_header_left_edge(rules, left, inner_right) else {
+    let sources = source();
+    let Some(outer_left) = year_header_left_edge(sources.paths, left, inner_right) else {
         return Vec::new();
     };
     let Some(columns) = table
         .rows
         .iter()
-        .map(|row| open_year_row(row, spans, glyphs, [outer_left, inner_left, inner_right, outer_right]))
+        .map(|row| open_year_row(row, sources, [outer_left, inner_left, inner_right, outer_right]))
         .collect::<Option<Vec<_>>>()
     else {
         return Vec::new();
@@ -650,8 +751,7 @@ fn year_header_left_edge(
 
 fn open_year_row(
     row: &xberg_native_pdf::structure::table_extractor::TableRow,
-    spans: &[xberg_native_pdf::layout::TextSpan],
-    glyphs: &[xberg_native_pdf::layout::TextChar],
+    sources: &RepairIndex<'_>,
     [outer_left, inner_left, inner_right, outer_right]: [f32; 4],
 ) -> Option<(
     xberg_native_pdf::structure::table_extractor::TableCell,
@@ -674,8 +774,12 @@ fn open_year_row(
     }) {
         return None;
     }
-    let label_spans = spans
-        .iter()
+    let nearby = sources.spans_between(
+        baseline - 2.0 * DECIMAL_ROW_TOLERANCE,
+        baseline + 2.0 * DECIMAL_ROW_TOLERANCE,
+    )?;
+    let spans = || nearby.iter().copied();
+    let label_spans = spans()
         .filter(|span| {
             span.rotation_degrees == 0.0
                 && span.bbox.x >= outer_left
@@ -687,8 +791,7 @@ fn open_year_row(
         .collect::<Vec<_>>();
     let on_baseline =
         |span: &&TextSpan| span.rotation_degrees == 0.0 && (span.bbox.y - baseline).abs() <= DECIMAL_ROW_TOLERANCE;
-    let mut values: Vec<_> = spans
-        .iter()
+    let mut values: Vec<_> = spans()
         .filter(on_baseline)
         .filter(|span| span.bbox.x >= inner_right && span.bbox.right() <= outer_right)
         .cloned()
@@ -697,9 +800,12 @@ fn open_year_row(
     let mut originals = values.clone();
     if values.is_empty() {
         let expected = [first, second, third].map(cell_text_in_reading_order);
-        let mut recovered = spans.iter().filter(on_baseline).filter_map(|span| {
+        let mut recovered = None;
+        for span in spans().filter(on_baseline) {
             let words: Vec<_> = span.text.split_whitespace().collect();
-            let (&value, preceding) = words.split_last()?;
+            let Some((&value, preceding)) = words.split_last() else {
+                continue;
+            };
             if words.len() < 2
                 || words.len() > 4
                 || span.bbox.x < band.x
@@ -711,17 +817,22 @@ fn open_year_row(
                     .zip(preceding.iter().rev())
                     .any(|(cell, word)| cell.trim_start_matches(['¥', '$']) != *word)
             {
+                continue;
+            }
+            // A refused charge drops the whole row: an unread candidate could be a second match. ~keep
+            let glyphs = sources.glyphs_between(
+                span.bbox.y - 2.0 * DECIMAL_ROW_TOLERANCE,
+                span.bbox.y + 2.0 * DECIMAL_ROW_TOLERANCE,
+            )?;
+            if let Some(value) = bounded_year_value(span, value, glyphs, inner_right, outer_right)
+                && recovered.replace((value, span.clone())).is_some()
+            {
                 return None;
             }
-            let recovered = bounded_year_value(span, value, glyphs, inner_right, outer_right)?;
-            Some((recovered, span.clone()))
-        });
-        let (value, original) = recovered.next()?;
+        }
+        let (value, original) = recovered?;
         values.push(value);
         originals.push(original);
-        if recovered.next().is_some() {
-            return None;
-        }
     }
     if !row.is_header {
         let text: String = values.iter().map(|span| span.text.trim()).collect();
@@ -757,15 +868,15 @@ fn open_year_row(
     ))
 }
 
-fn bounded_year_value(
+fn bounded_year_value<'g>(
     span: &xberg_native_pdf::layout::TextSpan,
     value: &str,
-    glyphs: &[xberg_native_pdf::layout::TextChar],
+    glyphs: impl IntoIterator<Item = &'g xberg_native_pdf::layout::TextChar>,
     left: f32,
     right: f32,
 ) -> Option<xberg_native_pdf::layout::TextSpan> {
     let mut glyphs: Vec<_> = glyphs
-        .iter()
+        .into_iter()
         .filter(|glyph| {
             glyph.rotation_degrees == 0.0
                 && glyph.mcid == span.mcid
@@ -797,12 +908,9 @@ fn is_unsigned_decimal(text: &str) -> bool {
 
 const DECIMAL_ROW_TOLERANCE: f32 = 0.5;
 
-fn restore_ruled_decimal_rows<'a>(
+fn restore_ruled_decimal_rows<'a, 'page: 'a>(
     table: &mut xberg_native_pdf::structure::table_extractor::Table,
-    source: impl Fn() -> (
-        &'a [xberg_native_pdf::layout::TextChar],
-        &'a [xberg_native_pdf::elements::PathContent],
-    ),
+    source: impl Fn() -> &'a RepairIndex<'page>,
 ) -> Vec<xberg_native_pdf::layout::TextSpan> {
     let mut repaired = Vec::new();
     for row in table.rows.iter_mut().filter(|row| !row.is_header) {
@@ -829,8 +937,7 @@ fn restore_ruled_decimal_rows<'a>(
         {
             continue;
         }
-        let (chars, paths) = source();
-        let Some(spans) = split_ruled_decimal_span(cells, index - start, chars, paths) else {
+        let Some(spans) = split_ruled_decimal_span(cells, index - start, source()) else {
             continue;
         };
         repaired.push(cells[index - start].spans[0].clone());
@@ -846,8 +953,7 @@ fn restore_ruled_decimal_rows<'a>(
 fn split_ruled_decimal_span(
     cells: &[xberg_native_pdf::structure::table_extractor::TableCell],
     index: usize,
-    chars: &[xberg_native_pdf::layout::TextChar],
-    paths: &[xberg_native_pdf::elements::PathContent],
+    sources: &RepairIndex<'_>,
 ) -> Option<Vec<xberg_native_pdf::layout::TextSpan>> {
     let [original] = cells[index].spans.as_slice() else {
         return None;
@@ -856,19 +962,30 @@ fn split_ruled_decimal_span(
         return None;
     }
     let bounds = cells.iter().map(|cell| cell.bbox).collect::<Option<Vec<_>>>()?;
+    let low = bounds.iter().map(|cell| cell.y).fold(f32::INFINITY, f32::min);
+    let high = bounds
+        .iter()
+        .map(|cell| cell.y + cell.height)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let mut row_glyphs = sources.glyphs_between(low, high)?;
+    row_glyphs.retain(|glyph| !glyph.char.is_whitespace() && glyph.origin_x.is_finite());
+    row_glyphs.sort_by(|left, right| left.origin_x.total_cmp(&right.origin_x));
     let mut groups = Vec::with_capacity(bounds.len());
     for &cell in &bounds {
-        let mut group: Vec<_> = chars
+        let start = row_glyphs.partition_point(|glyph| glyph.origin_x <= cell.x);
+        let end = row_glyphs.partition_point(|glyph| glyph.origin_x < cell.right());
+        let window = row_glyphs.get(start..end).unwrap_or_default();
+        sources.budget.charge(window.len())?;
+        let group: Vec<_> = window
             .iter()
+            .copied()
             .filter(|glyph| {
-                !glyph.char.is_whitespace()
-                    && glyph.origin_x > cell.x
+                glyph.origin_x > cell.x
                     && glyph.origin_x < cell.right()
                     && glyph.origin_y > cell.y
                     && glyph.origin_y < cell.y + cell.height
             })
             .collect();
-        group.sort_by(|left, right| left.origin_x.total_cmp(&right.origin_x));
         if group.windows(2).any(|pair| pair[0].origin_x >= pair[1].origin_x) {
             return None;
         }
@@ -876,7 +993,7 @@ fn split_ruled_decimal_span(
     }
     let glyphs = groups.iter().flatten().copied().collect::<Vec<_>>();
     let baseline = glyphs.first()?.origin_y;
-    if !decimal_row_has_common_baseline(&glyphs, baseline) || !decimal_row_has_dividers(&bounds, paths, baseline) {
+    if !decimal_row_has_common_baseline(&glyphs, baseline) || !decimal_row_has_dividers(&bounds, sources, baseline) {
         return None;
     }
     let spans = groups
@@ -909,20 +1026,12 @@ fn decimal_row_has_common_baseline(glyphs: &[&xberg_native_pdf::layout::TextChar
 
 fn decimal_row_has_dividers(
     bounds: &[xberg_native_pdf::geometry::Rect],
-    paths: &[xberg_native_pdf::elements::PathContent],
+    sources: &RepairIndex<'_>,
     baseline: f32,
 ) -> bool {
     bounds.windows(2).all(|pair| {
         let x = pair[0].right();
-        (x - pair[1].x).abs() <= DECIMAL_ROW_TOLERANCE
-            && paths.iter().any(|path| {
-                let line = path.rendered_bbox();
-                path.stroke_color.is_some()
-                    && path.is_vertical_line(DECIMAL_ROW_TOLERANCE)
-                    && (line.center().x - x).abs() <= DECIMAL_ROW_TOLERANCE
-                    && line.y < baseline
-                    && baseline < line.y + line.height
-            })
+        (x - pair[1].x).abs() <= DECIMAL_ROW_TOLERANCE && sources.has_divider(x, baseline)
     })
 }
 
@@ -1080,36 +1189,61 @@ pub(crate) fn extract_tables_heuristic(
     skip_pages: &HashSet<u32>,
     artifacts: crate::pdf::native::hierarchy::ArtifactRetention,
     page_paths: &mut TablePagePaths,
+    cancel: Option<&CancellationToken>,
 ) -> Result<HeuristicTableExtraction> {
     let _span =
-        tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::heuristic_tables", skipped_pages = skip_pages.len())
+        tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.heuristic_tables", skipped_pages = skip_pages.len())
             .entered();
-    let (per_page_segments, used_structure_tree) =
-        crate::pdf::native::hierarchy::extract_all_segments_for_tables(doc, artifacts, |page_idx| {
-            skip_pages.contains(&((page_idx + 1) as u32))
-        })
-        .map_err(|e| {
-            PdfError::TextExtractionFailed(format!(
-                "xberg_native_pdf hierarchy extraction failed for heuristic tables: {e}"
-            ))
-        })?;
-
     let page_count = doc
         .doc
         .page_count()
         .map_err(|e| PdfError::MetadataExtractionFailed(format!("xberg_native_pdf: failed to get page count: {e}")))?;
+    let nothing_returned = |pages: Vec<Vec<crate::pdf::hierarchy::SegmentData>>| HeuristicTableExtraction {
+        tables: Vec::new(),
+        grids: Vec::new(),
+        completed: Vec::new(),
+        scripts: Vec::new(),
+        hierarchy_segments: ExtractedHierarchySegments {
+            pages,
+            used_structure_tree: false,
+        },
+    };
+    // With no page to read, a requested stop cuts nothing. ~keep
+    if (0..page_count).all(|page_idx| skip_pages.contains(&((page_idx + 1) as u32))) {
+        return Ok(nothing_returned(vec![Vec::new(); page_count]));
+    }
+    if stop_before_page(cancel)? {
+        return Ok(nothing_returned(Vec::new()));
+    }
+
+    let (per_page_segments, used_structure_tree) = crate::pdf::native::hierarchy::extract_all_segments_for_tables(
+        doc,
+        artifacts,
+        |page_idx| skip_pages.contains(&((page_idx + 1) as u32)),
+        cancel,
+    )
+    .map_err(|e| match e {
+        PdfError::Cancelled => PdfError::Cancelled,
+        e => PdfError::TextExtractionFailed(format!(
+            "xberg_native_pdf hierarchy extraction failed for heuristic tables: {e}"
+        )),
+    })?;
 
     let mut tables = Vec::new();
     let mut grids = Vec::new();
     let mut completed = Vec::new();
     let mut table_scripts = Vec::new();
 
+    let _page_loop = cancel.map(CancellationToken::enter_page_loop);
     for page_idx in 0..page_count {
         let page_number = (page_idx + 1) as u32;
         if skip_pages.contains(&page_number) {
             continue;
         }
-        let _page_span = tracing::debug_span!("xberg::pdf::heuristic_tables_page", page_index = page_idx).entered();
+        if stop_before_page(cancel)? {
+            break;
+        }
+        let _page_span = tracing::debug_span!("xberg.pdf.heuristic_tables_page", page_index = page_idx).entered();
 
         let Some(segments) = per_page_segments.get(page_idx) else {
             continue;
@@ -1209,14 +1343,7 @@ pub(crate) fn extract_tables_heuristic(
                     .or((!lifted_frame).then_some(frame))
             });
             let annotations = crate::rendering::table_scripts::take_cell_script_markup(&mut table.cells);
-            table.cell_annotations = annotations
-                .iter()
-                .map(|record| crate::types::TableCellAnnotation {
-                    row: record.row as u32,
-                    col: record.col as u32,
-                    annotation: record.annotation.clone(),
-                })
-                .collect();
+            table.cell_annotations.clone_from(&annotations);
             table_scripts.push((!annotations.is_empty()).then(|| scripts::TableScripts {
                 cells: table.cells.clone(),
                 annotations,
@@ -1394,7 +1521,7 @@ fn reconstruct_page_region_tables(
     let mut index = 0;
     while index < regions.len() {
         let _region_span = tracing::debug_span!(
-            "xberg::pdf::heuristic_table_region",
+            "xberg.pdf.heuristic_table_region",
             region = index,
             words = regions[index].len(),
             bbox = ?region_image_bounds(&regions[index]),
@@ -1604,15 +1731,13 @@ fn ruled_bands_continue(
     if upper.is_empty() || lower.is_empty() || !region_rows_below(upper, lower) {
         return false;
     }
-    let Some(upper_bottom) = upper.iter().map(|word| word.top + word.height).max() else {
+    let Some(upper_bottom) = upper.iter().map(|word| word.bottom()).max() else {
         return false;
     };
     let Some(lower_top) = lower.iter().map(|word| word.top).min() else {
         return false;
     };
-    let median_height = median_region_word_height(upper)
-        .max(median_region_word_height(lower))
-        .max(1);
+    let median_height = median_word_height(upper).max(median_word_height(lower)).max(1);
     let max_gap = (median_height as f32 * RULED_BAND_MAX_JOIN_GAP_HEIGHTS) as u32;
     if lower_top.saturating_sub(upper_bottom) > max_gap {
         return false;
@@ -1722,7 +1847,7 @@ fn has_continuous_ruling(
         return false;
     }
     let upper_top = upper.iter().map(|word| word.top).min().unwrap_or(0) as f32;
-    let lower_bottom = lower.iter().map(|word| word.top + word.height).max().unwrap_or(0) as f32;
+    let lower_bottom = lower.iter().map(|word| word.bottom()).max().unwrap_or(0) as f32;
 
     let mut upper_rules = 0usize;
     let mut lower_rules = 0usize;
@@ -1756,6 +1881,21 @@ fn has_continuous_ruling(
     upper_rules >= 1 && lower_rules >= 1
 }
 
+/// The index of the ascending `row_centers` nearest to `center_y`, the first on a tie.
+fn nearest_row_center(row_centers: &[u32], center_y: f32) -> Option<usize> {
+    let above = row_centers.partition_point(|&row| (row as f32) < center_y);
+    let distance = |index: usize| (center_y - row_centers[index] as f32).abs();
+    let Some(last_below) = above.checked_sub(1) else {
+        return (!row_centers.is_empty()).then_some(0);
+    };
+    let below = row_centers.partition_point(|&row| row < row_centers[last_below]);
+    if above < row_centers.len() && distance(above) < distance(below) {
+        Some(above)
+    } else {
+        Some(below)
+    }
+}
+
 /// Rebuild one table from recombined ruled bands.
 ///
 /// The generic reconstructor detects columns from cell tokens, and a ruled
@@ -1774,7 +1914,7 @@ fn reconstruct_ruled_band_table(
     if !ruling_paths.iter().any(band_horizontal_rule) {
         return None;
     }
-    let median_height = median_region_word_height(region).max(1);
+    let median_height = median_word_height(region).max(1);
     let columns = ruled_band_column_intervals(region, median_height);
     if columns.len() < 2 || columns.len() > RULED_BAND_MAX_COLUMNS {
         return None;
@@ -1787,15 +1927,7 @@ fn reconstruct_ruled_band_table(
     let mut grid: Vec<Vec<Vec<String>>> = vec![vec![Vec::new(); columns.len()]; row_centers.len()];
     for word in region {
         let center_y = word.top as f32 + word.height as f32 / 2.0;
-        let row = row_centers
-            .iter()
-            .enumerate()
-            .min_by(|left, right| {
-                (center_y - *left.1 as f32)
-                    .abs()
-                    .total_cmp(&(center_y - *right.1 as f32).abs())
-            })
-            .map(|(index, _)| index)?;
+        let row = nearest_row_center(&row_centers, center_y)?;
         if is_bridge_numeric_word(word, median_height) {
             assign_bridge_numeric_word(&mut grid[row], &columns, word);
             continue;
@@ -2083,15 +2215,13 @@ fn label_heavy_financial_sections_are_contiguous(
     next_tracks: &[u32],
     next_track_tolerance: u32,
 ) -> bool {
-    let Some(previous_bottom) = previous.iter().map(|word| word.top + word.height).max() else {
+    let Some(previous_bottom) = previous.iter().map(|word| word.bottom()).max() else {
         return false;
     };
     let Some(next_top) = next.iter().map(|word| word.top).min() else {
         return false;
     };
-    let median_height = median_region_word_height(previous)
-        .max(median_region_word_height(next))
-        .max(1);
+    let median_height = median_word_height(previous).max(median_word_height(next)).max(1);
     let normalized_gap_limit = median_height.saturating_mul(LABEL_HEAVY_FINANCIAL_MAX_SECTION_GAP_HEIGHTS);
     next_top.saturating_sub(previous_bottom) <= normalized_gap_limit
         && starts_with_financial_section_label(next, next_tracks, next_track_tolerance)
@@ -2102,7 +2232,7 @@ fn starts_with_financial_section_label(
     tracks: &[u32],
     track_tolerance: u32,
 ) -> bool {
-    let row_tolerance = (median_region_word_height(region) / 2).max(3);
+    let row_tolerance = (median_word_height(region) / 2).max(3);
     let rows = numeric_rows(region, row_tolerance);
     let Some(first_row) = rows.first() else {
         return false;
@@ -2121,24 +2251,14 @@ fn starts_with_financial_section_label(
     let Some(first_word) = label_words.first() else {
         return false;
     };
-    if first_word.left + first_word.width / 2 >= numeric_start {
+    if first_word.mid_x() >= numeric_start {
         return false;
     }
 
-    let maximum_label_gap =
-        median_region_word_height(region).saturating_mul(LABEL_HEAVY_FINANCIAL_MAX_LABEL_GAP_HEIGHTS);
+    let maximum_label_gap = median_word_height(region).saturating_mul(LABEL_HEAVY_FINANCIAL_MAX_LABEL_GAP_HEIGHTS);
     label_words
         .windows(2)
         .all(|pair| pair[1].left.saturating_sub(pair[0].left.saturating_add(pair[0].width)) <= maximum_label_gap)
-}
-
-fn median_region_word_height(region: &[crate::pdf::table_reconstruct::HocrWord]) -> u32 {
-    if region.is_empty() {
-        return 0;
-    }
-    let mut heights: Vec<u32> = region.iter().map(|word| word.height).collect();
-    heights.sort_unstable();
-    heights[heights.len() / 2]
 }
 
 fn reconstruct_label_heavy_financial_region(
@@ -2172,10 +2292,10 @@ fn build_label_heavy_financial_grid(
         .map(|mut row| {
             row.sort_by_key(|word| word.left);
             let descriptor_only = !row.iter().any(|word| is_numeric_word(&word.text))
-                && row.iter().any(|word| word.left + word.width / 2 < numeric_start);
+                && row.iter().any(|word| word.mid_x() < numeric_start);
             let mut cells = vec![Vec::<String>::new(); LABEL_HEAVY_FINANCIAL_TRACKS + 1];
             for word in row {
-                let center = word.left + word.width / 2;
+                let center = word.mid_x();
                 let column = if descriptor_only || center < numeric_start {
                     0
                 } else {
@@ -2208,7 +2328,7 @@ fn label_heavy_financial_tracks(region: &[crate::pdf::table_reconstruct::HocrWor
     if region.is_empty() {
         return None;
     }
-    let median_height = median_region_word_height(region).max(1);
+    let median_height = median_word_height(region).max(1);
     let row_tolerance = (median_height / 2).max(3);
     let x_tolerance = median_height.saturating_mul(2).max(12);
     let rows = numeric_rows(region, row_tolerance);
@@ -2238,49 +2358,24 @@ fn supported_financial_track_centers(
         .saturating_mul(LABEL_HEAVY_FINANCIAL_MIN_TRACK_ROW_PERCENT)
         .div_ceil(100)
         .max(LABEL_HEAVY_FINANCIAL_MIN_TRACK_ROWS);
-    // Support depends only on a candidate's value, and every numeric word is a
-    // candidate, so testing each against every word of every row is quadratic in
-    // the region's numeric words (a wide value grid spent most of its table time
-    // here). Sorted per-row centers answer "does this row have a value within
-    // the tolerance" by binary search, once per distinct candidate value. ~keep
-    let row_centers: Vec<Vec<u32>> = rows
-        .iter()
-        .map(|row| {
-            let mut centers: Vec<u32> = row
-                .iter()
-                .filter(|word| is_numeric_word(&word.text))
-                .map(|word| word.left + word.width / 2)
-                .collect();
-            centers.sort_unstable();
-            centers
-        })
-        .collect();
+    // Every numeric word is a candidate, so support is counted in one sweep; testing each
+    // candidate against every row is quadratic in the region's numeric words. ~keep
+    let row_centers = pass_bounds::row_centers(rows, |word| is_numeric_word(&word.text));
     let mut candidates: Vec<u32> = row_centers.iter().flatten().copied().collect();
     candidates.sort_unstable();
-    let mut supported = Vec::with_capacity(candidates.len());
-    for run in candidates.chunk_by(|left, right| left == right) {
-        let candidate = run[0];
-        let lowest = candidate.saturating_sub(x_tolerance);
-        let highest = candidate.saturating_add(x_tolerance);
-        let support = row_centers
-            .iter()
-            .filter(|centers| {
-                centers
-                    .get(centers.partition_point(|center| *center < lowest))
-                    .is_some_and(|center| *center <= highest)
-            })
-            .count();
-        if support >= minimum_support {
-            supported.extend_from_slice(run);
-        }
-    }
+    let support = pass_bounds::row_support(&row_centers, &candidates, x_tolerance);
+    let mut supported: Vec<u32> = candidates
+        .into_iter()
+        .zip(support)
+        .filter_map(|(candidate, support)| (support >= minimum_support).then_some(candidate))
+        .collect();
     supported.dedup_by(|left, right| left.abs_diff(*right) <= x_tolerance);
     supported
 }
 
 fn row_has_financial_track(row: &[&crate::pdf::table_reconstruct::HocrWord], track: u32, x_tolerance: u32) -> bool {
     row.iter()
-        .any(|word| is_numeric_word(&word.text) && (word.left + word.width / 2).abs_diff(track) <= x_tolerance)
+        .any(|word| is_numeric_word(&word.text) && word.mid_x().abs_diff(track) <= x_tolerance)
 }
 
 fn has_label_heavy_financial_evidence(
@@ -2293,7 +2388,7 @@ fn has_label_heavy_financial_evidence(
         .iter()
         .filter(|row| {
             row.iter()
-                .any(|word| word.left + word.width / 2 < numeric_start && word.text.chars().any(char::is_alphabetic))
+                .any(|word| word.mid_x() < numeric_start && word.text.chars().any(char::is_alphabetic))
         })
         .count();
     let numeric_rows = rows
@@ -2533,7 +2628,7 @@ fn reconstruct_wrapped_side_by_side_child(
     ) {
         return Some((table, false));
     }
-    let median_height = median_word_height(region);
+    let median_height = median_word_height(region).max(1);
     let geometry = grid_row_geometry(region, grid.len(), median_height)?;
     let indent_tolerance = median_height / 2;
     let collapsed = collapse_wrapped_financial_records(&grid, &geometry, indent_tolerance)?;
@@ -2999,7 +3094,8 @@ fn central_region_seam(
 ) -> Option<u64> {
     let region_center = u64::from(region_left) + u64::from(region_width) / 2;
     let tolerance = u64::from(region_width).saturating_mul(SIDE_BY_SIDE_CENTER_TOLERANCE_PERCENT) / 100;
-    let min_gutter = u64::from(median_word_height(region)).saturating_mul(SIDE_BY_SIDE_MIN_GUTTER_HEIGHT_PERCENT) / 100;
+    let min_gutter =
+        u64::from(median_word_height(region).max(1)).saturating_mul(SIDE_BY_SIDE_MIN_GUTTER_HEIGHT_PERCENT) / 100;
     merged_horizontal_intervals(region)
         .windows(2)
         .filter_map(|pair| {
@@ -3025,12 +3121,6 @@ fn merged_horizontal_intervals(region: &[crate::pdf::table_reconstruct::HocrWord
         }
     }
     merged
-}
-
-fn median_word_height(region: &[crate::pdf::table_reconstruct::HocrWord]) -> u32 {
-    let mut heights: Vec<u32> = region.iter().map(|word| word.height).collect();
-    heights.sort_unstable();
-    heights.get(heights.len() / 2).copied().unwrap_or(1).max(1)
 }
 
 /// Planted rules that frame a candidate's top and bottom edges.
@@ -3104,7 +3194,7 @@ fn region_row_pitch(region: &[crate::pdf::table_reconstruct::HocrWord]) -> f32 {
     gaps.sort_by(|left, right| left.total_cmp(right));
     gaps.get(gaps.len() / 2)
         .copied()
-        .unwrap_or_else(|| median_word_height(region) as f32)
+        .unwrap_or_else(|| median_word_height(region).max(1) as f32)
         .max(1.0)
 }
 
@@ -3118,6 +3208,15 @@ fn horizontal_rules_for_regions(
     regions: &[Vec<crate::pdf::table_reconstruct::HocrWord>],
     page_height: f32,
 ) -> Vec<usize> {
+    horizontal_rules_for_regions_within(paths, regions, page_height, &WorkBudget::new(MAX_UNDERLINE_WORK))
+}
+
+fn horizontal_rules_for_regions_within(
+    paths: &[PathContent],
+    regions: &[Vec<crate::pdf::table_reconstruct::HocrWord>],
+    page_height: f32,
+    underline_budget: &WorkBudget,
+) -> Vec<usize> {
     let bands: Vec<Option<RuleBand>> = regions.iter().map(|region| RuleBand::for_region(region)).collect();
     let mut counts = vec![0usize; regions.len()];
     for path in paths {
@@ -3125,16 +3224,29 @@ fn horizontal_rules_for_regions(
             crate::pdf::rules::horizontal_rule_center_y(path, band.x0, band.x1)
         });
     }
+    let spanning: Vec<std::cell::OnceCell<Vec<f32>>> = vec![Default::default(); regions.len()];
+    let feet: Vec<std::cell::OnceCell<FootIndex<'_>>> = regions.iter().map(|_| Default::default()).collect();
     for rule in segmented_horizontal_rules(paths) {
         credit_rule_to_nearest_band(&bands, page_height, &mut counts, |index, band| {
-            (rule.covers(band)
-                && !paths_span_band_at(paths, band, rule.y)
-                && !rule.underlines(&regions[index], page_height))
-            .then_some(rule.y)
+            // A rule out of the band's reach is credited to nothing, so it needs no proof. ~keep
+            band.distance(page_height - rule.y)?;
+            if !rule.covers(band) {
+                return None;
+            }
+            let ys = spanning[index].get_or_init(|| spanning_rule_ys(paths, band));
+            if paths_span_band_at(ys, rule.y) {
+                return None;
+            }
+            let feet = feet[index].get_or_init(|| FootIndex::new(&regions[index]));
+            (rule.underlines(feet, page_height, underline_budget) == Some(false)).then_some(rule.y)
         });
     }
     counts
 }
+
+/// Most words and segments the underline test of one page may visit; a segmented rule past it
+/// is not credited to a region. ~keep
+const MAX_UNDERLINE_WORK: usize = 1 << 20;
 
 /// Longest gap, in points, between two collinear horizontal segments that still continue one
 /// row rule. A form that boxes each field draws a row of boxes a few points apart, and their
@@ -3169,22 +3281,33 @@ impl SegmentedRule {
     /// Whether every segment underlines words of `region`: it sits at the foot of a word line
     /// and starts and ends where words do. Underlined text draws one segment per word or phrase;
     /// a row of boxes draws edges that clear the text inside them.
-    fn underlines(&self, region: &[crate::pdf::table_reconstruct::HocrWord], page_height: f32) -> bool {
+    ///
+    /// `None` past the work budget.
+    fn underlines(&self, feet: &FootIndex<'_>, page_height: f32, budget: &WorkBudget) -> Option<bool> {
         let image_y = page_height - self.y;
         let above = |word: &&crate::pdf::table_reconstruct::HocrWord| {
             let height = word.height as f32;
             let below_foot = image_y - word.top.saturating_add(word.height) as f32;
             (-UNDERLINE_MAX_RISE_EM * height..=UNDERLINE_MAX_DROP_EM * height).contains(&below_foot)
         };
-        let words: Vec<_> = region.iter().filter(above).collect();
+        let reach = feet.max_height as f32;
+        let window = feet.between(
+            image_y - UNDERLINE_MAX_DROP_EM * reach - 1.0,
+            image_y + UNDERLINE_MAX_RISE_EM * reach + 1.0,
+        );
+        budget.charge(window.len() + 1)?;
+        let words: Vec<_> = window.iter().filter(|word| above(word)).collect();
+        budget.charge(self.segments.len().saturating_mul(words.len()))?;
         let near = |edge: f32, word_edge: u32, height: u32| (edge - word_edge as f32).abs() <= 0.5 * height as f32;
-        !self.segments.is_empty()
-            && self.segments.iter().all(|&(x0, x1)| {
-                words.iter().any(|word| near(x0, word.left, word.height))
-                    && words
-                        .iter()
-                        .any(|word| near(x1, word.left.saturating_add(word.width), word.height))
-            })
+        Some(
+            !self.segments.is_empty()
+                && self.segments.iter().all(|&(x0, x1)| {
+                    words.iter().any(|word| near(x0, word.left, word.height))
+                        && words
+                            .iter()
+                            .any(|word| near(x1, word.left.saturating_add(word.width), word.height))
+                }),
+        )
     }
 }
 
@@ -3252,12 +3375,22 @@ fn segmented_horizontal_rules(paths: &[PathContent]) -> Vec<SegmentedRule> {
     rules
 }
 
-/// Whether one drawn rule at `y` already spans `band` on its own, and so is already counted.
-fn paths_span_band_at(paths: &[PathContent], band: &RuleBand, y: f32) -> bool {
-    paths.iter().any(|path| {
-        crate::pdf::rules::horizontal_rule_center_y(path, band.x0, band.x1)
-            .is_some_and(|rule_y| (rule_y - y).abs() <= crate::pdf::rules::GRID_EDGE_ALIGN_TOLERANCE_PTS)
-    })
+/// The heights, ascending, of the single drawn rules that span `band`.
+fn spanning_rule_ys(paths: &[PathContent], band: &RuleBand) -> Vec<f32> {
+    let mut ys: Vec<f32> = paths
+        .iter()
+        .filter_map(|path| crate::pdf::rules::horizontal_rule_center_y(path, band.x0, band.x1))
+        .filter(|y| !y.is_nan())
+        .collect();
+    ys.sort_by(f32::total_cmp);
+    ys
+}
+
+/// Whether one of the `spanning` rules already draws the rule at `y`, and so is already counted.
+fn paths_span_band_at(spanning: &[f32], y: f32) -> bool {
+    let tolerance = crate::pdf::rules::GRID_EDGE_ALIGN_TOLERANCE_PTS;
+    let first = spanning.partition_point(|rule_y| rule_y - y < -tolerance);
+    spanning.get(first).is_some_and(|rule_y| rule_y - y <= tolerance)
 }
 
 /// Credit one rule to the band it sits in, or else to the single band nearest to it.
@@ -3582,10 +3715,17 @@ fn merge_regular_row_fragments(
         }
     }
 
-    for &(start, end) in runs.iter().rev() {
-        let merged: Vec<_> = regions.drain(start..end).flatten().collect();
-        regions.insert(start, merged);
+    if runs.is_empty() {
+        return;
     }
+    let mut source = std::mem::take(regions).into_iter();
+    let mut taken = 0;
+    for (start, end) in runs {
+        regions.extend(source.by_ref().take(start - taken));
+        regions.push(source.by_ref().take(end - start).flatten().collect());
+        taken = end;
+    }
+    regions.extend(source);
 }
 
 /// Further split each y-clustered region on a dominant vertical corridor — a gap in x
@@ -3761,22 +3901,44 @@ fn attach_ruled_label_headers(
     median_height: u32,
     row_tolerance: u32,
 ) {
+    let budget = WorkBudget::new(MAX_RULED_HEADER_WORK);
+    attach_ruled_label_headers_within(regions, rules, median_height, row_tolerance, &budget);
+}
+
+/// Most regions, words and rules the header attachment of one page may visit across regions;
+/// a header row past it stays where it is. ~keep
+const MAX_RULED_HEADER_WORK: usize = 4_000_000;
+
+fn attach_ruled_label_headers_within(
+    regions: &mut Vec<Vec<crate::pdf::table_reconstruct::HocrWord>>,
+    rules: &[HeaderRule],
+    median_height: u32,
+    row_tolerance: u32,
+    budget: &WorkBudget,
+) {
     if rules.is_empty() {
         return;
     }
-    let mut index = 0;
-    while index < regions.len() {
-        let Some(targets) = ruled_label_header_targets(regions, index, rules, median_height, row_tolerance) else {
-            index += 1;
+    let mut rules: Vec<HeaderRule> = rules.iter().copied().filter(|rule| !rule.y.is_nan()).collect();
+    rules.sort_by(|left, right| left.y.total_cmp(&right.y));
+    let mut extents = RegionExtents::new(regions);
+    let mut attached = vec![false; regions.len()];
+    for (index, taken) in attached.iter_mut().enumerate() {
+        let Some(targets) =
+            ruled_label_header_targets(regions, &extents, index, &rules, median_height, row_tolerance, budget)
+        else {
             continue;
         };
-        let header = regions.remove(index);
-        for (word, target) in header.into_iter().zip(targets) {
-            let target = if target > index { target - 1 } else { target };
+        *taken = true;
+        extents.remove(index);
+        for (word, target) in std::mem::take(&mut regions[index]).into_iter().zip(targets) {
+            extents.append(target, &word);
             regions[target].push(word);
         }
         tracing::trace!(index, "attached ruled label header row to the table region below it");
     }
+    let mut attached = attached.into_iter();
+    regions.retain(|_| !attached.next().unwrap_or(false));
 }
 
 /// Whether a region is a record table: its rows are wrapped cell lines, so the few identifiers
@@ -3786,7 +3948,7 @@ fn heads_record_table(region: &[crate::pdf::table_reconstruct::HocrWord], median
         return false;
     };
     let margin = left.saturating_add(median_height.saturating_mul(2));
-    let mut centres: Vec<u32> = region.iter().map(|word| word.top + word.height / 2).collect();
+    let mut centres: Vec<u32> = region.iter().map(|word| word.mid_y()).collect();
     centres.sort_unstable();
     let row_count = 1 + centres
         .windows(2)
@@ -3825,12 +3987,15 @@ fn row_has_labels(row: &[&crate::pdf::table_reconstruct::HocrWord], median_heigh
 }
 
 /// The region each word of `regions[index]` heads, when that region is a ruled label header row.
+/// `rules` ascend by height.
 fn ruled_label_header_targets(
     regions: &[Vec<crate::pdf::table_reconstruct::HocrWord>],
+    extents: &RegionExtents,
     index: usize,
     rules: &[HeaderRule],
     median_height: u32,
     row_tolerance: u32,
+    budget: &WorkBudget,
 ) -> Option<Vec<usize>> {
     let header = &regions[index];
     let labels = header
@@ -3848,51 +4013,44 @@ fn ruled_label_header_targets(
     {
         return None;
     }
-    let header_bottom = header.iter().map(|word| word.top + word.height).max()?;
-    let topmost_header_center = header.iter().map(|word| word.top + word.height / 2).min()?;
+    let header_bottom = header.iter().map(|word| word.bottom()).max()?;
+    let topmost_header_center = header.iter().map(|word| word.mid_y()).min()?;
     let max_gap = median_height.saturating_mul(RULED_HEADER_MAX_GAP_HEIGHTS);
-    let mut candidates: Vec<(usize, u32)> = regions
-        .iter()
-        .enumerate()
-        .filter(|(candidate, _)| *candidate != index)
-        .filter_map(|(candidate, region)| {
-            let top = region.iter().map(|word| word.top).min()?;
-            (top >= header_bottom && top - header_bottom <= max_gap).then_some((candidate, top))
-        })
-        .collect();
+    let mut candidates = extents.with_top_in(header_bottom, header_bottom.saturating_add(max_gap), index, budget)?;
     // A multi-row label block is only a header when it heads a record table: its rows are wrapped
     // cell lines, so the identifiers that open the records are few against the region's rows. A
     // caption block over an ordinary table, or a schedule's years column, keeps its own reading.
     if header_rows.len() > 1 {
-        candidates.retain(|(candidate, _)| heads_record_table(&regions[*candidate], median_height));
+        candidates.retain(|&(candidate, _)| {
+            extents.record_table(candidate, &regions[candidate], budget, |region| {
+                heads_record_table(region, median_height)
+            }) == Some(true)
+        });
     }
     if candidates.is_empty() {
         return None;
     }
-    let overlaps = |word: &crate::pdf::table_reconstruct::HocrWord, left: f32, right: f32| {
-        (word.left as f32) < right && left < word.right() as f32
-    };
+    budget.charge(header.len().saturating_mul(candidates.len()))?;
+    let spans = candidates
+        .iter()
+        .map(|&(candidate, _)| extents.spans(candidate, &regions[candidate], budget))
+        .collect::<Option<Vec<&WordSpans>>>()?;
     // A row's last label can jut past the table's own text (`for 2028` over a `Yes.` column).
     // Such a word heads the nearest region whose extent it sits within a few heights of.
     let extent_tolerance = median_height.saturating_mul(3).max(1);
     let distance = |candidate: usize, word: &crate::pdf::table_reconstruct::HocrWord| -> u32 {
-        let region = &regions[candidate];
-        let left = region.iter().map(|below| below.left).min().unwrap_or(0);
-        let right = region.iter().map(|below| below.right()).max().unwrap_or(0);
-        let centre = word.left + word.width / 2;
+        let (left, right) = extents.horizontal(candidate);
+        let centre = word.mid_x();
         left.saturating_sub(centre) + centre.saturating_sub(right)
     };
     let mut targets = Vec::with_capacity(header.len());
     for word in header {
         let found: Option<(usize, u32)> = candidates
             .iter()
-            .filter(|(candidate, _)| {
-                regions[*candidate]
-                    .iter()
-                    .any(|below| overlaps(below, word.left as f32, word.right() as f32))
-            })
-            .min_by_key(|(_, top)| *top)
-            .map(|(candidate, top)| (*candidate, *top))
+            .zip(&spans)
+            .filter(|(_, spans)| spans.overlaps(word.left as f32, word.right() as f32))
+            .map(|(&candidate, _)| candidate)
+            .min_by_key(|&(_, top)| top)
             .or_else(|| {
                 let (candidate, top) = *candidates
                     .iter()
@@ -3902,28 +4060,26 @@ fn ruled_label_header_targets(
         let (target, _) = found?;
         targets.push(target);
     }
-    let mut distinct = targets.clone();
-    distinct.sort_unstable();
-    distinct.dedup();
-    let ruled_off = distinct.iter().all(|&target| {
-        let words = header.iter().zip(&targets).filter(|(_, owner)| **owner == target);
-        let top = regions[target]
-            .iter()
-            .map(|word| word.top)
-            .min()
-            .unwrap_or(header_bottom) as f32;
-        let mut spans: Vec<(u32, u32)> = words.clone().map(|(word, _)| (word.left, word.right())).collect();
+    let mut owned: Vec<(usize, &crate::pdf::table_reconstruct::HocrWord)> =
+        targets.iter().copied().zip(header).collect();
+    owned.sort_by_key(|&(target, _)| target);
+    let ruled_off = owned.chunk_by(|left, right| left.0 == right.0).all(|group| {
+        let top = extents.top(group[0].0).unwrap_or(header_bottom) as f32;
+        let mut spans: Vec<(u32, u32)> = group.iter().map(|(_, word)| (word.left, word.right())).collect();
         spans.sort_unstable();
         let labels = 1 + spans
             .windows(2)
             .filter(|pair| pair[1].0.saturating_sub(pair[0].1) > median_height.saturating_mul(2))
             .count();
-        labels >= RULED_HEADER_MIN_LABELS_PER_TABLE
-            && rules.iter().any(|rule| {
-                rule.y > topmost_header_center as f32
-                    && rule.y <= top
-                    && words.clone().any(|(word, _)| overlaps(word, rule.left, rule.right))
-            })
+        if labels < RULED_HEADER_MIN_LABELS_PER_TABLE {
+            return false;
+        }
+        let words = WordSpans::new(group.iter().map(|&(_, word)| word));
+        let below_header = rules.partition_point(|rule| rule.y <= topmost_header_center as f32);
+        rules[below_header..]
+            .iter()
+            .take_while(|rule| rule.y <= top && budget.charge(1).is_some())
+            .any(|rule| words.overlaps(rule.left, rule.right))
     });
     ruled_off.then_some(targets)
 }
@@ -3933,19 +4089,23 @@ fn attach_aligned_numeric_headers(
     median_height: u32,
     row_tolerance: u32,
 ) {
-    let mut index = 1;
-    while index < regions.len() {
-        if region_rows_below(&regions[index - 1], &regions[index])
-            && is_aligned_numeric_header(&regions[index - 1], &regions[index], median_height, row_tolerance)
-        {
-            let data = regions.remove(index);
-            regions[index - 1].extend(data);
-            tracing::trace!(
-                index = index - 1,
-                "attached aligned header to compact numeric table region"
-            );
-        } else {
-            index += 1;
+    // Rebuilt once: removing each attached region from the middle is quadratic. ~keep
+    let unattached = std::mem::take(regions);
+    regions.reserve(unattached.len());
+    for region in unattached {
+        let index = regions.len();
+        match regions.last_mut() {
+            Some(header)
+                if region_rows_below(header, &region)
+                    && is_aligned_numeric_header(header, &region, median_height, row_tolerance) =>
+            {
+                header.extend(region);
+                tracing::trace!(
+                    index = index - 1,
+                    "attached aligned header to compact numeric table region"
+                );
+            }
+            _ => regions.push(region),
         }
     }
 }
@@ -3974,20 +4134,17 @@ fn is_aligned_numeric_header(
         return false;
     }
 
-    let header_bottom = header.iter().map(|word| word.top + word.height).max().unwrap_or(0);
+    let header_bottom = header.iter().map(|word| word.bottom()).max().unwrap_or(0);
     let data_top = data.iter().map(|word| word.top).min().unwrap_or(u32::MAX);
     if data_top.saturating_sub(header_bottom) > median_height.saturating_mul(2) {
         return false;
     }
 
     let x_tolerance = median_height.saturating_mul(2).max(12);
-    let matched_tracks = tracks
-        .iter()
-        .filter(|track| {
-            header
-                .iter()
-                .any(|word| (word.left + word.width / 2).abs_diff(**track) <= x_tolerance)
-        })
+    let header_centers = pass_bounds::row_centers(&[header.iter().collect()], |_| true);
+    let matched_tracks = pass_bounds::row_support(&header_centers, &tracks, x_tolerance)
+        .into_iter()
+        .filter(|&support| support > 0)
         .count();
     matched_tracks.saturating_mul(100) >= tracks.len().saturating_mul(NUMERIC_HEADER_MIN_TRACK_PERCENT)
 }
@@ -4094,7 +4251,7 @@ fn reconstruct_region_table_with_reason_in_frame(
     turned_page: bool,
 ) -> std::result::Result<Table, HeuristicTableRejection> {
     let region_left = region.iter().map(|w| w.left).min().unwrap_or(0);
-    let region_right = region.iter().map(|w| w.left + w.width).max().unwrap_or(0);
+    let region_right = region.iter().map(|w| w.right()).max().unwrap_or(0);
     let region_width = region_right.saturating_sub(region_left) as f32;
     let col_gap = heuristic_column_gap(region, region_width);
     reconstruct_region_table_with_column_gap_in_frame(
@@ -4386,7 +4543,7 @@ pub(super) fn is_math_exercise_region(region: &[crate::pdf::table_reconstruct::H
         return false;
     }
     label_lefts.sort_unstable();
-    let tolerance = median_region_word_height(region).max(1).saturating_mul(2);
+    let tolerance = median_word_height(region).max(1).saturating_mul(2);
     let label_columns = 1 + label_lefts
         .windows(2)
         .filter(|pair| pair[1].saturating_sub(pair[0]) > tolerance)
@@ -4530,11 +4687,13 @@ fn fixed_width_fortran_columns(region: &[crate::pdf::table_reconstruct::HocrWord
     }
     let mut lefts: Vec<u32> = Vec::new();
     let mut field_rows = 0usize;
-    for (row_index, _) in row_positions.iter().enumerate() {
-        let words: Vec<&crate::pdf::table_reconstruct::HocrWord> = region
-            .iter()
-            .filter(|word| crate::table_core::find_row_index(&row_positions, word) == Some(row_index))
-            .collect();
+    let mut rows: Vec<Vec<&crate::pdf::table_reconstruct::HocrWord>> = vec![Vec::new(); row_positions.len()];
+    for word in region {
+        if let Some(row) = crate::table_core::find_row_index(&row_positions, word) {
+            rows[row].push(word);
+        }
+    }
+    for words in rows {
         if words.len() < 2 || words.iter().any(|word| !looks_like_fortran_number(word.text.trim())) {
             continue;
         }
@@ -4557,7 +4716,7 @@ fn fixed_width_fortran_columns(region: &[crate::pdf::table_reconstruct::HocrWord
         if let Some(last) = columns.last_mut()
             && left.abs_diff(*last) <= 3
         {
-            *last = (*last + left) / 2;
+            *last = (*last).midpoint(left);
             continue;
         }
         columns.push(left);
@@ -4764,14 +4923,8 @@ fn reconstruct_definition_grid(
 fn region_bounding_box(region: &[crate::pdf::table_reconstruct::HocrWord], page_height: f32) -> Option<BoundingBox> {
     let img_left = region.iter().map(|word| word.left as f64).fold(f64::INFINITY, f64::min);
     let img_top = region.iter().map(|word| word.top as f64).fold(f64::INFINITY, f64::min);
-    let img_right = region
-        .iter()
-        .map(|word| (word.left + word.width) as f64)
-        .fold(0.0_f64, f64::max);
-    let img_bottom = region
-        .iter()
-        .map(|word| (word.top + word.height) as f64)
-        .fold(0.0_f64, f64::max);
+    let img_right = region.iter().map(|word| word.right() as f64).fold(0.0_f64, f64::max);
+    let img_bottom = region.iter().map(|word| word.bottom() as f64).fold(0.0_f64, f64::max);
     (img_right > img_left && img_bottom > img_top).then_some(BoundingBox {
         x0: img_left,
         y0: page_height as f64 - img_bottom,
@@ -5024,12 +5177,12 @@ fn numeric_rows(
     row_tolerance: u32,
 ) -> Vec<Vec<&crate::pdf::table_reconstruct::HocrWord>> {
     let mut sorted: Vec<_> = region.iter().collect();
-    sorted.sort_by_key(|word| word.top + word.height / 2);
+    sorted.sort_by_key(|word| word.mid_y());
     let mut rows: Vec<Vec<&crate::pdf::table_reconstruct::HocrWord>> = Vec::new();
     for word in sorted {
-        let center = word.top + word.height / 2;
+        let center = word.mid_y();
         match rows.last_mut() {
-            Some(row) if (row[0].top + row[0].height / 2).abs_diff(center) <= row_tolerance => row.push(word),
+            Some(row) if row[0].mid_y().abs_diff(center) <= row_tolerance => row.push(word),
             _ => rows.push(vec![word]),
         }
     }
@@ -5075,26 +5228,15 @@ fn recurring_numeric_track_centers(
         .len()
         .saturating_mul(DENSE_NUMERIC_MIN_TRACK_ROW_PERCENT)
         .div_ceil(100);
-    let mut candidates: Vec<u32> = rows
-        .iter()
-        .flatten()
-        .filter(|word| is_numeric_word(&word.text))
-        .map(|word| word.left + word.width / 2)
-        .collect();
+    let row_centers = pass_bounds::row_centers(rows, |word| is_numeric_word(&word.text));
+    let mut candidates: Vec<u32> = row_centers.iter().flatten().copied().collect();
     candidates.sort_unstable();
     candidates.dedup_by(|left, right| left.abs_diff(*right) <= x_tolerance);
+    let support = pass_bounds::row_support(&row_centers, &candidates, x_tolerance);
     candidates
         .into_iter()
-        .filter(|candidate| {
-            rows.iter()
-                .filter(|row| {
-                    row.iter().any(|word| {
-                        is_numeric_word(&word.text) && (word.left + word.width / 2).abs_diff(*candidate) <= x_tolerance
-                    })
-                })
-                .count()
-                >= min_row_support
-        })
+        .zip(support)
+        .filter_map(|(candidate, support)| (support >= min_row_support).then_some(candidate))
         .collect()
 }
 
@@ -5366,6 +5508,51 @@ fn complete_leading_header(table: &xberg_native_pdf::structure::table_extractor:
             .all(|row| !row.is_header && row.cells.iter().all(|cell| !cell.is_header))
 }
 
+/// The dense cells of an extracted table and the grid that keeps its spans.
+type ConvertedTable = (Vec<Vec<String>>, Option<crate::types::TableGrid>);
+
+/// The configuration native tables are converted under, and a warning for each table over its
+/// cell limit.
+struct TableAdmission<'a> {
+    config: &'a ExtractionConfig,
+    skipped: Vec<ProcessingWarning>,
+}
+
+impl<'a> TableAdmission<'a> {
+    fn new(config: &'a ExtractionConfig) -> Self {
+        Self {
+            config,
+            skipped: Vec::new(),
+        }
+    }
+}
+
+/// [`convert_extracted_table`], recording a warning for a table over the cell limit. The
+/// caller drops such a table, which leaves its text in the page flow.
+fn admit_extracted_table(
+    table: &xberg_native_pdf::structure::table_extractor::Table,
+    page_number: u32,
+    admission: &mut TableAdmission<'_>,
+) -> Option<ConvertedTable> {
+    convert_extracted_table(table, admission.config)
+        .map_err(|error| {
+            // A cancelled extraction reports itself; it says nothing about this table. ~keep
+            if matches!(error, crate::extractors::security::SecurityError::Cancelled) {
+                return;
+            }
+            tracing::warn!(page = page_number, %error, "skipped a PDF table that exceeds the table cell limit");
+            let message = format!("skipped a table on page {page_number}: {error}");
+            // The strict and bordered detectors both convert a region neither of them keeps. ~keep
+            if !admission.skipped.iter().any(|warning| warning.message == message) {
+                admission.skipped.push(ProcessingWarning {
+                    source: std::borrow::Cow::Borrowed("pdf_tables"),
+                    message: std::borrow::Cow::Owned(message),
+                });
+            }
+        })
+        .ok()
+}
+
 /// Convert a xberg_native_pdf `ExtractedTable` to xberg's cell grid and markdown.
 ///
 /// Maps rows/cells from the native table structure to a 2D `Vec<Vec<String>>`
@@ -5375,10 +5562,12 @@ fn complete_leading_header(table: &xberg_native_pdf::structure::table_extractor:
 /// [`cell_text_in_reading_order`]) when span data is available.
 fn convert_extracted_table(
     table: &xberg_native_pdf::structure::table_extractor::Table,
-) -> (Vec<Vec<String>>, Option<crate::types::TableGrid>) {
+    config: &ExtractionConfig,
+) -> std::result::Result<ConvertedTable, crate::extractors::security::SecurityError> {
     use crate::extraction::grid_flatten::{
         MAX_COL_SPAN, MAX_ROW_SPAN, SpanCell, flatten_spanned_rows, resolve_span_grid,
     };
+    use crate::extractors::security::SecurityBudget;
     use crate::types::{GridCell, TableGrid};
 
     let has_header_roles = table
@@ -5435,8 +5624,8 @@ fn convert_extracted_table(
         .into_iter()
         .map(|row| row.into_iter().map(|(cell, _)| cell).collect())
         .collect();
-    let cells = flatten_spanned_rows(&rows);
-    (cells, grid)
+    let mut budget = SecurityBudget::from_config(config);
+    flatten_spanned_rows(&rows, &mut budget).map(|cells| (cells, grid))
 }
 
 #[cfg(test)]
@@ -5445,6 +5634,30 @@ mod header_metadata_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nearest_row_center_matches_a_scan_over_every_row() {
+        let rows: [&[u32]; 4] = [&[], &[10], &[8, 8, 12, 12, 40], &[0, 3, 4, 4, 9, 100]];
+        for row_centers in rows {
+            for half_points in 0..240 {
+                let center_y = half_points as f32 / 2.0;
+                let scanned = row_centers
+                    .iter()
+                    .enumerate()
+                    .min_by(|left, right| {
+                        (center_y - *left.1 as f32)
+                            .abs()
+                            .total_cmp(&(center_y - *right.1 as f32).abs())
+                    })
+                    .map(|(index, _)| index);
+                assert_eq!(
+                    super::nearest_row_center(row_centers, center_y),
+                    scanned,
+                    "rows {row_centers:?}, centre {center_y}"
+                );
+            }
+        }
+    }
+
     use super::*;
     use xberg_native_pdf::layout::Color;
 
@@ -5599,19 +5812,23 @@ mod tests {
                 })
             })
             .collect();
-        let repaired = split_ruled_decimal_span(&cells, 0, &glyphs, &paths).expect("one ruled baseline");
+        let split = |glyphs: &[TextChar], paths: &[PathContent]| {
+            let sources = RepairIndex::new(std::sync::Arc::new(glyphs.to_vec()), &[], paths);
+            split_ruled_decimal_span(&cells, 0, &sources)
+        };
+        let repaired = split(&glyphs, &paths).expect("one ruled baseline");
         assert_eq!(
             repaired.iter().map(|span| span.text.as_str()).collect::<Vec<_>>(),
             ["0.216", "0.338"]
         );
         assert!(repaired.iter().all(|span| span.mcid == Some(7)));
-        assert!(split_ruled_decimal_span(&cells, 0, &glyphs, &[]).is_none());
+        assert!(split(&glyphs, &[]).is_none());
 
         for glyph in &mut glyphs[5..] {
             glyph.origin_y = 5.0;
             glyph.bbox.y = 5.0;
         }
-        assert!(split_ruled_decimal_span(&cells, 0, &glyphs, &paths).is_none());
+        assert!(split(&glyphs, &paths).is_none());
     }
 
     #[test]
@@ -5646,7 +5863,8 @@ mod tests {
             bbox: None,
             ..Default::default()
         };
-        let (cells, grid) = convert_extracted_table(&table);
+        let (cells, grid) =
+            convert_extracted_table(&table, &ExtractionConfig::default()).expect("table fits the cell limit");
         let grid = grid.unwrap();
         assert_eq!(
             cells,
@@ -5719,7 +5937,8 @@ mod tests {
             ..Default::default()
         };
 
-        let (cells, _) = convert_extracted_table(&table);
+        let (cells, _) =
+            convert_extracted_table(&table, &ExtractionConfig::default()).expect("table fits the cell limit");
         assert_eq!(cells.len(), 2);
         assert_eq!(cells[0], vec!["Name", "Age"]);
         assert_eq!(cells[1], vec!["Alice", "30"]);
@@ -5766,7 +5985,8 @@ mod tests {
             ..Default::default()
         };
 
-        let (cells, _) = convert_extracted_table(&table);
+        let (cells, _) =
+            convert_extracted_table(&table, &ExtractionConfig::default()).expect("table fits the cell limit");
         assert_eq!(cells.len(), 2);
         assert!(crate::pdf::table_reconstruct::table_to_markdown(&cells).contains("| --- |"));
     }
@@ -5783,7 +6003,8 @@ mod tests {
             ..Default::default()
         };
 
-        let (cells, _) = convert_extracted_table(&table);
+        let (cells, _) =
+            convert_extracted_table(&table, &ExtractionConfig::default()).expect("table fits the cell limit");
         assert!(cells.is_empty());
         assert!(crate::pdf::table_reconstruct::table_to_markdown(&cells).is_empty());
     }
@@ -6161,7 +6382,7 @@ mod tests {
                 make_word("1.000", 388, top, 28),
             ]);
         }
-        let median_height = median_word_height(&words);
+        let median_height = median_word_height(&words).max(1);
         let (grid, _) = reconstruct_region_grid(&words, side_by_side_child_gap(&words).expect("gap"));
         assert_eq!(grid.len(), 7, "one header row above six data rows: {grid:?}");
 
@@ -6181,6 +6402,38 @@ mod tests {
             height: 10,
             confidence: 95.0,
         }
+    }
+
+    #[test]
+    fn word_edges_saturate_at_the_coordinate_limit() {
+        let mut word = make_word("42", u32::MAX - 1, u32::MAX - 1, 100);
+        word.height = 10;
+        assert_eq!(
+            (word.right(), word.bottom(), word.mid_x(), word.mid_y()),
+            (u32::MAX, u32::MAX, u32::MAX, u32::MAX)
+        );
+        let words = vec![word; 4];
+
+        assert!(titled_sections::split_titled_region(&words, 800.0).is_none());
+        assert!(cluster_words_into_vertical_regions_with_rules(&words, &[]).is_empty());
+        let rows = numeric_rows(&words, 3);
+        assert_eq!(rows.iter().map(Vec::len).collect::<Vec<_>>(), vec![4]);
+        let bounds = region_bounding_box(&words, 800.0).expect("the region has a positive extent");
+        assert_eq!(
+            (bounds.x1, bounds.y0),
+            (f64::from(u32::MAX), 800.0 - f64::from(u32::MAX))
+        );
+    }
+
+    #[test]
+    fn fixed_field_column_lefts_are_exact_at_the_coordinate_limit() {
+        let lefts = [u32::MAX - 300, u32::MAX - 150];
+        let words: Vec<_> = [100, 130]
+            .into_iter()
+            .flat_map(|top| lefts.map(|left| make_word("1.0E+00", left, top, 100)))
+            .collect();
+
+        assert_eq!(fixed_width_fortran_columns(&words), Some(lefts.to_vec()));
     }
 
     fn extend_grid_words(words: &mut Vec<crate::pdf::table_reconstruct::HocrWord>, x_positions: &[u32]) {
@@ -7481,9 +7734,10 @@ mod tests {
         );
         let mut doc = NativeDocument::open_bytes(&bytes).expect("open pinned PDF");
         let mut page_paths = TablePagePaths::default();
-        let ruled = extract_ruled_tables(&doc, &mut page_paths).expect("ruled extraction");
+        let ruled =
+            extract_ruled_tables(&doc, &mut page_paths, &ExtractionConfig::default()).expect("ruled extraction");
         let covered = ruled.covered_pages();
-        let heuristic = extract_tables_heuristic(&mut doc, false, &covered, Default::default(), &mut page_paths)
+        let heuristic = extract_tables_heuristic(&mut doc, false, &covered, Default::default(), &mut page_paths, None)
             .expect("heuristic extraction");
         let (tables, segments) = (heuristic.tables, heuristic.hierarchy_segments.pages);
         let [segments] = segments.as_slice() else {
@@ -7572,6 +7826,77 @@ mod tests {
         assert_eq!(tables[0].cells[0].len(), 8);
     }
 
+    #[test]
+    fn a_stop_inside_the_ruled_loop_keeps_the_tables_of_the_pages_read() {
+        let doc = NativeDocument::open_bytes(&ruled_table_pages_pdf(3)).expect("open fixture");
+        let complete = extract_ruled_tables(&doc, &mut TablePagePaths::default(), &ExtractionConfig::default())
+            .expect("ruled extraction");
+        assert_eq!(complete.tables.len(), 3, "control: one table per page");
+
+        let token = CancellationToken::new();
+        STOP_AFTER_RULED_PAGE.set(Some(0));
+        let stopped = extract_ruled_tables(&doc, &mut TablePagePaths::default(), &config_stopped_by(&token));
+        STOP_AFTER_RULED_PAGE.set(None);
+
+        let pages: Vec<u32> = stopped
+            .expect("a stop is not an error")
+            .tables
+            .iter()
+            .map(|entry| entry.table.page_number)
+            .collect();
+        assert_eq!(pages, vec![1]);
+        assert!(token.cut_short_by_time_limit());
+        assert_eq!(token.first_unread_page(), None);
+    }
+
+    #[test]
+    fn a_stop_with_every_page_skipped_cuts_nothing() {
+        let mut doc = NativeDocument::open_bytes(&ruled_table_pages_pdf(3)).expect("open fixture");
+        let token = CancellationToken::new();
+        token.request_stop();
+
+        let extraction = extract_tables_heuristic(
+            &mut doc,
+            false,
+            &HashSet::from([1, 2, 3]),
+            Default::default(),
+            &mut TablePagePaths::default(),
+            Some(&token),
+        )
+        .expect("a stop is not an error");
+
+        assert!(extraction.tables.is_empty());
+        assert_eq!(extraction.hierarchy_segments.pages.len(), 3);
+        assert!(!token.cut_short_by_time_limit());
+        assert_eq!(token.first_unread_page(), None);
+    }
+
+    fn config_stopped_by(token: &CancellationToken) -> ExtractionConfig {
+        let mut config = ExtractionConfig::default();
+        config.runtime.cancel_token = Some(token.clone());
+        config
+    }
+
+    #[test]
+    fn a_cancelled_token_fails_both_table_loops() {
+        let mut doc = NativeDocument::open_bytes(&ruled_table_pages_pdf(3)).expect("open fixture");
+        let token = CancellationToken::new();
+        token.cancel();
+
+        let ruled = extract_ruled_tables(&doc, &mut TablePagePaths::default(), &config_stopped_by(&token));
+        assert!(matches!(ruled, Err(PdfError::Cancelled)));
+
+        let heuristic = extract_tables_heuristic(
+            &mut doc,
+            false,
+            &HashSet::new(),
+            Default::default(),
+            &mut TablePagePaths::default(),
+            Some(&token),
+        );
+        assert!(matches!(heuristic, Err(PdfError::Cancelled)));
+    }
+
     /// Heuristic table extraction must not panic on an empty / minimal PDF.
     #[test]
     fn test_extract_tables_heuristic_minimal_pdf_no_panic() {
@@ -7588,6 +7913,7 @@ mod tests {
             &skip,
             Default::default(),
             &mut TablePagePaths::default(),
+            None,
         )
         .expect("heuristic must not error on minimal PDF");
         assert!(
@@ -7617,6 +7943,7 @@ mod tests {
             &skip,
             Default::default(),
             &mut TablePagePaths::default(),
+            None,
         )
         .expect("heuristic must not error");
         assert_eq!(
@@ -7670,6 +7997,7 @@ mod tests {
             &HashSet::new(),
             Default::default(),
             &mut TablePagePaths::default(),
+            None,
         )
         .expect("heuristic extraction")
         .tables;
@@ -7689,7 +8017,7 @@ mod tests {
         );
         let markdown = crate::table_to_markdown(table);
         assert!(
-            markdown.contains("| icorr (A/cm2) | Polarization resistance (Ω) |"),
+            markdown.contains("| icorr (A/cm<sup>2</sup>) | Polarization resistance (Ω) |"),
             "{markdown}"
         );
         assert!(
@@ -7717,6 +8045,7 @@ mod tests {
             &HashSet::new(),
             Default::default(),
             &mut TablePagePaths::default(),
+            None,
         )
         .expect("heuristic extraction")
         .tables;
@@ -7789,6 +8118,7 @@ mod tests {
             &HashSet::new(),
             Default::default(),
             &mut TablePagePaths::default(),
+            None,
         )
         .expect("baseline heuristic")
         .tables;
@@ -7804,6 +8134,7 @@ mod tests {
             &skip,
             Default::default(),
             &mut TablePagePaths::default(),
+            None,
         )
         .expect("skip-pages heuristic")
         .tables;
@@ -7874,8 +8205,15 @@ mod tests {
         let mut doc = NativeDocument::open_bytes(&bytes).expect("open two-page fixture");
         assert_eq!(doc.doc.page_count().expect("page count"), 2);
         let run = |doc: &mut NativeDocument, skip: &HashSet<u32>| {
-            extract_tables_heuristic(doc, false, skip, Default::default(), &mut TablePagePaths::default())
-                .expect("heuristic extraction")
+            extract_tables_heuristic(
+                doc,
+                false,
+                skip,
+                Default::default(),
+                &mut TablePagePaths::default(),
+                None,
+            )
+            .expect("heuristic extraction")
         };
         let full = run(&mut doc, &HashSet::new());
         let skipped = run(&mut doc, &HashSet::from([1]));
@@ -8872,7 +9210,8 @@ mod tests {
             };
 
             for cache in [&mut cached, &mut fallback] {
-                let ruled = extract_ruled_tables(&doc, cache).expect("extract ruled tables");
+                let ruled =
+                    extract_ruled_tables(&doc, cache, &ExtractionConfig::default()).expect("extract ruled tables");
                 assert!(ruled.tables.is_empty());
                 assert!(ruled.warnings.is_empty());
             }
@@ -8932,7 +9271,8 @@ mod tests {
         let bytes = build_two_column_bordered_table_pdf();
         let doc = NativeDocument::open_bytes(&bytes).expect("open synthetic PDF");
         let RuledTableExtraction { tables, warnings, .. } =
-            extract_ruled_tables(&doc, &mut TablePagePaths::default()).expect("extract ruled tables");
+            extract_ruled_tables(&doc, &mut TablePagePaths::default(), &ExtractionConfig::default())
+                .expect("extract ruled tables");
         assert_eq!(tables.len(), 1);
         let table = &tables[0].table;
         assert_eq!(
@@ -8955,6 +9295,134 @@ mod tests {
             0,
             "a successfully detected table must not produce a warning; got: {warnings:?}"
         );
+    }
+
+    /// A table of 101 rows whose first cell spans 1000 columns.
+    fn table_of_101_000_cells() -> xberg_native_pdf::structure::table_extractor::Table {
+        use xberg_native_pdf::structure::table_extractor::{Table, TableCell, TableRow};
+
+        let cell = |colspan| TableCell {
+            text: "a".to_string(),
+            spans: Vec::new(),
+            colspan,
+            rowspan: 1,
+            mcids: Vec::new(),
+            bbox: None,
+            is_header: false,
+        };
+        let mut rows = vec![TableRow {
+            cells: vec![cell(1000)],
+            is_header: false,
+        }];
+        rows.resize_with(101, || TableRow {
+            cells: vec![cell(1)],
+            is_header: false,
+        });
+        Table {
+            rows,
+            col_count: 1000,
+            ..Default::default()
+        }
+    }
+
+    fn cell_limit_warning(page: u32, cells: usize, max: usize) -> String {
+        let error = crate::extractors::security::SecurityError::TooManyCells { cells, max };
+        format!("skipped a table on page {page}: {error}")
+    }
+
+    fn config_with_cell_limit(max_table_cells: usize) -> ExtractionConfig {
+        ExtractionConfig {
+            security_limits: Some(crate::extractors::security::SecurityLimits {
+                max_table_cells,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn should_warn_once_when_a_table_exceeds_the_cell_limit() {
+        let table = table_of_101_000_cells();
+        let config = ExtractionConfig::default();
+        let mut admission = TableAdmission::new(&config);
+
+        assert!(admit_extracted_table(&table, 3, &mut admission).is_none());
+        assert!(admit_extracted_table(&table, 3, &mut admission).is_none());
+        let messages: Vec<&str> = admission
+            .skipped
+            .iter()
+            .map(|warning| warning.message.as_ref())
+            .collect();
+        assert_eq!(messages, [cell_limit_warning(3, 101_000, 100_000)]);
+    }
+
+    #[test]
+    fn should_keep_a_table_within_a_raised_cell_limit() {
+        let config = config_with_cell_limit(101_000);
+        let mut admission = TableAdmission::new(&config);
+
+        let (cells, _) = admit_extracted_table(&table_of_101_000_cells(), 3, &mut admission).expect("table fits");
+
+        assert_eq!((cells.len(), cells[0].len()), (101, 1000));
+        assert!(admission.skipped.is_empty(), "{:?}", admission.skipped);
+    }
+
+    #[test]
+    fn should_skip_a_ruled_table_over_a_lowered_cell_limit() {
+        let bytes = build_two_column_bordered_table_pdf();
+        let doc = NativeDocument::open_bytes(&bytes).expect("open synthetic PDF");
+        let config = config_with_cell_limit(9);
+
+        let RuledTableExtraction { tables, warnings, .. } =
+            extract_ruled_tables(&doc, &mut TablePagePaths::default(), &config).expect("extract ruled tables");
+
+        assert!(tables.is_empty());
+        let messages: Vec<&str> = warnings.iter().map(|warning| warning.message.as_ref()).collect();
+        assert_eq!(messages, [cell_limit_warning(1, 10, 9)]);
+    }
+
+    #[test]
+    fn extracted_tables_follow_the_configured_limits_and_token() {
+        use crate::extractors::security::{SecurityError, SecurityLimits};
+        use xberg_native_pdf::structure::table_extractor::{Table, TableCell, TableRow};
+
+        let cell = || TableCell {
+            text: "a".to_string(),
+            spans: Vec::new(),
+            colspan: 1,
+            rowspan: 1,
+            mcids: Vec::new(),
+            bbox: None,
+            is_header: false,
+        };
+        let table = Table {
+            rows: vec![TableRow {
+                cells: vec![cell(), cell()],
+                is_header: false,
+            }],
+            col_count: 2,
+            ..Default::default()
+        };
+        let mut config = ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_table_cells: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let over_limit = convert_extracted_table(&table, &config);
+        assert!(
+            matches!(over_limit, Err(SecurityError::TooManyCells { .. })),
+            "{over_limit:?}"
+        );
+
+        let token = crate::cancellation::CancellationToken::default();
+        token.cancel();
+        config.security_limits = None;
+        config.runtime.cancel_token = Some(token);
+        let mut admission = TableAdmission::new(&config);
+        assert!(admit_extracted_table(&table, 1, &mut admission).is_none());
+        assert_eq!(admission.skipped.len(), 0);
     }
 
     /// `native_table_extraction_failure_warning` must name the operation
@@ -9427,6 +9895,7 @@ mod tests {
             &doc,
             crate::pdf::native::hierarchy::ArtifactRetention::default(),
             |_| false,
+            None,
         )
         .unwrap();
         let page_height = segments[0]
@@ -9455,6 +9924,7 @@ mod tests {
             &HashSet::new(),
             crate::pdf::native::hierarchy::ArtifactRetention::default(),
             &mut page_paths,
+            None,
         )
         .unwrap();
         assert!(

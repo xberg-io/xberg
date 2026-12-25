@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use std::fs;
 
 use super::error::OcrError;
-#[cfg(paddle_ocr)]
-use super::tessdata_download::pinned_source_url;
-use super::tessdata_download::{ensure_language_pack, pinned_packs};
+use super::tessdata_download::{
+    ensure_language_pack, pinned_packs, pinned_revision, pinned_source_url, source_language,
+};
 use crate::core::config::TessdataModel;
+use crate::models::{ModelFamily, ModelManifestEntry};
 
 /// Manages tessdata file downloading, caching, and manifest generation.
 #[derive(Debug, Clone)]
@@ -91,10 +92,9 @@ impl TessdataManager {
 
     /// Returns the manifest of every pinned tessdata file of both model sets.
     ///
-    /// Paths are relative to the cache root (`tessdata/<model>/<lang>.traineddata`).
-    #[cfg(paddle_ocr)]
+    /// Paths are repository-relative (`<lang>.traineddata`); the model set is named by `repo`.
     #[cfg_attr(alef, alef(skip))]
-    pub fn manifest() -> Vec<crate::paddle_ocr::ModelManifestEntry> {
+    pub fn manifest() -> Vec<ModelManifestEntry> {
         [TessdataModel::Fast, TessdataModel::Best]
             .into_iter()
             .flat_map(Self::manifest_for)
@@ -102,13 +102,18 @@ impl TessdataManager {
     }
 
     /// Returns the manifest of the pinned tessdata files of `model`.
-    #[cfg(paddle_ocr)]
+    ///
+    /// A language that is an alias of another file (`frk`) is not listed again.
     #[cfg_attr(alef, alef(skip))]
-    pub fn manifest_for(model: TessdataModel) -> Vec<crate::paddle_ocr::ModelManifestEntry> {
+    pub fn manifest_for(model: TessdataModel) -> Vec<ModelManifestEntry> {
         pinned_packs(model)
             .iter()
-            .map(|&(lang, sha256, size_bytes)| crate::paddle_ocr::ModelManifestEntry {
-                relative_path: format!("tessdata/{model}/{lang}.traineddata"),
+            .filter(|&&(lang, _, _)| source_language(lang) == lang)
+            .map(|&(lang, sha256, size_bytes)| ModelManifestEntry {
+                family: ModelFamily::Tessdata,
+                repo: format!("tesseract-ocr/{}", model.repository()),
+                revision: pinned_revision(model).to_string(),
+                relative_path: format!("{lang}.traineddata"),
                 sha256: sha256.to_string(),
                 size_bytes,
                 source_url: pinned_source_url(lang, model),
@@ -253,37 +258,30 @@ mod tests {
         assert_eq!(TessdataManager::new(None).model(), TessdataModel::default());
     }
 
-    #[cfg(paddle_ocr)]
     #[test]
     fn manifest_contains_pinned_english_and_orientation_models() {
         let entries = TessdataManager::manifest();
-        let english = entries
-            .iter()
-            .find(|entry| entry.relative_path == "tessdata/fast/eng.traineddata")
-            .unwrap();
+        let find = |repo: &str, file: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.repo == repo && entry.relative_path == file)
+                .unwrap_or_else(|| panic!("{repo}/{file} is listed"))
+        };
+        let english = find("tesseract-ocr/tessdata_fast", "eng.traineddata");
         assert_eq!(
             english.sha256,
             "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
         );
         assert_eq!(english.size_bytes, 4_113_088);
-        let best_english = entries
-            .iter()
-            .find(|entry| entry.relative_path == "tessdata/best/eng.traineddata")
-            .unwrap();
-        assert_eq!(best_english.size_bytes, 15_400_601);
-        assert!(
-            entries
-                .iter()
-                .any(|entry| entry.relative_path == "tessdata/fast/osd.traineddata")
+        assert_eq!(
+            find("tesseract-ocr/tessdata_best", "eng.traineddata").size_bytes,
+            15_400_601
         );
-        let fraktur = entries
-            .iter()
-            .find(|entry| entry.relative_path == "tessdata/best/frk.traineddata")
-            .unwrap();
-        assert!(fraktur.source_url.ends_with("/deu_latf.traineddata"));
+        find("tesseract-ocr/tessdata_fast", "osd.traineddata");
+        find("tesseract-ocr/tessdata_best", "deu_latf.traineddata");
+        assert!(entries.iter().all(|entry| entry.relative_path != "frk.traineddata"));
     }
 
-    #[cfg(paddle_ocr)]
     #[test]
     fn test_manifest_entries_have_valid_urls() {
         for model in [TessdataModel::Fast, TessdataModel::Best] {
@@ -296,9 +294,11 @@ mod tests {
                     model.repository(),
                     entry.source_url
                 );
+                assert_eq!(entry.repo, format!("tesseract-ocr/{}", model.repository()));
                 assert!(
-                    entry.relative_path.starts_with(&format!("tessdata/{model}/")),
-                    "Paths should be prefixed with tessdata/{model}/"
+                    entry.source_url.ends_with(&format!("/{}", entry.relative_path)),
+                    "Path should be the repository file: {}",
+                    entry.relative_path
                 );
             }
         }

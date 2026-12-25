@@ -38,7 +38,7 @@ mod build_wpd_patches;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod build_libwpd {
     use super::build_target_flags::msvc_only_flags;
-    use super::build_wpd_patches::patch_wpx_table_header;
+    use super::build_wpd_patches::{DETECTION_PATCHES, NESTING_PATCHES, apply_source_patch, patch_wpx_table_header};
     use flate2::read::GzDecoder;
     use sha2::{Digest, Sha256};
     use std::env;
@@ -46,9 +46,9 @@ mod build_libwpd {
     use std::path::{Path, PathBuf};
 
     const LIBREVENGE_VERSION: &str = "0.0.7";
-    const LIBWPD_VERSION: &str = "0.10.3";
+    const LIBWPD_VERSION: &str = "0.10.3+git95274434";
     const LIBREVENGE_SHA256: &str = "0b1b6e777bf2de9a73043dd3aeaebc22223b29d42a975f748f94c5ced50a95ab";
-    const LIBWPD_SHA256: &str = "ca3575282acff8c952c12160433ad7e73e803ff3f070b8442c7ffa1f3a19f9ae";
+    const LIBWPD_SHA256: &str = "c3a57bdbf915bb8c7f8409316f61bf9370e7b8cb7cfa479bd17eb4749915dabc";
     // Our own `bcp` output, not a third-party download, but pinned anyway so an
     // accidental corruption of the committed archive fails the build loudly
     // (see vendor/PROVENANCE.md). ~keep
@@ -224,7 +224,7 @@ mod build_libwpd {
     /// not. GCC/clang accept the narrowing (which is why only MSVC failed), so the
     /// cast is a no-op everywhere else.
     ///
-    /// The vendored source is re-extracted from `vendor/libwpd-0.10.3.tar.gz` into
+    /// The vendored source is re-extracted from `vendor/libwpd-0.10.3+git95274434.tar.gz` into
     /// `OUT_DIR` on every build, so we patch that fresh copy rather than the
     /// committed tarball — patching the tarball would break the `LIBWPD_SHA256`
     /// provenance invariant. Panics if the anchor is gone so a future libwpd bump
@@ -253,6 +253,15 @@ mod build_libwpd {
         fs::write(&path, patched).unwrap_or_else(|error| panic!("writing {path:?}: {error}"));
     }
 
+    fn patch_wpd_sources(wpd: &Path) {
+        for patch in DETECTION_PATCHES.iter().chain(NESTING_PATCHES) {
+            let path = wpd.join(patch.file);
+            let source = fs::read_to_string(&path).unwrap_or_else(|error| panic!("reading {path:?}: {error}"));
+            let patched = apply_source_patch(&source, patch).unwrap_or_else(|error| panic!("{error}"));
+            fs::write(&path, patched).unwrap_or_else(|error| panic!("writing {path:?}: {error}"));
+        }
+    }
+
     /// Extract and patch the vendored librevenge/libwpd/boost archives into `out_dir`,
     /// returning `(librevenge_root, libwpd_root, boost_root)`. ~keep
     fn extract_sources(out_dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
@@ -264,12 +273,13 @@ mod build_libwpd {
         );
         let wpd = extract(
             out_dir,
-            "libwpd-0.10.3.tar.gz",
+            "libwpd-0.10.3+git95274434.tar.gz",
             Some(LIBWPD_SHA256),
             &format!("libwpd-{LIBWPD_VERSION}"),
         );
         patch_wpd_table_header(&wpd);
         patch_wpd_msvc_narrowing(&wpd);
+        patch_wpd_sources(&wpd);
         // Extracting `boost-subset.tar.gz` reproduces the `boost/boost/...`
         // layout `bcp` produces, so the include root is the extracted `boost`
         // dir itself (headers live one level below it, at
@@ -336,7 +346,7 @@ mod build_libwpd {
         println!("cargo:rerun-if-changed=src/shim.cpp");
         println!("cargo:rerun-if-changed=src/msvc_compat.h");
         println!("cargo:rerun-if-changed=vendor/librevenge-0.0.7.tar.gz");
-        println!("cargo:rerun-if-changed=vendor/libwpd-0.10.3.tar.gz");
+        println!("cargo:rerun-if-changed=vendor/libwpd-0.10.3+git95274434.tar.gz");
         println!("cargo:rerun-if-changed=vendor/boost-subset.tar.gz");
 
         if targeting_windows() {

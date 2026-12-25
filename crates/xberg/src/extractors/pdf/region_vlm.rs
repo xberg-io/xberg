@@ -12,9 +12,8 @@
 //! (`needs_structured_extraction` in `extraction.rs`), so on the flat path (Plain, Json
 //! and other formats not built from Markdown) they stay, OCR paragraphs merged in with
 //! boxes aside, and the answer goes after the page's last element.
-//! The region and the text are compared as if in one page frame, so on a rotated
-//! page, or one whose MediaBox does not start at the origin, a region can miss the
-//! text it covers.
+//! The region and the text are compared in PDF user space, the MediaBox origin
+//! included. On a rotated page a region can miss the text it covers.
 //! Formula regions take `formula_model: vlm` in `extractors::pdf` instead, which asks them as one
 //! batch here and checks each answer against its text layer with `text_layer_share`.
 //!
@@ -39,10 +38,11 @@ use crate::llm::vlm_ocr::RequestParams;
 use crate::pdf::native::math_latex::glyphs::greek_command;
 use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
 use crate::types::BoundingBox;
+use crate::types::LlmUsage;
 use crate::types::document_structure::ContentLayer;
 use crate::types::internal::{
-    ElementKind, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE, Relationship, RelationshipKind,
-    RelationshipTarget,
+    ElementKind, ElementSource, InternalDocument, InternalElement, MARKDOWN_LINE_BREAKS_ATTRIBUTE, Relationship,
+    RelationshipKind, RelationshipTarget,
 };
 
 /// Minimum confidence threshold for a layout hint to trigger VLM region extraction.
@@ -73,11 +73,13 @@ pub(crate) struct RegionVlmResult {
     pub hint: LayoutHint,
 }
 
-/// The region reads of a document: the answers, and the zero-based pages whose regions were not
-/// sent because the document's VLM escalation budget had no slot for them.
+/// The region reads of a document: the answers, the zero-based pages whose regions were not
+/// sent because the document's VLM escalation budget had no slot for them, and the usage of every
+/// answered request, refused and empty answers included.
 pub(crate) struct RegionVlmReads {
     pub results: Vec<RegionVlmResult>,
     pub refused_pages: Vec<usize>,
+    pub usage: Vec<LlmUsage>,
 }
 
 /// Maps a layout hint class to the [`RegionKind`] that should handle it via VLM,
@@ -233,12 +235,16 @@ impl VlmRequest {
 }
 
 /// Ask the VLM one request; a task prompt (one of its own) has one right answer, so temperature 0.
-pub(crate) async fn ask_vlm_one(request: &VlmRequest, llm_config: &LlmConfig) -> crate::Result<String> {
+/// The usage comes back beside a refused or empty answer too, since the provider billed it.
+pub(crate) async fn ask_vlm_one(
+    request: &VlmRequest,
+    llm_config: &LlmConfig,
+) -> (crate::Result<String>, Option<LlmUsage>) {
     let params = RequestParams {
         temperature: request.prompt.is_some().then_some(0.0),
         max_tokens: request.max_tokens,
     };
-    let (text, usage) = extract_region_with_params(
+    let answer = extract_region_with_params(
         &request.png,
         "image/png",
         request.kind,
@@ -246,15 +252,23 @@ pub(crate) async fn ask_vlm_one(request: &VlmRequest, llm_config: &LlmConfig) ->
         request.prompt.as_deref(),
         params,
     )
-    .await?;
-    let truncated = usage.and_then(|usage| usage.finish_reason).as_deref() == Some("length");
+    .await;
+    let (text, usage) = match answer {
+        Ok(answer) => answer,
+        Err(error) => {
+            let usage = crate::llm::usage::usage_from_error(&error);
+            return (Err(error), usage);
+        }
+    };
+    let truncated = usage.as_ref().and_then(|usage| usage.finish_reason.as_deref()) == Some("length");
     if request.reject_truncated && truncated {
-        return Err(crate::XbergError::ocr(format!(
+        let error = crate::XbergError::ocr(format!(
             "VLM answer cut off at max_tokens={:?} (finish_reason=length); keeping the text layer",
             request.max_tokens.or(llm_config.max_tokens)
-        )));
+        ));
+        return (Err(error), usage);
     }
-    Ok(text)
+    (Ok(text), usage)
 }
 
 /// Which batch an [`ask_vlm_many`] call is, as its `VLM batch` log line names it.
@@ -273,19 +287,30 @@ impl VlmBatchKind {
             Self::Formula => "formula",
         }
     }
+
+    const fn usage_source(self) -> &'static str {
+        match self {
+            Self::Region => "vlm_region",
+            #[cfg(feature = "formula-recognition")]
+            Self::Formula => "vlm_formula",
+        }
+    }
 }
 
-/// Results in input order, each with its latency in ms. A request is drawn only when a slot is
-/// free, so a lazy `requests` holds at most `concurrency` encoded crops at once.
+/// One [`ask_vlm_many`] result: the answer, its usage and its latency in ms.
+pub(crate) type VlmAnswer = (crate::Result<String>, Option<LlmUsage>, u64);
+
+/// Results in input order. A request is drawn only when a slot is free, so a lazy `requests` holds
+/// at most `concurrency` encoded crops at once. Each usage is recorded under `kind`'s source.
 pub(crate) async fn ask_vlm_many(
     kind: VlmBatchKind,
     requests: impl ExactSizeIterator<Item = crate::Result<VlmRequest>>,
     llm_config: &LlmConfig,
     concurrency: usize,
-) -> Vec<(crate::Result<String>, u64)> {
+) -> Vec<VlmAnswer> {
     let total = requests.len();
     let batch_started = web_time::Instant::now();
-    let mut results: Vec<Option<(crate::Result<String>, u64)>> = (0..total).map(|_| None).collect();
+    let mut results: Vec<Option<VlmAnswer>> = (0..total).map(|_| None).collect();
     let mut pending = requests.enumerate();
     let mut spawned = std::collections::HashMap::new();
     let mut set = tokio::task::JoinSet::new();
@@ -295,31 +320,41 @@ pub(crate) async fn ask_vlm_many(
             let request = match request {
                 Ok(request) => request,
                 Err(error) => {
-                    results[index] = Some((Err(error), 0));
+                    results[index] = Some((Err(error), None, 0));
                     continue;
                 }
             };
             let origin = (request.page, request.region);
             let llm_config = llm_config.clone();
-            let task = set.spawn(async move {
+            let task = set.spawn(crate::llm::transport::inherit(async move {
                 let started = web_time::Instant::now();
-                let answer = ask_vlm_one(&request, &llm_config).await;
-                (index, answer, started.elapsed().as_millis() as u64)
-            });
+                let (answer, mut usage) = ask_vlm_one(&request, &llm_config).await;
+                if let Some(usage) = usage.as_mut()
+                    && (usage.source.is_empty() || usage.source == "vlm_ocr")
+                {
+                    usage.source = kind.usage_source().to_string();
+                }
+                (index, (answer, usage, started.elapsed().as_millis() as u64))
+            }));
             spawned.insert(task.id(), origin);
         }
         let Some(joined) = set.join_next().await else { break };
         match joined {
-            Ok((index, answer, ms)) => results[index] = Some((answer, ms)),
+            Ok((index, answer)) => results[index] = Some(answer),
             Err(error) => {
                 let (page, region) = spawned.get(&error.id()).copied().unwrap_or_default();
                 tracing::warn!(page, region, error = %error, "VLM region task failed");
             }
         }
     }
-    let results: Vec<(crate::Result<String>, u64)> = results
+    let results: Vec<VlmAnswer> = results
         .into_iter()
-        .map(|result| result.unwrap_or_else(|| (Err(crate::XbergError::ocr("VLM region task failed".to_string())), 0)))
+        .map(|result| {
+            result.unwrap_or_else(|| {
+                let error = crate::XbergError::ocr("VLM region task failed".to_string());
+                (Err(error), None, 0)
+            })
+        })
         .collect();
     if total > 0 {
         tracing::info!(
@@ -328,7 +363,7 @@ pub(crate) async fn ask_vlm_many(
             requests = total,
             concurrency,
             wall_ms = batch_started.elapsed().as_millis() as u64,
-            sum_ms = results.iter().map(|(_, ms)| *ms).sum::<u64>(),
+            sum_ms = results.iter().map(|(_, _, ms)| *ms).sum::<u64>(),
             "VLM batch"
         );
     }
@@ -349,7 +384,8 @@ pub(crate) async fn ask_vlm_many(
 ///
 /// # Returns
 ///
-/// One [`RegionVlmResult`] per successfully extracted region, and the pages refused by the budget.
+/// One [`RegionVlmResult`] per successfully extracted region, the pages refused by the budget and
+/// the usage of the requests, in request order.
 /// Errors from individual regions are logged as warnings but do not propagate —
 /// a VLM failure on one region must not abort the whole extraction.
 pub(crate) async fn extract_vlm_regions(
@@ -392,12 +428,20 @@ pub(crate) async fn extract_vlm_regions(
     // The client queues past `max_concurrency` anyway; bounding the batch by it keeps the crops lazy.
     let concurrency = plan.llm.max_concurrency.unwrap_or(1).max(1);
     let answers = ask_vlm_many(VlmBatchKind::Region, requests, plan.llm, concurrency).await;
+    let mut usage = Vec::new();
     let results = jobs
         .iter()
         .zip(answers)
-        .filter_map(|(&(page_index, _, hint, (kind, ..)), (answer, _ms))| finish_region(page_index, hint, kind, answer))
+        .filter_map(|(&(page_index, _, hint, (kind, ..)), (answer, request_usage, _ms))| {
+            usage.extend(request_usage);
+            finish_region(page_index, hint, kind, answer)
+        })
         .collect();
-    RegionVlmReads { results, refused_pages }
+    RegionVlmReads {
+        results,
+        refused_pages,
+        usage,
+    }
 }
 
 /// Returns a page's layout detections only when they pair one to one with its hints.
@@ -736,7 +780,7 @@ fn replaceable(element: &InternalElement, is_caption: bool) -> bool {
     }
 }
 
-/// Whether `answer`'s remaining words carry at least `MIN_TABLE_TOKEN_REPRESENTATION` of `element`'s
+/// Whether `answer`'s remaining words carry at least `OCR_MERGE_POLICY.min_table_token_representation` of `element`'s
 /// (a table's are its cells'); if so the matched words are taken out, so two elements cannot claim one,
 /// and otherwise nothing is. An element of fewer than ten alphanumeric runs ([`region_token_multiset`]) needs
 /// every one; one with none stays. ~keep
@@ -754,7 +798,7 @@ fn take_if_carried(
         }
         _ => region_token_multiset([element.text.as_str()]),
     };
-    super::take_if_represented(words, answer)
+    super::reconcile::take_if_represented(words, answer)
 }
 
 /// Words of an answer and of the native text it may replace, as a consumable multiset: lowercased
@@ -1060,7 +1104,8 @@ pub(crate) fn inject_region_results(
         let (insert_at, depth) =
             replaced.unwrap_or_else(|| (find_insertion_index(&document.elements, page_num, result.hint.top), 0));
         let inserted_at = match parsed {
-            Some(answer) => {
+            Some(mut answer) => {
+                answer.tag_untagged_sources(ElementSource::Vlm);
                 // The answer's own tables stand in for the native ones it replaced, so `tables` lists each once. ~keep
                 document.drop_orphaned_tables(&replaced_tables);
                 let table_at = answer_table_position(document, page_num, &replaced_tables);
@@ -1079,6 +1124,7 @@ pub(crate) fn inject_region_results(
                         .get_or_insert_with(Default::default)
                         .insert(MARKDOWN_LINE_BREAKS_ATTRIBUTE.to_string(), String::new());
                 }
+                answer.source = Some(ElementSource::Vlm);
                 super::assign_unique_element_id(document, &mut answer);
                 splice_element(document, insert_at, answer)
             }
@@ -1448,6 +1494,8 @@ pub(crate) fn text_layer_share(answer: &str, text_layer: &str) -> Option<f32> {
     Some(matched as f32 / total as f32)
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod client_tests;
 #[cfg(test)]
 mod parsed_table_tests;
 #[cfg(test)]

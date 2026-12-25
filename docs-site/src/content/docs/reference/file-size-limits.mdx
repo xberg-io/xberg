@@ -15,7 +15,7 @@ File size limits protect your server from resource exhaustion and unexpected mem
 | **Request Body Limit**    | Total size of all files in a single request | 100 MB  |
 | **Multipart Field Limit** | Maximum size of an individual file          | 100 MB  |
 
-Both limits are configurable via environment variables (`XBERG_MAX_REQUEST_BODY_BYTES`, `XBERG_MAX_MULTIPART_FIELD_BYTES`) or programmatically via the `ApiSizeLimits` type.
+Both limits are configurable via environment variables (`XBERG_MAX_REQUEST_BODY_BYTES`, `XBERG_MAX_MULTIPART_FIELD_BYTES`) or programmatically via `ServerConfig::max_request_body_bytes` and `ServerConfig::max_multipart_field_bytes`.
 
 ## Default Configuration
 
@@ -55,14 +55,21 @@ Decrease limits if:
 
 ### 1. Environment Variable (Simplest)
 
-Set the `XBERG_MAX_MULTIPART_FIELD_BYTES` environment variable to specify the max multipart field size in bytes:
+Set the `XBERG_MAX_MULTIPART_FIELD_BYTES` environment variable to specify the max multipart field size in bytes. The
+request body limit applies too, so to allow files above 100 MB set `XBERG_MAX_REQUEST_BODY_BYTES` to at least the same
+value:
 
 ```bash title="Terminal"
+# A host beyond loopback needs a token
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
+
 # Set to 200 MB
+export XBERG_MAX_REQUEST_BODY_BYTES=209715200
 export XBERG_MAX_MULTIPART_FIELD_BYTES=209715200
 xberg serve -H 0.0.0.0 -p 8000
 
 # Set to 500 MB for large documents
+export XBERG_MAX_REQUEST_BODY_BYTES=524288000
 export XBERG_MAX_MULTIPART_FIELD_BYTES=524288000
 xberg serve -H 0.0.0.0 -p 8000
 ```
@@ -79,7 +86,9 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # Set maximum multipart field size to 500 MB
+      XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN}"
+      # Set the request body and multipart field limits to 500 MB
+      XBERG_MAX_REQUEST_BODY_BYTES: "524288000"
       XBERG_MAX_MULTIPART_FIELD_BYTES: "524288000"
       # Configure CORS for production
       XBERG_CORS_ORIGINS: "https://myapp.com,https://api.myapp.com"
@@ -103,6 +112,8 @@ services:
     image: ghcr.io/xberg-io/xberg:latest
     replicas: 3
     environment:
+      XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN}"
+      XBERG_MAX_REQUEST_BODY_BYTES: "524288000"
       XBERG_MAX_MULTIPART_FIELD_BYTES: "524288000"
       XBERG_CORS_ORIGINS: "https://myapp.com"
     resources:
@@ -113,28 +124,24 @@ services:
 
 ### 4. Programmatic Configuration (Rust only)
 
-`ApiSizeLimits` and `create_router_with_limits` are part of the core `xberg` Rust
-crate's `api` module, used when embedding the Xberg Axum router directly. They are
-not exposed by any language binding (Python, TypeScript, Go, Java, C#, Ruby,
-etc.) — those consumers configure limits through the `XBERG_MAX_REQUEST_BODY_BYTES`
-/ `XBERG_MAX_MULTIPART_FIELD_BYTES` environment variables or a config file when
-running the `xberg serve` binary, as shown above.
+`api::router` is part of the core `xberg` Rust crate, used when embedding the Xberg Axum router
+directly. It takes the limits from the `ServerConfig` it is given; call `apply_env_overrides` for the `XBERG_*` settings.
+No language binding (Python, TypeScript, Go, Java, C#, Ruby, etc.) exposes it: those consumers
+configure limits through the `XBERG_MAX_REQUEST_BODY_BYTES` / `XBERG_MAX_MULTIPART_FIELD_BYTES`
+environment variables or a config file when running the `xberg serve` binary, as shown above.
 
 ```rust
-use xberg::{ExtractionConfig, api::{create_router_with_limits, ApiSizeLimits}};
+use xberg::{ExtractionConfig, ServerConfig, api::router};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Create limits: 200 MB for both request body and individual files.
-    // `ApiSizeLimits` only exposes public fields; build it directly rather
-    // than via a constructor method.
-    let limits = ApiSizeLimits {
-        max_request_body_bytes: 200 * 1024 * 1024,
-        max_multipart_field_bytes: 200 * 1024 * 1024,
-    };
+    // 200 MB for both the request body and each file.
+    let mut server = ServerConfig::default();
+    server.apply_env_overrides()?;
+    server.max_request_body_bytes = 200 * 1024 * 1024;
+    server.max_multipart_field_bytes = 200 * 1024 * 1024;
 
-    let config = ExtractionConfig::default();
-    let router = create_router_with_limits(config, limits);
+    let app = router(ExtractionConfig::default(), server)?;
 
     Ok(())
 }
@@ -147,6 +154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 For standard business documents and PDFs under 50 MB:
 
 ```bash title="Terminal"
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 # Use default 100 MB (no configuration needed)
 xberg serve -H 0.0.0.0 -p 8000
 ```
@@ -156,6 +164,8 @@ xberg serve -H 0.0.0.0 -p 8000
 For typical scanned document batches and office files up to 200 MB:
 
 ```bash title="Terminal"
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
+export XBERG_MAX_REQUEST_BODY_BYTES=209715200
 export XBERG_MAX_MULTIPART_FIELD_BYTES=209715200
 xberg serve -H 0.0.0.0 -p 8000
 ```
@@ -165,6 +175,8 @@ xberg serve -H 0.0.0.0 -p 8000
 For high-resolution scans, video content, and large archives up to 1 GB:
 
 ```bash title="Terminal"
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
+export XBERG_MAX_REQUEST_BODY_BYTES=1048576000
 export XBERG_MAX_MULTIPART_FIELD_BYTES=1048576000
 xberg serve -H 0.0.0.0 -p 8000
 ```
@@ -174,6 +186,7 @@ xberg serve -H 0.0.0.0 -p 8000
 For development environments or memory-limited servers:
 
 ```bash title="Terminal"
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 export XBERG_MAX_MULTIPART_FIELD_BYTES=52428800
 xberg serve -H 0.0.0.0 -p 8000
 ```
@@ -215,6 +228,8 @@ services:
   xberg-api:
     image: ghcr.io/xberg-io/xberg:latest
     environment:
+      XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN}"
+      XBERG_MAX_REQUEST_BODY_BYTES: "524288000"
       XBERG_MAX_MULTIPART_FIELD_BYTES: "524288000"
     deploy:
       resources:
@@ -271,16 +286,16 @@ When a request exceeds configured limits, the server returns a 413 Payload Too L
 
 ```bash title="Terminal"
 # Try to upload a 500 MB file with 100 MB default limit
-curl -F "files=@large_file_500mb.zip" http://localhost:8000/extract
+curl -F "files=@large_file_500mb.zip" http://localhost:8000/v2/extract
 
 # Response (HTTP 413)
 HTTP/1.1 413 Payload Too Large
 Content-Type: application/json
 
 {
-  "error_type": "ValidationError",
-  "message": "Request body exceeds maximum allowed size",
-  "status_code": 413
+  "code": "payload_too_large",
+  "message": "request body exceeds the configured limit",
+  "request_id": "0b9f0a3e-5c1d-4a7e-9a53-3f6f0d2f6c1a"
 }
 ```
 
@@ -376,6 +391,7 @@ if validateFileSize("document.pdf", 100) {
 1. **Increase limit:**
 
    ```bash
+   export XBERG_MAX_REQUEST_BODY_BYTES=524288000
    export XBERG_MAX_MULTIPART_FIELD_BYTES=524288000
    ```
 
@@ -411,6 +427,7 @@ if validateFileSize("document.pdf", 100) {
 2. **Reduce upload limit:**
 
    ```bash
+   export XBERG_MAX_REQUEST_BODY_BYTES=209715200
    export XBERG_MAX_MULTIPART_FIELD_BYTES=209715200
    ```
 

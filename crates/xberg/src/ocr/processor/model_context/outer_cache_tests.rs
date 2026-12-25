@@ -1,6 +1,6 @@
 use super::ModelContext;
 use crate::core::config::{ExtractInput, ExtractionConfig, OcrConfig};
-use crate::engine::seams::CacheBackend;
+use crate::engine::seams::{CacheBackend, CacheKey};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use std::collections::HashMap;
@@ -99,11 +99,17 @@ struct CountingCache {
 
 #[async_trait::async_trait]
 impl CacheBackend for CountingCache {
-    async fn get(&self, key: &str) -> crate::Result<Option<bytes::Bytes>> {
-        Ok(self.entries.lock().unwrap().get(key).cloned().map(bytes::Bytes::from))
+    async fn get(&self, key: &CacheKey<'_>) -> crate::Result<Option<bytes::Bytes>> {
+        Ok(self
+            .entries
+            .lock()
+            .unwrap()
+            .get(key.digest)
+            .cloned()
+            .map(bytes::Bytes::from))
     }
-    async fn put(&self, key: &str, value: Vec<u8>, _: Option<std::time::Duration>) {
-        self.entries.lock().unwrap().insert(key.into(), value);
+    async fn put(&self, key: &CacheKey<'_>, value: Vec<u8>, _: Option<std::time::Duration>) {
+        self.entries.lock().unwrap().insert(key.digest.into(), value);
         self.puts.fetch_add(1, Ordering::SeqCst);
     }
 }
@@ -146,35 +152,35 @@ fn setup(mutation: Mutation) -> (tempfile::TempDir, Arc<ChangingBackend>, Extrac
 
 async fn assert_engine_skips_observed_mutation(batch: bool, mutation: Mutation) {
     let (_root, backend, config) = setup(mutation);
+    let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_cached_ocr_stand_in(
+        backend.clone(),
+    ));
     let cache = Arc::new(CountingCache::default());
     let engine = crate::engine::Engine::builder()
         .with_cache_backend(cache.clone())
         .build();
-    crate::plugins::registry::with_test_ocr_backend(backend.clone(), async {
-        for (expected, calls, puts) in [(UNCERTAIN, 1, 0), (STABLE, 2, 1), (STABLE, 2, 1)] {
-            let input = ExtractInput::from_bytes(PDF.to_vec(), "application/pdf", None);
-            let output = if batch {
-                engine.extract_batch(vec![input], &config).await
-            } else {
-                engine.extract(input, &config).await
-            }
-            .unwrap();
-            assert!(output.errors.is_empty(), "{:?}", output.errors);
-            assert_eq!(output.results.len(), 1);
-            assert!(
-                output.results[0].content.contains(expected),
-                "{}",
-                output.results[0].content
-            );
-            assert_eq!(
-                backend.calls.load(Ordering::SeqCst),
-                calls,
-                "backend calls after {expected}"
-            );
-            assert_eq!(cache.puts.load(Ordering::SeqCst), puts, "cache writes after {expected}");
+    for (expected, calls, puts) in [(UNCERTAIN, 1, 0), (STABLE, 2, 1), (STABLE, 2, 1)] {
+        let input = ExtractInput::from_bytes(PDF.to_vec(), "application/pdf", None);
+        let output = if batch {
+            engine.extract_batch(vec![input], &config).await
+        } else {
+            engine.extract(input, &config).await
         }
-    })
-    .await;
+        .unwrap();
+        assert!(output.errors.is_empty(), "{:?}", output.errors);
+        assert_eq!(output.results.len(), 1);
+        assert!(
+            output.results[0].content.contains(expected),
+            "{}",
+            output.results[0].content
+        );
+        assert_eq!(
+            backend.calls.load(Ordering::SeqCst),
+            calls,
+            "backend calls after {expected}"
+        );
+        assert_eq!(cache.puts.load(Ordering::SeqCst), puts, "cache writes after {expected}");
+    }
 }
 
 #[tokio::test]
@@ -196,22 +202,29 @@ async fn inner_starting_at_b_does_not_publish_under_outer_a_batch() {
 
 async fn assert_uri_skips_observed_mutation(mutation: Mutation) {
     let (root, backend, config) = setup(mutation);
+    let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_cached_ocr_stand_in(
+        backend.clone(),
+    ));
     let path = root.path().join("source.pdf");
     std::fs::write(&path, PDF).unwrap();
-    crate::plugins::registry::with_test_ocr_backend(backend.clone(), async {
-        for (expected, calls) in [(UNCERTAIN, 1), (STABLE, 2), (STABLE, 2)] {
-            let output = crate::core::extractor::extract_file(&path, Some("application/pdf"), &config)
-                .await
-                .unwrap();
-            assert!(output.content.contains(expected), "{}", output.content);
-            assert_eq!(
-                backend.calls.load(Ordering::SeqCst),
-                calls,
-                "backend calls after {expected}"
-            );
-        }
-    })
-    .await;
+    let recording = Arc::new(CountingCache::default());
+    let cache: Arc<dyn CacheBackend> = recording.clone();
+    for (expected, calls, puts) in [(UNCERTAIN, 1, 0), (STABLE, 2, 1), (STABLE, 2, 1)] {
+        let output = crate::core::extractor::extract_file_cached(&path, Some("application/pdf"), &config, Some(&cache))
+            .await
+            .unwrap();
+        assert!(output.content.contains(expected), "{}", output.content);
+        assert_eq!(
+            backend.calls.load(Ordering::SeqCst),
+            calls,
+            "backend calls after {expected}"
+        );
+        assert_eq!(
+            recording.puts.load(Ordering::SeqCst),
+            puts,
+            "cache writes after {expected}"
+        );
+    }
 }
 #[tokio::test]
 async fn observed_mutation_then_rollback_does_not_publish_uri() {

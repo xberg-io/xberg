@@ -38,10 +38,6 @@ impl<T> PidOwned<T> {
             value: Some(value),
         }
     }
-
-    pub(crate) fn is_owned(&self) -> bool {
-        self.owner_pid == current_pid()
-    }
 }
 
 impl<T> Deref for PidOwned<T> {

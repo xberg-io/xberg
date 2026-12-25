@@ -18,7 +18,8 @@ use std::sync::Arc;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_processor};
+use crate::plugins::processor::replace_builtin_post_processor;
+use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::types::ExtractedDocument;
 use crate::types::summary::{DocumentSummary, SummaryStrategy};
 use async_trait::async_trait;
@@ -60,7 +61,7 @@ impl PostProcessor for SummarizationProcessor {
         }
 
         match summarization_config.strategy {
-            SummaryStrategy::Extractive => run_extractive(result, summarization_config.max_tokens),
+            SummaryStrategy::Extractive => run_extractive(result, config, summarization_config.max_tokens).await,
             SummaryStrategy::Abstractive => run_abstractive(result, summarization_config).await,
         }
     }
@@ -72,21 +73,42 @@ impl PostProcessor for SummarizationProcessor {
     fn should_process(&self, _result: &ExtractedDocument, config: &ExtractionConfig) -> bool {
         config.summarization.is_some()
     }
-
-    fn estimated_duration_ms(&self, result: &ExtractedDocument) -> u64 {
-        let word_count = result.content.split_whitespace().count() as u64;
-        word_count / 200 + 50
-    }
 }
 
-fn run_extractive(result: &mut ExtractedDocument, max_tokens: Option<u32>) -> Result<()> {
+async fn run_extractive(
+    result: &mut ExtractedDocument,
+    config: &ExtractionConfig,
+    max_tokens: Option<u32>,
+) -> Result<()> {
+    // The time limit can fire while the summary is computed off the async worker; counting as a page
+    // loop makes it wait for the document instead of discarding it.
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    let _stoppable = config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .map(crate::cancellation::CancellationToken::enter_page_loop);
+    #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+    let _ = config;
+
     let language = result
         .detected_languages
         .as_ref()
         .and_then(|langs| langs.first())
         .map(String::as_str);
 
-    let summary_text = crate::text::summarization::textrank::summarize(&result.content, language, max_tokens);
+    let summarize = crate::text::summarization::textrank::summarize;
+    let summary_text = crate::core::runtime::offload_cpu(
+        result.content.len(),
+        || {
+            #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            crate::core::pipeline::offload_log::note("textrank", config);
+            let (content, language) = (result.content.clone(), language.map(str::to_owned));
+            move || Ok(summarize(&content, language.as_deref(), max_tokens))
+        },
+        || Ok(summarize(&result.content, language, max_tokens)),
+    )
+    .await?;
     apply_extractive_summary(result, summary_text);
     Ok(())
 }
@@ -141,10 +163,11 @@ async fn run_abstractive(
     )
     .await;
 
-    let (text, usage) = match outcome {
-        Ok(pair) => pair,
+    let (text, usage, truncated) = match outcome {
+        Ok(reply) => reply,
         Err(e) => {
             crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
+            crate::llm::usage::push_llm_usage(result, crate::llm::usage::usage_from_error(&e));
             result.processing_warnings.push(ProcessingWarning {
                 source: Cow::Borrowed("summarization_abstractive"),
                 message: Cow::Owned(format!("LLM summarisation failed: {e}")),
@@ -152,6 +175,15 @@ async fn run_abstractive(
             return Ok(());
         }
     };
+
+    crate::llm::usage::push_llm_usage(result, usage);
+    if truncated {
+        crate::core::diagnostics::push_warning(
+            &mut result.processing_warnings,
+            "summarization_abstractive",
+            "summary was cut off at the token limit",
+        );
+    }
 
     if text.is_empty() {
         return Ok(());
@@ -163,10 +195,6 @@ async fn run_abstractive(
         strategy: SummaryStrategy::Abstractive,
         token_count: Some(token_count),
     });
-
-    if let Some(u) = usage {
-        result.llm_usage.get_or_insert_with(Vec::new).push(u);
-    }
 
     Ok(())
 }
@@ -182,9 +210,11 @@ async fn run_abstractive(
 }
 
 /// Register the default summarisation post-processor with the global registry.
+///
+/// Replaces any post-processor registered under the same name.
 #[cfg_attr(alef, alef(skip))]
 pub fn register() -> Result<()> {
-    register_post_processor(Arc::new(SummarizationProcessor))
+    replace_builtin_post_processor(Arc::new(SummarizationProcessor))
 }
 
 #[cfg(test)]
@@ -197,6 +227,40 @@ mod tests {
         It focuses on building systems that learn from data. \
         Deep learning is a subset of machine learning. \
         Neural networks are inspired by the human brain.";
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn large_text_summarized_off_the_worker_matches_the_inline_summary() {
+        let content = format!("{PARAGRAPH} ").repeat(400);
+        assert!(content.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
+        let expected = crate::text::summarization::textrank::summarize(&content, None, Some(64));
+        let token = crate::cancellation::CancellationToken::new();
+        let config = ExtractionConfig {
+            summarization: Some(SummarizationConfig {
+                strategy: SummaryStrategy::Extractive,
+                max_tokens: Some(64),
+                ..Default::default()
+            }),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content,
+            ..Default::default()
+        };
+
+        let offloaded = crate::core::runtime::block_on_shared_runtime(async {
+            crate::core::pipeline::offload_log::take();
+            SummarizationProcessor.process(&mut result, &config).await.unwrap();
+            crate::core::pipeline::offload_log::take()
+        })
+        .unwrap();
+
+        assert_eq!(offloaded, [("textrank", true)]);
+        assert!(!token.page_loop_running(), "the mark ends with the summary");
+        assert_eq!(result.summary.map(|summary| summary.text), expected);
+        assert!(expected.is_some());
+    }
 
     #[tokio::test]
     async fn extractive_processor_populates_summary() {
@@ -220,6 +284,73 @@ mod tests {
         let summary = result.summary.as_ref().expect("summary populated");
         assert_eq!(summary.strategy, SummaryStrategy::Extractive);
         assert!(!summary.text.is_empty());
+    }
+
+    #[cfg(all(feature = "summarization-llm", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn a_truncated_summary_is_kept_with_one_warning() {
+        use crate::llm::transport::scoped;
+        use crate::llm::transport::test_client::RecordingClient;
+
+        let client = RecordingClient::stopping("Half a summ", "length", None);
+        let config = ExtractionConfig {
+            summarization: Some(SummarizationConfig {
+                strategy: SummaryStrategy::Abstractive,
+                max_tokens: None,
+                llm: Some(crate::core::config::LlmConfig {
+                    model: "openai/gpt-4o-mini".to_string(),
+                    ..Default::default()
+                }),
+            }),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content: PARAGRAPH.to_string(),
+            ..Default::default()
+        };
+
+        scoped(client.slot(), SummarizationProcessor.process(&mut result, &config))
+            .await
+            .expect("summarization succeeds");
+
+        assert_eq!(result.summary.expect("summary is kept").text, "Half a summ");
+        assert_eq!(result.processing_warnings.len(), 1);
+        assert_eq!(result.processing_warnings[0].source, "summarization_abstractive");
+        assert_eq!(
+            result.processing_warnings[0].message,
+            "summary was cut off at the token limit"
+        );
+    }
+
+    #[cfg(all(feature = "summarization-llm", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn a_failed_summary_keeps_its_usage() {
+        use crate::llm::usage::test_support::{answering_once, billed_reply};
+
+        let (_server, llm) = answering_once(billed_reply(None, "stop")).await;
+        let config = ExtractionConfig {
+            summarization: Some(SummarizationConfig {
+                strategy: SummaryStrategy::Abstractive,
+                max_tokens: None,
+                llm: Some(llm),
+            }),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content: PARAGRAPH.to_string(),
+            ..Default::default()
+        };
+
+        SummarizationProcessor
+            .process(&mut result, &config)
+            .await
+            .expect("a failed summary is a warning");
+
+        assert!(result.summary.is_none());
+        let usage = result.llm_usage.expect("the failed request was billed");
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0].source, "summarisation_abstractive");
+        assert_eq!(usage[0].total_tokens, Some(14));
     }
 
     #[tokio::test]

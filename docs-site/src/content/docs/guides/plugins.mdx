@@ -71,6 +71,10 @@ validators registered globally for use across all extraction calls.
 All plugins must be thread-safe (`Send + Sync` in Rust, thread-safe in Python) and
 implement `initialize()` / `shutdown()` lifecycle methods.
 
+A registered embedding or reranker backend also serves the standalone calls, in Rust and in the
+bindings: give `embed_texts` an `EmbeddingConfig`, or `rerank` a `RerankerConfig`, whose model is
+`{ "type": "plugin", "name": "..." }`. See [Standalone Embedding](/guides/embeddings/#standalone-embedding).
+
 ## Document Extractors
 
 ### Implementation
@@ -139,6 +143,9 @@ When multiple extractors support the same MIME type, the highest priority wins:
 | **50** | **Default (built-in)**      |
 | 51–75  | Enhanced / premium          |
 | 76–100 | Specialized / high-priority |
+
+Extractors registered for the same MIME type at the same priority form a stack: the newest one handles the format, and
+unregistering it restores the one before.
 
 ## Post-Processors
 
@@ -252,10 +259,11 @@ from xberg import register_ocr_backend, unregister_ocr_backend
 backend = CloudOcrBackend(api_key="your-api-key")
 register_ocr_backend(backend)
 
-from xberg import extract, ExtractionConfig, OcrConfig
+from xberg import ExtractInput, ExtractionConfig, OcrConfig, extract
 
 config = ExtractionConfig(ocr=OcrConfig(backend="cloud-ocr", language=["eng"]))
-result = extract("scanned.pdf", config=config)
+output = await extract(ExtractInput(kind="uri", uri="scanned.pdf"), config=config)
+result = output.results[0]
 
 unregister_ocr_backend("cloud-ocr")
 ```
@@ -319,6 +327,20 @@ Validation errors cause extraction to fail. Use validators for critical quality 
 
 ## Plugin Management
 
+### Registering and Replacing
+
+A plugin name can be registered only once in its registry, and registering a name that is already in use is an
+error. This includes the names of built-in plugins, such as the `tesseract` OCR backend and the `markdown` renderer.
+
+In Rust, the `replace_*` function of the plugin kind, such as `replace_ocr_backend` or `replace_post_processor`,
+swaps the plugin, shuts down the one it displaces, and returns whether there was one. In the other languages,
+unregister the name first and then register the new plugin.
+
+In the other languages, a built-in document extractor or post-processor that has not loaded yet does not hold its
+name: registering that name before the first extraction succeeds and takes the built-in's place.
+
+Clearing a registry shuts down every plugin in it and returns the first shutdown error.
+
 ### Listing
 
 Registry operations are type-specific. This example lists post-processors; the OCR, validator,
@@ -338,6 +360,52 @@ the removal has an observable target.
 Clear only the registry you intend to reset:
 
 <ApiSnippetGroup topic="plugin_api/post_processors_clear" />
+
+## Plugins per engine
+
+This applies to the Rust API. `register_*` and the other functions above act on the default plugin set,
+which every engine uses unless its builder gets another one.
+
+```rust
+use std::sync::Arc;
+use xberg::engine::Engine;
+use xberg::plugins::PluginSet;
+
+let plugins = PluginSet::new()?;
+plugins.register_post_processor(Arc::new(TenantProcessor))?;
+let engine = Engine::builder().with_plugins(Arc::new(plugins))?.build();
+```
+
+`EngineBuilder::with_ocr_backend` and `EngineBuilder::with_post_processor` do the same for a single plugin.
+They replace a plugin of the same name, a built-in one included. Call `with_plugins` before them: after
+either of them it returns an error.
+
+```rust
+let engine = Engine::builder()
+    .with_ocr_backend(Arc::new(TenantOcrBackend))?
+    .build();
+```
+
+- A set built by `PluginSet::new` has its own OCR backends, document extractors, post-processors, validators,
+  renderers and embedding, reranker and tokenizer backends, starting from the built-ins. It does not see the
+  ones registered in the default set.
+- The built-in OCR backends of a set are instances of its own, so one that keeps loaded models, such as
+  PaddleOCR, holds them once per set.
+- A function that takes no engine, such as the standalone embedding, reranking and chunking functions, uses the
+  default set, also when a plugin of another set calls it.
+- Extractions of such a set are not cached. `PluginSet::with_cache_identity` turns caching on; change the
+  identity whenever one of the set's plugins changes what it returns. A custom OCR backend or renderer of the
+  set, or a configuration that selects a plugin embedding or tokenizer backend, still turns caching off.
+- Dropping a set does not shut its plugins down. Call `shutdown_all`.
+- The stored Tesseract OCR results are shared by every set. Shutting down a Tesseract backend that has run,
+  through `shutdown_all`, `replace_ocr_backend` or `unregister_ocr_backend`, removes them.
+- A set of its own does not get a built-in post-processor back after `shutdown_all` or
+  `unregister_post_processor` removes it, so the processing it did stops. Build a new set instead. The built-in
+  extractors are loaded again by an extraction that finds the set holding no extractor, the built-in OCR
+  backends by an OCR read that finds the default one missing, and the built-in renderers by the next rendering
+  that looks one up by name.
+- A plugin that passes the configuration it was given to `extract` stays on its set, so its plugins, the
+  caller among them, run again; a configuration built from scratch uses the default set.
 
 ## Thread Safety
 

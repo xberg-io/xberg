@@ -5,6 +5,7 @@ use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::image_tiff::{SingleFrameScratch, TiffIfdWalk, TiffWalkEnd};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, InternalElementId, RelationshipTarget};
+use crate::types::metadata_keys::{MEAN_TEXT_CONF, OCR_FRAMES_READ, WORD_COUNT};
 use crate::types::page::{PageStructure, PageUnitType};
 use crate::types::{ExtractedImage, OcrPageFailure, ProcessingWarning};
 
@@ -295,7 +296,7 @@ impl ImageExtractor {
             };
             stats.add(&frame.metadata);
             if stats.frames == 1 {
-                doc.metadata = frame.metadata.clone();
+                adopt_first_frame(&mut doc, &frame);
             }
             let mut page = append_frame(&mut doc, frame, page_number, &mut ocr_elements);
             page.page_number = page_number;
@@ -335,9 +336,12 @@ fn frame_config_for_page<'a>(
     if page_number <= 1 {
         return std::borrow::Cow::Borrowed(config);
     }
+    let plugins = std::sync::Arc::clone(config.plugins());
     let mut config = config.clone();
     let ocr = config.ocr.get_or_insert_with(Default::default);
-    crate::core::config::ocr::stamp_page_number_hint(ocr, page_number);
+    crate::core::config::ocr::stamp_page_number_hint(&plugins, ocr, page_number);
+    let frame = page_number as usize - 1;
+    config.runtime.ocr_call_budget = config.runtime.ocr_call_budget.map(|budget| budget.starting_at(frame));
     std::borrow::Cow::Owned(config)
 }
 
@@ -353,15 +357,12 @@ struct OcrStats {
 impl OcrStats {
     fn add(&mut self, metadata: &crate::types::Metadata) {
         self.frames += 1;
-        let words = metadata
-            .additional
-            .get("word_count")
-            .and_then(serde_json::Value::as_u64);
+        let words = metadata.additional.get(WORD_COUNT).and_then(serde_json::Value::as_u64);
         self.words += words.unwrap_or(0);
         // -1 is Tesseract's "no confidence available" sentinel.
         let confidence = metadata
             .additional
-            .get("mean_text_conf")
+            .get(MEAN_TEXT_CONF)
             .and_then(serde_json::Value::as_f64)
             .filter(|confidence| *confidence >= 0.0);
         if let Some(confidence) = confidence {
@@ -373,21 +374,27 @@ impl OcrStats {
 
     /// Replace the first frame's word count and mean confidence with the whole document's.
     fn write_into(&self, metadata: &mut crate::types::Metadata) {
-        if metadata.additional.contains_key("word_count") {
+        if metadata.additional.contains_key(WORD_COUNT) {
             metadata
                 .additional
-                .insert("word_count".into(), serde_json::Value::from(self.words));
+                .insert(WORD_COUNT.into(), serde_json::Value::from(self.words));
         }
-        if self.confidence_weight > 0.0 && metadata.additional.contains_key("mean_text_conf") {
+        if self.confidence_weight > 0.0 && metadata.additional.contains_key(MEAN_TEXT_CONF) {
             metadata.additional.insert(
-                "mean_text_conf".into(),
+                MEAN_TEXT_CONF.into(),
                 serde_json::Value::from(self.confidence_sum / self.confidence_weight),
             );
         }
         metadata
             .additional
-            .insert("ocr_frames_read".into(), serde_json::Value::from(self.frames as u64));
+            .insert(OCR_FRAMES_READ.into(), serde_json::Value::from(self.frames as u64));
     }
+}
+
+/// The document takes what describes it as a whole from the first frame that was read.
+fn adopt_first_frame(target: &mut InternalDocument, frame: &InternalDocument) {
+    target.metadata = frame.metadata.clone();
+    target.adopted_ocr_document = frame.adopted_ocr_document;
 }
 
 /// Appends one frame's content to `target`, tagged with its page number, and returns its page.

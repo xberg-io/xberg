@@ -417,3 +417,66 @@ fn jpeg_reencode_composites_alpha_onto_a_contrasting_background() {
         assert!(decoded.get_pixel(13, 4)[0].abs_diff(background) < 8);
     }
 }
+
+#[cfg(feature = "svg")]
+#[test]
+fn should_refuse_svg_that_is_compressed_or_nested_past_the_limit() {
+    let nested = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"4\">{}{}</svg>",
+        "<g>".repeat(200),
+        "</g>".repeat(200)
+    );
+    let cases = [
+        (nested.into_bytes(), "SVG elements are nested too deeply"),
+        (vec![0x1f, 0x8b, 0x08, 0x00], "compressed SVG input is not supported"),
+    ];
+    for (data, expected) in cases {
+        for target in [ImageOutputFormat::Svg, ImageOutputFormat::Png] {
+            let mut image = make_image(Bytes::from(data.clone()), "svg");
+            let result = re_encode_default(&mut image, target);
+            assert!(
+                matches!(result, Err(EncodeWarning::DecodeFailed { ref message, .. }) if message == expected),
+                "expected {expected:?}; got {result:?}"
+            );
+            assert_eq!(image.data.as_ref(), data.as_slice());
+        }
+    }
+}
+
+/// A JPEG stored 4 by 2 whose EXIF orientation (6) says to turn it a quarter clockwise.
+fn make_turned_jpeg_bytes() -> Bytes {
+    let mut jpeg: Vec<u8> = Vec::new();
+    DynamicImage::ImageRgb8(image::RgbImage::new(4, 2))
+        .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+        .expect("test JPEG encode");
+    let mut exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0".to_vec();
+    exif.extend_from_slice(b"\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0");
+    let length = u16::try_from(exif.len() + 2).expect("a short segment").to_be_bytes();
+    let segment = [&[0xFF, 0xE1][..], &length, &exif].concat();
+    jpeg.splice(2..2, segment);
+    Bytes::from(jpeg)
+}
+
+#[test]
+fn a_re_encoded_image_is_turned_as_its_exif_orientation_says() {
+    let mut image = make_image(make_turned_jpeg_bytes(), "jpeg");
+    image.width = Some(4);
+    image.height = Some(2);
+
+    re_encode_default(&mut image, ImageOutputFormat::Png).expect("re-encode");
+
+    let encoded = image::load_from_memory(&image.data).expect("PNG");
+    assert_eq!((encoded.width(), encoded.height()), (2, 4));
+    assert_eq!((image.width, image.height), (Some(2), Some(4)));
+}
+
+#[test]
+fn re_encoding_keeps_a_recorded_size_that_is_not_the_pixel_size() {
+    let mut image = make_image(make_turned_jpeg_bytes(), "jpeg");
+    image.width = Some(40);
+    image.height = Some(20);
+
+    re_encode_default(&mut image, ImageOutputFormat::Png).expect("re-encode");
+
+    assert_eq!((image.width, image.height), (Some(40), Some(20)));
+}

@@ -222,7 +222,7 @@ pub(super) fn split_titled_region(region: &[HocrWord], page_height: f32) -> Opti
     if region.is_empty() {
         return None;
     }
-    let median_height = super::median_region_word_height(region).max(1);
+    let median_height = super::median_word_height(region).max(1);
     let row_tolerance = (median_height / 2).max(3);
     let gap_limit = median_height.saturating_mul(RUN_GAP_HEIGHT_FACTOR).max(3);
     let rows = super::numeric_rows(region, row_tolerance);
@@ -401,7 +401,7 @@ fn block_section(
     let words: Vec<HocrWord> = others
         .iter()
         .filter(|word| {
-            let center = word.left + word.width / 2;
+            let center = word.mid_x();
             center >= left && center < right
         })
         .map(|word| (*word).clone())
@@ -444,7 +444,7 @@ fn title_run_words(rows: &[Vec<&HocrWord>], group: &TitleGroup, run: (u32, u32))
         .iter()
         .flat_map(|row| row.iter().copied())
         .filter(|word| {
-            let center = word.left + word.width / 2;
+            let center = word.mid_x();
             center >= run.0 && center < run.1
         })
         .cloned()
@@ -507,7 +507,7 @@ fn is_header_row(row: &[&HocrWord], gap_limit: u32) -> bool {
         .filter(|(start, end)| {
             row.iter()
                 .filter(|word| {
-                    let center = word.left + word.width / 2;
+                    let center = word.mid_x();
                     center >= *start && center < *end
                 })
                 .any(|word| word.text.chars().any(char::is_alphabetic))

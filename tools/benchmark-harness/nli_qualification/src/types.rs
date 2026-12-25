@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use xberg::local_classification::{LocalClassificationConfig, LocalClassificationModelInfo};
+use xberg::classification::local::{LocalClassificationConfig, LocalClassificationModelInfo};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

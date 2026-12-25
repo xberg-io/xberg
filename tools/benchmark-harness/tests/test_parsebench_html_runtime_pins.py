@@ -73,7 +73,7 @@ def _configuration(arm: str) -> dict:
         "output_format": "html",
         "use_cache": False,
         "concurrency": {"max_threads": 1},
-        "ocr": {"tesseract_config": {"use_cache": False}},
+        "ocr": {"backend_options": {"use_cache": False}},
         "force_ocr": arm == "forced_ocr_layout_html",
         "disable_ocr": arm == "native_html",
         "layout": None

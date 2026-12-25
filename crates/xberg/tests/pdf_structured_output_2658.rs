@@ -2,7 +2,7 @@
 
 mod helpers;
 
-use xberg::core::config::{ConcurrencyConfig, ExtractionConfig, OutputFormat, PageConfig};
+use xberg::core::config::{ExtractionConfig, OutputFormat, PageConfig};
 use xberg::types::ExtractedDocument;
 
 fn extract_markdown(fixture: &str) -> ExtractedDocument {
@@ -10,6 +10,11 @@ fn extract_markdown(fixture: &str) -> ExtractedDocument {
 }
 
 fn extract_markdown_with(fixture: &str, keep_white_text: bool) -> ExtractedDocument {
+    xberg::configure_runtime(&xberg::ConcurrencyConfig {
+        max_threads: Some(2),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
     let path = helpers::get_test_file_path(fixture);
     assert!(path.is_file(), "public PDF fixture is missing: {}", path.display());
     let config = ExtractionConfig {
@@ -17,10 +22,6 @@ fn extract_markdown_with(fixture: &str, keep_white_text: bool) -> ExtractedDocum
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(2),
-            ..Default::default()
-        }),
         pages: Some(PageConfig {
             extract_pages: true,
             insert_page_markers: true,

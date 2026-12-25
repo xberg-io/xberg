@@ -67,6 +67,19 @@ fn only_the_exact_unmasked_full_page_jpeg_is_an_alternate_source() {
 }
 
 #[test]
+fn an_english_alias_keeps_the_stored_scan_retry() {
+    let with_language = |name: &str| ExtractionConfig {
+        ocr: Some(crate::core::config::OcrConfig {
+            language: vec![name.to_owned()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert!(eligible(&with_language("en"), 1));
+    assert!(!eligible(&with_language("de"), 1));
+}
+
+#[test]
 fn forced_and_explicit_ocr_keep_their_existing_raster_policy() {
     let config = ExtractionConfig {
         ocr: Some(crate::core::config::OcrConfig::default()),
@@ -189,4 +202,44 @@ fn stored_scan_page_route_reads_its_single_batch_page() {
         .expect("the stored scan route reads its page");
         assert_eq!(texts.len(), 1, "the stored scan is read as exactly one page");
     });
+}
+
+#[test]
+fn a_failed_optional_retry_of_a_stored_scan_is_warned_about() {
+    let primary: OcrPipelineOutput = (
+        "rendered read".to_owned(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
+
+    let kept = keep_rendered_read(
+        primary,
+        &crate::XbergError::Ocr {
+            message: "stored read failed".into(),
+            source: None,
+        },
+    );
+
+    assert_eq!(kept.0, "rendered read");
+    let messages: Vec<String> = kept
+        .3
+        .expect("the warning needs a page document")
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.to_string())
+        .collect();
+    assert_eq!(
+        messages,
+        ["Optional OCR retry (stored scan) failed (ocr); kept the first read."]
+    );
 }

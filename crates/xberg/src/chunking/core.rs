@@ -9,18 +9,23 @@ use std::fmt::Write;
 use crate::chunking::text_splitter::ChunkCapacity;
 use crate::chunking::text_splitter::{ChunkConfig, ChunkSizer, MarkdownSplitter, TextSplitter};
 use crate::error::{Result, XbergError};
+use crate::plugins::set::{PluginSet, default_plugin_set};
 use crate::types::{HeadingContext, PageBoundary};
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use super::boundaries::PageIndex;
 #[cfg(feature = "chunking-tokenizers")]
-use super::builder::TokenizerBackendSizer;
+use super::builder::{TokenizerBackendSizer, load_sizing_tokenizer};
 use super::builder::{
-    build_chunk_config, build_chunks, resolve_token_counter, tokenizer_failure_mark, tokenizer_failure_since,
+    build_chunk_config, build_chunks, number_chunks, resolve_token_counter, tokenizer_failure_mark,
+    tokenizer_failure_since,
 };
 use super::classifier::classify_chunk;
 use super::config::{ChunkerType, ChunkingConfig, ChunkingResult, TableChunkingMode};
-use super::headings::{HeadingAlignment, build_foreign_heading_map, build_heading_map, resolve_heading_context};
+use super::headings::{
+    HeadingAlignment, HeadingMap, build_foreign_heading_map, build_heading_map, build_span_heading_map,
+    resolve_heading_context,
+};
 use super::validation::validate_utf8_boundaries;
 
 /// Split text into chunks with optional page boundary tracking.
@@ -70,7 +75,7 @@ pub fn chunk_text(
     page_boundaries: Option<&[PageBoundary]>,
 ) -> Result<ChunkingResult> {
     let mark = tokenizer_failure_mark();
-    let result = chunk_text_lenient(text, config, page_boundaries)?;
+    let result = chunk_text_lenient(default_plugin_set(), text, config, page_boundaries)?;
     match tokenizer_failure_since(mark) {
         Some(backend) => Err(XbergError::Plugin {
             message: "reported zero tokens for non-empty text while chunking; chunk sizes would be \
@@ -85,12 +90,14 @@ pub fn chunk_text(
 /// [`chunk_text`] that keeps a result built while a tokenizer backend failed; the caller reports
 /// the failure with [`super::report_tokenizer_failure`].
 pub(crate) fn chunk_text_lenient(
+    plugins: &PluginSet,
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
 ) -> Result<ChunkingResult> {
     let resolved_config = config.resolve_preset();
     chunk_text_with_heading_source(
+        plugins,
         text,
         &resolved_config,
         page_boundaries,
@@ -109,8 +116,79 @@ pub(crate) enum HeadingScope {
     Page,
     /// Across pages, for formats whose page breaks record a layout rather than a document
     /// boundary, such as DOCX (#4357).
-    #[cfg(feature = "office")]
     Document,
+}
+
+/// Where the headings of a chunked text are read from.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HeadingInput<'a> {
+    pub(crate) scope: HeadingScope,
+    /// A Markdown form of the text that still holds its headings; `None` reads them from the text.
+    pub(crate) source: Option<&'a str>,
+    /// The pages of `source`.
+    pub(crate) source_boundaries: Option<&'a [PageBoundary]>,
+}
+
+impl From<HeadingScope> for HeadingInput<'_> {
+    fn from(scope: HeadingScope) -> Self {
+        Self {
+            scope,
+            source: None,
+            source_boundaries: None,
+        }
+    }
+}
+
+/// The heading hierarchy at each chunk of one text. Chunks must be asked in text order.
+pub(crate) struct Headings<'a> {
+    map: HeadingMap,
+    alignment: Option<HeadingAlignment<'a>>,
+    page_index: Option<PageIndex<'a>>,
+}
+
+impl<'a> Headings<'a> {
+    pub(crate) fn new(
+        text: &str,
+        page_boundaries: Option<&'a [PageBoundary]>,
+        input: HeadingInput<'a>,
+    ) -> Result<Self> {
+        // A heading source apart from the chunked text has its own offsets; chunks are mapped into
+        // it by page. Cut into other pages than the text, it cannot be mapped: its headings are then
+        // resolved at the chunk's plain offsets, which is approximate but keeps the heading path.
+        let alignment = input
+            .source
+            .and_then(|source| HeadingAlignment::new(text.len(), page_boundaries, source, input.source_boundaries));
+        // Aligned offsets are the rendering's own, so its headings keep their line ends and are
+        // scoped by the rendering's pages; only unaligned offsets need the offset-only map.
+        let map = match input.source {
+            Some(source) if alignment.is_none() => build_foreign_heading_map(source),
+            Some(source) => build_heading_map(source),
+            None => build_heading_map(text),
+        };
+        let scoping_boundaries = if alignment.is_some() {
+            input.source_boundaries
+        } else {
+            page_boundaries
+        };
+        let page_index = scoping_boundaries
+            .filter(|_| input.scope == HeadingScope::Page && !map.is_empty())
+            .map(PageIndex::new)
+            .transpose()?;
+        Ok(Self {
+            map,
+            alignment,
+            page_index,
+        })
+    }
+
+    /// The headings above the chunk that holds `content` from `byte_start` of the chunked text.
+    pub(crate) fn context(&mut self, byte_start: usize, content: &str) -> Option<HeadingContext> {
+        let offset = match self.alignment.as_mut() {
+            Some(alignment) => alignment.markdown_offset(byte_start, content),
+            None => byte_start,
+        };
+        resolve_heading_context(offset, &self.map, self.page_index.as_ref())
+    }
 }
 
 /// Chunk text with an optional separate markdown source for heading context resolution.
@@ -126,9 +204,10 @@ pub(crate) enum HeadingScope {
 /// its boundaries are the character-sizing ones and no chunk carries a token count.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the text, config, page and heading sources, the stop check and the embedding memo are each one input of a single chunking pass; a parameter struct would touch every caller of this entry point"
+    reason = "the plugin set, text, config, page and heading sources, the stop check and the embedding memo are each one input of a single chunking pass; a parameter struct would touch every caller of this entry point"
 )]
 pub(crate) fn chunk_text_with_heading_source(
+    plugins: &PluginSet,
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
@@ -140,6 +219,7 @@ pub(crate) fn chunk_text_with_heading_source(
 ) -> Result<ChunkingResult> {
     let mark = tokenizer_failure_mark();
     let result = chunk_with_configured_sizing(
+        plugins,
         text,
         config,
         page_boundaries,
@@ -157,6 +237,7 @@ pub(crate) fn chunk_text_with_heading_source(
         ..config.clone()
     };
     chunk_with_configured_sizing(
+        plugins,
         text,
         &by_characters,
         page_boundaries,
@@ -170,9 +251,10 @@ pub(crate) fn chunk_text_with_heading_source(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "the text, config, page and heading sources, the stop check and the embedding memo are each one input of a single chunking pass; a parameter struct would touch every caller of this function"
+    reason = "the plugin set, text, config, page and heading sources, the stop check and the embedding memo are each one input of a single chunking pass; a parameter struct would touch every caller of this function"
 )]
 fn chunk_with_configured_sizing(
+    plugins: &PluginSet,
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
@@ -189,51 +271,33 @@ fn chunk_with_configured_sizing(
         });
     }
 
+    let heading = HeadingInput {
+        scope: heading_scope,
+        source: heading_source,
+        source_boundaries: heading_source_boundaries,
+    };
+
     if let Some(boundaries) = page_boundaries {
         validate_utf8_boundaries(text, boundaries)?;
     }
 
     if config.chunker_type == ChunkerType::Yaml {
-        return super::yaml_section::chunk_yaml_by_sections(text, config, page_boundaries);
+        return super::yaml_section::chunk_yaml_by_sections(plugins, text, config, page_boundaries);
     }
 
     if config.chunker_type == ChunkerType::Semantic {
-        return super::semantic::chunk_semantic_until(text, config, page_boundaries, heading_scope, stop, memo);
+        return super::semantic::chunk_semantic_until(plugins, text, config, page_boundaries, heading, stop, memo);
     }
 
-    let (text_chunks, mut measured_sizes) = split_text_by_sizing(text, config)?;
+    let (text_chunks, mut measured_sizes) = split_text_by_sizing(plugins, text, config)?;
 
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
     if config.chunker_type == ChunkerType::Markdown {
-        // A heading source apart from the chunked text has its own offsets; chunks are mapped into
-        // it by page. Cut into other pages than the text, it cannot be mapped: its headings are then
-        // resolved at the chunk's plain offsets, which is approximate but keeps the heading path.
-        let mut alignment = heading_source
-            .and_then(|source| HeadingAlignment::new(text.len(), page_boundaries, source, heading_source_boundaries));
-        // Aligned offsets are the rendering's own, so its headings keep their line ends and are
-        // scoped by the rendering's pages; only unaligned offsets need the offset-only map.
-        let heading_map = match heading_source {
-            Some(source) if alignment.is_none() => build_foreign_heading_map(source),
-            Some(source) => build_heading_map(source),
-            None => build_heading_map(text),
-        };
-        if !heading_map.is_empty() {
-            let scoping_boundaries = if alignment.is_some() {
-                heading_source_boundaries
-            } else {
-                page_boundaries
-            };
-            let page_index = scoping_boundaries
-                .filter(|_| heading_scope == HeadingScope::Page)
-                .map(PageIndex::new)
-                .transpose()?;
+        let mut headings = Headings::new(text, page_boundaries, heading)?;
+        if !headings.map.is_empty() {
             for chunk in &mut chunks {
-                let offset = match alignment.as_mut() {
-                    Some(alignment) => alignment.markdown_offset(chunk.metadata.byte_start, &chunk.content),
-                    None => chunk.metadata.byte_start,
-                };
-                chunk.metadata.heading_context = resolve_heading_context(offset, &heading_map, page_index.as_ref());
+                chunk.metadata.heading_context = headings.context(chunk.metadata.byte_start, &chunk.content);
                 // Reclassify now that heading context is known: heading-context-aware
                 // rules (e.g. `is_schedule`) are dead at construction time, where
                 // `build_chunks` always classifies with `heading_context = None` (#211).
@@ -272,12 +336,12 @@ fn chunk_with_configured_sizing(
                 Some(size)
             } else {
                 counter
-                    .get_or_insert_with(|| resolve_token_counter(&config.sizing))
+                    .get_or_insert_with(|| resolve_token_counter(plugins, &config.sizing))
                     .as_ref()
                     .and_then(|count| count(&chunk.content))
             };
         }
-    } else if let Some(counter) = resolve_token_counter(&config.sizing) {
+    } else if let Some(counter) = resolve_token_counter(plugins, &config.sizing) {
         for chunk in &mut chunks {
             chunk.metadata.token_count = counter(&chunk.content);
         }
@@ -288,16 +352,45 @@ fn chunk_with_configured_sizing(
     Ok(ChunkingResult { chunks, chunk_count })
 }
 
-/// Chunk texts, with the sizes the splitter measured for them when `config.sizing` is a tokenizer.
-type SplitChunks<'a> = (Vec<&'a str>, Option<Vec<usize>>);
+/// Set each chunk's heading context from the heading ranges recorded in `text`, the text the
+/// chunks were cut from.
+pub(crate) fn assign_recorded_headings(
+    chunks: &mut [crate::types::Chunk],
+    source_map: &crate::types::source_map::SourceMap,
+    text: &str,
+    page_boundaries: Option<&[PageBoundary]>,
+    heading_scope: HeadingScope,
+) -> Result<()> {
+    let headings = source_map
+        .spans
+        .iter()
+        .filter_map(|span| Some((span.start, span.end, span.heading_level?)));
+    let heading_map = build_span_heading_map(text, headings);
+    let page_index = page_boundaries
+        .filter(|_| heading_scope == HeadingScope::Page)
+        .map(PageIndex::new)
+        .transpose()?;
+    for chunk in chunks {
+        chunk.metadata.heading_context =
+            resolve_heading_context(chunk.metadata.byte_start, &heading_map, page_index.as_ref());
+        chunk.chunk_type = classify_chunk(&chunk.content, chunk.metadata.heading_context.as_ref());
+    }
+    Ok(())
+}
 
-fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<SplitChunks<'a>> {
+/// Chunk texts, with the sizes the splitter measured for them when `config.sizing` is a tokenizer.
+pub(crate) type SplitChunks<'a> = (Vec<&'a str>, Option<Vec<usize>>);
+
+#[cfg_attr(not(feature = "chunking-tokenizers"), allow(unused_variables))]
+pub(crate) fn split_text_by_sizing<'a>(
+    plugins: &PluginSet,
+    text: &'a str,
+    config: &ChunkingConfig,
+) -> Result<SplitChunks<'a>> {
     Ok(match &config.sizing {
         #[cfg(feature = "chunking-tokenizers")]
         crate::core::config::ChunkSizing::Tokenizer { model, .. } => {
-            let registered = crate::plugins::registry::get_tokenizer_backend_registry()
-                .read()
-                .lookup(model);
+            let registered = plugins.tokenizer().read().lookup(model);
             if let Some(backend) = registered {
                 let chunk_config = ChunkConfig::new(ChunkCapacity::new(config.max_size))
                     .with_sizer(TokenizerBackendSizer(backend))
@@ -306,17 +399,7 @@ fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<Sp
                     .map_err(|e| crate::XbergError::validation(format!("Invalid chunking configuration: {}", e)))?;
                 split_with_config_sized(text, &config.chunker_type, chunk_config)
             } else {
-                let tokenizer = super::tokenizer_cache::get_or_init_tokenizer(model).map_err(|e| match e {
-                    crate::XbergError::Validation { message, source } => crate::XbergError::Validation {
-                        message: format!(
-                            "{message}. No tokenizer backend is registered under '{model}' either; \
-                             use a HuggingFace model id, or register your own tokenizer with \
-                             register_tokenizer_backend."
-                        ),
-                        source,
-                    },
-                    other => other,
-                })?;
+                let tokenizer = load_sizing_tokenizer(model)?;
                 let chunk_config = ChunkConfig::new(ChunkCapacity::new(config.max_size))
                     .with_sizer(tokenizer)
                     .with_overlap(config.overlap)
@@ -580,11 +663,7 @@ fn inject_table_headers(
                 content_changed.remove(idx);
             }
         }
-        let total = chunks.len();
-        for (idx, chunk) in chunks.iter_mut().enumerate() {
-            chunk.metadata.chunk_index = idx;
-            chunk.metadata.total_chunks = total;
-        }
+        number_chunks(chunks);
     }
 }
 

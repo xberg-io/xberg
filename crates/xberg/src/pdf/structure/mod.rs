@@ -13,6 +13,7 @@ pub(crate) mod layout_classify;
 pub(crate) mod layout_debug;
 pub(crate) mod lines;
 mod list_marker;
+mod margin_figures;
 mod math_inline;
 pub(crate) mod page_number;
 mod paragraphs;

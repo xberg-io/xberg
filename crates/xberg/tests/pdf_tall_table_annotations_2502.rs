@@ -72,9 +72,11 @@ async fn guide_tables_and_real_annotations_survive_paired_reads() {
             pages: Some(serde_json::from_value(serde_json::json!({"extract_pages": true})).unwrap()),
             ..Default::default()
         };
+        // Page markers turn the right-column recovery off, and an empty marker leaves the text unchanged. ~keep
         let mut stock = config.clone();
-        stock.use_cache = true;
-        stock.ocr.as_mut().unwrap().backend_options = Some(serde_json::json!({"use_cache": true}));
+        let pages = stock.pages.as_mut().unwrap();
+        pages.insert_page_markers = true;
+        pages.marker_format = String::new();
         let mut annotations = config.clone();
         annotations.pdf_options =
             Some(serde_json::from_value(serde_json::json!({"extract_annotations": true})).unwrap());

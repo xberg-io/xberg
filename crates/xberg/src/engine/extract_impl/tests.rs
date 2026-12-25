@@ -11,13 +11,25 @@ use crate::core::config::concurrency::LayoutBatchWorkload;
 
 #[path = "tests/batch_plan_and_url.rs"]
 mod batch_plan_and_url;
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[path = "tests/fetch_cancellation.rs"]
+mod fetch_cancellation;
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[path = "tests/followed_urls.rs"]
+mod followed_urls;
 #[path = "tests/late_size_probe.rs"]
 mod late_size_probe;
+#[cfg(all(feature = "url-ingestion", feature = "html", feature = "redaction"))]
+#[path = "tests/page_surfaces.rs"]
+mod page_surfaces;
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[path = "tests/shared_url_group.rs"]
+mod shared_url_group;
 
 #[test]
 fn extraction_cache_namespaces_invalidate_pre_f32_pdf_results() {
-    assert_eq!(CACHE_KEY_NAMESPACE, b"xberg-engine-extract-v2");
-    assert_eq!(BATCH_CACHE_KEY_NAMESPACE, b"xberg-engine-extract-batch-v2");
+    assert_eq!(CACHE_KEY_NAMESPACE, b"xberg-engine-extract-v3");
+    assert_eq!(BATCH_CACHE_KEY_NAMESPACE, b"xberg-engine-extract-batch-item-v1");
 }
 
 #[test]
@@ -53,8 +65,8 @@ fn effective_input_config_preserves_cancelled_token_without_installing_one() {
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let base = ExtractionConfig {
-        extraction_timeout_secs: Some(30),
-        cancel_token: Some(token),
+        extraction_timeout_secs: 30,
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
     let input = ExtractInput {
@@ -70,41 +82,46 @@ fn effective_input_config_preserves_cancelled_token_without_installing_one() {
     assert!(matches!(effective, Cow::Owned(_)));
     assert!(
         effective
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(|token| token.is_cancelled())
     );
 
     let without_token = ExtractionConfig {
-        extraction_timeout_secs: Some(30),
-        cancel_token: None,
+        extraction_timeout_secs: 30,
         ..Default::default()
     };
     let input_without_overrides = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
     let effective = effective_input_config(&input_without_overrides, &without_token).unwrap();
     assert!(matches!(effective, Cow::Borrowed(_)));
-    assert!(effective.cancel_token.is_none());
+    assert!(effective.runtime.cancel_token.is_none());
 }
 
 #[test]
 fn content_cache_key_ignores_the_internal_timeout_cancellation_token() {
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
     let without_token = ExtractionConfig {
-        extraction_timeout_secs: Some(30),
+        use_cache: true,
+        extraction_timeout_secs: 30,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(std::sync::Arc::new(crate::plugins::set::PluginSet::cached_for_test()));
     let mut with_token = without_token.clone();
     with_token.ensure_cancel_token();
 
-    assert_eq!(
-        content_cache_key(&input, &without_token),
-        content_cache_key(&input, &with_token)
-    );
+    let key = content_cache_key(&input, &without_token);
+    assert!(key.is_some(), "a bytes input with the cache on has a key");
+    assert_eq!(key, content_cache_key(&input, &with_token));
 }
 
 #[test]
 fn content_cache_key_changes_when_per_input_config_changes() {
-    let base = ExtractionConfig::default();
+    let base = ExtractionConfig {
+        use_cache: true,
+        ..Default::default()
+    }
+    .with_plugin_set(std::sync::Arc::new(crate::plugins::set::PluginSet::cached_for_test()));
     let without_override = ExtractInput::from_bytes(b"same bytes".to_vec(), "text/plain", None);
     let with_override = ExtractInput {
         config: Some(crate::core::config::FileExtractionConfig {
@@ -124,13 +141,18 @@ fn content_cache_key_changes_when_per_input_config_changes() {
 #[test]
 fn content_cache_key_changes_with_keep_native_content() {
     let input = ExtractInput::from_bytes(b"same bytes".to_vec(), "application/pdf", None);
-    let pages = |keep_native_content: bool| ExtractionConfig {
-        pages: Some(crate::core::config::PageConfig {
-            extract_pages: true,
-            keep_native_content,
+    let plugins = std::sync::Arc::new(crate::plugins::set::PluginSet::cached_for_test());
+    let pages = |keep_native_content: bool| {
+        ExtractionConfig {
+            use_cache: true,
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                keep_native_content,
+                ..Default::default()
+            }),
             ..Default::default()
-        }),
-        ..Default::default()
+        }
+        .with_plugin_set(plugins.clone())
     };
 
     let off = content_cache_key(&input, &pages(false));
@@ -158,10 +180,11 @@ fn a_per_input_override_with_keep_native_content_needs_extract_pages() {
     });
     let no_override = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
 
-    let error = validate_input_overrides(&[no_override.clone(), rejected])
+    let base = ExtractionConfig::default();
+    let error = validate_effective_inputs([no_override.clone(), rejected].iter(), &base)
         .expect_err("an override with the setting on and extract_pages off is invalid");
     assert!(matches!(error, XbergError::Validation { .. }), "got: {error:?}");
-    validate_input_overrides(&[no_override, accepted]).expect("a valid override passes");
+    validate_effective_inputs([no_override, accepted].iter(), &base).expect("a valid override passes");
 }
 
 #[tokio::test]
@@ -317,9 +340,9 @@ async fn extract_batch_collects_unsupported_scheme_error() {
     assert_eq!(output.errors[0].error_type, "unsupported_format");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn extract_batch_applies_item_timeout() {
-    let item = run_batch_item(0, "<test>".to_string(), Some(1), None, || async {
+    let item = run_batch_item(0, "<test>".to_string(), 1, None, || async {
         std::future::pending::<()>().await;
         Ok(ExtractionResult::default())
     })
@@ -330,43 +353,75 @@ async fn extract_batch_applies_item_timeout() {
     assert_eq!(error_type(&error), "timeout");
 }
 
-/// A URL input has a batch timer of its own around the conversion.
-#[cfg(all(
-    any(feature = "ocr", feature = "ocr-pipeline"),
-    feature = "pdf",
-    feature = "url-ingestion"
-))]
-#[tokio::test]
-async fn a_url_item_gives_paced_page_reads_the_grace_and_other_work_none() {
-    for paced in [true, false] {
-        let token = crate::cancellation::CancellationToken::new();
-        let shared = SharedUrlItem {
-            index: 0,
-            source: "<test>".to_string(),
-            uri: "https://example.invalid/scan.pdf".to_string(),
-            config: ExtractionConfig {
-                extraction_timeout_secs: Some(1),
-                cancel_token: Some(token.clone()),
-                ..Default::default()
-            },
-        };
-        let conversion = async move {
-            let scoped = token.scoped();
-            scoped.set_deadline(Instant::now() + std::time::Duration::from_secs(1));
-            if paced {
-                scoped.pace_page_reads();
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
-            Ok(ExtractionResult::default())
-        };
+/// The batch timers are a backstop: an input that returns inside the grace keeps its result.
+#[tokio::test(start_paused = true)]
+async fn a_batch_item_that_returns_inside_the_grace_keeps_its_partial_result() {
+    let item = run_batch_item(0, "<test>".to_string(), 1, None, || async {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let mut document = ExtractedDocument::default();
+        crate::core::diagnostics::push_warning(&mut document.processing_warnings, "timeout", "partial".to_string());
+        Ok(ExtractionResult::single(document))
+    })
+    .await;
 
-        let item = finalize_shared_item(&shared, Instant::now(), conversion).await;
+    let output = item.result.expect("the result inside the grace must be kept");
+    let messages = output.results[0]
+        .processing_warnings
+        .iter()
+        .map(|warning| &*warning.message)
+        .collect::<Vec<_>>();
+    assert_eq!(messages, ["partial"]);
+}
 
-        match item.result {
-            Ok(_) => assert!(paced, "work that is not paced got time past the limit"),
-            Err(error) => assert!(!paced && error_code(&error) == 1014, "paced={paced}: {error}"),
-        }
-    }
+#[cfg(feature = "url-ingestion")]
+#[tokio::test(start_paused = true)]
+async fn a_url_item_that_returns_inside_the_grace_keeps_its_result() {
+    let shared = SharedUrlItem {
+        index: 0,
+        source: "<test>".to_string(),
+        uri: "https://example.invalid/scan.pdf".to_string(),
+        config: ExtractionConfig {
+            extraction_timeout_secs: 1,
+            ..Default::default()
+        },
+    };
+
+    let item = finalize_shared_item(&shared, Instant::now(), async {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        Ok(ExtractionResult::default())
+    })
+    .await;
+
+    assert!(item.result.is_ok());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_timed_out_item_leaves_its_sibling_and_the_caller_token_running() {
+    let caller = crate::cancellation::CancellationToken::new();
+    let base = Arc::new(ExtractionConfig {
+        extraction_timeout_secs: 1,
+        runtime: crate::core::config::ExtractionRuntime::with_token(caller.clone()),
+        ..Default::default()
+    });
+    let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
+    let thread_budget = base.thread_budget();
+    let token = |config: Arc<ExtractionConfig>| config.runtime.cancel_token.clone().expect("item token");
+    let first = token(resolve_batch_input_config(&input, &base, thread_budget).unwrap());
+    let second = token(resolve_batch_input_config(&input, &base, thread_budget).unwrap());
+
+    let item = run_batch_item(0, "<test>".to_string(), 1, Some(first.clone()), || {
+        std::future::pending::<Result<ExtractionResult>>()
+    })
+    .await;
+
+    let error = item.result.expect_err("expected timeout error");
+    assert_eq!(error_code(&error), 1014);
+    assert!(first.is_cancelled());
+    assert!(!second.is_cancelled(), "the sibling must keep running");
+    assert!(!caller.is_cancelled(), "the caller's token must stay usable");
+
+    caller.cancel();
+    assert!(second.is_cancelled());
 }
 
 #[test]
@@ -556,10 +611,10 @@ async fn batch_scheduler_restores_public_result_order_after_prioritizing() {
     }
 
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(2),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         max_concurrent_extractions: Some(2),
         ..Default::default()
     };
@@ -589,7 +644,7 @@ fn a_panicking_excel_read_leaves_sibling_batch_results_intact() {
             VecDeque::from([0, 1, 2]),
             2,
             |index| async move {
-                run_batch_item(index, index.to_string(), None, None, || async move {
+                run_batch_item(index, index.to_string(), 0, None, || async move {
                     if index == 1 {
                         return crate::extractors::excel::run_excel_read(runtime.handle(), None, || {
                             panic!("synthetic workbook reader panic")
@@ -608,8 +663,12 @@ fn a_panicking_excel_read_leaves_sibling_batch_results_intact() {
     for item in completed {
         if item.index == 1 {
             let error = item.result.unwrap_err();
-            assert_eq!(error_type(&error), "parsing");
-            assert_eq!(error_code(&error), 1001);
+            assert_eq!(error_type(&error), "other");
+            assert_eq!(error_code(&error), 1017);
+            assert_eq!(
+                error.to_string(),
+                "internal error in blocking task: synthetic workbook reader panic"
+            );
         } else {
             let item_output = item.result.unwrap();
             assert!(item_output.errors.is_empty());
@@ -677,6 +736,7 @@ async fn streamed_batch_hands_over_an_item_before_the_slowest_one_finishes() {
         run_bounded_batch_tasks_with(
             pending,
             2,
+            |index: &usize| (*index, index.to_string()),
             {
                 let gate = Arc::clone(&gate);
                 move |index| {
@@ -702,6 +762,67 @@ async fn streamed_batch_hands_over_an_item_before_the_slowest_one_finishes() {
 
     assert!(retained.is_empty(), "streamed items must not be retained");
     assert_eq!(delivered.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+async fn batch_item_that_panics_for_index_one(index: usize) -> BatchItemResult {
+    assert!(index != 1, "synthetic batch task panic");
+    BatchItemResult {
+        index,
+        source: index.to_string(),
+        result: Ok(ExtractionResult::default()),
+    }
+}
+
+#[tokio::test]
+async fn a_batch_task_that_fails_to_join_is_the_error_of_its_item_only() {
+    let pending = (0..3).collect::<VecDeque<_>>();
+
+    let mut completed = run_bounded_batch_tasks(pending, 2, batch_item_that_panics_for_index_one)
+        .await
+        .expect("one failed task must not fail the batch");
+
+    completed.sort_by_key(|item| item.index);
+    assert_eq!(completed.iter().map(|item| item.index).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(
+        completed.iter().map(|item| item.result.is_ok()).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    assert_eq!(completed[1].source, "1");
+    let error = completed[1].result.as_ref().expect_err("the panicked task");
+    assert_eq!(
+        error.to_string(),
+        "internal error in batch item: synthetic batch task panic"
+    );
+}
+
+#[tokio::test]
+async fn a_streamed_batch_delivers_the_error_of_a_task_that_fails_to_join() {
+    let pending = (0..3).collect::<VecDeque<_>>();
+    let delivered = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut sink = {
+        let delivered = Arc::clone(&delivered);
+        move |output: ExtractionResult| delivered.lock().expect("delivered").push(output)
+    };
+    let sink_ref: &mut BatchItemSink = &mut sink;
+    let sink = std::sync::Mutex::new(sink_ref);
+
+    run_bounded_batch_tasks_with(
+        pending,
+        2,
+        |index: &usize| (*index, index.to_string()),
+        batch_item_that_panics_for_index_one,
+        Some(&sink),
+    )
+    .await
+    .expect("one failed task must not fail the batch");
+
+    let delivered = delivered.lock().expect("delivered");
+    assert_eq!(delivered.len(), 3);
+    let errors = delivered
+        .iter()
+        .flat_map(|output| output.errors.iter().map(|error| error.index))
+        .collect::<Vec<_>>();
+    assert_eq!(errors, [1]);
 }
 
 #[tokio::test]
@@ -786,10 +907,10 @@ async fn bounded_batch_scheduler_preserves_completion_and_error_indices() {
 #[cfg(layout_detection)]
 fn engine_batch_execution_plan_matches_layout_aware_resolution() {
     let config = ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(4),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ..Default::default()
     };
     let non_layout = resolve_engine_batch_execution_plan_for(&config, LayoutBatchWorkload::None, 8);
@@ -814,63 +935,32 @@ fn engine_batch_execution_plan_matches_layout_aware_resolution() {
 #[test]
 fn engine_batch_base_config_applies_plan_budget_once() {
     let base = Arc::new(ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ..Default::default()
     });
 
     let adjusted = resolve_batch_base_config(&base, 2);
-    assert_eq!(
-        adjusted.concurrency.as_ref().and_then(|config| config.max_threads),
-        Some(2)
-    );
+    assert_eq!(adjusted.thread_budget(), 2);
     assert!(!Arc::ptr_eq(&base, &adjusted));
 
     let reused = resolve_batch_base_config(&adjusted, 2);
     assert!(Arc::ptr_eq(&adjusted, &reused));
 }
 
-/// Only the thread budget is divided across batch workers. `max_concurrent_ocr`
-/// is a bound on host memory, which every worker shares, so dividing it would be
-/// wrong and dropping it silently returns the caller to the automatic limit --
-/// the exact setting they reached for `max_concurrent_ocr` to escape.
-#[test]
-fn engine_batch_base_config_carries_the_configured_recognition_limit() {
-    let base = Arc::new(ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
-            max_threads: Some(8),
-            max_concurrent_ocr: Some(3),
-        }),
-        ..Default::default()
-    });
-
-    let adjusted = resolve_batch_base_config(&base, 2);
-    let concurrency = adjusted
-        .concurrency
-        .as_ref()
-        .expect("batch config keeps a concurrency block");
-    assert_eq!(concurrency.max_threads, Some(2), "the thread budget is the divided one");
-    assert_eq!(
-        concurrency.max_concurrent_ocr,
-        Some(3),
-        "the caller's recognition limit survives the budget rewrite"
-    );
-}
-
 /// Regression test for task #709: `resolve_input_config` is the single choke point
 /// both `extract_one` (the single-input `extract`/`extract_batch_sequential` path) and
 /// the shared-URL-group construction in `extract_batch_concurrent` go through.
-/// Installing the internal cancellation token here — before either `run_batch_item`'s
+/// Installing the item's token here — before either `run_batch_item`'s
 /// or `finalize_shared_item`'s own timeout wrapper races the extraction — guarantees
 /// `token.cancel()` at those call sites has the SAME token this config's extractor
 /// checkpoints observe, not a disconnected one.
 #[test]
 fn resolve_input_config_installs_a_cancel_token_when_a_timeout_is_configured() {
     let base = ExtractionConfig {
-        extraction_timeout_secs: Some(30),
-        cancel_token: None,
+        extraction_timeout_secs: 30,
         ..Default::default()
     };
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
@@ -878,19 +968,19 @@ fn resolve_input_config_installs_a_cancel_token_when_a_timeout_is_configured() {
     let resolved = resolve_input_config(&input, &base).unwrap();
 
     assert!(
-        resolved.cancel_token.is_some(),
+        resolved.runtime.cancel_token.is_some(),
         "resolve_input_config must install an internal token when a timeout is configured"
     );
 }
 
-/// A caller-supplied token (the REST cancel path, `DELETE /jobs/{id}`) must survive
-/// `resolve_input_config` unchanged, so it keeps working exactly as before.
+/// Cancelling a caller-supplied token (the REST cancel path, `DELETE /v2/jobs/{id}`) must reach the
+/// token `resolve_input_config` gives the input.
 #[test]
 fn resolve_input_config_preserves_a_caller_supplied_cancel_token() {
     let supplied = crate::cancellation::CancellationToken::new();
     let base = ExtractionConfig {
-        extraction_timeout_secs: Some(30),
-        cancel_token: Some(supplied.clone()),
+        extraction_timeout_secs: 30,
+        runtime: crate::core::config::ExtractionRuntime::with_token(supplied.clone()),
         ..Default::default()
     };
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
@@ -899,8 +989,12 @@ fn resolve_input_config_preserves_a_caller_supplied_cancel_token() {
 
     supplied.cancel();
     assert!(
-        resolved.cancel_token.expect("token must survive").is_cancelled(),
-        "resolve_input_config must keep the caller's own token (a clone of the same Arc), \
+        resolved
+            .runtime
+            .cancel_token
+            .expect("token must survive")
+            .is_cancelled(),
+        "resolve_input_config must derive the input's token from the caller's, \
          not swap in an unrelated one that never observes the caller's cancel() call"
     );
 }
@@ -912,12 +1006,11 @@ fn resolve_input_config_preserves_a_caller_supplied_cancel_token() {
 #[test]
 fn resolve_batch_input_config_shares_the_arc_when_nothing_needs_installing() {
     let base = Arc::new(ExtractionConfig {
-        extraction_timeout_secs: None,
-        cancel_token: None,
+        extraction_timeout_secs: 0,
         ..Default::default()
     });
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(base.concurrency.as_ref());
+    let thread_budget = base.thread_budget();
 
     let resolved = resolve_batch_input_config(&input, &base, thread_budget).unwrap();
 
@@ -931,64 +1024,48 @@ fn resolve_batch_input_config_shares_the_arc_when_nothing_needs_installing() {
 #[test]
 fn resolve_batch_input_config_installs_a_cancel_token_when_a_timeout_is_configured() {
     let base = Arc::new(ExtractionConfig {
-        extraction_timeout_secs: Some(30),
-        cancel_token: None,
+        extraction_timeout_secs: 30,
         ..Default::default()
     });
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
-    let thread_budget = crate::core::config::concurrency::resolve_thread_budget(base.concurrency.as_ref());
+    let thread_budget = base.thread_budget();
 
     let resolved = resolve_batch_input_config(&input, &base, thread_budget).unwrap();
 
     assert!(
-        resolved.cancel_token.is_some(),
+        resolved.runtime.cancel_token.is_some(),
         "resolve_batch_input_config must install an internal token when a timeout is \
          configured, even though nothing else forced a clone"
     );
 }
 
-/// The per-input companion to `engine_batch_base_config_carries_the_configured_recognition_limit`.
-/// Both resolvers rewrite the concurrency block when the batch divides the thread
-/// budget, and `resolve_batch_input_config` is the one every batch item goes
-/// through, so a caller's `max_concurrent_ocr` has to survive the rewrite here
-/// too. Dropping it returns recognition to the automatic limit, which is the
-/// setting the caller reached for the field to escape.
 #[test]
-fn resolve_batch_input_config_carries_the_configured_recognition_limit() {
+fn resolve_batch_input_config_gives_each_item_the_divided_budget() {
     let base = Arc::new(ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
-            max_concurrent_ocr: Some(3),
-        }),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
 
     let resolved = resolve_batch_input_config(&input, &base, 2).unwrap();
 
-    let concurrency = resolved
-        .concurrency
-        .as_ref()
-        .expect("batch config keeps a concurrency block");
-    assert_eq!(concurrency.max_threads, Some(2), "the thread budget is the divided one");
-    assert_eq!(
-        concurrency.max_concurrent_ocr,
-        Some(3),
-        "the caller's recognition limit survives the budget rewrite"
-    );
+    assert_eq!(resolved.thread_budget(), 2);
+    assert_eq!(base.thread_budget(), 8, "the batch configuration is not modified");
 }
 
 /// An input that carries its own overrides takes the clone-and-merge path rather
 /// than the `Arc::clone` fast path, and the budget rewrite then runs on the merged
-/// config. `FileExtractionConfig` has no concurrency block of its own, so the
-/// base's recognition limit is the one that must come out the far side.
+/// config.
 #[test]
-fn resolve_batch_input_config_carries_the_recognition_limit_through_a_file_override() {
+fn resolve_batch_input_config_divides_the_budget_of_an_overridden_item() {
     let base = Arc::new(ExtractionConfig {
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
-            max_concurrent_ocr: Some(3),
-        }),
+            ..Default::default()
+        },
         ..Default::default()
     });
     let mut input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
@@ -1000,11 +1077,7 @@ fn resolve_batch_input_config_carries_the_recognition_limit_through_a_file_overr
     let resolved = resolve_batch_input_config(&input, &base, 2).unwrap();
 
     assert!(resolved.ocr_mode.forces_all(), "the per-input override is applied");
-    assert_eq!(
-        resolved.concurrency.as_ref().and_then(|c| c.max_concurrent_ocr),
-        Some(3),
-        "the recognition limit survives the override merge and the budget rewrite"
-    );
+    assert_eq!(resolved.thread_budget(), 2);
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -1063,4 +1136,42 @@ fn should_enable_explicit_layout_after_per_input_model_overrides_gh2255() {
     assert!(resolved.use_layout_for_markdown);
     assert_eq!(resolved.layout.as_ref().unwrap().confidence_threshold, Some(0.6));
     assert!(!resolved.use_cache);
+}
+
+#[cfg(all(feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[test]
+fn should_keep_a_network_construction_error_typed_in_every_shared_url_slot() {
+    let error = XbergError::Network {
+        message: "browser startup failed".into(),
+        status: Some(502),
+        source: None,
+    };
+
+    let copy = duplicate_construction_error(&error);
+
+    assert!(
+        matches!(&copy, XbergError::Network { message, status: Some(502), .. } if message == "browser startup failed"),
+        "{copy:?}"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_batch_divides_the_call_thread_budget_between_its_items() {
+    let engine = crate::engine::Engine::builder().with_default_max_threads(8).build();
+    let options = crate::cancellation::ExtractOptions::new().with_max_threads(4);
+    let caller = ExtractionConfig::default();
+    let base = Arc::new(engine.call_config(&options, &caller).unwrap().into_owned());
+    let inputs = [
+        ExtractInput::from_bytes(b"first".to_vec(), "text/plain", None),
+        ExtractInput::from_bytes(b"second".to_vec(), "text/plain", None),
+    ];
+
+    let plan = resolve_engine_batch_execution_plan(&base, &inputs);
+    assert_eq!((plan.workers, plan.thread_budget), (2, 2));
+    let task_config = resolve_batch_base_config(&base, plan.thread_budget);
+    for input in &inputs {
+        let item = resolve_batch_input_config(input, &task_config, plan.thread_budget).unwrap();
+        assert_eq!(item.thread_budget(), 2);
+    }
 }

@@ -6,6 +6,7 @@
 
 mod embedding;
 mod extractor;
+mod named;
 mod ocr;
 mod processor;
 mod renderer;
@@ -14,24 +15,40 @@ mod tokenizer;
 mod validator;
 
 pub use embedding::EmbeddingBackendRegistry;
+pub(crate) use embedding::RegisteredBackend;
 pub use extractor::DocumentExtractorRegistry;
 pub(crate) use extractor::RegisteredDocumentExtractor;
+pub(crate) use named::{
+    clear_gated, clear_unlocked, register_gated, register_unlocked, replace_gated, replace_unlocked, unregister_gated,
+    unregister_unlocked,
+};
 pub use ocr::OcrBackendRegistry;
+#[cfg(feature = "pdf")]
+pub(crate) use ocr::deskews_raster;
 #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::ocr_backend_answers_in_markdown;
-pub(crate) use ocr::{builtin_ocr_backend_names, canonical_ocr_backend_name};
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+pub(crate) use ocr::uses_stock_tesseract_profile;
+pub(crate) use ocr::{
+    CANDLE_DEEPSEEK_OCR, CANDLE_GLM_OCR, CANDLE_PADDLEOCR_VL, CANDLE_TROCR, PADDLE_OCR, PADDLE_OCR_ALIAS, SCEPTRE,
+    TESSERACT, VLM, backend_is, builtin_ocr_backend_names, canonical_builtin_name, canonical_ocr_backend_name,
+};
 pub use processor::PostProcessorRegistry;
+pub(crate) use renderer::RegisteredRenderer;
 pub use renderer::RendererRegistry;
 // ~keep Read only by the redaction engine and the PDF extractor; see
 // `renderer::DOCX_RENDERER_NAME` (GH#1951).
 #[allow(unused_imports)]
-pub(crate) use renderer::{holds_encoded_package, renders_from_markdown, renders_structure};
+pub(crate) use renderer::{holds_encoded_package, renders_structure};
 pub use reranker::RerankerBackendRegistry;
 pub use tokenizer::TokenizerBackendRegistry;
 pub use validator::ValidatorRegistry;
 
+use crate::plugins::set::default_plugin_set;
 use crate::{Result, XbergError};
-use parking_lot::RwLock;
+// ~keep Recursive: some routes ask a registry again while their thread already reads it, and a plain
+// lock would block that second read behind a waiting registration.
+use parking_lot::RecursiveRwLock as RwLock;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
@@ -97,63 +114,10 @@ pub static VALIDATOR_REGISTRY: LazyLock<Arc<RwLock<ValidatorRegistry>>> =
 pub static RENDERER_REGISTRY: LazyLock<Arc<RwLock<RendererRegistry>>> =
     LazyLock::new(|| Arc::new(RwLock::new(RendererRegistry::new())));
 
-#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
-tokio::task_local! {
-    static TEST_OCR_BACKEND_REGISTRY: Arc<RwLock<OcrBackendRegistry>>;
-}
-
-#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
-pub(crate) async fn with_test_ocr_backend<F: std::future::Future>(
-    backend: Arc<dyn crate::plugins::OcrBackend>,
-    future: F,
-) -> F::Output {
-    let mut registry = OcrBackendRegistry::new_empty();
-    registry.register(backend).expect("register isolated test backend");
-    TEST_OCR_BACKEND_REGISTRY
-        .scope(Arc::new(RwLock::new(registry)), future)
-        .await
-}
-
-#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline", feature = "tokio-runtime"))]
-pub(crate) fn inherit_test_ocr_backend<F: std::future::Future>(
-    future: F,
-) -> impl std::future::Future<Output = F::Output> {
-    let registry = TEST_OCR_BACKEND_REGISTRY.try_with(Arc::clone).ok();
-    async move {
-        match registry {
-            Some(registry) => TEST_OCR_BACKEND_REGISTRY.scope(registry, future).await,
-            None => future.await,
-        }
-    }
-}
-
-/// Runs `work` with an OCR registry that holds no backend, in this thread only.
-#[cfg(all(test, feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
-pub(crate) fn without_test_ocr_backends<R>(work: impl FnOnce() -> R) -> R {
-    TEST_OCR_BACKEND_REGISTRY.sync_scope(Arc::new(RwLock::new(OcrBackendRegistry::new_empty())), work)
-}
-
-/// Carries the test registry of the calling task into `work`, which runs on another thread.
-#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline", feature = "tokio-runtime"))]
-pub(crate) fn carry_test_ocr_backend<R, W>(work: W) -> impl FnOnce() -> R + Send + 'static
-where
-    W: FnOnce() -> R + Send + 'static,
-{
-    let registry = TEST_OCR_BACKEND_REGISTRY.try_with(Arc::clone).ok();
-    move || match registry {
-        Some(registry) => TEST_OCR_BACKEND_REGISTRY.sync_scope(registry, work),
-        None => work(),
-    }
-}
-
 /// Get the global OCR backend registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_ocr_backend_registry() -> Arc<RwLock<OcrBackendRegistry>> {
-    #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
-    if let Ok(registry) = TEST_OCR_BACKEND_REGISTRY.try_with(Arc::clone) {
-        return registry;
-    }
-    OCR_BACKEND_REGISTRY.clone()
+    default_plugin_set().ocr()
 }
 
 /// Whether the OCR backend an AUTOMATIC trigger would use is actually registered.
@@ -180,12 +144,12 @@ pub fn get_ocr_backend_registry() -> Arc<RwLock<OcrBackendRegistry>> {
     feature = "ocr-pipeline",
     any(feature = "pdf", all(feature = "ocr", feature = "tokio-runtime"))
 ))]
-pub(crate) fn automatic_ocr_backend_is_registered() -> bool {
+pub(crate) fn automatic_ocr_backend_is_registered(plugins: &crate::plugins::set::PluginSet) -> bool {
     let ocr_config = crate::core::config::OcrConfig::default();
     if ocr_config.pipeline.is_some() {
         return true;
     }
-    let registry = get_ocr_backend_registry();
+    let registry = plugins.ocr();
     let registry = registry.read();
     registry.get(&ocr_config.backend).is_ok()
 }
@@ -193,44 +157,44 @@ pub(crate) fn automatic_ocr_backend_is_registered() -> bool {
 /// Get the global embedding backend registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_embedding_backend_registry() -> Arc<RwLock<EmbeddingBackendRegistry>> {
-    EMBEDDING_BACKEND_REGISTRY.clone()
+    default_plugin_set().embedding()
 }
 
 /// Get the global reranker backend registry.
 ///
 #[cfg_attr(alef, alef(skip))]
 pub fn get_reranker_backend_registry() -> Arc<RwLock<RerankerBackendRegistry>> {
-    RERANKER_BACKEND_REGISTRY.clone()
+    default_plugin_set().reranker()
 }
 
 /// Get the global tokenizer backend registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_tokenizer_backend_registry() -> Arc<RwLock<TokenizerBackendRegistry>> {
-    TOKENIZER_BACKEND_REGISTRY.clone()
+    default_plugin_set().tokenizer()
 }
 
 /// Get the global document extractor registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_document_extractor_registry() -> Arc<RwLock<DocumentExtractorRegistry>> {
-    DOCUMENT_EXTRACTOR_REGISTRY.clone()
+    default_plugin_set().extractors()
 }
 
 /// Get the global post-processor registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_post_processor_registry() -> Arc<RwLock<PostProcessorRegistry>> {
-    POST_PROCESSOR_REGISTRY.clone()
+    default_plugin_set().processors()
 }
 
 /// Get the global validator registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_validator_registry() -> Arc<RwLock<ValidatorRegistry>> {
-    VALIDATOR_REGISTRY.clone()
+    default_plugin_set().validators()
 }
 
 /// Get the global renderer registry.
 #[cfg_attr(alef, alef(skip))]
 pub fn get_renderer_registry() -> Arc<RwLock<RendererRegistry>> {
-    RENDERER_REGISTRY.clone()
+    default_plugin_set().renderers()
 }
 
 /// Setup/teardown support for tests that exercise a process-global plugin registry.
@@ -282,7 +246,7 @@ pub(crate) mod test_support {
     pub(crate) fn retry_registry_clear(clear: impl Fn() -> crate::Result<()>) -> crate::Result<()> {
         for _ in 0..REGISTRY_CLEAR_ATTEMPTS {
             match clear() {
-                Err(crate::XbergError::Other(message)) if message.contains("retry the lifecycle mutation") => {
+                Err(crate::XbergError::RegistryBusy { .. }) => {
                     std::thread::sleep(REGISTRY_CLEAR_RETRY_DELAY);
                 }
                 other => return other,

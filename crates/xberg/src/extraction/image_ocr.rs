@@ -232,17 +232,17 @@ pub(crate) async fn process_images_with_ocr(
         return Ok(images);
     }
 
-    extract_metafile_text(&mut images, config, warnings);
+    extract_metafile_text(&mut images, config, warnings)?;
 
     // Opting in without an `ocr` block is an AUTOMATIC trigger: with nothing registered to
     // run it, spawning a task per image would only produce one failure warning per image. ~keep
-    if config.ocr.is_none() && !crate::plugins::registry::automatic_ocr_backend_is_registered() {
+    if config.ocr.is_none() && !crate::plugins::registry::automatic_ocr_backend_is_registered(config.plugins()) {
         return Ok(images);
     }
 
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
-    let max_tasks = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+    let max_tasks = config.thread_budget();
     let mut pending = pending_ocr_tasks(&images, placed_dpis, ocr_config, config);
     for task in &mut pending {
         word_boxes.request(task, &images);
@@ -257,10 +257,7 @@ pub(crate) async fn process_images_with_ocr(
     }
 
     while let Some(join_result) = join_set.join_next().await {
-        let (indices, ocr_result, assembled) = join_result.map_err(|e| crate::XbergError::Ocr {
-            message: format!("OCR task panicked: {}", e),
-            source: None,
-        })?;
+        let (indices, ocr_result, assembled) = join_result.map_err(crate::core::runtime::join_error)?;
 
         if assembled && let Some(repaired) = repaired_rows.as_deref_mut() {
             repaired.extend(indices.iter().copied());
@@ -280,14 +277,15 @@ fn extract_metafile_text(
     images: &mut [ExtractedImage],
     config: &crate::core::config::ExtractionConfig,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
-) {
+) -> crate::Result<()> {
     let defaults = crate::extractors::security::SecurityLimits::default();
     let limits = config
         .security_limits
         .as_ref()
         .or_else(|| config.ocr.as_ref().and_then(|ocr| ocr.security_limits.as_ref()))
         .unwrap_or(&defaults);
-    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits);
+    let mut budget = crate::extractors::security::SecurityBudget::from_limits(limits)
+        .with_cancel(config.runtime.cancel_token.as_ref());
     for image in images {
         let Some(kind) = crate::extraction::metafile::kind(&image.data, &image.format) else {
             continue;
@@ -307,15 +305,17 @@ fn extract_metafile_text(
                     ..Default::default()
                 }));
             }
+            Err(error @ crate::XbergError::Cancelled) => return Err(error),
             Err(error) => {
                 image.ocr_result = None;
                 crate::core::diagnostics::push_warning(warnings, "metafile_text", error.to_string());
             }
         }
     }
+    Ok(())
 }
 
-/// Build the pending OCR tasks against the global backend registry. It takes the read guard for one
+/// Build the pending OCR tasks against the backend registry of the extraction. It takes the read guard for one
 /// resolution, drops it, and only then decodes the placed pictures, so a writer never waits on a
 /// decode. Every task carries that resolution, and no read looks the backend up again. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -325,14 +325,17 @@ fn pending_ocr_tasks(
     ocr_config: &crate::core::config::OcrConfig,
     config: &crate::core::config::ExtractionConfig,
 ) -> std::collections::VecDeque<PendingOcrTask> {
-    let backend = resolve_ocr_backend(ocr_config);
+    let backend = resolve_ocr_backend(config.plugins(), ocr_config);
     build_pending_ocr_tasks(images, placed_dpis, ocr_config, config, &backend)
 }
 
 /// Resolve the config's backend in the global registry, under one read guard.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-fn resolve_ocr_backend(ocr_config: &crate::core::config::OcrConfig) -> ResolvedOcrBackend {
-    let registry = crate::plugins::registry::get_ocr_backend_registry();
+fn resolve_ocr_backend(
+    plugins: &crate::plugins::set::PluginSet,
+    ocr_config: &crate::core::config::OcrConfig,
+) -> ResolvedOcrBackend {
+    let registry = plugins.ocr();
     let registry = registry.read();
     ResolvedOcrBackend::resolve(ocr_config, &registry)
 }
@@ -389,7 +392,7 @@ fn build_pending_ocr_tasks(
             .map(|placed| read_resolution(&image.data, placed, ocr_config, builtin_tesseract))
             .unwrap_or((None, None));
         let read_config = |dpi: Option<f64>| {
-            let mut clone = crate::core::config::ocr::with_source_dpi(ocr_config, dpi).into_owned();
+            let mut clone = crate::core::config::ocr::with_source_dpi(config.plugins(), ocr_config, dpi).into_owned();
             clone.inherit_output_format(&config.output_format);
             clone.acceleration = acceleration.clone();
             clone
@@ -449,10 +452,7 @@ fn read_resolution(
     let Ok(rgb) = crate::extraction::image::decode_image_to_rgb8_with_security_limits(data, &limits) else {
         return (Some(placed_dpi), Some(placed_dpi));
     };
-    let selected = ocr_config
-        .tesseract_config
-        .as_ref()
-        .and_then(|tesseract| tesseract.preprocessing.as_ref());
+    let selected = ocr_config.preprocessing.as_ref();
     let retained = data.len().saturating_mul(2).saturating_add(rgb.as_raw().len());
     let available = limits.max_content_size.saturating_sub(retained) as u64;
     let bounded = |target_dpi| {
@@ -490,7 +490,7 @@ fn read_resolution(
         rgb.width(),
         rgb.height(),
         selected,
-        crate::ocr::TesseractBackend::known_full_page_scan_from_backend_options(ocr_config),
+        ocr_config.call_context.known_full_page_scan,
         ocr_config.effective_tessdata_model(),
     );
     let dpi_config = crate::ocr::processor::ocr_dpi_config(decided.as_deref().unwrap_or(&default_preprocessing), None);
@@ -566,40 +566,54 @@ fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: Pend
         backend: resolved,
     } = task;
     let worker = async move {
-        let backend = match resolved.backend() {
-            Ok(backend) => backend,
-            Err(error) => return (indices, Err(error), false),
-        };
-        let limits = ocr_config.security_limits.clone().unwrap_or_default();
-        let reads = backgrounds::PictureReads::new(&image_data, &limits);
-        if reads.has_others() {
-            backgrounds::ask_for_words(&mut ocr_config);
-        }
-        let mut assembled = false;
-        let mut ocr_result = reads
-            .first(page, |bytes| {
-                let (resolved, backend, ocr_config) = (&resolved, backend.as_ref(), &ocr_config);
-                let assembled = &mut assembled;
-                async move {
-                    let result;
-                    (result, *assembled) = read_picture(resolved, backend, repair_rows, &bytes, ocr_config).await;
-                    result
-                }
-            })
-            .await;
-        if let (Some(second_config), Ok(first)) = (second_read.as_ref(), ocr_result.as_mut()) {
-            let first_bytes = reads.first_bytes();
-            match read_picture(&resolved, backend.as_ref(), repair_rows, first_bytes, second_config).await {
-                (Ok(second), _) => read_union::join_second_read(first, &second),
-                (Err(_), _) => crate::core::extractor::cacheability::invalidate_current(),
+        // Contained inside the task, so that a panic still reports the images of this read. ~keep
+        let read = async {
+            let backend = match resolved.backend() {
+                Ok(backend) => backend,
+                Err(error) => return (Err(error), false),
+            };
+            let limits = ocr_config.security_limits.clone().unwrap_or_default();
+            let reads = backgrounds::PictureReads::new(&image_data, &limits);
+            if reads.has_others() {
+                backgrounds::ask_for_words(&mut ocr_config);
             }
-        }
-        reads
-            .add_others(&mut ocr_result, |bytes| {
-                let (resolved, backend, ocr_config) = (&resolved, backend.as_ref(), &ocr_config);
-                async move { read_picture(resolved, backend, repair_rows, &bytes, ocr_config).await.0 }
-            })
-            .await;
+            let mut assembled = false;
+            let mut ocr_result = reads
+                .first(page, |bytes| {
+                    let (resolved, backend, ocr_config) = (&resolved, backend.as_ref(), &ocr_config);
+                    let assembled = &mut assembled;
+                    async move {
+                        let result;
+                        (result, *assembled) = read_picture(resolved, backend, repair_rows, &bytes, ocr_config).await;
+                        result
+                    }
+                })
+                .await;
+            if let (Some(second_config), Ok(first)) = (second_read.as_ref(), ocr_result.as_mut()) {
+                let first_bytes = reads.first_bytes();
+                match read_picture(&resolved, backend.as_ref(), repair_rows, first_bytes, second_config).await {
+                    (Ok(second), _) => read_union::join_second_read(first, &second),
+                    (Err(crate::XbergError::Cancelled), _) => {
+                        crate::core::extractor::cacheability::invalidate_current()
+                    }
+                    (Err(error), _) => crate::extractors::image::optional_read_failed(
+                        &mut first.processing_warnings,
+                        "second resolution",
+                        &error,
+                    ),
+                }
+            }
+            reads
+                .add_others(&mut ocr_result, |bytes| {
+                    let (resolved, backend, ocr_config) = (&resolved, backend.as_ref(), &ocr_config);
+                    async move { read_picture(resolved, backend, repair_rows, &bytes, ocr_config).await.0 }
+                })
+                .await;
+            (ocr_result, assembled)
+        };
+        let (ocr_result, assembled) = crate::core::runtime::contain_panic("image OCR", read)
+            .await
+            .unwrap_or_else(|error| (Err(error), false));
         (indices, ocr_result, assembled)
     };
     #[cfg(not(target_arch = "wasm32"))]
@@ -638,9 +652,14 @@ fn apply_ocr_result(
         }
         Err(e) => {
             for &idx in indices {
+                let image_index = images[idx].image_index;
+                let page = images[idx]
+                    .page_number
+                    .map(|page| format!(" (page {page})"))
+                    .unwrap_or_default();
                 warnings.push(crate::types::ProcessingWarning {
                     source: std::borrow::Cow::Borrowed("image_ocr"),
-                    message: std::borrow::Cow::Owned(format!("Image {} OCR failed: {}", idx, e)),
+                    message: std::borrow::Cow::Owned(format!("Image {image_index}{page} OCR failed: {e}")),
                 });
                 images[idx].ocr_result = None;
             }
@@ -739,10 +758,83 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::core::config::{ConcurrencyConfig, LlmConfig, OcrConfig, VlmFallbackPolicy};
+    use crate::core::config::{LlmConfig, OcrConfig, VlmFallbackPolicy};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 
     const BACKEND_NAME: &str = "thread-budget-concurrency-test-backend";
+
+    /// An EMF picture holding one Unicode text record.
+    fn text_emf(text: &str) -> Vec<u8> {
+        fn record(kind: u32, payload: &[u8]) -> Vec<u8> {
+            let mut bytes = kind.to_le_bytes().to_vec();
+            bytes.extend_from_slice(&((payload.len() + 8) as u32).to_le_bytes());
+            bytes.extend_from_slice(payload);
+            bytes
+        }
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut payload = vec![0u8; 68];
+        payload[36..40].copy_from_slice(&(wide.len() as u32).to_le_bytes());
+        payload[40..44].copy_from_slice(&76u32.to_le_bytes());
+        payload.extend(wide.iter().flat_map(|value| value.to_le_bytes()));
+        payload.resize(payload.len().next_multiple_of(4), 0);
+
+        let mut data = vec![0u8; 88];
+        data[0..4].copy_from_slice(&1u32.to_le_bytes());
+        data[4..8].copy_from_slice(&88u32.to_le_bytes());
+        data[40..44].copy_from_slice(b" EMF");
+        data[44..48].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+        data[52..56].copy_from_slice(&3u32.to_le_bytes());
+        data[56..58].copy_from_slice(&16u16.to_le_bytes());
+        data.extend(record(84, &payload));
+        data.extend(record(14, &[0u8; 12]));
+        let size = data.len() as u32;
+        data[48..52].copy_from_slice(&size.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn a_cancelled_token_stops_metafile_text_extraction() {
+        let mut images = vec![ExtractedImage {
+            data: Bytes::from(text_emf("Stock")),
+            format: Cow::Borrowed("emf"),
+            ..Default::default()
+        }];
+        let mut config = crate::core::config::ExtractionConfig::default();
+        extract_metafile_text(&mut images, &config, &mut Vec::new()).expect("metafile text");
+        assert_eq!(
+            images[0].ocr_result.as_ref().map(|read| read.content.as_str()),
+            Some("Stock")
+        );
+
+        let token = crate::cancellation::CancellationToken::default();
+        token.cancel();
+        config.runtime.cancel_token = Some(token);
+        let result = extract_metafile_text(&mut images, &config, &mut Vec::new());
+
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_token_fails_the_pipeline_during_metafile_text_extraction() {
+        let mut document = crate::types::internal::InternalDocument::new("docx");
+        document.images.push(ExtractedImage {
+            data: Bytes::from(text_emf("Stock")),
+            format: Cow::Borrowed("emf"),
+            ..Default::default()
+        });
+        let token = crate::cancellation::CancellationToken::default();
+        token.cancel();
+        let mut config = crate::core::config::ExtractionConfig {
+            ocr_embedded_images: Some(true),
+            ..Default::default()
+        };
+        config.runtime.cancel_token = Some(token);
+
+        let result = crate::core::pipeline::run_pipeline(document, &config).await;
+
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)), "{result:?}");
+    }
+
     const POLICY_BACKEND_NAME: &str = "embedded-image-element-policy-test-backend";
 
     /// A picture on `paper` with a row of six large black squares (33 px) and a row of `small_count`
@@ -823,7 +915,10 @@ mod tests {
     #[test]
     fn two_configs_read_differently_when_the_resolutions_they_carry_differ() {
         let base = OcrConfig::default();
-        let at = |dpi: Option<f64>| crate::core::config::ocr::with_source_dpi(&base, dpi).into_owned();
+        let at = |dpi: Option<f64>| {
+            crate::core::config::ocr::with_source_dpi(crate::plugins::set::default_plugin_set(), &base, dpi)
+                .into_owned()
+        };
         for (first, second, differ) in [
             (Some(275.0), Some(72.0), true),
             (Some(72.4), Some(72.0), false),
@@ -834,11 +929,99 @@ mod tests {
         }
     }
 
-    struct RegistrationGuard(&'static str);
+    const PANICKING_BACKEND_NAME: &str = "panicking-image-ocr-test-backend";
 
-    impl Drop for RegistrationGuard {
-        fn drop(&mut self) {
-            let _ = crate::plugins::unregister_ocr_backend(self.0);
+    struct PanickingBackend;
+
+    impl Plugin for PanickingBackend {
+        fn name(&self) -> &str {
+            PANICKING_BACKEND_NAME
+        }
+
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl OcrBackend for PanickingBackend {
+        async fn process_image(&self, image_bytes: &[u8], _config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            if image_bytes == b"second" {
+                panic!("boom");
+            }
+            Ok(ExtractedDocument {
+                content: String::from_utf8_lossy(image_bytes).into_owned(),
+                ..Default::default()
+            })
+        }
+
+        fn supports_language(&self, _lang: &str) -> bool {
+            true
+        }
+
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+    }
+
+    /// A panic in one read fails only its own picture, and the warning names that picture by its
+    /// `image_index` and page, not by its place in the list.
+    #[tokio::test]
+    async fn a_panicking_read_keeps_the_other_results_and_names_its_image() {
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(PanickingBackend)]);
+        let config = crate::core::config::ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: PANICKING_BACKEND_NAME.to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .with_plugin_set(plugins.clone());
+
+        for (page_number, warning) in [
+            (None, "Image 7 OCR failed: internal error in image OCR: boom"),
+            (
+                Some(3),
+                "Image 7 (page 3) OCR failed: internal error in image OCR: boom",
+            ),
+        ] {
+            let images = [(4, "first"), (7, "second"), (9, "third")]
+                .into_iter()
+                .map(|(image_index, data)| ExtractedImage {
+                    data: Bytes::from_static(data.as_bytes()),
+                    image_index,
+                    page_number,
+                    ..Default::default()
+                })
+                .collect();
+            let mut warnings = Vec::new();
+
+            let images = process_images_with_ocr(
+                images,
+                &config,
+                &Default::default(),
+                &mut warnings,
+                None,
+                &mut WordBoxes::default(),
+            )
+            .await
+            .expect("a panicking read fails its picture, not the extraction");
+
+            let read: Vec<Option<&str>> = images
+                .iter()
+                .map(|image| image.ocr_result.as_deref().map(|result| result.content.as_str()))
+                .collect();
+            assert_eq!(read, [Some("first"), None, Some("third")]);
+            let messages: Vec<&str> = warnings.iter().map(|warning| warning.message.as_ref()).collect();
+            assert_eq!(messages, [warning]);
         }
     }
 
@@ -908,18 +1091,9 @@ mod tests {
     #[tokio::test]
     async fn extraction_config_security_limits_reach_embedded_image_ocr_config() {
         let observed_max_content_size = Arc::new(std::sync::Mutex::new(None));
-        crate::plugins::register_ocr_backend(Arc::new(SecurityLimitsCaptureBackend {
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(SecurityLimitsCaptureBackend {
             observed_max_content_size: Arc::clone(&observed_max_content_size),
-        }))
-        .expect("register security-limits capture OCR backend");
-        struct Guard;
-        impl Drop for Guard {
-            fn drop(&mut self) {
-                let _ = crate::plugins::unregister_ocr_backend(SECURITY_LIMITS_CAPTURE_BACKEND_NAME);
-            }
-        }
-        let _guard = Guard;
-
+        })]);
         let configured_limit = 200 * 1024 * 1024;
         let config = crate::core::config::ExtractionConfig {
             ocr: Some(OcrConfig {
@@ -931,7 +1105,8 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let images = vec![ExtractedImage {
             data: Bytes::from_static(b"image"),
             ..Default::default()
@@ -1054,12 +1229,10 @@ mod tests {
     async fn general_thread_budget_bounds_image_ocr_batch_not_vlm_max_concurrency() {
         let calls = Arc::new(AtomicUsize::new(0));
         let gate = Arc::new(Notify::new());
-        crate::plugins::register_ocr_backend(Arc::new(GatedBackend {
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(GatedBackend {
             calls: Arc::clone(&calls),
             gate: Arc::clone(&gate),
-        }))
-        .expect("register gated OCR backend");
-        let _registration = RegistrationGuard(BACKEND_NAME);
+        })]);
 
         let config = crate::core::config::ExtractionConfig {
             ocr: Some(OcrConfig {
@@ -1072,12 +1245,13 @@ mod tests {
                 }),
                 ..Default::default()
             }),
-            concurrency: Some(ConcurrencyConfig {
+            runtime: crate::core::config::ExtractionRuntime {
                 max_threads: Some(2),
-                max_concurrent_ocr: None,
-            }),
+                ..Default::default()
+            },
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         // Distinct bytes per image: identical bytes share one read (issue #3260), so a
         // repeated placeholder would count one task instead of the spawned batch size.
         let images = (0..6u8)
@@ -1159,11 +1333,9 @@ mod tests {
     /// A soft-masked PDF image can be a flat black color layer whose shape is only in its alpha.
     /// A backend drops alpha, so it must be handed the shape on a contrasting background.
     #[tokio::test]
-    #[serial_test::serial]
     async fn transparent_image_reaches_ocr_composited_onto_a_background() {
-        crate::plugins::register_ocr_backend(Arc::new(test_support::PixelsBackend::default()))
-            .expect("register pixels OCR backend");
-        let _registration = RegistrationGuard(test_support::PIXELS_BACKEND_NAME);
+        let plugins =
+            crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(test_support::PixelsBackend::default())]);
         let png = test_support::shaped_png();
         let config = crate::core::config::ExtractionConfig {
             ocr: Some(OcrConfig {
@@ -1171,7 +1343,8 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let images = vec![ExtractedImage {
             data: Bytes::from(png.clone()),
             format: Cow::Borrowed("png"),
@@ -1197,11 +1370,9 @@ mod tests {
     /// Issue #4868: dark labels on a transparent canvas whose hidden pixels are stored as black
     /// must reach OCR composited onto white, so black ink is not read on a black background.
     #[tokio::test]
-    #[serial_test::serial]
     async fn transparent_picture_with_dark_content_reaches_ocr_on_white() {
-        crate::plugins::register_ocr_backend(Arc::new(test_support::PixelsBackend::default()))
-            .expect("register pixels OCR backend");
-        let _registration = RegistrationGuard(test_support::PIXELS_BACKEND_NAME);
+        let plugins =
+            crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(test_support::PixelsBackend::default())]);
         let mut picture = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
         picture.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
         picture.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
@@ -1215,7 +1386,8 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let images = vec![ExtractedImage {
             data: Bytes::from(png.clone()),
             format: Cow::Borrowed("png"),
@@ -1244,11 +1416,9 @@ mod tests {
     #[tokio::test]
     async fn identical_image_bytes_share_one_ocr_read() {
         let calls = Arc::new(AtomicUsize::new(0));
-        crate::plugins::register_ocr_backend(Arc::new(SharedBytesBackend {
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(SharedBytesBackend {
             calls: Arc::clone(&calls),
-        }))
-        .expect("register shared-bytes OCR backend");
-        let _registration = RegistrationGuard(SHARED_BYTES_BACKEND_NAME);
+        })]);
 
         let config = crate::core::config::ExtractionConfig {
             ocr: Some(OcrConfig {
@@ -1256,7 +1426,8 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         // The two byte strings have the same length, so only their content can keep them apart.
         let images = [
             b"first image".as_slice(),
@@ -1305,15 +1476,15 @@ mod tests {
 
     #[tokio::test]
     async fn custom_backend_cannot_bypass_embedded_image_element_policy() {
-        crate::plugins::register_ocr_backend(Arc::new(PolicyIgnoringBackend))
-            .expect("register policy-ignoring OCR backend");
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(PolicyIgnoringBackend)]);
         let config = crate::core::config::ExtractionConfig {
             ocr: Some(OcrConfig {
                 backend: POLICY_BACKEND_NAME.to_string(),
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let images = vec![ExtractedImage {
             data: Bytes::from_static(b"image"),
             ..Default::default()
@@ -1335,7 +1506,6 @@ mod tests {
         assert_eq!(nested.content, "embedded OCR");
         assert!(nested.ocr_elements.is_none());
         assert!(warnings.is_empty());
-        crate::plugins::unregister_ocr_backend(POLICY_BACKEND_NAME).unwrap();
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -1395,15 +1565,15 @@ mod tests {
 
         #[tokio::test]
         async fn embedded_image_retry_blocks_outer_cache_publication() {
-            crate::plugins::register_ocr_backend(Arc::new(RetryBackend)).expect("register retry backend");
-            let _registration = RegistrationGuard(BACKEND);
+            let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(RetryBackend)]);
             let config = crate::core::config::ExtractionConfig {
                 ocr: Some(OcrConfig {
                     backend: BACKEND.into(),
                     ..Default::default()
                 }),
                 ..Default::default()
-            };
+            }
+            .with_plugin_set(plugins.clone());
             for (data, publish) in [(RETRIED_IMAGE, false), (b"image without retry".as_slice(), true)] {
                 cacheability::scope(async {
                     assert!(cacheability::can_publish_outer_result());
@@ -1541,12 +1711,7 @@ mod tests {
     }
 
     fn task_dpi(task: &PendingOcrTask) -> (Vec<usize>, Option<f64>) {
-        let dpi = task
-            .config
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get("source_dpi"))
-            .and_then(serde_json::Value::as_f64);
+        let dpi = crate::extraction::image::explicit_source_dpi_from_ocr_config(&task.config);
         (task.indices.clone(), dpi)
     }
 
@@ -1613,9 +1778,10 @@ mod tests {
             &other,
             &crate::core::config::ExtractionConfig::default(),
         );
+        assert_eq!(tasks[0].config.call_context.source_dpi, Some(144.0));
         assert_eq!(
             tasks[0].config.backend_options,
-            Some(serde_json::json!({ "use_cache": false, "source_dpi": 144.0 }))
+            Some(serde_json::json!({ "use_cache": false }))
         );
     }
 
@@ -1708,7 +1874,10 @@ mod tests {
             ..Default::default()
         }];
         let with_hint = |hint: bool| OcrConfig {
-            backend_options: Some(serde_json::json!({ "known_full_page_scan": hint })),
+            call_context: crate::core::config::OcrCallContext {
+                known_full_page_scan: hint,
+                ..Default::default()
+            },
             ..Default::default()
         };
         assert_eq!(
@@ -1813,17 +1982,17 @@ mod tests {
         };
         assert_eq!(run(&registry), [(vec![0], None)]);
         registry
-            .register(Arc::new(PlacedDpiBackend("tesseract")))
+            .replace(Arc::new(PlacedDpiBackend("tesseract")))
             .expect("register a replacement under the built-in name");
         assert_eq!(run(&registry), [(vec![0], Some(72.0))]);
     }
 
     /// The decision answers for the default `tesseract` config and for a backend name that a caller
-    /// registers, on a registry the test owns and through the registry lookup that production uses,
-    /// here scoped to this test.
+    /// registers. The name is resolved in an owned registry and in a plugin set that only this test
+    /// sees.
     #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
-    #[tokio::test]
-    async fn the_builtin_scope_follows_the_backend_name_in_an_owned_and_in_a_scoped_registry() {
+    #[test]
+    fn the_builtin_scope_follows_the_backend_name_in_an_owned_registry_and_in_a_plugin_set() {
         const CUSTOM: &str = "builtin-scope-custom-test-backend";
         let on = |backend: &str| OcrConfig {
             backend: backend.to_string(),
@@ -1840,21 +2009,18 @@ mod tests {
 
         let shrunk = placed_raster(5000, 2000);
         let placed = std::collections::HashMap::from([(0, 2000.0)]);
+        // The custom name and the built-in backends live in a set only this test sees.
+        let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(Arc::new(PlacedDpiBackend(CUSTOM)));
+        plugins.ocr().write().register_defaults();
+        let config = crate::core::config::ExtractionConfig::default().with_plugin_set(plugins);
         let entry_dpis = |ocr: &OcrConfig| {
-            pending_ocr_tasks(&shrunk, &placed, ocr, &crate::core::config::ExtractionConfig::default())
+            pending_ocr_tasks(&shrunk, &placed, ocr, &config)
                 .iter()
                 .map(task_dpi)
                 .collect::<Vec<_>>()
         };
-        // The custom name and the built-in backends live in a registry only this test sees.
-        crate::plugins::registry::with_test_ocr_backend(Arc::new(PlacedDpiBackend(CUSTOM)), async {
-            crate::plugins::registry::get_ocr_backend_registry()
-                .write()
-                .register_defaults();
-            assert_eq!(entry_dpis(&OcrConfig::default()), [(vec![0], None)]);
-            assert_eq!(entry_dpis(&on(CUSTOM)), [(vec![0], Some(72.0))]);
-        })
-        .await;
+        assert_eq!(entry_dpis(&OcrConfig::default()), [(vec![0], None)]);
+        assert_eq!(entry_dpis(&on(CUSTOM)), [(vec![0], Some(72.0))]);
     }
 
     #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
@@ -1922,18 +2088,16 @@ mod tests {
         let placed = std::collections::HashMap::from([(image.image_index, 2000.0)]);
         let mut warnings = Vec::new();
 
-        // The backend lives in a registry that only this test and its spawned tasks see, so no other
-        // test can clear it before the read dispatches.
-        crate::plugins::registry::with_test_ocr_backend(
-            backend,
-            process_images_with_ocr(
-                vec![image],
-                &config,
-                &placed,
-                &mut warnings,
-                None,
-                &mut WordBoxes::default(),
-            ),
+        // The backend lives in a set only this test sees, so no other test can clear it before the
+        // read dispatches.
+        let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend));
+        process_images_with_ocr(
+            vec![image],
+            &config,
+            &placed,
+            &mut warnings,
+            None,
+            &mut WordBoxes::default(),
         )
         .await
         .expect("embedded-image OCR must succeed");
@@ -1989,11 +2153,9 @@ mod tests {
     /// An OCR config whose Tesseract preprocessing asks for `target_dpi`.
     fn ocr_with_target_dpi(target_dpi: i32) -> OcrConfig {
         OcrConfig {
-            tesseract_config: Some(crate::types::TesseractConfig {
-                preprocessing: Some(crate::types::ImagePreprocessingConfig {
-                    target_dpi,
-                    ..Default::default()
-                }),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
+            preprocessing: Some(crate::types::ImagePreprocessingConfig {
+                target_dpi,
                 ..Default::default()
             }),
             ..Default::default()
@@ -2117,11 +2279,7 @@ mod tests {
     #[async_trait]
     impl OcrBackend for NamedRecordingBackend {
         async fn process_image(&self, _image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
-            let dpi = config
-                .backend_options
-                .as_ref()
-                .and_then(|options| options.get("source_dpi"))
-                .and_then(serde_json::Value::as_f64);
+            let dpi = crate::extraction::image::explicit_source_dpi_from_ocr_config(config);
             self.reads.lock().unwrap().push(dpi);
             Ok(ExtractedDocument::default())
         }
@@ -2322,26 +2480,19 @@ mod tests {
             ..Default::default()
         }];
         let placed = std::collections::HashMap::from([(0, placed_dpi)]);
-        let (document, cacheable) = crate::plugins::registry::with_test_ocr_backend(backend, async {
-            crate::core::extractor::cacheability::scope(async {
-                let tasks = pending_ocr_tasks(
-                    &images,
-                    &placed,
-                    &ocr,
-                    &crate::core::config::ExtractionConfig::default(),
-                );
-                let mut join_set: tokio::task::JoinSet<OcrTaskResult> = tokio::task::JoinSet::new();
-                for task in tasks {
-                    spawn_ocr_task(&mut join_set, task, false);
-                }
-                let (_indices, mut read, _assembled) =
-                    join_set.join_next().await.unwrap().expect("task must not panic");
-                if let Ok(document) = &mut read {
-                    ocr.apply_public_element_policy(document);
-                }
-                (read, crate::core::extractor::cacheability::is_cacheable())
-            })
-            .await
+        let config = crate::core::config::ExtractionConfig::default()
+            .with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend));
+        let (document, cacheable) = crate::core::extractor::cacheability::scope(async {
+            let tasks = pending_ocr_tasks(&images, &placed, &ocr, &config);
+            let mut join_set: tokio::task::JoinSet<OcrTaskResult> = tokio::task::JoinSet::new();
+            for task in tasks {
+                spawn_ocr_task(&mut join_set, task, false);
+            }
+            let (_indices, mut read, _assembled) = join_set.join_next().await.unwrap().expect("task must not panic");
+            if let Ok(document) = &mut read {
+                ocr.apply_public_element_policy(document);
+            }
+            (read, crate::core::extractor::cacheability::is_cacheable())
         })
         .await;
         let mut stamps = reads.lock().unwrap().clone();
@@ -2441,6 +2592,21 @@ mod tests {
         assert_eq!(stamps.len(), 2, "the second read ran, got {stamps:?}");
         assert!(!cacheable, "a text that lacks the second read is not the complete one");
         assert_eq!(content.unwrap(), "SCHEMATIC\nSTART STOP");
+    }
+
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn optional_retry_failure_of_the_second_resolution_read_is_reported() {
+        let picture = text_sizes_png((900, 600), 255, 8, 12);
+        let read = read_placed(picture, 300.0, OcrConfig::default(), large_words_read(), None).await;
+
+        let warnings = read.document.expect("the first read stands").processing_warnings;
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].source, "ocr");
+        assert_eq!(
+            warnings[0].message,
+            "Optional OCR retry (second resolution) failed (ocr); kept the first read."
+        );
     }
 
     /// A resolution the caller states goes to every read, so a second read would repeat the first.
@@ -2592,20 +2758,15 @@ mod tests {
         };
         let placed = std::collections::HashMap::from([(0, 2000.0)]);
         let images = placed_raster(5000, 2000);
-        crate::plugins::registry::with_test_ocr_backend(prepared, async {
-            let tasks = pending_ocr_tasks(
-                &images,
-                &placed,
-                &ocr,
-                &crate::core::config::ExtractionConfig::default(),
-            );
-            crate::plugins::registry::get_ocr_backend_registry()
-                .write()
-                .register(replacement)
-                .expect("replace the registry entry after preparation");
-            dispatch_prepared(tasks).await;
-        })
-        .await;
+        let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(prepared);
+        let config = crate::core::config::ExtractionConfig::default().with_plugin_set(plugins.clone());
+        let tasks = pending_ocr_tasks(&images, &placed, &ocr, &config);
+        plugins
+            .ocr()
+            .write()
+            .replace(replacement)
+            .expect("replace the registry entry after preparation");
+        dispatch_prepared(tasks).await;
         assert_eq!(
             *replacement_reads.lock().unwrap(),
             Vec::<Option<f64>>::new(),
@@ -2623,25 +2784,18 @@ mod tests {
         let (replacement, replacement_reads) = recording_backend("tesseract");
         let placed = std::collections::HashMap::from([(0, 2000.0)]);
         let images = placed_raster(5000, 2000);
-        crate::plugins::registry::with_test_ocr_backend(placeholder, async {
-            crate::plugins::registry::get_ocr_backend_registry()
-                .write()
-                .register_defaults();
-            let tasks = pending_ocr_tasks(
-                &images,
-                &placed,
-                &OcrConfig::default(),
-                &crate::core::config::ExtractionConfig::default(),
-            );
-            // control: the tasks were prepared for the built-in backend, which drops this stamp
-            assert_eq!(tasks.iter().map(task_dpi).collect::<Vec<_>>(), [(vec![0], None)]);
-            crate::plugins::registry::get_ocr_backend_registry()
-                .write()
-                .register(replacement)
-                .expect("replace the built-in entry after preparation");
-            dispatch_prepared(tasks).await;
-        })
-        .await;
+        let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(placeholder);
+        plugins.ocr().write().register_defaults();
+        let config = crate::core::config::ExtractionConfig::default().with_plugin_set(plugins.clone());
+        let tasks = pending_ocr_tasks(&images, &placed, &OcrConfig::default(), &config);
+        // control: the tasks were prepared for the built-in backend, which drops this stamp
+        assert_eq!(tasks.iter().map(task_dpi).collect::<Vec<_>>(), [(vec![0], None)]);
+        plugins
+            .ocr()
+            .write()
+            .replace(replacement)
+            .expect("replace the built-in entry after preparation");
+        dispatch_prepared(tasks).await;
         assert_eq!(
             *replacement_reads.lock().unwrap(),
             Vec::<Option<f64>>::new(),
@@ -2665,26 +2819,24 @@ mod tests {
         let placement = pdf_gap::Placement::new(&image, 1, (400, 200), 72.0, &Default::default())
             .expect("a placement the recovery read enlarges");
         let mut warnings = Vec::new();
-        let (image, _addition) = crate::plugins::registry::with_test_ocr_backend(placeholder, async {
-            crate::plugins::registry::get_ocr_backend_registry()
-                .write()
-                .register_defaults();
-            let backend = pdf_gap::stock_backend(&config).expect("the built-in backend passes the stock check");
-            crate::plugins::registry::get_ocr_backend_registry()
-                .write()
-                .register(replacement)
-                .expect("replace the built-in entry after the stock check");
-            pdf_gap::process(
-                image,
-                placement,
-                backend,
-                &config,
-                "",
-                &mut WordBoxes::default(),
-                &mut warnings,
-            )
-            .await
-        })
+        let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(placeholder);
+        plugins.ocr().write().register_defaults();
+        let config = config.with_plugin_set(plugins.clone());
+        let backend = pdf_gap::stock_backend(&config).expect("the built-in backend passes the stock check");
+        plugins
+            .ocr()
+            .write()
+            .replace(replacement)
+            .expect("replace the built-in entry after the stock check");
+        let (image, _addition) = pdf_gap::process(
+            image,
+            placement,
+            backend,
+            &config,
+            "",
+            &mut WordBoxes::default(),
+            &mut warnings,
+        )
         .await
         .expect("the gap read runs on the backend the stock check resolved");
         assert_eq!(
@@ -2720,16 +2872,14 @@ mod tests {
             })
             .collect();
         let mut warnings = Vec::new();
-        let images = crate::plugins::registry::with_test_ocr_backend(
-            placeholder,
-            process_images_with_ocr(
-                images,
-                &config,
-                &Default::default(),
-                &mut warnings,
-                None,
-                &mut WordBoxes::default(),
-            ),
+        let config = config.with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(placeholder));
+        let images = process_images_with_ocr(
+            images,
+            &config,
+            &Default::default(),
+            &mut warnings,
+            None,
+            &mut WordBoxes::default(),
         )
         .await
         .expect("a missing backend fails the reads, not the extraction");

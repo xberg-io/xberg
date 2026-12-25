@@ -24,6 +24,8 @@ use crate::core::config::ExtractionConfig;
 #[cfg(feature = "office")]
 use crate::extraction::typst_math::convert_typst_math_to_latex;
 #[cfg(feature = "office")]
+use crate::extractors::security::SecurityBudget;
+#[cfg(feature = "office")]
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 #[cfg(feature = "office")]
 use crate::types::builder;
@@ -64,8 +66,6 @@ static KEYWORDS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"keywords:\s
 
 static QUOTED_ITEM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]*)""#).unwrap());
 
-static INLINE_LINK_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"#?link\("([^"]*)"\)\[([^\]]*)\]"#).unwrap());
-
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 #[cfg(feature = "office")]
 const TYPST_WARNING_SOURCE: &str = "typst";
@@ -82,20 +82,18 @@ impl TypstExtractor {
         Self
     }
 
-    /// Parse Typst content and extract text.
-    fn extract_from_typst(content: &str) -> (String, Metadata) {
-        let mut extractor = TypstParser::new(content);
-        let text = extractor.parse();
-        let metadata = extractor.metadata;
-
-        (text, metadata)
+    /// Read the `#set document(...)` metadata of Typst source text.
+    fn extract_metadata(content: &str) -> Metadata {
+        let mut parser = TypstParser::new(content);
+        parser.extract_metadata();
+        parser.metadata
     }
 
     /// Build an `InternalDocument` from Typst source text.
     ///
     /// Extracts headings, code blocks, tables, footnotes, images, and paragraphs
     /// with inline annotations.
-    fn build_internal_document(content: &str) -> InternalDocument {
+    fn build_internal_document(content: &str, budget: &mut SecurityBudget) -> Result<InternalDocument> {
         let mut builder = InternalDocumentBuilder::new("typst");
         let mut in_code_block = false;
         let mut code_text = String::new();
@@ -117,6 +115,7 @@ impl TypstExtractor {
         let mut line_idx = 0;
 
         while line_idx < lines.len() {
+            budget.step()?;
             let trimmed = lines[line_idx].trim();
             line_idx += 1;
 
@@ -390,6 +389,7 @@ impl TypstExtractor {
                     _ => acc,
                 });
                 while figure_paren_depth > 0 && line_idx < lines.len() {
+                    budget.step()?;
                     let next_line = lines[line_idx].trim();
                     line_idx += 1;
                     figure_buf.push('\n');
@@ -468,7 +468,7 @@ impl TypstExtractor {
             builder.end_list();
         }
         Self::flush_paragraph_internal(&mut paragraph_buf, &mut builder);
-        builder.build()
+        Ok(builder.build())
     }
 
     /// Flush accumulated paragraph text into the internal builder,
@@ -796,8 +796,17 @@ impl TypstExtractor {
         let mut text = String::with_capacity(raw.len());
         let mut annotations = Vec::new();
         let mut byte_pos = 0;
+        // With no closing marker after one position there is none after a later one, so each
+        // marker is searched to the end of the text only once.
+        let mut without_close = [false; 128];
 
         while byte_pos < raw.len() {
+            // A bare URL is a link token of its own, in which `_` and `*` are literal ~keep
+            if let Some(len) = Self::url_len(&raw[byte_pos..]) {
+                text.push_str(&raw[byte_pos..byte_pos + len]);
+                byte_pos += len;
+                continue;
+            }
             if raw.as_bytes()[byte_pos] == b'#'
                 && raw[byte_pos..].starts_with("#link(\"")
                 && let Some((url, display, consumed)) = Self::parse_link_at(&raw[byte_pos..])
@@ -820,47 +829,37 @@ impl TypstExtractor {
                     text.push(escaped);
                     byte_pos += consumed;
                 }
-                '*' => {
-                    if let Some(close_byte) = Self::find_closing_marker_byte(raw, byte_pos + c_len, b'*') {
+                '*' | '_' | '`' | '$' => {
+                    let marker = c as u8;
+                    let opens = c == '`' || c == '$' || !Self::is_inside_word(raw, byte_pos);
+                    let close = if opens && !without_close[usize::from(marker)] {
+                        let close = Self::find_closing_marker_byte(raw, byte_pos + c_len, marker);
+                        without_close[usize::from(marker)] = close.is_none();
+                        close
+                    } else {
+                        None
+                    };
+                    let Some(close_byte) = close else {
+                        text.push(c);
+                        byte_pos += c_len;
+                        continue;
+                    };
+                    // Math stays as written ~keep
+                    if c == '$' {
+                        text.push_str(&raw[byte_pos..=close_byte]);
+                    } else {
                         let start = text.len() as u32;
                         text.push_str(&raw[byte_pos + c_len..close_byte]);
                         let end = text.len() as u32;
                         if end > start {
-                            annotations.push(builder::bold(start, end));
+                            annotations.push(match c {
+                                '*' => builder::bold(start, end),
+                                '_' => builder::italic(start, end),
+                                _ => builder::code(start, end),
+                            });
                         }
-                        byte_pos = close_byte + 1;
-                    } else {
-                        text.push('*');
-                        byte_pos += c_len;
                     }
-                }
-                '_' => {
-                    if let Some(close_byte) = Self::find_closing_marker_byte(raw, byte_pos + c_len, b'_') {
-                        let start = text.len() as u32;
-                        text.push_str(&raw[byte_pos + c_len..close_byte]);
-                        let end = text.len() as u32;
-                        if end > start {
-                            annotations.push(builder::italic(start, end));
-                        }
-                        byte_pos = close_byte + 1;
-                    } else {
-                        text.push('_');
-                        byte_pos += c_len;
-                    }
-                }
-                '`' => {
-                    if let Some(close_byte) = Self::find_closing_marker_byte(raw, byte_pos + c_len, b'`') {
-                        let start = text.len() as u32;
-                        text.push_str(&raw[byte_pos + c_len..close_byte]);
-                        let end = text.len() as u32;
-                        if end > start {
-                            annotations.push(builder::code(start, end));
-                        }
-                        byte_pos = close_byte + 1;
-                    } else {
-                        text.push('`');
-                        byte_pos += c_len;
-                    }
+                    byte_pos = close_byte + 1;
                 }
                 _ => {
                     text.push(c);
@@ -890,9 +889,53 @@ impl TypstExtractor {
     }
 
     /// Find the byte index of a closing ASCII marker character starting from byte position `start`.
+    /// Code and math end at their next marker; `*` and `_` skip escapes, URLs and word insides.
     fn find_closing_marker_byte(raw: &str, start: usize, marker: u8) -> Option<usize> {
         let bytes = raw.as_bytes();
-        (start..bytes.len()).find(|&idx| bytes[idx] == marker)
+        let mut index = start;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            if matches!(marker, b'*' | b'_') {
+                if byte == b'\\' {
+                    index += 2;
+                    continue;
+                }
+                if byte == b'h'
+                    && let Some(len) = Self::url_len(&raw[index..])
+                {
+                    index += len;
+                    continue;
+                }
+                if byte == marker && !Self::is_inside_word(raw, index) {
+                    return Some(index);
+                }
+            } else if byte == marker {
+                return Some(index);
+            }
+            index += 1;
+        }
+        None
+    }
+
+    /// Whether the ASCII character at `index` has a letter or digit on both sides, where Typst
+    /// reads `*` and `_` as themselves. Scripts written without spaces do not count.
+    fn is_inside_word(raw: &str, index: usize) -> bool {
+        let wordy = |c: char| {
+            c.is_alphanumeric()
+                && !matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}')
+        };
+        raw[..index].chars().next_back().is_some_and(wordy) && raw[index + 1..].chars().next().is_some_and(wordy)
+    }
+
+    /// The length of the `http` or `https` URL at the start of `text`, without the punctuation
+    /// or closing markers that end it.
+    fn url_len(text: &str) -> Option<usize> {
+        let rest = text.strip_prefix("http://").or_else(|| text.strip_prefix("https://"))?;
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '<' | '>' | '"' | '`'))
+            .unwrap_or(rest.len());
+        let target = rest[..end].trim_end_matches(['.', ',', ':', ';', '!', '?', '\'', '*', '_', ')']);
+        Some(text.len() - rest.len() + target.len())
     }
 
     /// Parse a `#link("url")[text]` pattern at the beginning of a string slice.
@@ -978,14 +1021,6 @@ impl Plugin for TypstExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Native Rust Typst document extractor with metadata support"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg(feature = "office")]
@@ -998,13 +1033,12 @@ impl InternalDocumentExtractor for TypstExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let _ = config;
         let decoded = crate::utils::decode_markup_source(content);
         let decoded_lossily = decoded.replaced_characters;
         let typst_str = decoded.text;
-        let (_text, metadata) = Self::extract_from_typst(&typst_str);
+        let metadata = Self::extract_metadata(&typst_str);
 
-        let mut doc = Self::build_internal_document(&typst_str);
+        let mut doc = Self::build_internal_document(&typst_str, &mut SecurityBudget::from_config(config))?;
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
         if decoded_lossily {
@@ -1027,8 +1061,12 @@ impl InternalDocumentExtractor for TypstExtractor {
         crate::core::path_resolver::extract_file_with_image_resolution(self, path, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["text/vnd.typst", "text/x-typst", "application/x-typst"]
+        &["text/vnd.typst"]
     }
 
     fn priority(&self) -> i32 {
@@ -1052,12 +1090,6 @@ impl TypstParser {
         }
     }
 
-    fn parse(&mut self) -> String {
-        self.extract_metadata();
-
-        self.extract_content()
-    }
-
     fn extract_metadata(&mut self) {
         if let Some(title) = self.extract_quoted_value(&TITLE_RE) {
             self.metadata.title = Some(title);
@@ -1068,7 +1100,7 @@ impl TypstParser {
         }
 
         if let Some(date) = self.extract_quoted_value(&DATE_RE) {
-            self.metadata.created_at = Some(date);
+            crate::extractors::frontmatter_utils::set_created_date(&mut self.metadata, &date);
         }
 
         if let Some(subject) = self.extract_quoted_value(&SUBJECT_RE) {
@@ -1112,323 +1144,36 @@ impl TypstParser {
         }
         None
     }
-
-    fn extract_content(&self) -> String {
-        let mut output = String::new();
-        let mut lines = self.content.lines().peekable();
-        let mut in_code_block = false;
-        let mut code_block_fence = String::new();
-        let mut in_set_document = false;
-        let mut paren_depth: i32 = 0;
-
-        while let Some(line) = lines.next() {
-            let trimmed = line.trim();
-
-            if in_set_document {
-                for ch in trimmed.chars() {
-                    match ch {
-                        '(' => paren_depth += 1,
-                        ')' => paren_depth -= 1,
-                        _ => {}
-                    }
-                }
-                if paren_depth <= 0 {
-                    in_set_document = false;
-                    paren_depth = 0;
-                }
-                continue;
-            }
-
-            if trimmed.starts_with("```") {
-                if in_code_block {
-                    if trimmed == "```" {
-                        in_code_block = false;
-                        code_block_fence.clear();
-                        output.push_str("```\n");
-                        continue;
-                    }
-                } else {
-                    in_code_block = true;
-                    code_block_fence = "```".to_string();
-                    output.push_str("```");
-                    if let Some(lang) = trimmed.strip_prefix("```") {
-                        let lang = lang.trim();
-                        if !lang.is_empty() {
-                            output.push_str(lang);
-                        }
-                    }
-                    output.push('\n');
-                    continue;
-                }
-            }
-
-            if in_code_block {
-                output.push_str(line);
-                output.push('\n');
-                continue;
-            }
-
-            if trimmed.starts_with("#set document(") {
-                paren_depth = 0;
-                for ch in trimmed.chars() {
-                    match ch {
-                        '(' => paren_depth += 1,
-                        ')' => paren_depth -= 1,
-                        _ => {}
-                    }
-                }
-                if paren_depth > 0 {
-                    in_set_document = true;
-                }
-                continue;
-            }
-
-            if trimmed.starts_with("#set ") || trimmed.starts_with("#let ") {
-                continue;
-            }
-
-            if trimmed.starts_with("#import ") || trimmed.starts_with("#include ") {
-                continue;
-            }
-
-            if trimmed.starts_with("#pagebreak")
-                || trimmed.starts_with("#colbreak")
-                || trimmed.starts_with("#v(")
-                || trimmed.starts_with("#h(")
-            {
-                continue;
-            }
-
-            if trimmed.starts_with("#table(") {
-                let table_content = self.extract_table_content(trimmed, &mut lines);
-                output.push_str(&table_content);
-                output.push('\n');
-                continue;
-            }
-
-            if trimmed.starts_with('=') {
-                let next_char_pos = trimmed.find(|c: char| c != '=');
-                if next_char_pos.is_some() {
-                    let heading_level = trimmed.chars().take_while(|&c| c == '=').count();
-                    let heading_text = trimmed[heading_level..].trim();
-
-                    output.push_str(heading_text);
-                    let _ = heading_level;
-                    output.push('\n');
-                    continue;
-                }
-            }
-
-            if (trimmed.starts_with('+') || trimmed.starts_with('-'))
-                && trimmed.len() > 1
-                && trimmed.chars().nth(1).is_some_and(|c| !c.is_alphanumeric())
-            {
-                output.push_str("- ");
-                output.push_str(trimmed[1..].trim());
-                output.push('\n');
-                continue;
-            }
-
-            if trimmed.starts_with('#')
-                && !trimmed.starts_with("#set")
-                && !trimmed.starts_with("#let")
-                && !trimmed.starts_with("#import")
-                && !trimmed.starts_with("#include")
-            {
-                if trimmed.contains('[')
-                    && trimmed.contains(']')
-                    && let Some(content) = self.extract_text_from_brackets(trimmed)
-                {
-                    let processed = self.process_line(&content);
-                    if !processed.is_empty() {
-                        output.push_str(&processed);
-                        output.push('\n');
-                    }
-                }
-                continue;
-            }
-
-            if !trimmed.is_empty() {
-                let processed = self.process_line(trimmed);
-                if !processed.is_empty() {
-                    output.push_str(&processed);
-                    output.push('\n');
-                }
-            } else {
-                output.push('\n');
-            }
-        }
-
-        output
-    }
-
-    /// Extract content from #table() function calls
-    fn extract_table_content<'a, I>(&self, first_line: &str, lines: &mut std::iter::Peekable<I>) -> String
-    where
-        I: Iterator<Item = &'a str>,
-    {
-        let mut content = first_line.to_string();
-        let mut bracket_depth = 0;
-        let mut paren_depth = 0;
-
-        for ch in first_line.chars() {
-            match ch {
-                '(' => paren_depth += 1,
-                ')' => paren_depth -= 1,
-                '[' => bracket_depth += 1,
-                ']' => bracket_depth -= 1,
-                _ => {}
-            }
-        }
-
-        while paren_depth > 0 || bracket_depth > 0 {
-            if let Some(next_line) = lines.next() {
-                content.push('\n');
-                content.push_str(next_line);
-                for ch in next_line.chars() {
-                    match ch {
-                        '(' => paren_depth += 1,
-                        ')' => paren_depth -= 1,
-                        '[' => bracket_depth += 1,
-                        ']' => bracket_depth -= 1,
-                        _ => {}
-                    }
-                }
-            } else {
-                break;
-            }
-        }
-
-        let num_cols = COLUMNS_RE
-            .captures(&content)
-            .and_then(|caps| caps.get(1))
-            .and_then(|m| m.as_str().parse::<usize>().ok())
-            .unwrap_or(0);
-
-        let mut cells: Vec<String> = Vec::new();
-        let mut in_bracket = false;
-        let mut cell = String::new();
-        for ch in content.chars() {
-            match ch {
-                '[' => {
-                    in_bracket = true;
-                    cell.clear();
-                }
-                ']' if in_bracket => {
-                    let trimmed = cell.trim().to_string();
-                    cells.push(trimmed);
-                    in_bracket = false;
-                    cell.clear();
-                }
-                _ if in_bracket => {
-                    cell.push(ch);
-                }
-                _ => {}
-            }
-        }
-
-        let mut table_content = String::new();
-        if num_cols > 0 && !cells.is_empty() {
-            for (i, cell_text) in cells.iter().enumerate() {
-                if i > 0 && i % num_cols == 0 {
-                    table_content.push('\n');
-                }
-                if i % num_cols > 0 {
-                    table_content.push('\t');
-                }
-                table_content.push_str(cell_text);
-            }
-        } else {
-            table_content = cells.join(" | ");
-        }
-
-        table_content
-    }
-
-    fn process_line(&self, line: &str) -> String {
-        let mut result = String::new();
-        let mut chars = line.chars().peekable();
-
-        while let Some(ch) = chars.next() {
-            match ch {
-                '`' => {
-                    result.push('`');
-                    for c in chars.by_ref() {
-                        result.push(c);
-                        if c == '`' {
-                            break;
-                        }
-                    }
-                }
-                '$' => {
-                    result.push('$');
-                    for c in chars.by_ref() {
-                        result.push(c);
-                        if c == '$' {
-                            break;
-                        }
-                    }
-                }
-                '*' => {
-                    result.push('*');
-                    for c in chars.by_ref() {
-                        result.push(c);
-                        if c == '*' {
-                            break;
-                        }
-                    }
-                }
-                '_' => {
-                    result.push('_');
-                    for c in chars.by_ref() {
-                        result.push(c);
-                        if c == '_' {
-                            break;
-                        }
-                    }
-                }
-                '#' => {
-                    result.push(ch);
-                }
-                _ => {
-                    result.push(ch);
-                }
-            }
-        }
-
-        self.extract_link_text(&result)
-    }
-
-    fn extract_link_text(&self, line: &str) -> String {
-        INLINE_LINK_RE
-            .replace_all(line, |caps: &regex::Captures| {
-                let text = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-                text.to_string()
-            })
-            .to_string()
-    }
-
-    fn extract_text_from_brackets(&self, line: &str) -> Option<String> {
-        if let Some(start) = line.find('[')
-            && let Some(end) = line.rfind(']')
-            && end > start
-        {
-            let text = &line[start + 1..end];
-            return Some(text.to_string());
-        }
-        None
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn build(content: &str) -> InternalDocument {
+        let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+        TypstExtractor::build_internal_document(content, &mut budget).expect("content within limits")
+    }
+
+    #[test]
+    fn should_report_the_document_date_as_rfc3339() {
+        let metadata = TypstExtractor::extract_metadata(r#"#set document(date: "2024-03-05")"#);
+
+        assert_eq!(metadata.created_at.as_deref(), Some("2024-03-05T00:00:00Z"));
+    }
+
+    /// The element texts of the document built from `content`, one per line.
+    fn document_text(content: &str) -> String {
+        let document = build(content);
+        let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
+        texts.join("\n")
+    }
+
     /// Collect the text of every formula element, in document order.
     #[cfg(test)]
     fn typst_formulas(content: &str) -> Vec<String> {
         use crate::types::internal::ElementKind;
-        let doc = TypstExtractor::build_internal_document(content);
+        let doc = build(content);
         doc.elements
             .iter()
             .filter(|e| matches!(e.kind, ElementKind::Formula))
@@ -1484,7 +1229,7 @@ mod tests {
         Some text
         "#;
 
-        let (_, metadata) = TypstExtractor::extract_from_typst(content);
+        let metadata = TypstExtractor::extract_metadata(content);
 
         assert!(metadata.title.is_some(), "Title should be extracted");
         assert_eq!(metadata.title.as_deref(), Some("Test Document"));
@@ -1501,7 +1246,7 @@ Content
 More content
 "#;
 
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let output = document_text(content);
 
         assert!(output.contains("Level 1"));
         assert!(output.contains("Level 2"));
@@ -1509,7 +1254,7 @@ More content
 
     #[test]
     fn should_render_heading_text_without_typst_markers() {
-        let document = TypstExtractor::build_internal_document("= Level 1\n\nBody\n\n== Level 2\n");
+        let document = build("= Level 1\n\nBody\n\n== Level 2\n");
 
         let markdown = crate::rendering::render_markdown(&document);
 
@@ -1520,7 +1265,7 @@ More content
     fn test_extract_formatting() {
         let content = r#"Some *bold* and _italic_ text with `code`."#;
 
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let output = document_text(content);
 
         assert!(output.contains("*bold*") || output.contains("bold"));
         assert!(output.contains("_italic_") || output.contains("italic"));
@@ -1538,18 +1283,22 @@ def hello():
 
 Done."#;
 
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let document = build(content);
+        let code: Vec<&str> = document
+            .elements
+            .iter()
+            .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Code))
+            .map(|element| element.text.as_str())
+            .collect();
 
-        assert!(output.contains("```python"));
-        assert!(output.contains("def hello"));
-        assert!(output.contains("print"));
+        assert_eq!(code, ["def hello():\n    print(\"world\")"]);
     }
 
     #[test]
     fn test_extract_links() {
         let content = r#"Visit #link("https://example.com")[example site] for info."#;
 
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let output = document_text(content);
 
         assert!(
             output.contains("example.com")
@@ -1566,7 +1315,7 @@ Done."#;
 + Second item
 + Third item"#;
 
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let output = document_text(content);
 
         assert!(output.contains("First item"));
         assert!(output.contains("Second item"));
@@ -1583,9 +1332,10 @@ Done."#;
   [Alice], [30],
 )"#;
 
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let document = build(content);
 
-        assert!(output.contains("TABLE:") || output.contains("Name") || output.contains("Alice"));
+        assert_eq!(document.tables.len(), 1);
+        assert_eq!(document.tables[0].cells, vec![vec!["Name", "Age"], vec!["Alice", "30"]]);
     }
 
     #[test]
@@ -1595,7 +1345,7 @@ Done."#;
   [Alice], [30],
   [Bob], [40],
 )"#;
-        let document = TypstExtractor::build_internal_document(content);
+        let document = build(content);
 
         assert_eq!(document.tables.len(), 1);
         assert_eq!(
@@ -1623,7 +1373,7 @@ Done."#;
   )],
   kind: table,
 )"#;
-        let document = TypstExtractor::build_internal_document(content);
+        let document = build(content);
 
         assert_eq!(
             document.tables[0].cells,
@@ -1652,7 +1402,7 @@ Done."#;
   ),
   [Alice], [30],
 )"#;
-        let document = TypstExtractor::build_internal_document(content);
+        let document = build(content);
 
         assert_eq!(
             document.tables[0].cells,
@@ -1679,7 +1429,7 @@ Done."#;
   [table.header()], [value],
   [Alice], [30],
 )"#;
-        let document = TypstExtractor::build_internal_document(content);
+        let document = build(content);
 
         assert_eq!(document.tables[0].columns, None);
         assert_eq!(
@@ -1696,7 +1446,7 @@ Done."#;
   /* table.header() */
   [Alice], [30],
 )"#;
-        let document = TypstExtractor::build_internal_document(content);
+        let document = build(content);
 
         assert_eq!(document.tables[0].columns, None);
         assert_eq!(
@@ -1712,7 +1462,7 @@ Done."#;
   mytable.header(),
   [Alice], [30],
 )"#;
-        let document = TypstExtractor::build_internal_document(content);
+        let document = build(content);
 
         assert_eq!(document.tables[0].columns, None);
     }
@@ -1726,7 +1476,7 @@ Done."#;
   ),
   [Alice], [30],
 )"#;
-        let document = TypstExtractor::build_internal_document(content);
+        let document = build(content);
 
         assert_eq!(
             document.tables[0].columns,
@@ -1747,7 +1497,7 @@ Done."#;
     [Name], [Age],
   ),
 )"#;
-        let document = TypstExtractor::build_internal_document(content);
+        let document = build(content);
 
         assert_eq!(
             document.tables[0].cells,
@@ -1773,9 +1523,8 @@ Done."#;
 Display:
 $ a^2 + b^2 = c^2 $"#;
 
-        let (output, _) = TypstExtractor::extract_from_typst(content);
-
-        assert!(output.contains("$") && output.contains("mc"));
+        assert!(document_text(content).contains("mc"));
+        assert_eq!(typst_formulas(content), vec!["a^2 + b^2 = c^2"]);
     }
 
     #[test]
@@ -1790,7 +1539,7 @@ $ a^2 + b^2 = c^2 $"#;
 
         Content here."#;
 
-        let (_, metadata) = TypstExtractor::extract_from_typst(content);
+        let metadata = TypstExtractor::extract_metadata(content);
 
         assert_eq!(
             metadata.title.as_deref(),
@@ -1820,7 +1569,7 @@ $ a^2 + b^2 = c^2 $"#;
 = Heading
 Actual content"#;
 
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let output = document_text(content);
 
         assert!(!output.contains("#set"));
         assert!(!output.contains("#let"));
@@ -1834,7 +1583,7 @@ Actual content"#;
     fn test_combined_formatting() {
         let content = r#"This is *bold with _nested italic_* and more."#;
 
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let output = document_text(content);
 
         assert!(output.contains("*") || output.contains("_") || (output.contains("bold") && output.contains("italic")));
     }
@@ -1842,7 +1591,7 @@ Actual content"#;
     #[test]
     fn test_cjk_with_inline_formatting() {
         let content = "これは*太字*テスト";
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let output = document_text(content);
         assert!(output.contains("太字"), "Bold content should be present");
         assert!(output.contains("これは"), "Leading CJK text preserved");
         assert!(output.contains("テスト"), "Trailing CJK text preserved");
@@ -1851,7 +1600,7 @@ Actual content"#;
     #[test]
     fn test_emoji_with_inline_formatting() {
         let content = "Hello 🎉 *bold* world 🌍";
-        let (output, _) = TypstExtractor::extract_from_typst(content);
+        let output = document_text(content);
         assert!(output.contains("🎉"), "Emoji preserved");
         assert!(output.contains("bold"), "Bold content present");
         assert!(output.contains("🌍"), "Trailing emoji preserved");
@@ -1871,7 +1620,7 @@ Actual content"#;
     #[test]
     fn should_warn_when_typst_include_is_skipped() {
         let content = "#include \"chapter1.typ\"\n\n= Heading\nBody text";
-        let doc = TypstExtractor::build_internal_document(content);
+        let doc = build(content);
 
         let warnings = typst_warnings(&doc);
         assert_eq!(
@@ -1890,7 +1639,7 @@ Actual content"#;
     #[test]
     fn should_not_warn_for_typst_import() {
         let content = "#import \"@preview/foo:1.0\"\n\n= Heading\nBody text";
-        let doc = TypstExtractor::build_internal_document(content);
+        let doc = build(content);
 
         assert!(
             typst_warnings(&doc).is_empty(),
@@ -1902,7 +1651,7 @@ Actual content"#;
     /// The text of every paragraph, in document order.
     fn typst_paragraphs(content: &str) -> Vec<String> {
         use crate::types::internal::ElementKind;
-        TypstExtractor::build_internal_document(content)
+        build(content)
             .elements
             .iter()
             .filter(|e| matches!(e.kind, ElementKind::Paragraph))
@@ -2056,5 +1805,19 @@ Actual content"#;
         let warnings: Vec<_> = doc.processing_warnings.iter().filter(|w| w.source == "typst").collect();
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].message.contains("not valid UTF-8"), "{warnings:?}");
+    }
+
+    #[test]
+    fn should_keep_underscores_and_asterisks_inside_words() {
+        assert_eq!(
+            typst_paragraphs("Set max_retry_count, 2*3*4 and $a_1 b_2$ at https://x.org/a_b_c or http://x.org/_d_."),
+            ["Set max_retry_count, 2*3*4 and $a_1 b_2$ at https://x.org/a_b_c or http://x.org/_d_."]
+        );
+        assert_eq!(
+            typst_paragraphs("*bold_name* and _see https://x.org/a_ now."),
+            ["bold_name and see https://x.org/a now."]
+        );
+        let unfinished = "*a ".to_string() + &"b_c ".repeat(20_000) + "_d";
+        assert_eq!(typst_paragraphs(&unfinished), [unfinished.clone()]);
     }
 }

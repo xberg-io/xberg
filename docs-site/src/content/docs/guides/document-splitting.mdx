@@ -59,7 +59,7 @@ pub struct SplitSegment {
 
 The `document` is a normal `ExtractedDocument` scoped to its pages:
 
-- `content` is reassembled from the segment's pages (blank pages skipped), not copied from the whole document.
+- `content` is the matching slice of the document rendering when chunking is enabled and every page with text can be placed in it. Otherwise it is joined from the segment's pages (blank pages skipped). In both cases chunk offsets and `metadata.pages.boundaries` index the segment `content`.
 - `tables`, `images`, and `pages` are filtered to those falling in `page_range`, with original page numbers preserved.
 - `counts` (`DocumentCounts { pages, tables, images }`) and `metadata.pages.total_count` are recomputed for the segment.
 

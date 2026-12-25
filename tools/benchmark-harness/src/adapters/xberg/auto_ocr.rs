@@ -134,7 +134,6 @@ pub(super) fn auto_ocr_args(
             );
             args.extend([
                 "--ocr".to_string(),
-                "true".to_string(),
                 "--ocr-backend".to_string(),
                 "paddle-ocr".to_string(),
             ]);

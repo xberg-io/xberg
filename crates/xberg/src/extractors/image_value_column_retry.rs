@@ -7,7 +7,7 @@
 //! Text columns that row-align with the amount rows are table columns, not prose, and do not
 //! block the re-read.
 
-use super::merge_primary_warnings_into_selected;
+use super::{merge_primary_warnings_into_selected, optional_read_failed};
 use crate::cancellation::{CancellationToken, check_cancelled};
 use crate::core::config::OcrConfig;
 use crate::plugins::OcrBackend;
@@ -230,7 +230,7 @@ pub(super) async fn retry(
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
-    if !should_reread(&text_blocks(&primary)) {
+    if !should_reread(&text_blocks(&primary)) || !effective.admit_optional_read() {
         return Ok(primary);
     }
     check_cancelled(cancel)?;
@@ -247,9 +247,9 @@ pub(super) async fn retry(
         Ok(_) => Ok(primary),
         Err(error @ crate::XbergError::Cancelled) => Err(error),
         Err(error) => {
-            #[cfg(feature = "tokio-runtime")]
-            crate::core::extractor::cacheability::invalidate_current();
             tracing::warn!(%error, "single-column OCR re-read failed");
+            let mut primary = primary;
+            optional_read_failed(&mut primary.processing_warnings, "value column", &error);
             Ok(primary)
         }
     }
@@ -727,6 +727,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_warn_about_an_optional_retry_of_the_value_column_that_fails() {
+        let backend = Arc::new(RereadBackend {
+            reread: Reread::Failed,
+            calls: Mutex::new(Vec::new()),
+            cancel_during: None,
+        });
+        let erased: Arc<dyn OcrBackend> = backend;
+        let selected = retry(
+            &erased,
+            Arc::new(Vec::new()),
+            &OcrConfig::default(),
+            None,
+            primary_document(),
+        )
+        .await
+        .expect("a failed reread keeps the primary read");
+        let warnings: Vec<&str> = selected
+            .processing_warnings
+            .iter()
+            .map(|warning| warning.message.as_ref())
+            .collect();
+        assert_eq!(
+            warnings,
+            ["Optional OCR retry (value column) failed (other); kept the first read."]
+        );
+    }
+
+    #[tokio::test]
     async fn should_invalidate_the_result_cache_after_a_failed_reread() {
         use crate::core::extractor::cacheability;
 
@@ -834,6 +862,7 @@ mod tests {
             let config = config.clone();
             async move {
                 process_whole_image_ocr_with_sparse_retry(
+                    crate::plugins::set::default_plugin_set(),
                     &backend,
                     Arc::new(vec![1]),
                     &config,
@@ -864,6 +893,7 @@ mod tests {
             let backend = backend.clone();
             async move {
                 process_whole_image_ocr_with_sparse_retry(
+                    crate::plugins::set::default_plugin_set(),
                     &backend,
                     Arc::new(vec![1]),
                     &original,
@@ -947,16 +977,14 @@ mod tests {
             let original = OcrConfig {
                 tessdata_path: Some(tessdata.path().to_path_buf()),
                 language: vec!["eng".to_string()],
-                tesseract_config: Some(crate::types::TesseractConfig {
-                    language: vec!["eng".to_string()],
-                    use_cache: false,
-                    ..Default::default()
-                }),
+                tesseract_config: Some(crate::types::TesseractConfig::default()),
+                backend_options: Some(serde_json::json!({ "use_cache": false })),
                 ..Default::default()
             };
             let mut effective = original.clone();
             enable_image_ocr_elements(&mut effective, true);
             process_whole_image_ocr_with_sparse_retry(
+                crate::plugins::set::default_plugin_set(),
                 &backend,
                 Arc::new(page.to_vec()),
                 &original,

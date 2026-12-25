@@ -1,20 +1,17 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
 
-use image::ImageBuffer;
 use imageproc::geometric_transformations::Projection;
-#[cfg(feature = "ort")]
-use ort::session::builder::SessionBuilder;
 use tracing;
 
 use crate::{
     angle_net::AngleNet,
     base_net::BaseNet,
-    crnn_net::CrnnNet,
+    crnn_net::{CrnnNet, MAX_RECOGNITION_WIDTH},
     db_net::DbNet,
     ocr_error::OcrError,
     ocr_result::{
-        Angle, DetailedOcrResult, DetailedTextBlock, DetailedTextLine, OcrResult, Point, RecognizedWord, TextBlock,
-        TextBox, WordBlock,
+        Angle, DetailedOcrResult, DetailedTextBlock, DetailedTextLine, Point, RecognizedWord, TextBlock, TextBox,
+        WordBlock,
     },
     ocr_utils::OcrUtils,
     scale_param::ScaleParam,
@@ -30,19 +27,8 @@ struct CropProjectionMetadata {
     vertical_rotation_applied: bool,
 }
 
-/// Text boxes, their cropped images, and the projection metadata for each crop, in the order
-/// detection produced them. Named so the detection helper's signature stays readable. ~keep
-type DetectedRegions = (Vec<TextBox>, Vec<image::RgbImage>, Vec<Option<CropProjectionMetadata>>);
-
-/// Crops in recognition order, paired with the pre-rotation copy of every crop the angle
-/// classifier turned, keyed by its index. ~keep
-type RotatedRegions = (
-    Vec<image::RgbImage>,
-    HashMap<usize, ImageBuffer<image::Rgb<u8>, Vec<u8>>>,
-);
-
 impl CropProjectionMetadata {
-    fn new(box_points: &[Point], cropped_image: &image::RgbImage) -> Option<Self> {
+    fn new(box_points: &[Point], cropped_dimensions: (u32, u32)) -> Option<Self> {
         let points = box_points.get(..4)?;
         let edge_length = |first: Point, second: Point| {
             let dx = first.x as f32 - second.x as f32;
@@ -55,9 +41,9 @@ impl CropProjectionMetadata {
             return None;
         }
 
-        let vertical_rotation_applied = if cropped_image.dimensions() == (crop_width, crop_height) {
+        let vertical_rotation_applied = if cropped_dimensions == (crop_width, crop_height) {
             false
-        } else if cropped_image.dimensions() == (crop_height, crop_width) {
+        } else if cropped_dimensions == (crop_height, crop_width) {
             true
         } else {
             return None;
@@ -101,22 +87,42 @@ struct PageGeometry {
     dimensions: (u32, u32),
 }
 
-/// Detection, classification and recognition options threaded through one detection pass.
-/// Grouped so the private `detect_base_detailed`/`detect_once_detailed` helpers stay under the
-/// workspace parameter-count limit; the public `detect*` methods below keep their existing
-/// individual-argument signatures unchanged. ~keep
-#[derive(Debug, Clone, Copy)]
-struct DetectionOptions {
-    padding: u32,
-    box_score_thresh: f32,
-    box_thresh: f32,
-    un_clip_ratio: f32,
-    do_angle: bool,
-    most_angle: bool,
-    angle_rollback: bool,
-    angle_rollback_threshold: f32,
-    cls_thresh: f32,
-    rec_batch_size: u32,
+/// Options for one [`PaddleOcrEngine::detect_detailed`] pass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct DetectOptions {
+    /// White border added on every side before detection.
+    pub padding: u32,
+    /// Longest side the page is scaled down to before padding; `0` keeps the source size.
+    pub max_side_len: u32,
+    /// Minimum mean score of a detected region.
+    pub box_score_thresh: f32,
+    /// Binarization threshold of the detection probability map.
+    pub box_thresh: f32,
+    /// How far a detected region is expanded.
+    pub un_clip_ratio: f32,
+    /// Whether to run the textline-orientation classifier.
+    pub do_angle: bool,
+    /// Whether to apply the most common orientation to every region.
+    pub most_angle: bool,
+    /// Crops per recognition batch.
+    pub rec_batch_size: u32,
+}
+
+impl DetectOptions {
+    /// Options with orientation classification off and a recognition batch size of 6.
+    pub fn new(padding: u32, max_side_len: u32, box_score_thresh: f32, box_thresh: f32, un_clip_ratio: f32) -> Self {
+        Self {
+            padding,
+            max_side_len,
+            box_score_thresh,
+            box_thresh,
+            un_clip_ratio,
+            do_angle: false,
+            most_angle: false,
+            rec_batch_size: 6,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -145,13 +151,21 @@ impl PaddleOcrEngine {
     #[doc(hidden)]
     pub fn recognize_source_crop(&self, image: &image::RgbImage) -> Result<String, OcrError> {
         const HEIGHT: u32 = 48;
-        let width = image.width().saturating_mul(HEIGHT) / image.height().max(1);
-        let resized = image::imageops::resize(image, width.max(1), HEIGHT, image::imageops::FilterType::Triangle);
+        if image.width() == 0 || image.height() == 0 {
+            return Ok(String::new());
+        }
+        let width = (image.width().saturating_mul(HEIGHT) / image.height()).clamp(1, MAX_RECOGNITION_WIDTH);
+        let resized = image::imageops::resize(image, width, HEIGHT, image::imageops::FilterType::Triangle);
         self.crnn_net
-            .get_text_lines(&[resized], &HashMap::new(), 0.0, 1)
+            .get_text_lines(&[resized], 1)
             .map(|mut lines| lines.pop().map_or_else(String::new, |line| line.text))
     }
 
+    /// Load all three models on the default backend, reading the CTC dictionary from the
+    /// recognition model's metadata.
+    ///
+    /// The other loaders take a dictionary file, so a model that only embeds its dictionary
+    /// needs this one.
     pub fn init_models(
         &mut self,
         det_path: &str,
@@ -165,31 +179,13 @@ impl PaddleOcrEngine {
         Ok(())
     }
 
-    pub fn init_models_with_dict(
-        &mut self,
-        det_path: &str,
-        cls_path: &str,
-        rec_path: &str,
-        dict_path: &str,
-        num_thread: usize,
-    ) -> Result<(), OcrError> {
-        self.init_models_with_dict_on(
-            crate::inference::default_backend(),
-            det_path,
-            cls_path,
-            rec_path,
-            dict_path,
-            num_thread,
-        )
-    }
-
     /// Initialize all three models on an explicitly chosen inference backend.
     ///
     /// [`crate::inference::default_backend`] resolves at compile time and prefers `ort`
     /// whenever the `ort` feature is on. A build that compiles both engines — the native
-    /// cross-engine parity configuration — therefore cannot reach `tract` through
-    /// [`Self::init_models_with_dict`]; it would silently construct an `ort` engine. Callers
-    /// that mean a specific engine must say so here.
+    /// cross-engine parity configuration — therefore cannot reach `tract` through the default
+    /// backend; it would silently construct an `ort` engine. Callers that mean a specific
+    /// engine must say so here.
     ///
     /// Detection needs no shape configuration on either engine: `DbNet` builds whatever plan
     /// the chosen backend needs for the extent each page resizes to (see
@@ -206,90 +202,32 @@ impl PaddleOcrEngine {
         self.init_models_with_optional_classifier_on(backend, det_path, Some(cls_path), rec_path, dict_path, num_thread)
     }
 
-    #[cfg(feature = "ort")]
-    pub fn init_models_custom(
-        &mut self,
-        det_path: &str,
-        cls_path: &str,
-        rec_path: &str,
-        builder_fn: fn(SessionBuilder) -> Result<SessionBuilder, ort::Error>,
-    ) -> Result<(), OcrError> {
-        self.db_net.init_model_with_ort_builder(det_path, 0, Some(builder_fn))?;
-        self.angle_net
-            .init_model_with_ort_builder(cls_path, 0, Some(builder_fn))?;
-        self.crnn_net
-            .init_model_with_ort_builder(rec_path, 0, Some(builder_fn))?;
-        Ok(())
-    }
+    const DEFAULT_CLS_THRESH: f32 = 0.9;
 
-    /// Initialize models with dictionary file and custom session builder.
+    /// Detect and recognize the text on a page, retaining word-level recognition geometry.
     ///
-    /// Combines `init_models_with_dict` and `init_models_custom`: loads the
-    /// dictionary for the recognition model while applying a custom ORT
-    /// session builder (e.g. for GPU execution providers).
-    #[cfg(feature = "ort")]
-    pub fn init_models_with_dict_custom(
-        &mut self,
-        det_path: &str,
-        cls_path: &str,
-        rec_path: &str,
-        dict_path: &str,
-        num_thread: usize,
-        builder_fn: Option<fn(SessionBuilder) -> Result<SessionBuilder, ort::Error>>,
-    ) -> Result<(), OcrError> {
-        self.init_models_with_optional_classifier_custom(
-            det_path,
-            Some(cls_path),
-            rec_path,
-            dict_path,
-            num_thread,
-            builder_fn,
-        )
-    }
-
-    pub fn init_models_from_memory(
-        &mut self,
-        det_bytes: &[u8],
-        cls_bytes: &[u8],
-        rec_bytes: &[u8],
-        num_thread: usize,
-    ) -> Result<(), OcrError> {
-        self.db_net.init_model_from_memory(det_bytes, num_thread)?;
-        self.angle_net.init_model_from_memory(cls_bytes, num_thread)?;
-        self.crnn_net.init_model_from_memory(rec_bytes, num_thread)?;
-        Ok(())
-    }
-
-    #[cfg(feature = "ort")]
-    pub fn init_models_from_memory_custom(
-        &mut self,
-        det_bytes: &[u8],
-        cls_bytes: &[u8],
-        rec_bytes: &[u8],
-        builder_fn: fn(SessionBuilder) -> Result<SessionBuilder, ort::Error>,
-    ) -> Result<(), OcrError> {
-        self.db_net
-            .init_model_from_memory_with_ort_builder(det_bytes, 0, Some(builder_fn))?;
-        self.angle_net
-            .init_model_from_memory_with_ort_builder(cls_bytes, 0, Some(builder_fn))?;
-        self.crnn_net
-            .init_model_from_memory_with_ort_builder(rec_bytes, 0, Some(builder_fn))?;
-        Ok(())
-    }
-
-    fn detect_base_detailed(
+    /// Convert the result into [`crate::ocr_result::OcrResult`] when word geometry is not needed.
+    ///
+    /// `should_stop` is asked before detection and before each classifier and recognition batch;
+    /// once it returns `true` the read ends with [`OcrError::Cancelled`]. A page with more than
+    /// 1000 regions keeps the highest-scoring ones and counts the rest in
+    /// [`DetailedOcrResult::omitted_regions`].
+    pub fn detect_detailed(
         &self,
         img_src: &image::RgbImage,
-        max_side_len: u32,
-        options: DetectionOptions,
+        options: &DetectOptions,
+        should_stop: &dyn Fn() -> bool,
     ) -> Result<DetailedOcrResult, OcrError> {
+        if should_stop() {
+            return Err(OcrError::Cancelled);
+        }
+        let max_side_len = options.max_side_len;
         tracing::debug!(
             width = img_src.width(),
             height = img_src.height(),
             padding = options.padding,
             max_side_len = max_side_len,
             do_angle = options.do_angle,
-            angle_rollback = options.angle_rollback,
             "PaddleOCR: starting detection"
         );
 
@@ -311,235 +249,7 @@ impl PaddleOcrEngine {
             "PaddleOCR: image resized"
         );
 
-        self.detect_once_detailed(&padding_src, &scale, options)
-    }
-
-    /// Detect text in image
-    ///
-    /// # Arguments
-    ///
-    /// - `img_src` - Input image
-    /// - `padding` - Padding width added during image transformation (improves detection)
-    /// - `max_side_len` - Maximum side length after transformation (larger images will be scaled down)
-    /// - `box_score_thresh` - Score threshold for text region detection
-    /// - `box_thresh` - Box threshold
-    /// - `un_clip_ratio` - Unclip ratio
-    /// - `do_angle` - Whether to perform angle detection
-    /// - `most_angle` - Use most common angle for all text regions
-    const DEFAULT_CLS_THRESH: f32 = 0.9;
-    const DEFAULT_REC_BATCH_SIZE: u32 = 6;
-
-    pub fn detect(
-        &self,
-        img_src: &image::RgbImage,
-        padding: u32,
-        max_side_len: u32,
-        box_score_thresh: f32,
-        box_thresh: f32,
-        un_clip_ratio: f32,
-        do_angle: bool,
-        most_angle: bool,
-    ) -> Result<OcrResult, OcrError> {
-        self.detect_detailed(
-            img_src,
-            padding,
-            max_side_len,
-            box_score_thresh,
-            box_thresh,
-            un_clip_ratio,
-            do_angle,
-            most_angle,
-        )
-        .map(Into::into)
-    }
-
-    /// Detect text and retain word-level recognition geometry.
-    pub fn detect_detailed(
-        &self,
-        img_src: &image::RgbImage,
-        padding: u32,
-        max_side_len: u32,
-        box_score_thresh: f32,
-        box_thresh: f32,
-        un_clip_ratio: f32,
-        do_angle: bool,
-        most_angle: bool,
-    ) -> Result<DetailedOcrResult, OcrError> {
-        self.detect_base_detailed(
-            img_src,
-            max_side_len,
-            DetectionOptions {
-                padding,
-                box_score_thresh,
-                box_thresh,
-                un_clip_ratio,
-                do_angle,
-                most_angle,
-                angle_rollback: false,
-                angle_rollback_threshold: 0.0,
-                cls_thresh: Self::DEFAULT_CLS_THRESH,
-                rec_batch_size: Self::DEFAULT_REC_BATCH_SIZE,
-            },
-        )
-    }
-
-    /// Detect text with a configurable recognition batch size.
-    #[allow(clippy::too_many_arguments)]
-    pub fn detect_with_rec_batch_size(
-        &self,
-        img_src: &image::RgbImage,
-        padding: u32,
-        max_side_len: u32,
-        box_score_thresh: f32,
-        box_thresh: f32,
-        un_clip_ratio: f32,
-        do_angle: bool,
-        most_angle: bool,
-        rec_batch_size: u32,
-    ) -> Result<OcrResult, OcrError> {
-        self.detect_detailed_with_rec_batch_size(
-            img_src,
-            padding,
-            max_side_len,
-            box_score_thresh,
-            box_thresh,
-            un_clip_ratio,
-            do_angle,
-            most_angle,
-            rec_batch_size,
-        )
-        .map(Into::into)
-    }
-
-    /// Detect text with detailed word geometry and a configurable recognition batch size.
-    #[allow(clippy::too_many_arguments)]
-    pub fn detect_detailed_with_rec_batch_size(
-        &self,
-        img_src: &image::RgbImage,
-        padding: u32,
-        max_side_len: u32,
-        box_score_thresh: f32,
-        box_thresh: f32,
-        un_clip_ratio: f32,
-        do_angle: bool,
-        most_angle: bool,
-        rec_batch_size: u32,
-    ) -> Result<DetailedOcrResult, OcrError> {
-        self.detect_base_detailed(
-            img_src,
-            max_side_len,
-            DetectionOptions {
-                padding,
-                box_score_thresh,
-                box_thresh,
-                un_clip_ratio,
-                do_angle,
-                most_angle,
-                angle_rollback: false,
-                angle_rollback_threshold: 0.0,
-                cls_thresh: Self::DEFAULT_CLS_THRESH,
-                rec_batch_size,
-            },
-        )
-    }
-
-    /// Detect text with angle rollback support
-    ///
-    /// When `do_angle` is true, if the image was angle-corrected but recognition
-    /// result is poor, the angle correction will be reverted.
-    ///
-    /// # Arguments
-    ///
-    /// - `img_src` - Input image
-    /// - `padding` - Padding width added during image transformation
-    /// - `max_side_len` - Maximum side length after transformation
-    /// - `box_score_thresh` - Score threshold for text region detection
-    /// - `box_thresh` - Box threshold
-    /// - `un_clip_ratio` - Unclip ratio
-    /// - `do_angle` - Whether to perform angle detection
-    /// - `most_angle` - Use most common angle
-    /// - `angle_rollback_threshold` - If text score is below this value (or NaN), angle correction is reverted
-    pub fn detect_angle_rollback(
-        &self,
-        img_src: &image::RgbImage,
-        padding: u32,
-        max_side_len: u32,
-        box_score_thresh: f32,
-        box_thresh: f32,
-        un_clip_ratio: f32,
-        do_angle: bool,
-        most_angle: bool,
-        angle_rollback_threshold: f32,
-    ) -> Result<OcrResult, OcrError> {
-        self.detect_detailed_angle_rollback(
-            img_src,
-            padding,
-            max_side_len,
-            box_score_thresh,
-            box_thresh,
-            un_clip_ratio,
-            do_angle,
-            most_angle,
-            angle_rollback_threshold,
-        )
-        .map(Into::into)
-    }
-
-    /// Detect detailed word geometry with angle rollback support.
-    #[allow(clippy::too_many_arguments)]
-    pub fn detect_detailed_angle_rollback(
-        &self,
-        img_src: &image::RgbImage,
-        padding: u32,
-        max_side_len: u32,
-        box_score_thresh: f32,
-        box_thresh: f32,
-        un_clip_ratio: f32,
-        do_angle: bool,
-        most_angle: bool,
-        angle_rollback_threshold: f32,
-    ) -> Result<DetailedOcrResult, OcrError> {
-        self.detect_base_detailed(
-            img_src,
-            max_side_len,
-            DetectionOptions {
-                padding,
-                box_score_thresh,
-                box_thresh,
-                un_clip_ratio,
-                do_angle,
-                most_angle,
-                angle_rollback: true,
-                angle_rollback_threshold,
-                cls_thresh: Self::DEFAULT_CLS_THRESH,
-                rec_batch_size: Self::DEFAULT_REC_BATCH_SIZE,
-            },
-        )
-    }
-
-    pub fn detect_from_path(
-        &self,
-        img_path: &str,
-        padding: u32,
-        max_side_len: u32,
-        box_score_thresh: f32,
-        box_thresh: f32,
-        un_clip_ratio: f32,
-        do_angle: bool,
-        most_angle: bool,
-    ) -> Result<OcrResult, OcrError> {
-        let img_src = image::open(img_path)?.to_rgb8();
-
-        self.detect(
-            &img_src,
-            padding,
-            max_side_len,
-            box_score_thresh,
-            box_thresh,
-            un_clip_ratio,
-            do_angle,
-            most_angle,
-        )
+        self.detect_once_detailed(&padding_src, &scale, options, should_stop)
     }
 
     /// Sort text boxes in reading order: top-to-bottom, left-to-right.
@@ -571,23 +281,24 @@ impl PaddleOcrEngine {
         }
     }
 
-    /// Run DB-net detection, sort boxes into reading order, and precompute each region's crop
-    /// geometry for later word-bound projection. ~keep
-    fn detect_and_project(
+    /// Run DB-net detection and sort the boxes into reading order, also returning how many
+    /// regions the per-page limit dropped. ~keep
+    fn detect_regions(
         &self,
         img_src: &image::RgbImage,
         scale: &ScaleParam,
         box_score_thresh: f32,
         box_thresh: f32,
         un_clip_ratio: f32,
-    ) -> Result<DetectedRegions, OcrError> {
+    ) -> Result<(Vec<TextBox>, usize), OcrError> {
         tracing::debug!("PaddleOCR: running DB-net text detection");
-        let mut text_boxes = self
-            .db_net
-            .get_text_boxes(img_src, scale, box_score_thresh, box_thresh, un_clip_ratio)?;
+        let (mut text_boxes, omitted) =
+            self.db_net
+                .get_limited_text_boxes(img_src, scale, box_score_thresh, box_thresh, un_clip_ratio)?;
 
         tracing::debug!(
             num_boxes = text_boxes.len(),
+            omitted_boxes = omitted,
             min_score = text_boxes.iter().map(|b| b.score).fold(f32::INFINITY, f32::min),
             max_score = text_boxes.iter().map(|b| b.score).fold(f32::NEG_INFINITY, f32::max),
             "PaddleOCR: detection complete"
@@ -595,45 +306,29 @@ impl PaddleOcrEngine {
 
         Self::sort_text_boxes(&mut text_boxes);
 
-        let part_images = OcrUtils::get_part_images(img_src, &text_boxes);
-        let crop_projections = text_boxes
-            .iter()
-            .zip(&part_images)
-            .map(|(text_box, part_image)| CropProjectionMetadata::new(&text_box.points, part_image))
-            .collect::<Vec<_>>();
-
-        Ok((text_boxes, part_images, crop_projections))
+        Ok((text_boxes, omitted))
     }
 
-    fn detect_once_detailed(
+    fn classify_regions(
         &self,
-        img_src: &image::RgbImage,
-        scale: &ScaleParam,
-        options: DetectionOptions,
-    ) -> Result<DetailedOcrResult, OcrError> {
-        let DetectionOptions {
-            padding,
-            box_score_thresh,
-            box_thresh,
-            un_clip_ratio,
-            do_angle,
-            most_angle,
-            angle_rollback,
-            angle_rollback_threshold,
-            cls_thresh,
-            rec_batch_size,
-        } = options;
-
-        let (text_boxes, part_images, crop_projections) =
-            self.detect_and_project(img_src, scale, box_score_thresh, box_thresh, un_clip_ratio)?;
-
+        count: usize,
+        crop: &dyn Fn(usize) -> image::RgbImage,
+        do_angle: bool,
+        most_angle: bool,
+        should_stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<Angle>, OcrError> {
         if do_angle {
-            tracing::debug!(num_regions = part_images.len(), "PaddleOCR: running angle classifier");
+            tracing::debug!(num_regions = count, "PaddleOCR: running angle classifier");
         }
 
-        let angles = self
-            .angle_net
-            .get_angles(&part_images, do_angle, most_angle, cls_thresh)?;
+        let angles = self.angle_net.get_angles_with(
+            count,
+            &|index| Cow::Owned(crop(index)),
+            do_angle,
+            most_angle,
+            Self::DEFAULT_CLS_THRESH,
+            should_stop,
+        )?;
 
         if do_angle {
             let rotated_count = angles.iter().filter(|a| a.index != 0).count();
@@ -643,20 +338,10 @@ impl PaddleOcrEngine {
             );
         }
 
-        let (rotated_images, angle_rollback_records) =
-            Self::rotate_for_recognition(&angles, part_images, angle_rollback);
+        Ok(angles)
+    }
 
-        tracing::debug!(
-            num_regions = rotated_images.len(),
-            "PaddleOCR: running CRNN text recognition"
-        );
-        let (text_lines, rollback_applied) = self.recognize_detailed_with_rollbacks(
-            &rotated_images,
-            &angle_rollback_records,
-            angle_rollback_threshold,
-            rec_batch_size,
-        )?;
-
+    fn log_recognition(text_lines: &[DetailedTextLine]) {
         if text_lines.is_empty() {
             tracing::warn!("PaddleOCR: no text recognized");
         } else {
@@ -669,12 +354,67 @@ impl PaddleOcrEngine {
                 "PaddleOCR: recognition complete"
             );
         }
+    }
+
+    fn detect_once_detailed(
+        &self,
+        img_src: &image::RgbImage,
+        scale: &ScaleParam,
+        options: &DetectOptions,
+        should_stop: &dyn Fn() -> bool,
+    ) -> Result<DetailedOcrResult, OcrError> {
+        let DetectOptions {
+            padding,
+            box_score_thresh,
+            box_thresh,
+            un_clip_ratio,
+            do_angle,
+            most_angle,
+            rec_batch_size,
+            ..
+        } = *options;
+
+        let (text_boxes, omitted_regions) =
+            self.detect_regions(img_src, scale, box_score_thresh, box_thresh, un_clip_ratio)?;
+
+        // Crops are cut per batch and dropped with it, so a page never holds all of them at once.
+        let crop = |index: usize| OcrUtils::get_rotate_crop_image(img_src, &text_boxes[index].points);
+        let angles = self.classify_regions(text_boxes.len(), &crop, do_angle, most_angle, should_stop)?;
+
+        let crop_sizes = text_boxes
+            .iter()
+            .map(|text_box| OcrUtils::crop_dimensions(img_src, &text_box.points))
+            .collect::<Vec<_>>();
+
+        tracing::debug!(
+            num_regions = text_boxes.len(),
+            "PaddleOCR: running CRNN text recognition"
+        );
+        let text_lines = self.crnn_net.get_detailed_text_lines_batched(
+            &crop_sizes,
+            &|index| {
+                let mut part_image = crop(index);
+                if angles[index].index == 1 {
+                    OcrUtils::mat_rotate_clock_wise_180(&mut part_image);
+                }
+                Cow::Owned(part_image)
+            },
+            rec_batch_size,
+            should_stop,
+        )?;
+
+        let crop_projections = text_boxes
+            .iter()
+            .zip(&crop_sizes)
+            .map(|(text_box, &size)| CropProjectionMetadata::new(&text_box.points, size))
+            .collect::<Vec<_>>();
+
+        Self::log_recognition(&text_lines);
 
         let text_blocks = Self::build_text_blocks(
             &text_boxes,
             &angles,
             text_lines,
-            &rollback_applied,
             &crop_projections,
             PageGeometry {
                 padding,
@@ -682,32 +422,10 @@ impl PaddleOcrEngine {
             },
         );
 
-        Ok(DetailedOcrResult { text_blocks })
-    }
-
-    /// Rotate 180° any region the angle classifier flagged upside-down, recording a
-    /// pre-rotation copy for `angle_rollback` (see [`Self::recognize_detailed_with_rollbacks`])
-    /// before doing so. ~keep
-    fn rotate_for_recognition(
-        angles: &[Angle],
-        part_images: Vec<image::RgbImage>,
-        angle_rollback: bool,
-    ) -> RotatedRegions {
-        let mut rotated_images: Vec<image::RgbImage> = Vec::with_capacity(part_images.len());
-        let mut angle_rollback_records = HashMap::<usize, ImageBuffer<image::Rgb<u8>, Vec<u8>>>::new();
-
-        for (index, (angle, mut part_image)) in angles.iter().zip(part_images).enumerate() {
-            if angle.index == 1 {
-                if angle_rollback {
-                    angle_rollback_records.insert(index, part_image.clone());
-                }
-
-                OcrUtils::mat_rotate_clock_wise_180(&mut part_image);
-            }
-            rotated_images.push(part_image);
-        }
-
-        (rotated_images, angle_rollback_records)
+        Ok(DetailedOcrResult {
+            text_blocks,
+            omitted_regions,
+        })
     }
 
     /// Assemble the final [`DetailedTextBlock`]s from one detection pass's per-region outputs;
@@ -717,13 +435,12 @@ impl PaddleOcrEngine {
         text_boxes: &[TextBox],
         angles: &[Angle],
         text_lines: Vec<DetailedTextLine>,
-        rollback_applied: &[bool],
         crop_projections: &[Option<CropProjectionMetadata>],
         page: PageGeometry,
     ) -> Vec<DetailedTextBlock> {
         let mut text_blocks = Vec::with_capacity(text_lines.len());
         for (i, text_line) in text_lines.into_iter().enumerate() {
-            let rotation_retained = Self::rotation_retained(angles[i].index, rollback_applied[i]);
+            let rotation_retained = angles[i].index == 1;
             let DetailedTextLine {
                 line,
                 words: recognized_words,
@@ -760,53 +477,6 @@ impl PaddleOcrEngine {
             });
         }
         text_blocks
-    }
-
-    fn recognize_detailed_with_rollbacks(
-        &self,
-        rotated_images: &[image::RgbImage],
-        rollback_records: &HashMap<usize, image::RgbImage>,
-        rollback_threshold: f32,
-        batch_size: u32,
-    ) -> Result<(Vec<DetailedTextLine>, Vec<bool>), OcrError> {
-        let no_rollback_records = HashMap::new();
-        let mut lines = self.crnn_net.get_detailed_text_lines(
-            rotated_images,
-            &no_rollback_records,
-            rollback_threshold,
-            batch_size,
-        )?;
-        let rollback_indices = lines
-            .iter()
-            .enumerate()
-            .filter_map(|(index, line)| {
-                let should_rollback = line.line.text_score.is_nan() || line.line.text_score < rollback_threshold;
-                should_rollback
-                    .then(|| rollback_records.get(&index).map(|image| (index, image.clone())))
-                    .flatten()
-            })
-            .collect::<Vec<_>>();
-        let mut rollback_applied = vec![false; lines.len()];
-        if rollback_indices.is_empty() {
-            return Ok((lines, rollback_applied));
-        }
-
-        let images = rollback_indices
-            .iter()
-            .map(|(_, image)| image.clone())
-            .collect::<Vec<_>>();
-        let replacements =
-            self.crnn_net
-                .get_detailed_text_lines(&images, &no_rollback_records, rollback_threshold, batch_size)?;
-        for ((index, _), replacement) in rollback_indices.into_iter().zip(replacements) {
-            lines[index] = replacement;
-            rollback_applied[index] = true;
-        }
-        Ok((lines, rollback_applied))
-    }
-
-    fn rotation_retained(angle_index: i32, rollback_applied: bool) -> bool {
-        angle_index == 1 && !rollback_applied
     }
 
     fn build_word_blocks(

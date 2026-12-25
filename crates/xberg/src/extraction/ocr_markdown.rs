@@ -18,11 +18,12 @@ use regex::Regex;
 use crate::core::config::OutputFormat;
 use crate::extractors::MarkdownExtractor;
 use crate::extractors::security::{SecurityLimits, TableValidator};
-use crate::rendering::table_scripts::{CellScriptAnnotation, TABLE_CELL_SCRIPTS_ATTRIBUTE};
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
 use crate::types::internal::{
     ElementKind, HARD_LINE_BREAKS_ATTRIBUTE, InternalDocument, Relationship, RelationshipTarget,
 };
+#[cfg(feature = "html")]
+use crate::types::{document_structure::decode_retained_grid, internal::NATIVE_TABLE_GRID_ATTRIBUTE};
 
 mod markers;
 use markers::resolve_markers;
@@ -122,10 +123,7 @@ pub(crate) fn markdown_ocr_document(
             .iter()
             .any(|element| !matches!(element.kind, ElementKind::Paragraph));
     Ok(structured.then(|| {
-        document.metadata.additional.insert(
-            crate::extraction::derive::ADOPTED_OCR_DOCUMENT_KEY.into(),
-            serde_json::Value::Bool(true),
-        );
+        document.adopted_ocr_document = true;
         document
     }))
 }
@@ -507,11 +505,38 @@ fn parse_html_table(html: &str, limits: Option<&SecurityLimits>) -> crate::Resul
         Err(_) => return Ok(None),
     };
     demote_raw_html(&mut document);
+    // Unlike a source document's markup, plain `<td>` rows from a model say nothing reliable about
+    // headers, so the HTML extractor's verdict that there is none does not apply. ~keep
+    for table in &mut document.tables {
+        table.has_header = true;
+    }
+    mark_retained_grid_headers(&mut document);
     let has_table = document
         .elements
         .iter()
         .any(|element| matches!(element.kind, ElementKind::Table { .. }));
     Ok((has_table && document.images.is_empty()).then_some(document))
+}
+
+/// The grid retained for a merged table decides its header row over `Table::has_header`, so a grid
+/// with no header cell in its first row gets that row marked. ~keep
+#[cfg(feature = "html")]
+fn mark_retained_grid_headers(document: &mut InternalDocument) {
+    for element in &mut document.elements {
+        let Some(mut grid) = decode_retained_grid(element.attributes.as_ref()) else {
+            continue;
+        };
+        if grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header) {
+            continue;
+        }
+        for cell in grid.cells.iter_mut().filter(|cell| cell.row == 0) {
+            cell.is_header = true;
+        }
+        let encoded = serde_json::to_string(&grid).expect("a table grid is always serialisable");
+        if let Some(attributes) = element.attributes.as_mut() {
+            attributes.insert(NATIVE_TABLE_GRID_ATTRIBUTE.to_string(), encoded);
+        }
+    }
 }
 
 #[cfg(not(feature = "html"))]
@@ -1059,6 +1084,20 @@ mod tests {
         assert_eq!(nested.tables[0].cells, top.tables[0].cells);
         assert!(top.elements[0].attributes.is_some());
         assert_eq!(nested.elements[1].attributes, top.elements[0].attributes);
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn a_merged_html_table_without_header_cells_keeps_its_first_row_as_the_header() {
+        let table = "<table><tr><td colspan=\"2\">H</td></tr><tr><td>a</td><td>b</td></tr></table>";
+        let document = markdown_ocr_document(table, None).unwrap().expect("structure");
+        let grid = decode_retained_grid(document.elements[0].attributes.as_ref()).expect("retained grid");
+        let headers: Vec<_> = grid.cells.iter().map(|cell| cell.is_header).collect();
+        assert_eq!(headers, [true, false, false]);
+        assert_eq!(
+            crate::rendering::render_markdown(&document),
+            "| H |  |\n| --- | --- |\n| a | b |\n"
+        );
     }
 
     /// #3495: a table in a blockquote, every line quoted, is a table in the quote.

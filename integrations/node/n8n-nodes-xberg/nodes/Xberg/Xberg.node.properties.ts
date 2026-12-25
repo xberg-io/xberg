@@ -231,7 +231,8 @@ export const xbergNodeProperties: INodeProperties[] = [
         name: "extractImages",
         type: "boolean",
         default: false,
-        description: "Whether to extract embedded images and report them in the output",
+        description:
+          "Whether to extract embedded images, attach each as a binary property (image_0, image_1, ...) and list them under images",
       },
       {
         displayName: "Force OCR",

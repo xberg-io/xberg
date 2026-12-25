@@ -58,6 +58,7 @@ async fn extract_detached(pdf: &[u8]) -> ExtractedDocument {
         backend: "tesseract".into(),
         priority: 100,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,

@@ -87,16 +87,6 @@ fn build_pdf(rotation: i32, rows: Rows, page_rotate: i32, order: &[usize]) -> Ve
 }
 
 /// The extracted text as one normalized string per non-empty line.
-fn extracted_rows(pdf: &[u8]) -> Vec<String> {
-    let config = ExtractionConfig {
-        ocr_mode: xberg::OcrMode::Disabled,
-        use_cache: false,
-        enable_quality_processing: false,
-        ..Default::default()
-    };
-    rows_from_config(pdf, &config)
-}
-
 fn extracted_rows_plain(pdf: &[u8]) -> Vec<String> {
     let config = ExtractionConfig {
         ocr_mode: xberg::OcrMode::Disabled,
@@ -105,11 +95,7 @@ fn extracted_rows_plain(pdf: &[u8]) -> Vec<String> {
         output_format: OutputFormat::Plain,
         ..Default::default()
     };
-    rows_from_config(pdf, &config)
-}
-
-fn rows_from_config(pdf: &[u8], config: &ExtractionConfig) -> Vec<String> {
-    let document = extract_bytes_document_blocking(pdf, "application/pdf", config).unwrap();
+    let document = extract_bytes_document_blocking(pdf, "application/pdf", &config).unwrap();
     document
         .content
         .lines()
@@ -208,7 +194,7 @@ fn rotate_90_page_with_90_degree_matrix_reads_row_by_row() {
 #[test]
 fn rotate_90_page_with_upright_matrix_keeps_each_row_whole() {
     let order = DRAW_ORDERS[2];
-    let mut rows = extracted_rows(&build_pdf(0, Rows::Down, 90, &order));
+    let mut rows = extracted_rows_plain(&build_pdf(0, Rows::Down, 90, &order));
     rows.sort();
     let mut expected = rows_in([0, 1, 2]);
     expected.sort();

@@ -115,9 +115,14 @@ fn should_keep_display_tex_inside_prose_when_a_reader_applies_markdown_escapes()
 fn should_keep_tex_in_a_table_cell_when_a_reader_applies_markdown_escapes() {
     for tex in [r"\|x\|", r"a \\ b", r"|x|"] {
         let text = format!("${tex}$");
-        let (cells, encoded) =
+        let (cells, cell_annotations) =
             super::table_math::split_cell_grid(vec![vec![(text.clone(), vec![(0..text.len(), false)], Vec::new())]]);
-        let markdown = encoded.render_markdown(&cells);
+        let markdown = crate::table_to_markdown(&crate::types::Table {
+            cells,
+            cell_annotations,
+            has_header: true,
+            ..Default::default()
+        });
         assert_eq!(read_cells(&markdown), [text], "markdown: {markdown:?}");
     }
 }

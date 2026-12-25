@@ -500,11 +500,11 @@ into the `xberg-libwpd` crate:
 - **Source**: <https://libwpd.sourceforge.net/>
 - **License**: MPL-2.0 OR LGPL-2.1+ (xberg builds under the MPL-2.0 arm)
 - **Authors**: Document Liberation Project (LibreOffice/AbiWord ecosystem) contributors
-- **Versions**: librevenge 0.0.7, libwpd 0.10.3
+- **Versions**: librevenge 0.0.7, libwpd 0.10.3+git95274434 (unreleased upstream snapshot, commit `95274434`)
 - **Bundled notice**: librevenge's OLE2 reader (`src/lib/RVNGOLEStream.{cpp,h}`) is derived from POLE, Copyright (C) 2002-2005 Ariya Hidayat, with later changes by Dmitry Fedorov and Michel Boudinot, under a BSD-3-Clause notice reproduced in `THIRD_PARTY_LICENSES.md`
 - **Location**: vendored as committed `.tar.gz` archives under `crates/xberg-libwpd/vendor/`, decompressed and compiled by `crates/xberg-libwpd/build.rs` (checksum-verified at extract time); consumed via `crates/xberg-libwpd/src/shim.cpp`
 - **Purpose**: WordPerfect (.wpd) document extraction
-- **Modifications**: none; both libraries are built from unmodified upstream source
+- **Modifications**: librevenge is unmodified. `build.rs` patches libwpd files in `OUT_DIR` before compiling (a `<cstddef>` include in `WPXTable.h`, an integer cast in `WP6GeneralTextPacket.cpp`, the WP 4.2 and WP 1.x detection in `WP1Heuristics.cpp`, `WP42Heuristics.cpp` and `libwpd_internal.cpp`, and a sub-document nesting limit in `WPXContentListener.cpp` and `WP6StylesListener.cpp`); the archives are unmodified.
 
 ### License Compatibility
 
@@ -541,11 +541,13 @@ Rust-native VLM-OCR backends vendored into `crates/xberg-candle-ocr/`:
 
 | File (under `crates/xberg-candle-ocr/src/`) | Upstream (jhqxxx/aha @ `e29ddc589d`) | Normalised-line overlap | Notes |
 | ---- | ------ | ---- | ----- |
-| `vendor/aha/image.rs` | `src/utils/img_utils.rs`, `src/utils/video_utils.rs`, `src/utils/interpolate.rs` (subset) | 31% with `img_utils.rs`, 25% with `interpolate.rs` | Image loading, patch-grid helpers, normalisation, smart-resize. HTTP/HTTPS image URLs are not supported |
-| `vendor/aha/modules.rs` | `src/models/common/modules.rs` | 62% | Attention/MLP primitives (`NaiveAttention`, `QKVCatAttention`, `GateUpDownMLP`, `TwoLinearMLP`, layer-norm/conv helpers) |
+| `vendor/aha/image.rs` | `src/utils/img_utils.rs`, `src/utils/video_utils.rs`, `src/utils/interpolate.rs` (subset) | 31% with `img_utils.rs`, 25% with `interpolate.rs` | Patch-grid helpers and normalisation (DeepSeek-OCR). Image loading and smart-resize are not carried |
+| `vendor/aha/interpolate.rs` | `src/utils/interpolate.rs` (subset) | split from `image.rs` | Bilinear interpolation (PaddleOCR-VL) |
+| `vendor/aha/modules.rs` | `src/models/common/modules.rs` | 62% (before the split) | KV cache and the eager attention kernel |
+| `vendor/aha/blocks.rs` | `src/models/common/modules.rs` | split from `modules.rs` | Attention/MLP layers (`NaiveAttention`, `QKVCatAttention`, `GateUpDownMLP`, `TwoLinearMLP`, layer-norm/conv helpers) |
 | `vendor/aha/qwen2.rs` | `src/models/qwen2/mod.rs` | 69% | `forward_no_cache` prefill path for DeepSeek-OCR |
 | `vendor/aha/rope.rs` | `src/position_embed/rope.rs`, `src/utils/tensor_utils.rs` (`split_tensor`, inlined) | 56% | 1D, 2D and M-RoPE position embeddings |
-| `vendor/aha/mod.rs` | `src/models/common/mod.rs` (`InferenceModel` / `MultiModalData` surface) | 52% | Subset tailored to xberg; `forward_step_with_position_ids` is an xberg addition |
+| `vendor/aha/mod.rs` | `src/models/common/mod.rs` (`InferenceModel` / `MultiModalData` surface) | 52% | Subset tailored to xberg |
 | `models/deepseek_ocr/config.rs` | `src/models/deepseek_ocr/config.rs` | 95% | |
 | `models/deepseek_ocr/model.rs` | `src/models/deepseek_ocr/model.rs` | 72% | Header: "Vendored from jhqxxx/aha (Apache-2.0)" |
 | `models/deepseek_ocr/processor.rs` | `src/models/deepseek_ocr/processor.rs` | 56% (25 lines) | |
@@ -563,9 +565,10 @@ The overlap column is the share of a local file's non-comment lines (longer than
 - `anyhow::Result<T>` → `Result<T, CandleOcrError>` throughout
 - `assert!`/`assert_eq!`/`panic!`/`unwrap()` on user-controlled values → typed `CandleOcrError` returns
 - Candle 0.9.2 → Candle 0.10 API migration
-- Generation loop routed through `xberg_candle_ocr::models::glm_ocr::mtp::generate_mrope` (with a new `forward_step_with_position_ids` trait extension per A3) — NOT aha's `common/generate.rs`
+- Generation loop routed through `xberg_candle_ocr::models::glm_ocr::mtp::generate_mrope` — NOT aha's `common/generate.rs`
 - rustdoc on every `pub` item
-- Dead code blocks dropped (specific examples: aha `modules.rs:214-230, 265-266`)
+- Dead code blocks dropped (specific examples: aha `modules.rs:214-230, 265-266`), and symbols no xberg backend calls (image loading, smart-resize, `Conv1d` builder, vision RoPE application, unused cached and repeat-interleave paths)
+- `modules.rs` is split into `modules.rs` and `blocks.rs`, and interpolation moved to `interpolate.rs`, so each model feature compiles only what it calls
 - `paddleocr_vl::model::get_rope_index`: vision-block position ids restored to aha's (t, h, w) mrope layout after the vendoring rewrite transposed the h index and dropped the t row (crashed on non-square grids); images always carry a single frame so the t row is constant
 - `paddleocr_vl::model::forward`: restored aha's seqlen_offset-based position continuation for cache_position-less decode steps (dropped during vendoring, failing every decode step with a dtype mismatch)
 - `paddleocr_vl::engine::generate`: rewritten from a full-sequence re-feed (which double-appended the KV cache each step and read the argmax at the wrong rank) to aha's prefill + cached single-token step loop

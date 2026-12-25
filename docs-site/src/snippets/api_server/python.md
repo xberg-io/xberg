@@ -1,6 +1,6 @@
 ```python title="Python"
-# Start server
+# Start server; the `xberg` CLI must be installed
 import subprocess
-subprocess.Popen(["python", "-m", "xberg", "serve", "-H", "0.0.0.0", "-p", "8000"])
+subprocess.Popen(["xberg", "serve", "-H", "127.0.0.1", "-p", "8000"])
 
 ```

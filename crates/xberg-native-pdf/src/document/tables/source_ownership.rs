@@ -31,8 +31,7 @@ impl PdfDocument {
     }
 
     /// Extract Native tables and retain certificates from accepted painted tilings.
-    #[doc(hidden)]
-    pub fn extract_tables_with_source_ownership<const N: usize>(
+    pub(crate) fn extract_tables_with_source_ownership<const N: usize>(
         &self,
         page_index: usize,
         configs: [&crate::structure::spatial_table_detector::TableDetectionConfig; N],

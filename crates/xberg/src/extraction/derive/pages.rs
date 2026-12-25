@@ -15,7 +15,12 @@ type PlainPageRanges = std::collections::BTreeMap<u32, Option<(usize, usize)>>;
 
 /// `spans` say where each element is in `content`, given when `content` is the plain rendering
 /// of the elements. They are used only when the caller gets that content (`content_is_plain`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the plugin set, document, renderings and observer are each one input of a single page derivation"
+)]
 pub(super) fn derive_pages(
+    plugins: &crate::plugins::set::PluginSet,
     doc: &mut InternalDocument,
     content: &str,
     output_format: &crate::core::config::OutputFormat,
@@ -26,22 +31,24 @@ pub(super) fn derive_pages(
 ) -> Option<Vec<PageContent>> {
     // ~keep Renderer spans own native page text and ranges. Adopted OCR documents can
     // declare any source format, so their transcripts follow the OCR page marks below.
-    let adopted_ocr = doc
-        .metadata
-        .additional
-        .remove(super::ADOPTED_OCR_DOCUMENT_KEY)
-        .is_some_and(|value| value.as_bool() == Some(true));
+    let adopted_ocr = doc.adopted_ocr_document;
     let native_ranges = spans
         .filter(|_| content_is_plain && !adopted_ocr && !source_short_circuits_ocr_page_text(&doc.source_format))
         .map(|spans| plain_page_ranges(doc, content, spans))
         .filter(|ranges| ranges.values().any(Option::is_some));
     let native_ranges = native_ranges.as_ref();
-    let raw_pages = doc.prebuilt_pages.take().or_else(|| build_pages(doc, content_is_plain));
+    // The built-in JSON renderer writes picture text, and JSON pages are not rendered again. ~keep
+    let builtin_json = output_format.renderer_name() == crate::core::config::OutputFormat::Json.renderer_name()
+        && !output_format.uses_replaced_renderer(plugins);
+    let raw_pages = doc
+        .prebuilt_pages
+        .take()
+        .or_else(|| build_pages(doc, content_is_plain || builtin_json));
     let raw_pages = match native_ranges {
         Some(ranges) => raw_pages.map(|pages| with_plain_page_text(pages, content, ranges)),
         None => raw_pages,
     };
-    let mut pages = apply_page_content_format(raw_pages, doc, output_format, formatted_pages, observer);
+    let mut pages = apply_page_content_format(plugins, raw_pages, doc, output_format, formatted_pages, observer);
     if let Some(ranges) = native_ranges {
         if let Some(omitted) = set_plain_page_boundaries(&mut doc.metadata, pages.as_deref(), ranges) {
             crate::core::diagnostics::push_warning(
@@ -1028,14 +1035,25 @@ pub(crate) fn drop_unusable_page_boundaries(metadata: &mut crate::types::Metadat
     true
 }
 
+/// The text `render_plain` writes for a table whose element holds none.
+fn plain_table_text(table: &Table) -> String {
+    let mut text = if table.cells.is_empty() {
+        crate::table_to_markdown(table)
+    } else {
+        crate::rendering::common::render_table_plain(&table.cells)
+    };
+    text.truncate(text.trim_end().len());
+    text
+}
+
 /// Build per-page `PageContent` from page-grouped elements.
 ///
-/// `content_is_plain` says that `result.content` is the plain rendering of the document:
-/// plain output, or a custom format name with no renderer, which falls back to plain. Then
-/// a page has the OCR text of a picture where `render_plain` writes it, so `pages[n].content`
-/// and `result.content` agree. For every other output a page has the text of its elements
-/// only. ~keep
-pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Option<Vec<PageContent>> {
+/// `with_picture_text` is for an output whose `content` has the OCR text of pictures and whose
+/// pages are not rendered again: plain output, a custom format name with no renderer, which
+/// falls back to plain, and the built-in JSON renderer. Then a page has that text where
+/// `render_plain` writes it, so `pages[n].content` and `content` have the same words. For every
+/// other output a page has the text of its elements and tables only. ~keep
+pub(super) fn build_pages(doc: &InternalDocument, with_picture_text: bool) -> Option<Vec<PageContent>> {
     let mut page_map: std::collections::BTreeMap<u32, Vec<&InternalElement>> = std::collections::BTreeMap::new();
 
     for elem in &doc.elements {
@@ -1068,11 +1086,15 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
                     continue;
                 }
                 let mut picture_ocr_text = None;
+                let mut table_text = None;
                 match elem.kind {
                     ElementKind::Table { table_index } => {
                         let index = table_index as usize;
                         if let (Some(table), Some(slot)) = (doc.tables.get(index), arc_tables.get_mut(index)) {
                             tables.push(Arc::clone(slot.get_or_insert_with(|| Arc::new(table.clone()))));
+                            if elem.text.is_empty() {
+                                table_text = Some(plain_table_text(table));
+                            }
                         }
                     }
                     ElementKind::Image { image_index } if (image_index as usize) < doc.images.len() => {
@@ -1080,7 +1102,7 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
                         // The OCR text of a picture goes after the picture, as `render_plain`
                         // writes it. An image element of a PDF document can hold that text as
                         // its own text already. ~keep
-                        if content_is_plain {
+                        if with_picture_text {
                             picture_ocr_text = crate::rendering::common::image_ocr_text(doc, elem, image_index)
                                 .filter(|ocr_text| *ocr_text != elem.text);
                         }
@@ -1088,7 +1110,8 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
                     _ => {}
                 }
                 let own_text = Some(elem.text.as_str()).filter(|text| !text.is_empty());
-                for block in [own_text, picture_ocr_text].into_iter().flatten() {
+                let table_text = table_text.as_deref().filter(|text| !text.is_empty());
+                for block in [own_text, table_text, picture_ocr_text].into_iter().flatten() {
                     if !content.is_empty() {
                         content.push_str("\n\n");
                     }
@@ -1131,6 +1154,7 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
 /// extracted PDF pages where individual elements are not page-tracked) are returned
 /// unchanged — their original content is preserved.
 pub(super) fn apply_page_content_format(
+    plugins: &crate::plugins::set::PluginSet,
     pages: Option<Vec<PageContent>>,
     doc: &InternalDocument,
     output_format: &crate::core::config::OutputFormat,
@@ -1140,15 +1164,16 @@ pub(super) fn apply_page_content_format(
     use crate::core::config::OutputFormat;
 
     let observe_markup = observer.captures_verified_markup()
-        && (matches!(output_format, OutputFormat::Html | OutputFormat::Djot)
-            || matches!(output_format, OutputFormat::Custom(name) if name == "html"));
+        && (matches!(output_format, OutputFormat::Djot)
+            || output_format.renderer_name() == OutputFormat::Html.renderer_name());
+    let builtin = !output_format.uses_replaced_renderer(plugins);
     let renderer: Option<fn(&InternalDocument) -> String> = match output_format {
-        OutputFormat::Markdown => Some(crate::rendering::render_markdown),
-        OutputFormat::Djot => Some(crate::rendering::render_djot),
-        OutputFormat::Html => Some(crate::rendering::render_html),
-        OutputFormat::DocTags => Some(crate::rendering::render_doctags),
-        OutputFormat::Custom(_) if observe_markup => None,
-        OutputFormat::Plain | OutputFormat::Json | OutputFormat::Custom(_) => return pages,
+        OutputFormat::Markdown if builtin => Some(crate::rendering::render_markdown),
+        OutputFormat::Djot if builtin => Some(crate::rendering::render_djot),
+        OutputFormat::Html if builtin => Some(crate::rendering::render_html),
+        OutputFormat::DocTags if builtin => Some(crate::rendering::render_doctags),
+        _ if observe_markup => None,
+        _ => return pages,
     };
 
     let pages = pages?;
@@ -1766,7 +1791,17 @@ mod plain_page_rerender_tests {
     }
 
     fn derive(doc: &mut InternalDocument, content: &str) -> Vec<PageContent> {
-        derive_pages(doc, content, &OutputFormat::Plain, true, None, None, &mut ()).expect("pages")
+        derive_pages(
+            crate::plugins::set::default_plugin_set(),
+            doc,
+            content,
+            &OutputFormat::Plain,
+            true,
+            None,
+            None,
+            &mut (),
+        )
+        .expect("pages")
     }
 
     fn warned(doc: &InternalDocument) -> bool {
@@ -2002,6 +2037,7 @@ mod plain_page_rerender_tests {
     fn derive_plain(doc: &mut InternalDocument) -> (String, Vec<PageContent>) {
         let rendering = crate::rendering::render_plain_with_spans(doc);
         let pages = derive_pages(
+            crate::plugins::set::default_plugin_set(),
             doc,
             &rendering.text,
             &OutputFormat::Plain,
@@ -2180,10 +2216,7 @@ mod plain_page_rerender_tests {
     #[test]
     fn an_adopted_ocr_document_takes_its_page_ranges_from_its_own_pages_not_from_renderer_spans() {
         let mut doc = office_doc_with(vec![page(1, "one"), page(2, "two\nnote")], &[(1, "one")]);
-        doc.metadata.additional.insert(
-            super::super::ADOPTED_OCR_DOCUMENT_KEY.into(),
-            serde_json::Value::Bool(true),
-        );
+        doc.adopted_ocr_document = true;
         let (content, pages) = derive_plain(&mut doc);
         assert_eq!(content, "one");
         assert_eq!(pages[1].content, "two\nnote");
@@ -2203,11 +2236,29 @@ mod plain_page_rerender_tests {
             ]
         );
         assert!(
-            !doc.metadata
-                .additional
-                .contains_key(super::super::ADOPTED_OCR_DOCUMENT_KEY),
-            "the internal marker must not reach the result metadata"
+            doc.metadata.additional.is_empty(),
+            "no internal marker may reach the result metadata"
         );
+    }
+
+    #[test]
+    fn a_metadata_key_taken_from_a_document_does_not_change_its_pages() {
+        let pages = || vec![page(1, "one"), page(2, "two\nnote")];
+        let mut plain = office_doc_with(pages(), &[(1, "one")]);
+        let mut keyed = office_doc_with(pages(), &[(1, "one")]);
+        keyed.metadata.additional.insert(
+            "xberg:internal:adopted-ocr-document".into(),
+            serde_json::Value::Bool(true),
+        );
+
+        let (plain_content, plain_pages) = derive_plain(&mut plain);
+        let (keyed_content, keyed_pages) = derive_plain(&mut keyed);
+
+        assert_eq!(keyed_content, plain_content);
+        assert_eq!(boundary_ranges(&keyed), boundary_ranges(&plain));
+        assert_eq!(boundary_ranges(&keyed), [(1, 0, 3)]);
+        let texts = |pages: &[PageContent]| pages.iter().map(|page| page.content.clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&keyed_pages), texts(&plain_pages));
     }
 
     #[test]
@@ -2440,6 +2491,38 @@ mod plain_page_rerender_tests {
             .collect();
         assert_eq!(messages.len(), 1, "one page_boundaries warning: {messages:?}");
         assert!(messages[0].contains("Pages [2, 3] "), "pages in order: {messages:?}");
+    }
+
+    #[test]
+    fn page_content_of_json_output_has_the_table_text() {
+        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+        builder.push_paragraph("Stock list", vec![], Some(1), None);
+        builder.push_table(
+            Table {
+                cells: vec![
+                    vec!["item".to_string(), "count".to_string()],
+                    vec!["crate".to_string(), "3".to_string()],
+                ],
+                ..Default::default()
+            },
+            Some(1),
+            None,
+        );
+        let mut doc = builder.build();
+
+        let pages = derive_pages(
+            crate::plugins::set::default_plugin_set(),
+            &mut doc,
+            "",
+            &crate::core::config::OutputFormat::Json,
+            false,
+            None,
+            None,
+            &mut (),
+        )
+        .expect("pages");
+
+        assert_eq!(pages[0].content, "Stock list\n\nitem count\ncrate 3");
     }
 
     #[test]

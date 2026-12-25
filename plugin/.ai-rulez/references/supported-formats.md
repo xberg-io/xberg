@@ -1,6 +1,6 @@
 # Supported Formats Reference
 
-Xberg supports 116 formats across 140 unique file extensions and accepts 53 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
+Xberg supports 134 formats across 165 unique file extensions and accepts 66 compatibility MIME aliases. The tables below summarize the current extension families; `xberg formats` and the [generated format reference](https://docs.xberg.io/reference/formats/) are authoritative for individual MIME mappings and feature-gated availability.
 
 ## Office Documents
 
@@ -12,6 +12,8 @@ Xberg supports 116 formats across 140 unique file extensions and accepts 53 comp
 | Word Macro-Enabled | `.docm`                  | `application/vnd.ms-word.document.macroEnabled.12`                        | Macro-enabled document extraction, metadata                     |
 | Word Template      | `.dotx`, `.dotm`, `.dot` | Various Word template MIME types                                          | Template document extraction, metadata                          |
 | OpenDocument Text  | `.odt`                   | `application/vnd.oasis.opendocument.text`                                 | Full text extraction, tables, embedded images, metadata, styles |
+| OpenDocument Text Template | `.ott` | `application/vnd.oasis.opendocument.text-template` | Full text extraction, tables, metadata |
+| OpenDocument Flat XML Text | `.fodt` | `application/vnd.oasis.opendocument.text-flat-xml` | Full text extraction, tables, metadata |
 | Apple Pages        | `.pages`                 | `application/x-iwork-pages-sffpages`                                      | Text, tables, images, and metadata                               |
 | WordPerfect        | `.wpd`, `.wp`, `.wp5`, `.wp6` | `application/vnd.wordperfect`                                        | WordPerfect 4.2 through X-series documents                      |
 
@@ -28,6 +30,8 @@ Xberg supports 116 formats across 140 unique file extensions and accepts 53 comp
 | Excel Template (XML)     | `.xltx`, `.xltm` | OOXML spreadsheet template MIME types                              | XML template data and metadata                           |
 | Excel Template (Legacy)  | `.xlt`     | `application/vnd.ms-excel`                                             | Legacy template data extraction                          |
 | OpenDocument Spreadsheet | `.ods`     | `application/vnd.oasis.opendocument.spreadsheet`                       | Sheet data, cell values, formulas, metadata              |
+| OpenDocument Flat XML Spreadsheet | `.fods` | `application/vnd.oasis.opendocument.spreadsheet-flat-xml` | Sheet data, metadata |
+| OpenDocument Drawing | `.odg`, `.fodg` | `application/vnd.oasis.opendocument.graphics`, `application/vnd.oasis.opendocument.graphics-flat-xml` | Text extraction, metadata |
 | Apple Numbers            | `.numbers` | `application/x-iwork-numbers-sffnumbers`                               | Sheet data, formulas, and metadata                       |
 
 ### Presentations
@@ -136,6 +140,10 @@ Xberg supports 116 formats across 140 unique file extensions and accepts 53 comp
 | Plain Text       | `.txt`             | `text/plain`      | Raw text extraction, encoding detection           |
 | AsciiDoc         | `.adoc`, `.asciidoc` | `text/asciidoc` | AsciiDoc structure and text extraction             |
 | WebVTT           | `.vtt`             | `text/vtt`        | Timed cue and transcript extraction                |
+| SubRip           | `.srt`             | `application/x-subrip` | Timed cue and transcript extraction           |
+| iCalendar        | `.ics`             | `text/calendar`        | Calendar components and their properties      |
+| vCard            | `.vcf`             | `text/vcard`           | Contact properties; binary values omitted     |
+| MHTML            | `.mht`, `.mhtml`   | `multipart/related`    | Text of the saved web page                    |
 | Markdown         | `.md`, `.markdown` | `text/markdown`   | CommonMark parsing, GFM extensions, front matter  |
 | CommonMark       | `.commonmark`      | `text/x-commonmark` | Standard CommonMark parsing                      |
 | Quarto           | `.qmd`             | `text/x-quarto`   | Quarto Markdown extraction                          |
@@ -151,9 +159,9 @@ Xberg supports 116 formats across 140 unique file extensions and accepts 53 comp
 
 | Category | Extensions | Capabilities |
 | -------- | ---------- | ------------ |
-| Audio | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.webm` | Whisper transcription |
+| Audio | `.mp3`, `.mpga`, `.m4a`, `.wav`, `.ogg`, `.oga`, `.opus`, `.webm` | Whisper transcription |
 | MP4 audio track | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | Audio-track transcription |
-| MPEG audio track | `.mpeg`, `.mpg`, `.mpe`, `.m1v`, `.m2v` | Audio-track transcription |
+| MPEG audio track | `.mpeg`, `.mpg`, `.mpe` | Audio-track transcription |
 | WebM audio track | `.webm` | Audio-track transcription |
 
 ## Email & Archives
@@ -173,6 +181,9 @@ Xberg supports 116 formats across 140 unique file extensions and accepts 53 comp
 | ZIP Archive | `.zip`     | `application/zip`             | File listing, nested archive support, compression metadata |
 | Tar Archive | `.tar`     | `application/x-tar`           | File listing, permission metadata, nested archives         |
 | Gzip Tar    | `.tgz`     | `application/gzip`            | Compressed archive listing, metadata                       |
+| Bzip2 Tar | `.tbz2` | `application/x-bzip-compressed-tar` | Compressed archive listing, metadata |
+| XZ Tar | `.txz` | `application/x-xz-compressed-tar` | Compressed archive listing, metadata |
+| Zstandard Tar | `.tzst` | `application/x-zstd-compressed-tar` | Compressed archive listing, metadata; not available on WebAssembly |
 | Gzip        | `.gz`      | `application/gzip`            | Compressed file metadata                                   |
 | 7-Zip       | `.7z`      | `application/x-7z-compressed` | File listing, compression info, nested archives            |
 

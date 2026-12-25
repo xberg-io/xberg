@@ -199,7 +199,7 @@ async fn test_batch_extract_file_concurrency() {
         assert_eq!(result.mime_type, "text/plain", "MIME type should be text/plain");
         assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
         assert!(result.detected_languages.is_none(), "Language detection not enabled");
-        assert!(result.metadata.error.is_none(), "Should not have errors");
+        assert!(results.errors.is_empty(), "Should not have errors");
     }
 }
 
@@ -248,7 +248,7 @@ async fn test_batch_extract_bytes_concurrency() {
         assert_eq!(result.mime_type, "text/plain", "MIME type should be text/plain");
         assert!(result.chunks.is_none(), "Chunks should be None without chunking config");
         assert!(result.detected_languages.is_none(), "Language detection not enabled");
-        assert!(result.metadata.error.is_none(), "Should not have errors");
+        assert!(results.errors.is_empty(), "Should not have errors");
     }
 }
 

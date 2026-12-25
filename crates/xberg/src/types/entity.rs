@@ -5,6 +5,7 @@
 //! Backends (`xberg-gliner` ONNX, LLM-driven) share a common `NerBackend`
 //! trait so the redaction post-processor can consume the same entity stream.
 
+use serde::de::IntoDeserializer;
 use serde::{Deserialize, Serialize};
 
 /// A single named entity detected in the extracted text.
@@ -81,10 +82,43 @@ impl From<String> for EntityCategory {
     }
 }
 
+/// Accepts exactly the strings serde accepts: the wire names of the fixed categories.
 impl std::str::FromStr for EntityCategory {
-    type Err = std::convert::Infallible;
+    type Err = crate::XbergError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(Self::from(s.to_string()))
+        Self::deserialize(s.into_deserializer()).map_err(|error: serde::de::value::Error| {
+            crate::XbergError::validation(format!("invalid EntityCategory value `{s}`: {error}"))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_parse_an_entity_category_as_serde_does() {
+        for (name, expected) in [
+            ("person", Some(EntityCategory::Person)),
+            ("organization", Some(EntityCategory::Organization)),
+            ("location", Some(EntityCategory::Location)),
+            ("date", Some(EntityCategory::Date)),
+            ("time", Some(EntityCategory::Time)),
+            ("money", Some(EntityCategory::Money)),
+            ("percent", Some(EntityCategory::Percent)),
+            ("email", Some(EntityCategory::Email)),
+            ("phone", Some(EntityCategory::Phone)),
+            ("url", Some(EntityCategory::Url)),
+            ("custom", None),
+            ("unknown", None),
+        ] {
+            let parsed = name.parse::<EntityCategory>().ok();
+            let deserialized =
+                serde_json::from_value::<EntityCategory>(serde_json::Value::String(name.to_string())).ok();
+
+            assert_eq!(parsed, expected, "parse of `{name}`");
+            assert_eq!(deserialized, expected, "serde of `{name}`");
+        }
     }
 }

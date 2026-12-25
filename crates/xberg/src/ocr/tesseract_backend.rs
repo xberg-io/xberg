@@ -5,8 +5,10 @@
 
 use crate::Result;
 use crate::core::config::OcrConfig;
+use crate::core::config::ocr::options::{TesseractOptions, parse_backend_options};
 use crate::ocr::processor::validation::TessdataEnv;
 use crate::ocr::processor::{ImageOcrPolicy, OcrProcessor};
+use crate::plugins::registry::TESSERACT;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
 use ahash::AHashMap;
@@ -16,8 +18,6 @@ use parking_lot::RwLock;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-const USE_CACHE_BACKEND_OPTION: &str = "use_cache";
 
 /// Memo key for the available-language probe: `(probe languages, tessdata_path override,
 /// TESSDATA_PREFIX, XBERG_CACHE_DIR, XBERG_TESSDATA_SYSTEM_PATHS, tessdata model set,
@@ -42,25 +42,15 @@ pub(crate) mod orientation_evidence {
     use super::WORD_ITERATOR_SKIPPED_COUNT_METADATA_KEY;
     use crate::types::{OcrElement, OcrElementLevel, OcrExtractionResult};
 
-    #[derive(Clone, Copy)]
+    #[derive(Debug, Clone, Copy)]
     pub(crate) enum Capture {
         Primary,
         /// The read of the orientation retry, which is kept only when the classifier turns the page. ~keep
         TwoTableCandidate,
     }
 
-    tokio::task_local! {
-        pub(crate) static CAPTURE: Capture;
-    }
-
     pub(crate) const MAX_WORDS: usize = 1024;
     pub(crate) const MAX_BYTES: usize = 128 * 1024;
-
-    pub(super) fn needs_turned_page() -> bool {
-        CAPTURE
-            .try_with(|mode| matches!(mode, Capture::TwoTableCandidate))
-            .unwrap_or(false)
-    }
 
     pub(super) fn take(result: &mut OcrExtractionResult, limit: usize) -> Option<Vec<OcrElement>> {
         let mut evidence = result.ocr_elements.take()?;
@@ -129,7 +119,7 @@ fn select_byte_read_elements(
     config: &OcrConfig,
 ) -> Option<Vec<crate::types::OcrElement>> {
     #[cfg(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32")))]
-    if let Ok(mode) = orientation_evidence::CAPTURE.try_with(|mode| *mode)
+    if let Some(mode) = config.read_runtime.orientation_capture
         && orientation_evidence::captures(result, mode)
     {
         let limit = config
@@ -150,6 +140,7 @@ fn select_output_ocr_elements(
     (!selected.is_empty()).then_some(selected)
 }
 
+use crate::ocr::processor::ReadRequest;
 use crate::ocr::types::TesseractConfig as InternalTesseractConfig;
 
 /// Native Tesseract OCR backend.
@@ -174,8 +165,6 @@ pub struct TesseractBackend {
     // first to every later one. See GH#1857 for the override half and [`LanguagesMemoKey`] for why
     // the key is not the override alone. ~keep
     available_languages: RwLock<AHashMap<LanguagesMemoKey, Arc<[String]>>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    concurrency: OnceCell<Arc<tokio::sync::Semaphore>>,
 }
 
 impl TesseractBackend {
@@ -187,24 +176,36 @@ impl TesseractBackend {
         Self {
             processor: OnceCell::new(),
             available_languages: RwLock::new(AHashMap::new()),
-            #[cfg(not(target_arch = "wasm32"))]
-            concurrency: OnceCell::new(),
         }
     }
 
     /// The semaphore that holds async callers back to the recognition limit.
     ///
+    /// One per process, so backends held by separate registries share the limit.
     /// Built on first use, like the processor above: the registry constructs
     /// this backend before any extraction resolves a thread budget, and sizing
     /// the semaphore here keeps it from fixing the limit while the configured
     /// one is still unknown.
     #[cfg(not(target_arch = "wasm32"))]
     fn concurrency(&self) -> &Arc<tokio::sync::Semaphore> {
-        self.concurrency.get_or_init(|| {
+        static ADMISSION: OnceCell<Arc<tokio::sync::Semaphore>> = OnceCell::new();
+        ADMISSION.get_or_init(|| {
             Arc::new(tokio::sync::Semaphore::new(
                 crate::ocr::processor::tesseract_api_capacity(),
             ))
         })
+    }
+
+    /// Wait for one of the process's recognition permits, held for as long as a native read runs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) async fn admit(&self) -> Result<tokio::sync::OwnedSemaphorePermit> {
+        Arc::clone(self.concurrency())
+            .acquire_owned()
+            .await
+            .map_err(|error| crate::XbergError::Ocr {
+                message: format!("Tesseract concurrency limiter closed unexpectedly: {error}"),
+                source: None,
+            })
     }
 
     /// Get or initialize the Tesseract processor.
@@ -229,67 +230,67 @@ impl TesseractBackend {
 
     /// Convert OcrConfig to internal TesseractConfig.
     ///
-    /// Uses tesseract_config from OcrConfig if provided, otherwise uses defaults
-    /// with the language from OcrConfig. Multi-language configs are joined with "+".
+    /// The engine settings come from `tesseract_config`, or the defaults. The languages,
+    /// preprocessing and rotation policy come from `OcrConfig`, which every backend shares.
+    /// Multi-language configs are joined with "+".
     fn config_to_tesseract(&self, config: &OcrConfig) -> InternalTesseractConfig {
         let mut internal = match &config.tesseract_config {
             Some(tess_config) => InternalTesseractConfig::from(tess_config),
             None => InternalTesseractConfig::default(),
         };
-        // `TesseractConfig::from` above takes its language from `tess_config.language`, which
-        // silently discards `OcrConfig.language` (#1572). Reconcile the two through the shared
-        // rule so an `OcrConfig(language=..., tesseract_config=...)` caller is not OCR'd in
-        // English regardless of which field they set.
-        internal.language = config.effective_tesseract_language().join("+");
-        if internal.language.trim().is_empty() {
-            internal.language = crate::core::config::ocr::DEFAULT_OCR_LANGUAGE.to_string();
-        }
-        match config.auto_rotate {
-            Some(true) => internal.auto_rotate = true,
-            // An explicit `false` is the outer policy: it overrides the nested preprocessing flag
-            // (both feed the same effective rotation decision). ~keep
-            Some(false) => {
-                internal.auto_rotate = false;
-                if let Some(preprocessing) = internal.preprocessing.as_mut() {
-                    preprocessing.auto_rotate = false;
-                }
-            }
-            None => {}
-        }
+        internal.language = config.tesseract_languages().join("+");
+        internal.preprocessing = config.preprocessing.clone();
+        internal.auto_rotate = config.auto_rotate == Some(true);
         // GH#1651: without this the caller's limits die here -- `TesseractConfig` is the only
         // channel from `OcrConfig` down to the decode, because `OcrBackend::process_image`
         // receives no `ExtractionConfig`. ~keep
         internal.security_limits = config.security_limits.clone();
         internal.tessdata_path = config.tessdata_path.clone();
         internal.tessdata_model = config.effective_tessdata_model();
-        internal.source_dpi = Self::source_dpi_from_backend_options(config);
-        internal.known_full_page_scan = Self::known_full_page_scan_from_backend_options(config);
-        if let Some(page_number) = Self::page_number_from_backend_options(config) {
+        internal.source_dpi = crate::extraction::image::explicit_source_dpi_from_ocr_config(config);
+        internal.known_full_page_scan = config.call_context.known_full_page_scan;
+        if let Some(page_number) = config.call_context.page_number.filter(|page| *page >= 1) {
             internal.page_number = page_number;
         }
-        internal.automatic_segmentation_retry = config
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get(crate::core::config::ocr::AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
-        if let Some(use_cache) = Self::use_cache_from_backend_options(config) {
+        internal.automatic_segmentation_retry = config.call_context.automatic_segmentation_retry;
+        if let Some(use_cache) = Self::typed_options(config).ok().and_then(|options| options.use_cache) {
             internal.use_cache = use_cache;
         }
-        // The request-level `use_cache = false` wins over a backend option or `tesseract_config`
-        // that asks for caching, so no OCR result is read or written. ~keep
+        // The request-level `use_cache = false` wins over a backend option that asks for caching,
+        // so no OCR result is read or written. ~keep
         internal.use_cache &= !crate::core::extractor::cacheability::ocr_result_cache_disabled();
         // Word ownership receipts are transient and are absent from persisted OCR results. ~keep
         internal.use_cache &= !Self::capture_region_hocr_requested(config);
         internal
     }
 
+    /// The typed `backend_options`. Every entry point that reads an image calls this first, so
+    /// an unknown key fails the call instead of being ignored.
+    fn typed_options(config: &OcrConfig) -> Result<TesseractOptions> {
+        parse_backend_options(TESSERACT, config.backend_options.as_ref(), config.call_context)
+    }
+
     fn capture_region_hocr_requested(config: &OcrConfig) -> bool {
-        config.backend_options.as_ref().is_some_and(|options| {
-            ["source_region_reconciliation", "source_region_recovery"]
-                .into_iter()
-                .any(|key| options.get(key).and_then(serde_json::Value::as_bool) == Some(true))
+        Self::typed_options(config).is_ok_and(|options| {
+            options.source_region_reconciliation == Some(true) || options.source_region_recovery == Some(true)
         })
+    }
+
+    fn read_request(config: &OcrConfig) -> ReadRequest {
+        ReadRequest {
+            retry_threshold: Self::script_retry_threshold(config),
+            khmer_retry: config.read_runtime.khmer_retry,
+            capture_region_hocr: Self::capture_region_hocr_requested(config),
+            #[cfg(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32")))]
+            turned_page_only: matches!(
+                config.read_runtime.orientation_capture,
+                Some(orientation_evidence::Capture::TwoTableCandidate)
+            ),
+            #[cfg(not(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32"))))]
+            turned_page_only: false,
+            #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+            geometry: config.read_runtime.geometry.clone(),
+        }
     }
 
     fn script_retry_threshold(config: &OcrConfig) -> Option<f64> {
@@ -297,61 +298,6 @@ impl TesseractBackend {
             .pipeline
             .is_none()
             .then(|| config.effective_thresholds().min_ocr_mean_confidence)
-    }
-
-    /// Read the per-call result-cache override from `backend_options`.
-    ///
-    /// This keeps callers that only need a cold Tesseract invocation from
-    /// materializing `tesseract_config`, which would make automatic whole-image
-    /// PSM selection and its sparse-image fallback look explicitly configured.
-    fn use_cache_from_backend_options(config: &OcrConfig) -> Option<bool> {
-        config
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get(USE_CACHE_BACKEND_OPTION))
-            .and_then(serde_json::Value::as_bool)
-    }
-
-    /// Read the per-call source-resolution hint out of `backend_options`.
-    ///
-    /// An absent, malformed, or non-positive value is treated as "unknown" rather than as an error, so
-    /// callers that never set the hint (standalone image OCR, other backends' tests reusing this
-    /// config) keep the historical 72-DPI assumption and nothing about their behaviour changes.
-    ///
-    /// Non-finite and non-positive values are rejected because they would propagate into the
-    /// `target_dpi / source_dpi` scale factor as a NaN or a negative resize.
-    fn source_dpi_from_backend_options(config: &OcrConfig) -> Option<f64> {
-        // Delegates rather than repeating the read: the extractor boundary resolves the same
-        // override before resizing (GH#1630), and two readers of one option that validate it
-        // independently are the drift shape GH#1621 was caused by. ~keep
-        crate::extraction::image::explicit_source_dpi_from_ocr_config(config)
-    }
-
-    /// Read the PDF OCR route's scan-detection signal out of `backend_options` (GH#1894).
-    ///
-    /// An absent or non-boolean value is "not a known scan", matching every non-PDF caller
-    /// (standalone image OCR, direct API callers), which never stamp this key and must keep
-    /// deciding preprocessing from the pixel-brightness heuristic.
-    pub(crate) fn known_full_page_scan_from_backend_options(config: &OcrConfig) -> bool {
-        config
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get(crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false)
-    }
-
-    /// Read the true document page number hint out of `backend_options`.
-    ///
-    /// An absent, non-integer, zero or out-of-range value is treated as unknown, so callers that
-    /// never stamp the hint (standalone image OCR, direct API callers) keep the default page 1.
-    fn page_number_from_backend_options(config: &OcrConfig) -> Option<u32> {
-        let page = config
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get(crate::core::config::ocr::PAGE_NUMBER_BACKEND_OPTION))
-            .and_then(serde_json::Value::as_u64)?;
-        u32::try_from(page).ok().filter(|page| *page >= 1)
     }
 
     /// Get cached available languages, lazily querying Tesseract if needed.
@@ -524,6 +470,22 @@ impl Default for TesseractBackend {
     }
 }
 
+/// Run `run` with the page-orientation classifier of the read set to `acceleration`.
+fn with_orientation_acceleration<T>(
+    acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
+    run: impl FnOnce() -> T,
+) -> T {
+    #[cfg(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32")))]
+    {
+        crate::doc_orientation::detector::ORIENTATION_ACCELERATION.sync_scope(acceleration, run)
+    }
+    #[cfg(not(all(auto_rotate, feature = "ocr", not(target_arch = "wasm32"))))]
+    {
+        let _ = acceleration;
+        run()
+    }
+}
+
 /// Convert a backend-internal [`crate::types::OcrTable`] into the public
 /// [`crate::types::Table`], assigning a deterministic `table_id`.
 ///
@@ -567,10 +529,9 @@ impl Plugin for TesseractBackend {
 
     fn shutdown(&self) -> Result<()> {
         if let Some(processor) = self.processor.get() {
-            processor.clear_cache().map_err(|e| crate::XbergError::Plugin {
-                message: format!("Failed to clear Tesseract cache: {}", e),
-                plugin_name: "tesseract".to_string(),
-            })
+            processor
+                .clear_cache()
+                .map_err(|e| crate::XbergError::cache(format!("Failed to clear Tesseract cache: {}", e)))
         } else {
             Ok(())
         }
@@ -785,31 +746,18 @@ impl TesseractBackend {
     ) -> Result<ExtractedDocument> {
         #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
         read_counter::record(config);
-        let retry_threshold = Self::script_retry_threshold(config);
-        let capture_region_hocr = Self::capture_region_hocr_requested(config);
+        Self::typed_options(config)?;
+        let request = Self::read_request(config);
         let tess_config = self.config_to_tesseract(config);
         let tess_config_clone = tess_config.clone();
         let output_format = config.output_format.clone();
+        let acceleration = config.acceleration.clone();
 
         let processor = Arc::clone(self.processor()?);
 
         #[cfg(not(target_arch = "wasm32"))]
-        let permit = Arc::clone(self.concurrency())
-            .acquire_owned()
-            .await
-            .map_err(|error| crate::XbergError::Ocr {
-                message: format!("Tesseract concurrency limiter closed unexpectedly: {error}"),
-                source: None,
-            })?;
+        let permit = self.admit().await?;
 
-        #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-        let geometry = crate::ocr::preprocessing::geometry_evidence::GeometryEvidence::requested();
-        use crate::ocr::processor::script_retry::{MIXED_PDF_KHMER_RETRY, mixed_pdf_khmer_retry_requested};
-        let khmer_retry = mixed_pdf_khmer_retry_requested();
-        #[cfg(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32")))]
-        let turned_page_only = orientation_evidence::needs_turned_page();
-        #[cfg(not(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32"))))]
-        let turned_page_only = false;
         let operation = move || {
             #[cfg(not(target_arch = "wasm32"))]
             let _permit = permit;
@@ -817,41 +765,27 @@ impl TesseractBackend {
             if let Err(error) = crate::core::extractor::cacheability::check_ocr_cancelled() {
                 return Err(crate::ocr::error::OcrError::ProcessingFailed(error.to_string()));
             }
-            let run = || {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    MIXED_PDF_KHMER_RETRY.sync_scope(khmer_retry, || {
-                        super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
-                            super::processor::TURNED_PAGE_ONLY.sync_scope(turned_page_only, || {
-                                processor.process_source_with_retry(
-                                    image_bytes.source(),
-                                    &tess_config_clone,
-                                    output_format,
-                                    policy,
-                                    retry_threshold,
-                                )
-                            })
-                        })
-                    })
-                }))
-                .unwrap_or_else(|_| {
-                    Err(crate::ocr::error::OcrError::ProcessingFailed(
-                        "Tesseract/Leptonica foreign exception caught".to_string(),
-                    ))
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                with_orientation_acceleration(acceleration, || {
+                    processor.process_source_with_retry(
+                        image_bytes.source(),
+                        &tess_config_clone,
+                        output_format,
+                        policy,
+                        &request,
+                    )
                 })
-            };
-            #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-            if let Some(geometry) = geometry {
-                return geometry.on_worker(run);
-            }
-            run()
+            }))
+            .unwrap_or_else(|_| {
+                Err(crate::ocr::error::OcrError::ProcessingFailed(
+                    "Tesseract/Leptonica foreign exception caught".to_string(),
+                ))
+            })
         };
         #[cfg(not(target_arch = "wasm32"))]
         let ocr_result = tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(operation))
             .await
-            .map_err(|e| crate::XbergError::Plugin {
-                message: format!("Tesseract task panicked or caught foreign exception: {}", e),
-                plugin_name: "tesseract".to_string(),
-            })?;
+            .map_err(crate::core::runtime::join_error)?;
         #[cfg(target_arch = "wasm32")]
         let ocr_result = operation();
         #[cfg(not(target_arch = "wasm32"))]
@@ -877,7 +811,7 @@ impl TesseractBackend {
         if tess_config.known_full_page_scan
             && tess_config.psm == crate::ocr::types::PSMMode::SingleBlock as u8
             && ocr_result.tables.is_empty()
-            && processing_warnings.is_empty()
+            && crate::ocr_metadata_keys::is_clean_read(&processing_warnings)
             && let Some(elements) = ocr_result.ocr_elements.as_deref()
             && let Some(document) = ocr_result.internal_document.as_mut()
             && let [element] = document.elements.as_mut_slice()
@@ -895,7 +829,7 @@ impl TesseractBackend {
         } else {
             select_byte_read_elements(&mut ocr_result, config)
         };
-        let markers = take_recognition_markers(&mut ocr_result.metadata);
+        let markers = take_recognition_markers(&mut ocr_result.metadata, config.read_runtime.page_down);
         strip_ocr_scratch_metadata_keys(&mut ocr_result.metadata);
 
         let mut additional = AHashMap::new();
@@ -964,23 +898,18 @@ impl OcrBackend for TesseractBackend {
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
-        let retry_threshold = Self::script_retry_threshold(config);
-        let capture_region_hocr = Self::capture_region_hocr_requested(config);
+        Self::typed_options(config)?;
+        let request = Self::read_request(config);
         let tess_config = self.config_to_tesseract(config);
         let tess_config_clone = tess_config.clone();
         let output_format = config.output_format.clone();
+        let acceleration = config.acceleration.clone();
 
         let processor = Arc::clone(self.processor()?);
         let path_str = path.to_string_lossy().to_string();
 
         #[cfg(not(target_arch = "wasm32"))]
-        let permit = Arc::clone(self.concurrency())
-            .acquire_owned()
-            .await
-            .map_err(|error| crate::XbergError::Ocr {
-                message: format!("Tesseract concurrency limiter closed unexpectedly: {error}"),
-                source: None,
-            })?;
+        let permit = self.admit().await?;
 
         let operation = move || {
             #[cfg(not(target_arch = "wasm32"))]
@@ -990,8 +919,8 @@ impl OcrBackend for TesseractBackend {
                 return Err(crate::ocr::error::OcrError::ProcessingFailed(error.to_string()));
             }
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
-                    processor.process_image_file(&path_str, &tess_config_clone, output_format, retry_threshold)
+                with_orientation_acceleration(acceleration, || {
+                    processor.process_image_file(&path_str, &tess_config_clone, output_format, &request)
                 })
             }))
             .unwrap_or_else(|_| {
@@ -1003,10 +932,7 @@ impl OcrBackend for TesseractBackend {
         #[cfg(not(target_arch = "wasm32"))]
         let ocr_result = tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(operation))
             .await
-            .map_err(|e| crate::XbergError::Plugin {
-                message: format!("Tesseract task panicked or caught foreign exception: {}", e),
-                plugin_name: "tesseract".to_string(),
-            })?;
+            .map_err(crate::core::runtime::join_error)?;
         #[cfg(target_arch = "wasm32")]
         let ocr_result = operation();
         #[cfg(not(target_arch = "wasm32"))]
@@ -1028,7 +954,7 @@ impl OcrBackend for TesseractBackend {
         let image_preprocessing = extract_image_preprocessing_metadata(&mut ocr_result.metadata);
 
         let processing_warnings = warnings_from_ocr_metadata(&ocr_result.metadata);
-        let markers = take_recognition_markers(&mut ocr_result.metadata);
+        let markers = take_recognition_markers(&mut ocr_result.metadata, config.read_runtime.page_down);
         strip_ocr_scratch_metadata_keys(&mut ocr_result.metadata);
         let ocr_elements = select_output_ocr_elements(ocr_result.ocr_elements.take(), config);
 
@@ -1080,6 +1006,7 @@ impl OcrBackend for TesseractBackend {
     /// answer is still read off the enumerated directory, so an absent language still reads `false`
     /// -- `probe_languages` declines to resolve one that is nowhere on disk.
     fn supports_language(&self, lang: &str) -> bool {
+        let lang = crate::ocr_language::tesseract_name(lang);
         self.get_cached_languages(&[lang.to_string()], None, &TessdataEnv::from_process())
             .iter()
             .any(|language| language == lang)
@@ -1089,8 +1016,9 @@ impl OcrBackend for TesseractBackend {
     /// config resolves with (`processor/execution.rs`); a hardcoded `eng` made this deny a language
     /// the job loads without trouble whenever `tessdata_path` held only that language. GH#1891.
     fn supports_language_for(&self, config: &OcrConfig, language: &str) -> bool {
+        let language = crate::ocr_language::tesseract_name(language);
         self.get_cached_languages(
-            &config.effective_tesseract_language(),
+            &config.tesseract_languages(),
             config.tessdata_path.as_deref(),
             &TessdataEnv::from_process().for_model(config.effective_tessdata_model()),
         )
@@ -1116,7 +1044,7 @@ impl OcrBackend for TesseractBackend {
 
     fn supported_languages_for(&self, config: &OcrConfig) -> Vec<String> {
         self.get_cached_languages(
-            &config.effective_tesseract_language(),
+            &config.tesseract_languages(),
             config.tessdata_path.as_deref(),
             &TessdataEnv::from_process().for_model(config.effective_tessdata_model()),
         )
@@ -1135,6 +1063,7 @@ impl OcrBackend for TesseractBackend {
             // bid table scored 0.35 page confidence sideways and 0.87 upright, #2172), and the
             // `auto_rotate` detector is optional, so the upright-raster route must always apply. ~keep
             page_orientation_handling: crate::plugins::PageOrientationHandling::RequiresUpright,
+            stock_tesseract_profile: true,
             ..Default::default()
         }
     }
@@ -1173,7 +1102,7 @@ fn probe_tessdata_in_dirs(config: &OcrConfig, dirs: &[String], env: &TessdataEnv
     use crate::ocr::validation::TESSERACT_SUPPORTED_LANGUAGE_CODES;
 
     let version = xberg_tesseract::TesseractAPI::version();
-    let languages = config.effective_languages();
+    let languages = config.tesseract_languages();
 
     if let Some(dir) = dirs.iter().find(|dir| {
         languages
@@ -1265,7 +1194,7 @@ fn normalize_vertical_cjk_result(result: &mut crate::types::OcrExtractionResult,
 /// Metadata key `perform_ocr` sets when the Tesseract result iterator dropped
 /// one or more words (null pointer, invalid parameter, or invalid UTF-8)
 /// rather than including them in `ocr_elements`. Mirrors the literal written
-/// in `ocr::processor::execution::insert_word_iterator_skipped_count_metadata`.
+/// in `ocr::processor::execution::iterator_elements::insert_word_iterator_skipped_count_metadata`.
 const WORD_ITERATOR_SKIPPED_COUNT_METADATA_KEY: &str = "word_iterator_skipped_count";
 
 /// Metadata key `perform_ocr` sets when `auto_rotate` was requested but the
@@ -1363,6 +1292,18 @@ fn warnings_from_ocr_metadata(
         );
     }
 
+    if metadata
+        .get(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY)
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        crate::core::diagnostics::push_warning(
+            &mut warnings,
+            "tesseract",
+            crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING,
+        );
+    }
+
     let count = |key| metadata.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0);
     let kept_lines = count(DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY);
     let removed_lines = count(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY).saturating_sub(kept_lines);
@@ -1394,38 +1335,17 @@ fn warnings_from_ocr_metadata(
     warnings
 }
 
-/// Carries "the orientation retry is reading" from the retry to this backend across `.await`
-/// points; public configuration such as `psm` or `element_config` cannot stand in for it. ~keep
-#[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
-pub(crate) mod page_down_request {
-    tokio::task_local! {
-        static REQUESTED: ();
-    }
-
-    pub(crate) async fn requesting<T>(read: impl std::future::Future<Output = T>) -> T {
-        REQUESTED.scope((), read).await
-    }
-
-    pub(super) fn requested() -> bool {
-        REQUESTED.try_with(|()| ()).is_ok()
-    }
-}
-
-#[cfg(not(all(feature = "pdf", not(target_arch = "wasm32"))))]
-mod page_down_request {
-    pub(super) fn requested() -> bool {
-        false
-    }
-}
-
 /// The page-orientation markers of the recognition read, which only the orientation retry sees.
 const RECOGNITION_MARKER_KEYS: [&str; 2] = [
     crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY,
     crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY,
 ];
 
-fn take_recognition_markers(metadata: &mut std::collections::HashMap<String, serde_json::Value>) -> [bool; 2] {
-    let requested = page_down_request::requested();
+/// Removes the markers, and reports them only for a `page_down` read: the orientation retry's own.
+fn take_recognition_markers(
+    metadata: &mut std::collections::HashMap<String, serde_json::Value>,
+    requested: bool,
+) -> [bool; 2] {
     RECOGNITION_MARKER_KEYS.map(|key| metadata.remove(key).is_some() && requested)
 }
 
@@ -1454,6 +1374,7 @@ fn restore_recognition_markers(additional: &mut AHashMap<Cow<'static, str>, serd
 fn strip_ocr_scratch_metadata_keys(metadata: &mut std::collections::HashMap<String, serde_json::Value>) {
     metadata.remove(WORD_ITERATOR_SKIPPED_COUNT_METADATA_KEY);
     metadata.remove(AUTO_ROTATE_UNAVAILABLE_METADATA_KEY);
+    metadata.remove(crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY);
     metadata.remove(DICTIONARY_FILTERED_LINE_COUNT_METADATA_KEY);
     metadata.remove(DICTIONARY_KEPT_NUMERAL_LINE_COUNT_METADATA_KEY);
     metadata.remove(crate::ocr_metadata_keys::OCR_TABLE_DETECTION_STOPPED_METADATA_KEY);
@@ -1493,7 +1414,74 @@ fn is_compact_cjk_char(character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Report a test whose English model is absent. Panics when `XBERG_REQUIRE_TESSDATA=1`.
+    #[allow(clippy::print_stderr)]
+    pub(super) fn require_or_skip_tessdata(what: &str) {
+        assert!(
+            std::env::var_os("XBERG_REQUIRE_TESSDATA").is_none_or(|value| value != "1"),
+            "XBERG_REQUIRE_TESSDATA=1 but {what} is unavailable"
+        );
+        eprintln!("SKIP: {what} is unavailable (set XBERG_REQUIRE_TESSDATA=1 to fail instead)");
+    }
+
     use super::*;
+
+    #[cfg(all(auto_rotate, not(target_arch = "wasm32")))]
+    #[test]
+    fn the_orientation_acceleration_holds_for_the_run_only() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+        use crate::doc_orientation::detector::scoped_orientation_acceleration;
+        let cuda = AccelerationConfig {
+            provider: ExecutionProviderType::Cuda,
+            device_id: 3,
+        };
+
+        let inside = with_orientation_acceleration(Some(cuda.clone()), scoped_orientation_acceleration);
+
+        assert_eq!(inside, Some(cuda));
+        assert_eq!(scoped_orientation_acceleration(), None);
+    }
+
+    /// Both entries of the backend run the orientation classifier of the configured acceleration.
+    #[cfg(all(auto_rotate, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn auto_rotate_reads_use_the_detector_of_the_configured_acceleration() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+        use crate::doc_orientation::detector::{clear_tesseract_detectors, install_counting_tesseract_detector};
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ocr_numeral_noise_2851/noise.png");
+        let png = std::fs::read(&path).expect("the page fixture is committed");
+        let acceleration = AccelerationConfig {
+            provider: ExecutionProviderType::Cuda,
+            device_id: 7,
+        };
+        let config = OcrConfig {
+            auto_rotate: Some(true),
+            acceleration: Some(acceleration.clone()),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
+            ..Default::default()
+        };
+        let backend = TesseractBackend::new();
+
+        let runs = install_counting_tesseract_detector(&acceleration);
+        if let Err(error) = backend.process_image(&png, &config).await {
+            require_or_skip_tessdata(&format!("an English read ({error})"));
+            return;
+        }
+        let after_bytes = runs.load(SeqCst);
+        assert!(after_bytes > 0, "the bytes entry ran another detector");
+
+        backend
+            .process_image_file(&path, &config)
+            .await
+            .expect("the file entry reads the page");
+        assert!(runs.load(SeqCst) > after_bytes, "the file entry ran another detector");
+        clear_tesseract_detectors();
+    }
 
     /// The probe's historical request: English only.
     fn eng() -> Vec<String> {
@@ -1753,10 +1741,7 @@ mod tests {
     #[test]
     fn query_available_languages_resolves_the_same_tessdata_directory_the_real_job_uses_under_pdf_ocr() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!(
-                "skipping: no real eng.traineddata found in a sibling xberg-tesseract build \
-                 OUT_DIR; this environment did not build xberg-tesseract the way this test expects"
-            );
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -1798,10 +1783,7 @@ mod tests {
     #[test]
     fn query_available_languages_prefers_the_configured_tessdata_path_over_tessdata_prefix() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!(
-                "skipping: no real eng.traineddata in a sibling xberg-tesseract build OUT_DIR; \
-                 this environment did not build xberg-tesseract the way this test expects"
-            );
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -1845,7 +1827,7 @@ mod tests {
     #[test]
     fn the_language_memo_is_keyed_by_the_configured_tessdata_path() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!("skipping: no real eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -1896,10 +1878,7 @@ mod tests {
     #[test]
     fn production_call_sites_read_tessdata_prefix_and_xberg_cache_dir() {
         let Some(eng_bytes) = real_eng_traineddata_bytes_from_sibling_build_dir() else {
-            eprintln!(
-                "skipping: no real eng.traineddata found in a sibling xberg-tesseract build \
-                 OUT_DIR; this environment did not build xberg-tesseract the way this test expects"
-            );
+            require_or_skip_tessdata("eng.traineddata in a sibling xberg-tesseract build OUT_DIR");
             return;
         };
 
@@ -2003,12 +1982,58 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn backends_share_one_admission_semaphore() {
+        assert!(Arc::ptr_eq(
+            TesseractBackend::new().concurrency(),
+            TesseractBackend::new().concurrency()
+        ));
+    }
+
+    /// Runs one ignored test of this module by itself in a child process: the admission
+    /// semaphore is process-wide, so its permit counts hold only when nothing else recognizes.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_alone(test: &str) {
+        let child = format!("ocr::tesseract_backend::tests::{test}");
+        let output = std::process::Command::new(std::env::current_exe().expect("must find the test binary"))
+            .arg("--exact")
+            .arg(&child)
+            .arg("--ignored")
+            .output()
+            .expect("must launch the isolated test");
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && report.contains("1 passed"),
+            "isolated test {child} did not pass: {report}"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn recognition_limiters_share_one_capacity() {
+        run_alone("recognition_limiters_share_one_capacity_child");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn test_tesseract_backend_limits_concurrent_calls() {
+        run_alone("tesseract_backend_limits_concurrent_calls_child");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn test_tesseract_permit_outlives_cancelled_async_caller() {
+        run_alone("tesseract_permit_outlives_cancelled_async_caller_child");
+    }
+
     /// Both limiters on the recognition path must take the same number. Each
     /// used to read its own copy of a compile-time four, so raising one alone
     /// left recognition exactly as wide as before.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn recognition_limiters_share_one_capacity() {
+    #[ignore = "run in an isolated subprocess by recognition_limiters_share_one_capacity"]
+    fn recognition_limiters_share_one_capacity_child() {
         let capacity = crate::ocr::processor::tesseract_api_capacity();
         let cache_dir = tempfile::TempDir::new().expect("failed to create a cache directory");
         let processor = crate::ocr::processor::OcrProcessor::new(Some(cache_dir.path().to_path_buf()))
@@ -2028,7 +2053,8 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
-    async fn test_tesseract_backend_limits_concurrent_calls() {
+    #[ignore = "run in an isolated subprocess by test_tesseract_backend_limits_concurrent_calls"]
+    async fn tesseract_backend_limits_concurrent_calls_child() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         let backend = Arc::new(TesseractBackend::new());
@@ -2058,7 +2084,8 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn test_tesseract_permit_outlives_cancelled_async_caller() {
+    #[ignore = "run in an isolated subprocess by test_tesseract_permit_outlives_cancelled_async_caller"]
+    async fn tesseract_permit_outlives_cancelled_async_caller_child() {
         let backend = Arc::new(TesseractBackend::new());
         let reserved = Arc::clone(backend.concurrency())
             .acquire_many_owned((crate::ocr::processor::tesseract_api_capacity() - 1) as u32)
@@ -2210,7 +2237,6 @@ mod tests {
     fn test_config_to_tesseract_with_some() {
         let backend = TesseractBackend::new();
         let custom_tess_config = crate::types::TesseractConfig {
-            language: vec!["fra".to_string()],
             psm: Some(6),
             enable_table_detection: true,
             ..Default::default()
@@ -2218,7 +2244,7 @@ mod tests {
 
         let ocr_config = OcrConfig {
             backend: "tesseract".to_string(),
-            language: vec!["eng".to_string()],
+            language: vec!["fra".to_string()],
             tesseract_config: Some(custom_tess_config),
             ..Default::default()
         };
@@ -2229,12 +2255,7 @@ mod tests {
         assert!(tess_config.enable_table_detection);
     }
 
-    /// #1572: supplying ANY `TesseractConfig` used to discard `OcrConfig.language` entirely,
-    /// because the `Some` arm read the public struct's own `language` field -- which defaults to
-    /// `["eng"]`, so a German document silently OCR'd in English. `["eng"]` is not empty, so the
-    /// existing empty-string guard never caught it. The neighbouring test above covers the
-    /// opposite precedence (an explicitly-set `tesseract_config.language` still wins); this one
-    /// pins the reported case, where only `OcrConfig.language` was set. ~keep
+    /// #1572: supplying a `TesseractConfig` must not discard `OcrConfig.language`. ~keep
     #[test]
     fn config_to_tesseract_keeps_ocr_config_language_when_tesseract_config_is_default() {
         let backend = TesseractBackend::new();
@@ -2338,22 +2359,63 @@ mod tests {
         assert_eq!(backend.config_to_tesseract(&ocr_config).source_dpi, Some(150.0));
     }
 
-    #[tokio::test]
-    async fn mixed_pdf_khmer_hint_is_internal_and_call_local() {
-        use crate::ocr::processor::script_retry::{MIXED_PDF_KHMER_RETRY, mixed_pdf_khmer_retry_requested};
+    #[cfg(all(auto_rotate, feature = "pdf", not(target_arch = "wasm32")))]
+    #[test]
+    fn only_a_two_table_candidate_read_requires_a_turned_page() {
+        use orientation_evidence::Capture;
+        for (capture, turned_page_only) in [
+            (None, false),
+            (Some(Capture::Primary), false),
+            (Some(Capture::TwoTableCandidate), true),
+        ] {
+            let mut config = OcrConfig::default();
+            config.read_runtime.orientation_capture = capture;
+            assert_eq!(
+                TesseractBackend::read_request(&config).turned_page_only,
+                turned_page_only,
+                "{capture:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_read_request_captures_region_hocr_only_when_a_source_region_option_asks() {
+        for option in ["source_region_reconciliation", "source_region_recovery"] {
+            let config = OcrConfig {
+                backend_options: Some(serde_json::json!({ option: true })),
+                ..Default::default()
+            };
+            assert!(TesseractBackend::read_request(&config).capture_region_hocr, "{option}");
+        }
+        assert!(!TesseractBackend::read_request(&OcrConfig::default()).capture_region_hocr);
+    }
+
+    #[test]
+    fn mixed_pdf_khmer_hint_is_internal_and_call_local() {
         let config: OcrConfig = serde_json::from_value(serde_json::json!({
             "backend_options": { "xberg_mixed_pdf_khmer_retry": true }
         }))
         .unwrap();
         assert!(config.backend_options.is_some());
-        assert!(!mixed_pdf_khmer_retry_requested());
-        MIXED_PDF_KHMER_RETRY
-            .scope(true, async {
-                assert!(mixed_pdf_khmer_retry_requested());
-                assert!(!tokio::spawn(async { mixed_pdf_khmer_retry_requested() }).await.unwrap());
-            })
-            .await;
-        assert!(!mixed_pdf_khmer_retry_requested());
+        assert!(!TesseractBackend::read_request(&config).khmer_retry);
+        let mut hinted = config.clone();
+        hinted.read_runtime.khmer_retry = true;
+        assert!(TesseractBackend::read_request(&hinted).khmer_retry);
+        assert!(!TesseractBackend::read_request(&config).khmer_retry);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_backend_option_fails_the_read() {
+        let config = OcrConfig {
+            backend_options: Some(serde_json::json!({ "use_cahce": false })),
+            ..Default::default()
+        };
+        let error = TesseractBackend::new()
+            .process_image(b"not an image", &config)
+            .await
+            .expect_err("an unknown option must not be ignored");
+        assert!(matches!(error, crate::XbergError::Validation { .. }));
+        assert!(error.to_string().contains("use_cahce"), "{error}");
     }
 
     #[test]
@@ -2408,6 +2470,26 @@ mod tests {
         assert!(resolved_result_cache(true, None).await);
         assert!(resolved_result_cache(true, Some(true)).await);
         assert!(!resolved_result_cache(true, Some(false)).await);
+    }
+
+    /// The hOCR capture of a region read is not part of a cached result, so the read that asks for
+    /// it is uncached whatever the request says, and both modes read the same text. ~keep
+    #[tokio::test]
+    async fn a_region_capture_read_is_uncached_in_both_request_modes() {
+        for request_use_cache in [false, true] {
+            for key in ["source_region_reconciliation", "source_region_recovery"] {
+                let ocr_config = OcrConfig {
+                    backend: "tesseract".to_string(),
+                    backend_options: Some(serde_json::json!({ (key): true })),
+                    ..Default::default()
+                };
+                let cached = crate::core::extractor::cacheability::with_ocr_request(None, request_use_cache, async {
+                    TesseractBackend::new().config_to_tesseract(&ocr_config).use_cache
+                })
+                .await;
+                assert!(!cached, "use_cache={request_use_cache} {key}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -2478,43 +2560,59 @@ mod tests {
     /// fails with `assertion failed: backend.config_to_tesseract(&ocr_config).known_full_page_scan`
     /// — proving this test actually reads the hint rather than the field's own default.
     #[test]
-    fn should_read_known_full_page_scan_hint_from_backend_options() {
+    fn should_read_known_full_page_scan_from_the_call_context() {
         let backend = TesseractBackend::new();
         let ocr_config = OcrConfig {
             backend: "tesseract".to_string(),
-            backend_options: Some(serde_json::json!({ "known_full_page_scan": true })),
+            call_context: crate::core::config::OcrCallContext {
+                known_full_page_scan: true,
+                ..Default::default()
+            },
             ..Default::default()
         };
 
         assert!(backend.config_to_tesseract(&ocr_config).known_full_page_scan);
     }
 
-    /// The PDF and multi-frame TIFF routes stamp the true page number per call; it must reach
+    /// The PDF and multi-frame TIFF routes record the true page number per call; it must reach
     /// the internal config so table-stop metadata and `time_limit` warnings name the real page.
     #[test]
-    fn should_read_page_number_hint_from_backend_options() {
+    fn should_read_page_number_from_the_call_context() {
         let backend = TesseractBackend::new();
-        for (options, expected) in [
-            (serde_json::json!({ "page_number": 2 }), Some(2)),
-            (serde_json::json!({ "page_number": 17 }), Some(17)),
-            (serde_json::json!({ "page_number": 0 }), None),
-            (serde_json::json!({ "page_number": -3 }), None),
-            (serde_json::json!({ "page_number": 4_294_967_296u64 }), None),
-            (serde_json::json!({ "page_number": 2.0 }), None),
-            (serde_json::json!({ "page_number": "2" }), None),
-            (serde_json::json!({}), None),
-        ] {
+        for (page_number, expected) in [(Some(2), 2), (Some(17), 17), (Some(0), 1), (None, 1)] {
             let ocr_config = OcrConfig {
                 backend: "tesseract".to_string(),
-                backend_options: Some(options.clone()),
+                call_context: crate::core::config::OcrCallContext {
+                    page_number,
+                    ..Default::default()
+                },
                 ..Default::default()
             };
             assert_eq!(
                 backend.config_to_tesseract(&ocr_config).page_number,
-                expected.unwrap_or(1),
-                "options {options}"
+                expected,
+                "{page_number:?}"
             );
         }
+    }
+
+    #[test]
+    fn should_not_read_per_call_facts_from_backend_options() {
+        let backend = TesseractBackend::new();
+        let ocr_config = OcrConfig {
+            backend: "tesseract".to_string(),
+            backend_options: Some(serde_json::json!({
+                "page_number": 2,
+                "known_full_page_scan": true,
+                "automatic_segmentation_retry": true,
+            })),
+            ..Default::default()
+        };
+
+        let internal = backend.config_to_tesseract(&ocr_config);
+        assert_eq!(internal.page_number, 1);
+        assert!(!internal.known_full_page_scan);
+        assert!(!internal.automatic_segmentation_retry);
     }
 
     /// Callers that never stamp the hint — standalone image OCR, plugin callers, direct API
@@ -2546,39 +2644,24 @@ mod tests {
         let ocr_config_with_tess = OcrConfig {
             backend: "tesseract".to_string(),
             language: vec![],
-            tesseract_config: Some(crate::types::TesseractConfig {
-                language: vec![],
-                ..Default::default()
-            }),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
             ..Default::default()
         };
         assert_eq!(backend.config_to_tesseract(&ocr_config_with_tess).language, "eng");
     }
 
     #[test]
-    fn explicit_false_overrides_the_nested_preprocessing_rotation_and_other_states_do_not() {
+    fn only_an_explicit_true_rotates_a_tesseract_read() {
         let backend = TesseractBackend::new();
         let effective = |policy: Option<bool>| {
             let ocr_config = OcrConfig {
-                backend: "tesseract".to_string(),
                 auto_rotate: policy,
-                tesseract_config: Some(crate::types::TesseractConfig {
-                    preprocessing: Some(crate::types::ImagePreprocessingConfig {
-                        auto_rotate: true,
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
                 ..Default::default()
             };
-            let internal = backend.config_to_tesseract(&ocr_config);
-            internal.auto_rotate || internal.preprocessing.as_ref().is_some_and(|p| p.auto_rotate)
+            backend.config_to_tesseract(&ocr_config).auto_rotate
         };
-        assert!(!effective(Some(false)), "an explicit false means never rotate");
-        assert!(
-            effective(None),
-            "the nested flag still applies when the outer policy is unset"
-        );
+        assert!(!effective(Some(false)));
+        assert!(!effective(None));
         assert!(effective(Some(true)));
     }
 
@@ -2594,7 +2677,6 @@ mod tests {
 
         let preprocessing = crate::types::ImagePreprocessingConfig {
             target_dpi: 600,
-            auto_rotate: false,
             deskew: true,
             denoise: true,
             contrast_enhance: true,
@@ -2605,12 +2687,10 @@ mod tests {
         };
 
         let custom_tess_config = crate::types::TesseractConfig {
-            language: vec!["eng".to_string()],
             psm: Some(6),
-            output_format: "markdown".to_string(),
+            output_format: crate::types::TesseractOutputFormat::Markdown,
             oem: 1,
             min_confidence: 80.0,
-            preprocessing: Some(preprocessing.clone()),
             tessedit_char_blacklist: "!@#$".to_string(),
             ..Default::default()
         };
@@ -2619,6 +2699,7 @@ mod tests {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
             tesseract_config: Some(custom_tess_config),
+            preprocessing: Some(preprocessing),
             ..Default::default()
         };
 
@@ -2631,7 +2712,6 @@ mod tests {
         assert!(tess_config.preprocessing.is_some());
         let preproc = tess_config.preprocessing.unwrap();
         assert_eq!(preproc.target_dpi, 600);
-        assert!(!preproc.auto_rotate);
         assert!(preproc.deskew);
         assert!(preproc.denoise);
         assert!(preproc.contrast_enhance);
@@ -2642,7 +2722,6 @@ mod tests {
     #[test]
     fn test_convert_config_type_conversions() {
         let public_config = crate::types::TesseractConfig {
-            language: vec!["eng".to_string()],
             psm: Some(6),
             oem: 3,
             table_column_threshold: 100,
@@ -2905,9 +2984,8 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
-    #[tokio::test]
-    async fn recognition_page_down_marker_is_kept_only_for_the_retry_that_requested_it() {
+    #[test]
+    fn recognition_page_down_marker_is_kept_only_for_the_retry_that_requested_it() {
         let marked = || {
             std::collections::HashMap::from([(
                 crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY.to_string(),
@@ -2915,31 +2993,22 @@ mod tests {
             )])
         };
         let mut caller = marked();
-        assert_eq!(take_recognition_markers(&mut caller), [false, false]);
+        assert_eq!(take_recognition_markers(&mut caller, false), [false, false]);
         assert!(caller.is_empty(), "a caller never sees the marker, whatever its config");
         let mut retry = marked();
-        assert_eq!(
-            page_down_request::requesting(async { take_recognition_markers(&mut retry) }).await,
-            [true, false]
-        );
+        assert_eq!(take_recognition_markers(&mut retry, true), [true, false]);
         assert!(retry.is_empty());
         let mut turned = std::collections::HashMap::from([(
             crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY.to_string(),
             serde_json::Value::Bool(true),
         )]);
+        assert_eq!(take_recognition_markers(&mut turned, true), [false, true]);
         assert_eq!(
-            page_down_request::requesting(async { take_recognition_markers(&mut turned) }).await,
-            [false, true]
-        );
-        assert_eq!(
-            take_recognition_markers(&mut std::collections::HashMap::new()),
+            take_recognition_markers(&mut std::collections::HashMap::new(), false),
             [false, false]
         );
         let mut unmarked = std::collections::HashMap::new();
-        assert_eq!(
-            page_down_request::requesting(async { take_recognition_markers(&mut unmarked) }).await,
-            [false, false]
-        );
+        assert_eq!(take_recognition_markers(&mut unmarked, true), [false, false]);
     }
 
     /// #354: `word_iterator_skipped_count` is pipeline plumbing consumed by
@@ -2967,6 +3036,30 @@ mod tests {
 
         strip_ocr_scratch_metadata_keys(&mut metadata);
 
+        assert!(metadata.is_empty(), "{metadata:?}");
+    }
+
+    #[test]
+    fn a_failed_orientation_check_warns_with_the_model_name_and_leaves_the_metadata() {
+        let mut metadata = std::collections::HashMap::from([(
+            crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_METADATA_KEY.to_string(),
+            serde_json::Value::Bool(true),
+        )]);
+
+        let warnings = warnings_from_ocr_metadata(&metadata);
+
+        assert_eq!(
+            warnings
+                .iter()
+                .map(|warning| (warning.source.as_ref(), warning.message.as_ref()))
+                .collect::<Vec<_>>(),
+            [(
+                "tesseract",
+                "auto_rotate was requested, but the page-orientation model PP-LCNet_x1_0_doc_ori was not \
+                 available or failed, so the image was OCR'd without rotation"
+            )]
+        );
+        strip_ocr_scratch_metadata_keys(&mut metadata);
         assert!(metadata.is_empty(), "{metadata:?}");
     }
 
@@ -3170,6 +3263,22 @@ mod probe_tests {
     }
 
     #[test]
+    fn probe_looks_for_the_model_an_alias_names() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("eng.traineddata"), b"fake").unwrap();
+        let check = probe_with_dirs(&config_with_tessdata(dir.path(), &["en"]), &[dir.path()]);
+        assert_eq!(check.status, ProbeStatus::Pass, "{}", check.message);
+        assert_eq!(
+            check.message,
+            format!(
+                "tesseract {}; tessdata for 1 language(s) at {}",
+                xberg_tesseract::TesseractAPI::version(),
+                dir.path().display()
+            )
+        );
+    }
+
+    #[test]
     fn probe_skips_downloadable_language() {
         let dir = tempfile::TempDir::new().unwrap();
         std::fs::write(dir.path().join("eng.traineddata"), b"fake").unwrap();
@@ -3228,18 +3337,15 @@ mod probe_tests {
                 std::fs::read(std::path::Path::new(&home).join(".cache/xberg/tessdata/fast/eng.traineddata")).ok()
             });
         let Some(model) = model else {
-            eprintln!("skipped: no English tessdata model available");
+            super::tests::require_or_skip_tessdata("an English tessdata model");
             return;
         };
         std::fs::write(tessdata.path().join("eng.traineddata"), model).expect("write the English model");
         let config = OcrConfig {
             tessdata_path: Some(tessdata.path().to_path_buf()),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(crate::types::TesseractConfig {
-                language: vec!["eng".to_string()],
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         };
         let backend = TesseractBackend::new();

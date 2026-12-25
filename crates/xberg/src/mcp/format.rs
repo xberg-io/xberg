@@ -2,16 +2,20 @@
 //!
 //! This module provides utilities for formatting extraction results and building configurations.
 
+#[cfg(test)]
 use crate::ExtractionConfig;
+#[cfg(test)]
+use crate::core::config::policy::PolicyError;
 
 /// Build extraction config from MCP parameters.
 ///
 /// Merges the provided config JSON (if any) with the default config using JSON-level
 /// merge semantics. Unspecified fields in the JSON preserve their values from the default config.
+#[cfg(test)]
 pub(super) fn build_config(
     default_config: &ExtractionConfig,
     config_json: Option<serde_json::Value>,
-) -> Result<ExtractionConfig, String> {
+) -> Result<ExtractionConfig, PolicyError> {
     crate::core::config::request_security::resolve_caller_extraction_config(default_config, config_json.as_ref())
 }
 
@@ -47,7 +51,7 @@ mod tests {
 
         let result = build_config(&default_config, Some(config_json));
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("Failed to deserialize"));
+        assert!(result.unwrap_err().reason.contains("Failed to deserialize"));
     }
 
     #[test]
@@ -220,7 +224,9 @@ mod tests {
             "ocr": {"vlm_config": {"model": "caller/model", "headers": {"Authorization": "secret"}}}
         });
         assert_eq!(
-            build_config(&default_config, Some(caller_override)).expect_err("caller transport config must be rejected"),
+            build_config(&default_config, Some(caller_override))
+                .expect_err("caller transport config must be rejected")
+                .reason,
             "Caller extraction config may not set ocr.vlm_config.headers"
         );
     }
@@ -231,6 +237,7 @@ mod tests {
         let mut default_config = ExtractionConfig::default();
         default_config.url.crawl.ssrf.max_redirects = 1;
         default_config.url.crawl.ssrf.scheme_allowlist = vec!["https".to_string()];
+        default_config.url.crawl.max_depth = Some(10);
         default_config.url.crawl.proxy = Some(crawlberg::ProxyConfig {
             url: "http://operator-proxy.internal:8080".to_string(),
             username: None,
@@ -267,7 +274,7 @@ mod tests {
                 ..Default::default()
             }),
             max_archive_depth: 1,
-            extraction_timeout_secs: Some(30),
+            extraction_timeout_secs: 30,
             max_embedded_file_bytes: Some(1024),
             ..Default::default()
         }
@@ -278,7 +285,9 @@ mod tests {
         let caller_override = serde_json::json!({"html_output": {"css_file": "/proc/self/environ"}});
 
         assert_eq!(
-            build_config(&ExtractionConfig::default(), Some(caller_override)).expect_err("css_file must be rejected"),
+            build_config(&ExtractionConfig::default(), Some(caller_override))
+                .expect_err("css_file must be rejected")
+                .reason,
             "Caller extraction config may not set html_output.css_file"
         );
     }
@@ -298,7 +307,7 @@ mod tests {
         assert_eq!(limits.max_archive_size, 1024 * 1024);
         assert_eq!(limits.max_pages, Some(50));
         assert_eq!(config.max_archive_depth, 1);
-        assert_eq!(config.extraction_timeout_secs, Some(30));
+        assert_eq!(config.extraction_timeout_secs, 30);
         assert_eq!(config.max_embedded_file_bytes, Some(1024));
     }
 
@@ -319,7 +328,7 @@ mod tests {
                 .max_archive_size,
             1024 * 1024
         );
-        assert_eq!(config.extraction_timeout_secs, Some(30));
+        assert_eq!(config.extraction_timeout_secs, 30);
         assert_eq!(config.max_embedded_file_bytes, Some(1024));
     }
 
@@ -337,7 +346,7 @@ mod tests {
         assert_eq!(limits.max_archive_size, 1024);
         assert_eq!(limits.max_pages, Some(2));
         assert_eq!(config.max_archive_depth, 0);
-        assert_eq!(config.extraction_timeout_secs, Some(5));
+        assert_eq!(config.extraction_timeout_secs, 5);
     }
 
     #[test]

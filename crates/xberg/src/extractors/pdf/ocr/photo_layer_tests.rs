@@ -355,7 +355,6 @@ impl crate::plugins::Plugin for StageBackend {
 /// layer, and only the chosen stage gets its layer. ~keep
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_pick_the_same_pipeline_stage_with_and_without_a_text_layer() {
     use super::pipeline::{PageOcrHints, run_ocr_pipeline_for_page};
     use super::scoring::{compute_quality_score, pipeline_stage_score};
@@ -369,23 +368,24 @@ async fn should_pick_the_same_pipeline_stage_with_and_without_a_text_layer() {
     const LAYER: &str = "The committee met on Tuesday to review the annual budget. Members agreed that the proposal \
         was sound and asked the treasurer to prepare the final report. The next meeting takes place in the spring.";
 
-    crate::plugins::register_ocr_backend(Arc::new(StageBackend {
-        name: NOISY,
-        text: NOISY_TEXT,
-        noisy: true,
-    }))
-    .unwrap();
-    crate::plugins::register_ocr_backend(Arc::new(StageBackend {
-        name: PLAIN,
-        text: PLAIN_TEXT,
-        noisy: false,
-    }))
-    .unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([
+        Arc::new(StageBackend {
+            name: NOISY,
+            text: NOISY_TEXT,
+            noisy: true,
+        }),
+        Arc::new(StageBackend {
+            name: PLAIN,
+            text: PLAIN_TEXT,
+            noisy: false,
+        }),
+    ]);
 
     let stage = |backend: &str, priority: u32| OcrPipelineStage {
         backend: backend.to_string(),
         priority,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
@@ -420,7 +420,8 @@ async fn should_pick_the_same_pipeline_stage_with_and_without_a_text_layer() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let images = [image::DynamicImage::new_rgb8(16, 16)];
     let hints = |layers: Option<ahash::AHashMap<u32, String>>| PageOcrHints {
         source_dpi: None,
@@ -461,8 +462,6 @@ async fn should_pick_the_same_pipeline_stage_with_and_without_a_text_layer() {
     let noisy_with_layer = run(noisy_only.clone(), hints(layers())).await;
     let without_layer = run(pipeline.clone(), hints(None)).await;
     let with_layer = run(pipeline.clone(), hints(layers())).await;
-    crate::plugins::unregister_ocr_backend(NOISY).unwrap();
-    crate::plugins::unregister_ocr_backend(PLAIN).unwrap();
 
     assert!(
         noisy_with_layer.contains(LAYER) && noisy_with_layer.ends_with(NOISY_TEXT),
@@ -482,7 +481,6 @@ async fn should_pick_the_same_pipeline_stage_with_and_without_a_text_layer() {
 /// the pipeline route are driven. ~keep
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_first() {
     use super::pipeline::extract_mixed_ocr_native;
     use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage};
@@ -494,12 +492,11 @@ async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_
         was sound and asked the treasurer to prepare the final report. The next meeting takes place in the spring.";
     const TITLE: &str = "Meeting Notes";
 
-    crate::plugins::register_ocr_backend(Arc::new(StageBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(StageBackend {
         name: BACKEND,
         text: NOISY,
         noisy: true,
-    }))
-    .unwrap();
+    })]);
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let single_backend = ExtractionConfig {
         use_cache: false,
@@ -508,7 +505,8 @@ async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let pipeline = ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig {
@@ -517,6 +515,7 @@ async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_
                     backend: BACKEND.to_string(),
                     priority: 100,
                     language: None,
+                    preprocessing: None,
                     tesseract_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
@@ -530,7 +529,8 @@ async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let boundary = |text: &str| {
         [crate::types::PageBoundary {
             byte_start: 0,
@@ -560,9 +560,8 @@ async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_
         )
         .await
         .unwrap();
-        results.push((route, long.0, long.1, short.0));
+        results.push((route, long.text, long.results_map, short.text));
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
 
     for (route, long_text, long_replaced, short_text) in results {
         assert_eq!(
@@ -586,7 +585,6 @@ async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_
 /// a layer whose words the OCR text already holds, stay as the OCR text. ~keep
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn should_put_the_layer_first_on_a_noise_page_of_a_single_backend_whole_document_run() {
     use super::pipeline::{PageOcrHints, extract_with_ocr_with_page_hints};
     use crate::core::config::{ExtractionConfig, OcrConfig};
@@ -596,12 +594,11 @@ async fn should_put_the_layer_first_on_a_noise_page_of_a_single_backend_whole_do
     const NOISY: &str = "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z A B C D";
     const TITLE: &str = "Meeting Notes";
 
-    crate::plugins::register_ocr_backend(Arc::new(StageBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(StageBackend {
         name: BACKEND,
         text: NOISY,
         noisy: true,
-    }))
-    .unwrap();
+    })]);
     let config = ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig {
@@ -609,7 +606,8 @@ async fn should_put_the_layer_first_on_a_noise_page_of_a_single_backend_whole_do
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let images = [image::DynamicImage::new_rgb8(16, 16)];
     let run = |layer: &'static str| {
         let (config, images) = (&config, &images);
@@ -636,7 +634,6 @@ async fn should_put_the_layer_first_on_a_noise_page_of_a_single_backend_whole_do
     };
     let with_title = run(TITLE).await;
     let with_ocr_words = run("A B C").await;
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
 
     let expected = format!("{TITLE}\n\n{NOISY}");
     assert_eq!(with_title.0, expected, "the flat text holds the layer first");
@@ -1051,6 +1048,7 @@ fn zero_quality_pipeline(backend: &str) -> crate::core::config::OcrPipelineConfi
             backend: backend.to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,

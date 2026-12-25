@@ -14,17 +14,10 @@ use ndarray::Array4;
 
 use crate::inference::{InferenceSession, InferenceTensor, default_backend};
 use crate::layout::error::LayoutError;
+use crate::layout::models::normalize::{ChannelOrder, ImageNetNormalizer};
 
 /// PP-LCNet fixed input dimensions.
 const INPUT_SIZE: u32 = 224;
-
-/// ImageNet normalization mean, applied in BGR channel order.
-///
-/// PaddleOCR uses OpenCV (BGR) convention: B=0.485, G=0.456, R=0.406.
-const IMAGENET_MEAN_BGR: [f32; 3] = [0.485, 0.456, 0.406];
-
-/// ImageNet normalization std, applied in BGR channel order.
-const IMAGENET_STD_BGR: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// Table type classification result.
 #[cfg_attr(alef, alef(skip))]
@@ -229,26 +222,41 @@ fn preprocess_lcnet(img: &RgbImage) -> Result<Array4<f32>, LayoutError> {
     let h = INPUT_SIZE as usize;
     let hw = h * w;
 
-    const INV_255: f32 = 1.0 / 255.0;
-    let alpha_b = INV_255 / IMAGENET_STD_BGR[0];
-    let alpha_g = INV_255 / IMAGENET_STD_BGR[1];
-    let alpha_r = INV_255 / IMAGENET_STD_BGR[2];
-    let beta_b = -IMAGENET_MEAN_BGR[0] / IMAGENET_STD_BGR[0];
-    let beta_g = -IMAGENET_MEAN_BGR[1] / IMAGENET_STD_BGR[1];
-    let beta_r = -IMAGENET_MEAN_BGR[2] / IMAGENET_STD_BGR[2];
+    // The ImageNet values apply by position to B, G, R: PaddleOCR reads images with OpenCV. ~keep
+    let normalizer = ImageNetNormalizer::new(ChannelOrder::Bgr);
 
     let mut data = vec![0.0f32; 3 * hw];
     let pixels = cropped.as_raw();
 
     for (i, pixel) in pixels.as_chunks::<3>().0.iter().enumerate() {
-        let r = pixel[0] as f32;
-        let g = pixel[1] as f32;
-        let b = pixel[2] as f32;
-        data[i] = b * alpha_b + beta_b;
-        data[hw + i] = g * alpha_g + beta_g;
-        data[2 * hw + i] = r * alpha_r + beta_r;
+        let [b, g, r] = normalizer.normalize(*pixel);
+        data[i] = b;
+        data[hw + i] = g;
+        data[2 * hw + i] = r;
     }
 
     Array4::from_shape_vec((1, 3, h, w), data)
         .map_err(|e| LayoutError::InvalidOutput(format!("preprocess_lcnet shape mismatch: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preprocess_lcnet_keeps_its_exact_tensor_values() {
+        // 256x256 needs no resize, so tensor (x, y) is the normalised source pixel (x + 16, y + 16).
+        let img = RgbImage::from_fn(256, 256, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8])
+        });
+        let tensor = preprocess_lcnet(&img).expect("preprocess a 256x256 image");
+        for ((x, y), expected) in [
+            ((0, 0), [0xbfc8_f2de_u32, 0xbfe0_b792, 0xbfc3_461e]),
+            ((3, 2), [0xbfbd_fd26, 0xbfdc_3c3b, 0xbfbc_94c2]),
+            ((223, 223), [0x3fd7_867c, 0x4009_805e, 0x4017_1cd0]),
+        ] {
+            let actual = [0, 1, 2].map(|c| tensor[[0, c, y, x]].to_bits());
+            assert_eq!(actual, expected, "pixel ({x}, {y})");
+        }
+    }
 }

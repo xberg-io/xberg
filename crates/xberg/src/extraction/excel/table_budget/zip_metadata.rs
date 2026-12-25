@@ -1,5 +1,6 @@
 //! Bound XLSX shared-string allocation before the backend constructor reserves its vector.
 
+use super::preflight_budget;
 use std::io::{BufReader, Read, Seek};
 
 use quick_xml::events::Event;
@@ -45,7 +46,7 @@ fn validate_strings(reader: impl std::io::BufRead, limits: &SecurityLimits) -> R
     let mut declared = None;
     let mut reader = quick_xml::Reader::from_reader(reader);
     reader.config_mut().expand_empty_elements = true;
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = preflight_budget(limits);
     let mut count = 0usize;
     let mut capacity_bytes = 0usize;
     let mut string_depth = 0usize;

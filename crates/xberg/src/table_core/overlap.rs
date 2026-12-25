@@ -106,13 +106,37 @@ fn covered_range<T: Coordinate>(extents: impl IntoIterator<Item = (T, T)>) -> Op
 /// keeps two adjacent rows of one column out of a stacked header band.
 pub(crate) fn extents_overlap<T: Coordinate>(
     upper: impl IntoIterator<Item = (T, T)>,
-    lower: impl Iterator<Item = (T, T)> + Clone,
+    lower: impl IntoIterator<Item = (T, T)>,
 ) -> bool {
+    // A NaN edge overlaps nothing and would break the order the search below needs. ~keep
+    let comparable = |edge: &T| edge.partial_cmp(edge).is_some();
+    let mut sorted: Vec<(T, T)> = lower
+        .into_iter()
+        .filter(|(left, right)| comparable(left) && comparable(right))
+        .collect();
+    sorted.sort_by(|first, second| first.0.order(&second.0));
+    // Each right edge becomes the furthest one of the extents starting no later. ~keep
+    for index in 1..sorted.len() {
+        sorted[index].1 = sorted[index - 1].1.larger(sorted[index].1);
+    }
     upper.into_iter().any(|(left, right)| {
-        lower
-            .clone()
-            .any(|(other_left, other_right)| left < other_right && other_left < right)
+        let starting_before = sorted.partition_point(|&(other_left, _)| {
+            count_comparison();
+            other_left < right
+        });
+        starting_before > 0 && left < sorted[starting_before - 1].1
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Extents [`extents_overlap`] has searched on this thread, for its operation-count test.
+    static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn count_comparison() {
+    #[cfg(test)]
+    COMPARISONS.with(|comparisons| comparisons.set(comparisons.get() + 1));
 }
 
 #[cfg(test)]
@@ -152,5 +176,24 @@ mod tests {
         let upper = [(0_u32, 10), (20, 30)];
         assert!(extents_overlap(upper, [(9_u32, 15)].into_iter()));
         assert!(!extents_overlap(upper, [(10_u32, 20), (30, 40)].into_iter()));
+        assert!(
+            extents_overlap([(50.0_f32, 60.0)], [(f32::NAN, 1.0), (55.0, 56.0), (0.0, 10.0)]),
+            "an extent with a NaN edge hides no other"
+        );
+        assert!(
+            extents_overlap([(50.0_f32, 60.0)], [(0.0, 100.0), (10.0, 20.0)]),
+            "a wide extent reaches past the ones starting after it"
+        );
+    }
+
+    #[test]
+    fn overlap_search_grows_with_n_log_n() {
+        let extents: Vec<(u32, u32)> = (0..20_000).map(|at| (at * 2, at * 2 + 1)).collect();
+        let gaps = extents.iter().map(|&(_, right)| (right, right + 1));
+        COMPARISONS.set(0);
+
+        assert!(!extents_overlap(gaps, extents.iter().copied()));
+
+        assert!(COMPARISONS.get() <= extents.len() * 16, "{}", COMPARISONS.get());
     }
 }

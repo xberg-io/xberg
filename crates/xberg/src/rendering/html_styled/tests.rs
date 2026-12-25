@@ -22,29 +22,34 @@ fn footnote_layer_definition_is_rendered_once_with_its_reference() {
     b.push_footnote_definition("FOOT", "fn1", None);
     let doc = b.build();
     let out = render(HtmlOutputConfig::default(), &doc);
-    assert!(out.contains(r##"href="#fn-fn1""##), "reference missing: {out}");
+    assert!(out.contains(r##"href="#fn-1""##), "reference missing: {out}");
+    assert!(
+        out.contains(r#"<sup class="footnote-ref kb-footnote-ref">"#),
+        "reference class missing: {out}"
+    );
     assert_eq!(
-        out.matches(r#"id="fn-fn1""#).count(),
+        out.matches(r#"<li class="kb-li kb-footnote" id="fn-1">"#).count(),
         1,
         "definition not rendered once: {out}"
     );
-    assert!(out.contains(">FOOT</aside>"), "definition text missing: {out}");
+    assert_eq!(out.matches("FOOT").count(), 1, "definition text missing: {out}");
 }
 
 #[test]
 fn paragraph_emits_kb_p() {
     let doc = make_doc(ElementKind::Paragraph, "Hello");
     let out = render(HtmlOutputConfig::default(), &doc);
-    assert!(out.contains(r#"class="kb-p""#), "missing kb-p: {out}");
-    assert!(out.contains("Hello"), "text missing: {out}");
+    assert!(out.contains(r#"<p class="kb-p">Hello</p>"#), "missing kb-p: {out}");
 }
 
 #[test]
 fn heading_emits_level_classes() {
     let doc = make_doc(ElementKind::Heading { level: 2 }, "Section");
     let out = render(HtmlOutputConfig::default(), &doc);
-    assert!(out.contains(r#"class="kb-h kb-h2""#), "missing heading classes: {out}");
-    assert!(out.contains("<h2"), "wrong tag: {out}");
+    assert!(
+        out.contains(r#"<h2 class="kb-h kb-h2">Section</h2>"#),
+        "missing heading classes: {out}"
+    );
 }
 
 #[test]
@@ -57,7 +62,7 @@ fn heading_writes_its_source_label_before_the_text() {
     let out = render(HtmlOutputConfig::default(), &doc);
 
     assert!(
-        out.contains(r#"<span class="kb-list-marker">1.1</span> Prices</h2>"#),
+        out.contains(r#"<h2 class="kb-h kb-h2">1.1 Prices</h2>"#),
         "label missing: {out}"
     );
 }
@@ -72,7 +77,7 @@ fn heading_escapes_its_source_label_before_the_text() {
     let out = render(HtmlOutputConfig::default(), &doc);
 
     assert!(
-        out.contains(r#"<span class="kb-list-marker">&lt;script&gt;%1&lt;&#x2f;script&gt; &amp; x</span> Prices</h2>"#),
+        out.contains(r#"<h2 class="kb-h kb-h2">&lt;script&gt;%1&lt;/script&gt; &amp; x Prices</h2>"#),
         "escaped label missing: {out}"
     );
     assert!(!out.contains("<script>"), "raw label leaked into HTML: {out}");
@@ -150,7 +155,7 @@ fn formula_emits_dollar_math_not_code_block() {
         &doc,
     );
     assert!(
-        out.contains(r#"<div class="kb-formula kb-math" data-math-style="display">$$x^2 + y^2 = z^2$$</div>"#),
+        out.contains(r#"<span class="kb-formula kb-math" data-math-style="display">x^2 + y^2 = z^2</span>"#),
         "unexpected formula markup: {out}"
     );
     assert!(
@@ -174,7 +179,7 @@ fn formula_escapes_html_special_characters() {
         &doc,
     );
     assert!(
-        out.contains("$$a &lt; b &amp; b &gt; c$$"),
+        out.contains(">a &lt; b &amp; b &gt; c</span>"),
         "escaped formula missing: {out}"
     );
     assert!(!out.contains("a < b & b > c"), "raw unescaped formula leaked: {out}");
@@ -225,6 +230,8 @@ fn table_emits_thead_tbody() {
             vec!["H1".to_string(), "H2".to_string()],
             vec!["A".to_string(), "B".to_string()],
         ],
+        columns: Some(vec!["H1".to_string(), "H2".to_string()]),
+        has_header: true,
         page_number: 1,
         bounding_box: None,
         ..Default::default()
@@ -254,6 +261,8 @@ fn table_cell_line_breaks_become_br_elements() {
             vec!["Head\nline".to_string()],
             vec!["One <1>\nTwo\r\nThree".to_string()],
         ],
+        columns: Some(vec!["Head\nline".to_string()]),
+        has_header: true,
         page_number: 1,
         ..Default::default()
     });
@@ -288,7 +297,7 @@ fn make_image_doc(ocr_text_only: bool, append_ocr_text: bool) -> InternalDocumen
         colorspace: None,
         bits_per_component: None,
         is_mask: false,
-        description: None,
+        description: Some("alt text".to_string()),
         ocr_result: Some(Box::new(crate::types::ExtractedDocument {
             content: "OCR caption".to_string(),
             mime_type: Cow::Borrowed("text/plain"),
@@ -311,7 +320,7 @@ fn make_image_doc(ocr_text_only: bool, append_ocr_text: bool) -> InternalDocumen
 }
 
 #[test]
-fn image_no_flags_emits_figure_without_figcaption() {
+fn image_no_flags_emits_image_without_figcaption() {
     let doc = make_image_doc(false, false);
     let out = render(
         HtmlOutputConfig {
@@ -320,9 +329,12 @@ fn image_no_flags_emits_figure_without_figcaption() {
         },
         &doc,
     );
-    assert!(out.contains("<figure"), "expected <figure>: {out}");
     assert!(
-        !out.contains("<figcaption"),
+        out.contains(r#"<p class="kb-p kb-figure"><img class="kb-img" src="image_0.png" alt="alt text" /></p>"#),
+        "expected the image: {out}"
+    );
+    assert!(
+        !out.contains("kb-figcaption"),
         "unexpected figcaption when both flags false: {out}"
     );
     assert!(
@@ -333,7 +345,7 @@ fn image_no_flags_emits_figure_without_figcaption() {
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
-fn image_internal_suppression_preserves_figure_without_nested_ocr() {
+fn image_internal_suppression_preserves_image_without_nested_ocr() {
     let mut doc = make_image_doc(false, true);
     doc.elements[0].suppress_image_ocr_rendering();
 
@@ -345,7 +357,7 @@ fn image_internal_suppression_preserves_figure_without_nested_ocr() {
         &doc,
     );
 
-    assert!(out.contains("<figure"));
+    assert!(out.contains(r#"<img class="kb-img""#));
     assert!(!out.contains("OCR caption"));
     assert!(doc.images[0].ocr_result.is_some());
 }
@@ -360,12 +372,11 @@ fn image_append_ocr_text_emits_figcaption() {
         },
         &doc,
     );
-    assert!(out.contains("<figure"), "expected <figure>: {out}");
+    assert!(out.contains(r#"<img class="kb-img""#), "expected the image: {out}");
     assert!(
-        out.contains("<figcaption"),
-        "expected figcaption with append_ocr_text=true: {out}"
+        out.contains(r#"<p class="kb-p kb-figcaption">OCR caption</p>"#),
+        "expected the appended OCR text: {out}"
     );
-    assert!(out.contains("OCR caption"), "expected OCR text in figcaption: {out}");
 }
 
 #[test]
@@ -378,12 +389,11 @@ fn image_ocr_text_only_emits_paragraph_not_figure() {
         },
         &doc,
     );
+    assert!(!out.contains("<img"), "unexpected image when ocr_text_only=true: {out}");
     assert!(
-        !out.contains("<figure"),
-        "unexpected <figure> when ocr_text_only=true: {out}"
+        out.contains(r#"<p class="kb-p kb-ocr-text">OCR caption</p>"#),
+        "expected OCR text as paragraph: {out}"
     );
-    assert!(out.contains("OCR caption"), "expected OCR text as paragraph: {out}");
-    assert!(out.contains("kb-ocr-text"), "expected ocr-text class: {out}");
 }
 
 #[test]
@@ -405,7 +415,7 @@ fn a_row_lines_paragraph_emits_one_paragraph_per_row() {
         render(config, &doc),
         concat!(
             r#"<div class="kb-doc"><main class="kb-content">"#,
-            r#"<p class="kb-p">Water .... 36</p><p class="kb-p">A &amp; B .... 17</p>"#,
+            "<p class=\"kb-p\">Water .... 36</p>\n<p class=\"kb-p\">A &amp; B .... 17</p>\n",
             "</main></div>"
         )
     );
@@ -470,4 +480,369 @@ fn styled_html_drops_nested_markup_under_transparent_annotations() {
         assert!(out.contains(r#"<p class="kb-p">plain</p>"#), "{kind:?}: {out}");
         assert!(!out.contains("<strong>"), "{kind:?}: {out}");
     }
+}
+
+#[test]
+fn raw_block_is_escaped_unless_marked_verbatim() {
+    use crate::types::internal::VERBATIM_HTML_ATTRIBUTE;
+
+    let mut element = InternalElement::text(ElementKind::RawBlock, "<b>x", 0);
+    element
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert("format".to_string(), "html".to_string());
+    let mut doc = InternalDocument::new("markdown");
+    doc.push_element(element.clone());
+    let config = || HtmlOutputConfig {
+        embed_css: false,
+        ..HtmlOutputConfig::default()
+    };
+    assert_eq!(
+        render(config(), &doc),
+        concat!(
+            r#"<div class="kb-doc"><main class="kb-content">"#,
+            "<pre class=\"kb-pre kb-raw\"><code class=\"kb-code\">&lt;b&gt;x\n</code></pre>\n",
+            "</main></div>"
+        )
+    );
+
+    element
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert(VERBATIM_HTML_ATTRIBUTE.to_string(), "true".to_string());
+    element.text = r#"<p><a href="x">y</a></p>"#.into();
+    let mut doc = InternalDocument::new("markdown");
+    doc.push_element(element);
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, "tail", 0));
+    assert_eq!(
+        render(config(), &doc),
+        concat!(
+            r#"<div class="kb-doc"><main class="kb-content">"#,
+            "<p><a href=\"x\">y</a></p>\n\n<p class=\"kb-p\">tail</p>\n",
+            "</main></div>"
+        )
+    );
+}
+
+/// The HTML of `doc` with every class attribute removed.
+fn without_classes(html: &str) -> String {
+    let mut parts = html.split(" class=\"");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        out.push_str(part.split_once('"').map_or("", |(_, rest)| rest));
+    }
+    out
+}
+
+#[test]
+fn a_column_span_gives_the_same_table_with_and_without_styling() {
+    use crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE;
+    use crate::types::tables::Table;
+    use crate::types::{GridCell, TableGrid};
+
+    let cell = |content: &str, row, col, col_span| GridCell {
+        content: content.to_string(),
+        row,
+        col,
+        row_span: 1,
+        col_span,
+        is_header: row == 0,
+        bbox: None,
+        heading_level: None,
+        style_name: None,
+    };
+    let grid = TableGrid {
+        rows: 2,
+        cols: 2,
+        cells: vec![cell("Wide", 0, 0, 2), cell("a", 1, 0, 1), cell("b", 1, 1, 1)],
+    };
+    let mut doc = InternalDocument::new("html");
+    let table_index = doc.push_table(Table {
+        cells: vec![
+            vec!["Wide".to_string(), String::new()],
+            vec!["a".to_string(), "b".to_string()],
+        ],
+        page_number: 1,
+        ..Default::default()
+    });
+    let mut element = InternalElement::text(ElementKind::Table { table_index }, "", 0);
+    element.attributes.get_or_insert_with(Default::default).insert(
+        NATIVE_TABLE_GRID_ATTRIBUTE.to_string(),
+        serde_json::to_string(&grid).unwrap(),
+    );
+    doc.push_element(element);
+
+    let plain = crate::rendering::render_html(&doc);
+    let styled = render(HtmlOutputConfig::default(), &doc);
+
+    assert!(plain.contains(r#"<th colspan="2">Wide</th>"#), "{plain}");
+    assert!(
+        styled.contains(r#"<th class="kb-th" colspan="2">Wide</th>"#),
+        "{styled}"
+    );
+    assert_eq!(without_classes(&styled), format!("<div><main>{plain}</main></div>"));
+}
+
+#[test]
+fn document_annotations_are_listed_with_and_without_styling() {
+    use crate::types::annotations::{PdfAnnotation, PdfAnnotationType};
+
+    let mut doc = make_doc(ElementKind::Paragraph, "Body");
+    doc.annotations = Some(vec![PdfAnnotation {
+        annotation_type: PdfAnnotationType::Text,
+        content: Some("a <note>".to_string()),
+        page_number: 2,
+        bounding_box: None,
+        author: Some("Ann".to_string()),
+        modified: None,
+        color: None,
+        subject: None,
+        quad_points: None,
+        marked_text: None,
+        vertices: None,
+        ink_list: None,
+        measure: None,
+    }]);
+
+    let plain = crate::rendering::render_html(&doc);
+    let styled = render(HtmlOutputConfig::default(), &doc);
+
+    assert!(
+        styled.contains(concat!(
+            "<h2 class=\"kb-h kb-h2\">Annotations</h2>\n<ul class=\"kb-list kb-ul\">\n",
+            "<li class=\"kb-li\"><strong>Text</strong> (page 2) by Ann: a &lt;note&gt;</li>\n</ul>\n"
+        )),
+        "{styled}"
+    );
+    assert_eq!(without_classes(&styled), format!("<div><main>{plain}</main></div>"));
+}
+
+#[test]
+fn a_retained_grid_cell_newline_is_a_break_with_and_without_styling() {
+    use crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE;
+    use crate::types::tables::Table;
+    use crate::types::{GridCell, TableGrid};
+
+    let contents = ["Head\nline", "One <1>\nTwo"];
+    let grid = TableGrid {
+        rows: 2,
+        cols: 1,
+        cells: contents
+            .iter()
+            .zip(0..)
+            .map(|(content, row)| GridCell {
+                content: content.to_string(),
+                row,
+                col: 0,
+                row_span: 1,
+                col_span: 1,
+                is_header: row == 0,
+                bbox: None,
+                heading_level: None,
+                style_name: None,
+            })
+            .collect(),
+    };
+    let mut doc = InternalDocument::new("html");
+    let table_index = doc.push_table(Table {
+        cells: contents.iter().map(|content| vec![content.to_string()]).collect(),
+        page_number: 1,
+        ..Default::default()
+    });
+    let mut element = InternalElement::text(ElementKind::Table { table_index }, "", 0);
+    element.attributes.get_or_insert_with(Default::default).insert(
+        NATIVE_TABLE_GRID_ATTRIBUTE.to_string(),
+        serde_json::to_string(&grid).unwrap(),
+    );
+    doc.push_element(element);
+
+    let plain = crate::rendering::render_html(&doc);
+    let styled = render(
+        HtmlOutputConfig {
+            embed_css: false,
+            ..Default::default()
+        },
+        &doc,
+    );
+
+    for expected in ["<th>Head<br />\nline</th>", "<td>One &lt;1&gt;<br />\nTwo</td>"] {
+        assert!(plain.contains(expected), "{expected}: {plain}");
+    }
+    for expected in [
+        "<th class=\"kb-th\">Head<br />\nline</th>",
+        "<td class=\"kb-td\">One &lt;1&gt;<br />\nTwo</td>",
+    ] {
+        assert!(styled.contains(expected), "{expected}: {styled}");
+    }
+}
+
+#[test]
+fn definition_metadata_citation_and_comment_elements_take_their_classes() {
+    let mut b = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+    b.push_definition_term("Term", None);
+    b.push_definition_description("Meaning", None);
+    b.push_metadata_block(&[("Author".to_string(), "Ada".to_string())], None);
+    b.push_citation("A cited work", "smith", None);
+    b.push_comment_definition("A remark", "c1", None);
+    let out = render(
+        HtmlOutputConfig {
+            embed_css: false,
+            ..Default::default()
+        },
+        &b.build(),
+    );
+    for expected in [
+        r#"<p class="kb-p kb-dt">Term</p>"#,
+        r#"<p class="kb-p kb-dd">: Meaning</p>"#,
+        r#"<p class="kb-p kb-metadata"><strong>Author</strong>: Ada</p>"#,
+        r#"<li class="kb-li kb-citation" id="fn-smith">"#,
+        r#"<li class="kb-li kb-comment" id="fn-c1">"#,
+    ] {
+        assert!(out.contains(expected), "{expected}: {out}");
+    }
+}
+
+#[test]
+fn a_titled_admonition_without_a_body_writes_its_title_once() {
+    let mut b = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+    b.push_admonition("warning", Some("Be careful"), None);
+    b.push_admonition("seealso", Some("Elsewhere"), None);
+    let same = b.push_admonition("note", Some("Same"), None);
+    b.set_admonition_body(same, "Same");
+    let out = render(
+        HtmlOutputConfig {
+            embed_css: false,
+            ..Default::default()
+        },
+        &b.build(),
+    );
+    assert_eq!(
+        out,
+        concat!(
+            r#"<div class="kb-doc"><main class="kb-content">"#,
+            "<div class=\"markdown-alert markdown-alert-warning kb-admonition kb-admonition-warning\">\n",
+            "<p class=\"markdown-alert-title kb-p kb-admonition-title\">Be careful</p>\n",
+            "</div>\n",
+            "<blockquote class=\"kb-blockquote kb-admonition kb-admonition-seealso\">\n",
+            "<p class=\"kb-p\"><strong>Elsewhere</strong></p>\n",
+            "</blockquote>\n",
+            "<div class=\"markdown-alert markdown-alert-note kb-admonition kb-admonition-note\">\n",
+            "<p class=\"markdown-alert-title kb-p kb-admonition-title\">Same</p>\n",
+            "<p class=\"kb-p\">Same</p>\n",
+            "</div>\n",
+            "</main></div>"
+        )
+    );
+}
+
+#[test]
+fn citation_renders_its_annotations() {
+    let mut element = InternalElement::text(ElementKind::Citation, "See OECD", 0);
+    element.annotations = vec![crate::types::document_structure::TextAnnotation {
+        start: 4,
+        end: 8,
+        kind: crate::types::document_structure::AnnotationKind::Bold,
+    }];
+    let mut doc = InternalDocument::new("text/plain");
+    doc.push_element(element);
+
+    let out = render(HtmlOutputConfig::default(), &doc);
+
+    assert!(out.contains(r#"<li class="kb-li kb-citation""#), "{out}");
+    assert!(out.contains(r#"<p class="kb-p">See <strong>OECD</strong>"#), "{out}");
+}
+
+#[test]
+fn element_classes_and_existing_classes_are_both_kept() {
+    let mut b = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+    b.push_title("Name", None, None);
+    b.push_code("x", Some("rust"), None, None);
+    b.push_admonition("note", None, None);
+    b.push_paragraph("tail", vec![], None, None);
+    let out = render(
+        HtmlOutputConfig {
+            embed_css: false,
+            ..Default::default()
+        },
+        &b.build(),
+    );
+    for expected in [
+        r#"<h1 class="kb-h kb-h1 kb-doc-title">Name</h1>"#,
+        r#"<pre class="kb-pre" lang="rust"><code class="kb-code kb-lang-rust">x"#,
+        r#"class="markdown-alert markdown-alert-note kb-admonition kb-admonition-note""#,
+        r#"class="markdown-alert-title kb-p kb-admonition-title""#,
+    ] {
+        assert!(out.contains(expected), "{expected}: {out}");
+    }
+}
+
+fn css_configs_holding_an_angle_bracket(directory: &std::path::Path) -> [HtmlOutputConfig; 2] {
+    let css_file = directory.join("site.css");
+    std::fs::write(&css_file, "p {} </StYlE>").unwrap();
+    [
+        HtmlOutputConfig {
+            css: Some("p {} </StYlE >".to_string()),
+            ..Default::default()
+        },
+        HtmlOutputConfig {
+            css_file: Some(css_file),
+            ..Default::default()
+        },
+    ]
+}
+
+fn assert_angle_bracket_rejection(error: &crate::XbergError) {
+    assert!(
+        matches!(error, crate::XbergError::Validation { message, .. }
+            if message == "html_output CSS must not contain `<`"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn css_holding_an_angle_bracket_is_rejected() {
+    let directory = tempfile::tempdir().unwrap();
+    for config in css_configs_holding_an_angle_bracket(directory.path()) {
+        let error = StyledHtmlRenderer::new(config)
+            .err()
+            .expect("renderer must refuse the CSS");
+        assert_angle_bracket_rejection(&error);
+    }
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn pipeline_rejects_css_holding_an_angle_bracket() {
+    let directory = tempfile::tempdir().unwrap();
+    for config in css_configs_holding_an_angle_bracket(directory.path()) {
+        let extraction = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Html,
+            html_output: Some(config),
+            ..Default::default()
+        };
+        let error = crate::core::pipeline::run_pipeline(make_doc(ElementKind::Paragraph, "x"), &extraction)
+            .await
+            .expect_err("pipeline must not fall back");
+        assert_angle_bracket_rejection(&error);
+    }
+}
+
+#[test]
+fn alert_with_a_body_of_blocks_shows_its_label() {
+    let mut b = crate::types::internal_builder::InternalDocumentBuilder::new("markdown");
+    let alert = b.push_admonition("warning", None, None);
+    b.push_paragraph("Be careful.", vec![], None, None);
+    b.close_admonition_blocks(alert);
+    let out = render(HtmlOutputConfig::default(), &b.build());
+    assert!(
+        out.contains(concat!(
+            r#"<div class="markdown-alert markdown-alert-warning kb-admonition kb-admonition-warning">"#,
+            "\n",
+            r#"<p class="markdown-alert-title kb-p kb-admonition-title">Warning</p>"#,
+            "\n",
+            r#"<p class="kb-p">Be careful.</p>"#,
+            "\n</div>"
+        )),
+        "{out}"
+    );
 }

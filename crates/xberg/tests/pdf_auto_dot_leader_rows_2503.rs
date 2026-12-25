@@ -446,6 +446,7 @@ fn psm6_html_keeps_a_detached_scan_flattened_beside_native_text() {
             backend: "tesseract".into(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: ocr.tesseract_config.clone(),
             paddle_ocr_settings: None,
             vlm_config: None,

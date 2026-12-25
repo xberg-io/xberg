@@ -21,7 +21,10 @@ use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
-use crate::types::metadata::Metadata;
+use crate::types::metadata::{
+    FormatMetadata, Metadata, ShapefileAttributes, ShapefileBounds, ShapefileField, ShapefileGeometry,
+    ShapefileMetadata, finite_numbers,
+};
 use async_trait::async_trait;
 use std::borrow::Cow;
 
@@ -400,20 +403,21 @@ fn push_shp_section(
     warnings.extend(summary.walk_warning.clone().map(warn));
 }
 
-fn shp_metadata(summary: &ShpSummary) -> serde_json::Value {
-    serde_json::json!({
-        "geometry_type": summary.type_name,
-        "feature_count": summary.record_count,
-        "null_feature_count": summary.null_count,
-        "point_count": summary.total_points,
-        "bounds": {
-            "x": [summary.bounds[0], summary.bounds[2]],
-            "y": [summary.bounds[1], summary.bounds[3]],
-            "z": summary.has_z.then(|| [summary.bounds[4], summary.bounds[5]]),
-            "m": (summary.has_m && summary.bounds[6] > SHP_NO_DATA_THRESHOLD && summary.bounds[7] > SHP_NO_DATA_THRESHOLD)
-                .then(|| [summary.bounds[6], summary.bounds[7]]),
+fn shp_metadata(summary: &ShpSummary) -> ShapefileGeometry {
+    let [x_min, y_min, x_max, y_max, z_min, z_max, m_min, m_max] = summary.bounds;
+    let has_measures = summary.has_m && m_min > SHP_NO_DATA_THRESHOLD && m_max > SHP_NO_DATA_THRESHOLD;
+    ShapefileGeometry {
+        geometry_type: summary.type_name.to_string(),
+        feature_count: summary.record_count as u64,
+        null_feature_count: summary.null_count as u64,
+        point_count: summary.total_points,
+        bounds: ShapefileBounds {
+            x: finite_numbers([x_min, x_max]),
+            y: finite_numbers([y_min, y_max]),
+            z: summary.has_z.then_some([z_min, z_max]).and_then(finite_numbers),
+            m: has_measures.then_some([m_min, m_max]).and_then(finite_numbers),
         },
-    })
+    }
 }
 
 struct DbfField {
@@ -617,27 +621,32 @@ fn push_dbf_section(
     }
 }
 
-fn dbf_metadata(summary: &DbfSummary) -> serde_json::Value {
-    serde_json::json!({
-        "record_count": summary.available_records - summary.deleted_records,
-        "deleted_record_count": summary.deleted_records,
-        "fields": summary.fields.iter().map(|field| serde_json::json!({
-            "name": field.name,
-            "type": dbf_type_name(field.type_code),
-            "length": field.length,
-            "decimals": field.decimals,
-        })).collect::<Vec<_>>(),
-    })
+fn dbf_metadata(summary: &DbfSummary) -> ShapefileAttributes {
+    ShapefileAttributes {
+        record_count: (summary.available_records - summary.deleted_records) as u64,
+        deleted_record_count: summary.deleted_records as u64,
+        fields: summary
+            .fields
+            .iter()
+            .map(|field| ShapefileField {
+                name: field.name.clone(),
+                field_type: dbf_type_name(field.type_code),
+                length: field.length as u64,
+                decimals: u32::from(field.decimals),
+            })
+            .collect(),
+    }
 }
 
 fn finish_document(
     mut builder: InternalDocumentBuilder,
-    summary: serde_json::Value,
+    summary: ShapefileMetadata,
     warnings: Vec<ProcessingWarning>,
 ) -> InternalDocument {
-    let mut metadata = Metadata::default();
-    metadata.additional.insert(Cow::Borrowed("shapefile_summary"), summary);
-    builder.set_metadata(metadata);
+    builder.set_metadata(Metadata {
+        format: Some(FormatMetadata::Shapefile(summary)),
+        ..Default::default()
+    });
     for warning in warnings {
         builder.add_warning(warning);
     }
@@ -649,7 +658,10 @@ fn build_shp_document(shp: &ShpSummary) -> InternalDocument {
     let mut warnings = Vec::new();
     builder.push_title("Shapefile", None, None);
     push_shp_section(&mut builder, shp, None, 2, &mut warnings);
-    let summary = serde_json::json!({ "geometry": shp_metadata(shp) });
+    let summary = ShapefileMetadata {
+        geometry: Some(shp_metadata(shp)),
+        layers: Vec::new(),
+    };
     finish_document(builder, summary, warnings)
 }
 
@@ -685,14 +697,6 @@ impl Plugin for ShpExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Summarises ESRI Shapefile geometry: type, feature count, bounding box"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -709,6 +713,10 @@ impl InternalDocumentExtractor for ShpExtractor {
         let mut doc = build_shp_document(&shp);
         doc.mime_type = mime_type.to_string();
         Ok(doc)
+    }
+
+    fn is_cpu_bound(&self) -> bool {
+        true
     }
 
     fn supported_mime_types(&self) -> &[&str] {

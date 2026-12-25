@@ -252,7 +252,7 @@ require_step "$cohort_validation_step" \
   "cargo test --locked -p benchmark-harness --lib 'cohort::tests::' 2>&1 \\| tee /tmp/cohort-tests\\.log" \
   "cohort validation must use the non-release library test target"
 require_step "$harness_contract_step" \
-  'cargo test --locked -p benchmark-harness --no-fail-fast$' \
+  'cargo test --locked -p benchmark-harness --no-fail-fast --lib$' \
   "harness contract validation must use the non-release test profile"
 for contract_target in validate_artifacts lossless_aggregation fixture_validation aggregate_schema; do
   require_step "$harness_contract_step" "--test ${contract_target}" \

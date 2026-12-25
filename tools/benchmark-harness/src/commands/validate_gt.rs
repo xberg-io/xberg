@@ -93,12 +93,8 @@ pub(crate) async fn execute(fixtures: PathBuf, fix: bool, strict: bool) -> Resul
     print_totals(&report);
     print_issue_lists(&report, fix);
 
-    if strict && !report.load_failures.is_empty() {
-        return Err(benchmark_harness::Error::Benchmark(format!(
-            "{} fixture(s) failed to load their ground truth. If these are reference-corpus \
-             documents, the .corpus-cache was not restored (run restore-corpus-cache.sh).",
-            report.load_failures.len()
-        )));
+    if strict && let Some(reason) = report.strict_failure() {
+        return Err(benchmark_harness::Error::Benchmark(reason));
     }
 
     Ok(())

@@ -570,27 +570,25 @@ pub(crate) fn tiff_pixel_density_dpi(bytes: &[u8]) -> Option<f64> {
     (dpi.is_finite() && dpi > 0.0).then_some(dpi)
 }
 
-/// Read a caller-supplied source-resolution hint out of `OcrConfig.backend_options`, in DPI.
+/// The stated source resolution of one OCR call, in DPI: the one the route recorded in
+/// [`OcrConfig::call_context`](crate::core::config::OcrConfig), else the caller's
+/// `backend_options["source_dpi"]`. An absent, malformed, or non-positive value is "unknown"
+/// rather than an error.
 ///
-/// Mirrors `ocr::tesseract_backend::TesseractBackend::source_dpi_from_backend_options` (which
-/// reads the same `[SOURCE_DPI_BACKEND_OPTION]` key off the same `backend_options` field after
-/// the config has been converted to a `TesseractConfig`): an absent, malformed, or non-positive
-/// value is "unknown" rather than an error. That copy lives in a module gated on the full `ocr`
-/// feature and is only reachable once a caller has a backend, so it cannot be reused directly
-/// from the extractor boundary (`extractors::image::normalize_image_bytes_for_ocr`), which only
-/// requires `ocr-pipeline` and runs *before* any backend conversion. This is the canonical
-/// implementation for that earlier point; `TesseractBackend`'s copy should eventually delegate
-/// here instead of re-implementing the same three-line filter (GH#1621 is exactly this drift
-/// shape: two independently maintained readers of the same value).
-///
-/// [SOURCE_DPI_BACKEND_OPTION]: crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION
+/// The one reader of both, for the extractor boundary (which only requires `ocr-pipeline` and
+/// runs before any backend conversion) and the Tesseract backend alike (GH#1621, GH#1630).
 #[cfg(feature = "ocr-pipeline")]
 pub(crate) fn explicit_source_dpi_from_ocr_config(config: &crate::core::config::OcrConfig) -> Option<f64> {
     config
-        .backend_options
-        .as_ref()
-        .and_then(|options| options.get(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION))
-        .and_then(serde_json::Value::as_f64)
+        .call_context
+        .source_dpi
+        .or_else(|| {
+            config
+                .backend_options
+                .as_ref()
+                .and_then(|options| options.get(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION))
+                .and_then(serde_json::Value::as_f64)
+        })
         .filter(|dpi| dpi.is_finite() && *dpi > 0.0)
 }
 
@@ -727,17 +725,34 @@ pub(crate) fn decode_image_with_security_limits(
     decode_standard_image_with_security_limits(image_bytes, limits)
 }
 
+/// Image metadata, with the pixels decoded to validate them.
 pub(crate) fn extract_image_metadata_with_security_limits(
     bytes: &[u8],
     limits: &SecurityLimits,
 ) -> Result<ExtractedImageMetadata> {
-    extract_image_metadata_for_processing(bytes, limits, |_, _| true)
+    read_image_metadata(bytes, limits, |_, _| true, PixelCheck::Decode)
 }
 
+/// Image metadata from the header alone, for a caller whose later decode validates the pixels.
 pub(crate) fn extract_image_metadata_for_processing(
     bytes: &[u8],
     limits: &SecurityLimits,
     fits: impl Fn(u32, u32) -> bool,
+) -> Result<ExtractedImageMetadata> {
+    read_image_metadata(bytes, limits, fits, PixelCheck::Header)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PixelCheck {
+    Header,
+    Decode,
+}
+
+fn read_image_metadata(
+    bytes: &[u8],
+    limits: &SecurityLimits,
+    fits: impl Fn(u32, u32) -> bool,
+    pixel_check: PixelCheck,
 ) -> Result<ExtractedImageMetadata> {
     #[cfg(not(feature = "ocr"))]
     let _ = &fits;
@@ -752,7 +767,9 @@ pub(crate) fn extract_image_metadata_for_processing(
         )?;
         budget.validate(metadata.width, metadata.height, decoded_bytes)?;
         #[cfg(feature = "ocr")]
-        decode_jp2_to_rgb_with_security_limits(bytes, limits)?;
+        if pixel_check == PixelCheck::Decode {
+            decode_jp2_to_rgb_with_security_limits(bytes, limits)?;
+        }
         return Ok(metadata);
     }
 
@@ -791,12 +808,18 @@ pub(crate) fn extract_image_metadata_for_processing(
             exif_data: extract_exif_data(bytes),
         });
     }
-    let decoded = decode_standard_image_with_security_limits(bytes, limits)?;
-    let format = image::guess_format(bytes)
-        .map_err(|error| XbergError::parsing(format!("Failed to read image format: {error}")))?;
+    let (width, height, format) = match pixel_check {
+        PixelCheck::Header => crate::extraction::image_decode::admit_standard_image_decode(bytes, limits)?,
+        PixelCheck::Decode => {
+            let decoded = decode_standard_image_with_security_limits(bytes, limits)?;
+            let format = image::guess_format(bytes)
+                .map_err(|error| XbergError::parsing(format!("Failed to read image format: {error}")))?;
+            (decoded.width(), decoded.height(), format)
+        }
+    };
     Ok(ExtractedImageMetadata {
-        width: decoded.width(),
-        height: decoded.height(),
+        width,
+        height,
         format: format!("{format:?}").to_uppercase(),
         exif_data: extract_exif_data(bytes),
     })

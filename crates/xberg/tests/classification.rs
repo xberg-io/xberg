@@ -48,6 +48,7 @@ fn page_classification_config_creation() {
     use xberg::core::config::{LlmConfig, PageClassificationConfig};
 
     let config = PageClassificationConfig {
+        max_pages: None,
         labels: vec!["invoice".to_string(), "memo".to_string()],
         llm: LlmConfig::default(),
         prompt_template: None,
@@ -64,6 +65,7 @@ fn page_classification_multi_label_mode() {
     use xberg::core::config::{LlmConfig, PageClassificationConfig};
 
     let config = PageClassificationConfig {
+        max_pages: None,
         labels: vec!["invoice".to_string(), "memo".to_string(), "report".to_string()],
         llm: LlmConfig::default(),
         prompt_template: None,

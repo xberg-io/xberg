@@ -47,7 +47,7 @@ fn measure_default_otsu() {
     assert_eq!(output.depth(), 1);
     let api = TesseractAPI::new().expect("native API");
     api.init_for_analyse_page().expect("model-free native ingestion");
-    api.set_image_2(output.as_ptr()).expect("native preprocessed ingestion");
+    api.set_image_2(&output).expect("native preprocessed ingestion");
     drop(api);
     drop(output);
     let observed = pixel_memory::observation();

@@ -71,7 +71,7 @@ holds the seed `url` and the discovered `urls` array.
 | OCR Languages | Comma-separated ISO 639-2 codes, e.g. `eng,deu`. |
 | Enable Chunking | Split the content into overlapping chunks for RAG pipelines. |
 | Chunk Size / Chunk Overlap | Max characters per chunk and overlap between chunks. |
-| Extract Images | Extract embedded images and report them in the output. |
+| Extract Images | Attach each embedded image as a binary property (`image_0`, ...) and list them under `images`. |
 | Enable Quality Processing | Clean up extracted text with post-processing. |
 | Include Metadata | Attach document metadata (title, author, dates). |
 | Include Tables | Attach structured table data. |
@@ -91,7 +91,7 @@ format-appropriate MIME type and extension.
 
 ## Supported formats
 
-Xberg extracts from 116 formats including PDF, DOCX, PPTX, XLSX, HTML, EPUB, images, and more. See
+Xberg extracts from 134 formats including PDF, DOCX, PPTX, XLSX, HTML, EPUB, images, and more. See
 the [Xberg documentation](https://docs.xberg.io) for the full list.
 
 ## Compatibility
@@ -100,7 +100,7 @@ Tested against n8n's `n8n-workflow` 2.x node API (`n8nNodesApiVersion` 1).
 
 ## Part of Xberg.io
 
-- [Xberg](https://github.com/xberg-io/xberg) — document intelligence: text, tables, metadata from 116 formats with optional OCR.
+- [Xberg](https://github.com/xberg-io/xberg) — document intelligence: text, tables, metadata from 134 formats with optional OCR.
 - [Xberg Enterprise](https://pro.xberg.io) — managed extraction API with SDKs, dashboards, and observability.
 
 ## License

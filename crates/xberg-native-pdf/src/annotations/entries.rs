@@ -26,7 +26,7 @@ fn take_budget(budget: &AtomicUsize, bytes: usize) -> bool {
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(bytes))
         .is_ok();
     if !taken {
-        tracing::warn!(bytes, "annotation value skipped: copy budget spent");
+        crate::diagnostics::diag_warn!(bytes, "annotation value skipped: copy budget spent");
     }
     taken
 }

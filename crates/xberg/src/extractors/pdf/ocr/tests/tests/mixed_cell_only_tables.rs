@@ -4,6 +4,7 @@ use crate::extractors::pdf::ocr::document::{
     flat_ocr_page_document, merge_structured_ocr_pages_into_internal_document,
 };
 use crate::extractors::pdf::ocr::pipeline::extract_mixed_ocr_native;
+use crate::extractors::pdf::page_model::MixedOcrPages;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::{ExtractedDocument, PageBoundary, Table};
 use std::sync::Arc;
@@ -63,9 +64,8 @@ impl Plugin for CellOnlyTableBackend {
 }
 
 #[tokio::test]
-#[serial_test::serial]
 async fn mixed_ocr_retains_cell_only_sidecar_tables_in_page_output() {
-    crate::plugins::register_ocr_backend(Arc::new(CellOnlyTableBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(CellOnlyTableBackend)]);
     let pdf = build_minimal_two_page_pdf(612.0, 792.0);
     let native = "native page one\nnative page two";
     let split = native.find('\n').unwrap();
@@ -91,7 +91,8 @@ async fn mixed_ocr_retains_cell_only_sidecar_tables_in_page_output() {
             output_format: output_format.clone(),
             pdf_options: Some(pdf_config_with_disabled_page_margins()),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         outputs.push((
             output_format,
             extract_mixed_ocr_native(
@@ -105,9 +106,12 @@ async fn mixed_ocr_retains_cell_only_sidecar_tables_in_page_output() {
             .await,
         ));
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     for (format, output) in outputs {
-        let (_, replacements, pages, ..) = output.unwrap();
+        let MixedOcrPages {
+            results_map: replacements,
+            structured_pages: pages,
+            ..
+        } = output.unwrap();
         assert!(!replacements.contains_key(&1));
         assert_eq!(replacements.get(&2).map(String::as_str), Some(READ));
         let mut document = native_two_page_document();

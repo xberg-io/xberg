@@ -6,43 +6,7 @@ use crate::error::{Result, XbergError};
 use std::io::Read;
 use zip::ZipArchive;
 
-/// Dublin Core metadata from docProps/core.xml
-///
-/// Contains standard metadata fields defined by the Dublin Core standard
-/// and Office-specific extensions.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CoreProperties {
-    /// Document title
-    pub title: Option<String>,
-    /// Document subject/topic
-    pub subject: Option<String>,
-    /// Document creator/author
-    pub creator: Option<String>,
-    /// Keywords or tags
-    pub keywords: Option<String>,
-    /// Document description/abstract
-    pub description: Option<String>,
-    /// User who last modified the document
-    pub last_modified_by: Option<String>,
-    /// Revision number
-    pub revision: Option<String>,
-    /// Creation timestamp (ISO 8601)
-    pub created: Option<String>,
-    /// Last modification timestamp (ISO 8601)
-    pub modified: Option<String>,
-    /// Document category
-    pub category: Option<String>,
-    /// Content status (Draft, Final, etc.)
-    pub content_status: Option<String>,
-    /// Document language
-    pub language: Option<String>,
-    /// Unique identifier
-    pub identifier: Option<String>,
-    /// Document version
-    pub version: Option<String>,
-    /// Last print timestamp (ISO 8601)
-    pub last_printed: Option<String>,
-}
+pub use crate::types::office_properties::CoreProperties;
 
 /// Extract core properties from an Office Open XML document
 ///
@@ -82,13 +46,16 @@ pub struct CoreProperties {
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn extract_core_properties<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<CoreProperties> {
-    let xml_content = match super::read_zip_entry_to_string(archive, "docProps/core.xml", "core.xml")? {
-        Some(content) => content,
-        None => return Ok(CoreProperties::default()),
-    };
+    match super::read_zip_entry_to_string(archive, "docProps/core.xml", "core.xml")? {
+        Some(xml) => parse_core_properties(&xml),
+        None => Ok(CoreProperties::default()),
+    }
+}
 
-    let doc = roxmltree::Document::parse(&xml_content)
-        .map_err(|e| XbergError::parsing(format!("Failed to parse core.xml: {}", e)))?;
+/// Parse the text of `docProps/core.xml`.
+pub(crate) fn parse_core_properties(xml: &str) -> Result<CoreProperties> {
+    let doc =
+        roxmltree::Document::parse(xml).map_err(|e| XbergError::parsing(format!("Failed to parse core.xml: {}", e)))?;
 
     let root = doc.root_element();
 

@@ -32,8 +32,8 @@
 //!                    `[class_id(f32), score(f32), x1, y1, x2, y2, raw_rank]`
 //!                    where class_id ∈ 0..24 (25-class taxonomy, see below) and
 //!                    coordinates are in original image pixel space.
-//!                    The validated private view preserves zero-based ranks and source-row identity;
-//!                    the legacy public projection still returns confidence-sorted boxes.
+//!                    `raw_rank` ascends in reading order. `detect` returns confidence-sorted boxes;
+//!                    `detect_in_reading_order` returns them by rank.
 //! - `fetch_name_1` — `[1]` i32: singleton top-k row count, before confidence filtering.
 //! - `fetch_name_2` — `[N_total, 200, 200]` i32: binary full-canvas masks paired with the same rows.
 //!                    Shape/value validation precedes projection; public detections omit masks.
@@ -81,6 +81,15 @@ const COL_Y1: usize = 3;
 const COL_X2: usize = 4;
 /// Column index of y2 (bottom edge) in each detection row.
 const COL_Y2: usize = 5;
+/// Column index of the reading-order rank in each detection row.
+const COL_RANK: usize = 6;
+
+/// The order in which projected detections are returned.
+#[derive(Debug, Clone, Copy)]
+enum RowOrder {
+    Confidence,
+    Reading,
+}
 
 /// PP-DocLayout-V3 layout detection model.
 ///
@@ -229,6 +238,7 @@ impl PpDocLayoutV3Model {
             threshold,
             orig_w,
             orig_h,
+            RowOrder::Confidence,
         )
     }
 
@@ -237,7 +247,13 @@ impl PpDocLayoutV3Model {
         threshold: f32,
         orig_w: u32,
         orig_h: u32,
+        order: RowOrder,
     ) -> Vec<LayoutDetection> {
+        let mut rows: Vec<_> = rows.collect();
+        if matches!(order, RowOrder::Reading) {
+            // Stable, so rows that share a rank keep the model's row order. ~keep
+            rows.sort_by(|a, b| a[COL_RANK].total_cmp(&b[COL_RANK]));
+        }
         let max_w = orig_w as f32;
         let max_h = orig_h as f32;
         let mut detections = Vec::new();
@@ -256,11 +272,23 @@ impl PpDocLayoutV3Model {
             let y2 = row[COL_Y2].clamp(0.0, max_h);
             detections.push(LayoutDetection::new(class, score, BBox::new(x1, y1, x2, y2)));
         }
-        LayoutDetection::sort_by_confidence_desc(detections)
+        match order {
+            RowOrder::Confidence => LayoutDetection::sort_by_confidence_desc(detections),
+            RowOrder::Reading => detections,
+        }
     }
 
     /// Run single-image inference and return layout detections.
     fn run_inference(&mut self, img: &RgbImage, threshold: f32) -> Result<Vec<LayoutDetection>, LayoutError> {
+        self.run_ordered_inference(img, threshold, RowOrder::Confidence)
+    }
+
+    fn run_ordered_inference(
+        &mut self,
+        img: &RgbImage,
+        threshold: f32,
+        order: RowOrder,
+    ) -> Result<Vec<LayoutDetection>, LayoutError> {
         #[cfg(feature = "otel")]
         let inference_span = crate::telemetry::spans::model_inference_span("pp-doclayout-v3");
         #[cfg(feature = "otel")]
@@ -303,6 +331,7 @@ impl PpDocLayoutV3Model {
             threshold,
             orig_w,
             orig_h,
+            order,
         );
 
         crate::layout::inference_timings::set(preprocess_ms, onnx_ms);
@@ -365,6 +394,11 @@ fn empty_batch_short_circuit(images: &[&RgbImage]) -> Option<Vec<Vec<LayoutDetec
 impl LayoutModel for PpDocLayoutV3Model {
     fn detect(&mut self, img: &RgbImage) -> Result<Vec<LayoutDetection>, LayoutError> {
         self.run_inference(img, DEFAULT_THRESHOLD)
+    }
+
+    fn detect_in_reading_order(&mut self, img: &RgbImage) -> Result<Option<Vec<LayoutDetection>>, LayoutError> {
+        self.run_ordered_inference(img, DEFAULT_THRESHOLD, RowOrder::Reading)
+            .map(Some)
     }
 
     fn detect_with_threshold(&mut self, img: &RgbImage, threshold: f32) -> Result<Vec<LayoutDetection>, LayoutError> {

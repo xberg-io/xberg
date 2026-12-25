@@ -15,12 +15,10 @@
 
 #![cfg(feature = "language-detection")]
 
-use std::borrow::Cow;
+mod helpers;
 
-use xberg::core::config::{ExtractionConfig, LanguageDetectionConfig};
-use xberg::language_detection::LanguageDetector;
-use xberg::plugins::PostProcessor;
-use xberg::types::ExtractedDocument;
+use helpers::extract_bytes_document;
+use xberg::core::config::{ExtractionConfig, LanguageDetectionConfig, OutputFormat};
 
 /// Language detection chunks text into fixed 200-character windows. Repeating a
 /// phrase out to an exact multiple of that window size keeps every chunk
@@ -58,24 +56,20 @@ async fn mixed_language_document_reports_exact_proportions_and_ordering() {
         "fixture must land on exact chunk boundaries"
     );
 
-    // `ExtractedDocument` has private fields, so a struct literal with
-    // `..Default::default()` is E0451 outside the crate (see #313). ~keep
-    let mut result = ExtractedDocument::default();
-    result.content = text;
-    result.mime_type = Cow::Borrowed("text/plain");
     let config = ExtractionConfig {
         language_detection: Some(LanguageDetectionConfig {
             enabled: true,
             min_confidence: 0.3,
             detect_multiple: true,
         }),
+        output_format: OutputFormat::Plain,
+        enable_quality_processing: false,
         ..Default::default()
     };
 
-    LanguageDetector
-        .process(&mut result, &config)
+    let result = extract_bytes_document(text.as_bytes(), "text/plain", &config)
         .await
-        .expect("language detection post-processor failed");
+        .expect("extraction failed");
 
     let details = result
         .detected_language_confidences
@@ -139,4 +133,42 @@ async fn mixed_language_document_reports_exact_proportions_and_ordering() {
         Some(details.iter().map(|d| d.language.clone()).collect::<Vec<_>>()),
         "detected_languages must mirror detected_language_confidences order exactly"
     );
+}
+
+#[tokio::test]
+async fn single_language_extraction_reports_one_confidence_per_detected_language() {
+    let config = ExtractionConfig {
+        language_detection: Some(LanguageDetectionConfig {
+            enabled: true,
+            min_confidence: 0.8,
+            detect_multiple: false,
+        }),
+        ..Default::default()
+    };
+    let text = "Hello world! This is a test of the language detection system.";
+
+    let result = extract_bytes_document(text.as_bytes(), "text/plain", &config)
+        .await
+        .expect("extraction failed");
+
+    let details = result
+        .detected_language_confidences
+        .expect("detected_language_confidences must be populated");
+    assert_eq!(result.detected_languages, Some(vec!["eng".to_string()]));
+    assert_eq!(details.len(), 1, "{details:?}");
+    assert_eq!(details[0].language, "eng");
+    assert!(
+        details[0].confidence > 0.0 && details[0].confidence <= 1.0,
+        "{details:?}"
+    );
+}
+
+#[tokio::test]
+async fn extraction_without_language_detection_reports_no_languages() {
+    let result = extract_bytes_document(b"Hello world!", "text/plain", &ExtractionConfig::default())
+        .await
+        .expect("extraction failed");
+
+    assert_eq!(result.detected_languages, None);
+    assert_eq!(result.detected_language_confidences, None);
 }

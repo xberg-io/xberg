@@ -65,8 +65,43 @@ fn should_reject_incompatible_language_groups() {
     assert!(error.to_string().contains("cannot combine language groups"));
 }
 
+const CHILD_ROOT: &str = "XBERG_SCEPTRE_BUDGET_CHILD";
+const CHILD_THREAD_BUDGET: usize = 3;
+
+/// The thread budget is process-wide and the first extraction fixes it, so a test that asserts on
+/// it installs its own in a child process. ~keep
+fn run_isolated(child: &str) {
+    let module = module_path!().split_once("::").expect("crate module prefix").1;
+    crate::utils::test_support::run_child_test(&format!("{module}::{child}"), CHILD_ROOT, child, |_| {});
+}
+
+/// `false` when the child was started without its parent.
+fn install_child_thread_budget() -> bool {
+    if crate::utils::test_support::child_test_root(CHILD_ROOT).is_none() {
+        return false;
+    }
+    let config = crate::core::config::ConcurrencyConfig {
+        max_threads: Some(CHILD_THREAD_BUDGET),
+        ..Default::default()
+    };
+    assert_eq!(
+        crate::core::config::concurrency::init_thread_pools(Some(&config)),
+        CHILD_THREAD_BUDGET
+    );
+    true
+}
+
 #[test]
 fn should_parse_direct_sceptre_options_and_override_languages() {
+    run_isolated("should_parse_direct_sceptre_options_and_override_languages_child");
+}
+
+#[test]
+#[ignore = "run in an isolated subprocess by should_parse_direct_sceptre_options_and_override_languages"]
+fn should_parse_direct_sceptre_options_and_override_languages_child() {
+    if !install_child_thread_budget() {
+        return;
+    }
     let config = OcrConfig {
         language: vec!["rus".to_string()],
         backend_options: Some(serde_json::json!({
@@ -292,24 +327,36 @@ fn sceptre_disabled_auto_rotation_does_not_cache_a_detector() {
 
 #[test]
 fn should_propagate_xberg_thread_budget_when_unspecified() {
+    run_isolated("should_propagate_xberg_thread_budget_when_unspecified_child");
+}
+
+#[test]
+#[ignore = "run in an isolated subprocess by should_propagate_xberg_thread_budget_when_unspecified"]
+fn should_propagate_xberg_thread_budget_when_unspecified_child() {
+    if !install_child_thread_budget() {
+        return;
+    }
     let (effective, _) = SceptreOcrBackend::effective_config(&OcrConfig::default()).expect("valid config");
-    assert_eq!(
-        effective.concurrency.max_threads,
-        Some(crate::core::config::concurrency::active_thread_budget())
-    );
+    assert_eq!(effective.concurrency.max_threads, Some(CHILD_THREAD_BUDGET));
 }
 
 #[test]
 fn should_clamp_sceptre_threads_to_xberg_budget() {
+    run_isolated("should_clamp_sceptre_threads_to_xberg_budget_child");
+}
+
+#[test]
+#[ignore = "run in an isolated subprocess by should_clamp_sceptre_threads_to_xberg_budget"]
+fn should_clamp_sceptre_threads_to_xberg_budget_child() {
+    if !install_child_thread_budget() {
+        return;
+    }
     let config = OcrConfig {
         backend_options: Some(serde_json::json!({ "concurrency": { "max_threads": usize::MAX } })),
         ..Default::default()
     };
     let (effective, _) = SceptreOcrBackend::effective_config(&config).expect("valid config");
-    assert_eq!(
-        effective.concurrency.max_threads,
-        Some(crate::core::config::concurrency::active_thread_budget())
-    );
+    assert_eq!(effective.concurrency.max_threads, Some(CHILD_THREAD_BUDGET));
 }
 
 #[cfg(all(feature = "sceptre-ocr-tract", not(feature = "sceptre-ocr-ort")))]
@@ -357,16 +404,14 @@ fn should_accept_explicit_candle_backend_when_compiled_in() {
 }
 
 #[test]
-fn should_ignore_options_owned_by_other_backends() {
+fn should_reject_an_unknown_backend_option() {
     let config = OcrConfig {
         backend_options: Some(serde_json::json!({ "custom_backend_option": true })),
         ..Default::default()
     };
-    let parsed = parse_sceptre_options(&config).expect("unrelated options must be ignored");
-    assert_eq!(
-        parsed.recognition.batch_size,
-        sceptre::OcrConfig::default().recognition.batch_size
-    );
+    let error = parse_sceptre_options(&config).expect_err("an unknown option must not be ignored");
+    assert!(matches!(error, crate::XbergError::Validation { .. }));
+    assert!(error.to_string().contains("custom_backend_option"), "{error}");
 }
 
 #[test]
@@ -434,6 +479,8 @@ fn should_join_lines_and_build_layout_document() {
         orientation: None,
         #[cfg(auto_rotate)]
         auto_rotated: false,
+        #[cfg(auto_rotate)]
+        orientation_failed: false,
     };
     let result = build_document(output, vec!["eng".to_string()], &OcrConfig::default());
     assert_eq!(result.content, "first\nsecond");
@@ -454,6 +501,63 @@ fn should_join_lines_and_build_layout_document() {
         })
     );
     assert!(result.ocr_elements.is_none());
+}
+
+#[cfg(auto_rotate)]
+#[tokio::test]
+async fn a_failed_orientation_detection_warns_and_blocks_result_publication() {
+    let detector = crate::doc_orientation::DocOrientationDetector::from_bytes(Vec::new(), None);
+    let rotation = rotate_if_detected(image::RgbImage::new(32, 32), true, Some(&detector))
+        .expect("a failed detection keeps the original image");
+    assert!(rotation.failed);
+    assert!(!rotation.rotated);
+
+    let (warnings, publishable) = crate::core::extractor::cacheability::scope(async {
+        let output = BlockingOutput {
+            result: OcrResult { lines: vec![] },
+            width: 32,
+            height: 32,
+            orientation: rotation.orientation,
+            auto_rotated: rotation.rotated,
+            orientation_failed: rotation.failed,
+        };
+        let document = build_document(output, vec!["eng".to_string()], &OcrConfig::default());
+        (
+            document.processing_warnings,
+            crate::core::extractor::cacheability::can_publish_outer_result(),
+        )
+    })
+    .await;
+
+    let messages: Vec<&str> = warnings.iter().map(|warning| warning.message.as_ref()).collect();
+    assert_eq!(messages, [crate::ocr_metadata_keys::OCR_ORIENTATION_FAILED_WARNING]);
+    assert!(!publishable);
+}
+
+#[test]
+fn should_report_detected_languages_as_iso_639_3() {
+    let output = BlockingOutput {
+        result: OcrResult { lines: vec![] },
+        width: 100,
+        height: 100,
+        #[cfg(auto_rotate)]
+        orientation: None,
+        #[cfg(auto_rotate)]
+        auto_rotated: false,
+        #[cfg(auto_rotate)]
+        orientation_failed: false,
+    };
+
+    let result = build_document(
+        output,
+        vec!["ch_sim".to_string(), "en".to_string()],
+        &OcrConfig::default(),
+    );
+
+    assert_eq!(
+        result.detected_languages,
+        Some(vec!["cmn".to_string(), "eng".to_string()])
+    );
 }
 
 #[test]
@@ -490,6 +594,8 @@ fn should_publish_confidence_statistics_in_metadata() {
         orientation: None,
         #[cfg(auto_rotate)]
         auto_rotated: false,
+        #[cfg(auto_rotate)]
+        orientation_failed: false,
     };
 
     let metadata = build_metadata(&["eng".to_string()], &output);
@@ -520,6 +626,8 @@ fn should_omit_confidence_statistics_when_no_lines_recognized() {
         orientation: None,
         #[cfg(auto_rotate)]
         auto_rotated: false,
+        #[cfg(auto_rotate)]
+        orientation_failed: false,
     };
 
     let metadata = build_metadata(&["eng".to_string()], &output);
@@ -542,6 +650,8 @@ fn should_not_report_tesseract_psm_for_sceptre_metadata() {
         orientation: None,
         #[cfg(auto_rotate)]
         auto_rotated: false,
+        #[cfg(auto_rotate)]
+        orientation_failed: false,
     };
 
     let metadata = build_metadata(&["eng".to_string()], &output);
@@ -563,6 +673,14 @@ fn cache_key_should_change_with_reader_configuration() {
         reader_cache_key(&first).expect("key"),
         reader_cache_key(&second).expect("key")
     );
+}
+
+#[test]
+fn backend_instances_should_share_execution_admission() {
+    let first = SceptreOcrBackend::new().expect("backend should construct");
+    let second = SceptreOcrBackend::new().expect("backend should construct");
+
+    assert!(Arc::ptr_eq(&first.execution_slots, &second.execution_slots));
 }
 
 #[tokio::test]
@@ -688,7 +806,7 @@ async fn should_reject_invalid_image_without_loading_models() {
 fn should_reject_oversized_declared_dimensions_before_sceptre_decode() {
     let bytes = crate::extraction::image_decode::bmp_with_declared_dimensions(6000, 6000);
 
-    let error = decode_sceptre_image(&bytes)
+    let error = decode_sceptre_image(&bytes, None)
         .expect_err("Sceptre decode must apply the default security budget before model work");
 
     let XbergError::Ocr {
@@ -698,6 +816,52 @@ fn should_reject_oversized_declared_dimensions_before_sceptre_decode() {
         panic!("Sceptre budget rejection must retain the validation error as its source");
     };
     assert!(source.to_string().contains("6000x6000"));
+    assert!(source.to_string().contains("security_limits.max_content_size"));
+}
+
+#[test]
+fn sceptre_decode_applies_the_configured_security_limits() {
+    let bytes = crate::extraction::image_decode::bmp_with_declared_dimensions(64, 64);
+    let limits = SecurityLimits {
+        max_content_size: 1024,
+        ..Default::default()
+    };
+
+    let error = decode_sceptre_image(&bytes, Some(&limits)).expect_err("the configured limit applies");
+
+    let XbergError::Ocr {
+        source: Some(source), ..
+    } = error
+    else {
+        panic!("Sceptre budget rejection must retain the validation error as its source");
+    };
+    assert!(source.to_string().contains("64x64"));
+    assert!(source.to_string().contains("security_limits.max_content_size"));
+}
+
+#[tokio::test]
+async fn sceptre_processing_reads_the_limits_of_the_request() {
+    let config = OcrConfig {
+        security_limits: Some(SecurityLimits {
+            max_content_size: 1024,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let bytes = crate::extraction::image_decode::bmp_with_declared_dimensions(64, 64);
+
+    let error = SceptreOcrBackend::new()
+        .expect("backend should initialize")
+        .process_image(&bytes, &config)
+        .await
+        .expect_err("the configured limit applies before the models load");
+
+    let XbergError::Ocr {
+        source: Some(source), ..
+    } = error
+    else {
+        panic!("Sceptre budget rejection must retain the validation error as its source");
+    };
     assert!(source.to_string().contains("security_limits.max_content_size"));
 }
 
@@ -963,5 +1127,25 @@ fn a_real_fork_child_drops_an_inherited_reader_slot_without_destroying_its_reade
         drops.load(std::sync::atomic::Ordering::SeqCst),
         1,
         "parent-owned reader still drops"
+    );
+}
+
+#[test]
+fn the_probe_reports_models_that_will_be_downloaded() {
+    let cache = tempfile::tempdir().unwrap();
+    let config = OcrConfig {
+        backend_options: Some(serde_json::json!({"model": {"cache_dir": cache.path()}})),
+        ..Default::default()
+    };
+
+    let check = SceptreOcrBackend::default().probe(&config);
+
+    assert_eq!(
+        (check.name.as_str(), check.status, check.message.as_str()),
+        (
+            "ocr.sceptre",
+            crate::doctor::ProbeStatus::Skip,
+            "models not cached locally (will download on first use)"
+        )
     );
 }

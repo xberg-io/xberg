@@ -12,9 +12,8 @@ use candle_nn::{
 use crate::CandleOcrError;
 use crate::error::Result;
 use crate::vendor::aha::{
-    InferenceModel, MultiModalData,
-    image::interpolate_bilinear,
-    modules::{NaiveAttnGateUpDownMLPBlock, NaiveAttnTwoLinearMLPBlock, get_conv2d, get_layer_norm},
+    blocks::{NaiveAttnGateUpDownMLPBlock, NaiveAttnTwoLinearMLPBlock, get_conv2d, get_layer_norm},
+    interpolate::interpolate_bilinear,
     rope::{Qwen2_5VLTextRotaryEmbedding, Qwen2_5VisionRotaryEmbedding},
 };
 
@@ -368,7 +367,12 @@ impl SiglipEncoder {
     }
 
     /// Forward pass with RoPE position embeddings.
-    pub fn forward(&self, xs: &Tensor, image_grid_thw: &Tensor) -> Result<Tensor> {
+    pub fn forward(
+        &self,
+        xs: &Tensor,
+        image_grid_thw: &Tensor,
+        should_stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Tensor> {
         let mut split_hids = vec![];
         let mut split_wids = vec![];
 
@@ -439,6 +443,7 @@ impl SiglipEncoder {
 
         let mut xs = xs.clone();
         for layer in &self.layers {
+            crate::error::check_stop(should_stop)?;
             xs = layer
                 .forward(&xs, Some(&cos), Some(&sin), None, false)
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("Layer forward: {}", e)))?;
@@ -478,11 +483,12 @@ impl SiglipVisionModel {
         image_grid_thw: &Tensor,
         position_ids: &Tensor,
         interpolate_pos_encoding: bool,
+        should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Tensor> {
         let xs = self
             .embeddings
             .forward(pixel_values, position_ids, image_grid_thw, interpolate_pos_encoding)?;
-        let xs = self.encoder.forward(&xs, image_grid_thw)?;
+        let xs = self.encoder.forward(&xs, image_grid_thw, should_stop)?;
         let xs = self
             .post_layernorm
             .forward(&xs)
@@ -617,12 +623,11 @@ pub struct PaddleOCRVLModel {
     pub cfg: PaddleOCRVLConfig,
     lm_head: Linear,
     rope_deltas: Option<Tensor>,
-    stop_token_ids: Vec<u32>,
 }
 
 impl PaddleOCRVLModel {
     /// Create a new PaddleOCR-VL model.
-    pub fn new(cfg: PaddleOCRVLConfig, vb: VarBuilder, eos_ids: Vec<u32>) -> Result<Self> {
+    pub fn new(cfg: PaddleOCRVLConfig, vb: VarBuilder) -> Result<Self> {
         let mlp_ar = Projector::new(vb.pp("mlp_AR"), &cfg)?;
         let visual = SiglipVisionModel::new(vb.pp("visual"), &cfg.vision_config)?;
         let model = Ernie4_5Model::new(vb.pp("model"), &cfg)?;
@@ -642,7 +647,6 @@ impl PaddleOCRVLModel {
             cfg,
             lm_head,
             rope_deltas: None,
-            stop_token_ids: eos_ids,
         })
     }
 
@@ -864,6 +868,7 @@ impl PaddleOCRVLModel {
         image_mask: Option<&Tensor>,
         cache_position: Option<&Tensor>,
         seqlen_offset: usize,
+        should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Tensor> {
         let mut inputs_embeds = self
             .model
@@ -909,8 +914,11 @@ impl PaddleOCRVLModel {
 
             let image_embed = self
                 .visual
-                .forward(&pixel_values, image_grid_thw, &siglip_position_ids, true)
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Vision forward: {}", e)))?
+                .forward(&pixel_values, image_grid_thw, &siglip_position_ids, true, should_stop)
+                .map_err(|e| match e {
+                    CandleOcrError::Cancelled => e,
+                    other => CandleOcrError::InferenceFailed(format!("Vision forward: {}", other)),
+                })?
                 .squeeze(0)
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("Squeeze: {}", e)))?;
 
@@ -1074,42 +1082,6 @@ impl PaddleOCRVLModel {
     }
 }
 
-impl InferenceModel for PaddleOCRVLModel {
-    fn forward_initial(&mut self, input_ids: &Tensor, seqlen_offset: usize, data: MultiModalData) -> Result<Tensor> {
-        if data.data_vec.len() != 4 {
-            return Err(CandleOcrError::InferenceFailed(
-                "Expected 4 data elements: pixel_values, image_grid_thw, image_mask, cache_position".to_string(),
-            ));
-        }
-
-        let pixel_values = &data.data_vec[0];
-        let image_grid_thw = &data.data_vec[1];
-        let image_mask = &data.data_vec[2];
-        let cache_position = &data.data_vec[3];
-
-        self.forward(
-            input_ids,
-            pixel_values.as_ref(),
-            image_grid_thw.as_ref(),
-            image_mask.as_ref(),
-            cache_position.as_ref(),
-            seqlen_offset,
-        )
-    }
-
-    fn forward_step(&mut self, input_ids: &Tensor, seqlen_offset: usize) -> Result<Tensor> {
-        self.forward(input_ids, None, None, None, None, seqlen_offset)
-    }
-
-    fn clear_cache(&mut self) {
-        self.clear_kv_cache();
-    }
-
-    fn stop_token_ids(&self) -> Vec<u32> {
-        self.stop_token_ids.clone()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1197,13 +1169,43 @@ mod tests {
         let grid_thw = Tensor::new(&[[1u32, 2u32, 2u32]], &dev)
             .map_err(|e| crate::CandleOcrError::InferenceFailed(e.to_string()))?;
 
-        let out = encoder.forward(&xs, &grid_thw)?;
+        let out = encoder.forward(&xs, &grid_thw, &|| false)?;
 
         assert_eq!(
             out.dims(),
             &[1, num_patches, cfg.hidden_size],
             "SigLIP encoder output should preserve (1, num_patches, hidden_size) shape"
         );
+        assert!(matches!(
+            encoder.forward(&xs, &grid_thw, &|| true),
+            Err(CandleOcrError::Cancelled)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_stop_during_vision_encoding_surfaces_as_cancelled_from_the_model() -> crate::error::Result<()> {
+        let dev = Device::Cpu;
+        let cfg = tiny_model_config();
+        let mut model = PaddleOCRVLModel::new(cfg.clone(), VarBuilder::zeros(DType::F32, &dev))?;
+        let patch = cfg.vision_config.patch_size;
+
+        let input_ids = Tensor::new(&[[cfg.image_token_id]], &dev)?;
+        let pixel_values = Tensor::zeros((4, cfg.vision_config.num_channels, patch, patch), DType::F32, &dev)?;
+        let grid_thw = Tensor::new(&[[1u32, 2, 2]], &dev)?;
+        let image_mask = Tensor::new(&[[1u32]], &dev)?;
+
+        let result = model.forward(
+            &input_ids,
+            Some(&pixel_values),
+            Some(&grid_thw),
+            Some(&image_mask),
+            None,
+            0,
+            &|| true,
+        );
+
+        assert!(matches!(result, Err(CandleOcrError::Cancelled)));
         Ok(())
     }
 
@@ -1289,7 +1291,7 @@ mod tests {
         let cfg = tiny_model_config();
         let vb = VarBuilder::zeros(DType::F32, &dev);
 
-        let model = PaddleOCRVLModel::new(cfg.clone(), vb, vec![2])?;
+        let model = PaddleOCRVLModel::new(cfg.clone(), vb)?;
 
         let batch = 1usize;
         let seq_len = 6usize;
@@ -1337,7 +1339,7 @@ mod tests {
         let cfg = tiny_model_config();
         let vb = VarBuilder::zeros(DType::F32, &dev);
 
-        let model = PaddleOCRVLModel::new(cfg.clone(), vb, vec![2])?;
+        let model = PaddleOCRVLModel::new(cfg.clone(), vb)?;
 
         let (grid_t, grid_h, grid_w) = (1u32, 8u32, 26u32);
         let num_image_tokens = (grid_t * grid_h * grid_w) as usize;
@@ -1418,7 +1420,7 @@ mod tests {
         let cfg = tiny_model_config();
         let vb = VarBuilder::zeros(DType::F32, &dev);
 
-        let mut model = PaddleOCRVLModel::new(cfg.clone(), vb, vec![2])?;
+        let mut model = PaddleOCRVLModel::new(cfg.clone(), vb)?;
 
         let prompt_len = 5usize;
         let input_ids = Tensor::arange(1u32, 1 + prompt_len as u32, &dev)
@@ -1428,7 +1430,7 @@ mod tests {
         let cache_position = Tensor::arange(0u32, prompt_len as u32, &dev)
             .map_err(|e| crate::CandleOcrError::InferenceFailed(e.to_string()))?;
 
-        let logits = model.forward(&input_ids, None, None, None, Some(&cache_position), 0)?;
+        let logits = model.forward(&input_ids, None, None, None, Some(&cache_position), 0, &|| false)?;
         assert_eq!(
             logits.dims(),
             &[1, 1, cfg.vocab_size],
@@ -1440,7 +1442,7 @@ mod tests {
             .reshape((1, 1))
             .map_err(|e| crate::CandleOcrError::InferenceFailed(e.to_string()))?;
 
-        let logits = model.forward(&next_input, None, None, None, None, prompt_len)?;
+        let logits = model.forward(&next_input, None, None, None, None, prompt_len, &|| false)?;
         assert_eq!(
             logits.dims(),
             &[1, 1, cfg.vocab_size],

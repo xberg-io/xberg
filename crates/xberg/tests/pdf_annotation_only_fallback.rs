@@ -16,7 +16,7 @@ use std::{
     },
 };
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 
 const EXPECTED_TEXT: &str = "VISIBLE ANNOTATION TEXT";
 const SECOND_PAGE_TEXT: &str = "PAGE TWO ANNOTATION";
@@ -648,8 +648,7 @@ impl OcrBackend for AnnotationScanOcrBackend {
 #[tokio::test]
 #[serial_test::serial]
 async fn should_route_scanned_page_to_ocr_despite_long_free_text_annotation() {
-    let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(AnnotationScanOcrBackend {
+    replace_ocr_backend(Arc::new(AnnotationScanOcrBackend {
         text: OCR_TEXT,
         document_level: false,
         document_called: None,
@@ -692,8 +691,7 @@ async fn should_route_scanned_page_to_ocr_despite_long_free_text_annotation() {
 #[tokio::test]
 #[serial_test::serial]
 async fn should_retain_each_page_from_document_capable_backend_on_byte_input() {
-    let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(AnnotationScanOcrBackend {
+    replace_ocr_backend(Arc::new(AnnotationScanOcrBackend {
         text: OCR_TEXT,
         document_level: true,
         document_called: None,
@@ -743,9 +741,8 @@ async fn should_retain_each_page_from_document_capable_backend_on_byte_input() {
 #[tokio::test]
 #[serial_test::serial]
 async fn should_replace_stale_native_pages_after_actual_document_ocr() {
-    let _ = unregister_ocr_backend("tesseract");
     let document_called = Arc::new(AtomicBool::new(false));
-    register_ocr_backend(Arc::new(AnnotationScanOcrBackend {
+    replace_ocr_backend(Arc::new(AnnotationScanOcrBackend {
         text: OCR_TEXT,
         document_level: true,
         document_called: Some(Arc::clone(&document_called)),
@@ -787,8 +784,7 @@ async fn should_replace_stale_native_pages_after_actual_document_ocr() {
 #[tokio::test]
 #[serial_test::serial]
 async fn should_not_treat_annotation_as_substring_duplicate_of_ocr_text() {
-    let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(AnnotationScanOcrBackend {
+    replace_ocr_backend(Arc::new(AnnotationScanOcrBackend {
         text: "SUBTOTAL",
         document_level: false,
         document_called: None,
@@ -834,8 +830,7 @@ async fn should_not_treat_annotation_as_substring_duplicate_of_ocr_text() {
 #[tokio::test]
 #[serial_test::serial]
 async fn should_not_duplicate_exact_annotation_already_present_in_ocr_text() {
-    let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(AnnotationScanOcrBackend {
+    replace_ocr_backend(Arc::new(AnnotationScanOcrBackend {
         text: TOTAL_TEXT,
         document_level: false,
         document_called: None,
@@ -890,21 +885,20 @@ async fn should_not_duplicate_exact_annotation_already_present_in_ocr_text() {
 #[tokio::test]
 #[serial_test::serial]
 async fn should_not_duplicate_annotation_line_inside_structured_ocr_element() {
-    let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(AnnotationScanOcrBackend {
+    replace_ocr_backend(Arc::new(AnnotationScanOcrBackend {
         text: "HEADER\nTOTAL",
         document_level: false,
         document_called: None,
     }))
     .expect("embedded-line OCR backend must register");
-    let mut config = extraction_config();
+    let mut config = plain_extraction_config();
     config.ocr_mode = xberg::OcrMode::Force;
     config.ocr = Some(OcrConfig {
         enabled: true,
         backend: "tesseract".to_string(),
         ..Default::default()
     });
-    let result = extract(
+    let input = || {
         ExtractInput::from_bytes(
             rotated_pdf(
                 None,
@@ -915,11 +909,24 @@ async fn should_not_duplicate_annotation_line_inside_structured_ocr_element() {
             ),
             PDF_MIME,
             None,
-        ),
-        &config,
-    )
-    .await;
+        )
+    };
+    let result = extract(input(), &config).await;
+    config.output_format = OutputFormat::Markdown;
+    let markdown = extract(input(), &config).await;
     unregister_ocr_backend("tesseract").expect("embedded-line OCR backend must unregister");
+    // Markdown, the default format, may join the two lines but holds each word once.
+    let markdown = &markdown
+        .expect("embedded-line OCR case must succeed as Markdown")
+        .results[0];
+    for text in [HEADER_TEXT, TOTAL_TEXT] {
+        assert_eq!(
+            markdown.content.split_whitespace().filter(|word| *word == text).count(),
+            1,
+            "{text} in {:?}",
+            markdown.content
+        );
+    }
     let document = &result.expect("embedded-line OCR case must succeed").results[0];
 
     assert_eq!(

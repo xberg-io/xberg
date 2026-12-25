@@ -5,6 +5,7 @@ use super::*;
 impl PageRenderer {
     /// Create a new page renderer with the specified options.
     pub fn new(options: RenderOptions) -> Self {
+        let text_rasterizer = TextRasterizer::for_source(options.font_source);
         Self {
             options,
             canvas_limits: None,
@@ -15,7 +16,7 @@ impl PageRenderer {
             omit_over_budget_images: false,
             text_contrast_probe: None,
             path_rasterizer: PathRasterizer::new(),
-            text_rasterizer: TextRasterizer::new(),
+            text_rasterizer,
             text_ink_suppressed: false,
             suppressed_text_font: None,
             images_suppressed: false,
@@ -35,11 +36,15 @@ impl PageRenderer {
             k_zero_warning_emitted: false,
             type3_depth: 0,
             type3_glyphs_left: MAX_TYPE3_GLYPHS_PER_PAGE,
+            type3_limit_reported: false,
             form_depth: 0,
             form_entry: None,
             #[cfg(test)]
             type3_clip_shares: Vec::new(),
             pattern_depth: 0,
+            tiling_work: 0,
+            tiling_work_limit: MAX_TILING_WORK,
+            tiling_over_budget_reported: false,
             type3_fill_lock: None,
             knockout_shape: None,
             knockout_resources: knockout_resources::KnockoutResources::default(),
@@ -100,18 +105,6 @@ impl PageRenderer {
     #[doc(hidden)]
     pub fn icc_transform_cache_lookup_count(&self) -> usize {
         self.icc_transform_cache.lookup_count()
-    }
-
-    /// Number of CMYK→CMYK retarget cache misses observed since the
-    /// last `render_page_with_options` call. Exposes renderer internals
-    /// for assertions and is not part of the supported surface. Pins
-    /// the M2 retarget cache: a page with many DeviceN /Process
-    /// /ICCBased N=4 paints under one OutputIntent must build the
-    /// retarget transform exactly once per unique `(src_profile,
-    /// dst_profile, intent)` tuple, not once per paint.
-    #[doc(hidden)]
-    pub fn icc_transform_cache_cmyk_retarget_build_count(&self) -> usize {
-        self.icc_transform_cache.cmyk_retarget_build_count()
     }
 
     /// Pixmap dimensions of the per-page compositing sidecar, or

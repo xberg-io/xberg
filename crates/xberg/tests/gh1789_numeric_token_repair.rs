@@ -49,10 +49,8 @@ fn config_with_numeric_repair(numeric_repair: bool) -> ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             numeric_repair,
             ..Default::default()
         }),

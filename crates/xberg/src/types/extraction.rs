@@ -6,7 +6,6 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::djot::DjotContent;
 use super::document_structure::DocumentStructure;
 use super::metadata::Metadata;
 use super::ocr_elements::OcrElement;
@@ -77,7 +76,7 @@ pub struct DocumentCounts {
 /// Structured per-language detection result: confidence, document share, and script —
 /// the information the ISO-code-only `detected_languages` list cannot convey (#261).
 ///
-/// Populated by the language-detection processor alongside `detected_languages`, with one
+/// Populated by the pipeline's language detection alongside `detected_languages`, with one
 /// entry per language, in the same order as `detected_languages`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
@@ -165,7 +164,8 @@ pub struct ExtractedDocument {
     #[serde(default)]
     pub counts: DocumentCounts,
 
-    /// ISO 639-1 language codes detected in the document content.
+    /// ISO 639-3 codes (`eng`, `deu`) of the languages of the document: the detected ones when
+    /// language detection is configured, else the ones an OCR backend was asked to read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detected_languages: Option<Vec<String>>,
 
@@ -232,29 +232,6 @@ pub struct ExtractedDocument {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub elements: Option<Vec<Element>>,
 
-    /// Rich Djot content structure (when extracting Djot documents).
-    ///
-    /// When extracting Djot documents with structured extraction enabled,
-    /// this field contains the full semantic structure including:
-    /// - Block-level elements with nesting
-    /// - Inline formatting with attributes
-    /// - Links, images, footnotes
-    /// - Math expressions
-    /// - Complete attribute information
-    ///
-    /// The `content` field still contains plain text for backward compatibility.
-    ///
-    /// Always `None` for non-Djot documents.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(default)]
-    // utoipa types every `Option<T>` as `oneOf[$ref, null]`, which is wrong for a field that
-    // `skip_serializing_if` omits rather than nulls, and buries the description on a union
-    // branch. `nullable = false` is the documented opt-out and does not add the field to
-    // `required`. Every omission-only optional reference in this crate carries it (GH#1841);
-    // the four that genuinely serialise `null` deliberately do not. ~keep
-    #[cfg_attr(feature = "api", schema(nullable = false))]
-    pub djot_content: Option<DjotContent>,
-
     /// OCR elements with full spatial and confidence metadata.
     ///
     /// When OCR is performed with element extraction enabled, this field contains
@@ -288,6 +265,11 @@ pub struct ExtractedDocument {
     /// Independent of `result_format` — can be combined with Unified or ElementBased.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
+    // utoipa types every `Option<T>` as `oneOf[$ref, null]`, which is wrong for a field that
+    // `skip_serializing_if` omits rather than nulls, and buries the description on a union
+    // branch. `nullable = false` is the documented opt-out and does not add the field to
+    // `required`. Every omission-only optional reference in this crate carries it (GH#1841);
+    // the four that genuinely serialise `null` deliberately do not. ~keep
     #[cfg_attr(feature = "api", schema(nullable = false))]
     pub document: Option<DocumentStructure>,
 
@@ -298,8 +280,7 @@ pub struct ExtractedDocument {
     /// Previously stored in `metadata.additional["keywords"]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
-    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-    pub extracted_keywords: Option<Vec<crate::keywords::Keyword>>,
+    pub extracted_keywords: Option<Vec<super::keywords::Keyword>>,
 
     /// Text cleanliness/readability score from quality analysis.
     ///
@@ -386,7 +367,6 @@ pub struct ExtractedDocument {
     /// Stored as an opaque JSON value so that all language bindings (Go, Java,
     /// C#, …) can deserialize it as a raw JSON object rather than a typed struct.
     /// The underlying type is `tree_sitter_language_pack::ProcessResult`.
-    #[cfg(feature = "tree-sitter")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_intelligence: Option<serde_json::Value>,
 
@@ -427,11 +407,10 @@ pub struct ExtractedDocument {
     ///
     /// `None` when confidence scoring is not configured or the feature is
     /// absent.
-    #[cfg(feature = "heuristics")]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[cfg_attr(feature = "api", schema(nullable = false))]
-    pub extraction_confidence: Option<crate::heuristics::confidence::ExtractionConfidence>,
+    pub extraction_confidence: Option<super::confidence::ExtractionConfidence>,
 
     /// Translation of `content` produced by the translation post-processor.
     ///
@@ -484,6 +463,15 @@ pub struct ExtractedDocument {
     #[serde(default)]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.3.7"))]
     pub ocr_page_failures: Option<Vec<OcrPageFailure>>,
+
+    /// `true` when the requested output format could not be returned, so `content` holds plain
+    /// text instead and `metadata.output_format` reads `plain`. `processing_warnings` says why.
+    ///
+    /// A post-processor that edits `content` causes this, because the rendering no longer
+    /// matches the edited text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub output_format_downgraded: bool,
 
     /// Pre-rendered content in the requested output format.
     ///
@@ -539,6 +527,13 @@ pub struct ExtractedDocument {
     #[allow(dead_code)]
     #[cfg_attr(alef, alef(skip))]
     pub(crate) internal_document: Option<super::internal::InternalDocument>,
+
+    /// Where each element is in `content`, valid only while `content` is the rendering it was
+    /// recorded in. Chunking reads pages, headings and node ids from it.
+    #[cfg(feature = "chunking")]
+    #[serde(skip)]
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) plain_source_map: Option<super::source_map::SourceMap>,
 }
 
 /// A single file extracted from an archive.
@@ -676,13 +671,6 @@ pub struct Chunk {
     ///
     /// Only populated when sparse-embedding generation is configured for chunking.
     /// `None` otherwise, including on builds without the `sparse-embeddings` feature.
-    ///
-    /// Uses the crate-root [`crate::SparseEmbedding`] alias rather than
-    /// `crate::sparse_embeddings::SparseEmbedding` directly: the `sparse_embeddings`
-    /// module itself only compiles under `sparse-embeddings`/`sparse-embedding-presets`,
-    /// while the crate-root alias is always defined (a field-compatible stub on builds
-    /// without either feature), so this field — and `Chunk` itself — compiles on every
-    /// feature combination, including the crate's default features.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
@@ -694,9 +682,6 @@ pub struct Chunk {
     /// Only populated when late-interaction embedding generation is configured for
     /// chunking. `None` otherwise, including on builds without the `late-interaction`
     /// feature.
-    ///
-    /// Uses the crate-root [`crate::MultiVectorEmbedding`] alias for the same reason
-    /// `sparse_embedding` uses [`crate::SparseEmbedding`] — see that field's docs.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
@@ -1042,7 +1027,7 @@ pub struct BoundingBox {
 pub struct ElementMetadata {
     /// Page number (1-indexed)
     pub page_number: Option<u32>,
-    /// Source filename or document name
+    /// Source filename. Element transformation leaves this unset; the document title is in `metadata.title`.
     pub filename: Option<String>,
     /// Bounding box coordinates if available
     pub coordinates: Option<BoundingBox>,

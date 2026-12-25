@@ -204,9 +204,16 @@ fn promoted_density_is_capped_before_render_allocation() {
     let height = (3.0 * f64::from(planned)).ceil() as u64;
     assert!(width * height * 11 + OCR_PNG_ENCODE_FIXED_BYTES <= limits.max_content_size as u64);
     let mut exceeded = false;
-    let (rendered, evidence) =
-        crate::pdf::render::render_pdf_ocr_page_with_budget_evidence(&pdf, 0, None, &limits, &mut exceeded, Some(300))
-            .unwrap();
+    let (rendered, evidence) = crate::pdf::render::render_pdf_ocr_page_with_budget_evidence(
+        &pdf,
+        0,
+        None,
+        &limits,
+        &mut exceeded,
+        Some(300),
+        &mut Vec::new(),
+    )
+    .unwrap();
     assert!(evidence.empty_text_warning(0).is_some());
     let actual_dpi = rendered.width / 6;
     assert!(actual_dpi > 0 && actual_dpi <= planned as u32);
@@ -226,10 +233,17 @@ fn zero_render_budget_is_an_error_not_an_unbounded_fallback() {
         ..Default::default()
     };
     let mut exceeded = false;
-    let error =
-        crate::pdf::render::render_pdf_ocr_page_with_budget_evidence(&pdf, 0, None, &limits, &mut exceeded, Some(300))
-            .err()
-            .expect("zero-byte cap rejects the canvas");
+    let error = crate::pdf::render::render_pdf_ocr_page_with_budget_evidence(
+        &pdf,
+        0,
+        None,
+        &limits,
+        &mut exceeded,
+        Some(300),
+        &mut Vec::new(),
+    )
+    .err()
+    .expect("zero-byte cap rejects the canvas");
     assert!(
         error.to_string().contains("security_limits.max_content_size"),
         "{error}"
@@ -244,9 +258,16 @@ fn actual_scan_render_preserves_detected_source_density_before_preprocessing() {
     let limits = SecurityLimits::default();
     assert_eq!(crate::pdf::scan_detect::full_page_raster_density(&pdf, 0), Some(150.0));
     let mut exceeded = false;
-    let (rendered, _) =
-        crate::pdf::render::render_pdf_ocr_page_with_budget_evidence(&pdf, 0, None, &limits, &mut exceeded, Some(300))
-            .unwrap();
+    let (rendered, _) = crate::pdf::render::render_pdf_ocr_page_with_budget_evidence(
+        &pdf,
+        0,
+        None,
+        &limits,
+        &mut exceeded,
+        Some(300),
+        &mut Vec::new(),
+    )
+    .unwrap();
     assert_eq!((rendered.width, rendered.height), (300, 300));
     assert!(!exceeded);
 }

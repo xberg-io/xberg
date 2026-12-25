@@ -1,6 +1,6 @@
 //! Process-wide concurrency bound for document extractions.
 //!
-//! Sync API requests, async jobs, MCP calls and embedded `ExtractionService` calls all reach
+//! Sync API requests, async jobs, MCP calls and library calls all reach
 //! [`crate::core::extractor`], so this one semaphore caps how many documents extract at once
 //! across every entry point at the configured thread budget (`max_threads`, cgroup quota or the
 //! automatic default). A nested extraction started by an extractor (an archive member, an
@@ -27,10 +27,10 @@ mod runtime {
     }
 
     /// The process-wide document semaphore, sized from the effective thread budget.
-    fn process_slots(config: &ExtractionConfig) -> &'static Arc<Semaphore> {
+    fn process_slots() -> &'static Arc<Semaphore> {
         static SLOTS: OnceLock<Arc<Semaphore>> = OnceLock::new();
         SLOTS.get_or_init(|| {
-            let permits = active_thread_budget_for(config.concurrency.as_ref()).max(1);
+            let permits = active_thread_budget_for(None).max(1);
             tracing::debug!(permits, "process-wide document concurrency limit initialized");
             Arc::new(Semaphore::new(permits))
         })
@@ -43,10 +43,12 @@ mod runtime {
         if SLOT_HELD.try_with(|()| ()).is_ok() {
             return work.await;
         }
-        let permit = acquire(process_slots(config), config.cancel_token.as_ref()).await?;
+        let permit = acquire(process_slots(), config.runtime.cancel_token.as_ref()).await?;
         SLOT_HELD
             .scope((), async move {
                 let _permit = permit;
+                #[cfg(feature = "otel")]
+                let _in_flight = crate::telemetry::metrics::InFlightExtraction::enter();
                 work.await
             })
             .await

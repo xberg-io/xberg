@@ -10,7 +10,7 @@
 //! - **Error handling**: Comprehensive PDF-specific error types
 #[cfg(feature = "pdf")]
 /// PDF bookmark (outline/table-of-contents) extraction.
-pub mod bookmarks;
+pub(crate) mod bookmarks;
 #[cfg(feature = "pdf")]
 /// Embedded file extraction from PDF portfolios and attachments.
 pub mod embedded_files;
@@ -28,8 +28,6 @@ pub(crate) mod layout_gate;
 pub mod metadata;
 #[cfg(feature = "pdf")]
 pub(crate) mod native;
-#[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
-pub(crate) mod native_text;
 #[cfg(feature = "pdf")]
 pub(crate) mod object_graph;
 #[cfg(feature = "pdf")]
@@ -43,12 +41,12 @@ pub(crate) mod rules;
 pub(crate) mod scan_detect;
 #[cfg(feature = "pdf")]
 /// PDF logical structure extraction (tagged PDF support).
-pub mod structure;
+pub(crate) mod structure;
 #[cfg(feature = "pdf")]
 pub(crate) mod table_normalize;
 #[cfg(feature = "pdf")]
 /// Table reconstruction from PDF text-layer word positions.
-pub mod table_reconstruct;
+pub(crate) mod table_reconstruct;
 #[cfg(feature = "pdf")]
 pub(crate) mod text;
 #[cfg(feature = "pdf")]

@@ -266,7 +266,16 @@ struct HocrLinePolicy<'a> {
     letter_spaced_pitch: Option<f64>,
     /// [`reads_unjudged_language`] of the whole hOCR.
     unjudged_language: bool,
+    /// Words read from the document so far.
+    words_read: usize,
+    /// Replaces [`MAX_HOCR_WORDS`] when set.
+    word_limit: Option<usize>,
+    /// A word past the limit was left out.
+    word_limit_reached: bool,
 }
+
+/// Most words read from one hOCR document.
+const MAX_HOCR_WORDS: usize = 1_000_000;
 
 /// One word of a read: its box, its text and its confidence.
 #[derive(Debug, Clone)]
@@ -482,12 +491,7 @@ pub(crate) fn hocr_matches_all_proved_table_fragments(
 fn proved_fragment_policy(words: Vec<&HocrWord>) -> HocrLinePolicy<'static> {
     let claimed_words = words
         .into_iter()
-        .map(|word| {
-            (
-                [word.left, word.top, word.left + word.width, word.top + word.height],
-                word.text.clone(),
-            )
-        })
+        .map(|word| ([word.left, word.top, word.right(), word.bottom()], word.text.clone()))
         .collect();
     HocrLinePolicy {
         dictionary_filter: None,
@@ -526,6 +530,7 @@ fn parse_hocr_document_with_policy(
     let bytes = hocr_html.as_bytes();
     let mut pos = 0;
     let mut block_extents = Vec::<HocrBlockExtent>::new();
+    let mut ends: Option<BlockEnds> = None;
 
     while pos < bytes.len() {
         let Some(tag_start) = memchr(b'<', &bytes[pos..]).map(|i| pos + i) else {
@@ -536,7 +541,11 @@ fn parse_hocr_document_with_policy(
         };
         let tag_content = &hocr_html[tag_start + 1..tag_end];
         pos = tag_end + 1;
-        block_extents.retain(|extent| tag_start < extent.end);
+        // Only the last extent is read and `tag_start` only grows, so an ended one below it can
+        // wait until it is uncovered. ~keep
+        while block_extents.last().is_some_and(|extent| extent.end <= tag_start) {
+            block_extents.pop();
+        }
 
         if tag_content.starts_with('/') || tag_content.ends_with('/') {
             continue;
@@ -561,13 +570,8 @@ fn parse_hocr_document_with_policy(
             continue;
         }
 
-        if has_class(tag_content, "ocr_carea") || has_class(tag_content, "ocrx_block") {
-            let tag_name = tag_content
-                .split_whitespace()
-                .next()
-                .unwrap_or("div")
-                .to_ascii_lowercase();
-            let end = skip_to_matching_close(hocr_html, pos, &tag_name);
+        if is_block_tag(tag_content) {
+            let end = ends.get_or_insert_with(|| BlockEnds::of(hocr_html)).end_of(pos);
             let id = extract_attribute(tag_content, "id")
                 .filter(|id| !id.is_empty())
                 .unwrap_or_else(|| format!("hocr-block-{tag_start}-{end}"));
@@ -606,6 +610,13 @@ fn parse_hocr_document_with_policy(
                 doc.push_element(elem);
             }
         }
+    }
+
+    if line_policy.word_limit_reached {
+        tracing::warn!(
+            word_limit = line_policy.words_read,
+            "hOCR holds more words than the limit; the remaining words were left out"
+        );
     }
 
     tracing::debug!(
@@ -818,7 +829,7 @@ pub(crate) struct DictionaryLineFilter<'a> {
 }
 
 /// Minimum letters a word must have before a dictionary lookup on it is meaningful.
-/// Mirrors `ocr::processor::execution::MIN_WORD_LEN_FOR_DICT_CHECK` — both filter the
+/// Mirrors `ocr::processor::execution::iterator_elements::MIN_WORD_LEN_FOR_DICT_CHECK` — both filter the
 /// same class of noise (an OCR fragment too short for the dictionary to judge either
 /// way), kept as a separate constant here rather than a shared import so this module
 /// does not need `ocr::processor::execution` to be `pub(crate)`.
@@ -944,7 +955,10 @@ fn reads_unjudged_language(hocr_html: &str, filter: &DictionaryLineFilter<'_>) -
         if !confidence.is_some_and(|confidence| confidence >= MIN_LANGUAGE_EVIDENCE_WCONF) {
             continue;
         }
-        let decoded = decode_html_entities(&extract_inner_text(hocr_html, pos));
+        let tag_name = tag_content.split_whitespace().next().unwrap_or("");
+        let (word_text, word_end) = extract_inner_text(hocr_html, pos, tag_name);
+        pos = word_end;
+        let decoded = decode_html_entities(&word_text);
         let word = decoded.trim().trim_end_matches(['.', ',', ';', ':']);
         if word.chars().count() < MIN_WORD_LEN_FOR_DICT_CHECK || !word.chars().all(char::is_lowercase) {
             continue;
@@ -1222,7 +1236,7 @@ fn parse_paragraph(
 
         let tag_name = tag_content.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
 
-        if has_class(tag_content, "ocr_line") || has_class(tag_content, "ocrx_line") {
+        if is_line_tag(tag_content) {
             if in_line && !current_line.words.is_empty() {
                 lines.push(std::mem::take(&mut current_line));
             }
@@ -1243,14 +1257,19 @@ fn parse_paragraph(
             let title = extract_title_attr(tag_content);
             let props = parse_title_properties(&title);
 
-            let word_text = extract_inner_text(html, pos);
+            let (word_text, word_end) = extract_inner_text(html, pos, &tag_name);
             let decoded = decode_html_entities(&word_text);
             let normalized = text_without_underscore_marks(decoded.trim());
             let trimmed = normalized.trim();
 
-            pos = skip_to_matching_close(html, pos, &tag_name);
+            pos = word_end;
 
             if !trimmed.is_empty() {
+                if line_policy.words_read >= line_policy.word_limit.unwrap_or(MAX_HOCR_WORDS) {
+                    line_policy.word_limit_reached = true;
+                    continue;
+                }
+                line_policy.words_read += 1;
                 let (x0, y0, x1, y1) = props.bbox.unwrap_or((0, 0, 0, 0));
                 current_line.words.push(HocrWordInfo {
                     input_offset: tag_start,
@@ -1661,7 +1680,7 @@ fn serialize_selected_hocr_lines(
 }
 
 /// [`crate::table_core::word_spacing::letter_spaced_pitch`] of the `ocrx_word`s of `hocr_html`, each
-/// line being the words after one `ocr_line` or `ocrx_line` tag.
+/// line being the words after one [`is_line_tag`] tag.
 fn hocr_letter_spaced_pitch(hocr_html: &str) -> Option<f64> {
     let bytes = hocr_html.as_bytes();
     let mut lines: Vec<Vec<(f64, f64, usize)>> = Vec::new();
@@ -1675,13 +1694,16 @@ fn hocr_letter_spaced_pitch(hocr_html: &str) -> Option<f64> {
         if tag_content.starts_with('/') || tag_content.ends_with('/') {
             continue;
         }
-        if has_class(tag_content, "ocr_line") || has_class(tag_content, "ocrx_line") {
+        if is_line_tag(tag_content) {
             lines.push(Vec::new());
         } else if has_class(tag_content, "ocrx_word")
             && let Some(line) = lines.last_mut()
             && let Some((x0, _, x1, _)) = parse_title_properties(&extract_title_attr(tag_content)).bbox
         {
-            let glyphs = decode_html_entities(&extract_inner_text(hocr_html, pos))
+            let tag_name = tag_content.split_whitespace().next().unwrap_or("");
+            let (word_text, word_end) = extract_inner_text(hocr_html, pos, tag_name);
+            pos = word_end;
+            let glyphs = decode_html_entities(&word_text)
                 .chars()
                 .filter(|character| !character.is_whitespace())
                 .count();
@@ -1786,6 +1808,19 @@ fn has_class(tag_content: &str, cls: &str) -> bool {
     false
 }
 
+/// Check if tag content opens a text line. Tesseract names the line span of heading, pull-out and
+/// caption blocks `ocr_header`, `ocr_textfloat` and `ocr_caption` instead of `ocr_line`.
+fn is_line_tag(tag_content: &str) -> bool {
+    ["ocr_line", "ocrx_line", "ocr_header", "ocr_textfloat", "ocr_caption"]
+        .iter()
+        .any(|class| has_class(tag_content, class))
+}
+
+/// Check if tag content opens a layout block (`ocr_carea` or `ocrx_block`).
+fn is_block_tag(tag_content: &str) -> bool {
+    has_class(tag_content, "ocr_carea") || has_class(tag_content, "ocrx_block")
+}
+
 /// Check if tag content opens a paragraph element (`<p class="ocr_par">` or
 /// `<span class="ocr_par">` etc.).
 fn is_paragraph_tag(tag_content: &str) -> bool {
@@ -1817,11 +1852,20 @@ fn extract_attribute(tag_content: &str, attribute: &str) -> Option<String> {
     None
 }
 
-/// Extract all text content inside an element, stripping nested tags.
+#[cfg(test)]
+thread_local! {
+    /// Tags visited by [`extract_inner_text`] on this thread, for its operation-count tests.
+    static INNER_TEXT_TAG_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Tags visited by [`BlockEnds::of`] on this thread, for its operation-count tests.
+    static BLOCK_END_TAG_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The text inside the element opened just before `start`, stripped of nested tags, and the byte
+/// position after its closing tag.
 ///
-/// Walks from `pos` collecting text nodes and descending into nested tags
-/// until the matching close tag for the current element is reached.
-fn extract_inner_text(html: &str, start: usize) -> String {
+/// Only tags named `tag_name` open or close a level, as in [`BlockEnds`], so an
+/// unclosed tag of another name does not carry the read past the element.
+fn extract_inner_text(html: &str, start: usize, tag_name: &str) -> (String, usize) {
     let bytes = html.as_bytes();
     let mut result = String::new();
     let mut pos = start;
@@ -1832,11 +1876,17 @@ fn extract_inner_text(html: &str, start: usize) -> String {
             result.push_str(&html[pos..lt]);
 
             if let Some(gt) = memchr(b'>', &bytes[lt..]).map(|i| lt + i) {
+                #[cfg(test)]
+                INNER_TEXT_TAG_VISITS.with(|visits| visits.set(visits.get() + 1));
                 let tag = &html[lt + 1..gt];
-                if tag.starts_with('/') {
-                    depth -= 1;
-                } else if !tag.ends_with('/') {
-                    depth += 1;
+                let closing = tag.strip_prefix('/');
+                let name = closing.unwrap_or(tag).split_whitespace().next().unwrap_or("");
+                if name.eq_ignore_ascii_case(tag_name) {
+                    if closing.is_some() {
+                        depth -= 1;
+                    } else if !tag.ends_with('/') {
+                        depth += 1;
+                    }
                 }
                 pos = gt + 1;
             } else {
@@ -1848,63 +1898,248 @@ fn extract_inner_text(html: &str, start: usize) -> String {
         }
     }
 
-    result
+    (result, pos)
 }
 
-/// Skip past the matching closing tag for a tag that was just opened.
-///
-/// `tag_name` is the lowercase name of the opening tag (e.g. "span").
-/// Returns the byte position after the closing `>`.
-fn skip_to_matching_close(html: &str, start: usize, tag_name: &str) -> usize {
-    let bytes = html.as_bytes();
-    let mut pos = start;
-    let mut depth: u32 = 1;
+/// Where each layout block of a document ends, found for all of them in one pass.
+struct BlockEnds {
+    /// The byte position after a block's closing tag, by the position after its opening tag.
+    closed: HashMap<usize, usize>,
+    /// The position after the document's last tag, where a block that is never closed ends.
+    unclosed: usize,
+}
 
-    while pos < bytes.len() && depth > 0 {
-        let Some(lt) = memchr(b'<', &bytes[pos..]).map(|i| pos + i) else {
-            break;
-        };
-        let Some(gt) = memchr(b'>', &bytes[lt..]).map(|i| lt + i) else {
-            break;
-        };
-        let tag = &html[lt + 1..gt];
+impl BlockEnds {
+    fn of(html: &str) -> Self {
+        let bytes = html.as_bytes();
+        let mut closed = HashMap::new();
+        // The open tags of each name, innermost last, each with its opening position if it is a block. ~keep
+        let mut open: HashMap<String, Vec<Option<usize>>> = HashMap::new();
+        let mut pos = 0;
 
-        if let Some(stripped) = tag.strip_prefix('/') {
-            let name = stripped.split_whitespace().next().unwrap_or("");
-            if name.eq_ignore_ascii_case(tag_name) {
-                depth -= 1;
+        while let Some(lt) = memchr(b'<', &bytes[pos..]).map(|i| pos + i) {
+            let Some(gt) = memchr(b'>', &bytes[lt..]).map(|i| lt + i) else {
+                break;
+            };
+            #[cfg(test)]
+            BLOCK_END_TAG_VISITS.with(|visits| visits.set(visits.get() + 1));
+            let tag = &html[lt + 1..gt];
+            pos = gt + 1;
+
+            let closing = tag.strip_prefix('/');
+            if closing.is_none() && tag.ends_with('/') {
+                continue;
             }
-        } else if !tag.ends_with('/') {
-            let name = tag.split_whitespace().next().unwrap_or("");
-            if name.eq_ignore_ascii_case(tag_name) {
-                depth += 1;
+            let name = closing.unwrap_or(tag).split_whitespace().next().unwrap_or("");
+            let name = name.to_ascii_lowercase();
+            if closing.is_some() {
+                if let Some(start) = open.get_mut(&name).and_then(Vec::pop).flatten() {
+                    closed.insert(start, pos);
+                }
+            } else {
+                open.entry(name).or_default().push(is_block_tag(tag).then_some(pos));
             }
         }
 
-        pos = gt + 1;
+        Self { closed, unclosed: pos }
     }
 
-    pos
+    /// The end of the block whose opening tag ends at `start`.
+    fn end_of(&self, start: usize) -> usize {
+        self.closed.get(&start).copied().unwrap_or(self.unclosed)
+    }
 }
 
-/// Decode common HTML entities in text content.
+/// Decode common HTML entities in text content, once: the output of one entity is never read as
+/// part of another, so a page that prints `&lt;` (written by Tesseract as `&amp;lt;`) keeps it.
 fn decode_html_entities(text: &str) -> String {
-    if !text.contains('&') {
-        return text.to_string();
+    const ENTITIES: [(&str, char); 8] = [
+        ("&amp;", '&'),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&quot;", '"'),
+        ("&#39;", '\''),
+        ("&apos;", '\''),
+        ("&#x27;", '\''),
+        ("&nbsp;", ' '),
+    ];
+    let mut decoded = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        decoded.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let (entity_len, character) = ENTITIES
+            .iter()
+            .find(|(entity, _)| rest.starts_with(entity))
+            .map_or((1, '&'), |&(entity, character)| (entity.len(), character));
+        decoded.push(character);
+        rest = &rest[entity_len..];
     }
-    text.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&#x27;", "'")
-        .replace("&nbsp;", " ")
+    decoded.push_str(rest);
+    decoded
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One paragraph holding one line of `words`, each an `ocrx_word` span with a box, set far
+    /// enough apart that they stay separate words.
+    fn one_line_hocr(words: &[String]) -> String {
+        let mut hocr = String::from(r#"<p class="ocr_par"><span class="ocr_line">"#);
+        for (index, word) in words.iter().enumerate() {
+            let left = 10 + 100 * index;
+            let right = left + 20;
+            hocr.push_str(&format!(
+                r#"<span class="ocrx_word" title="bbox {left} 10 {right} 20; x_wconf 90">{word}</span> "#
+            ));
+        }
+        hocr.push_str("</span></p>");
+        hocr
+    }
+
+    fn parse_counting_tag_visits(hocr: &str) -> (Vec<String>, usize) {
+        INNER_TEXT_TAG_VISITS.with(|visits| visits.set(0));
+        let doc = parse_hocr_to_internal_document(hocr);
+        let texts = doc.elements.into_iter().map(|element| element.text).collect();
+        (texts, INNER_TEXT_TAG_VISITS.with(std::cell::Cell::get))
+    }
+
+    #[test]
+    fn entities_are_decoded_once() {
+        assert_eq!(decode_html_entities("&amp;lt;br&amp;gt;"), "&lt;br&gt;");
+        assert_eq!(decode_html_entities("&amp;amp;"), "&amp;");
+        assert_eq!(decode_html_entities("a &lt; b &amp; c &d &"), "a < b & c &d &");
+    }
+
+    #[test]
+    fn heading_caption_and_pull_out_line_spans_are_lines() {
+        for class in ["ocr_header", "ocr_caption", "ocr_textfloat"] {
+            let hocr = format!(
+                r#"<p class="ocr_par">
+                <span class="{class}" title="bbox 10 10 130 30; x_size 20">
+                <span class="ocrx_word" title="bbox 10 10 60 30; x_wconf 90">First</span>
+                <span class="ocrx_word" title="bbox 70 10 130 30; x_wconf 90">line</span></span>
+                <span class="{class}" title="bbox 10 40 130 60; x_size 20">
+                <span class="ocrx_word" title="bbox 10 40 60 60; x_wconf 90">second</span>
+                <span class="ocrx_word" title="bbox 70 40 130 60; x_wconf 90">line</span></span></p>"#
+            );
+
+            let doc = parse_hocr_to_internal_document(&hocr);
+            let texts: Vec<&str> = doc.elements.iter().map(|element| element.text.as_str()).collect();
+
+            assert_eq!(texts, vec!["First line\nsecond line"], "{class}");
+        }
+    }
+
+    #[test]
+    fn should_end_each_word_at_its_own_close_when_another_tag_inside_it_is_unclosed() {
+        let hocr = one_line_hocr(&vec!["ab<br>".to_string(); 1_000]);
+
+        let (texts, visits) = parse_counting_tag_visits(&hocr);
+
+        assert_eq!(texts, vec![vec!["ab"; 1_000].join(" ")]);
+        // Two passes over two tags of each word: the letter-spacing scan and the paragraph read.
+        assert_eq!(visits, 4_000);
+    }
+
+    #[test]
+    fn should_read_a_word_holding_10_000_nested_tags_within_a_linear_count() {
+        let hocr = one_line_hocr(&[format!("{}ab", "<em>".repeat(10_000)), "cd".to_string()]);
+
+        let (texts, visits) = parse_counting_tag_visits(&hocr);
+
+        assert_eq!(texts, vec!["ab cd".to_string()]);
+        assert_eq!(visits, 2 * (10_000 + 1) + 2);
+    }
+
+    /// The block id of each element, and the tags visited to find where the blocks end.
+    fn parse_counting_block_visits(hocr: &str) -> (Vec<Option<String>>, usize) {
+        BLOCK_END_TAG_VISITS.with(|visits| visits.set(0));
+        let doc = parse_hocr_to_internal_document(hocr);
+        let ids = doc
+            .elements
+            .iter()
+            .map(|element| {
+                element
+                    .attributes
+                    .as_ref()
+                    .and_then(|attributes| attributes.get(HOCR_BLOCK_ID_ATTRIBUTE))
+                    .cloned()
+            })
+            .collect();
+        (ids, BLOCK_END_TAG_VISITS.with(std::cell::Cell::get))
+    }
+
+    const BLOCK_OPENING: &str = r#"<div class="ocr_carea">"#;
+
+    #[test]
+    fn should_find_the_ends_of_10_000_nested_blocks_in_one_pass() {
+        let paragraph = one_line_hocr(&["ab".to_string()]);
+        let hocr = format!(
+            "{}{paragraph}{}{paragraph}",
+            BLOCK_OPENING.repeat(10_000),
+            "</div>".repeat(10_000)
+        );
+
+        let (ids, visits) = parse_counting_block_visits(&hocr);
+
+        let innermost_start = 9_999 * BLOCK_OPENING.len();
+        let innermost_end = 10_000 * BLOCK_OPENING.len() + paragraph.len() + "</div>".len();
+        assert_eq!(
+            ids,
+            vec![Some(format!("hocr-block-{innermost_start}-{innermost_end}")), None]
+        );
+        // Two tags per block and the tags of the two paragraphs.
+        assert_eq!(visits, 20_000 + 2 * paragraph.matches('<').count());
+    }
+
+    #[test]
+    fn should_end_10_000_unclosed_blocks_at_the_last_tag() {
+        let paragraph = one_line_hocr(&["ab".to_string()]);
+        let hocr = format!("{}{paragraph} tail", BLOCK_OPENING.repeat(10_000));
+
+        let (ids, visits) = parse_counting_block_visits(&hocr);
+
+        let innermost_start = 9_999 * BLOCK_OPENING.len();
+        let end = hocr.len() - " tail".len();
+        assert_eq!(ids, vec![Some(format!("hocr-block-{innermost_start}-{end}"))]);
+        assert_eq!(visits, 10_000 + paragraph.matches('<').count());
+    }
+
+    #[test]
+    fn should_match_each_block_close_by_tag_name() {
+        let paragraph = one_line_hocr(&["ab".to_string()]);
+        // The span block outlives the div block that opened before it.
+        let hocr = format!(
+            r#"<div class="ocr_carea" id="a"><span class="ocrx_block" id="b"></DIV>{paragraph}</span>{paragraph}"#
+        );
+
+        let (ids, _) = parse_counting_block_visits(&hocr);
+
+        assert_eq!(ids, vec![Some("b".to_string()), None]);
+    }
+
+    #[test]
+    fn should_leave_out_the_words_past_the_word_limit() {
+        let words: Vec<String> = ["one", "two", "three"].map(String::from).to_vec();
+        let hocr = one_line_hocr(&words);
+        let mut policy = HocrLinePolicy {
+            word_limit: Some(2),
+            ..Default::default()
+        };
+
+        let parsed = parse_hocr_document_with_policy(&hocr, 1, &mut policy);
+
+        let texts: Vec<&str> = parsed
+            .document
+            .elements
+            .iter()
+            .map(|element| element.text.as_str())
+            .collect();
+        assert_eq!(texts, vec!["one two"]);
+        assert!(policy.word_limit_reached);
+    }
 
     #[test]
     fn test_empty_hocr() {
@@ -3338,7 +3573,7 @@ mod tests {
         /// correctly-read heading lines survive untouched.
         ///
         /// This is checked on `doc.elements[0].text` rather than on
-        /// `ocr::processor::execution::flatten_hocr_elements_to_text`'s output (private to
+        /// `ocr::processor::execution::hocr_receipt::flatten_hocr_elements_to_text`'s output (private to
         /// that module, not reachable from here) -- but that is exactly the point being
         /// proven: `flatten_hocr_elements_to_text` only ever concatenates/transforms
         /// element text that is already present, so a line filtered out here, before any

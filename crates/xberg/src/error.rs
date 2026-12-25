@@ -41,10 +41,247 @@
 //! ```
 use thiserror::Error;
 
+use crate::core::config::ExtractionErrorType;
+
 /// Result type alias using `XbergError`.
 ///
 /// This is the standard return type for all fallible operations in Xberg.
 pub type Result<T> = std::result::Result<T, XbergError>;
+
+/// Stable classification of an [`XbergError`], with its numeric code and snake_case label.
+///
+/// The codes are append-only and never reused. A kind can describe a condition that has no
+/// variant of its own: [`ErrorKind::AllPagesOcrFailed`] is carried by [`XbergError::Ocr`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(alef, alef(skip))]
+pub enum ErrorKind {
+    /// A file system or I/O operation failed.
+    Io,
+    /// Document parsing failed.
+    Parsing,
+    /// An OCR engine failed or produced unusable output.
+    Ocr,
+    /// Configuration or input parameters were invalid.
+    Validation,
+    /// A cache read or write failed.
+    Cache,
+    /// An image manipulation failed.
+    ImageProcessing,
+    /// Serialization or deserialization failed.
+    Serialization,
+    /// An optional system dependency was not found.
+    MissingDependency,
+    /// A registered plugin returned an error.
+    Plugin,
+    /// An internal lock was poisoned.
+    LockPoisoned,
+    /// The MIME type or file format is not supported.
+    UnsupportedFormat,
+    /// The embedding pipeline failed.
+    Embedding,
+    /// The reranking pipeline failed.
+    Reranking,
+    /// Audio or video transcription failed.
+    Transcription,
+    /// A time limit was exceeded.
+    Timeout,
+    /// The caller cancelled the operation.
+    Cancelled,
+    /// A security policy was violated.
+    Security,
+    /// An error that fits no other kind.
+    Other,
+    /// A plugin registry is in use by an active extraction.
+    RegistryBusy,
+    /// The document is password protected.
+    Encrypted,
+    /// The async runtime or a worker task failed.
+    Runtime,
+    /// A model or inference engine failed.
+    Inference,
+    /// OCR failed on every page of a document.
+    AllPagesOcrFailed,
+    /// A network request failed.
+    Network,
+}
+
+impl ErrorKind {
+    /// Returns the numeric code of this kind.
+    #[cfg_attr(alef, alef(skip))]
+    pub const fn code(self) -> u32 {
+        match self {
+            Self::Io => 1000,
+            Self::Parsing => 1001,
+            Self::Ocr => 1002,
+            Self::Validation => 1003,
+            Self::Cache => 1004,
+            Self::ImageProcessing => 1005,
+            Self::Serialization => 1006,
+            Self::MissingDependency => 1007,
+            Self::Plugin => 1008,
+            Self::LockPoisoned => 1009,
+            Self::UnsupportedFormat => 1010,
+            Self::Embedding => 1011,
+            Self::Reranking => 1012,
+            Self::Transcription => 1013,
+            Self::Timeout => 1014,
+            Self::Cancelled => 1015,
+            Self::Security => 1016,
+            Self::Other => 1017,
+            Self::RegistryBusy => 1018,
+            Self::Encrypted => 1019,
+            Self::Runtime => 1020,
+            Self::Inference => 1021,
+            Self::AllPagesOcrFailed => 1022,
+            Self::Network => 1023,
+        }
+    }
+
+    /// Returns the snake_case label of this kind.
+    #[cfg_attr(alef, alef(skip))]
+    pub const fn error_type(self) -> &'static str {
+        match self {
+            Self::Io => "io",
+            Self::Parsing => "parsing",
+            Self::Ocr => "ocr",
+            Self::Validation => "validation",
+            Self::Cache => "cache",
+            Self::ImageProcessing => "image_processing",
+            Self::Serialization => "serialization",
+            Self::MissingDependency => "missing_dependency",
+            Self::Plugin => "plugin",
+            Self::LockPoisoned => "lock_poisoned",
+            Self::UnsupportedFormat => "unsupported_format",
+            Self::Embedding => "embedding",
+            Self::Reranking => "reranking",
+            Self::Transcription => "transcription",
+            Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
+            Self::Security => "security",
+            Self::Other => "other",
+            Self::RegistryBusy => "registry_busy",
+            Self::Encrypted => "encrypted",
+            Self::Runtime => "runtime",
+            Self::Inference => "inference",
+            Self::AllPagesOcrFailed => "ocr_all_pages_failed",
+            Self::Network => "network",
+        }
+    }
+
+    /// Returns the kind with the given numeric code, or `None` for an unassigned code.
+    #[cfg_attr(alef, alef(skip))]
+    pub const fn from_code(code: u32) -> Option<Self> {
+        match code {
+            1000 => Some(Self::Io),
+            1001 => Some(Self::Parsing),
+            1002 => Some(Self::Ocr),
+            1003 => Some(Self::Validation),
+            1004 => Some(Self::Cache),
+            1005 => Some(Self::ImageProcessing),
+            1006 => Some(Self::Serialization),
+            1007 => Some(Self::MissingDependency),
+            1008 => Some(Self::Plugin),
+            1009 => Some(Self::LockPoisoned),
+            1010 => Some(Self::UnsupportedFormat),
+            1011 => Some(Self::Embedding),
+            1012 => Some(Self::Reranking),
+            1013 => Some(Self::Transcription),
+            1014 => Some(Self::Timeout),
+            1015 => Some(Self::Cancelled),
+            1016 => Some(Self::Security),
+            1017 => Some(Self::Other),
+            1018 => Some(Self::RegistryBusy),
+            1019 => Some(Self::Encrypted),
+            1020 => Some(Self::Runtime),
+            1021 => Some(Self::Inference),
+            1022 => Some(Self::AllPagesOcrFailed),
+            1023 => Some(Self::Network),
+            _ => None,
+        }
+    }
+}
+
+impl From<ErrorKind> for ExtractionErrorType {
+    fn from(kind: ErrorKind) -> Self {
+        match kind {
+            ErrorKind::Io => Self::Io,
+            ErrorKind::Parsing => Self::Parsing,
+            ErrorKind::Ocr => Self::Ocr,
+            ErrorKind::Validation => Self::Validation,
+            ErrorKind::Cache => Self::Cache,
+            ErrorKind::ImageProcessing => Self::ImageProcessing,
+            ErrorKind::Serialization => Self::Serialization,
+            ErrorKind::MissingDependency => Self::MissingDependency,
+            ErrorKind::Plugin => Self::Plugin,
+            ErrorKind::LockPoisoned => Self::LockPoisoned,
+            ErrorKind::UnsupportedFormat => Self::UnsupportedFormat,
+            ErrorKind::Embedding => Self::Embedding,
+            ErrorKind::Reranking => Self::Reranking,
+            ErrorKind::Transcription => Self::Transcription,
+            ErrorKind::Timeout => Self::Timeout,
+            ErrorKind::Cancelled => Self::Cancelled,
+            ErrorKind::Security => Self::Security,
+            ErrorKind::Other => Self::Other,
+            ErrorKind::RegistryBusy => Self::RegistryBusy,
+            ErrorKind::Encrypted => Self::Encrypted,
+            ErrorKind::Runtime => Self::Runtime,
+            ErrorKind::Inference => Self::Inference,
+            ErrorKind::AllPagesOcrFailed => Self::OcrAllPagesFailed,
+            ErrorKind::Network => Self::Network,
+        }
+    }
+}
+
+/// Why a call to a model or a remote provider failed, as reported by
+/// [`XbergError::failure_kind`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg_attr(alef, alef(skip))]
+pub enum FailureKind {
+    /// The request did not complete: a network or server-side failure.
+    Transport,
+    /// The provider refused the request because of a rate limit or quota.
+    RateLimited,
+    /// The request was refused and fails the same way if repeated.
+    Rejected,
+    /// A response arrived but could not be read or did not have the expected content.
+    Decode,
+    /// A time limit was exceeded.
+    Timeout,
+    /// A model could not be downloaded or initialised.
+    ModelLoad,
+}
+
+/// Source-chain marker that records a [`FailureKind`] without changing the variant or message of
+/// the error that carries it.
+///
+/// `summary` repeats the carrying error's message, so renderers that append a cause the message
+/// does not already end with append nothing. ~keep
+#[derive(Debug, Error)]
+#[error("{summary}")]
+pub(crate) struct ClassifiedFailure {
+    kind: FailureKind,
+    summary: String,
+    #[source]
+    source: Option<Box<dyn std::error::Error + Send + Sync>>,
+}
+
+impl ClassifiedFailure {
+    // Every caller sits behind a model or provider feature. ~keep
+    #[allow(dead_code)]
+    pub(crate) fn new(
+        kind: FailureKind,
+        summary: impl Into<String>,
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    ) -> Self {
+        Self {
+            kind,
+            summary: summary.into(),
+            source,
+        }
+    }
+}
 
 /// Main error type for all Xberg operations.
 ///
@@ -64,6 +301,11 @@ pub type Result<T> = std::result::Result<T, XbergError>;
 /// - `Plugin` - Plugin-specific errors
 /// - `LockPoisoned` - Mutex/RwLock poisoning (should not happen in normal operation)
 /// - `UnsupportedFormat` - Unsupported MIME type or file format
+/// - `RegistryBusy` - A plugin registry is in use by an active extraction (retryable)
+/// - `Encrypted` - The document is encrypted
+/// - `Runtime` - The async runtime or a worker task failed
+/// - `Inference` - A model or inference engine failed
+/// - `Network` - Fetching a URL failed (see [`XbergError::failure_kind`])
 /// - `Other` - Catch-all for uncommon errors
 /// # FFI error codes — a stable public contract
 ///
@@ -74,9 +316,10 @@ pub type Result<T> = std::result::Result<T, XbergError>;
 /// all degrade to one catch-all. Refusing to guess is correct on alef's part; supplying the codes
 /// is our job.
 ///
-/// The blocks are `XbergError` 1000-1017, `HeuristicsError` 1100-1101, `LoadError` 1200-1205,
-/// `ResolveError` 1300, chosen to leave room to grow and to stay clear of alef's own reserved
-/// 0-4 (`None`/`Conversion`/`Unknown`/`Panic`/`InvalidHandle`).
+/// The block is `XbergError` 1000-1021 and 1023 (1022 is [`ErrorKind::AllPagesOcrFailed`]), chosen
+/// to leave room to grow and to stay clear of alef's own reserved 0-4
+/// (`None`/`Conversion`/`Unknown`/`Panic`/`InvalidHandle`). Codes 1100-1101, 1200-1205 and 1300
+/// belonged to removed error types and stay reserved.
 ///
 /// These numbers cross the FFI boundary and are compiled into released bindings, so they are
 /// append-only: **never renumber or reuse a code**, and give a new variant the next free number in
@@ -108,6 +351,11 @@ pub type Result<T> = std::result::Result<T, XbergError>;
 ///         XbergError::Cancelled => 16,
 ///         XbergError::Security { .. } => 17,
 ///         XbergError::Other(_) => 18,
+///         XbergError::RegistryBusy { .. } => 19,
+///         XbergError::Runtime { .. } => 20,
+///         XbergError::Inference { .. } => 21,
+///         XbergError::Encrypted { .. } => 22,
+///         XbergError::Network { .. } => 23,
 ///     }
 /// }
 /// ```
@@ -249,7 +497,7 @@ pub enum XbergError {
     },
 
     /// The extraction operation exceeded the configured time limit.
-    #[error("Extraction timed out after {elapsed_ms}ms (limit: {limit_ms}ms)")]
+    #[error("Timed out after {elapsed_ms}ms (limit: {limit_ms}ms)")]
     #[cfg_attr(alef, alef(error_code = 1014))]
     Timeout {
         /// Wall-clock milliseconds elapsed before the timeout was detected.
@@ -283,10 +531,73 @@ pub enum XbergError {
     #[error("{0}")]
     #[cfg_attr(alef, alef(error_code = 1017))]
     Other(String),
+
+    /// A lifecycle mutation was refused because an active extraction is using the registry.
+    #[error(
+        "{registry} registry is in use by an active extraction; retry the lifecycle mutation after extraction completes"
+    )]
+    #[cfg_attr(alef, alef(error_code = 1018))]
+    RegistryBusy {
+        /// The busy registry, e.g. `"post-processor"`.
+        registry: &'static str,
+    },
+
+    /// The document is encrypted, so its content cannot be read.
+    #[error("Encrypted document: {message}")]
+    #[cfg_attr(alef, alef(error_code = 1019))]
+    Encrypted {
+        /// The document format, e.g. `"docx"`, or `"ooxml"` when the container does not say which.
+        format: String,
+        /// Whether extraction accepts a password for this format.
+        password_supported: bool,
+        /// Human-readable description of what is encrypted.
+        message: String,
+    },
+
+    /// The async runtime could not be built, or a worker task panicked or was aborted.
+    #[error("Runtime error: {message}")]
+    #[cfg_attr(alef, alef(error_code = 1020))]
+    Runtime {
+        /// Human-readable description of the runtime failure.
+        message: String,
+        #[source]
+        /// Underlying join or runtime error, if available.
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    },
+
+    /// A built-in model or inference engine failed to load or to run.
+    #[error("Inference error in '{component}': {message}")]
+    #[cfg_attr(alef, alef(error_code = 1021))]
+    Inference {
+        /// The failing component, e.g. `"ner-gliner"`.
+        component: &'static str,
+        /// Human-readable description of the inference failure.
+        message: String,
+        #[source]
+        /// Underlying engine error, if available.
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    },
+
+    /// Fetching a URL failed: the server, the network or the remote host refused or broke the
+    /// request.
+    #[error("Network error: {message}")]
+    #[cfg_attr(alef, alef(error_code = 1023))]
+    Network {
+        /// Human-readable description of the failure.
+        message: String,
+        /// HTTP status of the response, when a response caused the failure.
+        status: Option<u16>,
+        #[source]
+        /// Underlying fetch error, if available.
+        source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    },
 }
 
 impl From<crate::extractors::security::SecurityError> for XbergError {
     fn from(err: crate::extractors::security::SecurityError) -> Self {
+        if matches!(err, crate::extractors::security::SecurityError::Cancelled) {
+            return XbergError::Cancelled;
+        }
         let message = err.to_string();
         XbergError::Security {
             message,
@@ -381,6 +692,69 @@ impl XbergError {
     error_constructor!(reranking, Reranking);
     error_constructor!(security, Security);
     error_constructor!(transcription, Transcription);
+    error_constructor!(runtime, Runtime);
+
+    /// How the text of a [`Self::contained_panic`] error starts.
+    pub(crate) const CONTAINED_PANIC_PREFIX: &str = "internal error in ";
+
+    /// The error for a panic caught at an internal boundary.
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) fn contained_panic(stage: &str, payload: &(dyn std::any::Any + Send)) -> Self {
+        // A panic message can quote the text being processed, so it is bounded. ~keep
+        const MAX_MESSAGE_BYTES: usize = 200;
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("unknown panic");
+        let message = &message[..message.floor_char_boundary(MAX_MESSAGE_BYTES)];
+        Self::Other(format!("{}{stage}: {message}", Self::CONTAINED_PANIC_PREFIX))
+    }
+
+    /// An Encrypted error for a format that no password can be given for.
+    // Every caller sits behind a document format feature. ~keep
+    #[allow(dead_code)]
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) fn encrypted<S: Into<String>>(format: &str, message: S) -> Self {
+        Self::Encrypted {
+            format: format.to_string(),
+            password_supported: false,
+            message: message.into(),
+        }
+    }
+
+    /// Create an Inference error for the named component.
+    #[cfg_attr(alef, alef(skip))]
+    pub fn inference<S: Into<String>>(component: &'static str, message: S) -> Self {
+        Self::Inference {
+            component,
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// An Inference error whose [`Self::failure_kind`] is [`FailureKind::ModelLoad`].
+    // Every caller sits behind a model feature. ~keep
+    #[allow(dead_code)]
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) fn model_load(component: &'static str, message: String) -> Self {
+        let cause = ClassifiedFailure::new(FailureKind::ModelLoad, message.clone(), None);
+        Self::inference_with_source(component, message, cause)
+    }
+
+    /// Create an Inference error for the named component with source.
+    #[cfg_attr(alef, alef(skip))]
+    pub fn inference_with_source<S: Into<String>, E: std::error::Error + Send + Sync + 'static>(
+        component: &'static str,
+        message: S,
+        source: E,
+    ) -> Self {
+        Self::Inference {
+            component,
+            message: message.into(),
+            source: Some(Box::new(source)),
+        }
+    }
 }
 
 /// Marks a PDF OCR aggregate's private diagnostic cause while preserving the backend error
@@ -452,7 +826,7 @@ impl XbergError {
     fn extraction_diagnostic_category(&self) -> String {
         use std::error::Error as _;
 
-        let category = self.extraction_error_type();
+        let category = self.error_type();
         let io_error = match self {
             Self::Io(error) => Some(error),
             _ => self.source().and_then(|source| source.downcast_ref::<std::io::Error>()),
@@ -487,6 +861,52 @@ impl XbergError {
     }
 }
 
+/// Convert a [`crawlberg::CrawlError`] from a URL fetch or crawl into an [`XbergError`].
+///
+/// `request_timeout` is the crawl configuration's per-request limit. crawlberg does not report
+/// the elapsed time, so a [`XbergError::Timeout`] carries the limit as both numbers.
+#[cfg(feature = "url-ingestion")]
+pub(crate) fn map_crawl_error(error: crawlberg::CrawlError, request_timeout: std::time::Duration) -> XbergError {
+    use crawlberg::CrawlError;
+
+    let message = format!("crawlberg URL extraction failed: {error}");
+    let (status, kind) = match error {
+        CrawlError::Timeout { .. } | CrawlError::BrowserTimeout { .. } => {
+            let limit_ms = u64::try_from(request_timeout.as_millis()).unwrap_or(u64::MAX);
+            return XbergError::Timeout {
+                elapsed_ms: limit_ms,
+                limit_ms,
+            };
+        }
+        // crawlberg resolves the host during SSRF validation and reports a lookup failure as a policy
+        // violation with no typed source, so only the reason text tells the two apart.
+        CrawlError::SsrfPolicyViolation { ref reason, .. } if reason.starts_with("dns resolution failed:") => {
+            (None, FailureKind::Transport)
+        }
+        CrawlError::SsrfPolicyViolation { .. } => return XbergError::security_with_source(message, error),
+        CrawlError::InvalidConfig { .. } | CrawlError::Unsupported { .. } => {
+            return XbergError::validation_with_source(message, error);
+        }
+        CrawlError::ConversionFailed { .. } => return XbergError::parsing_with_source(message, error),
+        CrawlError::NotFound { .. } => (Some(404), FailureKind::Rejected),
+        CrawlError::Unauthorized { .. } => (Some(401), FailureKind::Rejected),
+        CrawlError::Forbidden { .. } => (Some(403), FailureKind::Rejected),
+        CrawlError::WafBlocked { status, .. } => (status, FailureKind::Rejected),
+        CrawlError::Gone { .. } => (Some(410), FailureKind::Rejected),
+        CrawlError::Ssl { .. } | CrawlError::TooManyRedirects { .. } => (None, FailureKind::Rejected),
+        CrawlError::RateLimited { .. } => (Some(429), FailureKind::RateLimited),
+        CrawlError::ServerError { .. } => (Some(500), FailureKind::Transport),
+        CrawlError::BadGateway { .. } => (Some(502), FailureKind::Transport),
+        _ => (None, FailureKind::Transport),
+    };
+    let cause = ClassifiedFailure::new(kind, message.clone(), Some(Box::new(error)));
+    XbergError::Network {
+        message,
+        status,
+        source: Some(Box::new(cause)),
+    }
+}
+
 /// HTTP status category for [`XbergError`], used to select the REST API response status.
 ///
 /// This is not part of the public API: it exists solely so `api::error::ApiError`'s
@@ -504,6 +924,8 @@ pub(crate) enum ApiStatusCategory {
     ClientClosedRequest,
     /// Maps to HTTP 501 Not Implemented.
     NotImplemented,
+    /// Maps to HTTP 502 Bad Gateway.
+    BadGateway,
     /// Maps to HTTP 504 Gateway Timeout.
     GatewayTimeout,
     /// Maps to HTTP 500 Internal Server Error.
@@ -530,36 +952,6 @@ pub(crate) enum McpErrorCategory {
 }
 
 impl XbergError {
-    /// Returns the canonical PascalCase error-type label used in REST API error responses.
-    ///
-    /// Exhaustive over every variant. This is the single source of truth for
-    /// `api::types::ErrorResponse::error_type`; do not duplicate this match elsewhere.
-    #[cfg(feature = "api")]
-    #[cfg_attr(alef, alef(skip))]
-    pub(crate) fn api_error_type(&self) -> &'static str {
-        match self {
-            XbergError::Validation { .. } => "ValidationError",
-            XbergError::Parsing { .. } => "ParsingError",
-            XbergError::Ocr { .. } if self.is_all_page_ocr_failure() => "PluginError",
-            XbergError::Ocr { .. } => "OCRError",
-            XbergError::Io(_) => "IOError",
-            XbergError::Cache { .. } => "CacheError",
-            XbergError::ImageProcessing { .. } => "ImageProcessingError",
-            XbergError::Serialization { .. } => "SerializationError",
-            XbergError::MissingDependency(_) => "MissingDependencyError",
-            XbergError::Plugin { .. } => "PluginError",
-            XbergError::LockPoisoned(_) => "LockPoisonedError",
-            XbergError::UnsupportedFormat(_) => "UnsupportedFormatError",
-            XbergError::Embedding { .. } => "EmbeddingError",
-            XbergError::Timeout { .. } => "TimeoutError",
-            XbergError::Other(_) => "Error",
-            XbergError::Cancelled => "CancelledError",
-            XbergError::Security { .. } => "SecurityError",
-            XbergError::Transcription { .. } => "TranscriptionError",
-            XbergError::Reranking { .. } => "RerankingError",
-        }
-    }
-
     /// Returns the canonical HTTP status category used by the REST API error conversion.
     ///
     /// This is the single source of truth for `api::error::ApiError`'s `From<XbergError>`
@@ -570,75 +962,110 @@ impl XbergError {
         match self {
             XbergError::Validation { .. } | XbergError::UnsupportedFormat(_) => ApiStatusCategory::Validation,
             XbergError::Ocr { .. } if self.is_all_page_ocr_failure() => ApiStatusCategory::Internal,
-            XbergError::Parsing { .. } | XbergError::Ocr { .. } | XbergError::Security { .. } => {
-                ApiStatusCategory::Unprocessable
-            }
+            XbergError::Parsing { .. }
+            | XbergError::Ocr { .. }
+            | XbergError::Security { .. }
+            | XbergError::Encrypted { .. } => ApiStatusCategory::Unprocessable,
             XbergError::Timeout { .. } => ApiStatusCategory::GatewayTimeout,
+            XbergError::Network { .. } => ApiStatusCategory::BadGateway,
             XbergError::Cancelled => ApiStatusCategory::ClientClosedRequest,
             XbergError::MissingDependency(_) => ApiStatusCategory::NotImplemented,
             _ => ApiStatusCategory::Internal,
         }
     }
 
-    /// Returns the canonical snake_case error-type label used in batch extraction error items.
-    ///
-    /// This is the single source of truth for
-    /// `core::config::extraction::types::ExtractionErrorItem::error_type`; do not duplicate this
-    /// match elsewhere.
+    /// Returns the stable classification of this error.
     #[cfg_attr(alef, alef(skip))]
-    pub(crate) fn extraction_error_type(&self) -> &'static str {
+    pub fn kind(&self) -> ErrorKind {
+        if self.is_all_page_ocr_failure() {
+            return ErrorKind::AllPagesOcrFailed;
+        }
         match self {
-            XbergError::Io(_) => "io",
-            XbergError::Parsing { .. } => "parsing",
-            XbergError::Ocr { .. } if self.is_all_page_ocr_failure() => "plugin",
-            XbergError::Ocr { .. } => "ocr",
-            XbergError::Validation { .. } => "validation",
-            XbergError::Cache { .. } => "cache",
-            XbergError::ImageProcessing { .. } => "image_processing",
-            XbergError::Serialization { .. } => "serialization",
-            XbergError::MissingDependency(_) => "missing_dependency",
-            XbergError::Plugin { .. } => "plugin",
-            XbergError::LockPoisoned(_) => "lock_poisoned",
-            XbergError::UnsupportedFormat(_) => "unsupported_format",
-            XbergError::Embedding { .. } => "embedding",
-            XbergError::Reranking { .. } => "reranking",
-            XbergError::Transcription { .. } => "transcription",
-            XbergError::Timeout { .. } => "timeout",
-            XbergError::Cancelled => "cancelled",
-            XbergError::Security { .. } => "security",
-            XbergError::Other(_) => "other",
+            XbergError::Io(_) => ErrorKind::Io,
+            XbergError::Parsing { .. } => ErrorKind::Parsing,
+            XbergError::Ocr { .. } => ErrorKind::Ocr,
+            XbergError::Validation { .. } => ErrorKind::Validation,
+            XbergError::Cache { .. } => ErrorKind::Cache,
+            XbergError::ImageProcessing { .. } => ErrorKind::ImageProcessing,
+            XbergError::Serialization { .. } => ErrorKind::Serialization,
+            XbergError::MissingDependency(_) => ErrorKind::MissingDependency,
+            XbergError::Plugin { .. } => ErrorKind::Plugin,
+            XbergError::LockPoisoned(_) => ErrorKind::LockPoisoned,
+            XbergError::UnsupportedFormat(_) => ErrorKind::UnsupportedFormat,
+            XbergError::Embedding { .. } => ErrorKind::Embedding,
+            XbergError::Reranking { .. } => ErrorKind::Reranking,
+            XbergError::Transcription { .. } => ErrorKind::Transcription,
+            XbergError::Timeout { .. } => ErrorKind::Timeout,
+            XbergError::Cancelled => ErrorKind::Cancelled,
+            XbergError::Security { .. } => ErrorKind::Security,
+            XbergError::Other(_) => ErrorKind::Other,
+            XbergError::RegistryBusy { .. } => ErrorKind::RegistryBusy,
+            XbergError::Runtime { .. } => ErrorKind::Runtime,
+            XbergError::Inference { .. } => ErrorKind::Inference,
+            XbergError::Encrypted { .. } => ErrorKind::Encrypted,
+            XbergError::Network { .. } => ErrorKind::Network,
         }
     }
 
-    /// Returns the canonical numeric error code used in batch extraction error items.
+    /// Returns the numeric code of [`Self::kind`].
     ///
-    /// These values match the stable FFI error codes declared on [`XbergError`], with the
-    /// legacy plugin code retained for all-page OCR failures. This is the single source of truth for
-    /// `core::config::extraction::types::ExtractionErrorItem::code`; do not duplicate this match
-    /// elsewhere.
+    /// It equals the FFI code of the variant, except for an all-page OCR failure, which reports
+    /// [`ErrorKind::AllPagesOcrFailed`] here.
     #[cfg_attr(alef, alef(skip))]
-    pub(crate) fn extraction_error_code(&self) -> u32 {
-        match self {
-            XbergError::Io(_) => 1000,
-            XbergError::Parsing { .. } => 1001,
-            XbergError::Ocr { .. } if self.is_all_page_ocr_failure() => 1008,
-            XbergError::Ocr { .. } => 1002,
-            XbergError::Validation { .. } => 1003,
-            XbergError::Cache { .. } => 1004,
-            XbergError::ImageProcessing { .. } => 1005,
-            XbergError::Serialization { .. } => 1006,
-            XbergError::MissingDependency(_) => 1007,
-            XbergError::Plugin { .. } => 1008,
-            XbergError::LockPoisoned(_) => 1009,
-            XbergError::UnsupportedFormat(_) => 1010,
-            XbergError::Embedding { .. } => 1011,
-            XbergError::Reranking { .. } => 1012,
-            XbergError::Transcription { .. } => 1013,
-            XbergError::Timeout { .. } => 1014,
-            XbergError::Cancelled => 1015,
-            XbergError::Security { .. } => 1016,
-            XbergError::Other(_) => 1017,
+    pub fn code(&self) -> u32 {
+        self.kind().code()
+    }
+
+    /// Returns the snake_case label of [`Self::kind`].
+    #[cfg_attr(alef, alef(skip))]
+    pub fn error_type(&self) -> &'static str {
+        self.kind().error_type()
+    }
+
+    /// Returns why a model or provider call failed, or `None` when the error does not come from
+    /// one.
+    ///
+    /// The source chain is searched, so the answer survives wrapping only while the wrapper keeps
+    /// the original error as its source.
+    #[cfg_attr(alef, alef(skip))]
+    pub fn failure_kind(&self) -> Option<FailureKind> {
+        if matches!(self, XbergError::Timeout { .. }) {
+            return Some(FailureKind::Timeout);
         }
+        let mut current = std::error::Error::source(self);
+        while let Some(cause) = current {
+            if let Some(failure) = cause.downcast_ref::<ClassifiedFailure>() {
+                return Some(failure.kind);
+            }
+            #[cfg(feature = "liter-llm")]
+            if let Some(failure) = cause.downcast_ref::<crate::llm::provider_failure::ProviderCallFailure>() {
+                return Some(failure.kind());
+            }
+            if matches!(cause.downcast_ref::<XbergError>(), Some(XbergError::Timeout { .. })) {
+                return Some(FailureKind::Timeout);
+            }
+            current = cause.source();
+        }
+        None
+    }
+
+    /// Reports whether repeating the same operation may succeed.
+    ///
+    /// True for:
+    ///
+    /// - [`XbergError::Timeout`]: a deadline expired, and a later attempt may finish in time.
+    /// - [`XbergError::RegistryBusy`]: the registry frees up when the active extraction ends.
+    /// - An error whose [`Self::failure_kind`] is [`FailureKind::Transport`],
+    ///   [`FailureKind::RateLimited`] or [`FailureKind::Timeout`].
+    ///
+    /// False for every other error, including [`XbergError::Io`].
+    #[cfg_attr(alef, alef(skip))]
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, XbergError::Timeout { .. } | XbergError::RegistryBusy { .. })
+            || matches!(
+                self.failure_kind(),
+                Some(FailureKind::Transport | FailureKind::RateLimited | FailureKind::Timeout)
+            )
     }
 
     /// Returns the canonical JSON-RPC error category used by the MCP error conversion.
@@ -653,7 +1080,7 @@ impl XbergError {
             | XbergError::UnsupportedFormat(_)
             | XbergError::MissingDependency(_)
             | XbergError::Security { .. } => McpErrorCategory::InvalidParams,
-            XbergError::Parsing { .. } => McpErrorCategory::DocumentParse,
+            XbergError::Parsing { .. } | XbergError::Encrypted { .. } => McpErrorCategory::DocumentParse,
             XbergError::Cancelled => McpErrorCategory::Cancelled,
             _ => McpErrorCategory::Internal,
         }
@@ -663,6 +1090,27 @@ impl XbergError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_contained_panic_names_the_stage_and_bounds_the_message() {
+        let cases: [(Box<dyn std::any::Any + Send>, String); 4] = [
+            (Box::new("literal"), "literal".to_string()),
+            (Box::new(String::from("formatted")), "formatted".to_string()),
+            (Box::new(7_u8), "unknown panic".to_string()),
+            // Byte 200 falls inside a two-byte character.
+            (
+                Box::new(format!("a{}", "é".repeat(150))),
+                format!("a{}", "é".repeat(99)),
+            ),
+        ];
+        for (payload, message) in cases {
+            let error = XbergError::contained_panic("stage", payload.as_ref());
+            assert!(
+                matches!(&error, XbergError::Other(text) if *text == format!("internal error in stage: {message}")),
+                "{error:?}"
+            );
+        }
+    }
 
     #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
     #[test]
@@ -931,48 +1379,6 @@ mod tests {
 
     #[cfg(feature = "api")]
     #[test]
-    fn should_map_every_variant_to_its_canonical_api_error_type() {
-        assert_eq!(XbergError::Io(std::io::Error::other("t")).api_error_type(), "IOError");
-        assert_eq!(XbergError::parsing("t").api_error_type(), "ParsingError");
-        assert_eq!(XbergError::ocr("t").api_error_type(), "OCRError");
-        assert_eq!(XbergError::validation("t").api_error_type(), "ValidationError");
-        assert_eq!(XbergError::cache("t").api_error_type(), "CacheError");
-        assert_eq!(
-            XbergError::image_processing("t").api_error_type(),
-            "ImageProcessingError"
-        );
-        assert_eq!(XbergError::serialization("t").api_error_type(), "SerializationError");
-        assert_eq!(
-            XbergError::MissingDependency("t".to_string()).api_error_type(),
-            "MissingDependencyError"
-        );
-        assert_eq!(plugin_error().api_error_type(), "PluginError");
-        assert_eq!(
-            XbergError::LockPoisoned("t".to_string()).api_error_type(),
-            "LockPoisonedError"
-        );
-        assert_eq!(
-            XbergError::UnsupportedFormat("t/mime".to_string()).api_error_type(),
-            "UnsupportedFormatError"
-        );
-        assert_eq!(XbergError::embedding("t").api_error_type(), "EmbeddingError");
-        assert_eq!(
-            XbergError::Timeout {
-                elapsed_ms: 1,
-                limit_ms: 2
-            }
-            .api_error_type(),
-            "TimeoutError"
-        );
-        assert_eq!(XbergError::Other("t".to_string()).api_error_type(), "Error");
-        assert_eq!(XbergError::Cancelled.api_error_type(), "CancelledError");
-        assert_eq!(XbergError::security("t").api_error_type(), "SecurityError");
-        assert_eq!(XbergError::transcription("t").api_error_type(), "TranscriptionError");
-        assert_eq!(XbergError::reranking("t").api_error_type(), "RerankingError");
-    }
-
-    #[cfg(feature = "api")]
-    #[test]
     fn should_categorize_validation_and_unsupported_format_as_bad_request() {
         assert_eq!(
             XbergError::validation("t").api_status_category(),
@@ -995,6 +1401,10 @@ mod tests {
             XbergError::ocr("t").api_status_category(),
             ApiStatusCategory::Unprocessable
         );
+        assert_eq!(
+            XbergError::encrypted("docx", "t").api_status_category(),
+            ApiStatusCategory::Unprocessable
+        );
     }
 
     #[cfg(feature = "api")]
@@ -1012,79 +1422,275 @@ mod tests {
     }
 
     #[test]
-    fn should_map_every_variant_to_its_canonical_extraction_error_type() {
-        assert_eq!(XbergError::Io(std::io::Error::other("t")).extraction_error_type(), "io");
-        assert_eq!(XbergError::parsing("t").extraction_error_type(), "parsing");
-        assert_eq!(XbergError::ocr("t").extraction_error_type(), "ocr");
-        assert_eq!(XbergError::validation("t").extraction_error_type(), "validation");
-        assert_eq!(XbergError::cache("t").extraction_error_type(), "cache");
-        assert_eq!(
-            XbergError::image_processing("t").extraction_error_type(),
-            "image_processing"
-        );
-        assert_eq!(XbergError::serialization("t").extraction_error_type(), "serialization");
-        assert_eq!(
-            XbergError::MissingDependency("t".to_string()).extraction_error_type(),
-            "missing_dependency"
-        );
-        assert_eq!(plugin_error().extraction_error_type(), "plugin");
-        assert_eq!(
-            XbergError::LockPoisoned("t".to_string()).extraction_error_type(),
-            "lock_poisoned"
-        );
-        assert_eq!(
-            XbergError::UnsupportedFormat("t/mime".to_string()).extraction_error_type(),
-            "unsupported_format"
-        );
-        assert_eq!(XbergError::embedding("t").extraction_error_type(), "embedding");
-        assert_eq!(XbergError::reranking("t").extraction_error_type(), "reranking");
-        assert_eq!(XbergError::transcription("t").extraction_error_type(), "transcription");
-        assert_eq!(
-            XbergError::Timeout {
-                elapsed_ms: 1,
-                limit_ms: 2
+    fn should_keep_the_frozen_code_table() {
+        // Exhaustive, so a new kind does not compile until it has a row below. ~keep
+        fn row(kind: ErrorKind) -> usize {
+            match kind {
+                ErrorKind::Io => 0,
+                ErrorKind::Parsing => 1,
+                ErrorKind::Ocr => 2,
+                ErrorKind::Validation => 3,
+                ErrorKind::Cache => 4,
+                ErrorKind::ImageProcessing => 5,
+                ErrorKind::Serialization => 6,
+                ErrorKind::MissingDependency => 7,
+                ErrorKind::Plugin => 8,
+                ErrorKind::LockPoisoned => 9,
+                ErrorKind::UnsupportedFormat => 10,
+                ErrorKind::Embedding => 11,
+                ErrorKind::Reranking => 12,
+                ErrorKind::Transcription => 13,
+                ErrorKind::Timeout => 14,
+                ErrorKind::Cancelled => 15,
+                ErrorKind::Security => 16,
+                ErrorKind::Other => 17,
+                ErrorKind::RegistryBusy => 18,
+                ErrorKind::Encrypted => 19,
+                ErrorKind::Runtime => 20,
+                ErrorKind::Inference => 21,
+                ErrorKind::AllPagesOcrFailed => 22,
+                ErrorKind::Network => 23,
             }
-            .extraction_error_type(),
-            "timeout"
-        );
-        assert_eq!(XbergError::Cancelled.extraction_error_type(), "cancelled");
-        assert_eq!(XbergError::security("t").extraction_error_type(), "security");
-        assert_eq!(XbergError::Other("t".to_string()).extraction_error_type(), "other");
+        }
+        let table: [(ErrorKind, u32, &str); 24] = [
+            (ErrorKind::Io, 1000, "io"),
+            (ErrorKind::Parsing, 1001, "parsing"),
+            (ErrorKind::Ocr, 1002, "ocr"),
+            (ErrorKind::Validation, 1003, "validation"),
+            (ErrorKind::Cache, 1004, "cache"),
+            (ErrorKind::ImageProcessing, 1005, "image_processing"),
+            (ErrorKind::Serialization, 1006, "serialization"),
+            (ErrorKind::MissingDependency, 1007, "missing_dependency"),
+            (ErrorKind::Plugin, 1008, "plugin"),
+            (ErrorKind::LockPoisoned, 1009, "lock_poisoned"),
+            (ErrorKind::UnsupportedFormat, 1010, "unsupported_format"),
+            (ErrorKind::Embedding, 1011, "embedding"),
+            (ErrorKind::Reranking, 1012, "reranking"),
+            (ErrorKind::Transcription, 1013, "transcription"),
+            (ErrorKind::Timeout, 1014, "timeout"),
+            (ErrorKind::Cancelled, 1015, "cancelled"),
+            (ErrorKind::Security, 1016, "security"),
+            (ErrorKind::Other, 1017, "other"),
+            (ErrorKind::RegistryBusy, 1018, "registry_busy"),
+            (ErrorKind::Encrypted, 1019, "encrypted"),
+            (ErrorKind::Runtime, 1020, "runtime"),
+            (ErrorKind::Inference, 1021, "inference"),
+            (ErrorKind::AllPagesOcrFailed, 1022, "ocr_all_pages_failed"),
+            (ErrorKind::Network, 1023, "network"),
+        ];
+
+        for (index, (kind, code, error_type)) in table.into_iter().enumerate() {
+            assert_eq!(row(kind), index);
+            assert_eq!(kind.code(), code, "{kind:?}");
+            assert_eq!(kind.error_type(), error_type, "{kind:?}");
+            assert_eq!(ErrorKind::from_code(code), Some(kind), "{kind:?}");
+        }
+        assert_eq!(ErrorKind::from_code(999), None);
+        assert_eq!(ErrorKind::from_code(1024), None);
     }
 
     #[test]
-    fn should_map_every_variant_to_its_canonical_ffi_error_code() {
-        assert_eq!(XbergError::Io(std::io::Error::other("t")).extraction_error_code(), 1000);
-        assert_eq!(XbergError::parsing("t").extraction_error_code(), 1001);
-        assert_eq!(XbergError::ocr("t").extraction_error_code(), 1002);
-        assert_eq!(XbergError::validation("t").extraction_error_code(), 1003);
-        assert_eq!(XbergError::cache("t").extraction_error_code(), 1004);
-        assert_eq!(XbergError::image_processing("t").extraction_error_code(), 1005);
-        assert_eq!(XbergError::serialization("t").extraction_error_code(), 1006);
-        assert_eq!(
-            XbergError::MissingDependency("t".to_string()).extraction_error_code(),
-            1007
-        );
-        assert_eq!(plugin_error().extraction_error_code(), 1008);
-        assert_eq!(XbergError::LockPoisoned("t".to_string()).extraction_error_code(), 1009);
-        assert_eq!(
-            XbergError::UnsupportedFormat("t/mime".to_string()).extraction_error_code(),
-            1010
-        );
-        assert_eq!(XbergError::embedding("t").extraction_error_code(), 1011);
-        assert_eq!(XbergError::reranking("t").extraction_error_code(), 1012);
-        assert_eq!(XbergError::transcription("t").extraction_error_code(), 1013);
-        assert_eq!(
-            XbergError::Timeout {
-                elapsed_ms: 1,
-                limit_ms: 2
+    fn should_classify_every_variant() {
+        let cases = [
+            (XbergError::Io(std::io::Error::other("t")), ErrorKind::Io),
+            (XbergError::parsing("t"), ErrorKind::Parsing),
+            (XbergError::ocr("t"), ErrorKind::Ocr),
+            (XbergError::validation("t"), ErrorKind::Validation),
+            (XbergError::cache("t"), ErrorKind::Cache),
+            (XbergError::image_processing("t"), ErrorKind::ImageProcessing),
+            (XbergError::serialization("t"), ErrorKind::Serialization),
+            (
+                XbergError::MissingDependency("t".to_string()),
+                ErrorKind::MissingDependency,
+            ),
+            (plugin_error(), ErrorKind::Plugin),
+            (XbergError::LockPoisoned("t".to_string()), ErrorKind::LockPoisoned),
+            (
+                XbergError::UnsupportedFormat("t/mime".to_string()),
+                ErrorKind::UnsupportedFormat,
+            ),
+            (XbergError::embedding("t"), ErrorKind::Embedding),
+            (XbergError::reranking("t"), ErrorKind::Reranking),
+            (XbergError::transcription("t"), ErrorKind::Transcription),
+            (
+                XbergError::Timeout {
+                    elapsed_ms: 1,
+                    limit_ms: 2,
+                },
+                ErrorKind::Timeout,
+            ),
+            (XbergError::Cancelled, ErrorKind::Cancelled),
+            (XbergError::security("t"), ErrorKind::Security),
+            (XbergError::Other("t".to_string()), ErrorKind::Other),
+            (
+                XbergError::RegistryBusy {
+                    registry: "post-processor",
+                },
+                ErrorKind::RegistryBusy,
+            ),
+            (XbergError::runtime("t"), ErrorKind::Runtime),
+            (XbergError::inference("layout", "t"), ErrorKind::Inference),
+            (XbergError::encrypted("docx", "t"), ErrorKind::Encrypted),
+            (
+                XbergError::Network {
+                    message: "t".to_string(),
+                    status: None,
+                    source: None,
+                },
+                ErrorKind::Network,
+            ),
+        ];
+
+        for (error, kind) in cases {
+            assert_eq!(error.kind(), kind, "{error}");
+            assert_eq!(error.code(), kind.code(), "{error}");
+            assert_eq!(error.error_type(), kind.error_type(), "{error}");
+        }
+    }
+
+    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[test]
+    fn should_classify_an_all_page_ocr_failure_as_its_own_kind() {
+        let error = XbergError::all_page_ocr_failure("m".into(), "c".into(), XbergError::ocr("t"));
+
+        assert_eq!(error.kind(), ErrorKind::AllPagesOcrFailed);
+        assert_eq!(error.code(), 1022);
+        assert_eq!(error.error_type(), "ocr_all_pages_failed");
+        assert!(!error.is_retryable());
+    }
+
+    #[test]
+    fn should_retry_only_transient_errors() {
+        let timeout = XbergError::Timeout {
+            elapsed_ms: 2,
+            limit_ms: 1,
+        };
+
+        assert!(timeout.is_retryable());
+        assert!(
+            XbergError::RegistryBusy {
+                registry: "post-processor"
             }
-            .extraction_error_code(),
-            1014
+            .is_retryable()
         );
-        assert_eq!(XbergError::Cancelled.extraction_error_code(), 1015);
-        assert_eq!(XbergError::security("t").extraction_error_code(), 1016);
-        assert_eq!(XbergError::Other("t".to_string()).extraction_error_code(), 1017);
+        assert!(!XbergError::validation("t").is_retryable());
+        assert!(!XbergError::Io(std::io::Error::other("t")).is_retryable());
+        assert!(!XbergError::runtime("t").is_retryable());
+        assert!(!XbergError::inference("layout", "t").is_retryable());
+        assert!(!XbergError::encrypted("docx", "t").is_retryable());
+    }
+
+    #[test]
+    fn failure_kind_is_read_from_the_source_chain() {
+        let marked = |kind| {
+            let inner = XbergError::parsing_with_source("t", ClassifiedFailure::new(kind, "t", None));
+            XbergError::ocr_with_source("outer", inner)
+        };
+
+        for (kind, retryable) in [
+            (FailureKind::Transport, true),
+            (FailureKind::RateLimited, true),
+            (FailureKind::Timeout, true),
+            (FailureKind::Rejected, false),
+            (FailureKind::Decode, false),
+            (FailureKind::ModelLoad, false),
+        ] {
+            assert_eq!(marked(kind).failure_kind(), Some(kind));
+            assert_eq!(marked(kind).is_retryable(), retryable, "{kind:?}");
+        }
+        let timeout = XbergError::Timeout {
+            elapsed_ms: 2,
+            limit_ms: 1,
+        };
+        assert_eq!(timeout.failure_kind(), Some(FailureKind::Timeout));
+        let wrapped = XbergError::parsing_with_source("t", timeout);
+        assert_eq!(wrapped.failure_kind(), Some(FailureKind::Timeout));
+        assert_eq!(XbergError::parsing("t").failure_kind(), None);
+    }
+
+    #[cfg(feature = "url-ingestion")]
+    fn mapped(error: crawlberg::CrawlError) -> XbergError {
+        map_crawl_error(error, std::time::Duration::from_secs(3))
+    }
+
+    #[cfg(feature = "url-ingestion")]
+    #[test]
+    fn map_crawl_error_reports_timeouts_with_the_request_limit() {
+        for error in [
+            crawlberg::CrawlError::timeout("t"),
+            crawlberg::CrawlError::browser_timeout("t"),
+        ] {
+            assert!(matches!(
+                mapped(error),
+                XbergError::Timeout {
+                    elapsed_ms: 3000,
+                    limit_ms: 3000
+                }
+            ));
+        }
+    }
+
+    #[cfg(feature = "url-ingestion")]
+    #[test]
+    fn map_crawl_error_reports_fetch_failures_as_network_errors() {
+        let not_found = mapped(crawlberg::CrawlError::not_found("x"));
+
+        assert!(
+            matches!(
+                &not_found,
+                XbergError::Network { status: Some(404), message, .. }
+                    if message == "crawlberg URL extraction failed: not_found: x"
+            ),
+            "{not_found:?}"
+        );
+        assert_eq!(not_found.code(), 1023);
+        assert_eq!(not_found.failure_kind(), Some(FailureKind::Rejected));
+        assert!(!not_found.is_retryable());
+
+        let bad_gateway = mapped(crawlberg::CrawlError::bad_gateway("x"));
+        assert!(matches!(bad_gateway, XbergError::Network { status: Some(502), .. }));
+        assert!(bad_gateway.is_retryable());
+
+        let rate_limited = mapped(crawlberg::CrawlError::rate_limited("x"));
+        assert_eq!(rate_limited.failure_kind(), Some(FailureKind::RateLimited));
+    }
+
+    #[cfg(feature = "url-ingestion")]
+    #[test]
+    fn map_crawl_error_separates_dns_failures_from_ssrf_refusals() {
+        let unresolved = mapped(crawlberg::CrawlError::from(crawlberg::SsrfError::DnsResolutionFailed(
+            "x".into(),
+        )));
+
+        assert!(
+            matches!(unresolved, XbergError::Network { status: None, .. }),
+            "{unresolved:?}"
+        );
+        assert_eq!(unresolved.failure_kind(), Some(FailureKind::Transport));
+        assert!(unresolved.is_retryable());
+
+        let refused = mapped(crawlberg::CrawlError::from(crawlberg::SsrfError::DeniedByPolicy {
+            reason: "loopback",
+        }));
+        assert_eq!(refused.kind(), ErrorKind::Security);
+        assert!(!refused.is_retryable());
+    }
+
+    #[cfg(feature = "url-ingestion")]
+    #[test]
+    fn map_crawl_error_keeps_configuration_and_conversion_errors_apart() {
+        assert_eq!(
+            mapped(crawlberg::CrawlError::invalid_config("x")).kind(),
+            ErrorKind::Validation
+        );
+        assert_eq!(
+            mapped(crawlberg::CrawlError::unsupported("x")).kind(),
+            ErrorKind::Validation
+        );
+        assert_eq!(
+            mapped(crawlberg::CrawlError::conversion_failed("x")).kind(),
+            ErrorKind::Parsing
+        );
     }
 
     #[cfg(feature = "mcp")]

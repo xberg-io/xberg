@@ -189,20 +189,6 @@ pub trait Plugin: Send + Sync {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    /// Optional plugin description for debugging and logging.
-    ///
-    /// Defaults to empty string if not overridden.
-    fn description(&self) -> &str {
-        ""
-    }
-
-    /// Optional plugin author information.
-    ///
-    /// Defaults to empty string if not overridden.
-    fn author(&self) -> &str {
-        ""
-    }
 }
 
 #[cfg(test)]
@@ -232,14 +218,6 @@ mod tests {
             self.initialized.store(false, Ordering::Release);
             Ok(())
         }
-
-        fn description(&self) -> &str {
-            "A test plugin"
-        }
-
-        fn author(&self) -> &str {
-            "Test Author"
-        }
     }
 
     #[test]
@@ -249,8 +227,6 @@ mod tests {
         };
         assert_eq!(plugin.name(), "test-plugin");
         assert_eq!(plugin.version(), "1.0.0");
-        assert_eq!(plugin.description(), "A test plugin");
-        assert_eq!(plugin.author(), "Test Author");
     }
 
     #[test]

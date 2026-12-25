@@ -41,9 +41,9 @@ config = ExtractionConfig(
 **Behavior:**
 
 - **Without embeddings** — Uses structural heuristics: detects headers (ALL CAPS, numbered sections) and paragraph boundaries
-- **With embeddings** — Compares consecutive paragraphs via embeddings to detect topic shifts, merging paragraphs below the `topic_threshold` (default: 0.75)
+- **With embeddings** — Compares consecutive paragraphs via embeddings to detect topic shifts, starting a new chunk where the similarity of two neighbouring paragraphs is below `topic_threshold` (default: 0.75)
 
-Use `topic_threshold` to control sensitivity: lower values (0.1–0.3) detect more topic boundaries (more, smaller chunks); higher values (0.7–0.9) detect fewer (fewer, larger chunks). Only applies when an embedding model is configured.
+Use `topic_threshold` to control sensitivity: higher values (0.7–0.9) detect more topic boundaries (more, smaller chunks); lower values (0.1–0.3) detect fewer (fewer, larger chunks). Only applies when an embedding model is configured.
 
 ## Markdown Tables
 
@@ -107,7 +107,7 @@ Each chunk in `result.chunks` contains:
 | `metadata.byte_start` / `byte_end`      | Byte offsets in the original text                |
 | `metadata.chunk_index` / `total_chunks` | Position in sequence                             |
 | `metadata.token_count`                  | Token count (when embeddings enabled)            |
-| `metadata.heading_context`              | Active heading hierarchy (Markdown chunker only) |
+| `metadata.heading_context`              | Active heading hierarchy (Markdown and semantic chunkers) |
 | `metadata.heading_path` | Flattened RAG-shaped heading breadcrumb (e.g., `["Title", "Section", "Subsection"]`) for vector database retrieval and context. |
 | `metadata.page_spans` | Per-page coordinates the chunk covers — see [Per-Page Chunk Coordinates](#per-page-chunk-coordinates) below. |
 | `metadata.node_ids` | Ids of the covered `document.nodes[]` entries — see [Linking Chunks to Document Nodes](#linking-chunks-to-document-nodes) below. |
@@ -158,6 +158,8 @@ Classify each chunk against a caller-supplied, description-backed label set — 
 | `batch_size` | `int` | `10` | Number of chunks grouped into a single classification request. Larger batches amortize the fixed cost of the definitions block (repeated verbatim per request) across more chunks, at the risk of exceeding context limits for large taxonomies. |
 | `max_concurrency` | `int` | `4` | Maximum number of in-flight batch requests, bounded to avoid rate-limiting the configured LLM provider. |
 | `prompt_template` | `str \| None` | `None` | Minijinja template. Receives `{{ definitions }}` (rendered label + description list) and `{{ chunks }}` (numbered chunk texts in the batch). `None` uses the built-in default. |
+
+A custom `prompt_template` must use `{{ chunks }}`; a template without it is a validation error.
 
 Unlike page classification, chunk classification is always multi-label — a chunk may match zero, one, or many definitions. Leaving `chunk_classification` unset (the default) disables the post-processor entirely and makes no LLM calls.
 
@@ -245,6 +247,10 @@ for chunk in result.chunks.iter().flatten() {
 [chunking]
 chunker_type = "markdown"
 
+[chunk_classification]
+batch_size = 10
+max_concurrency = 4
+
 [[chunk_classification.definitions]]
 label = "pricing"
 description = "Discusses cost, fees, or subscription tiers."
@@ -255,9 +261,6 @@ description = "Discusses indemnification, warranties, or limitation of liability
 
 [chunk_classification.llm]
 model = "openai/gpt-4o-mini"
-
-batch_size = 10
-max_concurrency = 4
 ```
 
 </TabItem>

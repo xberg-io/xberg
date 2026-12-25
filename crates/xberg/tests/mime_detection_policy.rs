@@ -11,6 +11,7 @@ fn named_bytes(filename: &str, mime_type: Option<&str>) -> ExtractInput {
         config: None,
         uri: None,
         use_layout_for_markdown: None,
+        pdf_page_limit: None,
     }
 }
 

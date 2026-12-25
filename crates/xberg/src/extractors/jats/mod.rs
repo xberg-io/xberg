@@ -14,6 +14,7 @@
 //! - Supplementary material information
 
 mod elements;
+mod inline_text;
 mod metadata;
 mod parser;
 
@@ -34,11 +35,13 @@ use std::path::Path;
 
 use crate::utils::xml_utils::EntityReader;
 
-use elements::extract_jats_all_in_one;
+use elements::extract_jats_metadata;
+pub(crate) use inline_text::push_collapsed;
 use parser::extract_citation_text as jats_extract_citation;
 use parser::extract_fig_content as jats_extract_fig;
 use parser::extract_formula_latex as jats_extract_formula;
 use parser::extract_text_content as jats_extract_text;
+use parser::extract_verbatim_content as jats_extract_verbatim;
 
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const JATS_WARNING_SOURCE: &str = "jats";
@@ -207,26 +210,6 @@ fn extract_para_with_annotations_jats(
     Ok((text.trim().to_string(), annotations, formulas))
 }
 
-/// Append `fragment` to `text` with each run of whitespace collapsed to one space, keeping a
-/// space at either end only where `fragment` has whitespace there.
-fn push_collapsed(text: &mut String, fragment: &str) {
-    let words: Vec<&str> = fragment.split_whitespace().collect();
-    let separated = |text: &String| text.is_empty() || text.ends_with([' ', '\n']);
-    if words.is_empty() {
-        if !fragment.is_empty() && !separated(text) {
-            text.push(' ');
-        }
-        return;
-    }
-    if fragment.starts_with(char::is_whitespace) && !separated(text) {
-        text.push(' ');
-    }
-    text.push_str(&words.join(" "));
-    if fragment.ends_with(char::is_whitespace) {
-        text.push(' ');
-    }
-}
-
 /// Build an `InternalDocument` from JATS XML content.
 fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> crate::Result<InternalDocument> {
     let mut reader = EntityReader::from_str(content);
@@ -239,6 +222,7 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
     let mut in_ref_list = false;
     let mut in_table = false;
     let mut in_thead = false;
+    let mut table_has_header = false;
     let mut in_tbody = false;
     let mut in_row = false;
     let mut current_table: Vec<Vec<String>> = Vec::new();
@@ -292,7 +276,8 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                         }
                         continue;
                     }
-                    "body" => {
+                    // Floating figures and tables stand outside the body and are read like it ~keep
+                    "body" | "floats-group" => {
                         in_body = true;
                         sec_depth = 0;
                     }
@@ -329,7 +314,25 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                         }
                         continue;
                     }
-                    "fig" if in_body => {
+                    "code" | "preformat" if in_abstract || in_body || in_back => {
+                        let language = e.attributes().flatten().find_map(|attr| {
+                            let key: &str = attr.key.as_ref();
+                            (key == "language").then(|| attr.value.as_ref().to_string())
+                        });
+                        let text = jats_extract_verbatim(&mut reader, budget)?;
+                        if !text.is_empty() {
+                            builder.push_code(&text, language.as_deref(), None, None);
+                        }
+                        continue;
+                    }
+                    "verse-line" | "attrib" if in_abstract || in_body || in_back => {
+                        let text = jats_extract_text(&mut reader, budget)?;
+                        if !text.is_empty() {
+                            builder.push_paragraph(&text, Vec::new(), None, None);
+                        }
+                        continue;
+                    }
+                    "fig" if in_abstract || in_body || in_back => {
                         let (label, caption, href) = jats_extract_fig(&mut reader, budget)?;
                         let caption_full = match (&label, &caption) {
                             (Some(l), Some(c)) => format!("{}: {}", l, c),
@@ -358,7 +361,7 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                         }
                         continue;
                     }
-                    "disp-formula" | "inline-formula" if in_body => {
+                    "disp-formula" | "inline-formula" if in_abstract || in_body || in_back => {
                         let latex = jats_extract_formula(&mut reader, budget)?;
                         if !latex.is_empty() {
                             builder.push_formula(&latex, None, None);
@@ -394,7 +397,7 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                         }
                         continue;
                     }
-                    "term" if in_back && !in_ref_list => {
+                    "term" if (in_abstract || in_body || in_back) && !in_ref_list => {
                         let text = jats_extract_text(&mut reader, budget)?;
                         if !text.is_empty() {
                             builder.push_definition_term(&text, None);
@@ -421,10 +424,12 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                     }
                     "table" => {
                         in_table = true;
+                        table_has_header = false;
                         current_table.clear();
                     }
                     "thead" if in_table => {
                         in_thead = true;
+                        table_has_header = true;
                     }
                     "tbody" if in_table => {
                         in_tbody = true;
@@ -435,6 +440,8 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                         current_row.clear();
                     }
                     "td" | "th" if in_row => {
+                        // A `th` in the first row marks a header even without `thead`. ~keep
+                        table_has_header |= tag.as_ref() == "th" && current_table.is_empty();
                         let text = jats_extract_text(&mut reader, budget)?;
                         budget.add_cells(1)?;
                         current_row.push(text);
@@ -476,7 +483,7 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                     "abstract" if in_abstract => {
                         in_abstract = false;
                     }
-                    "body" => {
+                    "body" | "floats-group" => {
                         in_body = false;
                     }
                     "sec" if in_body && sec_depth > 0 => {
@@ -498,7 +505,13 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                     }
                     "table" if in_table => {
                         if !current_table.is_empty() {
-                            builder.push_table_from_cells(&current_table, None, None);
+                            builder.push_table_from_cells_with_header(
+                                &current_table,
+                                table_has_header,
+                                None,
+                                None,
+                                None,
+                            );
                             current_table.clear();
                         }
                         in_table = false;
@@ -574,8 +587,8 @@ impl InternalDocumentExtractor for JatsExtractor {
         tracing::instrument(
             skip(self, content, config),
             fields(
-                extractor.name = self.name(),
-                content.size_bytes = content.len(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
+                { crate::telemetry::conventions::DOCUMENT_SIZE_BYTES } = content.len(),
             )
         )
     )]
@@ -593,7 +606,10 @@ impl InternalDocumentExtractor for JatsExtractor {
             Err(_) => (String::from_utf8_lossy(content).to_string(), true),
         };
 
-        let (jats_metadata, _extracted_content, _title, _tables) = extract_jats_all_in_one(&jats_content)?;
+        let mut budget = SecurityBudget::from_config(config);
+        // Both traversals read the same source, so each gets the whole budget rather than the
+        // second paying for the first. ~keep
+        let jats_metadata = extract_jats_metadata(&jats_content, &mut budget.clone())?;
 
         let mut metadata = Metadata::default();
         let mut subject_parts = Vec::new();
@@ -631,7 +647,7 @@ impl InternalDocumentExtractor for JatsExtractor {
         }
 
         if let Some(date) = &jats_metadata.publication_date {
-            metadata.created_at = Some(date.clone());
+            crate::extractors::frontmatter_utils::set_created_date(&mut metadata, date);
             subject_parts.push(format!("Publication Date: {}", date));
         }
 
@@ -706,7 +722,6 @@ impl InternalDocumentExtractor for JatsExtractor {
             metadata.subject = Some(subject_parts.join(" | "));
         }
 
-        let mut budget = SecurityBudget::from_config(config);
         let mut doc = build_jats_internal_document(&jats_content, &mut budget)?;
         doc.mime_type = mime_type.to_string();
         doc.metadata = metadata;
@@ -740,7 +755,7 @@ impl InternalDocumentExtractor for JatsExtractor {
         tracing::instrument(
             skip(self, path, config),
             fields(
-                extractor.name = self.name(),
+                { crate::telemetry::conventions::EXTRACTOR_NAME } = self.name(),
             )
         )
     )]
@@ -749,8 +764,12 @@ impl InternalDocumentExtractor for JatsExtractor {
         self.extract_content(&bytes, mime_type, config).await
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
-        &["application/x-jats+xml", "text/jats"]
+        &["application/x-jats+xml"]
     }
 
     fn priority(&self) -> i32 {

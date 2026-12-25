@@ -1,4 +1,6 @@
-use super::xberg_registration::{XbergRegistration, plan_xberg_adapters, reject_plaintext_layout_requests};
+use super::xberg_registration::{
+    PlannedAdapter, XbergRegistration, plan_xberg_adapters, reject_plaintext_layout_requests, steady_state_runtime,
+};
 use super::*;
 use benchmark_harness::adapters::xberg::{AutoOcrBackend, auto_ocr_framework_name};
 
@@ -36,6 +38,28 @@ fn steady_adapter_is_not_planned_without_explicit_selection() {
         ),
         ["xberg-markdown-layout-steady-state"]
     );
+}
+
+#[test]
+fn a_thread_budget_sizes_the_process_only_for_steady_state_adapters() {
+    let steady = [PlannedAdapter::SteadyState {
+        pipeline: XbergPipeline::Baseline,
+        pdf_backend: XbergPdfBackend::Native,
+    }];
+    let subprocess = [PlannedAdapter::Pipeline {
+        pipeline: XbergPipeline::Baseline,
+        pdf_backend: XbergPdfBackend::Native,
+    }];
+
+    assert_eq!(
+        steady_state_runtime(&steady, Some(3)),
+        Some(xberg::ConcurrencyConfig {
+            max_threads: Some(3),
+            max_concurrent_ocr: None,
+        })
+    );
+    assert_eq!(steady_state_runtime(&steady, None), None);
+    assert_eq!(steady_state_runtime(&subprocess, Some(3)), None);
 }
 
 #[test]

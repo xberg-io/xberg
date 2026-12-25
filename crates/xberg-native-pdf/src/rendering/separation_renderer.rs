@@ -140,14 +140,16 @@ use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, Transform};
 
 use crate::content::graphics_state::{GraphicsState, GraphicsStateStack, Matrix};
 use crate::content::operators::{Operator, TextElement};
-use crate::content::parser::parse_content_stream;
+use crate::content::parser::parse_content_stream_for;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::fonts::FontInfo;
 use crate::object::Object;
+use crate::rendering::page_renderer::is_paint_operator;
+use crate::rendering::{MAX_FORM_INVOCATIONS, MAX_PAINT_OPERATIONS};
 
 use super::ext_gstate::{ParsedExtGState, parse_ext_g_state_inner};
-use super::page_renderer::{MAX_FORM_DEPTH, PageRenderer};
+use super::page_renderer::PageRenderer;
 use super::resolution::{
     InkName, PaintBackend, PaintIntent, PaintKind, PaintSide, ResolutionContext, ResolutionPipeline, SeparationBackend,
     SeparationSurface,
@@ -272,6 +274,7 @@ fn render_plates_for_inks(
     }
 
     let (width, height, base_transform) = compute_page_extent(doc, page_num, dpi)?;
+    crate::limits::check_canvas(width, height, doc.limits().canvas())?;
 
     // Partition inks into "needs rendering" vs "short-circuit to empty plate".
     // We track the original index so the output order matches `inks`. ~keep
@@ -288,7 +291,7 @@ fn render_plates_for_inks(
         let text_rasterizer = TextRasterizer::new();
 
         let content_data = doc.get_page_content_shared(page_num)?;
-        let operators = parse_content_stream(&content_data)?;
+        let operators = parse_content_stream_for(&content_data, doc.limits())?;
 
         let excluded_layers = crate::optional_content::compute_default_off_layers(doc);
 
@@ -298,6 +301,8 @@ fn render_plates_for_inks(
             fonts,
             excluded_layers: &excluded_layers,
             form_depth: 0,
+            form_invocations: 0,
+            paint_operations: 0,
         };
 
         execute_separation_operators(
@@ -311,6 +316,9 @@ fn render_plates_for_inks(
             &target_inks,
         )?;
     }
+
+    // The ink scan skips a form it cannot parse, a cancelled parse included. ~keep
+    doc.limits().check_interrupt()?;
 
     // Re-assemble in original ink order: empty plates for unreferenced
     // inks, extracted R channel for rendered ones. ~keep
@@ -507,7 +515,7 @@ fn collect_referenced_inks(doc: &PdfDocument, page_num: usize) -> Result<Vec<Str
     let resources = doc.get_page_resources_shared(page_num)?;
     let color_spaces = load_color_spaces(doc, &resources)?;
     let content_data = doc.get_page_content_shared(page_num)?;
-    let operators = parse_content_stream(&content_data)?;
+    let operators = parse_content_stream_for(&content_data, doc.limits())?;
     let mut referenced: Vec<String> = Vec::new();
     let mut visited: Vec<String> = Vec::new();
     scan_operators_for_inks(
@@ -517,6 +525,7 @@ fn collect_referenced_inks(doc: &PdfDocument, page_num: usize) -> Result<Vec<Str
         &color_spaces,
         &mut referenced,
         &mut visited,
+        0,
     )?;
     Ok(referenced)
 }
@@ -557,6 +566,7 @@ fn scan_operators_for_inks(
     color_spaces: &HashMap<String, Object>,
     referenced: &mut Vec<String>,
     visited: &mut Vec<String>,
+    form_depth: u32,
 ) -> Result<()> {
     let xobjects = match resources {
         Object::Dictionary(rd) => rd.get("XObject").and_then(|o| doc.resolve_borrowed(o).ok()),
@@ -580,6 +590,7 @@ fn scan_operators_for_inks(
                     color_spaces,
                     referenced,
                     visited,
+                    form_depth,
                 )?;
             }
             _ => {}
@@ -601,6 +612,7 @@ fn scan_do_operator_for_inks(
     color_spaces: &HashMap<String, Object>,
     referenced: &mut Vec<String>,
     visited: &mut Vec<String>,
+    form_depth: u32,
 ) -> Result<()> {
     if visited.iter().any(|s| s == name) {
         return Ok(());
@@ -622,6 +634,10 @@ fn scan_do_operator_for_inks(
 
     let subtype = dict.get("Subtype").and_then(|o| o.as_name());
     if subtype == Some("Form") {
+        // A Form past the depth bound is not painted, so it adds no ink. ~keep
+        if form_depth >= doc.limits().max_form_depth {
+            return Ok(());
+        }
         scan_form_xobject_for_inks(
             doc,
             &xobj,
@@ -631,6 +647,7 @@ fn scan_do_operator_for_inks(
             color_spaces,
             referenced,
             visited,
+            form_depth + 1,
         )?;
     } else if subtype == Some("Image") {
         // §8.9: image XObjects carry their own /ColorSpace declaration and
@@ -665,11 +682,12 @@ fn scan_form_xobject_for_inks(
     color_spaces: &HashMap<String, Object>,
     referenced: &mut Vec<String>,
     visited: &mut Vec<String>,
+    form_depth: u32,
 ) -> Result<()> {
     let stream_data = if let Some(r) = xobj_ref_obj.as_reference() {
         doc.decode_stream_with_encryption(xobj, r)?
     } else {
-        xobj.decode_stream_data()?
+        doc.decode_stream(xobj)?
     };
     let form_resources = if let Some(res) = dict.get("Resources") {
         doc.resolve_borrowed(res)?
@@ -679,10 +697,18 @@ fn scan_form_xobject_for_inks(
     let form_cs = load_color_spaces(doc, &form_resources)?;
     let mut merged_cs = color_spaces.clone();
     merged_cs.extend(form_cs);
-    let Ok(form_ops) = parse_content_stream(&stream_data) else {
+    let Ok(form_ops) = parse_content_stream_for(&stream_data, doc.limits()) else {
         return Ok(());
     };
-    scan_operators_for_inks(&form_ops, doc, &form_resources, &merged_cs, referenced, visited)
+    scan_operators_for_inks(
+        &form_ops,
+        doc,
+        &form_resources,
+        &merged_cs,
+        referenced,
+        visited,
+        form_depth,
+    )
 }
 
 /// Resolve an Image XObject's declared colour space and surface the inks
@@ -702,7 +728,8 @@ fn scan_image_xobject_for_inks(
         match resolve_image_color_space_with_decoded_fallback(xobject, obj_ref, dict, color_spaces, resources, doc) {
             Ok((resolved, _)) => resolved,
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
+                    operation = "render_image",
                     error_code = error.telemetry_code(),
                     error_offset = ?error.telemetry_offset(),
                     "skipping image XObject while collecting separation inks"
@@ -1416,6 +1443,32 @@ struct SeparationContext<'a> {
     fonts: HashMap<String, Arc<FontInfo>>,
     excluded_layers: &'a crate::optional_content::ExcludedLayers,
     form_depth: u32,
+    /// Form invocations of the page so far, held to [`MAX_FORM_INVOCATIONS`].
+    form_invocations: usize,
+    /// Paint operators run inside Forms so far, held to [`MAX_PAINT_OPERATIONS`].
+    paint_operations: usize,
+}
+
+impl SeparationContext<'_> {
+    fn count_form(&mut self) -> Result<()> {
+        self.form_invocations += 1;
+        if self.form_invocations > MAX_FORM_INVOCATIONS {
+            return Err(Error::InvalidOperation(
+                "PDF page form invocations exceeds render working limits".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn count_form_paint(&mut self) -> Result<()> {
+        self.paint_operations += 1;
+        if self.paint_operations > MAX_PAINT_OPERATIONS {
+            return Err(Error::InvalidOperation(
+                "PDF page paint operations exceeds render working limits".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Color state tracked alongside the graphics state for separation rendering.
@@ -1560,7 +1613,9 @@ fn execute_separation_operators(
     let mut marked_content_is_excluded: Vec<bool> = Vec::new();
     let excluded_layers: &crate::optional_content::ExcludedLayers = ctx.excluded_layers;
 
-    for op in operators {
+    let doc = ctx.doc;
+    for (index, op) in operators.iter().enumerate() {
+        crate::limits::check_interrupt_at(doc.limits().interrupt(), index)?;
         // ISO 32000-1 8.11.3: hidden content is not drawn but state operators
         // still apply, so painting operators become the path-clearing `n`.
         let op = if excluded_layer_depth > 0 {
@@ -1586,6 +1641,10 @@ fn execute_separation_operators(
             )
         {
             continue;
+        }
+
+        if ctx.form_depth > 0 && is_paint_operator(op) {
+            ctx.count_form_paint()?;
         }
 
         match op {
@@ -2278,11 +2337,12 @@ fn execute_separation_operators(
                             clip_stack.last().and_then(|c| c.as_ref()),
                             target_inks,
                         )?;
-                    } else if subtype == "Form" && ctx.form_depth < MAX_FORM_DEPTH {
+                    } else if subtype == "Form" && ctx.form_depth < ctx.doc.limits().max_form_depth {
+                        ctx.count_form()?;
                         let stream_data = if let Some(r) = xobj_ref {
                             ctx.doc.decode_stream_with_encryption(&xobj, r)?
                         } else {
-                            xobj.decode_stream_data()?
+                            ctx.doc.decode_stream(&xobj)?
                         };
 
                         let shared_resources;
@@ -2321,7 +2381,7 @@ fn execute_separation_operators(
                             overprint_mode: gs.overprint_mode,
                         };
 
-                        let form_ops = parse_content_stream(&stream_data)?;
+                        let form_ops = parse_content_stream_for(&stream_data, ctx.doc.limits())?;
                         ctx.form_depth += 1;
                         let result = execute_separation_operators(
                             pixmaps,
@@ -2875,7 +2935,8 @@ fn paint_image_to_plates(
         {
             Ok(resolved) => resolved,
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
+                    operation = "render_image",
                     error_code = error.telemetry_code(),
                     error_offset = ?error.telemetry_offset(),
                     "skipping image XObject"
@@ -2939,7 +3000,8 @@ fn paint_image_to_plates(
         }
         Ok(None) => {}
         Err(error) => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
+                operation = "render_image",
                 error_code = error.telemetry_code(),
                 error_offset = ?error.telemetry_offset(),
                 "skipping Indexed image XObject on separation plates"
@@ -2954,7 +3016,8 @@ fn paint_image_to_plates(
         match extract_image_samples_from_xobject(Some(ctx.doc), xobject, obj_ref, Some(color_spaces)) {
             Ok(image) => image,
             Err(error) => {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
+                    operation = "render_image",
                     error_code = error.telemetry_code(),
                     error_offset = ?error.telemetry_offset(),
                     "skipping image XObject"
@@ -2976,7 +3039,8 @@ fn paint_image_to_plates(
     // supports full BPC expansion, skip with a log entry. ~keep
     let bpc = pdf_image.bits_per_component();
     if bpc != 8 {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
+            operation = "render_image",
             "Skipping image XObject '{name}' on separation plates: \
              BitsPerComponent={bpc} not supported (only 8-bpc channel \
              routing is implemented; 1/2/4/16-bpc expansion pending)"
@@ -3045,7 +3109,8 @@ fn paint_image_to_plates(
             // Real data loss (the image's plate content is dropped), not a
             // routine routing decision like the no-subtractive-ink skip
             // above — promoted to WARN accordingly. ~keep
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
+                operation = "render_image",
                 "Image XObject '{name}': shape mismatch between resolved colour space \
                  and extractor sample format; skipping"
             );
@@ -3249,7 +3314,7 @@ fn paint_image_mask_to_plates(
     };
     let bpc = dict.get("BitsPerComponent").and_then(resolve_int).unwrap_or(1) as u8;
     if bpc != 1 {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: crate::LOG_TARGET_ROOT,
             operation = "decode_separation_image_mask",
             error_code = "invalid_bits_per_component",
@@ -3262,13 +3327,13 @@ fn paint_image_mask_to_plates(
     let packed = if let Some(r) = obj_ref {
         ctx.doc.decode_stream_with_encryption(xobject, r)?
     } else {
-        xobject.decode_stream_data()?
+        ctx.doc.decode_stream(xobject)?
     };
     // Checked before expanding, because `expand_1bpc_to_8bpc` zero-pads and
     // would size the buffer from the declaration: `/Width 2147483648 /Height
     // 2147483648` is representable and asks for 2^62 bytes. ~keep
     if packed.len() < packed_len {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: crate::LOG_TARGET_ROOT,
             operation = "decode_separation_image_mask",
             error_code = "truncated_stream",
@@ -3345,3 +3410,56 @@ fn paint_image_mask_to_plates(
 mod gate_parity_tests;
 #[cfg(test)]
 mod text_advance_tests;
+
+#[cfg(test)]
+mod ink_scan_depth_tests {
+    use super::collect_referenced_inks;
+    use crate::{PdfDocument, ResourceLimits};
+
+    /// A page painting a Form that paints a second Form, which alone sets a CMYK colour.
+    fn nested_forms_pdf() -> Vec<u8> {
+        let form = |resources: &str, body: &str| {
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << {resources} >> \
+                 /Length {} >>\nstream\n{body}\nendstream",
+                body.len()
+            )
+        };
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R \
+             /Resources << /XObject << /X1 5 0 R >> >> >>"
+                .to_string(),
+            "<< /Length 6 >>\nstream\n/X1 Do\nendstream".to_string(),
+            form("/XObject << /X2 6 0 R >>", "/X2 Do"),
+            form("", "0 0 0 1 k 0 0 1 1 re f"),
+        ];
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", index + 1).as_bytes());
+        }
+        let xref = pdf.len();
+        pdf.extend_from_slice(b"xref\n0 7\n0000000000 65535 f\r\n");
+        for offset in offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n\r\n").as_bytes());
+        }
+        pdf.extend_from_slice(format!("trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+        pdf
+    }
+
+    #[test]
+    fn the_ink_scan_stops_at_the_form_depth_of_the_document() {
+        let full = PdfDocument::from_bytes(nested_forms_pdf()).unwrap();
+        let limits = ResourceLimits::default().with_max_form_depth(1);
+        let capped = PdfDocument::from_bytes_with_limits(nested_forms_pdf(), limits).unwrap();
+
+        assert_eq!(
+            collect_referenced_inks(&full, 0).unwrap(),
+            ["Cyan", "Magenta", "Yellow", "Black"]
+        );
+        assert!(collect_referenced_inks(&capped, 0).unwrap().is_empty());
+    }
+}

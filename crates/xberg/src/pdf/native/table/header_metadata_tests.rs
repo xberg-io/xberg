@@ -34,7 +34,8 @@ fn native(rows: Vec<TableRow>, has_header: bool, col_count: usize) -> NativeTabl
 }
 
 fn converted(source: &NativeTable, page_number: u32) -> (Table, Option<TableGrid>) {
-    let (cells, grid) = convert_extracted_table(source);
+    let (cells, grid) = convert_extracted_table(source, &crate::core::config::ExtractionConfig::default())
+        .expect("table fits the cell limit");
     (
         Table {
             cells,

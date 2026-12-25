@@ -83,7 +83,6 @@ fn plain_page_payload(result: &ExtractedDocument) -> bool {
     result.formulas.is_empty()
         && result.document.is_none()
         && result.internal_document.is_none()
-        && result.djot_content.is_none()
         && result.elements.as_ref().is_none_or(Vec::is_empty)
         && result.annotations.as_ref().is_none_or(Vec::is_empty)
         && result.uris.as_ref().is_none_or(Vec::is_empty)

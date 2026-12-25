@@ -120,20 +120,20 @@ async fn run(
     fail_square_only: bool,
 ) -> (RunOutput, Vec<crate::types::OcrPageFailure>, usize, Vec<String>) {
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(NestedFailureBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(NestedFailureBackend {
         name,
         fail_square_only,
         error: nested_error,
         calls: calls.clone(),
-    }))
-    .unwrap();
+    })]);
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: name.to_string(),
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
     let capture = EventCapture::default();
     let subscriber = Registry::default().with(capture.clone());
@@ -149,7 +149,6 @@ async fn run(
     )
     .await;
     drop(_guard);
-    crate::plugins::unregister_ocr_backend(name).unwrap();
     let events = capture.0.lock().unwrap().clone();
     match result {
         Ok(output) => {
@@ -274,13 +273,12 @@ fn assert_backend_failure_events(events: &[String], message: &str, category: &st
 async fn pdf_ocr_trace_keeps_error_categories_without_backend_text() {
     let name = "pdf-ocr-trace-sentinel";
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(NestedFailureBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(NestedFailureBackend {
         name,
         fail_square_only: false,
         error: || crate::XbergError::ocr_with_source(PATH_SENTINEL, std::io::Error::other(SECRET_SENTINEL)),
         calls: calls.clone(),
-    }))
-    .unwrap();
+    })]);
     let config = ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig {
@@ -288,7 +286,8 @@ async fn pdf_ocr_trace_keeps_error_categories_without_backend_text() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let pipeline = OcrPipelineConfig {
         stages: vec![serde_json::from_value(serde_json::json!({"backend": name, "priority": 100})).unwrap()],
         quality_thresholds: Default::default(),
@@ -308,7 +307,6 @@ async fn pdf_ocr_trace_keeps_error_categories_without_backend_text() {
     )
     .await;
     drop(guard);
-    crate::plugins::unregister_ocr_backend(name).unwrap();
     let failed = failed.expect_err("the registered backend refuses both pages");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(failed.error.to_string().contains(PATH_SENTINEL));

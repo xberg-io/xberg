@@ -115,11 +115,29 @@ pub trait RerankerBackend: Plugin {
 ///
 #[cfg_attr(alef, alef(skip))]
 pub fn register_reranker_backend(backend: Arc<dyn RerankerBackend>) -> Result<()> {
-    use crate::plugins::registry::get_reranker_backend_registry;
+    use crate::plugins::registry::{get_reranker_backend_registry, register_unlocked};
 
-    let registry = get_reranker_backend_registry();
-    let mut registry = registry.write();
-    registry.register(backend)
+    register_unlocked(&get_reranker_backend_registry(), backend)
+}
+
+/// Register a reranker backend, shutting down any registered under the same name.
+///
+/// [`register_reranker_backend`] rejects a name in use. Use this function to swap a plugin and
+/// release the old one's resources. The new plugin is initialized first; if that fails, the
+/// previous one stays registered. If the displaced plugin's `shutdown()` fails, the new one is
+/// already registered and the error is returned.
+///
+/// Returns `true` when a plugin was replaced and `false` when the name was free.
+///
+/// # Errors
+///
+/// - [`crate::XbergError::Validation`] for an invalid name.
+/// - Any error from the new plugin's `initialize()` or the displaced one's `shutdown()`.
+#[cfg_attr(alef, alef(skip))]
+pub fn replace_reranker_backend(backend: Arc<dyn RerankerBackend>) -> Result<bool> {
+    use crate::plugins::registry::{get_reranker_backend_registry, replace_unlocked};
+
+    replace_unlocked(&get_reranker_backend_registry(), backend)
 }
 
 /// Unregister a reranker backend by name, calling its `shutdown()` method.
@@ -132,11 +150,9 @@ pub fn register_reranker_backend(backend: Arc<dyn RerankerBackend>) -> Result<()
 ///
 #[cfg_attr(alef, alef(skip))]
 pub fn unregister_reranker_backend(name: &str) -> Result<()> {
-    use crate::plugins::registry::get_reranker_backend_registry;
+    use crate::plugins::registry::{get_reranker_backend_registry, unregister_unlocked};
 
-    let registry = get_reranker_backend_registry();
-    let mut registry = registry.write();
-    registry.remove(name)
+    unregister_unlocked(&get_reranker_backend_registry(), name)
 }
 
 /// Clear all reranker backends from the global registry.
@@ -145,15 +161,13 @@ pub fn unregister_reranker_backend(name: &str) -> Result<()> {
 ///
 /// # Errors
 ///
-/// - Any error returned by a backend's `shutdown()` method. The first error
-///   encountered stops processing of remaining backends.
+/// - Any error returned by a backend's `shutdown()` method. Every backend
+///   is still shut down, and the first error is returned.
 ///
 pub fn clear_reranker_backends() -> Result<()> {
-    use crate::plugins::registry::get_reranker_backend_registry;
+    use crate::plugins::registry::{clear_unlocked, get_reranker_backend_registry};
 
-    let registry = get_reranker_backend_registry();
-    let mut registry = registry.write();
-    registry.shutdown_all()
+    clear_unlocked(&get_reranker_backend_registry())
 }
 
 /// List the names of all registered reranker backends.
@@ -174,7 +188,7 @@ mod tests {
     use super::*;
     use crate::XbergError;
     use crate::plugins::Plugin;
-    use crate::plugins::registry::test_support::RerankerRegistryGuard;
+    use crate::plugins::set::PluginSet;
 
     struct MockRerankerBackend {
         name: String,
@@ -204,42 +218,44 @@ mod tests {
 
     #[test]
     fn register_list_unregister_roundtrip() {
-        let _guard = RerankerRegistryGuard::acquire();
+        let set = PluginSet::isolated();
         let name = "mock-reranker-roundtrip".to_string();
-        register_reranker_backend(Arc::new(MockRerankerBackend { name: name.clone() })).unwrap();
+        set.register_reranker_backend(Arc::new(MockRerankerBackend { name: name.clone() }))
+            .unwrap();
 
-        assert_eq!(list_reranker_backends().unwrap(), vec![name.clone()]);
+        assert_eq!(set.list_reranker_backends(), vec![name.clone()]);
 
-        unregister_reranker_backend(&name).unwrap();
-        assert!(list_reranker_backends().unwrap().is_empty());
+        set.unregister_reranker_backend(&name).unwrap();
+        assert!(set.list_reranker_backends().is_empty());
     }
 
     #[test]
-    fn empty_name_rejected_via_global_api() {
-        let _guard = RerankerRegistryGuard::acquire();
-        let result = register_reranker_backend(Arc::new(MockRerankerBackend { name: String::new() }));
+    fn empty_name_rejected_in_a_plugin_set() {
+        let set = PluginSet::isolated();
+        let result = set.register_reranker_backend(Arc::new(MockRerankerBackend { name: String::new() }));
         assert!(matches!(result, Err(XbergError::Validation { .. })));
         assert!(
-            list_reranker_backends().unwrap().is_empty(),
+            set.list_reranker_backends().is_empty(),
             "a rejected registration must not leave anything behind"
         );
     }
 
     #[test]
-    fn duplicate_name_rejected_via_global_api() {
-        let _guard = RerankerRegistryGuard::acquire();
+    fn duplicate_name_rejected_in_a_plugin_set() {
+        let set = PluginSet::isolated();
         let name = "mock-reranker-dup".to_string();
-        register_reranker_backend(Arc::new(MockRerankerBackend { name: name.clone() })).unwrap();
+        set.register_reranker_backend(Arc::new(MockRerankerBackend { name: name.clone() }))
+            .unwrap();
 
-        let result = register_reranker_backend(Arc::new(MockRerankerBackend { name: name.clone() }));
+        let result = set.register_reranker_backend(Arc::new(MockRerankerBackend { name: name.clone() }));
         assert!(matches!(result, Err(XbergError::Plugin { .. })));
 
         assert_eq!(
-            list_reranker_backends().unwrap(),
+            set.list_reranker_backends(),
             vec![name.clone()],
             "the rejected duplicate must not have been added alongside the original"
         );
-        unregister_reranker_backend(&name).unwrap();
+        set.unregister_reranker_backend(&name).unwrap();
     }
 
     #[tokio::test]
@@ -256,13 +272,14 @@ mod tests {
 
     #[test]
     fn register_list_clear_list_roundtrip() {
-        let _guard = RerankerRegistryGuard::acquire();
+        let set = PluginSet::isolated();
         let name = "mock-reranker-clear".to_string();
-        register_reranker_backend(Arc::new(MockRerankerBackend { name: name.clone() })).unwrap();
+        set.register_reranker_backend(Arc::new(MockRerankerBackend { name: name.clone() }))
+            .unwrap();
 
-        assert_eq!(list_reranker_backends().unwrap(), vec![name]);
+        assert_eq!(set.list_reranker_backends(), vec![name]);
 
-        clear_reranker_backends().unwrap();
-        assert!(list_reranker_backends().unwrap().is_empty());
+        crate::plugins::registry::clear_unlocked(&set.reranker()).unwrap();
+        assert!(set.list_reranker_backends().is_empty());
     }
 }

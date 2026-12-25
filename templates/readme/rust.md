@@ -26,7 +26,7 @@
 [![Hugging Face](https://img.shields.io/badge/Hugging%20Face-Xberg-007ec6)](https://huggingface.co/xberg-io)
 [![Discord](https://img.shields.io/badge/Discord-Chat-007ec6)](https://discord.gg/xt9WY3GnKR)
 
-High-performance document intelligence library for Rust. Extract text, metadata, transcripts, and structured information from PDFs, Office documents, images, audio/video, and 116 formats.
+High-performance document intelligence library for Rust. Extract text, metadata, transcripts, and structured information from PDFs, Office documents, images, audio/video, and 134 formats.
 
 This is the core Rust library that powers the Python, TypeScript, and Ruby bindings.
 
@@ -36,9 +36,13 @@ This is the core Rust library that powers the Python, TypeScript, and Ruby bindi
 
 ```toml
 [dependencies]
-xberg = "{{ version }}"
+xberg = { version = "{{ version }}", features = ["pdf"] }
 tokio = { version = "1", features = ["rt", "macros"] }
 ```
+
+The default features do not include PDF, Office, Excel, email, HTML or archive support. Enable the feature for each
+format you read, or `full` for all of them. Extracted `content` is Markdown unless you set
+`output_format: OutputFormat::Plain`.
 
 Xberg uses a pure-Rust PDF backend (`xberg-native-pdf`) — no PDFium, no system libraries, and no
 linking configuration required. For the full list of Cargo feature flags, see the
@@ -46,23 +50,11 @@ linking configuration required. For the full list of Cargo feature flags, see th
 
 ## System Requirements
 
-### ONNX Runtime (for embeddings)
+### ONNX Runtime
 
-If using embeddings functionality, ONNX Runtime must be installed:
-
-```bash
-# macOS
-brew install onnxruntime
-
-# Ubuntu/Debian
-sudo apt install libonnxruntime libonnxruntime-dev
-
-# Windows (MSVC)
-scoop install onnxruntime
-# OR download from https://github.com/microsoft/onnxruntime/releases
-```
-
-Without ONNX Runtime, embeddings will raise `MissingDependencyError` with installation instructions.
+Features that run ONNX models, such as `embeddings`, `reranker` and `layout-detection`, download a prebuilt ONNX
+Runtime at build time, so there is nothing to install. With the `ort-dynamic` feature Xberg loads ONNX Runtime at run
+time instead: supply version 1.24 or newer, for example through `ORT_DYLIB_PATH`.
 
 ## Quick Start
 
@@ -128,6 +120,8 @@ to the wrong extractor.
 
 ## OCR with Table Extraction
 
+This example needs `features = ["pdf", "ocr"]`.
+
 ```rust
 use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, TesseractConfig};
 
@@ -136,11 +130,12 @@ async fn main() -> xberg::Result<()> {
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
-            language: "eng".to_string(),
+            language: vec!["eng".to_string()],
             tesseract_config: Some(TesseractConfig {
                 enable_table_detection: true,
                 ..Default::default()
             }),
+            ..Default::default()
         }),
         ..Default::default()
     };
@@ -198,10 +193,13 @@ async fn main() -> xberg::Result<()> {
 
 Xberg integrates [tree-sitter-language-pack](https://docs.tree-sitter-language-pack.xberg.io) to parse and analyze source code files across **426 programming languages**. When you extract a source code file, Xberg automatically detects the language and produces structured analysis including functions, classes, imports, exports, symbols, diagnostics, and semantic code chunks.
 
-Code intelligence data is available via the `metadata.format` field as a `FormatMetadata::Code` variant containing a `ProcessResult`.
+The full analysis is in the `code_intelligence` field as a JSON value. The source chunks are also typed, in
+`metadata.format` as `FormatMetadata::Code`; they are produced only when `chunk_max_size` is set.
 
 ```rust
-use xberg::{extract, ExtractInput, ExtractionConfig, TreeSitterConfig, TreeSitterProcessConfig};
+use xberg::{
+    extract, ExtractInput, ExtractionConfig, FormatMetadata, TreeSitterConfig, TreeSitterProcessConfig,
+};
 
 #[tokio::main]
 async fn main() -> xberg::Result<()> {
@@ -213,6 +211,7 @@ async fn main() -> xberg::Result<()> {
                 exports: true,
                 comments: true,
                 docstrings: true,
+                chunk_max_size: Some(2000),
                 ..Default::default()
             },
             ..Default::default()
@@ -223,18 +222,15 @@ async fn main() -> xberg::Result<()> {
     let output = extract(ExtractInput::from_uri("app.py"), &config).await?;
     let document = &output.results[0];
 
-    // Access code intelligence from format metadata
-    if let Some(xberg::types::FormatMetadata::Code(ref code)) = document.metadata.format {
-        println!("Language: {}", code.language);
-        println!("Functions/classes: {}", code.structure.len());
-        println!("Imports: {}", code.imports.len());
+    if let Some(analysis) = &document.code_intelligence {
+        println!("Language: {}", analysis["language"]);
+        println!("Structure: {}", analysis["structure"]);
+        println!("Imports: {}", analysis["imports"]);
+    }
 
-        for item in &code.structure {
-            println!("  {:?}: {:?} at line {}", item.kind, item.name, item.span.start_line);
-        }
-
+    if let Some(FormatMetadata::Code(code)) = &document.metadata.format {
         for chunk in &code.chunks {
-            println!("Chunk ({} bytes): {}...", chunk.content.len(), &chunk.content[..50.min(chunk.content.len())]);
+            println!("Bytes {}..{} in {:?}", chunk.byte_start, chunk.byte_end, chunk.context_path);
         }
     }
 
@@ -273,8 +269,9 @@ xberg = { version = "{{ version }}", features = ["pdf", "excel", "ocr"] }
 
 ```toml
 xberg = { version = "{{ version }}", features = ["full"] }
-xberg = { version = "{{ version }}", features = ["server"] }
-xberg = { version = "{{ version }}", features = ["cli"] }
+# Or one of these bundles instead:
+# xberg = { version = "{{ version }}", features = ["server"] }
+# xberg = { version = "{{ version }}", features = ["cli"] }
 ```
 
 ## PDF Support

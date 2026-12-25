@@ -131,3 +131,26 @@ async fn document_structure_keeps_raw_xml_attributes() {
         );
     }
 }
+
+#[tokio::test]
+async fn structured_formats_render_a_punctuated_note_of_an_xml_attribute() {
+    let xml = br#"<?xml version="1.0"?>
+<tasks>
+  <task note="Ask for the new price list." place="Main office building">Call the supplier</task>
+</tasks>"#;
+    let heading = "task Ask for the new price list. Main office building";
+
+    assert_eq!(
+        extract(xml, "application/xml", OutputFormat::Markdown).await,
+        format!("# tasks\n\n## {heading}\n\nCall the supplier\n")
+    );
+    for format in [
+        OutputFormat::Djot,
+        OutputFormat::Html,
+        OutputFormat::Json,
+        OutputFormat::DocTags,
+    ] {
+        let rendered = extract(xml, "application/xml", format.clone()).await;
+        assert_eq!(rendered.matches(heading).count(), 1, "{format}:\n{rendered}");
+    }
+}

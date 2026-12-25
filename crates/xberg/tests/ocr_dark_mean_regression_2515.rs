@@ -146,10 +146,7 @@ fn configuration(tessdata: &std::path::Path, known_dpi: Option<u32>) -> Extracti
         ocr: Some(OcrConfig {
             tessdata_path: Some(tessdata.to_path_buf()),
             backend_options: known_dpi.map(|dpi| serde_json::json!({ "source_dpi": dpi })),
-            tesseract_config: Some(TesseractConfig {
-                use_cache: false,
-                ..Default::default()
-            }),
+            tesseract_config: Some(TesseractConfig::default()),
             ..Default::default()
         }),
         ..Default::default()

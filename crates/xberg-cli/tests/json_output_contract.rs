@@ -138,7 +138,7 @@ fn formats_json_lists_extension_and_mime_keys() {
     for entry in entries {
         assert_eq!(
             keys(entry),
-            set(&["extension", "mime_type"]),
+            set(&["aliases", "extension", "mime_type"]),
             "format entry keys moved: {entry}"
         );
         assert!(entry["extension"].is_string() && entry["mime_type"].is_string());

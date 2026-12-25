@@ -70,7 +70,11 @@ asyncio.run(main())
 ## Ingestion
 
 Every entry point extracts through Xberg, then stores idempotently (deterministic record IDs plus
-`INSERT IGNORE`, so re-ingesting the same content is a no-op):
+`INSERT IGNORE`, so re-ingesting the same content is a no-op). Ingesting a source again with different
+content replaces its document and chunks. `DocumentPipeline.setup_schema()` also defines an event that
+deletes a document's chunks with it, so a `DocumentConnector` sharing the table leaves none behind; run it
+again on a schema created earlier. Documents are deduplicated by content, so two sources with the
+same content are stored once, under the first one:
 
 ```python
 await pipeline.ingest_file("report.pdf")
@@ -89,7 +93,7 @@ connector = DocumentConnector(db=db, config=config)
 ```
 
 `DocumentPipeline` injects its embedding config into whatever `ChunkingConfig` you provide (or a default
-one), preserving your `max_characters`/`overlap`/`preset`.
+one), preserving your `max_size`/`overlap`/`preset`.
 
 ## Stored fields
 

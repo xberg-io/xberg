@@ -12,8 +12,11 @@
 #![cfg(feature = "pdf-surface")]
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
+
+mod support;
+use support::skip_if_missing;
 
 /// Returns path to the compiled `xberg` binary for this test target.
 fn xberg_bin() -> PathBuf {
@@ -46,16 +49,10 @@ fn txt_fixture() -> PathBuf {
         .join("fake_text.txt")
 }
 
-/// Skip-guard: returns `true` when the fixture exists so the test can run.
-fn fixture_exists(path: &Path) -> bool {
-    path.exists() && path.is_file()
-}
-
 #[test]
 fn test_extract_json_has_result_and_timing() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -93,8 +90,7 @@ fn test_extract_json_has_result_and_timing() {
 #[test]
 fn test_extract_json_includes_plausible_peak_memory_bytes() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -129,8 +125,7 @@ fn test_extract_json_includes_plausible_peak_memory_bytes() {
 fn test_batch_json_has_results_and_timing() {
     let pdf = pdf_fixture();
     let txt = txt_fixture();
-    if !fixture_exists(&pdf) || !fixture_exists(&txt) {
-        eprintln!("SKIP: one or more batch fixtures not found");
+    if skip_if_missing(&pdf) || skip_if_missing(&txt) {
         return;
     }
 
@@ -187,8 +182,7 @@ fn test_batch_json_has_results_and_timing() {
 #[test]
 fn test_pdf_backend_invalid_value_exits_nonzero() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -212,8 +206,7 @@ fn test_pdf_backend_invalid_value_exits_nonzero() {
 #[test]
 fn test_extract_json_omits_stage_timings_by_default() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -239,8 +232,7 @@ fn test_extract_json_omits_stage_timings_by_default() {
 #[test]
 fn test_extract_json_includes_stage_timings_when_requested() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 
@@ -278,18 +270,43 @@ fn test_extract_json_includes_stage_timings_when_requested() {
         first_parse_ms > 0.0,
         "first_parse_ms must be positive, got {first_parse_ms}"
     );
+}
+
+#[cfg(feature = "ocr-surface")]
+#[test]
+fn test_extract_json_stage_timing_fields_with_ocr_configured() {
+    let dir = tempfile::tempdir().expect("failed to create a temp dir");
+    let txt = dir.path().join("input.txt");
+    std::fs::write(&txt, "plain text, so the configured OCR never runs\n").expect("failed to write the input");
+
+    let output = Command::new(xberg_bin())
+        .args(["extract", &txt.to_string_lossy(), "--ocr", "--format", "json"])
+        .env("XBERG_EMIT_STAGE_TIMING", "1")
+        .output()
+        .expect("failed to run xberg extract");
 
     assert!(
-        stage_timings.get("ort_session_and_inference_ms").is_none(),
-        "ort_session_and_inference_ms must be absent when layout/OCR are not active"
+        output.status.success(),
+        "extract exited non-zero: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
+
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("stdout is not valid JSON");
+    let mut fields: Vec<&str> = json
+        .get("stage_timings")
+        .and_then(|v| v.as_object())
+        .expect("'stage_timings' must be an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(fields, ["first_parse_ms", "process_init_ms"]);
 }
 
 #[test]
 fn test_pdf_backend_valid_value_succeeds() {
     let pdf = pdf_fixture();
-    if !fixture_exists(&pdf) {
-        eprintln!("SKIP: PDF fixture not found at {}", pdf.display());
+    if skip_if_missing(&pdf) {
         return;
     }
 

@@ -2,7 +2,7 @@
 title: "txtai"
 ---
 
-The `txtai-xberg` package feeds Xberg's document extraction into [txtai](https://github.com/neuml/txtai). `XbergPipeline` extracts text and metadata from 116 formats — running OCR where needed — and flattens the result into documents ready for `txtai.Embeddings.index`. With Xberg's native chunking enabled, each chunk becomes one embedding-sized segment instead of a single blob.
+The `txtai-xberg` package feeds Xberg's document extraction into [txtai](https://github.com/neuml/txtai). `XbergPipeline` extracts text and metadata from 134 formats — running OCR where needed — and flattens the result into documents ready for `txtai.Embeddings.index`. With Xberg's native chunking enabled, each chunk becomes one embedding-sized segment instead of a single blob.
 
 [![PyPI](https://img.shields.io/pypi/v/txtai-xberg)](https://pypi.org/project/txtai-xberg)
 [![Python](https://img.shields.io/pypi/pyversions/txtai-xberg)](https://pypi.org/project/txtai-xberg)
@@ -14,7 +14,7 @@ The `txtai-xberg` package feeds Xberg's document extraction into [txtai](https:/
 flowchart LR
     Input[Documents] --> Xberg[Xberg Extraction]
     Xberg --> Chunk[Native Chunking]
-    Chunk --> Docs["(id, text, tags)"]
+    Chunk --> Docs["(id, data, tags)"]
     Docs --> Index[txtai Embeddings.index]
     Index --> Search[Semantic Search]
 
@@ -25,13 +25,13 @@ flowchart LR
 
 1. **Extract** — Xberg parses the source documents and runs OCR where needed.
 2. **Chunk** — When the `ExtractionConfig` enables chunking, Xberg splits each document into segments and preserves heading and page context.
-3. **Flatten** — `to_documents` emits `(id, text, tags)` tuples: one per chunk, or one per file when chunking is off.
+3. **Flatten** — `to_documents` emits `(id, data, tags)` tuples: one per chunk, or one per file when chunking is off.
 4. **Index** — Hand the tuples straight to `txtai.Embeddings.index` for keyword, vector, or hybrid search.
 
 ## Key capabilities
 
 - **Batch extraction** — `extract_batch` fans inputs across Xberg's worker pool in one native call, faster than looping.
-- **Native chunking** — `ChunkingConfig` produces embedding-sized segments with `chunk_index`, `total_chunks`, `heading_path`, and page numbers surfaced in each document's tags.
+- **Native chunking** — `ChunkingConfig` produces embedding-sized segments with `chunk_index`, `total_chunks`, `heading_path`, and page numbers surfaced in each document's data.
 - **Metadata passthrough** — Source, MIME type, title, authors, languages, and page count travel with every document.
 - **Extraction control** — Pass any Xberg `ExtractionConfig` to set OCR behavior, output format, and concurrency.
 - **Sync or async** — Callable methods (`__call__`, `to_documents`) wrap the async ones (`acall`, `ato_documents`) for use inside an event loop.
@@ -69,7 +69,7 @@ for result in embeddings.search("quarterly revenue", 3):
     print(result["id"], result["text"])
 ```
 
-Chunk ids are `"<source>#<chunk_index>"`. Without a chunking config, `to_documents` emits one document per file.
+`data` is a dict holding `text` plus the metadata, which `content=True` makes queryable through txtai SQL; `tags` is always `None`. Chunk ids are `"<source>#<chunk_index>"`. Without a chunking config, `to_documents` emits one document per file.
 
 ## Extraction only
 
@@ -89,7 +89,7 @@ print(doc["metadata"]["title"])  # source, mime_type, title, authors, languages,
 
 |             | `to_documents` / `ato_documents` | `__call__` / `acall`             |
 | ----------- | -------------------------------- | -------------------------------- |
-| Returns     | `(id, text, tags)` tuples        | `{content, metadata}` dicts      |
+| Returns     | `(id, data, tags)` tuples        | `{content, metadata}` dicts      |
 | Granularity | One per chunk (or per file)      | One per file                     |
 | Best for    | Indexing into `Embeddings`       | Reading extracted text directly  |
 

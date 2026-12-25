@@ -204,34 +204,39 @@ fn pipeline_accept_score_is_not_the_same_quantity_as_page_ocr_confidence() {
 
 #[cfg(all(feature = "ocr", feature = "pdf", feature = "tokio-runtime"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
-    use crate::core::config::{ConcurrencyConfig, OcrConfig};
+    use crate::core::config::OcrConfig;
+    use crate::core::diagnostics::RenderWarnings;
     use crate::extractors::security::SecurityLimits;
-    use crate::pdf::render::{record_render_warning, take_xberg_native_pdf_render_warnings};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let pdf = two_page_pdf_second_page_oversized();
     let calls = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(CountingOcrBackend { calls: calls.clone() });
-    crate::plugins::register_ocr_backend(backend).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend]);
+    let render_warnings = Arc::new(RenderWarnings::default());
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "cancel-counting-backend".to_string(),
             ..Default::default()
         }),
-        concurrency: Some(ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(1),
-            max_concurrent_ocr: None,
-        }),
+            render_warnings: Some(Arc::clone(&render_warnings)),
+            ..Default::default()
+        },
         security_limits: Some(SecurityLimits {
             max_content_size: 256 * 1024 + 6 * 12,
             ..Default::default()
         }),
         ..Default::default()
-    };
-    record_render_warning(crate::core::diagnostics::warning("outside-request", "external warning"));
+    }
+    .with_plugin_set(plugins.clone());
+    render_warnings.extend(vec![crate::core::diagnostics::warning(
+        "outside-request",
+        "external warning",
+    )]);
 
     let run_ocr = async |pdf: &[u8]| {
         extract_with_ocr(
@@ -246,11 +251,10 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     };
     let failed = run_ocr(&pdf).await;
     let failed_call_count = calls.load(Ordering::SeqCst);
-    let failed_warnings = take_xberg_native_pdf_render_warnings();
+    let failed_warnings = render_warnings.take();
     let single_page = crate::pdf::render::build_minimal_pdf_with_mediabox(100.0, 200.0);
     let succeeded = run_ocr(&single_page).await;
-    let success_warnings = take_xberg_native_pdf_render_warnings();
-    crate::plugins::unregister_ocr_backend("cancel-counting-backend").unwrap();
+    let success_warnings = render_warnings.take();
 
     let error = failed.expect_err("rendering the second page must exceed the budget");
     assert!(
@@ -274,7 +278,7 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
     );
 }
 
-/// GH: `extraction_timeout_secs` firing calls `config.cancel_token.cancel()`, but the
+/// GH: `extraction_timeout_secs` firing calls `config.runtime.cancel_token.cancel()`, but the
 /// PDF OCR page fan-out in `pipeline.rs` never checked it, so already-spawned per-page
 /// OCR work kept running after the caller had already received a `Timeout` error --
 /// burning CPU and holding the shared Tesseract concurrency permits, degrading
@@ -283,7 +287,6 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
 /// them: `calls` asserts the exact count 0, not just "less than 3".
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn extract_with_ocr_skips_backend_calls_when_cancel_token_is_already_cancelled() {
     use crate::cancellation::CancellationToken;
     use crate::core::config::OcrConfig;
@@ -292,7 +295,7 @@ async fn extract_with_ocr_skips_backend_calls_when_cancel_token_is_already_cance
 
     let calls = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(CountingOcrBackend { calls: calls.clone() });
-    crate::plugins::register_ocr_backend(backend).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend]);
 
     let token = CancellationToken::new();
     token.cancel();
@@ -302,9 +305,10 @@ async fn extract_with_ocr_skips_backend_calls_when_cancel_token_is_already_cance
             backend: "cancel-counting-backend".to_string(),
             ..Default::default()
         }),
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let images = [
         image::DynamicImage::new_rgb8(4, 4),
@@ -321,8 +325,6 @@ async fn extract_with_ocr_skips_backend_calls_when_cancel_token_is_already_cance
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend("cancel-counting-backend").unwrap();
 
     assert!(
         matches!(result, Err(crate::XbergError::Cancelled)),
@@ -342,7 +344,6 @@ async fn extract_with_ocr_skips_backend_calls_when_cancel_token_is_already_cance
 /// least one" or "some".
 #[cfg(feature = "ocr")]
 #[tokio::test]
-#[serial_test::serial]
 async fn extract_with_ocr_calls_backend_for_every_page_when_not_cancelled() {
     use crate::core::config::OcrConfig;
     use std::sync::Arc;
@@ -350,16 +351,16 @@ async fn extract_with_ocr_calls_backend_for_every_page_when_not_cancelled() {
 
     let calls = Arc::new(AtomicUsize::new(0));
     let backend = Arc::new(CountingOcrBackend { calls: calls.clone() });
-    crate::plugins::register_ocr_backend(backend).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend]);
 
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
             backend: "cancel-counting-backend".to_string(),
             ..Default::default()
         }),
-        cancel_token: None,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let images = [
         image::DynamicImage::new_rgb8(4, 4),
@@ -376,8 +377,6 @@ async fn extract_with_ocr_calls_backend_for_every_page_when_not_cancelled() {
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend("cancel-counting-backend").unwrap();
 
     assert!(result.is_ok(), "unexpected error: {result:?}");
     assert_eq!(

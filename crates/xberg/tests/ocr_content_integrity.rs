@@ -341,9 +341,9 @@ enerqnco mc)
                 language: vec!["eng".to_string()],
                 tesseract_config: Some(TesseractConfig {
                     enable_table_detection: true,
-                    use_cache: false,
                     ..Default::default()
                 }),
+                backend_options: Some(serde_json::json!({ "use_cache": false })),
                 ..Default::default()
             }),
             ocr_mode: xberg::OcrMode::Force,
@@ -399,9 +399,9 @@ Total   00"#;
                 language: vec!["eng".to_string()],
                 tesseract_config: Some(TesseractConfig {
                     enable_table_detection: true,
-                    use_cache: false,
                     ..Default::default()
                 }),
+                backend_options: Some(serde_json::json!({ "use_cache": false })),
                 ..Default::default()
             }),
             ocr_mode: xberg::OcrMode::Force,

@@ -1,5 +1,6 @@
 """Tests for XbergReader."""
 
+import asyncio
 import base64
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from llama_index.core.readers.base import BasePydanticReader
 from llama_index.readers.xberg import XbergReader
-from xberg import Table, table_to_markdown
+from xberg import ExtractionConfig, PageConfig, Table
 from llama_index.readers.xberg._utils import build_metadata, generate_doc_id
 
 from tests.conftest import (
@@ -79,6 +80,18 @@ def test_rejects_invalid_extraction_config() -> None:
 
 def test_build_config_defaults_result_format() -> None:
     assert XbergReader()._build_config() == {"result_format": "element_based"}
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        (ExtractionConfig(), "element_based"),
+        (ExtractionConfig(pages=PageConfig(extract_pages=True)), "unified"),
+        (ExtractionConfig(result_format="element_based"), "element_based"),
+    ],
+)
+def test_build_config_treats_dataclass_default_result_format_as_unset(config: ExtractionConfig, expected: str) -> None:
+    assert XbergReader(extraction_config=config)._build_config()["result_format"] == expected
 
 
 def test_build_config_respects_user_result_format() -> None:
@@ -533,21 +546,26 @@ def test_images_base64_encoded(mock_extract: AsyncMock) -> None:
 
 
 @patch("llama_index.readers.xberg.base.extract", new_callable=AsyncMock)
-def test_table_appended_when_not_inlined(mock_extract: AsyncMock) -> None:
+def test_tables_are_not_appended_to_content(mock_extract: AsyncMock) -> None:
     table = Table(cells=[["A", "B"], ["1", "2"]], page_number=1)
     mock_extract.return_value = make_result([make_document(content="Main text", tables=[table])])
-    text = XbergReader().load_data(Path("/tmp/test.pdf"))[0].text
-    assert "| A | B |" in text
-    assert "Main text" in text
+    assert XbergReader().load_data(Path("/tmp/test.pdf"))[0].text == "Main text"
+
+
+def test_extracted_table_cells_appear_once() -> None:
+    html = b"<p>Totals</p><table><tr><th>Item</th><th>Qty</th></tr><tr><td>Walnut</td><td>37</td></tr></table>"
+    text = XbergReader().load_data(data=html, mime_type="text/html")[0].text
+    assert text.count("Walnut") == 1
 
 
 @patch("llama_index.readers.xberg.base.extract", new_callable=AsyncMock)
-def test_table_not_duplicated_when_inlined(mock_extract: AsyncMock) -> None:
-    table = Table(cells=[["A", "B"], ["1", "2"]], page_number=1)
-    table_md = table_to_markdown(table)
-    document = make_document(content=f"Text before\n\n{table_md}\n\nText after", tables=[table])
-    mock_extract.return_value = make_result([document])
-    assert XbergReader().load_data(Path("/tmp/test.pdf"))[0].text.count("| A | B |") == 1
+def test_load_data_inside_a_running_event_loop(mock_extract: AsyncMock) -> None:
+    mock_extract.return_value = make_result([make_document(content="In a loop")])
+
+    async def load() -> list[str]:
+        return [doc.text for doc in XbergReader().load_data(Path("/tmp/test.pdf"))]
+
+    assert asyncio.run(load()) == ["In a loop"]
 
 
 @patch("llama_index.readers.xberg.base.extract", new_callable=AsyncMock)

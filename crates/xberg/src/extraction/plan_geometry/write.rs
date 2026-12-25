@@ -85,7 +85,8 @@ pub fn append_polygon_annotations(pdf: &[u8], annotations: &[PolygonAnnotationPl
 }
 
 fn open_for_annotation_write(pdf: &[u8]) -> Result<xberg_native_pdf::PdfDocument> {
-    xberg_native_pdf::PdfDocument::from_bytes(pdf.to_vec())
+    let limits = crate::pdf::native::limits::native_limits(None, None);
+    xberg_native_pdf::PdfDocument::from_bytes_with_limits(pdf.to_vec(), limits)
         .map_err(|error| XbergError::Other(format!("could not open the PDF for annotation writing: {error}")))
 }
 

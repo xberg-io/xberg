@@ -8,12 +8,13 @@ use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use tokenizers::Tokenizer;
 
-use crate::CandleOcrError;
 use crate::error::Result;
 use crate::models::image_processor::{DEFAULT_IMAGE_DECODE_BUDGET, decode_image_with_preflight};
 use crate::vendor::aha::InferenceModel;
+use crate::{CandleOcrError, CandleOcrOutput};
 
-use super::{config::DeepseekOCRConfig, model::DeepseekOCRModel, processor::DeepseekOCRProcessor};
+use super::config::{DeepseekOCRConfig, bounded_max_new_tokens};
+use super::{model::DeepseekOCRModel, processor::DeepseekOCRProcessor};
 
 /// Side length the global view is padded to before the SAM + CLIP towers.
 const BASE_SIZE: u32 = 1024;
@@ -114,34 +115,6 @@ fn resolve_model_files(path: &Path) -> Result<Vec<std::path::PathBuf>> {
 }
 
 impl DeepseekOCREngine {
-    /// Create a new DeepSeek-OCR engine.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`crate::error::CandleOcrError`] if model loading or initialization
-    /// fails.
-    pub fn new(
-        vb: VarBuilder,
-        config: DeepseekOCRConfig,
-        device: &Device,
-        version: usize,
-        tokenizer: Tokenizer,
-    ) -> Result<Self> {
-        let dtype = vb.dtype();
-        let processor = DeepseekOCRProcessor::new(device, dtype, version)?;
-        let model = DeepseekOCRModel::new(vb, config.clone(), version)?;
-
-        Ok(Self {
-            model,
-            processor,
-            tokenizer,
-            config,
-            device: device.clone(),
-            version,
-            dtype,
-        })
-    }
-
     /// Initialize a DeepSeek-OCR engine from a local model directory.
     ///
     /// Loads the model weights (safetensors), configuration (config.json),
@@ -161,6 +134,7 @@ impl DeepseekOCREngine {
     /// - Config or tokenizer files are missing or malformed
     /// - Weight loading fails
     /// - Model initialization fails
+    #[doc(hidden)]
     pub fn init(model_path: &str, device: Device, dtype: DType, version: usize) -> Result<Self> {
         let path = Path::new(model_path);
 
@@ -203,24 +177,6 @@ impl DeepseekOCREngine {
         })
     }
 
-    /// Return the tokenizer for text encoding/decoding.
-    #[must_use]
-    pub fn tokenizer(&self) -> &Tokenizer {
-        &self.tokenizer
-    }
-
-    /// Return the model configuration.
-    #[must_use]
-    pub fn config(&self) -> &DeepseekOCRConfig {
-        &self.config
-    }
-
-    /// Return the data type for weights.
-    #[must_use]
-    pub fn dtype(&self) -> DType {
-        self.dtype
-    }
-
     /// Build the local-crop tensors (`image_crop`, `images_spatial_crop`) and the resulting
     /// image-token count for `img`, choosing between the tiled "Gundam" grid and the
     /// global-view-only path per [`crop_grid_for`]. Split out of [`Self::process_image`] to
@@ -251,7 +207,11 @@ impl DeepseekOCREngine {
                 let images_spatial_crop = Tensor::new(&[[w_crop, h_crop]], &self.device)
                     .map_err(|e| CandleOcrError::InferenceFailed(format!("Spatial crop tensor: {}", e)))?;
 
-                Ok((image_crop, images_spatial_crop, image_token_count(w_crop, h_crop)))
+                Ok((
+                    image_crop,
+                    images_spatial_crop,
+                    image_token_count(w_crop, h_crop, self.model.has_image_newline()),
+                ))
             }
             None => {
                 let image_crop = Tensor::zeros(
@@ -263,7 +223,11 @@ impl DeepseekOCREngine {
                 let images_spatial_crop = Tensor::new(&[[1u32, 1u32]], &self.device)
                     .map_err(|e| CandleOcrError::InferenceFailed(format!("Spatial crop tensor: {}", e)))?;
 
-                Ok((image_crop, images_spatial_crop, image_token_count(0, 0)))
+                Ok((
+                    image_crop,
+                    images_spatial_crop,
+                    image_token_count(0, 0, self.model.has_image_newline()),
+                ))
             }
         }
     }
@@ -322,7 +286,7 @@ impl DeepseekOCREngine {
         prompt_ids: &[i64],
         should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Vec<u32>> {
-        let max_new_tokens = self.config.max_new_tokens;
+        let max_new_tokens = bounded_max_new_tokens(self.config.max_new_tokens);
         let stop_ids = self.model.stop_token_ids();
         let mut output_tokens = prompt_ids.iter().map(|&id| id as u32).collect::<Vec<_>>();
 
@@ -408,7 +372,7 @@ impl DeepseekOCREngine {
     /// - Tokenization fails
     /// - Inference fails
     /// - Token decoding fails
-    pub fn process_image(&mut self, image_bytes: &[u8], prompt: Option<&str>) -> Result<String> {
+    pub fn process_image(&mut self, image_bytes: &[u8], prompt: Option<&str>) -> Result<CandleOcrOutput> {
         tracing::debug!(
             image_size = image_bytes.len(),
             version = self.version,
@@ -449,7 +413,11 @@ impl DeepseekOCREngine {
     }
 
     /// Run recognition on a decoded raster with the default local-crop resize budget.
-    pub fn process_decoded_image(&mut self, img: &image::DynamicImage, prompt: Option<&str>) -> Result<String> {
+    pub fn process_decoded_image(
+        &mut self,
+        img: &image::DynamicImage,
+        prompt: Option<&str>,
+    ) -> Result<CandleOcrOutput> {
         self.process_decoded_image_with_crop_budget(img, prompt, DEFAULT_IMAGE_DECODE_BUDGET, &|| false)
     }
 
@@ -466,7 +434,7 @@ impl DeepseekOCREngine {
         prompt: Option<&str>,
         budget: u64,
         should_stop: &(dyn Fn() -> bool + Sync),
-    ) -> Result<String> {
+    ) -> Result<CandleOcrOutput> {
         let working = Self::crop_resize_working_bytes(img.width(), img.height(), img.color().bytes_per_pixel());
         let peak = working.and_then(|bytes| bytes.checked_add(u64::try_from(img.as_bytes().len()).ok()?));
         if peak.is_none_or(|bytes| bytes > budget) {
@@ -483,7 +451,7 @@ impl DeepseekOCREngine {
         img: &image::DynamicImage,
         prompt: Option<&str>,
         should_stop: &(dyn Fn() -> bool + Sync),
-    ) -> Result<String> {
+    ) -> Result<CandleOcrOutput> {
         let (img_width, img_height) = (img.width(), img.height());
         tracing::debug!(width = img_width, height = img_height, "DeepSeek-OCR: image dimensions");
 
@@ -544,31 +512,13 @@ impl DeepseekOCREngine {
             );
         }
 
-        Ok(output_text)
-    }
-
-    /// Return a mutable reference to the inference model (for integration with generation loop).
-    #[must_use]
-    pub fn model_mut(&mut self) -> &mut DeepseekOCRModel {
-        &mut self.model
-    }
-
-    /// Return the input processor.
-    #[must_use]
-    pub fn processor(&self) -> &DeepseekOCRProcessor {
-        &self.processor
-    }
-
-    /// Return the computation device.
-    #[must_use]
-    pub fn device(&self) -> &Device {
-        &self.device
-    }
-
-    /// Return the model version.
-    #[must_use]
-    pub fn version(&self) -> usize {
-        self.version
+        Ok(CandleOcrOutput {
+            content: output_text,
+            is_structured_markdown: true,
+            confidence: None,
+            output_repaired: false,
+            truncated: crate::stopped_early(generated, &self.model.stop_token_ids()),
+        })
     }
 }
 
@@ -577,11 +527,13 @@ fn decode_deepseek_image(image_bytes: &[u8], budget: u64) -> image::ImageResult<
 }
 
 /// Number of image tokens the model consumes for a page whose local-crop grid is
-/// `(w_crop, h_crop)`. `(0, 0)` is the global-view-only path (no local crops), matching the
-/// `image_crop.sum_all() == 0` branch `DeepseekOCRModel::forward` takes in that case.
-fn image_token_count(w_crop: u32, h_crop: u32) -> usize {
-    let global = NUM_QUERIES_BASE * (NUM_QUERIES_BASE + 1) + 1;
-    let local = (NUM_QUERIES_LOCAL * w_crop as usize + 1) * (NUM_QUERIES_LOCAL * h_crop as usize);
+/// `(w_crop, h_crop)`. `(0, 0)` is the global-view-only path, where `image_crop` has no rows.
+/// `has_image_newline` is true for the ViT tower, which ends each feature row with a newline
+/// token; the Qwen2 tower adds none.
+fn image_token_count(w_crop: u32, h_crop: u32, has_image_newline: bool) -> usize {
+    let newline_columns = usize::from(has_image_newline);
+    let global = NUM_QUERIES_BASE * (NUM_QUERIES_BASE + newline_columns) + 1;
+    let local = (NUM_QUERIES_LOCAL * w_crop as usize + newline_columns) * (NUM_QUERIES_LOCAL * h_crop as usize);
     global + local
 }
 
@@ -632,12 +584,17 @@ mod helper_tests {
 
     #[test]
     fn image_token_count_matches_global_only_path() {
-        assert_eq!(image_token_count(0, 0), 273);
+        assert_eq!(image_token_count(0, 0, true), 273);
+    }
+
+    #[test]
+    fn image_token_count_has_no_newline_column_without_an_image_newline() {
+        assert_eq!(image_token_count(0, 0, false), 257);
     }
 
     #[test]
     fn image_token_count_matches_letter_page_local_crops() {
-        assert_eq!(image_token_count(2, 3), 903);
+        assert_eq!(image_token_count(2, 3, true), 903);
     }
 
     #[test]

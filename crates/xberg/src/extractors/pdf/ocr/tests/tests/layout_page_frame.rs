@@ -8,7 +8,6 @@ use crate::extractors::pdf::ocr::run_on_ocr_test_stack;
 const OCR_TEST_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 #[test]
-#[serial_test::serial]
 fn images_driven_ocr_uses_the_certified_page_frame_and_keeps_the_rotation_hint() {
     run_on_ocr_test_stack(OCR_TEST_STACK_BYTES, check_images_driven_ocr_page_frame);
 }
@@ -81,7 +80,7 @@ async fn check_images_driven_ocr_page_frame() {
     let backend = std::sync::Arc::new(RotationCapturingBackend {
         captured_backend_options: Mutex::new(Vec::new()),
     });
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
 
     let content = rotated_landscape_pdf(270);
     let rendered = render_selected_pages_for_ocr(&bytes::Bytes::copy_from_slice(&content), &[0])
@@ -96,7 +95,8 @@ async fn check_images_driven_ocr_page_frame() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let table_pixels = BoundingBox {
         x0: 320.0,
@@ -132,8 +132,6 @@ async fn check_images_driven_ocr_page_frame() {
             "layout raster MediaBox frame certified: {layout_rasters_in_page_frame}"
         );
     }
-
-    crate::plugins::unregister_ocr_backend("rotation-capturing-mock").unwrap();
 
     let captured = backend.captured_backend_options.lock().unwrap();
     assert_eq!(captured.len(), 2);
@@ -221,7 +219,7 @@ mod handoff {
     async fn run_layout_ocr(response: ExtractedDocument) -> (Vec<Table>, InternalDocument) {
         let backend = LayoutFrameBackend(response);
         let backend_name = backend.name().to_owned();
-        crate::plugins::register_ocr_backend(std::sync::Arc::new(backend)).unwrap();
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(backend)]);
         let config = ExtractionConfig {
             ocr_mode: crate::OcrMode::Force,
             output_format: OutputFormat::Plain,
@@ -234,7 +232,8 @@ mod handoff {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let content = rotated_landscape_pdf(0);
         let selection = LayoutPageSelection::new(vec![1]);
         let result = TEST_SELECTED_PAGE_DETECTIONS
@@ -255,10 +254,9 @@ mod handoff {
                 )),
             )
             .await;
-        crate::plugins::unregister_ocr_backend(&backend_name).unwrap();
 
-        let (_, tables, _, document, ..) = result.expect("layout OCR must succeed");
-        (tables, document.expect("layout OCR must assemble a document"))
+        let read = result.expect("layout OCR must succeed");
+        (read.tables, read.document.expect("layout OCR must assemble a document"))
     }
 
     #[test]

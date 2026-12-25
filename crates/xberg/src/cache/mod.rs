@@ -9,8 +9,12 @@ mod namespace;
 mod utilities;
 pub(crate) mod version;
 
+#[cfg(feature = "ocr")]
+pub(crate) use cleanup::cleanup_if_due;
 pub use cleanup::{clear_cache_directory, get_cache_metadata};
 pub use core::{CacheStats, GenericCache};
+pub(crate) use namespace::validate_namespace;
+pub use version::cache_version_tag;
 
 /// Resolve the xberg cache base directory, the parent of every per-module cache.
 ///
@@ -41,7 +45,7 @@ pub(crate) use utilities::{fast_hash, generate_cache_key, validate_cache_key};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cleanup::cleanup_cache;
+    use cleanup::{cleanup_cache, smart_cleanup_cache};
     use std::fs::File;
     use std::sync::Arc;
     use tempfile::tempdir;
@@ -85,16 +89,105 @@ mod tests {
     #[test]
     fn test_cache_metadata() {
         let temp_dir = tempdir().unwrap();
-        let cache_dir = temp_dir.path().to_str().unwrap();
+        let extraction = temp_dir.path().join("extraction");
+        std::fs::create_dir(&extraction).unwrap();
 
-        let file1 = temp_dir.path().join("test1.msgpack");
-        let file2 = temp_dir.path().join("test2.msgpack");
-        File::create(&file1).unwrap();
-        File::create(&file2).unwrap();
+        File::create(extraction.join("test1.msgpack")).unwrap();
+        File::create(extraction.join("test2.msgpack")).unwrap();
 
-        let stats = get_cache_metadata(cache_dir).unwrap();
+        let stats = get_cache_metadata(temp_dir.path()).unwrap();
         assert_eq!(stats.total_files, 2);
         assert!(stats.available_space_mb > 0.0);
+    }
+
+    #[test]
+    fn stats_and_clear_should_cover_the_result_caches_and_leave_models_alone() {
+        let base = tempdir().unwrap();
+        let write = |relative: &str| {
+            let path = base.path().join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"data").unwrap();
+            path
+        };
+        let removed = [
+            write("extraction/a.msgpack"),
+            write("extraction/a.meta"),
+            write("extraction/ns/b.msgpack"),
+            write("extraction/ns/b.meta"),
+            write("ocr/c.msgpack"),
+        ];
+        let model = write("tessdata/fast/eng.traineddata");
+        let foreign = write("layout/model.msgpack");
+
+        assert_eq!(get_cache_metadata(base.path()).unwrap().total_files, 3);
+        assert_eq!(clear_cache_directory(base.path()).unwrap().0, 3);
+
+        for path in &removed {
+            assert!(!path.exists(), "{} survived the clear", path.display());
+        }
+        assert!(model.exists());
+        assert!(foreign.exists());
+        assert_eq!(get_cache_metadata(base.path()).unwrap().total_files, 0);
+    }
+
+    fn write_aged(path: &std::path::Path, len: usize, age_secs: u64) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![0u8; len]).unwrap();
+        let modified = std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs);
+        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(modified)).unwrap();
+    }
+
+    #[test]
+    fn cleanup_should_evict_the_oldest_namespaced_entries_with_their_sidecars() {
+        let temp_dir = tempdir().unwrap();
+        let namespace = temp_dir.path().join("t1");
+        for (name, age_secs) in [("oldest", 300), ("middle", 200), ("newest", 100)] {
+            write_aged(&namespace.join(format!("{name}.msgpack")), 1000, age_secs);
+            write_aged(&namespace.join(format!("{name}.meta")), 24, age_secs);
+        }
+
+        let two_entries_mb = 2000.0 / (1024.0 * 1024.0);
+        let (removed, _) = smart_cleanup_cache(temp_dir.path(), 30.0, two_entries_mb, 0.0).unwrap();
+
+        assert_eq!(removed, 2);
+        let mut left: Vec<_> = std::fs::read_dir(&namespace)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["newest.meta", "newest.msgpack"]);
+    }
+
+    #[test]
+    fn cleanup_should_remove_abandoned_files_and_empty_namespaces() {
+        let temp_dir = tempdir().unwrap();
+        let root = temp_dir.path();
+        let old_temp = root.join(".a.msgpack.1.0.tmp");
+        let fresh_temp = root.join(".b.msgpack.1.1.tmp");
+        let old_orphan = root.join("gone/c.meta");
+        let kept = root.join("kept/d.msgpack");
+        write_aged(&old_temp, 1, 7200);
+        write_aged(&fresh_temp, 1, 0);
+        write_aged(&old_orphan, 24, 7200);
+        write_aged(&kept, 1, 7200);
+
+        let (removed, _) = smart_cleanup_cache(root, 30.0, 500.0, 0.0).unwrap();
+
+        assert_eq!(removed, 0);
+        assert!(!old_temp.exists());
+        assert!(fresh_temp.exists());
+        assert!(!root.join("gone").exists());
+        assert!(kept.exists());
+    }
+
+    #[test]
+    fn writing_an_entry_should_recreate_a_directory_that_was_removed() {
+        let temp_dir = tempdir().unwrap();
+        let path = temp_dir.path().join("t1/entry.msgpack");
+
+        super::core::write_entry(&path, b"payload").unwrap();
+
+        assert_eq!(std::fs::read(&path).unwrap(), b"payload");
     }
 
     #[test]
@@ -102,14 +195,12 @@ mod tests {
         use std::io::Write;
 
         let temp_dir = tempdir().unwrap();
-        let cache_dir = temp_dir.path().to_str().unwrap();
-
         let file1 = temp_dir.path().join("old.msgpack");
         let mut f = File::create(&file1).unwrap();
         f.write_all(b"test data for cleanup").unwrap();
         drop(f);
 
-        let (removed_count, _) = cleanup_cache(cache_dir, 1000.0, 0.000001, 0.8).unwrap();
+        let (removed_count, _) = cleanup_cache(temp_dir.path(), 1000.0, 0.000001, 0.8).unwrap();
         assert_eq!(removed_count, 1);
         assert!(!file1.exists());
     }
@@ -746,22 +837,9 @@ mod tests {
 
         static INSTALLED: std::sync::Once = std::sync::Once::new();
         INSTALLED.call_once(|| {
-            // Prefer the pdf-render capture subscriber when it is available. It is itself a
-            // bare `Registry` that neither filters nor caps the level, so it closes the
-            // subscriber-less-thread hole exactly as `AlwaysInterested` does — while ALSO
-            // satisfying `layout_runner`'s glyph-drop test, which asserts the capture is armed.
-            // Both mechanisms compete for the single process-global dispatcher slot, and
-            // whichever test ran first used to win; installing the capturing one satisfies both
-            // instead of trading one red test for the other.
-            #[cfg(feature = "pdf")]
-            let installed = crate::pdf::render::install_pdf_render_diagnostics();
-            #[cfg(not(feature = "pdf"))]
-            let installed = false;
             // An error means some other test already installed a global default. That is
             // fine — any global default at all closes the subscriber-less-thread hole.
-            if !installed {
-                let _ = tracing::subscriber::set_global_default(AlwaysInterested);
-            }
+            let _ = tracing::subscriber::set_global_default(AlwaysInterested);
             // Callsites reached before this point are still cached from whatever answered
             // then; re-evaluate them now that a permissive global default exists. Safe to
             // call here because this thread now resolves to that global default.

@@ -71,10 +71,10 @@ impl GlyphDropTally {
     ///
     /// Whether to emit is the caller's call: the rasterizer owns a
     /// page-scoped latch, so this module holds no reporting state of its own.
-    pub(crate) fn warning(&self, font_name: &str) -> Option<crate::extractors::warnings::Warning> {
+    pub(crate) fn warning(&self, font_name: &str) -> Option<crate::diagnostics::warnings::Warning> {
         let (reason, char_code, gid) = self.first?;
-        Some(crate::extractors::warnings::Warning {
-            category: crate::extractors::warnings::WarningCategory::GlyphDropped,
+        Some(crate::diagnostics::warnings::Warning {
+            category: crate::diagnostics::warnings::WarningCategory::GlyphDropped,
             page: None,
             message: format!(
                 "font '{font_name}' painted nothing for {} glyph(s) while advancing the cursor; \
@@ -91,10 +91,10 @@ impl GlyphDropTally {
     /// Only callers that actually render from the decoded string may build
     /// this; the CID-direct and CJK-substitution paths paint from the raw
     /// codes, and a decode miss says nothing about what they draw.
-    pub(crate) fn warning_omitted(&self, font_name: &str) -> Option<crate::extractors::warnings::Warning> {
+    pub(crate) fn warning_omitted(&self, font_name: &str) -> Option<crate::diagnostics::warnings::Warning> {
         let (reason, char_code, _) = self.first?;
-        Some(crate::extractors::warnings::Warning {
-            category: crate::extractors::warnings::WarningCategory::GlyphDropped,
+        Some(crate::diagnostics::warnings::Warning {
+            category: crate::diagnostics::warnings::WarningCategory::GlyphDropped,
             page: None,
             message: format!(
                 "font '{font_name}' omitted {} glyph(s) from fallback shaping ({reason}); \
@@ -845,8 +845,8 @@ fn decode_generic_type0_bytes(
 /// purely to keep that function within the repository's line-length
 /// guideline; behavior is unchanged. ~keep
 fn decode_latin1_fallback(bytes: &[u8]) -> String {
-    crate::extractors::recovery_tally::record(|counts| {
-        counts.charge(&crate::extractors::recovery_tally::RecoverySnapshot {
+    crate::diagnostics::recovery_tally::record(|counts| {
+        counts.charge(&crate::diagnostics::recovery_tally::RecoverySnapshot {
             missing_font_decodes: 1,
             missing_font_bytes: bytes.len() as u64,
             ..Default::default()

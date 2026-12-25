@@ -1,0 +1,87 @@
+{
+	"id": "format_vcf",
+	"category": "format_specific",
+	"description": "vCard extraction from bytes",
+	"docs": {
+		"topic": "format_specific",
+		"title": "vCard extraction from bytes",
+		"description": "vCard extraction from bytes",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"format_specific",
+		"vcf",
+		"text_extraction"
+	],
+	"call": "extract",
+	"input": {
+		"kind": "bytes",
+		"bytes": [
+			66,
+			69,
+			71,
+			73,
+			78,
+			58,
+			86,
+			67,
+			65,
+			82,
+			68,
+			13,
+			10,
+			86,
+			69,
+			82,
+			83,
+			73,
+			79,
+			78,
+			58,
+			52,
+			46,
+			48,
+			13,
+			10,
+			70,
+			78,
+			58,
+			74,
+			97,
+			110,
+			101,
+			32,
+			69,
+			120,
+			97,
+			109,
+			112,
+			108,
+			101,
+			13,
+			10,
+			69,
+			78,
+			68,
+			58,
+			86,
+			67,
+			65,
+			82,
+			68,
+			13,
+			10
+		],
+		"mime_type": "text/vcard"
+	},
+	"assertions": [
+		{
+			"type": "not_error"
+		},
+		{
+			"type": "contains",
+			"field": "results[0].content",
+			"value": "FN: Jane Example"
+		}
+	]
+}

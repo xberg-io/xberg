@@ -38,8 +38,8 @@ before either becomes a default.
 
 | Cargo feature | Adapter | Selection |
 | ------------- | ------- | --------- |
-| `classification-onnx` (`classification-onnx-types` for the DTOs alone) | Zero-shot NLI classification (`xberg::local_classification`) | `LocalNliModel::staged(id, LocalClassificationPrecision::Quantized)`; the pinned fp32 NLI graph exceeds the adapter's size cap, while aarch64 selects `model_qint8_arm64.onnx` and x86_64 `model_quint8_avx2.onnx`. Caller labels are zero-shot only; a trained taxonomy is a separate, currently unstaged candidate. |
-| `captioning-onnx` (`captioning-onnx-types` for the DTOs alone) | SmolVLM and Florence-2 image captioning (`xberg::local_captioning`) | `LocalCaptioningModel::staged(id, LocalCaptioningPrecision)` then `LocalImageCaptioner::stage`/`prepare`. Both fp32 and int8 graph sets are pinned; nothing is downloaded by `prepare` or `caption`. SmolVLM follows the pinned Idefics3 `do_image_splitting` path: resize to `size`, split into `max_image_size` tiles with `<row_N_col_M>` tags in row-major order, then the squashed global frame, with the tile count and image-token total bounded. Decoding is greedy. Florence-2 files are pinned and its descriptor is validated, but the adapter refuses it explicitly: its encoder-decoder, task-token and per-task post-processing pipeline is not implemented. Its pinned graphs (both quantizations) do load and run on the bundled ONNX Runtime 1.31.0; the earlier merged-decoder failure does not reproduce. |
+| `classification-onnx` (`classification-onnx-types` for the DTOs alone) | Zero-shot NLI classification (`xberg::classification::local`) | `LocalNliModel::staged(id, LocalClassificationPrecision::Quantized)`; the pinned fp32 NLI graph exceeds the adapter's size cap, while aarch64 selects `model_qint8_arm64.onnx` and x86_64 `model_quint8_avx2.onnx`. Caller labels are zero-shot only; a trained taxonomy is a separate, currently unstaged candidate. |
+| `captioning-onnx` (`captioning-onnx-types` for the DTOs alone) | SmolVLM and Florence-2 image captioning (`xberg::captioning::local`) | `LocalCaptioningModel::staged(id, LocalCaptioningPrecision)` then `LocalImageCaptioner::stage`/`prepare`. Both fp32 and int8 graph sets are pinned; nothing is downloaded by `prepare` or `caption`. SmolVLM follows the pinned Idefics3 `do_image_splitting` path: resize to `size`, split into `max_image_size` tiles with `<row_N_col_M>` tags in row-major order, then the squashed global frame, with the tile count and image-token total bounded. Decoding is greedy. Florence-2 files are pinned and its descriptor is validated, but the adapter refuses it explicitly: its encoder-decoder, task-token and per-task post-processing pipeline is not implemented. Its pinned graphs (both quantizations) do load and run on the bundled ONNX Runtime 1.31.0; the earlier merged-decoder failure does not reproduce. |
 
 Both adapters expose their outline through the CLI when built with the matching feature:
 `xberg cache warm --captioning-model <id>` / `--classification-model <id>` stakes and
@@ -78,10 +78,27 @@ cache or running inference.
 You can point the reranker and embedding `Custom` presets at any compatible
 ONNX repository on the Hub; see the [reranking](/guides/reranking/) guide.
 
+## Model manifest
+
+`xberg cache manifest`, `GET /admin/cache/manifest` and the MCP resource `xberg://models` list the pinned files of the model
+families compiled into the build. Each entry has `family`, `repo`, `revision`, `relative_path` (relative to the
+repository), `sha256`, `size_bytes` and `source_url`.
+
+| `family` | Files |
+| -------- | ----- |
+| `paddle_ocr`, `layout`, `formula_recognition`, `tessdata`, `gliner` | OCR, layout, table, formula and NER models |
+| `embedding`, `reranker`, `sparse_embedding`, `late_interaction` | Every file of the built-in presets |
+| `whisper` | Every file of the five Whisper sizes |
+| `candle_ocr` | The pinned TrOCR, PaddleOCR-VL, GLM-OCR and DeepSeek-OCR releases |
+| `local_classification`, `local_captioning` | Every file of the experimental candidate models, in all precisions |
+
+Models you name yourself (a `Custom` preset or a custom `model_id`) are not pinned and are not listed. Set
+`verify_hash` in the transcription configuration to check Whisper files against these hashes when they are loaded.
+
 ## Offline and air-gapped use
 
 Warm one directory on a machine with network access, copy it to the target host, and run with the
-same environment plus `HF_HUB_OFFLINE=1`.
+same environment plus `XBERG_OFFLINE=1`.
 
 ```bash title="Terminal"
 # On a connected host: one root for both cache layouts
@@ -92,14 +109,15 @@ xberg cache warm --all-table-models   # add --all-embeddings, --ner, --all-gramm
 # On the offline host: the same variables, plus offline mode
 export XBERG_CACHE_DIR=/srv/xberg-cache
 export HF_HUB_CACHE=/srv/xberg-cache/huggingface
-export HF_HUB_OFFLINE=1
+export XBERG_OFFLINE=1
 xberg doctor        # reports each capability as available, cached or missing
-xberg serve --host 0.0.0.0 --port 8000
+XBERG_API_TOKEN="$(openssl rand -hex 32)" xberg serve --host 0.0.0.0 --port 8000
 ```
 
-`HF_HUB_OFFLINE=1` (or `HUGGINGFACE_HUB_OFFLINE=1`) makes every Hub lookup local-only, so a missing
-model fails immediately with an `offline mode is enabled` error instead of retrying the network. Only
-warm on the connected host: `cache warm` obeys the same flag and cannot download.
+`XBERG_OFFLINE=1` (or `HF_HUB_OFFLINE=1`, or `HUGGINGFACE_HUB_OFFLINE=1`) stops model downloads,
+including Tesseract language data and the formula-recognition weights: cached files are used, and a
+missing model fails immediately with an `offline mode is enabled` error instead of retrying the
+network. Only warm on the connected host: `cache warm` obeys the same flags and cannot download.
 
 `XBERG_CACHE_DIR` is read by `cache warm`, `serve`, `extract`, the MCP server and `doctor` alike, so
 one value keeps them on the same models. `--cache-dir` on `cache warm` overrides it for warming only;

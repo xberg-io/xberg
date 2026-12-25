@@ -32,19 +32,30 @@
 //! promise. Types owned by other crates are not covered, whether re-exported here or carried in an
 //! error variant.
 //!
+//! - `models`: every public item
 //! - `structured`: every public item (rasterize, chunk, schema, finalize, citations, prompts)
+//! - `cache`: `cache_version_tag`
+//! - `configure_runtime`
 //! - `engine`: `Engine`, `EngineBuilder`, and in `engine::seams` the `CacheBackend`,
-//!   `ProgressSink` and `LlmClient` traits, their in-crate implementations and `ProgressEvent`
+//!   `ProgressSink` and `LlmClient` traits, their in-crate implementations, `CacheKey`,
+//!   `ProgressEvent` and the
+//!   `LlmClient` request and response types `ChatRequest`, `ChatPart`, `ChatResponseFormat`,
+//!   `ChatResponse`, `EmbedRequest`, `EmbedResponse`, `RerankRequest` and `RerankResponse`
 //! - `core::config`: the configuration types it exports; in `core::config::layout`,
 //!   `FormulaModel` and `TableOverlapPreference`
+//! - `core::config::policy`: every public item
 //! - `chunking`: `chunk_text`, `ChunkingResult`, `TokenizerSource`, `try_count_tokens`
-//! - `embeddings`: `EMBEDDING_PRESETS`, `EmbeddingBackend`, `warm_model`
+//! - `embeddings`: `EMBEDDING_PRESETS`, `EmbeddingBackend`, `warm_embedding_config`, `embed_texts`
+//! - `reranking`: `rerank`; `sparse_embeddings`: `embed_sparse`; `late_interaction`:
+//!   `embed_multi_vector`
 //! - `embeddings`, `reranking`, `sparse_embeddings`, `late_interaction`: `set_engine_cache_limit`
 //! - `text::ner`: `manifest`, `known_models`, `default_model_name`, `download_model`,
-//!   `get_or_init_backend`, `GlinerManifestEntry`, `GLINER_MODELS_REPO`, `GLINER_MODELS_REVISION`
-//! - `text::classification`: `classify_text`, `classify_chunks_owned`,
-//!   `prepare_text_classification`, `prepare_text_classification_with_abstention`,
-//!   `PreparedTextClassification`
+//!   `get_or_init_backend`, `GLINER_MODELS_REPO`, `GLINER_MODELS_REVISION`
+//! - `classification::llm`: `classify_text`, `classify_chunks_owned`, `classify_chunk_texts`,
+//!   `ChunkTextClassifications`, `prepare_text_classification`,
+//!   `prepare_text_classification_with_abstention`, `PreparedTextClassification`
+//! - `classification::local`: `LocalClassificationConfig`
+//! - `captioning`: `caption_image_with_usage`; `captioning::local`: `LocalCaptioningConfig`
 //! - `text::redaction`: `redact_with_entities`
 //! - `text::summarization::textrank`: `summarize`
 //! - `keywords`: `extract_keywords`
@@ -55,15 +66,22 @@
 //!   `DeepseekOcrBackendOptions`, and the types of their fields: `CandleDevicePreference`,
 //!   `CandleTrocrVariant`, `PaddleOcrVlTaskKind`, `GlmOcrTaskKind`, `GlmOcrLayoutMode`,
 //!   `CandleDeepseekOcrDtype`
+//! - `diff`: `compare`
+//! - `service::cache_admin`: `warm`, `WarmOptions`, `WarmReport`, `WarmedModel`, `WarmStatus`,
+//!   `WarmError`, `PaddleOcrDir`, `FormulaWarm`, `LayoutWarm`, `LayoutSet`
+//! - `service::remote`: `is_remote_uri`
 //! - `ort_discovery`: `parse_execution_provider_override`
+//! - `plugins`: `PluginSet`
+//! - `plugins::registry`: `get_ocr_backend_registry`, `OcrBackendRegistry`
 //! - `llm`: `structured::complete_with_json_schema`, `vlm_ocr::VlmOcrBackend`
 //! - `extractors`: `CodeExtractor`
+//! - `types::internal`: `InternalDocument`, `InternalElement`, `ElementKind`
 //!
 //! # Features
 //!
 //! - Fast parallel processing with async/await
 //! - Priority-based extractor selection
-//! - Comprehensive MIME type detection (152 file extensions)
+//! - Comprehensive MIME type detection (165 file extensions)
 //! - Configurable caching and quality processing
 //! - Cross-language plugin support (Python, Node.js planned)
 
@@ -137,6 +155,7 @@ mod fork_safety;
 pub mod model_cache;
 pub mod plugins;
 pub mod rendering;
+mod retrieval;
 pub mod telemetry;
 // `otel` declares tracing-opentelemetry for the embedder to install as its tracing layer, and
 // opentelemetry_sdk for the #332 telemetry test (a dev-dependency would build it for every test
@@ -173,9 +192,8 @@ pub mod utils;
 pub(crate) mod script_run;
 
 #[cfg(any(feature = "ocr", feature = "pdf", paddle_ocr))]
-pub mod table_core;
+pub(crate) mod table_core;
 
-#[cfg(feature = "tower-service")]
 pub mod service;
 
 #[cfg(feature = "api")]
@@ -183,6 +201,8 @@ pub mod api;
 
 #[cfg(feature = "mcp")]
 pub mod mcp;
+
+pub mod models;
 
 #[cfg(all(test, any(feature = "api", feature = "mcp")))]
 mod batch_layout_probe;
@@ -208,7 +228,21 @@ pub(crate) mod onnx;
 
 /// Shared session pools and ORT initializer sharing, for every pooled ORT engine.
 #[cfg(any(feature = "onnx-runtime", feature = "transcription"))]
+#[cfg_attr(
+    not(any(onnx_retrieval, feature = "transcription")),
+    allow(dead_code, reason = "other ORT engines use only a part of it")
+)]
 pub(crate) mod ort_pool;
+
+#[cfg(all(
+    ort_session_providers,
+    any(
+        feature = "layout-detection",
+        feature = "transcription",
+        all(inference_ort, any(layout_detection, auto_rotate))
+    )
+))]
+pub(crate) mod ort_session;
 
 // ~keep Feature-independent: the options are a plain DTO with no ORT dependency, and a
 // binding gate on a cfg its own crate cannot observe (the `paddle_ocr` build-script cfg)
@@ -246,6 +280,16 @@ pub mod late_interaction;
 ))]
 mod engine_cache;
 
+/// The time limit of a retrieval call.
+#[cfg(any(
+    feature = "embeddings",
+    feature = "static-embeddings",
+    feature = "reranker",
+    feature = "sparse-embeddings",
+    feature = "late-interaction"
+))]
+mod deadline;
+
 // `layout-detection` renders PDF pages itself and needs `image::dpi` to honour a configured
 // render DPI (#1577); it does not imply `ocr-pipeline`, so the module gate has to cover both or
 // `pdf + layout-detection` fails to compile. The submodules that genuinely need the OCR
@@ -270,19 +314,13 @@ pub mod stopwords;
 #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
 pub mod keywords;
 
-#[cfg(feature = "enrichment")]
-pub mod enrichment;
-
 #[cfg(feature = "heuristics")]
 pub mod heuristics;
 
 #[cfg(feature = "heuristics")]
 pub use heuristics::{
-    BoundaryReason, ChunkInfo, ChunkPlan, ChunkingDecision, ChunkingReason, ConfidenceSignals, ConfidenceWeights,
-    DocumentBoundary, DocumentMetadata, ExtractionConfidence, HeuristicsConfig, HeuristicsError, MultidocInput,
-    MultidocThresholds, NoChunkingReason, PageRange, PageSignals, SchemaCompliance, StructuredCallMode,
-    StructuredInput, StructuredThresholds, UserChunkConfig, analyze_document, analyze_with_user_chunks,
-    boundaries_from_extraction_result, calculate_chunk_plan, calculate_plan_from_overrides, check_format_limits,
+    BoundaryReason, ConfidenceSignals, ConfidenceWeights, DocumentBoundary, MultidocInput, MultidocThresholds,
+    PageSignals, StructuredCallMode, StructuredInput, StructuredThresholds, boundaries_from_extraction_result,
     choose_call_mode, detect_boundaries, score_confidence,
 };
 
@@ -291,9 +329,6 @@ pub use heuristics::{
 // behind `heuristics`. The file gates itself. ~keep
 pub mod structured;
 
-#[cfg(feature = "presets")]
-pub mod presets;
-
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 pub mod ocr;
 
@@ -301,9 +336,17 @@ pub mod ocr;
 /// OCR-consuming feature domain. Deliberately ungated — see the module docs.
 pub(crate) mod ocr_metadata_keys;
 
+/// Typed access to the raster size and segmentation mode an OCR read publishes. Ungated with the
+/// key names it reads.
+pub(crate) mod ocr_receipt;
+
 /// hOCR element attribute keys shared across feature domains. Deliberately
 /// ungated so non-`ocr` builds can read keys the parser writes.
 pub(crate) mod hocr_attributes;
+
+/// The OCR language table every backend reads. Ungated, so that configuration validation gives the
+/// same answer in every build.
+pub(crate) mod ocr_language;
 
 pub mod doctor;
 
@@ -368,7 +411,6 @@ pub mod pdf;
 #[cfg(feature = "transcription")]
 pub mod transcription;
 
-#[cfg(feature = "captioning")]
 pub mod captioning;
 
 /// Pinned inventory of experimental candidate models staged on owned Hugging Face repositories.
@@ -380,37 +422,60 @@ pub mod captioning;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod candidate_models;
 
-/// Experimental Rust-only CPU natural-language-inference classification with caller-pinned artifacts.
-#[cfg(feature = "classification-onnx-types")]
-pub mod local_classification;
+#[cfg(any(feature = "captioning-onnx", feature = "classification-onnx"))]
+mod local_control;
 
-/// Experimental Rust-only CPU image captioning with caller-pinned artifacts.
-#[cfg(feature = "captioning-onnx-types")]
-pub mod local_captioning;
+// No `#[cfg]` here or on `captioning`: alef applies a root module's gate to every item whose path
+// contains `::classification::` or `::captioning::`, which would put the config and result types of
+// the bindings behind it. Each file gates itself. ~keep
+pub mod classification;
 
-// Rust only: the type is `alef(skip)`, and alef does not follow a `crate::` re-export. ~keep
-pub use crate::cancellation::CancellationToken;
-pub use error::{Result, XbergError};
-pub use types::*;
+// Rust only: both types are `alef(skip)`, and alef does not follow a `crate::` re-export. ~keep
+pub use crate::cancellation::{CancellationToken, ExtractOptions};
+pub use error::{ErrorKind, FailureKind, Result, XbergError};
+pub use types::{
+    AnnotationKind, AnnotationPoint, ArchiveEntry, ArchiveMetadata, AudioMetadata, BibtexMetadata, BoundingBox,
+    CellChange, Chunk, ChunkMetadata, ChunkType, CitationMetadata, ClassificationLabel, CodeChunkInfo,
+    CodeDataAttribute, CodeDataNode, CodeDataNodeKind, CodeMetadata, ContentLayer, ContributorRole, CoordinateOrigin,
+    CoordinateUnit, CsvMetadata, DbfFieldInfo, DbfMetadata, DiffLine, DocumentCounts, DocumentNode,
+    DocumentRelationship, DocumentRevision, DocumentStructure, DocumentSummary, DocxMetadata, DxfMetadata, Element,
+    ElementMetadata, ElementType, EmailAttachment, EmailExtractionResult, EmailMetadata, Entity, EntityCategory,
+    EpubMetadata, ExcelMetadata, ExcelSheet, ExcelWorkbook, ExtractedDocument, ExtractedImage, ExtractedUri,
+    ExtractionMethod, FictionBookMetadata, FormFieldType, FormatMetadata, Formula, GeoJsonGeometryTypes,
+    GeoJsonMetadata, GeoTiffBounds, GeoTiffMetadata, GmlMetadata, GpxMetadata, GridCell, HeaderMetadata,
+    HeadingContext, HeadingLevel, HierarchicalBlock, HierarchicalBoundingBox, HtmlMetadata, IfcMetadata, IgesMetadata,
+    ImageDimensions, ImageDpi, ImageDpiConfig, ImageKind, ImageMetadata, ImageMetadataType, ImagePreprocessingConfig,
+    ImagePreprocessingMetadata, ImageType, JatsMetadata, KeyValueAttribute, LanguageConfidence, LayoutRegion,
+    LinkMetadata, LinkType, LlmUsage, MarkdownCodeBlock, MarkdownLink, MeasureData, Metadata, NodeContent, NodeId,
+    NodeIndex, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrElementConfig, OcrElementLevel, OcrExtractionResult,
+    OcrMetadata, OcrPageCoordinateFrame, OcrPageFailure, OcrPoint, OcrRotation, OcrTable, OcrTableBoundingBox,
+    PageBoundary, PageClassification, PageContent, PageDimensions, PageGeometry, PageHierarchy, PageInfo,
+    PageOcrConfidence, PageSpan, PageStructure, PageUnitType, PageViewport, PdfAnnotation, PdfAnnotationType,
+    PdfFormField, PdfMetadata, PdfPageCoordinateFrame, PiiCategory, PixelDimensions, PlanRegion, PptxMetadata,
+    ProcessingWarning, PropertyChange, PstMetadata, QrBoundingBox, QrCode, RedactionFinding, RedactionReport,
+    RedactionStrategy, RegionKind, RelationshipKind, ResultFormat, RevisionAnchor, RevisionDelta, RevisionKind,
+    ShapefileAttributes, ShapefileBounds, ShapefileCrs, ShapefileField, ShapefileGeometry, ShapefileLayer,
+    ShapefileMetadata, SourceInfo, StructuredData, StructuredDataType, SummaryStrategy, Table, TableCellAnnotation,
+    TableCellStyle, TableGrid, TesseractConfig, TesseractOutputFormat, TextAnnotation, TextDirection, TextMetadata,
+    Translation, UriKind, VectorColor, VectorDashPattern, VectorLineCap, VectorLineJoin, VectorPath, VectorPoint,
+    VectorSegment, VectorStroke, VectorSubpath, XmlMetadata, YearRange, table_to_markdown,
+};
 
 // root (`#[frb(mirror(CoreProperties))]` → `xberg::CoreProperties`).
-#[cfg(feature = "office")]
-pub use extraction::office_metadata::{CoreProperties, DocxAppProperties};
+pub use types::office_properties::{CoreProperties, DocxAppProperties};
 
 #[cfg(feature = "redaction")]
 pub use core::extract::extract_with_external_redaction;
 #[cfg(feature = "redaction")]
-pub use core::extract::extract_with_external_redaction_and_call_options;
+pub use core::extract::extract_with_external_redaction_with_options;
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 pub use core::extract::extract_with_layout_pages;
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-pub use core::extract::extract_with_layout_pages_and_call_options;
+pub use core::extract::extract_with_layout_pages_with_options;
 #[cfg(feature = "url-ingestion")]
 pub use core::extract::map_url;
 pub use core::extract::{
-    extract, extract_batch, extract_batch_with_input_options, extract_batch_with_input_options_and_call_options,
-    extract_batch_with_input_options_json, extract_batch_with_input_options_json_and_call_options,
-    extract_batch_with_options, extract_with_input_options, extract_with_input_options_and_call_options,
+    extract, extract_batch, extract_batch_json, extract_batch_json_with_options, extract_batch_with_options,
     extract_with_options,
 };
 #[cfg(feature = "pdf")]
@@ -420,24 +485,25 @@ pub use extraction::plan_geometry::write::{PolygonAnnotationInput, PolygonAnnota
 #[cfg(feature = "redaction")]
 pub use text::redaction::redact_external;
 
+pub use core::config::EmbedRole;
+pub use core::config::concurrency::configure_runtime;
 pub use core::config::{
     AccelerationConfig, BedrockConfig, CallMode, CaptionAltTextMode, CaptioningConfig, ChunkClassificationConfig,
     ChunkClassificationDefinition, ChunkSizing, ChunkerType, ChunkingConfig, ConcurrencyConfig, ContentFilterConfig,
     CredentialProviderConfig, CsvConfig, EmailConfig, EmbeddingConfig, EmbeddingModelType, ExecutionProviderType,
-    ExternalRedactionFinding, ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionConfig,
-    ExtractionErrorItem, ExtractionResult, ExtractionSummary, FileExtractionConfig, GeoJsonExtractionConfig,
+    ExternalRedactionFinding, ExtractInput, ExtractInputKind, ExtractionConfig, ExtractionErrorItem,
+    ExtractionErrorType, ExtractionResult, ExtractionSummary, FileExtractionConfig, GeoJsonExtractionConfig,
     ImageClassificationConfig, ImageExtractionConfig, JupyterCellRendering, LanguageDetectionConfig, LlmBudgetConfig,
     LlmCacheConfig, LlmConfig, LlmProviderConfig, LlmRateLimitConfig, MergeMode, MimeDetectionPolicy, NerBackendKind,
     NerConfig, OcrConfig, OutputFormat, PageClassificationConfig, PageConfig, PostProcessorConfig, RedactionConfig,
-    RedactionOffsetEncoding, RedactionPattern, RedactionTerm, RenderAdmissionDecision, RenderAdmissionHook,
-    RenderAdmissionRequest, RerankerConfig, RerankerHead, RerankerModelType, SpreadsheetConfig,
+    RedactionOffsetEncoding, RedactionPattern, RedactionTerm, ReductionLevel, RenderAdmissionDecision,
+    RenderAdmissionHook, RenderAdmissionRequest, RerankerConfig, RerankerHead, RerankerModelType, SpreadsheetConfig,
     StructuredExtractionConfig, SummarizationConfig, TableChunkingMode, TessdataBytes, TessdataModel,
     TextLayerImagePolicy, TokenReductionOptions, TranslationConfig, UrlExtractionConfig, UrlExtractionMode,
 };
 pub use core::config::{
     LateInteractionConfig, LateInteractionModelType, SparseEmbeddingConfig, SparseEmbeddingModelType,
 };
-#[cfg(feature = "transcription-types")]
 pub use core::config::{TranscriptionConfig, WhisperModel};
 #[cfg(any(feature = "url-ingestion", feature = "url-config-types"))]
 pub use crawlberg::{
@@ -448,14 +514,8 @@ pub use crawlberg::{
 pub use crawlberg::{MapResult, SitemapUrl};
 pub use extractors::security::SecurityLimits;
 
-#[cfg(feature = "presets")]
-pub use presets::{
-    LoadError, MetaSchema, Preset, PresetCategory, PresetSample, PresetSummary, Registry, ResolveError, ResolvedPreset,
-    resolve,
-};
-
-#[cfg(feature = "quality")]
-pub use text::{ReductionLevel, TokenReductionConfig};
+#[cfg_attr(alef, alef(skip))]
+pub use retrieval::rrf_fuse;
 
 #[cfg(all(
     feature = "ner-llm",
@@ -477,7 +537,7 @@ pub use text::ner::detect_entities;
 
 #[cfg(feature = "classification")]
 #[cfg_attr(alef, alef(skip))]
-pub use text::classification::classify_document;
+pub use classification::llm::classify_document;
 
 #[cfg(feature = "redaction")]
 pub use text::redaction::strategy::TokenCounter;
@@ -485,10 +545,8 @@ pub use text::redaction::strategy::TokenCounter;
 #[cfg(feature = "api-types")]
 pub use core::server_config::ServerConfig;
 
-#[cfg(feature = "pdf")]
 pub use core::config::{HierarchyConfig, PdfBackend, PdfConfig};
 
-#[cfg(feature = "html")]
 pub use core::config::{HtmlOutputConfig, HtmlTheme};
 // `ExtractionConfig::html_options` and `FileConfig::html_options` are public fields of this
 // external type, so callers already have to name it; without this re-export they must take a
@@ -497,23 +555,25 @@ pub use core::config::{HtmlOutputConfig, HtmlTheme};
 // `xberg::ConversionOptions`, which is the same path every sibling config type uses. ~keep
 #[cfg(feature = "html")]
 pub use html_to_markdown_rs::ConversionOptions;
-#[cfg(feature = "html")]
-pub use rendering::StyledHtmlRenderer;
 
 pub use paddle_ocr::{ModelPaths, PaddleInferenceBackend, PaddleLanguage, PaddleOcrConfig};
 
 #[cfg(paddle_ocr)]
-pub use paddle_ocr::{ModelCacheStats, ModelManager, ModelManifestEntry, PaddleOcrBackend};
+pub use paddle_ocr::{ModelCacheStats, ModelManager, PaddleOcrBackend};
 
-/// The layout model manager's local manifest-entry mirror, promoted to the
-/// same public name the paddle build re-exports, so `manifest()` surfaces
-/// stay public in every feature combination.
-#[cfg(all(feature = "layout-detection", not(paddle_ocr)))]
-pub use layout::model_manager::ModelManifestEntry;
+#[cfg_attr(alef, alef(skip))]
+pub use models::{ModelFamily, ModelManifestEntry};
 
 pub use cache::CacheStats;
 
-#[cfg(feature = "layout-types")]
+pub use types::confidence::{ExtractionConfidence, SchemaCompliance};
+pub use types::keywords::{Keyword, KeywordAlgorithm};
+
+pub use types::ranking::{
+    LateInteractionMatch, LateInteractionPreset, MultiVectorEmbedding, RerankedDocument, SparseEmbedding,
+    SparseEmbeddingPreset,
+};
+
 pub use core::config::{LayoutDetectionConfig, LayoutDetectionModel, LayoutStrategy, TableModel};
 
 #[cfg(feature = "layout-types")]
@@ -531,14 +591,7 @@ pub use core::config::{OcrMode, OcrPipelineConfig, OcrPipelineStage, OcrQualityT
 #[cfg(feature = "auto-rotate-types")]
 pub use doc_orientation::OrientationResult;
 
-#[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
-pub use keywords::{Keyword, KeywordAlgorithm, KeywordConfig, NgramRange};
-
-#[cfg(feature = "keywords-rake")]
-pub use keywords::RakeParams;
-
-#[cfg(feature = "keywords-yake")]
-pub use keywords::YakeParams;
+pub use core::config::{KeywordConfig, NgramRange, RakeParams, YakeParams};
 
 #[cfg(feature = "markdown-footnotes")]
 pub use text::markdown_footnotes::{
@@ -547,9 +600,8 @@ pub use text::markdown_footnotes::{
 };
 
 #[cfg(feature = "diff")]
-pub use diff::{DiffHunk, DiffOptions, EmbeddedChanges, EmbeddedDiff, ExtractionDiff, TableDiff, compare};
+pub use diff::{DiffHunk, DiffOptions, EmbeddedChanges, EmbeddedDiff, ExtractionDiff, MetadataChange, TableDiff};
 
-#[cfg(feature = "tree-sitter")]
 pub use core::config::{CodeContentMode, TreeSitterConfig, TreeSitterProcessConfig};
 #[cfg(feature = "tree-sitter")]
 pub use tree_sitter_language_pack::{
@@ -557,8 +609,8 @@ pub use tree_sitter_language_pack::{
 };
 
 pub use core::mime::{
-    SUPPORTED_EXTENSION_COUNT, SUPPORTED_FORMAT_COUNT, SupportedFormat, detect_mime_type_from_bytes,
-    get_extensions_for_mime, list_supported_formats,
+    SUPPORTED_EXTENSION_COUNT, SUPPORTED_FORMAT_COUNT, SupportedFormat, canonical_mime_type,
+    detect_mime_type_from_bytes, get_extensions_for_mime, list_supported_formats, mime_aliases,
 };
 // Rust only, like `CancellationToken` above. ~keep
 pub use crate::core::mime::validate_mime_type;
@@ -580,6 +632,8 @@ pub fn detect_mime_type(path: String, check_exists: bool) -> crate::Result<Strin
 #[cfg(feature = "pdf")]
 pub use pdf::render::{pdf_page_count, pdf_page_proven_source_dpi, render_pdf_page_to_png};
 
+#[cfg(feature = "api-types")]
+pub use doctor::doctor_with_server_config;
 pub use doctor::{DoctorCheck, DoctorReport, ProbeStatus, doctor};
 
 #[cfg_attr(alef, alef(skip))]
@@ -590,36 +644,42 @@ pub use plugins::{
     list_post_processors, list_renderers, list_reranker_backends, list_tokenizer_backends, list_validators,
     ocr_backend_supports_language, ocr_backend_supports_language_for, register_document_extractor,
     register_embedding_backend, register_ocr_backend, register_post_processor, register_renderer,
-    register_reranker_backend, register_tokenizer_backend, register_validator, replace_ocr_backend,
-    unregister_document_extractor, unregister_embedding_backend, unregister_ocr_backend, unregister_post_processor,
-    unregister_renderer, unregister_reranker_backend, unregister_tokenizer_backend, unregister_validator,
+    register_reranker_backend, register_tokenizer_backend, register_validator, replace_document_extractor,
+    replace_embedding_backend, replace_ocr_backend, replace_post_processor, replace_renderer, replace_reranker_backend,
+    replace_tokenizer_backend, replace_validator, unregister_document_extractor, unregister_embedding_backend,
+    unregister_ocr_backend, unregister_post_processor, unregister_renderer, unregister_reranker_backend,
+    unregister_tokenizer_backend, unregister_validator,
 };
 
 #[cfg_attr(alef, alef(skip))]
 pub use plugins::{
     ConfidenceSemantics, DocumentExtractor, EmbeddingBackend, InternalDocumentExtractor, OcrBackend,
-    OcrBackendCapabilities, OcrBackendType, OcrCapabilities, PageOrientationHandling, Plugin, PostProcessor,
+    OcrBackendCapabilities, OcrBackendType, OcrCapabilities, OcrRaster, PageOrientationHandling, Plugin, PostProcessor,
     ProcessingStage, Renderer, RendererCapabilities, RerankerBackend, TokenizerBackend, Validator,
 };
 
 #[cfg(feature = "embedding-presets")]
 pub use embeddings::EmbeddingPreset;
 
-/// Embed a list of texts using the configured embedding model.
-///
-/// Returns a 2D vector where each inner vector is the embedding for the corresponding text.
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
-#[cfg_attr(alef, alef(skip))]
-pub fn embed_texts(texts: Vec<String>, config: &core::config::EmbeddingConfig) -> crate::Result<Vec<Vec<f32>>> {
-    embeddings::embed_texts(&texts, config)
-}
+pub use embeddings::embed_texts;
+
+#[cfg(all(
+    feature = "tokio-runtime",
+    any(feature = "embeddings", feature = "static-embeddings")
+))]
+pub use embeddings::embed_texts_async;
 
 #[cfg(all(
     feature = "tokio-runtime",
     any(feature = "embeddings", feature = "static-embeddings")
 ))]
 #[cfg_attr(alef, alef(skip))]
-pub use embeddings::embed_texts_async;
+pub use embeddings::embed_texts_async_with_usage;
+
+#[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+#[cfg_attr(alef, alef(skip))]
+pub use embeddings::embed_texts_with_usage;
 
 /// The version of the `xberg` crate this build was compiled from, for example `"2.0.0"`.
 ///
@@ -642,8 +702,8 @@ pub const fn version() -> &'static str {
 ///
 /// The per-family setters (`embeddings::set_engine_cache_limit` and its reranker, sparse and
 /// late-interaction counterparts) bound one cache and stay available. Not bound to other
-/// languages, like them, because the argument is a `NonZeroUsize` option and the call configures
-/// the host process rather than an extraction.
+/// languages, like them, because the argument is a `NonZeroUsize` option; bindings call
+/// `set_engine_cache_limit` at the crate root.
 ///
 /// In a forked child, engines inherited from the parent are leaked rather than dropped, so
 /// destroying their ONNX Runtime sessions cannot hang on the parent's dead threads (GH#3849).
@@ -677,16 +737,30 @@ pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
     candle_ocr::set_engine_cache_limit(max_resident);
 }
 
-/// Drop every resident model engine: dense, static, sparse and late-interaction
-/// embeddings, rerankers, Whisper transcription engines and PaddleOCR engines. Returns the
-/// number of engines removed.
+/// Bound the embedding, reranker, tokenizer, GLiNER, Candle NER, Whisper and Candle OCR engine
+/// caches, or lift the bound with no value.
+///
+/// Each of these caches keeps at most `max_resident` engines and drops the least recently used one when a
+/// new engine would exceed that. The default is 2 engines per cache. A value of 0 is treated as
+/// 1, because a cache cannot hold less than the engine in use. Lowering the bound drops engines
+/// at once; work that already holds a dropped engine finishes with it.
+pub fn set_engine_cache_limit(max_resident: Option<u32>) {
+    set_engine_cache_limits(
+        max_resident.map(|limit| std::num::NonZeroUsize::new(limit as usize).unwrap_or(std::num::NonZeroUsize::MIN)),
+    );
+}
+
+/// Drop the resident dense, static, sparse and late-interaction embedding, reranker, Whisper
+/// transcription and PaddleOCR engines. Returns the number of engines removed.
+///
+/// Other models stay loaded. GLiNER, Candle NER, tokenizer and Candle OCR engines are kept;
+/// [`set_engine_cache_limit`] can shrink their caches.
 ///
 /// A caller that still holds an engine keeps it alive until it drops its
 /// handle. The next call that needs a model loads it again. In a forked child,
 /// inherited engines are leaked instead of dropped so their ONNX Runtime sessions
 /// cannot wait on the parent's dead threads (GH#3849). A build without any engine
 /// feature has nothing to drop and returns 0.
-#[cfg_attr(alef, alef(skip))]
 pub fn clear_engine_caches() -> usize {
     let removed = 0;
     #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
@@ -699,8 +773,8 @@ pub fn clear_engine_caches() -> usize {
     let removed = removed + late_interaction::clear_engine_cache();
     #[cfg(feature = "transcription")]
     let removed = removed + extractors::transcription::clear_engine_cache();
-    #[cfg(feature = "paddle-ocr-ort")]
-    let removed = removed + paddle_ocr::clear_paddle_engine_caches();
+    #[cfg(paddle_ocr)]
+    let removed = removed + paddle_ocr::PaddleOcrBackend::clear_engine_caches();
     removed
 }
 
@@ -749,50 +823,24 @@ pub fn list_embedding_presets() -> Vec<String> {
     embeddings::list_presets()
 }
 
-/// Query-side instruction prefix for an embedding config, if its preset defines
-/// one (asymmetric retrieval models such as Arctic-Embed). The RAG query path
-/// prepends this to query text; document text is embedded verbatim. Returns
-/// `None` for symmetric presets, custom models, and non-preset backends.
-#[cfg(feature = "embedding-presets")]
-#[cfg_attr(alef, alef(skip))]
-pub fn embedding_query_prefix(config: &EmbeddingConfig) -> Option<String> {
-    embeddings::embedding_query_prefix(config)
-}
-
 /// Re-export `RerankerPreset` when the `reranker-presets` feature is active.
 ///
 #[cfg(feature = "reranker-presets")]
 pub use reranking::RerankerPreset;
 
-/// Re-export `RerankedDocument` — needed for stub signatures and result types.
-///
-#[cfg(any(feature = "reranker-presets", feature = "reranker"))]
-pub use reranking::RerankedDocument;
-
-/// Rerank a list of documents by relevance to a query.
-///
-/// Returns documents sorted descending by score. Applies `top_k` truncation if
-/// configured.
-///
-/// # Errors
-///
-/// - [`XbergError::Validation`] if `query` is empty or blank.
-/// - [`XbergError::MissingDependency`] if ONNX Runtime is not installed (ONNX path).
-/// - [`XbergError::Reranking`] if the preset is unknown or model download fails.
-///
 #[cfg(feature = "reranker")]
-#[cfg_attr(alef, alef(skip))]
-pub fn rerank(
-    query: String,
-    documents: Vec<String>,
-    config: &core::config::RerankerConfig,
-) -> crate::Result<Vec<reranking::RerankedDocument>> {
-    reranking::rerank(query, documents, config)
-}
+pub use reranking::rerank;
+
+#[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
+pub use reranking::rerank_async;
 
 #[cfg(all(feature = "reranker", feature = "tokio-runtime"))]
 #[cfg_attr(alef, alef(skip))]
-pub use reranking::rerank_async;
+pub use reranking::rerank_async_with_usage;
+
+#[cfg(feature = "reranker")]
+#[cfg_attr(alef, alef(skip))]
+pub use reranking::rerank_with_usage;
 
 /// Get a reranker preset by name.
 ///
@@ -815,39 +863,9 @@ pub fn list_reranker_presets() -> Vec<String> {
     reranking::list_presets()
 }
 
-/// Stub result document type for builds without `reranker-presets`.
-///
-#[cfg(not(feature = "reranker-presets"))]
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct RerankedDocument {
-    /// Position of this document in the original input slice.
-    pub index: usize,
-    /// Relevance score in `[0, 1]`.
-    pub score: f32,
-    /// The document text.
-    pub document: String,
-}
-
-/// Re-export the sparse-embedding result and preset types when the presets
-/// feature is active.
-///
-#[cfg(feature = "sparse-embedding-presets")]
-pub use sparse_embeddings::{SparseEmbedding, SparseEmbeddingPreset};
-
-/// Generate sparse (SPLADE) embeddings for a list of texts.
-///
-/// Returns one [`SparseEmbedding`] per input text, in order.
-///
 #[cfg(feature = "sparse-embeddings")]
 #[cfg_attr(alef, alef(skip))]
-pub fn embed_sparse(
-    texts: Vec<String>,
-    config: &core::config::SparseEmbeddingConfig,
-) -> crate::Result<Vec<SparseEmbedding>> {
-    sparse_embeddings::embed_sparse(&texts, config)
-}
+pub use sparse_embeddings::embed_sparse;
 
 #[cfg(all(feature = "sparse-embeddings", feature = "tokio-runtime"))]
 #[cfg_attr(alef, alef(skip))]
@@ -869,66 +887,15 @@ pub fn list_sparse_embedding_presets() -> Vec<String> {
     sparse_embeddings::list_presets()
 }
 
-/// Stub result type for builds without the `sparse-embedding-presets` feature.
-///
-/// Field names match the real type so JSON round-trips remain schema-compatible.
-///
-#[cfg(not(feature = "sparse-embedding-presets"))]
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct SparseEmbedding {
-    /// Vocabulary token ids with non-zero weight, ascending.
-    pub indices: Vec<u32>,
-    /// Weights parallel to `indices`.
-    pub values: Vec<f32>,
-}
-
-/// Stub preset type for builds without the `sparse-embedding-presets` feature.
-///
-#[cfg(not(feature = "sparse-embedding-presets"))]
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SparseEmbeddingPreset {
-    /// Unique preset identifier (e.g. "splade").
-    pub name: String,
-    /// HuggingFace repository ID for the model.
-    pub model_repo: String,
-    /// ONNX model file name within the repository.
-    pub model_file: String,
-    /// Sibling files that must be downloaded alongside `model_file`.
-    pub additional_files: Vec<String>,
-    /// Maximum token sequence length the model supports.
-    pub max_length: usize,
-    /// Human-readable description of the preset's intended use case.
-    pub description: String,
-}
-
-/// Re-export the multi-vector result/preset types and the pure-CPU MaxSim
-/// primitives when the presets feature is active.
+/// Re-export the pure-CPU MaxSim primitives when the presets feature is active.
 ///
 #[cfg(feature = "late-interaction-presets")]
-pub use late_interaction::{
-    LateInteractionMatch, LateInteractionPreset, MultiVectorEmbedding, max_sim_rank, max_sim_score,
-};
+pub use late_interaction::{max_sim_rank, max_sim_score};
 
-/// Generate ColBERT multi-vector embeddings for a list of texts.
-///
-/// `is_query` selects `[Q]`/`[D]` marker insertion and, when `true`, query
-/// augmentation padding.
-///
 #[cfg(feature = "late-interaction")]
-#[cfg_attr(alef, alef(skip))]
-pub fn embed_multi_vector(
-    texts: Vec<String>,
-    config: &core::config::LateInteractionConfig,
-    is_query: bool,
-) -> crate::Result<Vec<MultiVectorEmbedding>> {
-    late_interaction::embed_multi_vector(&texts, config, is_query)
-}
+pub use late_interaction::embed_multi_vector;
 
 #[cfg(all(feature = "late-interaction", feature = "tokio-runtime"))]
-#[cfg_attr(alef, alef(skip))]
 pub use late_interaction::embed_multi_vector_async;
 
 /// Get a late-interaction preset by name.
@@ -945,58 +912,6 @@ pub fn get_late_interaction_preset(name: &str) -> Option<late_interaction::LateI
 #[cfg_attr(alef, alef(skip))]
 pub fn list_late_interaction_presets() -> Vec<String> {
     late_interaction::list_presets()
-}
-
-/// Stub multi-vector result type for builds without the `late-interaction-presets` feature.
-///
-#[cfg(not(feature = "late-interaction-presets"))]
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct MultiVectorEmbedding {
-    /// Number of attention-live token rows.
-    pub num_tokens: u32,
-    /// Dimensionality of each per-token vector.
-    pub dim: u32,
-    /// Flat row-major buffer, length `num_tokens * dim`.
-    pub data: Vec<f32>,
-}
-
-/// Stub match type for builds without the `late-interaction-presets` feature.
-///
-#[cfg(not(feature = "late-interaction-presets"))]
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
-pub struct LateInteractionMatch {
-    /// Position of this document in the original input slice.
-    pub index: usize,
-    /// MaxSim relevance score.
-    pub score: f32,
-}
-
-/// Stub preset type for builds without the `late-interaction-presets` feature.
-///
-#[cfg(not(feature = "late-interaction-presets"))]
-#[cfg_attr(alef, alef(skip))]
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct LateInteractionPreset {
-    /// Unique preset identifier (e.g. "colbert").
-    pub name: String,
-    /// HuggingFace repository ID for the model.
-    pub model_repo: String,
-    /// ONNX model file name within the repository.
-    pub model_file: String,
-    /// Sibling files that must be downloaded alongside `model_file`.
-    pub additional_files: Vec<String>,
-    /// Maximum document token sequence length.
-    pub max_length: usize,
-    /// Fixed padded query length (ColBERT query augmentation).
-    pub query_max_length: usize,
-    /// Per-token embedding dimensionality.
-    pub dim: usize,
-    /// Human-readable description of the preset's intended use case.
-    pub description: String,
 }
 
 /// Caption a single image from bytes using a configured LLM.
@@ -1124,7 +1039,7 @@ pub use captioning::caption_images;
 pub mod enrich;
 #[cfg_attr(alef, alef(skip))]
 pub use enrich::enrich;
-pub use enrich::{EnrichedResult, EnrichmentConfig};
+pub use enrich::{EnrichError, EnrichedResult, EnrichmentConfig};
 
 #[cfg(feature = "ner")]
 pub use enrich::NerEnrichmentConfig;

@@ -40,6 +40,8 @@
 #[cfg(paddle_ocr)]
 mod backend;
 mod config;
+#[cfg(paddle_ocr)]
+mod line_columns;
 pub(crate) mod model_manager;
 
 /// Cross-engine (ORT vs tract) parity coverage for the classical PaddleOCR models.
@@ -60,7 +62,9 @@ pub use config::{PaddleInferenceBackend, PaddleLanguage, PaddleOcrConfig};
 pub use model_manager::{ModelPaths, RecModelPaths, ResolvedRecModel, SharedModelPaths};
 
 #[cfg(paddle_ocr)]
-pub use model_manager::{ModelCacheStats, ModelManager, ModelManifestEntry};
+pub use crate::models::ModelManifestEntry;
+#[cfg(paddle_ocr)]
+pub use model_manager::{ModelCacheStats, ModelManager};
 
 /// Supported languages for PaddleOCR.
 ///
@@ -83,12 +87,6 @@ pub const SUPPORTED_LANGUAGES: &[&str] = &[
     "tamil",
     "telugu",
 ];
-
-/// Check if a language code is supported by PaddleOCR.
-#[cfg(paddle_ocr)]
-pub(crate) fn is_language_supported(lang: &str) -> bool {
-    SUPPORTED_LANGUAGES.contains(&lang)
-}
 
 /// Map a PaddleOCR language code to its script family.
 ///
@@ -132,31 +130,7 @@ pub(crate) fn language_to_script_family(paddle_lang: &str) -> &'static str {
 /// Map Xberg language codes to PaddleOCR language codes.
 #[cfg(paddle_ocr)]
 pub(crate) fn map_language_code(xberg_code: &str) -> Option<&'static str> {
-    match xberg_code {
-        "ch" | "chi_sim" | "zho" | "zh" | "chinese" => Some("ch"),
-        "en" | "eng" | "english" => Some("en"),
-        "fr" | "fra" | "french" => Some("french"),
-        "de" | "deu" | "german" => Some("german"),
-        "ko" | "kor" | "korean" => Some("korean"),
-        "ja" | "jpn" | "jpn_vert" | "japanese" | "japan" => Some("japan"),
-        "chi_tra" | "zh_tw" | "zh_hant" | "chinese_cht" => Some("chinese_cht"),
-        "ru" | "rus" | "russian" | "uk" | "ukr" | "ukrainian" | "be" | "bel" | "belarusian" | "cyrillic" => {
-            Some("cyrillic")
-        }
-        "th" | "tha" | "thai" => Some("thai"),
-        "el" | "ell" | "greek" => Some("greek"),
-        "ar" | "ara" | "arabic" | "fa" | "fas" | "persian" | "ur" | "urd" | "urdu" => Some("arabic"),
-        "hi" | "hin" | "hindi" | "mr" | "mar" | "marathi" | "sa" | "san" | "sanskrit" | "ne" | "nep" | "nepali"
-        | "devanagari" => Some("devanagari"),
-        "ta" | "tam" | "tamil" => Some("tamil"),
-        "te" | "tel" | "telugu" => Some("telugu"),
-        "latin" | "es" | "spa" | "spanish" | "it" | "ita" | "italian" | "pt" | "por" | "portuguese" | "nl" | "nld"
-        | "dutch" | "pl" | "pol" | "polish" | "sv" | "swe" | "swedish" | "da" | "dan" | "danish" | "no" | "nor"
-        | "norwegian" | "fi" | "fin" | "finnish" | "cs" | "ces" | "czech" | "sk" | "slk" | "slovak" | "hr" | "hrv"
-        | "croatian" | "hu" | "hun" | "hungarian" | "ro" | "ron" | "romanian" | "tr" | "tur" | "turkish" | "id"
-        | "ind" | "indonesian" | "ms" | "msa" | "malay" | "vi" | "vie" | "vietnamese" => Some("latin"),
-        _ => None,
-    }
+    crate::ocr_language::lookup(xberg_code).and_then(|language| language.paddle)
 }
 
 /// Select the PaddleOCR recognition language for a request and report what the
@@ -164,42 +138,33 @@ pub(crate) fn map_language_code(xberg_code: &str) -> Option<&'static str> {
 ///
 /// PaddleOCR loads one recognition model per call. The first requested language
 /// selects it, except that an English-first request prefers a later Korean or
-/// Japanese model because those models also cover Latin text. Any language the
+/// Japanese model because those models also cover Latin text. A language the
 /// selected model does not cover emits a `ProcessingWarning` instead of being
-/// silently dropped (#1346). An unmapped first language falls back to English.
+/// silently dropped (#1346).
+///
+/// # Errors
+///
+/// Returns a validation error when PaddleOCR has no model for one of the languages.
 #[cfg(paddle_ocr)]
-pub(crate) fn select_paddle_language(languages: &[String]) -> (&'static str, Vec<crate::types::ProcessingWarning>) {
+pub(crate) fn select_paddle_language(
+    languages: &[String],
+) -> crate::Result<(&'static str, Vec<crate::types::ProcessingWarning>)> {
     use std::borrow::Cow;
 
+    crate::ocr_language::check_for_backend(crate::plugins::registry::PADDLE_OCR, languages, false)?;
     let mut warnings = Vec::new();
-    let primary = languages.first().map(String::as_str).unwrap_or("eng");
-    let primary_code = map_language_code(primary);
-    let paddle_lang = match primary_code {
-        Some("en") => languages
+    let paddle_lang = match languages.first().and_then(|language| map_language_code(language)) {
+        Some("en") | None => languages
             .iter()
             .filter_map(|language| map_language_code(language))
             // Korean and Japanese recognition models also cover Latin text. ~keep
             .find(|code| matches!(*code, "korean" | "japan"))
             .unwrap_or("en"),
         Some(code) => code,
-        None => {
-            tracing::warn!(
-                requested = %primary,
-                "paddle-ocr: requested language is not supported; falling back to the 'en' recognition model"
-            );
-            warnings.push(crate::types::ProcessingWarning {
-                source: Cow::Borrowed("paddle-ocr"),
-                message: Cow::Owned(format!(
-                    "requested language '{primary}' is not supported by paddle-ocr; falling back to the 'en' recognition model"
-                )),
-            });
-            "en"
-        }
     };
 
     let uncovered: Vec<&str> = languages
         .iter()
-        .skip(usize::from(primary_code.is_none()))
         .map(String::as_str)
         .filter(|lang| map_language_code(lang).is_none_or(|code| !paddle_model_covers(paddle_lang, code)))
         .collect();
@@ -219,7 +184,7 @@ pub(crate) fn select_paddle_language(languages: &[String]) -> (&'static str, Vec
         });
     }
 
-    (paddle_lang, warnings)
+    Ok((paddle_lang, warnings))
 }
 
 #[cfg(paddle_ocr)]
@@ -238,21 +203,21 @@ mod language_selection_tests {
 
     #[test]
     fn test_single_language_no_warnings() {
-        let (lang, warnings) = select_paddle_language(&langs(&["rus"]));
+        let (lang, warnings) = select_paddle_language(&langs(&["rus"])).unwrap();
         assert_eq!(lang, "cyrillic");
         assert!(warnings.is_empty());
     }
 
     #[test]
     fn test_same_family_languages_no_warnings() {
-        let (lang, warnings) = select_paddle_language(&langs(&["fra", "deu", "spa"]));
+        let (lang, warnings) = select_paddle_language(&langs(&["fra", "deu", "spa"])).unwrap();
         assert_eq!(lang, "french");
         assert!(warnings.is_empty());
     }
 
     #[test]
     fn test_cross_family_language_warns() {
-        let (lang, warnings) = select_paddle_language(&langs(&["eng", "rus"]));
+        let (lang, warnings) = select_paddle_language(&langs(&["eng", "rus"])).unwrap();
         assert_eq!(lang, "en");
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].message.contains("rus"));
@@ -260,45 +225,80 @@ mod language_selection_tests {
     }
 
     #[test]
-    fn test_unmapped_primary_falls_back_with_warning() {
-        let (lang, warnings) = select_paddle_language(&langs(&["xyz"]));
-        assert_eq!(lang, "en");
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].message.contains("xyz"));
+    fn should_reject_a_primary_language_without_a_model() {
+        let error = select_paddle_language(&langs(&["cat"])).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "Validation error: OCR language 'cat' cannot be read by backend 'paddle-ocr'"
+        );
     }
 
     #[test]
-    fn test_unmapped_secondary_warns() {
-        let (lang, warnings) = select_paddle_language(&langs(&["eng", "xyz"]));
-        assert_eq!(lang, "en");
-        assert_eq!(warnings.len(), 1);
-        assert!(warnings[0].message.contains("xyz"));
+    fn should_reject_a_secondary_language_without_a_model() {
+        let error = select_paddle_language(&langs(&["eng", "cat"])).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "Validation error: OCR language 'cat' cannot be read by backend 'paddle-ocr'"
+        );
     }
 
     #[test]
     fn test_empty_list_defaults_to_english() {
-        let (lang, warnings) = select_paddle_language(&[]);
+        let (lang, warnings) = select_paddle_language(&[]).unwrap();
         assert_eq!(lang, "en");
         assert!(warnings.is_empty());
     }
 
     #[test]
+    fn should_map_every_paddle_alias_to_its_model() {
+        for (code, names) in [
+            ("ch", "ch chi_sim zho zh chinese"),
+            ("en", "en eng english"),
+            ("french", "fr fra french"),
+            ("german", "de deu german"),
+            ("korean", "ko kor korean"),
+            ("japan", "ja jpn jpn_vert japanese japan"),
+            ("chinese_cht", "chi_tra zh_tw zh_hant chinese_cht"),
+            ("cyrillic", "ru rus russian uk ukr ukrainian be bel belarusian cyrillic"),
+            ("thai", "th tha thai"),
+            ("greek", "el ell greek"),
+            ("arabic", "ar ara arabic fa fas persian ur urd urdu"),
+            (
+                "devanagari",
+                "hi hin hindi mr mar marathi sa san sanskrit ne nep nepali devanagari",
+            ),
+            ("tamil", "ta tam tamil"),
+            ("telugu", "te tel telugu"),
+            (
+                "latin",
+                "latin es spa spanish it ita italian pt por portuguese nl nld dutch pl pol polish sv swe swedish \
+                 da dan danish no nor norwegian fi fin finnish cs ces czech sk slk slovak hr hrv croatian hu hun \
+                 hungarian ro ron romanian tr tur turkish id ind indonesian ms msa malay vi vie vietnamese",
+            ),
+        ] {
+            for name in names.split_whitespace() {
+                assert_eq!(super::map_language_code(name), Some(code), "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn should_map_vertical_japanese_to_japanese_model() {
-        let (lang, warnings) = select_paddle_language(&langs(&["jpn_vert"]));
+        let (lang, warnings) = select_paddle_language(&langs(&["jpn_vert"])).unwrap();
         assert_eq!(lang, "japan");
         assert!(warnings.is_empty());
     }
 
     #[test]
     fn should_prioritize_korean_model_for_mixed_english_and_korean() {
-        let (lang, warnings) = select_paddle_language(&langs(&["eng", "kor"]));
+        let (lang, warnings) = select_paddle_language(&langs(&["eng", "kor"])).unwrap();
         assert_eq!(lang, "korean");
         assert!(warnings.is_empty());
     }
 
     #[test]
     fn should_prioritize_japanese_model_for_mixed_english_and_vertical_japanese() {
-        let (lang, warnings) = select_paddle_language(&langs(&["eng", "jpn_vert"]));
+        let (lang, warnings) = select_paddle_language(&langs(&["eng", "jpn_vert"])).unwrap();
         assert_eq!(lang, "japan");
         assert!(warnings.is_empty());
     }

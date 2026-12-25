@@ -244,7 +244,7 @@ async fn large_literal_sets_keep_overlap_priority_and_unicode_matches_in_metadat
     xberg::text::redaction::redact(&mut doc, &config)
         .await
         .expect("literal redaction");
-    assert_eq!(doc.content, "[REDACTED]de [REDACTED] [REDACTED]");
+    assert_eq!(doc.content, "[REDACTED] [REDACTED] [REDACTED]");
     assert_eq!(doc.metadata.title.as_deref(), Some("[REDACTED]"));
     assert_eq!(doc.content, regex_control.content);
     assert_eq!(doc.metadata.title, regex_control.metadata.title);
@@ -258,7 +258,7 @@ async fn large_literal_sets_keep_overlap_priority_and_unicode_matches_in_metadat
     assert_eq!(
         spans,
         [
-            (0, 4, PiiCategory::Custom("earlier".into())),
+            (0, 6, PiiCategory::Custom("earlier".into())),
             (7, 11, PiiCategory::Custom("code".into())),
             (12, 15, PiiCategory::Custom("language".into())),
             (0, 6, PiiCategory::Custom("code".into())),

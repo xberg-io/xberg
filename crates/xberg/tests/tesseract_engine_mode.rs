@@ -26,17 +26,16 @@ fn configuration(directory: &std::path::Path, oem: i32) -> ExtractionConfig {
             language: vec!["eng".into()],
             tessdata_path: Some(directory.to_path_buf()),
             tesseract_config: Some(TesseractConfig {
-                language: vec!["eng".into()],
                 oem,
                 psm: Some(7),
-                use_cache: false,
-                preprocessing: Some(ImagePreprocessingConfig {
-                    binarization_method: "none".into(),
-                    deskew: false,
-                    ..Default::default()
-                }),
                 ..Default::default()
             }),
+            preprocessing: Some(ImagePreprocessingConfig {
+                binarization_method: "none".into(),
+                deskew: false,
+                ..Default::default()
+            }),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()

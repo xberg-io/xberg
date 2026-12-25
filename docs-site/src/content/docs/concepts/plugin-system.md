@@ -172,13 +172,17 @@ The three stages execute in fixed order:
 
 | Stage    | Runs   | Purpose              | Examples                                                        |
 | -------- | ------ | -------------------- | --------------------------------------------------------------- |
-| `Early`  | First  | Clean up raw text    | Strip control characters, fix encoding, normalize whitespace    |
+| `Early`  | First  | Clean up raw text    | Custom cleanup processors; the built-in one only scores quality |
 | `Middle` | Second | Analyze content      | Extract named entities, detect language, classify document type |
 | `Late`   | Third  | Final output shaping | Format output, generate summaries, redact PII                   |
 
-**Error handling:** Post-processor errors do not fail the extraction. Errors are
-logged and the pipeline continues unchanged, ensuring no processor can take down
-extraction.
+**Error handling:** Each post-processor declares a failure policy, and the error it
+returns plays no part. Under `FailurePolicy::Warn`, the default, the error is
+recorded in `processing_warnings` and the pipeline continues. Under
+`FailurePolicy::Fatal` the extraction fails with that error; the built-in redaction
+processor uses it, so unredacted output is never returned. A Rust processor
+overrides `PostProcessor::failure_policy()`. Processors registered from other
+languages always use `Warn`.
 
 ---
 
@@ -206,7 +210,10 @@ class QualityThresholdValidator:
             raise ValidationError("Quality below threshold")
 ```
 
-Validators run before post-processors. This means you can catch and reject bad results before any transformation work happens.
+Validators run after all post-processors and token reduction, and before structured extraction and final chunking. They
+see the processed text, which can already be redacted, translated or reduced. Rejecting a result does not prevent work a
+post-processor has already done, such as a hosted LLM call. See
+[Extraction Pipeline](/concepts/extraction-pipeline/).
 
 ---
 
@@ -244,12 +251,10 @@ Xberg ships with four built-in renderers:
 To register a custom renderer:
 
 ```rust title="custom_renderer.rs"
-use xberg::plugins::registry::get_renderer_registry;
 use std::sync::Arc;
+use xberg::plugins::register_renderer;
 
-let registry = get_renderer_registry();
-let mut registry = registry.write().unwrap();
-registry.register(Arc::new(MyCustomRenderer))?;
+register_renderer(Arc::new(MyCustomRenderer))?;
 ```
 
 Custom renderers participate in the pipeline just like built-in ones. When the user
@@ -265,17 +270,18 @@ Every plugin follows the same lifecycle from creation to shutdown.
 ```mermaid
 stateDiagram-v2
     [*] --> Created: new()
-    Created --> Registered: registry.register()
-    Registered --> Active: initialize()
+    Created --> Registered: register() runs initialize()
+    Registered --> Active: called by pipeline
     Active --> Active: called by pipeline
-    Active --> [*]: shutdown()
+    Active --> [*]: unregister runs shutdown()
 ```
 
 See [`Plugin`](/reference/types/) for the base trait signature.
 
-Key behaviors: `initialize()` is called lazily the first time the plugin is used,
-not at registration. This avoids startup overhead for plugins that may never be
-invoked. `shutdown()` runs when the plugin is unregistered or on process exit.
+Key behaviors: `initialize()` runs during registration, not on first use. If it fails,
+registration fails with its error, so load models there only if every process that
+registers the plugin should pay for them. `shutdown()` runs when the plugin is
+unregistered, replaced or cleared from its registry. It does not run by itself on process exit.
 Both have default no-op implementations — override only if your plugin needs
 setup or cleanup.
 

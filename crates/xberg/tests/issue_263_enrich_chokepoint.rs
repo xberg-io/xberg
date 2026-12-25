@@ -153,6 +153,7 @@ async fn enrich_captioning_preserves_the_documents_images() {
 
     let config = EnrichmentConfig {
         captioning: Some(CaptioningEnrichmentConfig {
+            max_images: None,
             config: LlmConfig::default(),
             custom_prompt: None,
         }),

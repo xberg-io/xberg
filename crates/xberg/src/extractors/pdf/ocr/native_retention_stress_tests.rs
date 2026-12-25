@@ -1930,6 +1930,7 @@ fn mixed_route_config(backend: &str, pipeline: bool) -> crate::core::config::Ext
                     backend: backend.to_string(),
                     priority: 100,
                     language: None,
+                    preprocessing: None,
                     tesseract_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
@@ -1951,17 +1952,16 @@ fn mixed_route_config(backend: &str, pipeline: bool) -> crate::core::config::Ext
 /// layer. A forced page and a configured pipeline replace it too. ~keep
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
     use super::super::pipeline::extract_mixed_ocr_native;
+    use crate::extractors::pdf::page_model::MixedOcrPages;
     const BACKEND: &str = "marked-page-route-backend";
     const READ: &str = "two stray words only";
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(super::StageBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(super::StageBackend {
         name: BACKEND,
         text: READ,
         noisy: false,
-    }))
-    .unwrap();
+    })]);
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let page = readable_page_with_lost_glyphs();
     let mut results = Vec::new();
@@ -1970,7 +1970,7 @@ async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
         ("pipeline", true, false),
         ("forced", false, true),
     ] {
-        let mut config = mixed_route_config(BACKEND, pipeline);
+        let mut config = mixed_route_config(BACKEND, pipeline).with_plugin_set(plugins.clone());
         if forced {
             config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![1] };
         }
@@ -1985,10 +1985,13 @@ async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
         .await;
         results.push((name, run));
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     assert_eq!(results.len(), 3);
     for (name, run) in results {
-        let (text, replaced, ..) = run.unwrap();
+        let MixedOcrPages {
+            text,
+            results_map: replaced,
+            ..
+        } = run.unwrap();
         assert!(
             replaced.get(&1).is_some_and(|text| text.contains(READ)),
             "{name}: the uncorroborated marked page is replaced: {text:?} {replaced:?}"
@@ -2031,18 +2034,17 @@ fn blank_two_page_pdf() -> Vec<u8> {
 /// output format. The whole text is compared, so a row printed twice fails. ~keep
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial_test::serial]
 async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct_read() {
     use super::super::pipeline::extract_mixed_ocr_native;
     use crate::core::config::OutputFormat;
+    use crate::extractors::pdf::page_model::MixedOcrPages;
     const BACKEND: &str = "covered-layer-route-backend";
     const READ: &str = "visible invoice total";
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(super::StageBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(super::StageBackend {
         name: BACKEND,
         text: READ,
         noisy: false,
-    }))
-    .unwrap();
+    })]);
     let pdf = blank_two_page_pdf();
     let (_, marked_rows, _) = marked_cases().swap_remove(0);
     let marked = format!("{}\n", marked_rows[..20].join("\n"));
@@ -2072,7 +2074,7 @@ async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct
                     page_number: 2,
                 },
             ];
-            let mut config = mixed_route_config(BACKEND, false);
+            let mut config = mixed_route_config(BACKEND, false).with_plugin_set(plugins.clone());
             config.output_format = format.clone();
             let run = extract_mixed_ocr_native(
                 &native,
@@ -2086,10 +2088,13 @@ async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct
             runs.push((format!("{:?}", config.output_format), marked_first, marked_page, run));
         }
     }
-    crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
     assert_eq!(runs.len(), 4);
     for (format, marked_first, marked_page, run) in runs {
-        let (text, replaced, ..) = run.unwrap();
+        let MixedOcrPages {
+            text,
+            results_map: replaced,
+            ..
+        } = run.unwrap();
         let label = format!("{format}, marked first: {marked_first}");
         let expected = if marked_first {
             format!("{READ}{clean}")

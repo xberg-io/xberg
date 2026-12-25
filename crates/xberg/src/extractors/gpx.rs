@@ -17,7 +17,7 @@ use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
-use crate::types::metadata::Metadata;
+use crate::types::metadata::{FormatMetadata, GpxMetadata, Metadata, finite_numbers};
 use async_trait::async_trait;
 use roxmltree::Node;
 use std::borrow::Cow;
@@ -375,23 +375,20 @@ fn build_metadata(root: Node<'_, '_>, properties: Properties, totals: &Totals) -
         title: properties.name,
         subject: properties.description,
         authors: properties.author.map(|author| vec![author]),
-        created_at: properties.time,
+        format: Some(FormatMetadata::Gpx(GpxMetadata {
+            version: root.attribute("version").map(str::to_string),
+            creator: root.attribute("creator").map(clip),
+            waypoint_count: totals.waypoints as u64,
+            route_count: totals.routes as u64,
+            track_count: totals.tracks as u64,
+            track_segment_count: totals.track_segments as u64,
+            position_count: totals.positions as u64,
+            invalid_point_count: totals.invalid_points as u64,
+            bounds: totals.bounds.and_then(finite_numbers),
+        })),
         ..Default::default()
     };
-    metadata.additional.insert(
-        Cow::Borrowed("gpx_summary"),
-        serde_json::json!({
-            "version": root.attribute("version"),
-            "creator": root.attribute("creator").map(clip),
-            "waypoint_count": totals.waypoints,
-            "route_count": totals.routes,
-            "track_count": totals.tracks,
-            "track_segment_count": totals.track_segments,
-            "position_count": totals.positions,
-            "invalid_point_count": totals.invalid_points,
-            "bounds": totals.bounds,
-        }),
-    );
+    metadata.record_created_at(properties.time.as_deref());
     metadata
 }
 
@@ -420,7 +417,7 @@ fn build_document(content: &[u8], config: &ExtractionConfig) -> Result<InternalD
         )));
     }
 
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = SecurityBudget::from_limits(limits).with_cancel(config.runtime.cancel_token.as_ref());
     let mut builder = InternalDocumentBuilder::new("gpx");
     builder.set_mime_type(GPX_MIME_TYPE);
 
@@ -532,14 +529,6 @@ impl Plugin for GpxExtractor {
     fn shutdown(&self) -> Result<()> {
         Ok(())
     }
-
-    fn description(&self) -> &str {
-        "Extracts waypoints, routes and tracks from GPX files"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -556,6 +545,10 @@ impl InternalDocumentExtractor for GpxExtractor {
         Ok(doc)
     }
 
+    fn is_cpu_bound(&self) -> bool {
+        true
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
         &[GPX_MIME_TYPE]
     }
@@ -568,6 +561,7 @@ impl InternalDocumentExtractor for GpxExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::metadata::format_json;
 
     const SAMPLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
@@ -615,7 +609,8 @@ mod tests {
         assert_eq!(rows[1][3], "34.0");
         assert_eq!(rows[2][0], "Paris");
 
-        let summary = &doc.metadata.additional["gpx_summary"];
+        let summary = &format_json(&doc.metadata);
+        assert_eq!(summary["format_type"], "gpx");
         assert_eq!(summary["waypoint_count"], 2);
         assert_eq!(summary["route_count"], 1);
         assert_eq!(summary["track_count"], 1);
@@ -626,6 +621,31 @@ mod tests {
         assert_eq!(doc.metadata.authors, Some(vec!["Ada".to_string()]));
         assert_eq!(doc.metadata.created_at.as_deref(), Some("2026-01-02T03:04:05Z"));
         assert_eq!(doc.mime_type, GPX_MIME_TYPE);
+    }
+
+    #[tokio::test]
+    async fn file_time_is_reported_as_rfc3339_or_kept_as_source_text() {
+        let cases = [
+            ("2020-01-01T10:00:00+02:00", Some("2020-01-01T10:00:00+02:00"), None),
+            ("2020-01-01", Some("2020-01-01T00:00:00Z"), None),
+            ("yesterday", None, Some("yesterday")),
+        ];
+        for (time, created_at, source_date) in cases {
+            let gpx = format!(
+                r#"<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+                <metadata><time>{time}</time></metadata><wpt lat="1" lon="2"/></gpx>"#
+            );
+            let doc = extract(gpx.as_bytes()).await.unwrap();
+            assert_eq!(doc.metadata.created_at.as_deref(), created_at, "{time}");
+            assert_eq!(
+                doc.metadata
+                    .additional
+                    .get("source_date")
+                    .and_then(serde_json::Value::as_str),
+                source_date,
+                "{time}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -647,7 +667,7 @@ mod tests {
             <wpt lat="1" lon="2"><name>A</name></wpt></gpx>"#;
         let doc = extract(gpx.as_bytes()).await.unwrap();
         assert_eq!(doc.metadata.title.as_deref(), Some("Legacy"));
-        assert_eq!(doc.metadata.additional["gpx_summary"]["waypoint_count"], 1);
+        assert_eq!(format_json(&doc.metadata)["waypoint_count"], 1);
     }
 
     #[tokio::test]
@@ -655,7 +675,7 @@ mod tests {
         let gpx = r#"<gpx version="1.1" creator="t">
             <wpt lat="91" lon="0"/><wpt lat="abc" lon="0"/><wpt lon="0"/><wpt lat="10" lon="20"/></gpx>"#;
         let doc = extract(gpx.as_bytes()).await.unwrap();
-        let summary = &doc.metadata.additional["gpx_summary"];
+        let summary = &format_json(&doc.metadata);
         assert_eq!(summary["waypoint_count"], 1);
         assert_eq!(summary["invalid_point_count"], 3);
         assert!(
@@ -737,10 +757,7 @@ mod tests {
         assert!(texts.contains(&"Route 1000"));
         assert!(!texts.contains(&"Route 1001"));
         assert!(texts.contains(&"Routes (1003)"));
-        assert_eq!(
-            doc.metadata.additional["gpx_summary"]["route_count"],
-            MAX_LISTED_PATHS + 3
-        );
+        assert_eq!(format_json(&doc.metadata)["route_count"], MAX_LISTED_PATHS + 3);
         assert_eq!(
             warning_messages(&doc),
             ["Only the first 1000 of 1003 routes are listed"]
@@ -763,7 +780,7 @@ mod tests {
         assert!(texts.contains(&"Track 1000"));
         assert!(!texts.contains(&"Track 1001"));
         assert!(texts.contains(&"Tracks (1002)"));
-        let summary = &doc.metadata.additional["gpx_summary"];
+        let summary = &format_json(&doc.metadata);
         assert_eq!(summary["track_count"], MAX_LISTED_PATHS + 2);
         assert_eq!(summary["track_segment_count"], MAX_LISTED_PATHS + 2);
         assert_eq!(
@@ -782,7 +799,7 @@ mod tests {
                 <trkpt lat="10" lon="20"/><trkpt lat="abc" lon="20"/><trkpt lat="11" lon="20"/>
             </trkseg></trk></gpx>"#;
         let doc = extract(gpx.as_bytes()).await.unwrap();
-        let summary = &doc.metadata.additional["gpx_summary"];
+        let summary = &format_json(&doc.metadata);
         assert_eq!(summary["invalid_point_count"], 3);
         assert_eq!(summary["position_count"], 3);
         assert_eq!(summary["bounds"], serde_json::json!([13.0, 10.0, 20.0, 52.0]));
@@ -804,7 +821,7 @@ mod tests {
             <wpt lat="NaN" lon="0"/><wpt lat="0" lon="NaN"/><wpt lat="inf" lon="0"/>
             <wpt lat="0" lon="-inf"/><wpt lat="infinity" lon="0"/><wpt lat="1" lon="2"/></gpx>"#;
         let doc = extract(gpx.as_bytes()).await.unwrap();
-        let summary = &doc.metadata.additional["gpx_summary"];
+        let summary = &format_json(&doc.metadata);
         assert_eq!(summary["waypoint_count"], 1);
         assert_eq!(summary["invalid_point_count"], 5);
         assert_eq!(summary["bounds"], serde_json::json!([2.0, 1.0, 2.0, 1.0]));
@@ -817,7 +834,7 @@ mod tests {
             <wpt lat="90.0001" lon="0"/><wpt lat="-90.0001" lon="0"/>
             <wpt lat="0" lon="180.0001"/><wpt lat="0" lon="-180.0001"/></gpx>"#;
         let doc = extract(gpx.as_bytes()).await.unwrap();
-        let summary = &doc.metadata.additional["gpx_summary"];
+        let summary = &format_json(&doc.metadata);
         assert_eq!(summary["waypoint_count"], 2);
         assert_eq!(summary["invalid_point_count"], 4);
         assert_eq!(summary["bounds"], serde_json::json!([-180.0, -90.0, 180.0, 90.0]));
@@ -955,10 +972,7 @@ mod tests {
         }
         gpx.push_str("</gpx>");
         let doc = extract(gpx.as_bytes()).await.unwrap();
-        assert_eq!(
-            doc.metadata.additional["gpx_summary"]["waypoint_count"],
-            MAX_LISTED_WAYPOINTS + 5
-        );
+        assert_eq!(format_json(&doc.metadata)["waypoint_count"], MAX_LISTED_WAYPOINTS + 5);
         let rows = &doc.tables[0].cells;
         assert_eq!(rows.len(), MAX_LISTED_WAYPOINTS + 1);
         assert_eq!(rows[0][0], "Name");

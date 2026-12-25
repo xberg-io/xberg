@@ -3,9 +3,11 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Once, OnceLock};
+use std::sync::{Mutex, MutexGuard, Once, OnceLock};
 
 use serde::{Deserialize, Serialize};
+
+use crate::{Result, XbergError};
 
 /// Controls thread usage for constrained environments.
 ///
@@ -14,8 +16,8 @@ use serde::{Deserialize, Serialize};
 /// Set `max_concurrent_ocr` to give recognition a limit of its own, which is
 /// the knob to reach for when the host has cores to spare but not the memory
 /// to run a recognition session on each of them. It is applied as given and
-/// is not capped by `max_threads`. The first extraction in a process fixes
-/// it for that process — see the field's own documentation.
+/// is not capped by `max_threads`. Both limits are fixed for the process; see
+/// [`configure_runtime`].
 ///
 /// # Default budget when `max_threads` is unset
 ///
@@ -47,7 +49,7 @@ use serde::{Deserialize, Serialize};
 ///     max_concurrent_ocr: None,
 /// };
 /// ```
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct ConcurrencyConfig {
     /// Maximum number of threads for all internal thread pools.
@@ -80,17 +82,26 @@ pub struct ConcurrencyConfig {
     /// limit, and a caller who names a number has already decided what the
     /// host can carry.
     ///
-    /// The first extraction in a process fixes the limit for the rest of that
-    /// process, and a later extraction that names a different value keeps the
-    /// first one. The two limiters that enforce it — the admission semaphore
-    /// in the Tesseract backend and the handle pool behind it — are built once
-    /// inside a backend the plugin registry holds for the life of the process,
-    /// and the pool's capacity is fixed when it is constructed. A later value
-    /// could therefore be reported but never enforced. Set it on the first
-    /// extraction, or run one process per value.
+    /// The limit counts sessions across every call of the process, while
+    /// `max_threads` also sizes how much work one call does at once. A value
+    /// below `max_threads` leaves recognition narrower than the rest of the
+    /// extraction. A value above it admits more sessions, which are used only
+    /// when the calls in flight ask for that many together.
+    ///
+    /// Apply it before the first extraction, with [`configure_runtime`],
+    /// `EngineBuilder::with_concurrency`, or a config file loaded by the CLI or
+    /// a server. It is fixed for the process: once a value is configured, or the
+    /// pools are built, a call with a different value returns a validation
+    /// error, because the limiters that enforce it are never resized. To use
+    /// another value, run another process.
     pub max_concurrent_ocr: Option<usize>,
 }
 
+/// The sizing [`configure_runtime`] accepted.
+static CONFIGURED: OnceLock<ConcurrencyConfig> = OnceLock::new();
+/// Serializes [`configure_runtime`] with the first pool installation, so that no configuration is
+/// accepted after the pools were sized without it.
+static SIZING_LOCK: Mutex<()> = Mutex::new(());
 static POOL_INIT: Once = Once::new();
 /// Pid of the process whose global Rayon pool xberg's parallel work runs on, or `0` before any
 /// has. See [`run_parallel`].
@@ -98,6 +109,106 @@ static POOL_INIT: Once = Once::new();
 static RAYON_POOL_OWNER_PID: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_THREAD_BUDGET: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_RECOGNITION_CONCURRENCY: AtomicUsize = AtomicUsize::new(0);
+
+/// Size the process-wide runtime: the thread budget and the concurrent OCR recognition limit.
+///
+/// The Rayon pool, the recognition sessions and the model thread counts exist once per process,
+/// so call this before the first extraction. It is what model backends without a per-call budget
+/// use; [`ExtractOptions::max_threads`](crate::cancellation::ExtractOptions::max_threads) sizes the
+/// fan-out of one call and resizes no pool. A field left
+/// `None` keeps the automatic limit. It does not resize the shared Tokio runtime if an earlier
+/// call already built it.
+///
+/// The first extraction builds the pools. After that nothing is resized: a call succeeds only if
+/// each value it sets equals the one the pools were built with.
+///
+/// # How the two limits combine
+///
+/// Without `max_concurrent_ocr`, recognition follows the thread budget, reduced to the number of
+/// sessions that fit in the host's free memory. With it, the value replaces that limit: neither
+/// `max_threads` nor the memory reading lowers it.
+///
+/// # Errors
+///
+/// Returns [`XbergError::Validation`](crate::XbergError::Validation) when a field is zero, when an
+/// earlier call configured different values, or when the pools are already built with a value
+/// that differs from one set here. A call that repeats the accepted values succeeds.
+///
+/// # Example
+///
+/// ```no_run
+/// use xberg::ConcurrencyConfig;
+///
+/// xberg::configure_runtime(&ConcurrencyConfig {
+///     max_threads: Some(4),
+///     max_concurrent_ocr: None,
+/// })?;
+/// # Ok::<(), xberg::XbergError>(())
+/// ```
+#[cfg_attr(alef, alef(skip))]
+pub fn configure_runtime(options: &ConcurrencyConfig) -> Result<()> {
+    let _guard = lock_sizing();
+    configure_into(
+        options,
+        &CONFIGURED,
+        ACTIVE_THREAD_BUDGET.load(Ordering::Relaxed),
+        ACTIVE_RECOGNITION_CONCURRENCY.load(Ordering::Relaxed),
+    )
+}
+
+/// Core of [`configure_runtime`]; an installed value of `0` means the pools are not built yet.
+fn configure_into(
+    options: &ConcurrencyConfig,
+    configured: &OnceLock<ConcurrencyConfig>,
+    installed_threads: usize,
+    installed_recognition: usize,
+) -> Result<()> {
+    let fields = [
+        ("max_threads", options.max_threads, installed_threads),
+        ("max_concurrent_ocr", options.max_concurrent_ocr, installed_recognition),
+    ];
+    if let Some((name, ..)) = fields.iter().find(|(_, value, _)| *value == Some(0)) {
+        return Err(XbergError::validation(format!("{name} must be at least 1")));
+    }
+    if let Some(existing) = configured.get() {
+        if existing == options {
+            return Ok(());
+        }
+        return Err(XbergError::validation(format!(
+            "runtime is already configured with max_threads={:?}, max_concurrent_ocr={:?}",
+            existing.max_threads, existing.max_concurrent_ocr
+        )));
+    }
+    for (name, value, installed) in fields {
+        if let Some(value) = value
+            && installed != 0
+            && value != installed
+        {
+            return Err(XbergError::validation(format!(
+                "runtime pools are already built with {name}={installed}, so {name}={value} cannot be applied"
+            )));
+        }
+    }
+    // Every writer holds `SIZING_LOCK`, so the cell is still empty here. ~keep
+    let _ = configured.set(options.clone());
+    Ok(())
+}
+
+fn lock_sizing() -> MutexGuard<'static, ()> {
+    SIZING_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The values of `first`, with each field it leaves unset taken from `second`.
+fn fill_unset(first: Option<&ConcurrencyConfig>, second: Option<&ConcurrencyConfig>) -> ConcurrencyConfig {
+    ConcurrencyConfig {
+        max_threads: first
+            .and_then(|config| config.max_threads)
+            .or_else(|| second.and_then(|config| config.max_threads)),
+        max_concurrent_ocr: first
+            .and_then(|config| config.max_concurrent_ocr)
+            .or_else(|| second.and_then(|config| config.max_concurrent_ocr)),
+    }
+}
 
 /// Ceiling applied to the auto-detected thread budget when `max_threads` is
 /// unset and no tighter resource limit (e.g. a cgroup CPU quota) is found.
@@ -458,8 +569,9 @@ fn warn_recognition_memory_clamp_once(already_warned: &AtomicBool, sessions: usi
 /// was the VLM-concurrency function removed under GH#1465, and a doc comment in
 /// `extraction::image_ocr` still describes that one by name. ~keep
 pub(crate) fn resolve_recognition_concurrency(config: Option<&ConcurrencyConfig>) -> usize {
+    let effective = fill_unset(config, CONFIGURED.get());
     resolve_recognition_concurrency_with_guard(
-        config,
+        Some(&effective),
         resolve_thread_budget(config),
         available_memory_bytes(),
         &MEMORY_CLAMP_WARNED,
@@ -510,7 +622,8 @@ pub(crate) fn recognition_concurrency() -> usize {
 
 /// Resolve the effective thread budget from config or auto-detection.
 ///
-/// User-set `max_threads` takes priority. Otherwise auto-detects from
+/// `max_threads` of `config` takes priority, then that of [`configure_runtime`].
+/// Otherwise auto-detects from
 /// `num_cpus`, preferring a detected Linux cgroup CPU quota as the ceiling
 /// when present, and falling back to [`DEFAULT_THREAD_CAP`] otherwise. See
 /// the [`ConcurrencyConfig`] docs for the full default-budget explanation.
@@ -534,8 +647,9 @@ pub(crate) fn recognition_concurrency() -> usize {
 /// assert!(resolve_thread_budget(None) >= 1);
 /// ```
 pub(crate) fn resolve_thread_budget(config: Option<&ConcurrencyConfig>) -> usize {
-    let budget = resolve_thread_budget_inner(config, num_cpus::get(), cgroup_cpu_quota_cores());
-    divide_automatic_budget(config, budget, worker_process_divisor())
+    let effective = fill_unset(config, CONFIGURED.get());
+    let budget = resolve_thread_budget_inner(Some(&effective), num_cpus::get(), cgroup_cpu_quota_cores());
+    divide_automatic_budget(Some(&effective), budget, worker_process_divisor())
 }
 
 /// Environment variable naming how many sibling worker processes share this process's CPU allowance.
@@ -565,17 +679,11 @@ fn divide_automatic_budget(config: Option<&ConcurrencyConfig>, budget: usize, wo
 /// Resolve the asynchronous request limit for a single LLM-backed feature.
 ///
 /// An explicit per-LLM limit takes precedence over the general extraction
-/// thread budget. This keeps remote request fan-out independently tunable while
+/// `thread_budget`. This keeps remote request fan-out independently tunable while
 /// preserving the historical behavior for configurations that do not opt in.
 #[cfg(any(feature = "captioning", feature = "classification"))]
-pub(crate) fn resolve_llm_concurrency(
-    llm_config: &crate::core::config::LlmConfig,
-    concurrency: Option<&ConcurrencyConfig>,
-) -> usize {
-    llm_config
-        .max_concurrency
-        .unwrap_or_else(|| resolve_thread_budget(concurrency))
-        .max(1)
+pub(crate) fn resolve_llm_concurrency(llm_config: &crate::core::config::LlmConfig, thread_budget: usize) -> usize {
+    llm_config.max_concurrency.unwrap_or(thread_budget).max(1)
 }
 
 /// Pure core of [`resolve_thread_budget`], parameterized on the host CPU
@@ -675,7 +783,7 @@ pub(crate) enum LayoutBatchWorkload {
     )
 ))]
 pub(crate) fn resolve_batch_execution_plan(
-    config: Option<&ConcurrencyConfig>,
+    total_budget: usize,
     layout_workload: LayoutBatchWorkload,
     input_count: usize,
     max_concurrent: Option<usize>,
@@ -685,7 +793,7 @@ pub(crate) fn resolve_batch_execution_plan(
     #[cfg(layout_detection)]
     const MAX_MIXED_LAYOUT_BATCH_WORKERS: usize = 2;
 
-    let total_budget = resolve_thread_budget(config);
+    let total_budget = total_budget.max(1);
     let available_inputs = input_count.max(1);
     let worker_ceiling = max_concurrent
         .unwrap_or(total_budget)
@@ -961,7 +1069,8 @@ fn build_global_rayon_pool(_budget: usize) {}
 /// call takes effect, so a later extraction with a different `max_threads` or
 /// `max_concurrent_ocr` reads back the values the first one installed. See
 /// [`ConcurrencyConfig::max_concurrent_ocr`] for why the recognition limit
-/// cannot follow a later extraction.
+/// cannot follow a later extraction. A value accepted by [`configure_runtime`] wins over the
+/// one in the first call's `config`.
 ///
 /// # Example
 ///
@@ -979,7 +1088,12 @@ pub(crate) fn init_thread_pools(config: Option<&ConcurrencyConfig>) -> usize {
         recognition: &ACTIVE_RECOGNITION_CONCURRENCY,
         latch_warned: &RECOGNITION_LATCH_WARNED,
     };
-    init_thread_pools_with(config, &limits, build_global_rayon_pool)
+    if POOL_INIT.is_completed() {
+        return init_thread_pools_with(config, &limits, build_global_rayon_pool);
+    }
+    let _guard = lock_sizing();
+    let effective = fill_unset(CONFIGURED.get(), config);
+    init_thread_pools_with(Some(&effective), &limits, build_global_rayon_pool)
 }
 
 /// Pure core of [`init_thread_pools`], parameterized on the limits cells and
@@ -1013,14 +1127,17 @@ pub(crate) fn active_thread_budget() -> usize {
 
 /// As [`active_thread_budget`], but before initialization `config` is resolved
 /// instead of the automatic limit, so a caller that has not reached
-/// [`init_thread_pools`] yet can still size from its own `max_threads`.
+/// [`init_thread_pools`] yet can still size from its own `max_threads`. A value
+/// accepted by [`configure_runtime`] wins over that one.
 #[cfg(any(
     all(sceptre_ocr, not(target_arch = "wasm32")),
     paddle_ocr,
     all(feature = "tokio-runtime", not(target_arch = "wasm32"))
 ))]
 pub(crate) fn active_thread_budget_for(config: Option<&ConcurrencyConfig>) -> usize {
-    installed_budget_or_resolved(ACTIVE_THREAD_BUDGET.load(Ordering::Relaxed), config)
+    // The document semaphore and the Tokio runtime are sized here, possibly before the pools. ~keep
+    let effective = fill_unset(CONFIGURED.get(), config);
+    installed_budget_or_resolved(ACTIVE_THREAD_BUDGET.load(Ordering::Relaxed), Some(&effective))
 }
 
 /// Pure core of [`active_thread_budget_for`]: `installed` is the stored budget, `0` when none is.

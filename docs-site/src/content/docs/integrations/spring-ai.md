@@ -22,7 +22,7 @@ Add the dependency to your `pom.xml`. Requires Java 21+ and Spring AI 2.0.0.
 <dependency>
     <groupId>io.xberg</groupId>
     <artifactId>spring-ai-xberg</artifactId>
-    <version>1.2.5</version>
+    <version>2.0.0</version>
 </dependency>
 ```
 
@@ -82,7 +82,7 @@ import io.xberg.ChunkingConfig;
 import io.xberg.ExtractionConfig;
 
 var config = ExtractionConfig.builder()
-        .withChunking(ChunkingConfig.builder().withMaxCharacters(1000L).build())
+        .withChunking(ChunkingConfig.builder().withMaxSize(1000L).build())
         .build();
 
 var reader = XbergDocumentReader.builder()

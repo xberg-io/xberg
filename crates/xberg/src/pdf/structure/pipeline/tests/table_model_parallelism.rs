@@ -1,6 +1,23 @@
 #[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
 use super::*;
 
+/// Count this call as active and hold it until a second call is active too, so that calls made in
+/// parallel are seen to overlap however long a worker takes to start. Calls made one after the
+/// other give up after a wait and leave the maximum at one.
+#[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
+fn hold_until_two_are_active(active: &std::sync::atomic::AtomicUsize, max_active: &std::sync::atomic::AtomicUsize) {
+    use std::sync::atomic::Ordering;
+
+    const OVERLAP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+    let current = active.fetch_add(1, Ordering::SeqCst) + 1;
+    max_active.fetch_max(current, Ordering::SeqCst);
+    let started = web_time::Instant::now();
+    while max_active.load(Ordering::SeqCst) < 2 && started.elapsed() < OVERLAP_WAIT {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    active.fetch_sub(1, Ordering::SeqCst);
+}
+
 #[cfg(all(feature = "layout-detection", not(target_arch = "wasm32")))]
 #[test]
 fn table_page_workers_cap_at_pool_thread_budget_and_shared_pool() {
@@ -45,10 +62,7 @@ fn map_table_pages_runs_parallel_and_preserves_page_order() {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
     let (results, warning) = pool.install(|| {
         map_table_pages(&pages, 2, None, |page, warning| {
-            let current = active.fetch_add(1, Ordering::SeqCst) + 1;
-            max_active.fetch_max(current, Ordering::SeqCst);
-            std::thread::sleep(std::time::Duration::from_millis(25));
-            active.fetch_sub(1, Ordering::SeqCst);
+            hold_until_two_are_active(&active, &max_active);
             if *page == 3 {
                 *warning = Some(crate::types::ProcessingWarning {
                     source: std::borrow::Cow::Borrowed("test"),
@@ -158,7 +172,8 @@ fn parallel_table_model_failure_warns_once_and_preserves_output() {
 mod slanet {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::Duration;
+
+    const OVERLAP_CHILD_ROOT: &str = "XBERG_SLANET_OVERLAP_CHILD";
 
     static ACTIVE: AtomicUsize = AtomicUsize::new(0);
     static MAX_ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -168,10 +183,7 @@ mod slanet {
         _acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>,
         _thread_budget: usize,
     ) -> Option<crate::layout::SlanetLease> {
-        let current = ACTIVE.fetch_add(1, Ordering::SeqCst) + 1;
-        MAX_ACTIVE.fetch_max(current, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(50));
-        ACTIVE.fetch_sub(1, Ordering::SeqCst);
+        hold_until_two_are_active(&ACTIVE, &MAX_ACTIVE);
         (variant == "slanet_wired").then(crate::layout::test_slanet_lease)
     }
 
@@ -182,22 +194,40 @@ mod slanet {
         classifier: |_, _| None,
     };
 
+    /// The size of a shared ONNX Runtime pool caps the table page workers, and a process builds
+    /// that pool once, so the overlap is asserted in a child process that has none. ~keep
     #[test]
-    #[serial_test::serial]
     fn slanet_wired_table_pages_overlap_and_preserve_page_order() {
+        let module = module_path!().split_once("::").expect("crate module prefix").1;
+        crate::utils::test_support::run_child_test(
+            &format!("{module}::slanet_wired_table_pages_overlap_and_preserve_page_order_child"),
+            OVERLAP_CHILD_ROOT,
+            "slanet-overlap",
+            |_| {},
+        );
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by slanet_wired_table_pages_overlap_and_preserve_page_order"]
+    fn slanet_wired_table_pages_overlap_and_preserve_page_order_child() {
         use crate::core::config::layout::TableModel;
 
-        ACTIVE.store(0, Ordering::SeqCst);
-        MAX_ACTIVE.store(0, Ordering::SeqCst);
+        if crate::utils::test_support::child_test_root(OVERLAP_CHILD_ROOT).is_none() {
+            return;
+        }
         let expected =
             table_hint_document_with_budget(TableModel::Disabled, LayoutHintClass::Table, NO_TABLE_MODELS, true, 8);
-        let document = table_hint_document_with_budget(
-            TableModel::SlanetWired,
-            LayoutHintClass::Table,
-            PARALLEL_SLANET,
-            true,
-            8,
-        );
+        // The global Rayon pool has one thread on a one-CPU host, which would run the pages in turn.
+        let two_threads = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+        let document = two_threads.install(|| {
+            table_hint_document_with_budget(
+                TableModel::SlanetWired,
+                LayoutHintClass::Table,
+                PARALLEL_SLANET,
+                true,
+                8,
+            )
+        });
         assert!(
             MAX_ACTIVE.load(Ordering::SeqCst) >= 2,
             "SLANeXT table pages did not overlap"

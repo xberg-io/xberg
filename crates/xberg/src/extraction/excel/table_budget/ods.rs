@@ -1,5 +1,6 @@
 //! ODS repeat preflight before calamine's eager dense-range construction.
 
+use super::preflight_budget;
 use std::collections::HashSet;
 use std::io::{BufReader, Read, Seek};
 
@@ -137,7 +138,7 @@ pub(in crate::extraction::excel) fn validate_ods<R: Read + Seek>(
         member.take((limits.max_archive_size as u64).saturating_add(1)),
     ));
     reader.config_mut().expand_empty_elements = true;
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = preflight_budget(limits);
     let mut skipped = SkippedSheets::new(limits);
     let mut sheet: Option<Sheet> = None;
     let mut cell: Option<Cell> = None;
@@ -205,7 +206,7 @@ pub(in crate::extraction::excel) fn drop_skipped_sheets(
     skipped: &SkippedSheets,
     limits: &SecurityLimits,
 ) -> Result<(Vec<u8>, bool)> {
-    let mut budget = SecurityBudget::from_limits(limits);
+    let mut budget = preflight_budget(limits);
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut writer = quick_xml::Writer::new(Vec::with_capacity(xml.len()));
     let mut buffer = Vec::new();

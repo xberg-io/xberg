@@ -9,20 +9,17 @@
 //! - Removed file-path based APIs (we only need bytes/reader)
 //! - Added markdown rendering and formatting support (fixes #376)
 
-// TODO(xberg-io/xberg#1567): 4 cyclomatic-complexity and 39 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
+use crate::error::XbergError;
 use crate::extraction::math_symbols::needs_space_after_latex;
-use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits, ZipBombValidator};
+use crate::extraction::ooxml::rels::{Relationships, parse_relationships};
+use crate::extraction::package::Package;
+use crate::extractors::security::{SecurityBudget, SecurityError, SecurityLimits};
 use ahash::AHashMap;
 use serde::{Deserialize, Serialize};
 use std::io::{Cursor, Read, Seek};
 use std::ops::Range;
 
 use crate::types::TextAnnotation;
-use crate::utils::xml_utils::read_package_xml;
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -81,14 +78,15 @@ pub(crate) struct Document {
     pub elements: Vec<DocumentElement>,
     /// Parsed style catalog from `word/styles.xml`, if available.
     pub style_catalog: Option<super::styles::StyleCatalog>,
-    /// Parsed theme from `word/theme/theme1.xml`, if available.
-    pub theme: Option<super::theme::Theme>,
     /// Section properties parsed from `w:sectPr` elements.
     pub sections: Vec<super::section::SectionProperties>,
     /// Drawing objects parsed from `w:drawing` elements.
     pub drawings: Vec<super::drawing::Drawing>,
     /// Image relationships (rId → target path) for image extraction.
     pub image_relationships: AHashMap<String, String>,
+    /// Images that headers, footers and notes hold, in that order. Their relationship ids are
+    /// those of the part, so they are resolved while the part is parsed.
+    pub(crate) part_images: Vec<PartImage>,
     /// Track-changes revisions captured from `w:ins`, `w:del`, and `w:rPrChange` elements.
     pub revisions: Vec<crate::types::revisions::DocumentRevision>,
     /// Comments parsed from `word/comments.xml`, joined to the body via
@@ -349,6 +347,27 @@ pub(crate) struct Numbering {
     /// Whether each `(numId, ilvl)` is a bullet or a numbered level.
     pub(crate) list_types: AHashMap<(i64, i64), ListType>,
     pub(crate) levels: NumberingLevels,
+}
+
+/// A drawing in a header, footer or note whose image is stored in the package.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone)]
+pub(crate) struct PartImage {
+    pub(crate) drawing: super::drawing::Drawing,
+    /// The relationship target as the part writes it.
+    pub(crate) target: String,
+    /// The package member the target names.
+    pub(crate) path: String,
+    pub(crate) origin: PartOrigin,
+}
+
+/// The kind of part that holds a [`PartImage`].
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone)]
+pub(crate) enum PartOrigin {
+    Header,
+    Footer,
+    Note(NoteType, String),
 }
 
 /// A header or footer block from a DOCX section.
@@ -954,13 +973,14 @@ fn active_reference_ids(
         refs: &'a [(HeaderFooterType, String)],
         wanted: [bool; 3],
         out: &mut Vec<ActiveReference<'a>>,
+        seen: &mut ahash::AHashSet<&'a str>,
     ) {
         for (kind, id) in refs {
             inherited[slot(*kind)] = Some(id.as_str());
         }
         for (index, active) in wanted.into_iter().enumerate() {
             if let Some(id) = inherited[index].filter(|_| active)
-                && !out.iter().any(|(seen, _)| *seen == id)
+                && seen.insert(id)
             {
                 out.push((id, SLOT_TYPES[index]));
             }
@@ -969,10 +989,23 @@ fn active_reference_ids(
 
     let (mut headers, mut footers) = (Vec::new(), Vec::new());
     let (mut inherited_headers, mut inherited_footers) = ([None; 3], [None; 3]);
+    let (mut seen_headers, mut seen_footers) = (ahash::AHashSet::new(), ahash::AHashSet::new());
     for section in sections {
         let wanted = [section.title_page, true, even_and_odd_headers];
-        resolve(&mut inherited_headers, &section.header_refs, wanted, &mut headers);
-        resolve(&mut inherited_footers, &section.footer_refs, wanted, &mut footers);
+        resolve(
+            &mut inherited_headers,
+            &section.header_refs,
+            wanted,
+            &mut headers,
+            &mut seen_headers,
+        );
+        resolve(
+            &mut inherited_footers,
+            &section.footer_refs,
+            wanted,
+            &mut footers,
+            &mut seen_footers,
+        );
     }
     (headers, footers)
 }
@@ -994,11 +1027,12 @@ impl Document {
             rel_ids: &[String],
             ids: Vec<ActiveReference<'_>>,
         ) -> Vec<&'a HeaderFooter> {
+            let mut positions = ahash::AHashMap::with_capacity(rel_ids.len());
+            for (at, rel_id) in rel_ids.iter().enumerate() {
+                positions.entry(rel_id.as_str()).or_insert(at);
+            }
             ids.into_iter()
-                .filter_map(|(id, _)| {
-                    let at = rel_ids.iter().position(|rel_id| rel_id == id)?;
-                    parts.get(at)
-                })
+                .filter_map(|(id, _)| parts.get(*positions.get(id)?))
                 .collect()
         }
         let (header_ids, footer_ids) = active_reference_ids(&self.sections, self.even_and_odd_headers);
@@ -3314,68 +3348,34 @@ fn apply_symbol(e: &BytesStart, current_run: &mut Option<Run>, warnings: &mut Ve
     }
 }
 
-/// Validate archive against ZIP bomb attacks and resource exhaustion.
-///
-/// Checks:
-/// - Maximum uncompressed size per file (100 MB default)
-/// - Maximum total number of entries (from `SecurityLimits::max_files_in_archive`,
-///   10,000 by default; see `SecurityBudget::from_config`/`from_limits` for how a
-///   caller-supplied `ExtractionConfig` overrides the default)
-/// - Maximum total uncompressed size (500 MB default)
-/// - Maximum compression ratio (`SecurityLimits::max_compression_ratio`, 100:1 by
-///   default), delegated to [`ZipBombValidator`] -- every other OOXML/ODF container
-///   (XLSX, PPTX, ODT, ODP, HWPX, EPUB, iWork, generic archives) routes its ratio check
-///   through the same validator, and DOCX had been the one exception: the two size
-///   checks above bound how large a member's *declared* uncompressed size may be, but
-///   say nothing about how much smaller its *compressed* size was, so a member that
-///   declares (and, being `.take()`-bounded downstream, can actually only inflate to)
-///   a size within those limits can still be a compression bomb by ratio.
-///
-/// `pub(crate)` so the second, metadata-only archive open in
-/// `extractors/docx.rs::extract_content` can run the same checks the first (parsing)
-/// open does — that second open used to bypass validation entirely (GH security
-/// review: unvalidated second archive open).
-pub(crate) fn validate_archive_security(
-    archive: &mut zip::ZipArchive<impl Read + Seek>,
-    limits: &SecurityLimits,
-) -> Result<(), DocxParseError> {
-    use super::{MAX_TOTAL_UNCOMPRESSED_SIZE, MAX_UNCOMPRESSED_FILE_SIZE};
+/// One open `mc:AlternateContent`: whether its `mc:Choice` gave the output any content.
+#[derive(Default)]
+pub(super) struct AlternateContent {
+    pub(super) content_before_choice: usize,
+    pub(super) choice_contributed: bool,
+}
 
-    if archive.len() > limits.max_files_in_archive {
-        return Err(DocxParseError::SecurityLimit(format!(
-            "Archive contains {} entries, exceeds limit of {}",
-            archive.len(),
-            limits.max_files_in_archive
-        )));
-    }
-
-    let mut total_uncompressed: u64 = 0;
-    for i in 0..archive.len() {
-        let file = archive
-            .by_index_raw(i)
-            .map_err(|e| DocxParseError::SecurityLimit(format!("Failed to read ZIP entry {}: {}", i, e)))?;
-        let name = file
-            .name()
-            .map_err(|e| DocxParseError::SecurityLimit(format!("Failed to decode ZIP entry {i}: {e}")))?;
-        let size = file.size();
-        if size > MAX_UNCOMPRESSED_FILE_SIZE {
-            return Err(DocxParseError::SecurityLimit(format!(
-                "File '{}' uncompressed size {} bytes exceeds limit of {} bytes",
-                name, size, MAX_UNCOMPRESSED_FILE_SIZE
-            )));
+/// Consume the rest of the element whose start tag was just read, charging the budget as the
+/// body loop does.
+fn skip_subtree(reader: &mut Reader<&[u8]>, budget: &mut SecurityBudget) -> Result<(), DocxParseError> {
+    let mut depth = 1usize;
+    let mut buf = Vec::new();
+    while depth > 0 {
+        budget.step()?;
+        match reader.read_event_into(&mut buf)? {
+            Event::Start(_) => {
+                budget.enter()?;
+                depth += 1;
+            }
+            Event::End(_) => {
+                budget.leave();
+                depth -= 1;
+            }
+            Event::Eof => break,
+            _ => {}
         }
-        total_uncompressed = total_uncompressed.saturating_add(size);
+        buf.clear();
     }
-
-    if total_uncompressed > MAX_TOTAL_UNCOMPRESSED_SIZE {
-        return Err(DocxParseError::SecurityLimit(format!(
-            "Total uncompressed size {} bytes exceeds limit of {} bytes",
-            total_uncompressed, MAX_TOTAL_UNCOMPRESSED_SIZE
-        )));
-    }
-
-    ZipBombValidator::new(limits.clone()).validate(archive)?;
-
     Ok(())
 }
 
@@ -3406,12 +3406,100 @@ impl ParseOptions {
     }
 }
 
+/// What a part's relationship ids name, for the hyperlinks and drawings inside that part.
+#[derive(Debug, Default)]
+struct PartRelationships {
+    /// rId → target of the hyperlink and image relationships.
+    targets: AHashMap<String, String>,
+    /// Ids of the images that live outside the package and so are never read.
+    external_images: ahash::AHashSet<String>,
+}
+
+/// The directory of a part and the path of its relationships part.
+fn part_location(path: &str) -> (&str, String) {
+    match path.rsplit_once('/') {
+        Some((directory, name)) => (directory, format!("{directory}/_rels/{name}.rels")),
+        None => ("", format!("_rels/{path}.rels")),
+    }
+}
+
+impl PartRelationships {
+    /// The package images that `drawings` of a part in `directory` name, warning about the
+    /// ones outside the package.
+    fn part_images(
+        &self,
+        directory: &str,
+        drawings: impl IntoIterator<Item = (PartOrigin, super::drawing::Drawing)>,
+        images: &mut Vec<PartImage>,
+        warnings: &mut Vec<crate::types::ProcessingWarning>,
+    ) {
+        for (origin, drawing) in drawings {
+            self.warn_about_external_images(std::slice::from_ref(&drawing), warnings);
+            let Some(id) = drawing.image_ref.as_ref() else {
+                continue;
+            };
+            if self.external_images.contains(id) {
+                continue;
+            }
+            let Some(target) = self.targets.get(id).cloned() else {
+                continue;
+            };
+            if target.starts_with("http://") || target.starts_with("https://") {
+                continue;
+            }
+            let Ok(path) = crate::extractors::security::resolve_container_entry(directory, &target) else {
+                continue;
+            };
+            images.push(PartImage {
+                drawing,
+                target,
+                path,
+                origin,
+            });
+        }
+    }
+
+    fn new(rels: &Relationships) -> Self {
+        let mut part = Self::default();
+        for rel in &rels.entries {
+            let is_image = rel.rel_type.contains("image");
+            if !(is_image || rel.rel_type.contains("hyperlink")) || rel.id.is_empty() || rel.target.is_empty() {
+                continue;
+            }
+            if is_image && rel.external {
+                part.external_images.insert(rel.id.clone());
+            }
+            part.targets.insert(rel.id.clone(), rel.target.clone());
+        }
+        part
+    }
+
+    fn warn_about_external_images(
+        &self,
+        drawings: &[super::drawing::Drawing],
+        warnings: &mut Vec<crate::types::ProcessingWarning>,
+    ) {
+        let links_external_image = drawings.iter().any(|drawing| {
+            drawing
+                .image_ref
+                .as_ref()
+                .is_some_and(|id| self.external_images.contains(id))
+        });
+        if links_external_image {
+            crate::core::diagnostics::push_warning(
+                warnings,
+                "docx",
+                "A drawing links an image outside the document; the image was not read",
+            );
+        }
+    }
+}
+
 #[derive(Debug)]
 struct DocxParser<R: Read + Seek> {
-    archive: zip::ZipArchive<R>,
-    relationships: AHashMap<String, String>,
+    archive: Package<R>,
+    relationships: PartRelationships,
     styles: Option<super::styles::StyleCatalog>,
-    theme: Option<super::theme::Theme>,
     /// Parts whose non-conventional namespace prefixes could not be canonicalized.
     namespace_failures: Vec<String>,
     options: ParseOptions,
@@ -3421,34 +3509,10 @@ impl<R: Read + Seek> DocxParser<R> {
     /// `limits` is the caller's configured `SecurityLimits` (see `parse_document`), not a
     /// hardcoded ceiling.
     fn new(reader: R, limits: &SecurityLimits, options: ParseOptions) -> Result<Self, DocxParseError> {
-        let mut archive = zip::ZipArchive::new(reader)?;
-        validate_archive_security(&mut archive, limits)?;
-
-        let styles = {
-            let mut styles_result = None;
-            if let Ok(file) = archive.by_name("word/styles.xml")
-                && let Ok(xml) = read_package_xml(file.take(super::MAX_UNCOMPRESSED_FILE_SIZE))
-            {
-                styles_result = super::styles::parse_styles_xml(&super::namespace::strict_to_transitional(&xml)).ok();
-            }
-            styles_result
-        };
-
-        let theme = {
-            let mut theme_result = None;
-            if let Ok(file) = archive.by_name("word/theme/theme1.xml")
-                && let Ok(xml) = read_package_xml(file.take(super::MAX_UNCOMPRESSED_FILE_SIZE))
-            {
-                theme_result = super::theme::parse_theme_xml(&super::namespace::strict_to_transitional(&xml)).ok();
-            }
-            theme_result
-        };
-
         Ok(Self {
-            archive,
-            relationships: AHashMap::new(),
-            styles,
-            theme,
+            archive: Package::open(reader, limits)?,
+            relationships: PartRelationships::default(),
+            styles: None,
             namespace_failures: Vec::new(),
             options,
         })
@@ -3457,17 +3521,20 @@ impl<R: Read + Seek> DocxParser<R> {
     fn parse(mut self, budget: &mut SecurityBudget) -> Result<(Document, BodyHyperlinks), DocxParseError> {
         let mut document = Document::new();
 
-        if let Ok(rels_xml) = self.read_file("word/_rels/document.xml.rels") {
-            self.relationships = Self::parse_relationships_xml(&rels_xml);
-        }
+        self.load_styles(&mut document.warnings)?;
+        let document_rels = self.read_relationships("word/_rels/document.xml.rels", &mut document.warnings)?;
+        self.relationships = PartRelationships::new(&document_rels);
 
         let document_xml = self.read_file("word/document.xml")?;
         let (comment_ref_ids, hyperlinks) = self.parse_document_xml(&document_xml, &mut document, budget)?;
 
         if self.options.include_comments
-            && let Ok(comments_xml) = self.read_file("word/comments.xml")
+            && let Some(comments_xml) = self.read_optional_part("word/comments.xml", &mut document.warnings)?
         {
-            self.parse_comments(&comments_xml, &mut document.comments, budget, &mut document.warnings)?;
+            let document_relationships = self.enter_part("word/comments.xml", &mut document.warnings)?;
+            let parsed = self.parse_comments(&comments_xml, &mut document.comments, budget, &mut document.warnings);
+            self.relationships = document_relationships;
+            parsed?;
         }
         if !document.comments_in_deleted_rows.is_empty() {
             let live_refs: ahash::AHashSet<&str> = comment_ref_ids.iter().map(String::as_str).collect();
@@ -3490,41 +3557,48 @@ impl<R: Read + Seek> DocxParser<R> {
             }
         }
 
-        if let Ok(numbering_xml) = self.read_file("word/numbering.xml") {
+        if let Some(numbering_xml) = self.read_optional_part("word/numbering.xml", &mut document.warnings)? {
             let numbering = self.parse_numbering(&numbering_xml, budget)?;
             document.numbering_defs = numbering.list_types;
             document.numbering_levels = numbering.levels;
         }
 
-        self.parse_headers_footers(&mut document, budget)?;
+        self.parse_headers_footers(&document_rels, &mut document, budget)?;
 
-        if let Ok(footnotes_xml) = self.read_file("word/footnotes.xml") {
-            self.parse_notes(
+        if let Some(footnotes_xml) = self.read_optional_part("word/footnotes.xml", &mut document.warnings)? {
+            self.parse_note_part(
+                "word/footnotes.xml",
                 &footnotes_xml,
-                &mut document.footnotes,
                 NoteType::Footnote,
+                &mut document,
                 budget,
-                &mut document.warnings,
             )?;
         }
 
-        if let Ok(endnotes_xml) = self.read_file("word/endnotes.xml") {
-            self.parse_notes(
+        if let Some(endnotes_xml) = self.read_optional_part("word/endnotes.xml", &mut document.warnings)? {
+            self.parse_note_part(
+                "word/endnotes.xml",
                 &endnotes_xml,
-                &mut document.endnotes,
                 NoteType::Endnote,
+                &mut document,
                 budget,
-                &mut document.warnings,
             )?;
         }
 
         let referenced = &document.note_numbers;
-        let only_in_deleted_rows = |note: &Note| {
-            let key = (note.note_type, note.id.clone());
-            !referenced.by_note.contains_key(&key) && document.notes_in_deleted_rows.contains(&key)
+        let only_in_deleted_rows = |key: &(NoteType, String)| {
+            !referenced.by_note.contains_key(key) && document.notes_in_deleted_rows.contains(key)
         };
-        document.footnotes.retain(|note| !only_in_deleted_rows(note));
-        document.endnotes.retain(|note| !only_in_deleted_rows(note));
+        document
+            .footnotes
+            .retain(|note| !only_in_deleted_rows(&(note.note_type, note.id.clone())));
+        document
+            .endnotes
+            .retain(|note| !only_in_deleted_rows(&(note.note_type, note.id.clone())));
+        document.part_images.retain(|image| match &image.origin {
+            PartOrigin::Note(note_type, id) => !only_in_deleted_rows(&(*note_type, id.clone())),
+            PartOrigin::Header | PartOrigin::Footer => true,
+        });
 
         document.style_catalog = self.styles.take();
         if let Some(catalog) = document.style_catalog.take() {
@@ -3532,10 +3606,13 @@ impl<R: Read + Seek> DocxParser<R> {
             document.style_catalog = Some(catalog);
         }
         assign_list_labels(&mut document, budget)?;
-        document.theme = self.theme.take();
+        self.relationships
+            .warn_about_external_images(&document.drawings, &mut document.warnings);
         document.image_relationships = self
             .relationships
+            .targets
             .iter()
+            .filter(|(id, _)| !self.relationships.external_images.contains(*id))
             .filter(|(_, target)| !target.starts_with("http://") && !target.starts_with("https://"))
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
@@ -3553,55 +3630,118 @@ impl<R: Read + Seek> DocxParser<R> {
         Ok((document, hyperlinks))
     }
 
-    /// Parse relationship file to get rId → target mappings for hyperlinks and images.
-    fn parse_relationships_xml(xml: &str) -> AHashMap<String, String> {
-        let mut rels = AHashMap::new();
-        let mut reader = Reader::from_str(xml);
-        reader.config_mut().trim_text(true);
-        let mut buf = Vec::new();
-
-        loop {
-            match reader.read_event_into(&mut buf) {
-                Ok(Event::Empty(ref e)) | Ok(Event::Start(ref e)) if e.name().as_ref() == "Relationship" => {
-                    let mut id = None;
-                    let mut target = None;
-                    let mut rel_type_matches = false;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            "Id" => id = Some(attr.value.to_string()),
-                            "Target" => {
-                                target = Some(attr.value.to_string());
-                            }
-                            "Type" => {
-                                rel_type_matches = attr.value.contains("hyperlink") || attr.value.contains("image");
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let (Some(id_val), Some(target_val)) = (id, target)
-                        && rel_type_matches
-                    {
-                        rels.insert(id_val, target_val);
-                    }
-                }
-                Ok(Event::Eof) => break,
-                _ => {}
-            }
-            buf.clear();
+    /// `None` when the package has no such part. A part that is there but cannot be read is
+    /// reported, so that its loss is not mistaken for its absence; one over a security limit
+    /// is an error.
+    fn read_optional_part(
+        &mut self,
+        path: &str,
+        warnings: &mut Vec<crate::types::ProcessingWarning>,
+    ) -> Result<Option<String>, DocxParseError> {
+        if !self.archive.contains(path) {
+            return Ok(None);
         }
+        match self.read_file(path) {
+            Ok(xml) => Ok(Some(xml)),
+            Err(error @ DocxParseError::Package(XbergError::Security { .. })) => Err(error),
+            Err(_) => {
+                crate::core::diagnostics::push_warning(
+                    warnings,
+                    "docx",
+                    format!("{path} could not be read; it was ignored"),
+                );
+                Ok(None)
+            }
+        }
+    }
 
-        rels
+    /// The relationships a part declares; none when the package has no relationships part for it.
+    fn read_relationships(
+        &mut self,
+        path: &str,
+        warnings: &mut Vec<crate::types::ProcessingWarning>,
+    ) -> Result<Relationships, DocxParseError> {
+        let Some(xml) = self.read_optional_part(path, warnings)? else {
+            return Ok(Relationships::default());
+        };
+        let rels = parse_relationships(&xml);
+        if let Some(error) = &rels.error {
+            crate::core::diagnostics::push_warning(
+                warnings,
+                "docx",
+                format!("{path} is not well-formed; some relationships may be missing: {error}"),
+            );
+        }
+        Ok(rels)
+    }
+
+    fn load_styles(&mut self, warnings: &mut Vec<crate::types::ProcessingWarning>) -> Result<(), DocxParseError> {
+        const PATH: &str = "word/styles.xml";
+        // Not `read_file`: roxmltree resolves the prefixes itself and only needs the strict URIs mapped.
+        let styles = match self.archive.read_member_to_string(PATH) {
+            Ok(None) => return Ok(()),
+            Ok(Some(xml)) => super::styles::parse_styles_xml(&super::namespace::strict_to_transitional(&xml))
+                .map_err(|error| error.to_string()),
+            Err(error @ XbergError::Security { .. }) => return Err(error.into()),
+            Err(error) => Err(error.to_string()),
+        };
+        match styles {
+            Ok(styles) => self.styles = Some(styles),
+            Err(error) => crate::core::diagnostics::push_warning(
+                warnings,
+                "docx",
+                format!("{PATH} could not be read; styles were ignored: {error}"),
+            ),
+        }
+        Ok(())
+    }
+
+    /// Make the relationships of the part at `path` the active ones, returning the ones they
+    /// replace. A part without a relationships part has none; it does not share the document's.
+    fn enter_part(
+        &mut self,
+        path: &str,
+        warnings: &mut Vec<crate::types::ProcessingWarning>,
+    ) -> Result<PartRelationships, DocxParseError> {
+        let (_, rels_path) = part_location(path);
+        let rels = self.read_relationships(&rels_path, warnings)?;
+        Ok(std::mem::replace(
+            &mut self.relationships,
+            PartRelationships::new(&rels),
+        ))
+    }
+
+    fn parse_note_part(
+        &mut self,
+        path: &str,
+        xml: &str,
+        note_type: NoteType,
+        document: &mut Document,
+        budget: &mut SecurityBudget,
+    ) -> Result<(), DocxParseError> {
+        let document_relationships = self.enter_part(path, &mut document.warnings)?;
+        let notes = match note_type {
+            NoteType::Footnote => &mut document.footnotes,
+            NoteType::Endnote => &mut document.endnotes,
+        };
+        let parsed = self.parse_notes(xml, notes, note_type, budget, &mut document.warnings);
+        if let Ok(drawings) = &parsed {
+            let drawings = drawings
+                .iter()
+                .map(|(id, drawing)| (PartOrigin::Note(note_type, id.clone()), drawing.clone()));
+            let (directory, _) = part_location(path);
+            self.relationships
+                .part_images(directory, drawings, &mut document.part_images, &mut document.warnings);
+        }
+        self.relationships = document_relationships;
+        parsed.map(|_| ())
     }
 
     fn read_file(&mut self, path: &str) -> Result<String, DocxParseError> {
-        let read_limit = super::MAX_UNCOMPRESSED_FILE_SIZE;
-
-        let file = self
+        let contents = self
             .archive
-            .by_name(path)
-            .map_err(|_| DocxParseError::FileNotFound(path.to_string()))?;
-
-        let contents = read_package_xml(file.take(read_limit))?;
+            .read_member_to_string(path)?
+            .ok_or_else(|| DocxParseError::FileNotFound(path.to_string()))?;
         let canonical = super::namespace::canonicalize_prefixes(&contents);
         if canonical.gave_up {
             self.namespace_failures.push(path.to_string());
@@ -3699,6 +3839,11 @@ impl<R: Read + Seek> DocxParser<R> {
         let mut placeholder = PlaceholderState::default();
         let mut table_stack: Vec<TableContext> = Vec::new();
         let mut mc_fallback_depth: u32 = 0;
+        let mut alternate_content: Vec<AlternateContent> = Vec::new();
+        // Counts the text, drawings, equations, symbols and references read so far, so that an
+        // `mc:Choice` can be seen to have contributed. Word writes some characters, such as
+        // emoji, as a choice this parser does not read plus a plain-text fallback.
+        let mut content_read: usize = 0;
         let mut stop_depth: u32 = if stop_tag.is_some() { 1 } else { 0 };
         // Page-break bookkeeping shared by `w:br` and `w:lastRenderedPageBreak` (#1416, #1419).
         // `text_since_break` starts `true` so a break with nothing before it (including the
@@ -3841,14 +3986,28 @@ impl<R: Read + Seek> DocxParser<R> {
                                 mark_paragraph_in_toc(&mut table_stack, &mut current_paragraph);
                             }
                         }
+                        "mc:AlternateContent" => alternate_content.push(AlternateContent::default()),
+                        "mc:Choice" => {
+                            if let Some(alternate) = alternate_content.last_mut() {
+                                alternate.content_before_choice = content_read;
+                            }
+                        }
                         "mc:Fallback" => {
-                            mc_fallback_depth += 1;
+                            if alternate_content
+                                .last()
+                                .is_some_and(|alternate| alternate.choice_contributed)
+                            {
+                                skip_subtree(reader, budget)?;
+                            } else {
+                                mc_fallback_depth += 1;
+                            }
                         }
                         "w:pict" => {
                             // `parse_vml_pict` now threads `budget` through and balances
                             // its own `</w:pict>` end tag against the `enter()` above
                             // internally, so no manual `budget.leave()` is needed here. ~keep
                             let parsed = super::drawing::parse_vml_pict(reader, budget, hidden_text.as_ref())?;
+                            content_read += usize::from(parsed.as_ref().is_some_and(|d| d.text_box_content.is_some()));
                             if mc_fallback_depth == 0
                                 && move_from_depth == 0
                                 && !placeholder.active()
@@ -3864,6 +4023,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "m:oMathPara" => {
                             let latex = super::math::collect_and_convert_omath_para(reader, budget)?;
+                            content_read += usize::from(!latex.is_empty());
                             if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() {
                                 let run = Run {
                                     math_latex: Some((latex, true)),
@@ -3875,6 +4035,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "m:oMath" => {
                             let latex = super::math::collect_and_convert_omath(reader, budget)?;
+                            content_read += usize::from(!latex.is_empty());
                             if !latex.is_empty() && move_from_depth == 0 && !placeholder.active() {
                                 let run = Run {
                                     math_latex: Some((latex, false)),
@@ -3989,7 +4150,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                     "r:id" => {
                                         has_relationship_id = true;
                                         let rid = attr.value.as_ref();
-                                        relationship_url = self.relationships.get(rid).cloned();
+                                        relationship_url = self.relationships.targets.get(rid).cloned();
                                     }
                                     "w:anchor" => {
                                         anchor = Some(attr.value.as_ref())
@@ -4024,6 +4185,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             // own `</w:drawing>` end tag against the `enter()` above
                             // internally, so no manual `budget.leave()` is needed here. ~keep
                             let drawing = super::drawing::parse_drawing(reader, budget, hidden_text.as_ref())?;
+                            content_read += 1;
                             if move_from_depth == 0 && !placeholder.active() && !run_hidden {
                                 let idx = out.drawings.len();
                                 out.drawings.push(drawing);
@@ -4168,12 +4330,14 @@ impl<R: Read + Seek> DocxParser<R> {
                         // footer's page number to the right margin.
                         "w:tab" | "w:ptab" if !run_hidden => apply_tab(&mut current_run, &mut page_breaks),
                         "w:noBreakHyphen" => {
+                            content_read += 1;
                             if let Some(ref mut run) = current_run {
                                 run.text.push('\u{2011}');
                                 page_breaks.text_since_break |= !run_hidden;
                             }
                         }
                         "w:sym" => {
+                            content_read += 1;
                             apply_symbol(e, &mut current_run, warnings);
                             page_breaks.text_since_break |= !run_hidden;
                         }
@@ -4187,6 +4351,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             );
                         }
                         "w:footnoteReference" | "w:endnoteReference" => {
+                            content_read += 1;
                             let note_type = if name.as_ref() == "w:endnoteReference" {
                                 NoteType::Endnote
                             } else {
@@ -4235,6 +4400,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             }
                         }
                         "w:commentReference" if self.options.include_comments => {
+                            content_read += 1;
                             for attr in e.attributes().flatten() {
                                 if attr.key.as_ref() == "w:id" {
                                     let id = attr.value.as_ref();
@@ -4310,6 +4476,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         let text = e.xml10_content();
                         budget.check_entity(&text)?;
                         budget.account_text(text.len())?;
+                        content_read += usize::from(!text.is_empty());
                         run.text.push_str(&text);
                         if !text.is_empty() && !run_hidden {
                             page_breaks.text_since_break = true;
@@ -4318,6 +4485,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             revision_text.push_str(&text);
                         }
                     } else if in_del_text {
+                        content_read += 1;
                         let text = e.xml10_content();
                         budget.check_entity(&text)?;
                         budget.account_text(text.len())?;
@@ -4328,6 +4496,7 @@ impl<R: Read + Seek> DocxParser<R> {
                     if in_text && let Some(ref mut run) = current_run {
                         let text = crate::utils::xml_utils::resolve_general_ref(&e);
                         budget.account_text(text.len())?;
+                        content_read += usize::from(!text.is_empty());
                         run.text.push_str(&text);
                         if !text.is_empty() && !run_hidden {
                             page_breaks.text_since_break = true;
@@ -4369,6 +4538,14 @@ impl<R: Read + Seek> DocxParser<R> {
                             if let Some(saved) = field_hyperlink_stack.pop() {
                                 current_hyperlink_url = saved;
                             }
+                        }
+                        "mc:Choice" => {
+                            if let Some(alternate) = alternate_content.last_mut() {
+                                alternate.choice_contributed |= content_read > alternate.content_before_choice;
+                            }
+                        }
+                        "mc:AlternateContent" => {
+                            alternate_content.pop();
                         }
                         "mc:Fallback" => {
                             mc_fallback_depth = mc_fallback_depth.saturating_sub(1);
@@ -4461,6 +4638,7 @@ impl<R: Read + Seek> DocxParser<R> {
                             }
                         }
                         "w:tc" => {
+                            let builds_grid = retains_tables && table_stack.len() == 1;
                             if let Some(ctx) = table_stack.last_mut()
                                 && let Some(cell) = ctx.current_cell.take()
                                 && let Some(ref mut row) = ctx.current_row
@@ -4472,7 +4650,10 @@ impl<R: Read + Seek> DocxParser<R> {
                                     page_breaks.text_since_break = ctx.text_since_break_before_deleted_cell;
                                     ctx.row_deleted_cells += 1;
                                 } else {
-                                    budget.add_cells(1)?;
+                                    // A spanned cell fills one grid column per spanned column. A nested
+                                    // or note table is flattened into paragraphs and builds no grid.
+                                    let span = cell.properties.as_ref().and_then(|p| p.grid_span).unwrap_or(1);
+                                    budget.add_cells(if builds_grid { span.max(1) as usize } else { 1 })?;
                                     ctx.row_live_cells += 1;
                                     row.cells.push(cell);
                                 }
@@ -4684,16 +4865,24 @@ impl<R: Read + Seek> DocxParser<R> {
     /// are never shown, so a malformed one cannot fail the extraction.
     fn parse_headers_footers(
         &mut self,
+        document_rels: &Relationships,
         document: &mut Document,
         budget: &mut SecurityBudget,
     ) -> Result<(), DocxParseError> {
-        let rels_xml = self.read_file("word/_rels/document.xml.rels").unwrap_or_default();
-        let targets = Self::parse_header_footer_relationship_targets(&rels_xml);
+        let targets = Self::header_footer_relationship_targets(document_rels);
 
         let settings_path =
-            Self::parse_settings_relationship_target(&rels_xml).unwrap_or_else(|| "word/settings.xml".into());
-        if let Ok(settings_xml) = self.read_file(&settings_path) {
-            document.even_and_odd_headers = Self::parse_even_and_odd_headers(&settings_xml, budget)?;
+            Self::settings_relationship_target(document_rels).unwrap_or_else(|| "word/settings.xml".into());
+        if let Some(settings_xml) = self.read_optional_part(&settings_path, &mut document.warnings)? {
+            match Self::parse_even_and_odd_headers(&settings_xml, budget) {
+                Ok(even_and_odd) => document.even_and_odd_headers = even_and_odd,
+                Err(DocxParseError::Xml(error)) => crate::core::diagnostics::push_warning(
+                    &mut document.warnings,
+                    "docx",
+                    format!("{settings_path} is not well-formed; its settings were ignored: {error}"),
+                ),
+                Err(error) => return Err(error),
+            }
         }
 
         let (active_headers, active_footers) = active_reference_ids(&document.sections, document.even_and_odd_headers);
@@ -4711,11 +4900,15 @@ impl<R: Read + Seek> DocxParser<R> {
 
         // The extractor writes parts with the same content once, so they are parsed, and charged
         // against the table budget, once as well.
-        let mut parsed: AHashMap<(bool, String), HeaderFooter> = AHashMap::new();
+        let mut parsed: AHashMap<(bool, String, String, Relationships), HeaderFooter> = AHashMap::new();
         for (is_header, path, rel_id, header_type) in targets {
             match self.read_file(&path) {
                 Ok(xml) => {
-                    let key = (is_header, xml);
+                    let (directory, rels_path) = part_location(&path);
+                    let rels = self.read_relationships(&rels_path, &mut document.warnings)?;
+                    // Equal XML can name different targets, through its own relationships or its
+                    // directory.
+                    let key = (is_header, directory.to_string(), xml, rels);
                     let header_footer = if let Some(copy) = parsed.get(&key) {
                         HeaderFooter {
                             header_type,
@@ -4726,7 +4919,29 @@ impl<R: Read + Seek> DocxParser<R> {
                             header_type,
                             ..HeaderFooter::default()
                         };
-                        self.parse_header_footer_content(&key.1, &mut header_footer, budget, &mut document.warnings)?;
+                        let part_relationships = PartRelationships::new(&key.3);
+                        let document_relationships = std::mem::replace(&mut self.relationships, part_relationships);
+                        let drawings = self.parse_header_footer_content(
+                            &key.2,
+                            &mut header_footer,
+                            budget,
+                            &mut document.warnings,
+                        );
+                        if let Ok(drawings) = &drawings {
+                            let origin = if is_header {
+                                PartOrigin::Header
+                            } else {
+                                PartOrigin::Footer
+                            };
+                            self.relationships.part_images(
+                                &key.1,
+                                drawings.iter().map(|drawing| (origin.clone(), drawing.clone())),
+                                &mut document.part_images,
+                                &mut document.warnings,
+                            );
+                        }
+                        self.relationships = document_relationships;
+                        drawings?;
                         parsed.insert(key, header_footer.clone());
                         header_footer
                     };
@@ -4738,6 +4953,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         document.footer_rel_ids.push(rel_id);
                     }
                 }
+                Err(error @ DocxParseError::Package(XbergError::Security { .. })) => return Err(error),
                 Err(_) => {
                     crate::core::diagnostics::push_warning(
                         &mut document.warnings,
@@ -4757,31 +4973,12 @@ impl<R: Read + Seek> DocxParser<R> {
     }
 
     /// The part a `/settings` relationship names, which need not be called `word/settings.xml`.
-    fn parse_settings_relationship_target(xml: &str) -> Option<String> {
-        let mut reader = Reader::from_str(xml);
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf) {
-                Ok(Event::Empty(ref e)) | Ok(Event::Start(ref e)) if e.local_name().as_ref() == "Relationship" => {
-                    let (mut target, mut is_settings) = (None, false);
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            "Target" => target = Some(super::section::unescape_attribute(&attr.value)),
-                            "Type" => {
-                                is_settings = super::section::unescape_attribute(&attr.value).ends_with("/settings")
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let (Some(target), true) = (target, is_settings) {
-                        return crate::extractors::security::resolve_container_entry("word", &target).ok();
-                    }
-                }
-                Ok(Event::Eof) | Err(_) => return None,
-                _ => {}
-            }
-            buf.clear();
-        }
+    fn settings_relationship_target(rels: &Relationships) -> Option<String> {
+        let settings = rels
+            .entries
+            .iter()
+            .find(|rel| rel.rel_type.ends_with("/settings") && !rel.target.is_empty())?;
+        crate::extractors::security::resolve_container_entry("word", &settings.target).ok()
     }
 
     /// Read only the `w:evenAndOddHeaders` flag from `word/settings.xml`.
@@ -4800,61 +4997,38 @@ impl<R: Read + Seek> DocxParser<R> {
                             )
                     }));
                 }
-                Ok(Event::Eof) | Err(_) => return Ok(false),
+                Ok(Event::Eof) => return Ok(false),
+                Err(error) => return Err(error.into()),
                 _ => {}
             }
             buf.clear();
         }
     }
 
-    /// Scan a relationships XML document for header/footer part targets.
+    /// The header/footer parts the document relationships declare.
     ///
     /// Returns `(is_header, resolved_zip_path, relationship_id)` triples in document order. Relationship
     /// targets are resolved relative to `word/` (the directory containing
     /// `document.xml`, per OPC convention), or treated as package-root-absolute when
     /// they start with `/`.
-    fn parse_header_footer_relationship_targets(xml: &str) -> Vec<(bool, String, String)> {
-        let mut targets = Vec::new();
-        let mut reader = Reader::from_str(xml);
-        reader.config_mut().trim_text(true);
-        let mut buf = Vec::new();
-
-        loop {
-            match reader.read_event_into(&mut buf) {
-                Ok(Event::Empty(ref e)) | Ok(Event::Start(ref e)) if e.local_name().as_ref() == "Relationship" => {
-                    let mut target: Option<String> = None;
-                    let mut kind: Option<bool> = None;
-                    let mut rel_id: Option<String> = None;
-                    for attr in e.attributes().flatten() {
-                        match attr.key.as_ref() {
-                            "Target" => target = Some(super::section::unescape_attribute(&attr.value)),
-                            "Id" => rel_id = Some(super::section::unescape_attribute(&attr.value)),
-                            "Type" => {
-                                let rel_type = super::section::unescape_attribute(&attr.value);
-                                kind = if rel_type.ends_with("/header") {
-                                    Some(true)
-                                } else if rel_type.ends_with("/footer") {
-                                    Some(false)
-                                } else {
-                                    None
-                                };
-                            }
-                            _ => {}
-                        }
-                    }
-                    if let (Some(target), Some(is_header), Some(rel_id)) = (target, kind, rel_id)
-                        && let Ok(resolved) = crate::extractors::security::resolve_container_entry("word", &target)
-                    {
-                        targets.push((is_header, resolved, rel_id));
-                    }
+    fn header_footer_relationship_targets(rels: &Relationships) -> Vec<(bool, String, String)> {
+        rels.entries
+            .iter()
+            .filter_map(|rel| {
+                let is_header = if rel.rel_type.ends_with("/header") {
+                    true
+                } else if rel.rel_type.ends_with("/footer") {
+                    false
+                } else {
+                    return None;
+                };
+                if rel.id.is_empty() || rel.target.is_empty() {
+                    return None;
                 }
-                Ok(Event::Eof) => break,
-                _ => {}
-            }
-            buf.clear();
-        }
-
-        targets
+                let path = crate::extractors::security::resolve_container_entry("word", &rel.target).ok()?;
+                Some((is_header, path, rel.id.clone()))
+            })
+            .collect()
     }
 
     /// Parse one header or footer part, sharing the same element vocabulary as the
@@ -4865,13 +5039,13 @@ impl<R: Read + Seek> DocxParser<R> {
         header_footer: &mut HeaderFooter,
         budget: &mut SecurityBudget,
         warnings: &mut Vec<crate::types::ProcessingWarning>,
-    ) -> Result<(), DocxParseError> {
+    ) -> Result<Vec<super::drawing::Drawing>, DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
         let out = self.parse_body_elements(&mut reader, None, budget, warnings, false, true)?;
         header_footer.paragraphs = out.paragraphs;
         header_footer.tables = out.tables;
-        Ok(())
+        Ok(out.drawings)
     }
 
     /// Parse `word/footnotes.xml` or `word/endnotes.xml`, delegating each individual
@@ -4881,6 +5055,8 @@ impl<R: Read + Seek> DocxParser<R> {
     /// A top-level table inside a note (rare, but structurally possible) is
     /// flattened into the note's paragraph list, the same way a table nested inside
     /// a table cell is flattened by the shared loop itself.
+    ///
+    /// Returns each kept note's drawings with the note's id.
     fn parse_notes(
         &self,
         xml: &str,
@@ -4888,10 +5064,11 @@ impl<R: Read + Seek> DocxParser<R> {
         note_type: NoteType,
         budget: &mut SecurityBudget,
         warnings: &mut Vec<crate::types::ProcessingWarning>,
-    ) -> Result<(), DocxParseError> {
+    ) -> Result<Vec<(String, super::drawing::Drawing)>, DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
         let mut buf = Vec::new();
+        let mut drawings = Vec::new();
 
         loop {
             budget.step()?;
@@ -4923,6 +5100,7 @@ impl<R: Read + Seek> DocxParser<R> {
                                 }
                             }
                         }
+                        drawings.extend(out.drawings.into_iter().map(|drawing| (id.clone(), drawing)));
                         notes.push(Note {
                             id,
                             note_type,
@@ -4937,7 +5115,7 @@ impl<R: Read + Seek> DocxParser<R> {
             buf.clear();
         }
 
-        Ok(())
+        Ok(drawings)
     }
 
     /// Parse `word/comments.xml`, delegating each `<w:comment>` subtree to the
@@ -5013,6 +5191,19 @@ pub(crate) enum DocxParseError {
 
     #[error("Security limit exceeded: {0}")]
     SecurityLimit(String),
+
+    /// A package or part that [`Package`] refused; a security error keeps its variant.
+    #[error(transparent)]
+    Package(#[from] XbergError),
+}
+
+impl DocxParseError {
+    fn into_error(self) -> XbergError {
+        match self {
+            Self::Package(error @ XbergError::Security { .. }) => error,
+            other => XbergError::parsing(format!("DOCX parsing failed: {other}")),
+        }
+    }
 }
 
 impl From<quick_xml::encoding::EncodingError> for DocxParseError {
@@ -5060,11 +5251,8 @@ pub(crate) fn parse_document_with_options(
     options: ParseOptions,
 ) -> crate::error::Result<(Document, BodyHyperlinks)> {
     let cursor = Cursor::new(bytes);
-    let parser = DocxParser::new(cursor, limits, options)
-        .map_err(|e| crate::error::XbergError::parsing(format!("DOCX parsing failed: {}", e)))?;
-    parser
-        .parse(budget)
-        .map_err(|e| crate::error::XbergError::parsing(format!("DOCX parsing failed: {}", e)))
+    let parser = DocxParser::new(cursor, limits, options).map_err(DocxParseError::into_error)?;
+    parser.parse(budget).map_err(DocxParseError::into_error)
 }
 
 /// Extract text from DOCX bytes.
@@ -5081,7 +5269,7 @@ mod tests {
     use super::*;
     use crate::extractors::security::SecurityBudget;
 
-    /// The default security limits `parse_document`/`validate_archive_security` enforce
+    /// The default security limits `parse_document`/`Package::open` enforce
     /// when a test has no `ExtractionConfig` of its own to derive them from.
     fn default_limits() -> SecurityLimits {
         SecurityLimits::default()
@@ -5377,10 +5565,9 @@ mod tests {
             r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{lists}{nums}</w:numbering>"#
         );
         let parser = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -5620,10 +5807,9 @@ mod tests {
     fn test_numbering_reads_what_a_list_label_needs() {
         let xml = r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="2"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="&#40;%1&#41;"/></w:lvl><w:lvl w:ilvl="1"><w:lvlRestart w:val="0"/><w:isLgl/><w:lvlText w:val="%1.%2"/></w:lvl><w:lvl w:ilvl="2"><w:start w:val="1"/></w:lvl><w:lvl w:ilvl="9"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride></w:num><w:num w:numId="3"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:lvl w:ilvl="0"><w:start w:val="4"/><w:lvlText w:val="%1)"/></w:lvl></w:lvlOverride></w:num></w:numbering>"#;
         let parser = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -5686,10 +5872,9 @@ mod tests {
             r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{body}</w:numbering>"#
         );
         let parser = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -6125,10 +6310,9 @@ mod tests {
         </w:document>"#;
 
         let parser_struct = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -6164,10 +6348,9 @@ mod tests {
         </w:document>"#;
 
         let parser_struct = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -6206,10 +6389,9 @@ mod tests {
         </w:document>"#;
 
         let parser_struct = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -6232,10 +6414,9 @@ mod tests {
 
     fn parse_footnotes_xml(xml: &str) -> Vec<Note> {
         let parser_struct = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -6338,22 +6519,71 @@ mod tests {
     }
 
     #[test]
-    fn test_security_constants_are_reasonable() {
-        use super::super::{MAX_TOTAL_UNCOMPRESSED_SIZE, MAX_UNCOMPRESSED_FILE_SIZE};
-
+    fn test_security_default_entry_limit_is_reasonable() {
         assert!(
-            crate::extractors::security::SecurityLimits::default().max_files_in_archive >= 1_000,
+            SecurityLimits::default().max_files_in_archive >= 1_000,
             "Entry limit must be at least 1,000"
         );
-        const {
-            assert!(
-                MAX_UNCOMPRESSED_FILE_SIZE >= 10 * 1024 * 1024,
-                "Per-file size limit must be at least 10 MB"
+    }
+
+    /// A DOCX package whose `name` part carries a comment that pads it past `padding` bytes
+    /// while adding no text, so that only the member cap can refuse it.
+    fn docx_with_padded_part(name: &str, padding: usize) -> Vec<u8> {
+        use std::io::{Cursor, Write};
+
+        const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let pad = format!("<!--{}-->", "x".repeat(padding));
+        let is_header = name == "word/header1.xml";
+        let section = if is_header {
+            format!(r#"<w:sectPr xmlns:r="{REL}"><w:headerReference w:type="default" r:id="rId1"/></w:sectPr>"#)
+        } else {
+            String::new()
+        };
+        let document = format!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{}<w:body><w:p><w:r><w:t>Hi</w:t></w:r></w:p>{section}</w:body></w:document>"#,
+            if name == "word/document.xml" { pad.as_str() } else { "" }
+        );
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
+        zip.start_file("word/document.xml", options).unwrap();
+        zip.write_all(document.as_bytes()).unwrap();
+        if name != "word/document.xml" {
+            zip.start_file(name, options).unwrap();
+            let root = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+            let tag = if is_header { "w:hdr" } else { "w:comments" };
+            zip.write_all(format!("<{tag} {root}>{pad}</{tag}>").as_bytes())
+                .unwrap();
+        }
+        if is_header {
+            zip.start_file("word/_rels/document.xml.rels", options).unwrap();
+            let rels = format!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{REL}/header" Target="header1.xml"/></Relationships>"#
             );
+            zip.write_all(rels.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_part_over_the_member_cap_is_a_security_error_not_a_truncation() {
+        let limits = SecurityLimits {
+            max_content_size: 2048,
+            ..SecurityLimits::default()
+        };
+        // The comments and header parts are optional: a refused one must not be dropped with a warning.
+        for name in ["word/document.xml", "word/comments.xml", "word/header1.xml"] {
+            let data = docx_with_padded_part(name, 4096);
+            let mut budget = SecurityBudget::from_limits(&limits);
+
+            let result = parse_document(&data, &mut budget, &limits);
+
             assert!(
-                MAX_TOTAL_UNCOMPRESSED_SIZE >= MAX_UNCOMPRESSED_FILE_SIZE,
-                "Total size limit must be >= per-file limit"
+                matches!(&result, Err(XbergError::Security { message, .. }) if message.ends_with("(max: 2048 bytes)")),
+                "{name}: {:?}",
+                result.err()
             );
+            let mut roomy = SecurityBudget::with_defaults();
+            assert!(parse_document(&data, &mut roomy, &default_limits()).is_ok(), "{name}");
         }
     }
 
@@ -6375,8 +6605,7 @@ mod tests {
         let cursor = zip.finish().unwrap();
         let data = cursor.into_inner();
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(data)).unwrap();
-        let result = validate_archive_security(&mut archive, &default_limits());
+        let result = Package::open(Cursor::new(data), &default_limits());
         assert!(
             result.is_ok(),
             "A normal small archive must pass security validation: {:?}",
@@ -6401,8 +6630,7 @@ mod tests {
         let cursor = zip.finish().unwrap();
         let data = cursor.into_inner();
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(data)).unwrap();
-        let result = validate_archive_security(&mut archive, &default_limits());
+        let result = Package::open(Cursor::new(data), &default_limits());
         assert!(result.is_err(), "Archive with >10,000 entries must be rejected");
 
         let err_msg = format!("{}", result.unwrap_err());
@@ -6413,7 +6641,7 @@ mod tests {
         );
     }
 
-    /// GH#639: `validate_archive_security` must honour a caller-supplied limit rather
+    /// GH#639: `Package::open` must honour a caller-supplied limit rather
     /// than a hardcoded ceiling. A limit above 10,000 would pass under the old hardcoded
     /// constant too, so this stays well under it - only reading `max_entries` catches it.
     #[test]
@@ -6433,12 +6661,11 @@ mod tests {
         let cursor = zip.finish().unwrap();
         let data = cursor.into_inner();
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(data)).unwrap();
         let limits = SecurityLimits {
             max_files_in_archive: 3,
             ..SecurityLimits::default()
         };
-        let result = validate_archive_security(&mut archive, &limits);
+        let result = Package::open(Cursor::new(data), &limits);
         assert!(
             result.is_err(),
             "5 entries must be rejected against a configured limit of 3"
@@ -6471,12 +6698,11 @@ mod tests {
         let cursor = zip.finish().unwrap();
         let data = cursor.into_inner();
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(data)).unwrap();
         let limits = SecurityLimits {
             max_files_in_archive: 10,
             ..SecurityLimits::default()
         };
-        let result = validate_archive_security(&mut archive, &limits);
+        let result = Package::open(Cursor::new(data), &limits);
         assert!(
             result.is_ok(),
             "5 entries must pass against a configured limit of 10: {:?}",
@@ -6499,8 +6725,7 @@ mod tests {
         let cursor = zip.finish().unwrap();
         let data = cursor.into_inner();
 
-        let mut archive = zip::ZipArchive::new(Cursor::new(data)).unwrap();
-        let result = validate_archive_security(&mut archive, &default_limits());
+        let result = Package::open(Cursor::new(data), &default_limits());
         assert!(
             result.is_ok(),
             "A 1 KB file must pass size validation: {:?}",
@@ -7389,10 +7614,9 @@ mod tests {
     /// Helper: parse document XML through DocxParser and return the Document.
     fn parse_xml(xml: &str) -> Document {
         let parser_struct = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -7411,10 +7635,9 @@ mod tests {
     /// residual state (e.g. leaked nesting depth, GH#1395) after parsing completes.
     fn parse_xml_with_budget(xml: &str, budget: &mut SecurityBudget) -> Document {
         let parser_struct = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -7428,10 +7651,9 @@ mod tests {
     /// produced once nesting inside a delegating helper's subtree trips the depth cap.
     fn try_parse_xml_with_budget(xml: &str, budget: &mut SecurityBudget) -> Result<Document, DocxParseError> {
         let parser_struct = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -7527,6 +7749,23 @@ mod tests {
             Err(DocxParseError::SecurityLimit(_))
         ));
     }
+    #[test]
+    fn should_charge_one_cell_per_grid_column_a_cell_spans() {
+        let budget_for = |max_table_cells| {
+            SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+                max_table_cells,
+                ..Default::default()
+            })
+        };
+        let spanned =
+            wrap_body(r#"<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="100"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#);
+        assert!(try_parse_xml_with_budget(&spanned, &mut budget_for(100)).is_ok());
+        assert!(matches!(
+            try_parse_xml_with_budget(&spanned, &mut budget_for(99)),
+            Err(DocxParseError::SecurityLimit(_))
+        ));
+    }
+
     /// The extractor pads the rows of a merged table to the widest row, so the padding counts
     /// against `max_table_cells` at parse time.
     #[test]
@@ -7541,10 +7780,10 @@ mod tests {
         let wide =
             r#"<w:tr><w:tc><w:tcPr><w:gridSpan w:val="50"/></w:tcPr><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr>"#;
         let merged = wrap_body(&format!("<w:tbl>{single}{wide}</w:tbl>"));
-        // 101 physical cells plus 100 rows padded by 49 columns.
-        assert!(try_parse_xml_with_budget(&merged, &mut budget_for(101 + 4900)).is_ok());
+        // 100 single cells, one cell spanning 50 columns, and 100 rows padded by 49 columns.
+        assert!(try_parse_xml_with_budget(&merged, &mut budget_for(150 + 4900)).is_ok());
         assert!(matches!(
-            try_parse_xml_with_budget(&merged, &mut budget_for(101 + 4899)),
+            try_parse_xml_with_budget(&merged, &mut budget_for(150 + 4899)),
             Err(DocxParseError::SecurityLimit(_))
         ));
 
@@ -7590,10 +7829,9 @@ mod tests {
     fn test_note_table_row_padding_is_not_charged() {
         let xml = r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="2"><w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:footnote></w:footnotes>"#;
         let parser_struct = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: AHashMap::new(),
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships::default(),
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -8137,10 +8375,12 @@ mod tests {
     /// Helper: parse document XML with custom relationships.
     fn parse_xml_with_rels(xml: &str, rels: AHashMap<String, String>) -> Document {
         let parser_struct = DocxParser {
-            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
-            relationships: rels,
+            archive: Package::open(std::io::Cursor::new(create_minimal_zip()), &default_limits()).unwrap(),
+            relationships: PartRelationships {
+                targets: rels,
+                ..Default::default()
+            },
             styles: None,
-            theme: None,
             namespace_failures: Vec::new(),
             options: ParseOptions::default(),
         };
@@ -9352,6 +9592,98 @@ mod tests {
         parse_document(bytes, &mut budget, &default_limits()).expect("docx parses")
     }
 
+    #[test]
+    fn a_hyperlink_target_is_unescaped() {
+        let body = r#"<w:p><w:hyperlink xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/?a=1&amp;b=2" TargetMode="External"/></Relationships>"#;
+        let doc = parse_bytes(&docx_with_list_style(body, &[("word/_rels/document.xml.rels", rels)]));
+        assert_eq!(
+            doc.paragraphs[0].runs[0].hyperlink_url.as_deref(),
+            Some("https://example.com/?a=1&b=2")
+        );
+    }
+
+    fn alternate_content_paragraph(choice: &str, fallback: &str) -> Document {
+        let body = format!(
+            r#"<w:p><w:r><mc:AlternateContent><mc:Choice Requires="x">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent></w:r></w:p>"#
+        );
+        parse_bytes(&docx_with_list_style(&body, &[]))
+    }
+
+    #[test]
+    fn a_fallback_is_skipped_when_its_choice_has_text() {
+        let doc = alternate_content_paragraph("<w:t>choice</w:t>", "<w:t>fallback</w:t>");
+        assert_eq!(doc.paragraphs[0].to_text(), "choice");
+    }
+
+    #[test]
+    fn a_fallback_is_read_when_its_choice_gives_nothing() {
+        let doc = alternate_content_paragraph(
+            r#"<w16se:symEx w16se:font="Segoe UI Emoji" w16se:char="1F60A"/>"#,
+            "<w:t>\u{1F60A}</w:t>",
+        );
+        assert_eq!(doc.paragraphs[0].to_text(), "\u{1F60A}");
+    }
+
+    #[test]
+    fn a_fallback_is_skipped_when_its_choice_has_a_drawing() {
+        let doc = alternate_content_paragraph(
+            r#"<w:drawing><wp:inline><wp:docPr id="1" name="Shape 1"/></wp:inline></w:drawing>"#,
+            "<w:pict><v:textbox><w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></v:textbox></w:pict><w:t>fallback</w:t>",
+        );
+        assert_eq!(doc.drawings.len(), 1);
+        assert_eq!(doc.paragraphs.iter().map(Paragraph::to_text).collect::<String>(), "");
+    }
+
+    #[test]
+    fn each_part_resolves_hyperlinks_through_its_own_relationships() {
+        const WML: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+        const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let link = r#"<w:p><w:hyperlink r:id="rId9"><w:r><w:t>link</w:t></w:r></w:hyperlink></w:p>"#;
+        let link_rels = |url: &str| {
+            format!(
+                r#"<Relationships><Relationship Id="rId9" Type="{REL}/hyperlink" Target="{url}" TargetMode="External"/></Relationships>"#
+            )
+        };
+        let document_rels = format!(
+            r#"<Relationships><Relationship Id="rId9" Type="{REL}/hyperlink" Target="https://body.example/" TargetMode="External"/><Relationship Id="rId1" Type="{REL}/header" Target="header1.xml"/><Relationship Id="rId2" Type="{REL}/header" Target="header2.xml"/></Relationships>"#
+        );
+        // The two header parts are byte-identical and differ only in their relationships.
+        let header = format!(r#"<w:hdr {WML}>{link}</w:hdr>"#);
+        let footnotes = format!(r#"<w:footnotes {WML}><w:footnote w:id="1">{link}</w:footnote></w:footnotes>"#);
+        let comments = format!(r#"<w:comments {WML}><w:comment w:id="0">{link}</w:comment></w:comments>"#);
+        let (header1_rels, header2_rels) = (link_rels("https://one.example/"), link_rels("https://two.example/"));
+        let (note_rels, comment_rels) = (
+            link_rels("https://note.example/"),
+            link_rels("https://comment.example/"),
+        );
+        let body = format!(
+            r#"{link}<w:sectPr xmlns:r="{REL}"><w:headerReference w:type="default" r:id="rId1"/><w:headerReference w:type="first" r:id="rId2"/><w:titlePg/></w:sectPr>"#
+        );
+
+        let doc = parse_bytes(&docx_with_list_style(
+            &body,
+            &[
+                ("word/_rels/document.xml.rels", &document_rels),
+                ("word/header1.xml", &header),
+                ("word/_rels/header1.xml.rels", &header1_rels),
+                ("word/header2.xml", &header),
+                ("word/_rels/header2.xml.rels", &header2_rels),
+                ("word/footnotes.xml", &footnotes),
+                ("word/_rels/footnotes.xml.rels", &note_rels),
+                ("word/comments.xml", &comments),
+                ("word/_rels/comments.xml.rels", &comment_rels),
+            ],
+        ));
+
+        let url = |paragraphs: &[Paragraph]| paragraphs[0].runs[0].hyperlink_url.clone().unwrap_or_default();
+        assert_eq!(url(&doc.paragraphs), "https://body.example/");
+        assert_eq!(url(&doc.headers[0].paragraphs), "https://one.example/");
+        assert_eq!(url(&doc.headers[1].paragraphs), "https://two.example/");
+        assert_eq!(url(&doc.footnotes[0].paragraphs), "https://note.example/");
+        assert_eq!(url(&doc.comments[0].paragraphs), "https://comment.example/");
+    }
+
     /// End-to-end proof that `apply_style_numbering` is wired into `DocxParser::parse`:
     /// a real archive through `parse_document`, not the extracted helper called directly
     /// against a hand-built `Document` (GH#1663).
@@ -9464,6 +9796,23 @@ mod tests {
     }
 
     const HDR_DEFAULT_1: &str = r#"<w:headerReference w:type="default" r:id="rId1"/>"#;
+
+    #[test]
+    fn should_list_each_of_many_section_header_references_once_in_first_seen_order() {
+        let sections: Vec<crate::extraction::docx::section::SectionProperties> = (0..200_000)
+            .map(|index| crate::extraction::docx::section::SectionProperties {
+                header_refs: vec![(HeaderFooterType::Default, format!("rId{index}"))],
+                ..Default::default()
+            })
+            .collect();
+
+        let (headers, footers) = active_reference_ids(&sections, false);
+
+        assert_eq!(headers.len(), 200_000);
+        assert_eq!(headers[0].0, "rId0");
+        assert_eq!(headers[199_999].0, "rId199999");
+        assert!(footers.is_empty());
+    }
 
     #[test]
     fn each_header_part_carries_the_type_of_the_section_reference_that_shows_it() {

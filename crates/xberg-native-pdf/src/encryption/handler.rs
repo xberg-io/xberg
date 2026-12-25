@@ -69,46 +69,14 @@ impl EncryptionHandler {
             "PDF is encrypted"
         );
 
-        // FIPS / sovereign-compliance gate. PDF Standard Security
-        // R≤4 (ISO 32000-1 §7.6.3) hard-requires MD5 + RC4 (R=2/3)
-        // or MD5 + AES-128 (R=4) — MD5 is forbidden under FIPS
-        // 140-3 regardless of which symmetric cipher follows. This is
-        // a provider-level check, not a compile-time one: the default
-        // 'rust-crypto' provider always allows legacy algorithms, but
-        // a FIPS-validated CryptoProvider installed via
-        // `crate::crypto::set_provider` can reject them, and we reject
-        // early here so callers get a clear error rather than a panic
-        // deep inside the cipher path. Issue #236. ~keep
+        // R≤4 (ISO 32000-1 §7.6.3) requires MD5, so reject a provider that refuses legacy
+        // algorithms here rather than deep inside the cipher path. ~keep
         if !crate::crypto::active().is_legacy_allowed() && dict.revision <= 4 {
             return Err(Error::InvalidPdf(format!(
                 "active CryptoProvider '{}' rejects PDF Standard Security R={} \
                  (R≤4 requires MD5; FIPS 140-3 forbids MD5). \
-                 Re-encrypt the document at R=6 (AES-256), or do not install \
-                 a legacy-rejecting CryptoProvider at process startup if \
-                 opening R≤4 documents is required.",
+                 Re-encrypt the document at R=6 (AES-256).",
                 crate::crypto::active().name(),
-                dict.revision
-            )));
-        }
-
-        // Runtime crypto-governance policy (#230). Orthogonal to the
-        // provider: under the default `compat` policy this is a no-op
-        // (byte-stable); a `strict`/`fips-strict` policy can forbid
-        // reading legacy R≤4 (which fundamentally needs the MD5 KDF,
-        // ISO 32000-1 §7.6.3 Algorithm 2). ~keep
-        if dict.revision <= 4 {
-            crate::crypto::record_algorithm_use(crate::crypto::AlgorithmId::HashMd5);
-        }
-        if dict.revision <= 4
-            && !crate::crypto::active_policy()
-                .allows(crate::crypto::AlgorithmId::HashMd5, crate::crypto::AlgorithmUse::Read)
-        {
-            return Err(Error::InvalidPdf(format!(
-                "active crypto SecurityPolicy (mode={}) forbids opening PDF \
-                 Standard Security R={} (R≤4 requires MD5 key derivation, \
-                 denied for read). Set a 'compat' crypto policy to read \
-                 legacy-encrypted documents.",
-                crate::crypto::active_policy().mode().token(),
                 dict.revision
             )));
         }
@@ -175,7 +143,7 @@ impl EncryptionHandler {
             }
         }
 
-        tracing::warn!("password authentication failed");
+        crate::diagnostics::diag_warn!("password authentication failed");
         Ok(false)
     }
 
@@ -187,7 +155,7 @@ impl EncryptionHandler {
             return;
         };
         if !algorithms::verify_perms(key, perms, self.dict.permissions, self.dict.encrypt_metadata) {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "encryption /Perms does not match /P or /EncryptMetadata; permissions may have been altered"
             );
         }

@@ -2,12 +2,12 @@
 
 use std::num::NonZeroUsize;
 
-use super::{CUSTOM_MODEL_FILE, get_preset};
+use super::{custom_model_file, get_preset};
 use crate::XbergError;
 use crate::core::config::EmbeddingModelType;
 
 #[cfg(feature = "embeddings")]
-use super::ENGINE_CACHE;
+use super::FAMILY;
 #[cfg(feature = "static-embeddings")]
 use super::STATIC_ENGINE_CACHE;
 
@@ -19,7 +19,9 @@ fn resolve_model_identity(model: &EmbeddingModelType) -> crate::Result<(String, 
                 get_preset(name).ok_or_else(|| XbergError::embedding(format!("Unknown embedding preset: {name}")))?;
             Ok((preset.model_repo, preset.model_file))
         }
-        EmbeddingModelType::Custom { model_id, .. } => Ok((model_id.clone(), CUSTOM_MODEL_FILE.to_string())),
+        EmbeddingModelType::Custom {
+            model_id, model_file, ..
+        } => Ok((model_id.clone(), custom_model_file(model_file.as_deref()))),
         EmbeddingModelType::Llm { .. } => Err(XbergError::embedding(
             "LLM embeddings keep no local model to evict; the provider serves them over HTTP.",
         )),
@@ -43,15 +45,14 @@ fn resolve_model_identity(model: &EmbeddingModelType) -> crate::Result<(String, 
 #[cfg_attr(alef, alef(skip))]
 pub fn evict_model(model: &EmbeddingModelType) -> crate::Result<usize> {
     let (repo_name, model_file) = resolve_model_identity(model)?;
-    let matches = |repo: &str, file: &str| repo == repo_name && file == model_file;
     let mut removed = 0;
     #[cfg(feature = "embeddings")]
     {
-        removed += ENGINE_CACHE.evict_where(|key| matches(&key.repo_name, &key.model_file));
+        removed += FAMILY.evict(&repo_name, &model_file);
     }
     #[cfg(feature = "static-embeddings")]
     {
-        removed += STATIC_ENGINE_CACHE.evict_where(|key| matches(&key.repo_name, &key.model_file));
+        removed += STATIC_ENGINE_CACHE.evict_where(|key| key.repo_name == repo_name && key.model_file == model_file);
     }
     Ok(removed)
 }
@@ -63,7 +64,7 @@ pub fn clear_engine_cache() -> usize {
     let mut removed = 0;
     #[cfg(feature = "embeddings")]
     {
-        removed += ENGINE_CACHE.clear();
+        removed += FAMILY.clear();
     }
     #[cfg(feature = "static-embeddings")]
     {
@@ -75,7 +76,7 @@ pub fn clear_engine_cache() -> usize {
 /// Drop only the ONNX embedding engines affected by ONNX Runtime session options. ~keep
 #[cfg(feature = "embeddings")]
 pub(crate) fn clear_onnx_engine_cache() -> usize {
-    ENGINE_CACHE.clear()
+    FAMILY.clear()
 }
 
 /// Bound the number of embedding engines kept resident, or lift the bound with `None`.
@@ -87,14 +88,14 @@ pub(crate) fn clear_onnx_engine_cache() -> usize {
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limit(max_resident: Option<NonZeroUsize>) {
     #[cfg(feature = "embeddings")]
-    ENGINE_CACHE.set_limit(max_resident);
+    FAMILY.set_limit(max_resident);
     #[cfg(feature = "static-embeddings")]
     STATIC_ENGINE_CACHE.set_limit(max_resident);
 }
 
 #[cfg(all(test, feature = "embeddings"))]
 pub(crate) fn resident_limit() -> NonZeroUsize {
-    ENGINE_CACHE.limit()
+    FAMILY.limit()
 }
 
 #[cfg(all(test, feature = "static-embeddings"))]
@@ -122,6 +123,25 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.to_string().contains("Unknown embedding preset"), "{err}");
+    }
+
+    #[test]
+    fn should_identify_a_custom_model_by_its_model_file() {
+        for (model_file, expected) in [
+            (None, "onnx/model.onnx"),
+            (Some("onnx/model_int8.onnx"), "onnx/model_int8.onnx"),
+        ] {
+            let identity = resolve_model_identity(&EmbeddingModelType::Custom {
+                model_id: "org/model".to_string(),
+                dimensions: 384,
+                model_file: model_file.map(str::to_string),
+                revision: None,
+                pooling: None,
+                additional_files: Vec::new(),
+            })
+            .expect("a custom model resolves");
+            assert_eq!(identity, ("org/model".to_string(), expected.to_string()));
+        }
     }
 
     #[test]

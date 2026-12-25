@@ -448,7 +448,7 @@ mod imp {
         ///
         /// `H` and `W` must be multiples of `patch_size`. The connector handles the
         /// subsequent `spatial_merge_size` merging step; this returns pre-merge tokens.
-        pub fn forward(&self, pixel_values: &Tensor) -> Result<Tensor> {
+        pub fn forward(&self, pixel_values: &Tensor, should_stop: &(dyn Fn() -> bool + Sync)) -> Result<Tensor> {
             let dims = pixel_values
                 .dims4()
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("pixel_values must be 4-D: {}", e)))?;
@@ -469,6 +469,7 @@ mod imp {
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("Patch embedding forward: {}", e)))?;
 
             for (i, block) in self.blocks.iter().enumerate() {
+                crate::error::check_stop(should_stop)?;
                 x = block
                     .forward(&x, &self.rope, grid_h, grid_w)
                     .map_err(|e| CandleOcrError::InferenceFailed(format!("Block {} forward: {}", i, e)))?;

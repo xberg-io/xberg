@@ -20,13 +20,9 @@ use std::sync::OnceLock;
 /// 256 MB accommodates A4 @ 600 DPI RGB (~99 MB) with headroom.
 ///
 /// Override via:
-/// - `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB` environment variable (e.g. `64` for
-///   64 MB), or the pre-rename `PDF_OXIDE_MAX_DECOMPRESS_MB` if the new name
-///   is unset — this is a security control, so an upgrade must never silently
-///   revert a deployment to the 256 MB default because only the old name was
-///   ever set.
+/// - `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB` environment variable (e.g. `64` for 64 MB)
 /// - [`FlateDecoder::with_limit`] for programmatic control
-pub const DEFAULT_MAX_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+pub const DEFAULT_MAX_DECOMPRESSED_BYTES: u64 = crate::limits::DEFAULT_MAX_BYTES as u64;
 
 fn effective_limit_from_str(val: Option<&str>) -> u64 {
     val.and_then(|v| v.parse::<u64>().ok())
@@ -38,7 +34,7 @@ fn effective_limit_from_str(val: Option<&str>) -> u64 {
         // loudly: a deployment that meant to tighten the limit must not end up with none. ~keep
         .filter(|bytes| {
             if *bytes == 0 {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     "ignoring a decompression limit of 0 MB: that would disable bomb protection \
                      entirely, so the {} byte default applies instead",
                     DEFAULT_MAX_DECOMPRESSED_BYTES
@@ -50,26 +46,10 @@ fn effective_limit_from_str(val: Option<&str>) -> u64 {
         .unwrap_or(DEFAULT_MAX_DECOMPRESSED_BYTES)
 }
 
-/// Resolve the limit from the two possible environment values, new name
-/// first. Pulled apart from [`effective_limit_from_env`] so the fallback precedence
-/// is testable without mutating real process environment variables.
-fn effective_limit_from_env_pair(new_val: Option<&str>, old_val: Option<&str>) -> u64 {
-    effective_limit_from_str(new_val.or(old_val))
-}
-
-/// Read the decompression limit from the environment, falling back to the
-/// compile-time default.
-///
-/// Three names are accepted, newest first: `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB`, then the
-/// pre-vendoring `XBERG_PDF_OXIDE_MAX_DECOMPRESS_MB`, then upstream's original
-/// `PDF_OXIDE_MAX_DECOMPRESS_MB`. Each rename kept the older spellings working because this
-/// is a deployment knob someone has already set in a Dockerfile or a systemd unit; dropping a
-/// name silently reverts their limit to the compile-time default with no error. ~keep
+/// Read the decompression limit from `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB`, falling back to
+/// the compile-time default.
 fn effective_limit_from_env() -> u64 {
-    let new_val = std::env::var("XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB").ok();
-    let previous_val = std::env::var("XBERG_PDF_OXIDE_MAX_DECOMPRESS_MB").ok();
-    let old_val = std::env::var("PDF_OXIDE_MAX_DECOMPRESS_MB").ok();
-    effective_limit_from_env_pair(new_val.or(previous_val).as_deref(), old_val.as_deref())
+    effective_limit_from_str(std::env::var("XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB").ok().as_deref())
 }
 
 /// The environment's decompression limit, resolved once per process.
@@ -122,10 +102,13 @@ fn looks_like_real_stream(output: &[u8]) -> bool {
 #[inline]
 fn check_limit(output: &[u8], limit: u64) -> Result<()> {
     if output.len() as u64 >= limit {
-        return Err(Error::Decode(format!(
-            "FlateDecode output reached the {limit} byte safety limit; \
-             stream may be a flate bomb or an unusually large image"
-        )));
+        // `limit` is one past the largest output accepted. ~keep
+        return Err(Error::LimitExceeded {
+            limit: "decoded_bytes",
+            value: output.len() as u64,
+            max: limit.saturating_sub(1),
+            filter: Some("FlateDecode"),
+        });
     }
     Ok(())
 }
@@ -191,7 +174,7 @@ fn try_zlib_decode(input: &[u8], limit: u64, capacity: usize, expected: usize) -
         Err(e) => {
             if accept_truncated_or_plausible(&output, limit, &e)? {
                 release_unfilled(&mut output, capacity);
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     filter = "FlateDecode",
                     bytes = output.len(),
                     error = %e,
@@ -238,7 +221,7 @@ fn try_raw_deflate(input: &[u8], limit: u64) -> Result<PrimaryAttempt> {
     match deflate_decoder.read_to_end(&mut output) {
         Ok(_) => {
             check_limit(&output, limit)?;
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 filter = "FlateDecode",
                 bytes = output.len(),
                 "recovered via raw deflate fallback after corrupt zlib header"
@@ -247,7 +230,7 @@ fn try_raw_deflate(input: &[u8], limit: u64) -> Result<PrimaryAttempt> {
         }
         Err(deflate_err) => {
             if accept_truncated_or_plausible(&output, limit, &deflate_err)? {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     filter = "FlateDecode",
                     bytes = output.len(),
                     "raw deflate partial recovery: extracted bytes before error"
@@ -444,7 +427,7 @@ fn try_header_skip_deflate(input: &[u8], limit: u64) -> Result<Option<Vec<u8>>> 
     match deflate_decoder.read_to_end(&mut output) {
         Ok(_) => {
             check_limit(&output, limit)?;
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 filter = "FlateDecode",
                 bytes = output.len(),
                 "recovered by skipping corrupt zlib header bytes"
@@ -453,7 +436,7 @@ fn try_header_skip_deflate(input: &[u8], limit: u64) -> Result<Option<Vec<u8>>> 
         }
         Err(_) => {
             if accept_as_partial(&output, limit)? {
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     filter = "FlateDecode",
                     bytes = output.len(),
                     "header-skip partial recovery"
@@ -491,7 +474,7 @@ fn try_corrected_header(input: &[u8], limit: u64) -> Result<Option<Vec<u8>>> {
     let read_ok = decoder.read_to_end(&mut output).is_ok();
     if read_ok && !output.is_empty() {
         check_limit(&output, limit)?;
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             filter = "FlateDecode",
             bytes = output.len(),
             "recovered via corrected zlib header byte"
@@ -499,7 +482,7 @@ fn try_corrected_header(input: &[u8], limit: u64) -> Result<Option<Vec<u8>>> {
         return Ok(Some(output));
     }
     if accept_as_partial(&output, limit)? {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             filter = "FlateDecode",
             bytes = output.len(),
             "header-correction partial recovery"
@@ -565,14 +548,14 @@ fn try_offset_deflate(input: &[u8], offset: usize, limit: u64) -> Result<Option<
     check_limit(&output, limit)?;
 
     if read_ok {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             filter = "FlateDecode",
             offset,
             bytes = output.len(),
             "brute-force deflate recovery succeeded (validated PDF content)"
         );
     } else {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             filter = "FlateDecode",
             offset,
             bytes = output.len(),
@@ -734,6 +717,7 @@ mod tests {
             &["FlateDecode".to_string()],
             None,
             original.len(),
+            &crate::limits::ResourceLimits::default(),
         )
         .unwrap();
         assert_eq!(piped, original);
@@ -899,8 +883,14 @@ mod tests {
         let large = vec![0u8; DEFAULT_MAX_DECOMPRESSED_BYTES as usize];
         let result = check_limit(&large, DEFAULT_MAX_DECOMPRESSED_BYTES);
         assert!(result.is_err());
-        let msg = format!("{}", result.unwrap_err());
-        assert!(msg.contains("safety limit"));
+        assert!(matches!(
+            result,
+            Err(Error::LimitExceeded {
+                limit: "decoded_bytes",
+                value: DEFAULT_MAX_DECOMPRESSED_BYTES,
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -969,18 +959,6 @@ mod tests {
             effective_limit_from_str(Some("0")),
             0,
             "the resolved limit must never be 0"
-        );
-    }
-
-    #[test]
-    fn test_effective_limit_prefers_new_env_var_and_falls_back_to_old() {
-        assert_eq!(effective_limit_from_env_pair(Some("64"), Some("128")), 64 * 1024 * 1024);
-        // New name unset: the pre-rename name still works, so an upgrade
-        // never silently reverts a deployment to the compile-time default. ~keep
-        assert_eq!(effective_limit_from_env_pair(None, Some("64")), 64 * 1024 * 1024);
-        assert_eq!(
-            effective_limit_from_env_pair(None, None),
-            DEFAULT_MAX_DECOMPRESSED_BYTES
         );
     }
 

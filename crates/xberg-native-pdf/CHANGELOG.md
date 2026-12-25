@@ -5,7 +5,7 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-`xberg-pdf-oxide` is a fork of [`yfedoseev/pdf_oxide`](https://github.com/yfedoseev/pdf_oxide)
+`xberg-native-pdf` is a fork of [`yfedoseev/pdf_oxide`](https://github.com/yfedoseev/pdf_oxide)
 (PDFOxide), licensed MIT. Upstream's pre-1.0.0 history — the overwhelming
 majority of this crate's code — is not reproduced here; it lives in this repository's git history
 and in the upstream project itself.
@@ -14,10 +14,18 @@ and in the upstream project itself.
 
 ### Security
 
-- **(pdf): Objects that contain themselves are refused instead of overflowing the stack, and page labels are bounded.** Alphabetic labels repeat one letter (`Z`, `AA`, `BB`).
+- **(pdf): Self-referencing objects are read with bounded depth, and page labels are bounded.** Alphabetic labels repeat one letter (`Z`, `AA`, `BB`).
 
 ### Added
 
+- **(pdf): `RenderedImage` carries `diagnostics`, the warnings and errors raised while the page was drawn.**
+  An attempt that was refused and redone at a lower resolution adds none.
+- **(pdf): The `diagnostics` module returns warnings and errors as typed values.** `diagnostics::collect` returns those of any call on its thread; each `RenderDiagnostic` has a `kind` (`GlyphLoss`, `ImageSkipped`, `Other`), an optional `operation` and the message. A collection keeps 1,000 entries and counts the rest, but still keeps the first `GlyphLoss` and the first `ImageSkipped`. The `tracing` events are still emitted.
+- **(pdf):** `ResourceLimits` bounds the work one document causes (decoded size and ratio, operators, Form XObject depth, image bytes, canvas edge and pixels). Set it with `PdfDocument::from_bytes_with_limits`; `PdfDocument::decode_stream` and `Object::decode_stream_data_with_limits` apply it.
+- **(pdf):** `ResourceLimits::interrupt` and `with_interrupt`, and `Error::Cancelled`: a caller can stop extraction and rendering.
+- **(pdf):** `content::parser::parse_content_stream_with_limit` and `parse_content_stream_paths_only_with_limit`.
+- **(pdf):** `rendering::FontSource` and `RenderOptions::font_source`. `FontSource::BundledOnly` renders without reading the installed fonts.
+- **(pdf):** `BorderEffect`, `quad_points` and `SoftMaskedImage` at the crate root.
 - **(pdf): `PdfDocument::extract_spans_shared` and `PdfDocument::get_page_content_shared` return a page's spans and decoded content stream as shared `Arc`s.**
   They hand out the cached allocation; `extract_spans` and `get_page_content_data` still return copies.
 
@@ -28,20 +36,41 @@ and in the upstream project itself.
   The text reader and the painted-region check use the same threshold.
 - **(pdf): `FormExtractor::field_is_hidden` reports whether a form field's widget is suppressed by `/F` (`Hidden` or `NoView`, not `Invisible`) or belongs to a default-off optional-content layer, resolving indirect `/F` entries and treating a `/Kids` field as hidden only when all its kids are hidden.**
 - **(pdf): `optional_content::ExcludedLayers` and `compute_default_off_layers` keep optional-content group identity, and `check_ocg_excluded_in`, `resolve_and_check_ocg_excluded_in` and `annotation_is_excluded_in` accept it.**
-- **(pdf): `PdfDocument::extract_page_spans_filtered_with_options` (doc-hidden) extracts ordered page spans with optional-content layers excluded and optional CMSY witnesses.**
+- **(pdf): `PdfDocument::extract_page_spans_filtered_with_layers` (doc-hidden) extracts ordered page spans with optional-content layers excluded and optional CMSY witnesses.**
   The structured extraction path uses it to omit default-off optional-content layers in Markdown, Djot, and HTML output.
 
 ### Removed
 
+- **(pdf):** the `search`, `api`, `fdf`, `redaction` and `parser_config` modules, with `ParserOptions` and the redaction and sanitisation types and functions (`redact_content_stream`, `RedactionOptions`, `RedactionRegion`, `RedactionReport`, `RegionSet`, `FontInfoMetrics`, `OcgPolicy`).
+- **(pdf):** `FormExtractor::export_fdf` and `export_xfdf`, `PdfDocument::prepare_search`, `clear_search_index`, `extract_hierarchical_content` and `open_with_config`, and the hierarchical and synthetic-structure extractors.
+- **(pdf):** `converters::whitespace::cleanup_markdown`, `content::parser::set_max_ops_per_stream`, `load_unicode_fallback_bytes` and `load_cjk_fallback_bytes`.
+- **(pdf):** the crypto provider setter, the security policy registry and CBOM, the certificate and write encryption handlers and `encryption::generate_file_id`.
+- **(pdf):** the doc-hidden `raw_page_spans`, `extract_tables_with_source_ownership`, `render_rgb8_page_with_dpi_budget` and `PageRenderer::icc_transform_cache_cmyk_retarget_build_count` are no longer public.
+- **(pdf):** the deprecated `PdfDocument::page_count_u32` (use `page_count`), `open_from_bytes` (`from_bytes`), `edit_header` and `edit_footer` (`erase_header`, `erase_footer`), `decompress_ccitt_group4` (`decompress_ccitt` with `CcittParams { k: -1, .. }`), `content::parse_content_stream_text_only` (`parse_and_execute_text_only`) and `ConversionOptions::expand_ligatures` (it had no effect).
+- **(pdf):** the `XBERG_PDF_OXIDE_MAX_DECOMPRESS_MB` and `PDF_OXIDE_MAX_DECOMPRESS_MB` environment variables. Use `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB`.
+- **(pdf):** the `jiff` and `uuid` dependencies.
 - **(pdf): `PdfDocument::apply_intelligent_text_processing` and `converters::TextPostProcessor` are removed.**
   Extraction never called them. The typographic-space normalisation that span post-processing uses stays internal.
 
 ### Changed
 
+- **(pdf):** semantic versioning covers only the crate-root re-exports and the modules `content`, `diagnostics`, `document`, `elements`, `error`, `extractors`, `fonts`, `geometry`, `layout`, `limits`, `object`, `optional_content`, `pipeline`, `rendering`, `structure`, `text` and `xfa`. Other public modules are hidden from the documentation, and `annotation_types` and `config` are private (their items are re-exported at the root).
+- **(pdf):** `Error` is non-exhaustive and has `InvalidPageTree`, `LimitExceeded { limit, value, max }`, `NotPresent` and `Cancelled` variants. Filter decoder size and ratio limits are reported as `LimitExceeded` instead of `Decode`, and a missing AcroForm or XFA entry as `NotPresent` instead of `InvalidPdf`. The size limits on unfiltered and Form content streams are still reported as `Decode`.
+- **(pdf):** `TextSpan` has the new public fields `inferred_space_offsets`, `sheared` and `style`, `Table` has `closed_box`, `FontInfo` has `has_explicit_base_encoding`, and `ArtifactType` has a new variant, `UnpaintedLayout`. Update struct literals and exhaustive matches.
+- **(pdf):** `PdfDocument::source_bytes` is a method instead of a public field.
+- **(pdf):** `RenderOptions` has a new public field, so a struct literal needs `..Default::default()`.
+- **(pdf):** `RenderedImage` has the new public field `diagnostics`, so a struct literal must set it.
+- **(pdf):** a page with more than 4,096 text blocks is not ordered by the block-topology reader; the other reading-order paths handle it.
+- **(pdf):** turned-run detection, span merging, text-block ordering and XY-cut do much less work on pages with many spans.
+- **(pdf):** `decoders::decode_stream_with_options` takes `Option<&ResourceLimits>`.
+- **(pdf):** text, path, painted-region, picture-text, invisible-text, image, ink and render reads follow Form XObjects at most `ResourceLimits::max_form_depth` (16) deep. `get_page_inks_deep` skips deeper forms instead of returning `RecursionLimitExceeded`.
+- **(pdf):** every render has a canvas limit, by default 16,384 px per side and 200,000,000 pixels, and reports `Error::LimitExceeded` past it.
+- **(pdf):** JPEG 2000 images declaring more than 32 components, palette columns or component mappings are not decoded.
+- **(pdf):** the content-stream recovery scans (text-object prescan, inline images, arrays, `Do` operand lookup) do bounded work.
 - **(pdf):** link destinations and other page-reference lookups walk the page tree once per document instead of once per lookup, so annotation-heavy documents no longer cost links times pages.
 - **(pdf):** plot-heavy content streams and large cross-reference tables parse with less work; number values are unchanged.
 - **(pdf):** a page holding one huge glyph no longer makes superscript attachment compare every run with every other.
-- **(pdf):** decoded Form XObject images are cached up to 64 MiB, and a table cell with corrupt geometry no longer exhausts memory during text assembly.
+- **(pdf):** decoded Form XObject images are cached up to 64 MiB, and text assembly uses bounded memory for a table cell with corrupt geometry.
 - **(pdf):** the Adobe CJK character-collection tables ship as packed binary tables, which makes the crate smaller to build.
 - **(pdf): System-font discovery uses the published `fontdb` 0.24.0 crate, with its `memmap` feature, instead of the vendored copy in `src/vendor/fontdb`.**
   `fontdb`, `slotmap` and `memmap2` rejoin the dependency graph. Font files are memory-mapped during the system-font scan, so truncating an installed font during the scan can end the process with `SIGBUS`. `fontdb` parses with its own copy of `ttf-parser` and logs through `log` under the `fontdb` target. A face without a PostScript name is no longer loaded, and a face without an `OS/2` table counts as Regular 400.
@@ -54,6 +83,13 @@ and in the upstream project itself.
 
 ### Fixed
 
+- **(pdf):** a cancelled read returns `Error::Cancelled` from image, ink-name, page classification, text and separation calls, `classify_document` and `extract_all_text` included, instead of a partial or empty result.
+- **(pdf):** every CCITT decode path applies the output limit, and damaged fax rows are bounded.
+- **(pdf):** XFA parsing limits nesting depth, field count, binding bytes, decoded size and the total size of dataset values copied into fields.
+- **(pdf):** self-closing XFA template elements no longer stay open, so field binding paths are correct.
+- **(pdf):** `XfaParser` starts every parse with empty state.
+- **(pdf):** `Tr`, `J` and `j` operands are read the same way by both content-stream parsers.
+- **(pdf):** cross-reference merging and reconstruction, Type 4 function parsing and mesh shading rasterisation are bounded, with a warning when a shading reaches its pixel budget, and a stitching function with a reversed `/Domain` no longer panics.
 - **(pdf): The XY-cut reads the right column of right-to-left text first.** The letters of the columns being cut decide, and the page's letters only for columns without any. New `text::page_reads_right_to_left` and `text::region_reads_right_to_left`.
 - **(pdf): Quarter-turned text in tables is placed where it is drawn.** Table word extraction keeps turned runs whole with their rotation.
 - **(pdf): A caption just under a ruled table no longer joins its last row.**
@@ -69,7 +105,7 @@ and in the upstream project itself.
 - **(pdf): A show string past 32,767 bytes is read whole.**
 - **(pdf): No decimal point is invented between digit runs.** The split-box merge that joined `123456` and `72` as `123456.72` is removed (upstream #2694).
 - **(pdf): On Linux, a symbol font that fontconfig names as the generic serif or sans-serif family no longer draws non-embedded text as symbols.**
-- **(pdf): Repeated broken inline image dictionaries no longer make the reader scan the rest of the stream for `>` once per image.** Each inline image dictionary is read from at most 4,096 bytes and unclosed dictionaries and hex strings share one scan record; a page of 60,000 `BI /X < EI` sequences extracts the text after them in bounded time (#5017).
+- **(pdf): Repeated broken inline image dictionaries no longer make the reader scan the rest of the stream for `>` once per image.** Each inline image dictionary is read from at most 4,096 bytes and unclosed dictionaries and hex strings share one scan record (#5017).
 - **(pdf): A named OCMD is evaluated by its groups, and an indirect `/BaseState`, group `/Name`, or OCMD `/Type`, `/P` or `/OCGs` is read.**
 - **(pdf): Tagged table cells look up their text by MCID.**
 - **(pdf): `/RoleMap` chains are followed to a standard structure type**, stopping at a cycle.
@@ -87,8 +123,8 @@ and in the upstream project itself.
 - **pdf:** images whose colour space is a one-element array such as `[/DeviceRGB]` are rendered and extracted.
 - **pdf:** a PNG-predicted stream with a partial last row after at least one whole row keeps the bytes it holds instead of failing to decode.
 - **pdf:** a JPEG 2000 codestream declaring more tiles than it can hold is refused before decoding.
-- **pdf:** one render attempt of a page runs at most 50,000 Type 3 glyph procedures, so a self-showing glyph cannot stall rendering.
-- **pdf:** a Pattern colour space naming Pattern as its underlying space no longer overflows the stack.
+- **pdf:** one render attempt of a page runs at most 50,000 Type 3 glyph procedures.
+- **pdf:** a Pattern colour space naming Pattern as its underlying space is read with bounded depth.
 - **pdf:** a page tree whose `/Kids` is an indirect reference keeps its page order, and an array that several nodes name is walked once.
 - **pdf:** the backslash of an undefined string escape is dropped, and NUL bytes in hex strings are skipped as white space.
 - **pdf:** a dictionary with one unparsable value keeps its other entries, unless the key is `/Contents`, `/DecodeParms`, `/Filter`, `/Kids` or `/Resources`, the value is an unclosed string, a `>>` ends an unclosed array, or a nesting or size limit is reached.

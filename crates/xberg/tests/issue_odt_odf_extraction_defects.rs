@@ -453,6 +453,7 @@ async fn should_report_encrypted_content_without_decoding_ciphertext_issue_2004(
     let err = extract_bytes_document(&encrypted_odt_bytes(manifest), ODT_MIME, &ExtractionConfig::default())
         .await
         .expect_err("encrypted ODT extraction should fail");
+    assert_eq!(err.code(), 1019);
     let message = err.to_string();
 
     assert!(
@@ -484,6 +485,7 @@ async fn should_not_call_public_key_encryption_password_protection_issue_2004() 
     let err = extract_bytes_document(&encrypted_odt_bytes(manifest), ODT_MIME, &ExtractionConfig::default())
         .await
         .expect_err("public-key encrypted ODT extraction should fail");
+    assert_eq!(err.code(), 1019);
     let message = err.to_string();
 
     assert!(

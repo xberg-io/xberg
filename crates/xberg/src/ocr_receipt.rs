@@ -1,0 +1,199 @@
+//! The read receipt an OCR backend leaves in `Metadata::additional`: the size of the raster its
+//! geometry counts pixels of, and the page segmentation mode it read with.
+//!
+//! Readers and writers of those public keys go through here. Ungated for the same reason as
+//! [`crate::ocr_metadata_keys`]. ~keep
+
+// Reduced feature sets use only some of these accessors. ~keep
+#![allow(dead_code)]
+
+use serde_json::Value;
+
+use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+use crate::types::Metadata;
+use crate::types::metadata_keys::PSM;
+
+/// The typed receipt of one read. A field is `None` when the backend left the value out or wrote
+/// one of another type or range.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct OcrReadReceipt {
+    /// Width and height, both present as integers that fit `u32`. Zero is kept: whether an empty
+    /// raster is usable is the reader's rule.
+    pub(crate) processed_size: Option<(u32, u32)>,
+    /// The page segmentation mode, which backends publish as a string.
+    pub(crate) psm: Option<i32>,
+}
+
+impl OcrReadReceipt {
+    pub(crate) fn from_metadata(metadata: &Metadata) -> Self {
+        let (width, height) = processed_sides(metadata);
+        Self {
+            processed_size: width.zip(height),
+            psm: psm_text(metadata).and_then(|psm| psm.parse().ok()),
+        }
+    }
+}
+
+/// Width and height, each on its own, for readers that accept a receipt with one side.
+pub(crate) fn processed_sides(metadata: &Metadata) -> (Option<u32>, Option<u32>) {
+    let side = |value: Option<&Value>| value?.as_u64().and_then(|side| u32::try_from(side).ok());
+    let (width, height) = processed_size_values(metadata);
+    (side(width), side(height))
+}
+
+/// Width and height as published, for readers with their own number rule.
+pub(crate) fn processed_size_values(metadata: &Metadata) -> (Option<&Value>, Option<&Value>) {
+    (
+        metadata.additional.get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
+        metadata.additional.get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY),
+    )
+}
+
+/// The page segmentation mode as published, for readers with their own rule.
+pub(crate) fn psm_value(metadata: &Metadata) -> Option<&Value> {
+    metadata.additional.get(PSM)
+}
+
+/// The published page segmentation mode, when it is a string.
+pub(crate) fn psm_text(metadata: &Metadata) -> Option<&str> {
+    psm_value(metadata)?.as_str()
+}
+
+/// Publishes the processed raster size, width first, into any metadata map.
+pub(crate) fn set_processed_size<K: From<&'static str>>(map: &mut impl Extend<(K, Value)>, width: u32, height: u32) {
+    map.extend([
+        (K::from(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY), Value::from(width)),
+        (K::from(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY), Value::from(height)),
+    ]);
+}
+
+/// Publishes the page segmentation mode as a string.
+pub(crate) fn set_psm<K: From<&'static str>>(map: &mut impl Extend<(K, Value)>, psm: impl ToString) {
+    map.extend([(K::from(PSM), Value::String(psm.to_string()))]);
+}
+
+/// Removes the raster size once the geometry it described is gone.
+pub(crate) fn clear_processed_size(metadata: &mut Metadata) {
+    metadata.additional.remove(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY);
+    metadata.additional.remove(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY);
+}
+
+/// Copies whichever sides `from` publishes, unchanged.
+pub(crate) fn copy_processed_size(from: &Metadata, to: &mut Metadata) {
+    for key in [
+        OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+        OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
+    ] {
+        if let Some(value) = from.additional.get(key) {
+            to.additional.insert(key.into(), value.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::borrow::Cow;
+    use std::collections::HashMap;
+
+    fn metadata(entries: &[(&'static str, Value)]) -> Metadata {
+        let mut metadata = Metadata::default();
+        for (key, value) in entries {
+            metadata.additional.insert(Cow::Borrowed(*key), value.clone());
+        }
+        metadata
+    }
+
+    #[test]
+    fn a_published_receipt_reads_back() {
+        let mut written = Metadata::default();
+        set_processed_size(&mut written.additional, 640, 480);
+        set_psm(&mut written.additional, 11);
+
+        assert_eq!(
+            written.additional.get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
+            Some(&json!(640))
+        );
+        assert_eq!(
+            written.additional.get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY),
+            Some(&json!(480))
+        );
+        assert_eq!(written.additional.get(PSM), Some(&json!("11")));
+        assert_eq!(
+            OcrReadReceipt::from_metadata(&written),
+            OcrReadReceipt {
+                processed_size: Some((640, 480)),
+                psm: Some(11),
+            }
+        );
+    }
+
+    #[test]
+    fn a_backend_map_takes_the_same_entries() {
+        let mut map: HashMap<String, Value> = HashMap::new();
+        set_processed_size(&mut map, 3, 2);
+        set_psm(&mut map, 6);
+
+        assert_eq!(
+            map,
+            HashMap::from([
+                (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY.to_string(), json!(3)),
+                (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.to_string(), json!(2)),
+                (PSM.to_string(), json!("6")),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_missing_or_unusable_side_leaves_no_size() {
+        for height in [
+            None,
+            Some(json!("480")),
+            Some(json!(480.0)),
+            Some(json!(-1)),
+            Some(json!(u64::from(u32::MAX) + 1)),
+        ] {
+            let mut read = metadata(&[(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, json!(640))]);
+            if let Some(height) = &height {
+                read.additional
+                    .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), height.clone());
+            }
+
+            assert_eq!(OcrReadReceipt::from_metadata(&read).processed_size, None, "{height:?}");
+            assert_eq!(processed_sides(&read), (Some(640), None), "{height:?}");
+        }
+
+        let zero = metadata(&[
+            (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, json!(0)),
+            (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, json!(480)),
+        ]);
+        assert_eq!(OcrReadReceipt::from_metadata(&zero).processed_size, Some((0, 480)));
+    }
+
+    #[test]
+    fn only_a_string_page_segmentation_mode_is_a_receipt() {
+        let text = metadata(&[(PSM, json!("11"))]);
+        let number = metadata(&[(PSM, json!(11))]);
+
+        assert_eq!(OcrReadReceipt::from_metadata(&text).psm, Some(11));
+        assert_eq!(OcrReadReceipt::from_metadata(&number).psm, None);
+        assert_eq!(psm_value(&number), Some(&json!(11)));
+        assert_eq!(psm_text(&number), None);
+    }
+
+    #[test]
+    fn clearing_and_copying_touch_only_the_size() {
+        let source = metadata(&[(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, json!(640)), (PSM, json!("3"))]);
+        let mut copy = Metadata::default();
+        copy_processed_size(&source, &mut copy);
+        assert_eq!(
+            copy.additional,
+            metadata(&[(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, json!(640))]).additional
+        );
+
+        let mut cleared = source;
+        clear_processed_size(&mut cleared);
+        assert_eq!(cleared.additional, metadata(&[(PSM, json!("3"))]).additional);
+    }
+}

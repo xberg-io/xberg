@@ -4,6 +4,8 @@
     any(feature = "auto-rotate", feature = "auto-rotate-tract")
 ))]
 
+mod helpers;
+
 use std::{env, fs, process::Command};
 
 use sha2::{Digest, Sha256};
@@ -22,12 +24,10 @@ fn in_pinned_child(case: &str) -> bool {
         return true;
     }
     let Some(model) = env::var_os("XBERG_ORIENTATION_TEST_MODEL") else {
-        assert_ne!(
-            env::var("XBERG_REQUIRE_MODELS").as_deref(),
-            Ok("1"),
-            "provide the pinned orientation model"
+        return helpers::require_or_skip(
+            "XBERG_REQUIRE_MODELS",
+            "the PP-LCNet document-orientation model (XBERG_ORIENTATION_TEST_MODEL)",
         );
-        return false;
     };
     let temp = tempfile::tempdir().unwrap();
     let hub = temp.path().join("hub");

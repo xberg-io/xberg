@@ -22,16 +22,13 @@ fn extract(relative: &str) -> Option<ExtractedDocument> {
         Err(error) if !relative.starts_with(".corpus-cache/") && require_test_fixtures() => {
             panic!("required fixture {} unavailable: {error}", path.display())
         }
-        Err(error) if std::env::var_os("XBERG_REQUIRE_CORPUS_CACHE").is_some_and(|value| value == "1") => {
-            panic!(
-                "XBERG_REQUIRE_CORPUS_CACHE=1 but {} is unavailable: {error}",
-                path.display()
-            )
-        }
         Err(error) => {
-            eprintln!(
-                "SKIP: fixture {} not available ({error}); run `scripts/benchmarks/restore-corpus-cache.sh`",
-                path.display()
+            helpers::require_or_skip(
+                "XBERG_REQUIRE_CORPUS_CACHE",
+                &format!(
+                    "fixture {} ({error}; run `scripts/benchmarks/restore-corpus-cache.sh`)",
+                    path.display()
+                ),
             );
             return None;
         }

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::{
     base_net::BaseNet,
     constants::{IMAGENET_MEAN_VALUES, IMAGENET_NORM_VALUES},
@@ -49,19 +51,45 @@ impl AngleNet {
         most_angle: bool,
         cls_thresh: f32,
     ) -> Result<Vec<Angle>, OcrError> {
+        self.get_angles_with(
+            part_imgs.len(),
+            &|index| Cow::Borrowed(&part_imgs[index]),
+            do_angle,
+            most_angle,
+            cls_thresh,
+            &|| false,
+        )
+    }
+
+    /// [`Self::get_angles`] over `count` crops that `load` produces one batch at a time,
+    /// asking `should_stop` before each batch.
+    pub(crate) fn get_angles_with<'a>(
+        &self,
+        count: usize,
+        load: &dyn Fn(usize) -> Cow<'a, image::RgbImage>,
+        do_angle: bool,
+        most_angle: bool,
+        cls_thresh: f32,
+        should_stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<Angle>, OcrError> {
         // Checked before the loop so a read with no regions fails the same way as one with text.
         if do_angle && self.backend.is_none() {
             return Err(OcrError::SessionNotInitialized);
         }
 
-        let mut angles = Vec::with_capacity(part_imgs.len());
+        let mut angles = Vec::with_capacity(count);
 
         if do_angle {
-            for chunk in part_imgs.chunks(ANGLE_BATCH_SIZE) {
-                angles.extend(self.get_angles_batch(chunk, cls_thresh)?);
+            for start in (0..count).step_by(ANGLE_BATCH_SIZE) {
+                if should_stop() {
+                    return Err(OcrError::Cancelled);
+                }
+                let end = count.min(start + ANGLE_BATCH_SIZE);
+                let chunk = (start..end).map(load).collect::<Vec<_>>();
+                angles.extend(self.get_angles_batch(&chunk, cls_thresh)?);
             }
         } else {
-            angles.extend(part_imgs.iter().map(|_| Angle::default()));
+            angles.extend((0..count).map(|_| Angle::default()));
         }
 
         if do_angle && most_angle {
@@ -80,7 +108,7 @@ impl AngleNet {
     /// Classifies a chunk in one inference. A model exported with a fixed batch of one, or any
     /// batched failure, falls back to per-crop inference so those models keep working and a
     /// genuine error is still reported against a single crop.
-    fn get_angles_batch(&self, imgs: &[image::RgbImage], cls_thresh: f32) -> Result<Vec<Angle>, OcrError> {
+    fn get_angles_batch(&self, imgs: &[Cow<'_, image::RgbImage>], cls_thresh: f32) -> Result<Vec<Angle>, OcrError> {
         let Some(backend) = &self.backend else {
             return Err(OcrError::SessionNotInitialized);
         };

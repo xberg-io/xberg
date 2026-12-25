@@ -299,6 +299,7 @@ async fn test_async_email_rejects_nested_payload_before_copying_over_cap() {
         None,
         config.max_embedded_file_bytes,
         &crate::extractors::security::SecurityLimits::default(),
+        None,
     )
     .unwrap();
 
@@ -664,15 +665,45 @@ fn an_msg_shaped_html_body_over_the_element_cap_uses_the_plain_body() {
         attachments: vec![],
         metadata: std::collections::HashMap::new(),
     };
-    let within = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), &[]);
+    let within = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), None).unwrap();
     assert_eq!(paragraph_texts(&within), vec!["one", "two"]);
 
     let limits = SecurityLimits {
         max_html_elements: 3,
         ..SecurityLimits::default()
     };
-    let over = EmailExtractor::build_internal_document(&result, &limits, &[]);
+    let over = EmailExtractor::build_internal_document(&result, &limits, None).unwrap();
     assert_eq!(paragraph_texts(&over), vec!["plain body"]);
+}
+
+#[test]
+fn should_report_html_mail_table_headers_and_share_one_cell_limit() {
+    let table = "<table><tr><td>a</td><td>b</td></tr></table>";
+    let result = crate::types::EmailExtractionResult {
+        subject: None,
+        from_email: None,
+        to_emails: vec![],
+        cc_emails: vec![],
+        bcc_emails: vec![],
+        date: None,
+        message_id: None,
+        plain_text: None,
+        html_content: Some(format!("<table><tr><th>h</th><th>i</th></tr></table>{table}")),
+        content: String::new(),
+        attachments: vec![],
+        metadata: std::collections::HashMap::new(),
+    };
+
+    let document = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), None).unwrap();
+    let headers: Vec<bool> = document.tables.iter().map(|table| table.has_header).collect();
+    assert_eq!(headers, [true, false]);
+
+    let limits = SecurityLimits {
+        max_table_cells: 3,
+        ..SecurityLimits::default()
+    };
+    let error = EmailExtractor::build_internal_document(&result, &limits, None).unwrap_err();
+    assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -701,5 +732,177 @@ async fn extract_path_matches_extract_content() {
     assert_eq!(
         from_bytes.children.as_ref().map(Vec::len),
         from_path.children.as_ref().map(Vec::len)
+    );
+}
+
+#[cfg(feature = "tokio-runtime")]
+fn text_attachment(name: &str, body: &'static str) -> crate::types::EmailAttachment {
+    crate::types::EmailAttachment {
+        name: Some(name.to_string()),
+        filename: Some(name.to_string()),
+        mime_type: Some("text/plain".to_string()),
+        size: Some(body.len()),
+        is_image: false,
+        data: Some(bytes::Bytes::from_static(body.as_bytes())),
+    }
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_charge_every_attachment_to_one_output_budget() {
+    let limits = SecurityLimits {
+        max_content_size: 20,
+        ..SecurityLimits::default()
+    };
+    let config = ExtractionConfig {
+        runtime: crate::core::config::extraction::ExtractionRuntime {
+            archive_budget: Some(std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(
+                &limits,
+            ))),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let attachments = [
+        text_attachment("one.txt", "First payload"),
+        text_attachment("two.txt", "Second payload"),
+        text_attachment("three.txt", "x"),
+    ];
+
+    let (children, warnings) = extract_attachment_children(&attachments, &config.child_for_container()).await;
+
+    let paths: Vec<&str> = children.iter().map(|child| child.path.as_str()).collect();
+    assert_eq!(paths, ["one.txt"]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0]
+            .message
+            .starts_with("Skipped 'two.txt' and the remaining children")
+    );
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+#[allow(deprecated)]
+async fn should_start_no_attachment_after_cancellation() {
+    let token = crate::cancellation::CancellationToken::new();
+    token.cancel();
+    let config = ExtractionConfig {
+        runtime: crate::core::config::extraction::ExtractionRuntime {
+            cancel_token: Some(token),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let attachments = [text_attachment("one.txt", "First payload")];
+
+    let (children, warnings) = extract_attachment_children(&attachments, &config.child_for_container()).await;
+
+    assert!(children.is_empty());
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(
+        warnings[0].message,
+        "Extraction cancelled; remaining attachments were not processed"
+    );
+}
+
+#[test]
+fn should_write_the_date_header_as_rfc3339_or_keep_it_as_source_date() {
+    let cases = [
+        (
+            "Mon, 1 Jan 2024 12:00:00 +0000",
+            Some("2024-01-01T12:00:00+00:00"),
+            None,
+        ),
+        (
+            "Fri, 15 Mar 2024 10:30:00 +0100 (CET)",
+            Some("2024-03-15T10:30:00+01:00"),
+            None,
+        ),
+        ("2024-03-15", Some("2024-03-15T00:00:00Z"), None),
+        ("sometime last week", None, Some("sometime last week")),
+    ];
+    for (header, created_at, source_date) in cases {
+        let eml = format!("From: a@example.com\r\nSubject: d\r\nDate: {header}\r\n\r\nBody");
+        let doc = EmailExtractor::new()
+            .extract_sync(eml.as_bytes(), "message/rfc822", &ExtractionConfig::default())
+            .unwrap();
+
+        assert_eq!(doc.metadata.created_at.as_deref(), created_at, "{header}");
+        assert_eq!(
+            doc.metadata
+                .additional
+                .get(crate::types::metadata_keys::SOURCE_DATE)
+                .and_then(|value| value.as_str()),
+            source_date,
+            "{header}"
+        );
+    }
+}
+
+#[test]
+fn inline_fragment_keeps_raw_blocks_out_of_raw_output() {
+    let kinds_and_texts = |source_format: &str| {
+        let mut builder = InternalDocumentBuilder::new(source_format);
+        builder.push_raw_block("html", "<script>run()</script>", None);
+        builder.push_paragraph("first line\nsecond line", vec![], Some(3), None);
+        inline_fragment(&builder.build())
+            .elements
+            .into_iter()
+            .map(|element| (element.kind, element.text, element.page))
+            .collect::<Vec<_>>()
+    };
+    let paragraph = (ElementKind::Paragraph, "first line\nsecond line".to_string(), None);
+
+    assert_eq!(
+        kinds_and_texts("markdown"),
+        vec![
+            (ElementKind::Code, "<script>run()</script>".to_string(), None),
+            paragraph.clone(),
+        ]
+    );
+    assert_eq!(
+        kinds_and_texts("html"),
+        vec![(ElementKind::Paragraph, String::new(), None), paragraph]
+    );
+}
+
+#[test]
+fn should_keep_the_content_of_a_quote_under_a_heading_inside_the_quote() {
+    use crate::types::internal::ElementKind;
+
+    let result = crate::types::EmailExtractionResult {
+        subject: None,
+        from_email: None,
+        to_emails: vec![],
+        cc_emails: vec![],
+        bcc_emails: vec![],
+        date: None,
+        message_id: None,
+        plain_text: None,
+        html_content: Some(
+            "<h1>Title</h1><blockquote><p>quoted</p><ul><li>item</li></ul></blockquote><p>after</p>".to_string(),
+        ),
+        content: String::new(),
+        attachments: vec![],
+        metadata: std::collections::HashMap::new(),
+    };
+
+    let document = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), None).unwrap();
+    let elements: Vec<(ElementKind, &str)> = document.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
+    assert_eq!(
+        elements,
+        [
+            (ElementKind::GroupStart, ""),
+            (ElementKind::Heading { level: 1 }, "Title"),
+            (ElementKind::QuoteStart, ""),
+            (ElementKind::Paragraph, "quoted"),
+            (ElementKind::ListStart { ordered: false }, ""),
+            (ElementKind::ListItem { ordered: false }, "item"),
+            (ElementKind::ListEnd, ""),
+            (ElementKind::QuoteEnd, ""),
+            (ElementKind::Paragraph, "after"),
+            (ElementKind::GroupEnd, ""),
+        ]
     );
 }

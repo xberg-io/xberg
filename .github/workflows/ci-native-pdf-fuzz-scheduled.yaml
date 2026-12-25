@@ -1,0 +1,77 @@
+name: CI Native PDF Fuzz Scheduled
+
+# Weekly run of the cargo-fuzz targets in crates/xberg-native-pdf/fuzz. Each leg builds one target on
+# nightly, seeds it from the crate's test fixtures and fuzzes it for a fixed time.
+on:
+  schedule:
+    - cron: "41 3 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-native-pdf-fuzz-scheduled-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    if: ${{ github.repository == 'xberg-io/xberg' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - open_and_extract
+          - render_page
+          - decode_filters
+          - content_stream
+          - tounicode_cmap
+          - cff_type1_encoding
+          - xref
+          - ccitt
+          - function_eval
+          - xfa
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # cargo-fuzz passes unstable compiler flags, so this job alone builds on nightly.
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          toolchain: nightly
+          components: ""
+          cache-key-prefix: native-pdf-fuzz
+          use-sccache: "false"
+          install-llvm-cov: "false"
+      - uses: xberg-io/actions/setup-mise@v1
+        with:
+          tools: github:rust-fuzz/cargo-fuzz
+      - name: Build the target
+        env:
+          TARGET: ${{ matrix.target }}
+          # A warning that is new in nightly must not stop the run.
+          RUSTFLAGS: ""
+        run: cargo +nightly fuzz build --fuzz-dir crates/xberg-native-pdf/fuzz "$TARGET"
+      # The fuzzer's output and artifacts can hold document bytes, and job logs and uploaded artifacts
+      # of this repository are public. Neither is published: rerun a failed target locally.
+      - name: Fuzz for ten minutes
+        env:
+          TARGET: ${{ matrix.target }}
+          RUSTFLAGS: ""
+        run: |
+          set -euo pipefail
+          fuzz=crates/xberg-native-pdf/fuzz
+          mkdir -p "$fuzz/corpus/$TARGET"
+          status=0
+          cargo +nightly fuzz run --fuzz-dir "$fuzz" "$TARGET" \
+            "$fuzz/corpus/$TARGET" crates/xberg-native-pdf/tests/fixtures \
+            -- -max_total_time=600 -timeout=60 >"$RUNNER_TEMP/fuzz.log" 2>&1 || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "$TARGET: passed"
+          else
+            echo "$TARGET: failed (exit $status)"
+          fi
+          exit "$status"

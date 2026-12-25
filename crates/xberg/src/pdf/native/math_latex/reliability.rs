@@ -1,6 +1,9 @@
 //! Whether rebuilt TeX is fit to publish in place of the plain reading of its source spans.
 
+use std::collections::HashSet;
+
 use super::glyphs::{is_operator, is_relation};
+use super::index::{Neighbours, PROBE_SLACK};
 use super::{CLUSTER_GAP_EM, Class, Formula, Piece, ROW_TOLERANCE_EM, SAME_ROW_EM, SCRIPT_SIZE_RATIO, WORD_GAP_EM};
 
 /// Whether rebuilt TeX is well formed enough to publish. Wrong math is worse than the plain prose
@@ -82,7 +85,7 @@ fn chains_fragments_a_number(tex: &str) -> bool {
 /// (`¯` over `D`) is not counted. Only the number test judges a formula that already hangs a
 /// script on no base (`{}_{3}`): its other pieces are scattered either way, and its source
 /// text would scatter them further.
-pub(super) fn holds_every_glyph_inside(formula: &Formula<'_>, pieces: &[Piece<'_>]) -> bool {
+pub(super) fn holds_every_glyph_among(formula: &Formula<'_>, pieces: &Neighbours<'_, '_>) -> bool {
     let tolerance = formula.size * ROW_TOLERANCE_EM;
     let script = formula.size * SCRIPT_SIZE_RATIO;
     let judges_glyphs = !formula.tex.contains("{}");
@@ -92,11 +95,16 @@ pub(super) fn holds_every_glyph_inside(formula: &Formula<'_>, pieces: &[Piece<'_
         .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), member| {
             (low.min(member.base), high.max(member.base))
         });
-    !pieces.iter().any(|piece| {
-        if piece.is_blank()
-            || piece.accent().is_some()
-            || formula.members.iter().any(|member| member.span == piece.span)
-        {
+    let members: HashSet<usize> = formula.members.iter().map(|member| member.span).collect();
+    let rows = formula.size * SAME_ROW_EM;
+    let window = (
+        (low - tolerance).min(formula.base - rows),
+        (high + tolerance).max(formula.base + rows),
+    );
+    // Only a glyph inside the formula's extent, or touching a member, can count against it.
+    let reach = formula.size * CLUSTER_GAP_EM + PROBE_SLACK;
+    !pieces.any(window, (formula.x0 - reach, formula.x1 + reach), |piece| {
+        if piece.is_blank() || piece.accent().is_some() || members.contains(&piece.span) {
             return false;
         }
         let centre = (piece.x0 + piece.x1) / 2.0;
@@ -127,6 +135,12 @@ pub(super) fn holds_every_glyph_inside(formula: &Formula<'_>, pieces: &[Piece<'_
             });
         !row.is_empty() && (inside || continues_a_part)
     })
+}
+
+/// [`holds_every_glyph_among`] over unindexed pieces.
+#[cfg(test)]
+pub(super) fn holds_every_glyph_inside(formula: &Formula<'_>, pieces: &[Piece<'_>]) -> bool {
+    holds_every_glyph_among(formula, &Neighbours::new(pieces.iter().collect()))
 }
 
 /// Whether `piece` is a script-size text-font glyph raised or lowered off `formula`'s axis inside

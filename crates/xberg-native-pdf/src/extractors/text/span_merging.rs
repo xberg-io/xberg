@@ -5,11 +5,16 @@
 //! A child module's `impl` is the same inherent impl and sees the parent's private
 //! items unchanged. ~keep
 
+use self::ink_rows::InkRows;
+use self::tally::{FoldTally, WORD_CHARS_OF_A_WORD, counted_chars};
 use super::turned_runs::{
-    FoldMarks, PEN_TOLERANCE_EM, RunAnchor, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs,
+    AnchorsAlong, FoldMarks, PEN_TOLERANCE_EM, RunAnchor, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs,
 };
 use super::*;
 use crate::text::complex_script_detector::is_han_or_kana;
+
+mod ink_rows;
+mod tally;
 
 impl<'doc> TextExtractor<'doc> {
     /// This matches the behavior of industry-standard PDF tools.
@@ -116,16 +121,12 @@ impl<'doc> TextExtractor<'doc> {
             marks.push(mark);
         }
         let mut folded = self.fold_line_spans(local, &marks);
+        let anchors_along = AnchorsAlong::new(&anchors);
         for span in &mut folded {
             // The fold never moves the start of the span it extends, so each joined span starts at
             // the frame position of its first run span: the anchor nearest to it. ~keep
-            let anchor = anchors
-                .iter()
-                .min_by(|left, right| {
-                    (left.along - span.bbox.x)
-                        .abs()
-                        .total_cmp(&(right.along - span.bbox.x).abs())
-                })
+            let anchor = anchors_along
+                .nearest(span.bbox.x)
                 .expect("a run holds at least two spans");
             move_span_origin(span, anchor.x, anchor.y);
             span.rotation_degrees = anchor.rotation_degrees;
@@ -161,6 +162,7 @@ impl<'doc> TextExtractor<'doc> {
         let ink_rows = InkRows::new(&ink_boxes);
         let mut merged = Vec::with_capacity(old_len);
         let mut current_span: Option<TextSpan> = None;
+        let mut tally = FoldTally::default();
         // Whether the last run folded into `current_span` is a ligature that the decoder expanded to
         // letters. The flag on the span itself is cleared at a merge, so the fold keeps the tail here. ~keep
         let mut tail_is_expanded_ligature = false;
@@ -173,6 +175,7 @@ impl<'doc> TextExtractor<'doc> {
             let span_is_ocr_layer = marks[span_idx].ocr_layer;
             let preceding_is_ocr_layer = std::mem::replace(&mut tail_is_ocr_layer, span_is_ocr_layer);
             if current_span.is_none() {
+                tally = FoldTally::of(&span);
                 current_span = Some(span);
                 continue;
             }
@@ -182,6 +185,7 @@ impl<'doc> TextExtractor<'doc> {
             let mut current = match current_span.take() {
                 Some(s) => s,
                 None => {
+                    tally = FoldTally::of(&span);
                     current_span = Some(span);
                     continue;
                 }
@@ -189,6 +193,7 @@ impl<'doc> TextExtractor<'doc> {
 
             if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref()) {
                 merged.push(current);
+                tally = FoldTally::of(&span);
                 current_span = Some(span);
                 continue;
             }
@@ -256,7 +261,7 @@ impl<'doc> TextExtractor<'doc> {
             // the scan that the stock font sets a hair apart are still two words. The layer's own word
             // break decides which pairs are two words, here and at the gap test below. ~keep
             let ocr_layer_pair =
-                preceding_is_ocr_layer && span_is_ocr_layer && breaks_ocr_layer_word(&current.text, &span.text);
+                preceding_is_ocr_layer && span_is_ocr_layer && breaks_ocr_layer_word(&current.text, &tally, &span.text);
             let reliable_widths = continues_pen
                 || self
                     .fonts
@@ -364,7 +369,7 @@ impl<'doc> TextExtractor<'doc> {
                 && !crosses_cjk_boundary
                 && prev_tail_char.is_some_and(|c| c.is_alphabetic())
                 && curr_head_char.is_some_and(|c| c.is_alphabetic())
-                && (current.text.chars().count() == 1 || span.text.chars().count() == 1);
+                && (tally.chars == 1 || span.text.chars().nth(1).is_none());
 
             // Small-caps / drop-cap glue: same base font and same
             // weight/italic flags but different font_size, adjacent
@@ -428,8 +433,10 @@ impl<'doc> TextExtractor<'doc> {
             // span`, so each contribution's widths must land at the same
             // position its chars occupy. (Captured before any branch mutates
             // `current.text` / `current.bbox`.) ~keep
-            let current_chars_before = current.text.chars().count();
-            let span_char_count = span.text.chars().count();
+            let current_chars_before = tally.chars;
+            let current_blank_before = !tally.has_ink;
+            let current_bytes_before = current.text.len();
+            let span_char_count = counted_chars(&span.text);
 
             if cross_font_word_glue || (small_caps_glue && has_small_caps_size_step && same_mcid) {
                 // Mid-word font/weight change (including a small-capitals
@@ -501,7 +508,7 @@ impl<'doc> TextExtractor<'doc> {
                     if space_decision.source == SpaceSource::IntraWordKerning
                         && !self.saw_reversed_chars
                         && same_baseline
-                        && !gap_has_intervening_glyph(&ink_boxes, &current.bbox, &span.bbox)
+                        && !ink_rows.has_glyph_in_gap(&current.bbox, &span.bbox)
                     {
                         // Split only when the PER-LINE bimodal threshold fires.
                         // A uniform per-pair advance floor (the way pdfminer/
@@ -539,7 +546,7 @@ impl<'doc> TextExtractor<'doc> {
                         && span_is_ocr_layer
                         && same_line
                         && gap >= OCR_LAYER_MIN_WORD_GAP_EM * font_size_ref
-                        && breaks_ocr_layer_word(&current.text, &span.text)
+                        && breaks_ocr_layer_word(&current.text, &tally, &span.text)
                     {
                         space_decision = SpaceDecision::insert(SpaceSource::GeometricGap, 0.85);
                     }
@@ -606,6 +613,8 @@ impl<'doc> TextExtractor<'doc> {
             }
 
             if should_merge || cross_font_word_glue {
+                // Every merge branch above only appends to the text. ~keep
+                tally.append(&current.text[current_bytes_before..]);
                 // A merged span is logical-draw RTL if any of its glyph runs was
                 // drawn right-to-left (see `detect_rtl_draw_direction`). ~keep
                 current.rtl_draw_logical |= span.rtl_draw_logical;
@@ -615,7 +624,7 @@ impl<'doc> TextExtractor<'doc> {
                 current.ligature_glyph = false;
                 let new_width = (span.bbox.x + span.bbox.width) - current.bbox.x;
                 let new_height = current.bbox.height.max(span.bbox.height);
-                let merged_ink = merged_ink_x_range(&current, &span, current_chars_before);
+                let merged_ink = merged_ink_x_range(&current, &span, current_blank_before);
 
                 current.bbox.width = new_width;
                 current.bbox.height = new_height;
@@ -657,7 +666,7 @@ impl<'doc> TextExtractor<'doc> {
                 //    separator's own position: the real geometric gap the
                 //    separator stands in for, with the legacy pad as the
                 //    fallback for overlapping/degenerate layouts. ~keep
-                let merged_char_count = current.text.chars().count();
+                let merged_char_count = tally.chars;
                 let separator_count = merged_char_count.saturating_sub(current_chars_before + span_char_count);
                 if separator_count > 0 {
                     let sep_gap = span.bbox.x - current_end_x;
@@ -710,24 +719,12 @@ impl<'doc> TextExtractor<'doc> {
                 // stretch the advance leading into the merged-in span's LAST glyph so
                 // `to_chars()` reconstructs it at `span.bbox.x`. Gated to Arabic so
                 // Latin/CJK output stays byte-identical. ~keep
-                let touches_arabic = |t: &str| {
-                    t.chars().any(|c| {
-                        ('\u{0600}'..='\u{06FF}').contains(&c)
-                            || ('\u{0750}'..='\u{077F}').contains(&c)
-                            || ('\u{08A0}'..='\u{08FF}').contains(&c)
-                    })
-                };
                 let n = current.char_widths.len();
-                let span_chars = span.text.chars().count();
-                if n >= 2
-                    && span_chars >= 1
-                    && span_chars < n
-                    && (touches_arabic(&current.text) || touches_arabic(&span.text))
-                {
+                if n >= 2 && span_char_count >= 1 && span_char_count < n && tally.has_arabic {
                     // Index of the merged-in span's FIRST glyph in the (possibly
                     // space-inserted) merged text, and its target relative x. ~keep
-                    let first_idx = n - span_chars;
-                    let prefix: f32 = current.char_widths[..first_idx].iter().sum();
+                    let first_idx = n - span_char_count;
+                    let prefix = tally.width_before(&current.char_widths, first_idx);
                     let want = span.bbox.x - current.bbox.x;
                     let adjust = want - prefix;
                     if adjust.abs() > 0.01 {
@@ -739,14 +736,10 @@ impl<'doc> TextExtractor<'doc> {
                 // metadata. The single-letter side was typographic
                 // decoration, not semantic emphasis, so the dominant-run
                 // style should win. ~keep
-                if cross_font_word_glue {
-                    let span_chars = span.text.chars().count();
-                    let current_chars_before = current.text.chars().count() - span_chars;
-                    if span_chars > current_chars_before {
-                        current.font_name = span.font_name.clone();
-                        current.font_weight = span.font_weight;
-                        current.is_italic = span.is_italic;
-                    }
+                if cross_font_word_glue && span_char_count > merged_char_count - span_char_count {
+                    current.font_name = span.font_name.clone();
+                    current.font_weight = span.font_weight;
+                    current.is_italic = span.is_italic;
                 }
 
                 tracing::trace!(target: LOG_TARGET,
@@ -775,6 +768,7 @@ impl<'doc> TextExtractor<'doc> {
                     }
                 }
                 merged.push(current);
+                tally = FoldTally::of(&span);
                 current_span = Some(span);
             }
         }
@@ -853,104 +847,11 @@ fn append_span_text_with_provenance(target: &mut TextSpan, suffix: &TextSpan) {
 /// smallest measured word gap stays clear of both. ~keep
 pub(super) const OCR_LAYER_MIN_WORD_GAP_EM: f32 = 0.015;
 
-/// Vertical size of one [`InkRows`] bucket, in points: about half a body line, so a gap query
-/// reads only the few buckets its band overlaps.
-const INK_ROW_BUCKET_PT: f32 = 4.0;
-
-/// Gap a script must at least partly fill before it counts, in points, as for the rescue branch.
-const MIN_SCRIPT_GAP_PT: f32 = 0.5;
-
-/// Fraction of the gap the script's ink must cover.
-const MIN_SCRIPT_GAP_COVERAGE: f32 = 0.35;
-
-/// A script is clearly shorter than the runs it sits between.
-const MAX_SCRIPT_HEIGHT_RATIO: f32 = 0.9;
-
-/// Buckets one [`InkRows`] box or query band may span. A taller box (a hostile `1e9 Tf` run) goes
-/// to the linear oversized list, and a taller band scans every stored box once, so neither loops
-/// over a saturated bucket range.
-const MAX_INK_ROW_BUCKETS: u64 = 64;
-
-/// Drawn glyph-run boxes bucketed by vertical position, so the merge fold can ask whether a
-/// sub/superscript sits in a gap without scanning every run on the page for every pair.
-struct InkRows {
-    rows: AHashMap<i64, Vec<Rect>>,
-    oversized: Vec<Rect>,
-}
-
-impl InkRows {
-    fn new(boxes: &[Rect]) -> Self {
-        let mut rows: AHashMap<i64, Vec<Rect>> = AHashMap::new();
-        let mut oversized = Vec::new();
-        for ink in boxes {
-            if let Some((first, last)) = Self::bucket_range(ink.y, ink.y + ink.height) {
-                if last.abs_diff(first) >= MAX_INK_ROW_BUCKETS {
-                    oversized.push(*ink);
-                    continue;
-                }
-                for bucket in first..=last {
-                    rows.entry(bucket).or_default().push(*ink);
-                }
-            }
-        }
-        Self { rows, oversized }
-    }
-
-    fn bucket_range(bottom: f32, top: f32) -> Option<(i64, i64)> {
-        if !bottom.is_finite() || !top.is_finite() {
-            return None;
-        }
-        let (low, high) = (bottom.min(top), bottom.max(top));
-        Some((
-            (low / INK_ROW_BUCKET_PT).floor() as i64,
-            (high / INK_ROW_BUCKET_PT).floor() as i64,
-        ))
-    }
-
-    /// True when a glyph run shorter than `left` and `right`, centred inside their vertical
-    /// band, covers a good part of the horizontal gap between them: a script drawn between two
-    /// base-line runs. A run on a neighbouring line can clip the band under tight leading, but
-    /// its centre lies outside it.
-    fn has_script_in_gap(&self, left: &Rect, right: &Rect) -> bool {
-        let gap_start = left.x + left.width;
-        let gap_end = right.x;
-        let gap_width = gap_end - gap_start;
-        if gap_width.is_nan() || gap_width <= MIN_SCRIPT_GAP_PT {
-            return false;
-        }
-        let band_bottom = left.y.min(right.y);
-        let band_top = (left.y + left.height).max(right.y + right.height);
-        let max_script_height = left.height.max(right.height) * MAX_SCRIPT_HEIGHT_RATIO;
-        let Some((first, last)) = Self::bucket_range(band_bottom, band_top) else {
-            return false;
-        };
-        let is_script = |ink: &Rect| {
-            let overlap = (ink.x + ink.width).min(gap_end) - ink.x.max(gap_start);
-            let centre = ink.y + ink.height * 0.5;
-            overlap > gap_width * MIN_SCRIPT_GAP_COVERAGE
-                && ink.height < max_script_height
-                && centre > band_bottom
-                && centre < band_top
-        };
-        if self.oversized.iter().any(is_script) {
-            return true;
-        }
-        if last.abs_diff(first) >= MAX_INK_ROW_BUCKETS {
-            return self.rows.values().flatten().any(is_script);
-        }
-        (first..=last)
-            .filter_map(|bucket| self.rows.get(&bucket))
-            .flatten()
-            .any(is_script)
-    }
-}
-
 /// The ink range of `current` merged with `span`, read while both still have their own bboxes.
-/// `current_chars` is how many characters `current` held before the merge appended to its text. The
-/// union of the two ranges, or one side's when the other holds only whitespace; `None` when a side
-/// that shows text has no range. ~keep
-pub(super) fn merged_ink_x_range(current: &TextSpan, span: &TextSpan, current_chars: usize) -> Option<(f32, f32)> {
-    let current_blank = current.text.chars().take(current_chars).all(char::is_whitespace);
+/// `current_blank` says whether `current` held only whitespace before the merge appended to its
+/// text. The result is the union of the two ranges, or one side's when the other holds only
+/// whitespace; `None` when a side that shows text has no range. ~keep
+pub(super) fn merged_ink_x_range(current: &TextSpan, span: &TextSpan, current_blank: bool) -> Option<(f32, f32)> {
     let span_blank = span.text.chars().all(char::is_whitespace);
     match (current.ink_x_range(), span.ink_x_range()) {
         (Some((current_start, current_end)), Some((span_start, span_end))) => {
@@ -966,19 +867,22 @@ pub(super) fn merged_ink_x_range(current: &TextSpan, span: &TextSpan, current_ch
 /// least two letters or digits next to the seam, and the seam joins Latin, Greek or Cyrillic text,
 /// digits or closing and opening punctuation, never an e-mail or URL part. Scripts written without
 /// spaces or with joining marks keep the merge's own decision. The merge asks this one question twice:
-/// whether the standard metrics may measure the gap, and whether a gap of 0.015 em or more is a space. ~keep
-fn breaks_ocr_layer_word(preceding: &str, following: &str) -> bool {
-    let tail = preceding.rsplit(char::is_whitespace).next().unwrap_or("");
+/// whether the standard metrics may measure the gap, and whether a gap of 0.015 em or more is a space.
+/// The preceding side is read from `tally` and its last character only, since it grows with each merge. ~keep
+fn breaks_ocr_layer_word(preceding: &str, tally: &FoldTally, following: &str) -> bool {
     let head = following.split(char::is_whitespace).next().unwrap_or("");
     let word_chars = |token: &str| token.chars().filter(|c| c.is_alphanumeric()).count();
     let spaced_script = |c: char| c.is_ascii_digit() || (c.is_alphabetic() && u32::from(c) < 0x0530);
-    let (Some(last), Some(first)) = (tail.chars().next_back(), head.chars().next()) else {
+    let (Some(last), Some(first)) = (preceding.chars().next_back(), head.chars().next()) else {
         return false;
     };
-    word_chars(tail) >= 2
-        && word_chars(head) >= 2
+    tally.tail_word_chars >= WORD_CHARS_OF_A_WORD
+        && word_chars(head) >= WORD_CHARS_OF_A_WORD
         && (spaced_script(last) || matches!(last, '.' | ',' | ';' | ':' | ')'))
         && (spaced_script(first) || first == '(')
-        && !tail.contains(['@', '/'])
+        && !tally.tail_is_address
         && !head.contains(['@', '/'])
 }
+
+#[cfg(test)]
+mod tests;

@@ -67,13 +67,12 @@ fn minimal_one_page_pdf() -> Vec<u8> {
 #[test]
 fn two_concurrent_extractions_apply_the_configured_thread_budget() {
     let budget = distinct_thread_budget();
-    let config = ExtractionConfig {
-        concurrency: Some(ConcurrencyConfig {
-            max_threads: Some(budget),
-            max_concurrent_ocr: None,
-        }),
-        ..Default::default()
-    };
+    xberg::configure_runtime(&ConcurrencyConfig {
+        max_threads: Some(budget),
+        max_concurrent_ocr: None,
+    })
+    .expect("size the process before the first extraction");
+    let config = ExtractionConfig::default();
     let pdf_bytes = minimal_one_page_pdf();
     let barrier = Arc::new(Barrier::new(CONCURRENT_EXTRACTIONS));
 

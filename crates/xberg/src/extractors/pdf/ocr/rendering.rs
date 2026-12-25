@@ -148,9 +148,7 @@ pub(crate) fn render_selected_pages_for_ocr(
     Ok(pages)
 }
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]
-pub(super) fn open_pdf_for_page_ocr(
-    content: &bytes::Bytes,
-) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
+pub(super) fn open_pdf_for_page_ocr(content: &bytes::Bytes) -> crate::Result<FullPdfRenderState> {
     open_pdf_for_page_ocr_limited(content, &crate::pdf::native::PdfReopen::default())
 }
 
@@ -158,8 +156,8 @@ pub(super) fn open_pdf_for_page_ocr(
 pub(super) fn open_pdf_for_page_ocr_limited(
     content: &bytes::Bytes,
     reopen: &crate::pdf::native::PdfReopen,
-) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
-    let doc = reopen.open(content.clone()).map_err(|e| crate::XbergError::Parsing {
+) -> crate::Result<FullPdfRenderState> {
+    let doc = reopen.open_shared(content).map_err(|e| crate::XbergError::Parsing {
         message: format!("Failed to open PDF for rendering: {}", e),
         source: None,
     })?;
@@ -285,7 +283,7 @@ pub(super) fn pre_rendered_page_geometry(
     page_count: usize,
     reopen: &crate::pdf::native::PdfReopen,
 ) -> PreRenderedPageGeometry {
-    match reopen.open(content.clone()) {
+    match reopen.open_shared(content) {
         Ok(doc) => PreRenderedPageGeometry {
             rotations: crate::pdf::render::get_page_rotations(&doc, page_count),
             dimensions_pt: (0..page_count).map(|page| page_dimensions_pt(&doc, page)).collect(),
@@ -345,8 +343,9 @@ pub(super) fn open_pdf_for_full_ocr_limited(
     content: &bytes::Bytes,
     reopen: &crate::pdf::native::PdfReopen,
 ) -> crate::Result<FullPdfRenderState> {
-    let (document, count, rotations) = open_pdf_for_full_ocr_unshared(content, reopen)?;
-    Ok((std::sync::Arc::new(document), count, rotations))
+    let document = reopen.open_shared(content).map_err(full_ocr_open_error)?;
+    let (count, rotations) = full_ocr_page_facts(&document)?;
+    Ok((document, count, rotations))
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -354,16 +353,27 @@ fn open_pdf_for_full_ocr_unshared(
     content: &bytes::Bytes,
     reopen: &crate::pdf::native::PdfReopen,
 ) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
-    let doc = reopen.open(content.clone()).map_err(|e| crate::XbergError::Parsing {
-        message: format!("Failed to open PDF for OCR streaming: {:?}", e),
+    let doc = reopen.open(content.clone()).map_err(full_ocr_open_error)?;
+    let (page_count, page_rotations) = full_ocr_page_facts(&doc)?;
+    Ok((doc, page_count, page_rotations))
+}
+
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn full_ocr_open_error(error: crate::XbergError) -> crate::XbergError {
+    crate::XbergError::Parsing {
+        message: format!("Failed to open PDF for OCR streaming: {:?}", error),
         source: None,
-    })?;
+    }
+}
+
+/// The page count and the `/Rotate` value of each page.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+fn full_ocr_page_facts(doc: &xberg_native_pdf::PdfDocument) -> crate::Result<(usize, Vec<u32>)> {
     let page_count = doc.page_count().map_err(|e| crate::XbergError::Parsing {
         message: format!("Failed to get document page count: {:?}", e),
         source: None,
     })?;
-    let page_rotations = crate::pdf::render::get_page_rotations(&doc, page_count);
-    Ok((doc, page_count, page_rotations))
+    Ok((page_count, crate::pdf::render::get_page_rotations(doc, page_count)))
 }
 /// Luma value at or below which a sampled pixel counts as ink.
 ///
@@ -708,6 +718,13 @@ pub(super) async fn recover_image_xobjects(
     ocr_config: &crate::core::config::OcrConfig,
     mut context: XObjectRecoveryContext<'_>,
 ) -> crate::Result<XObjectRecoveryOutcome> {
+    // Charged before the reads, so a refused image is neither read nor reported as retried. A config
+    // without an allowance admits every image. ~keep
+    let admitted = fallback_images
+        .iter()
+        .take_while(|_| ocr_config.admit_optional_read())
+        .count();
+    let fallback_images = &fallback_images[..admitted];
     let mut outcome = XObjectRecoveryOutcome {
         text: String::new(),
         text_outside_tables: String::new(),
@@ -724,8 +741,11 @@ pub(super) async fn recover_image_xobjects(
         read_is_noise: false,
         document: None,
     };
-    let ocr_config =
-        crate::core::config::ocr::with_page_number_hint(ocr_config, u32::try_from(page_idx + 1).unwrap_or(u32::MAX));
+    let ocr_config = crate::core::config::ocr::with_page_number_hint(
+        context.plugins,
+        ocr_config,
+        u32::try_from(page_idx + 1).unwrap_or(u32::MAX),
+    );
     let mut reads = Vec::with_capacity(fallback_images.len());
     // Candidate records live until the pool verdict, but only the published record consumes
     // the output budget. ~keep
@@ -1022,7 +1042,7 @@ async fn collect_xobject_recovery_result(
     context: &mut XObjectRecoveryContext<'_>,
     outcome: &mut XObjectRecoveryOutcome,
 ) -> crate::Result<Option<CollectedRead>> {
-    let ocr_config = crate::core::config::ocr::with_source_dpi(ocr_config, fallback.source_dpi);
+    let ocr_config = crate::core::config::ocr::with_source_dpi(context.plugins, ocr_config, fallback.source_dpi);
     let used_proven_source_dpi = matches!(ocr_config, std::borrow::Cow::Owned(_));
     let mut result = match backend.process_image(&fallback.bytes, &ocr_config).await {
         Ok(result) => result,
@@ -1062,7 +1082,7 @@ async fn collect_xobject_recovery_result(
         return Ok(None);
     }
     let tesseract_psm = (outcome.attempted == 1)
-        .then(|| super::pipeline::effective_tesseract_psm(&result.metadata, backend.name()))
+        .then(|| super::pipeline::effective_tesseract_psm(context.plugins, &result.metadata, backend.name()))
         .flatten();
     Ok(Some(into_collected_xobject_read(
         result,
@@ -1275,25 +1295,30 @@ pub(super) async fn recover_page_text_from_image_xobjects(
     mut context: XObjectRecoveryContext<'_>,
 ) -> crate::Result<Option<XObjectRecoveryOutcome>> {
     context.check_cancelled()?;
-    let (fallback_images, single_enumerated_xobject_unrecoverable) =
-        crate::pdf::native::images::page_ocr_fallback_image_bytes(
+    let limits = ocr_config.security_limits.clone().unwrap_or_default();
+    let (fallback_images, single_enumerated_xobject_unrecoverable, left_out) =
+        crate::pdf::native::images::page_ocr_fallback_image_bytes_bounded(
             render_doc,
             page_idx,
             context.no_admitted_images.as_deref_mut(),
             context.stored_jpegs.as_deref_mut(),
+            crate::pdf::native::images::image_byte_budget(Some(&limits)),
         );
     context.check_cancelled()?;
     if fallback_images.is_empty() {
-        if single_enumerated_xobject_unrecoverable && let Some(warnings) = context.blank_raster_warnings {
+        let reason = if left_out.is_some() {
+            Some("its embedded images exceed the page's image limits")
+        } else if single_enumerated_xobject_unrecoverable {
+            Some("a painted image could not be decoded for OCR")
+        } else {
+            None
+        };
+        if let Some(reason) = reason
+            && let Some(warnings) = context.blank_raster_warnings
+        {
             crate::core::diagnostics::push_warning_deduped(
                 warnings,
-                crate::core::diagnostics::warning(
-                    "ocr",
-                    format!(
-                        "Page {} rendered blank and a painted image could not be decoded for OCR.",
-                        page_idx + 1
-                    ),
-                ),
+                crate::core::diagnostics::warning("ocr", format!("Page {} rendered blank and {reason}.", page_idx + 1)),
             );
         }
         return Ok(None);
@@ -1301,7 +1326,6 @@ pub(super) async fn recover_page_text_from_image_xobjects(
     let mut fallback_images = fallback_images;
     if context.use_proven_source_dpi {
         let proven_dpis = crate::pdf::native::proven_dpi::proven_source_dpis(render_doc, page_idx);
-        let limits = ocr_config.security_limits.clone().unwrap_or_default();
         for image in &mut fallback_images {
             image.source_dpi = proven_dpis
                 .get(&image.paint_order)
@@ -1309,11 +1333,24 @@ pub(super) async fn recover_page_text_from_image_xobjects(
         }
     }
     let whole_page_raster = crate::pdf::scan_detect::full_page_raster_density(render_doc, page_idx).is_some();
-    let ocr_config =
-        super::pipeline::ocr_config_with_page_rotation_hint(ocr_config, 0, None, whole_page_raster, false, false);
-    recover_image_xobjects(backend, &fallback_images, page_idx, total_pages, &ocr_config, context)
-        .await
-        .map(Some)
+    let ocr_config = super::pipeline::ocr_config_with_page_rotation_hint(
+        context.plugins,
+        ocr_config,
+        0,
+        None,
+        whole_page_raster,
+        false,
+        false,
+    );
+    let mut recovery =
+        recover_image_xobjects(backend, &fallback_images, page_idx, total_pages, &ocr_config, context).await?;
+    if let Some(paint_order) = left_out {
+        recovery
+            .failure_causes
+            .push(format!("image {paint_order} and later: over the page's image limits"));
+    }
+    // Every image refused by the page's allowance leaves nothing that was retried. ~keep
+    Ok((recovery.attempted > 0).then_some(recovery))
 }
 
 /// Lazily open — at most once — a PDF document used *only* by the image-XObject OCR
@@ -1329,8 +1366,11 @@ pub(super) async fn recover_page_text_from_image_xobjects(
 pub(super) fn fallback_render_document<'a>(
     memo: &'a mut Option<Option<xberg_native_pdf::PdfDocument>>,
     content: Option<&bytes::Bytes>,
-    page_reopen: &crate::pdf::native::PdfReopen,
+    page_reopen: &'a crate::pdf::native::PdfReopen,
 ) -> Option<&'a xberg_native_pdf::PdfDocument> {
+    if let Some(document) = content.and_then(|bytes| page_reopen.shared_for(bytes)) {
+        return Some(document);
+    }
     memo.get_or_insert_with(|| {
         let bytes = content?;
         match open_pdf_for_full_ocr_unshared(bytes, page_reopen) {
@@ -1399,7 +1439,7 @@ fn ocr_page_document<'a>(
     lazy_pdf_render_state: Option<&'a FullPdfRenderState>,
     fallback_pdf_state: &'a mut Option<Option<xberg_native_pdf::PdfDocument>>,
     content: Option<&bytes::Bytes>,
-    page_reopen: &crate::pdf::native::PdfReopen,
+    page_reopen: &'a crate::pdf::native::PdfReopen,
 ) -> Option<&'a xberg_native_pdf::PdfDocument> {
     match lazy_pdf_render_state {
         Some((doc, _, _)) => Some(doc),
@@ -1415,8 +1455,16 @@ fn render_one_full_pdf_ocr_page(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::Result<EncodedPage> {
-    render_one_full_pdf_ocr_page_with_dpi(doc, page_rotations, page_idx, security_limits, images_config, None)
-        .map(|(page, _)| page)
+    render_one_full_pdf_ocr_page_with_dpi(
+        doc,
+        page_rotations,
+        page_idx,
+        security_limits,
+        images_config,
+        None,
+        &mut Vec::new(),
+    )
+    .map(|(page, _)| page)
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -1436,6 +1484,7 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<(EncodedPage, crate::pdf::render::OcrRasterDpi)> {
     #[cfg(test)]
     record_render_thread();
@@ -1452,6 +1501,7 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
         security_limits,
         &mut exceeded,
         preprocessing_dpi,
+        warnings,
     )
     .map_err(|error| {
         let message = format!("Failed to render page {page_idx} for OCR: {error:?}");
@@ -1477,7 +1527,7 @@ pub(super) fn render_one_full_pdf_ocr_page_with_dpi(
 /// across the configured thread budget -- the same mechanism
 /// `render_selected_pages_from_document` uses for the sibling `force_ocr_pages` route (#1666).
 /// Before this fix, `force_ocr` rendered each batch with a plain sequential loop regardless of
-/// `concurrency.max_threads`, leaving rasterization a floor no thread count could lower on this
+/// the thread budget, leaving rasterization a floor no thread count could lower on this
 /// route even after #1666 fixed the sibling (#1796). `.par_iter().map(...).collect()` preserves
 /// `page_range`'s order, matching the previous sequential loop's output order exactly. ~keep
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -1489,10 +1539,20 @@ pub(super) fn render_full_pdf_ocr_batch(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::Result<Vec<EncodedPage>> {
-    render_full_pdf_ocr_batch_with_dpi(doc, page_rotations, page_range, security_limits, images_config, None)
-        .map(|(pages, _)| pages)
+    render_full_pdf_ocr_batch_with_dpi(
+        doc,
+        page_rotations,
+        page_range,
+        security_limits,
+        images_config,
+        None,
+        &mut Vec::new(),
+    )
+    .map(|(pages, _)| pages)
 }
 
+/// Adds the render warnings of the batch to `warnings` when every page rendered; a failed batch
+/// reports none.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn render_full_pdf_ocr_batch_with_dpi(
     doc: &xberg_native_pdf::PdfDocument,
@@ -1501,39 +1561,46 @@ pub(super) fn render_full_pdf_ocr_batch_with_dpi(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<(Vec<EncodedPage>, PageRasterDpis)> {
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so this falls back to a
     // sequential iterator there, matching `render_selected_pages_from_document`. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
-        let rendered = crate::pdf::render::par_render_pages_collecting_warnings(page_range.collect(), |page_idx| {
-            render_one_full_pdf_ocr_page_with_dpi(
-                doc,
-                page_rotations,
-                page_idx,
-                security_limits,
-                images_config,
-                preprocessing_dpi,
-            )
-        })?;
+        let (rendered, batch_warnings) = crate::pdf::render::par_render_pages_collecting_warnings(
+            page_range.collect(),
+            |page_idx, page_warnings| {
+                render_one_full_pdf_ocr_page_with_dpi(
+                    doc,
+                    page_rotations,
+                    page_idx,
+                    security_limits,
+                    images_config,
+                    preprocessing_dpi,
+                    page_warnings,
+                )
+            },
+        )?;
+        crate::core::diagnostics::dedup_extend_warnings(warnings, batch_warnings);
         Ok(partition_raster_dpis(rendered))
     }
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
     {
-        let rendered = crate::pdf::render::discard_new_render_warnings_on_error(|| {
-            page_range
-                .map(|page_idx| {
-                    render_one_full_pdf_ocr_page_with_dpi(
-                        doc,
-                        page_rotations,
-                        page_idx,
-                        security_limits,
-                        images_config,
-                        preprocessing_dpi,
-                    )
-                })
-                .collect()
-        })?;
+        let mut batch_warnings = Vec::new();
+        let rendered = page_range
+            .map(|page_idx| {
+                render_one_full_pdf_ocr_page_with_dpi(
+                    doc,
+                    page_rotations,
+                    page_idx,
+                    security_limits,
+                    images_config,
+                    preprocessing_dpi,
+                    &mut batch_warnings,
+                )
+            })
+            .collect::<crate::Result<Vec<_>>>()?;
+        crate::core::diagnostics::dedup_extend_warnings(warnings, batch_warnings);
         Ok(partition_raster_dpis(rendered))
     }
 }
@@ -1570,6 +1637,7 @@ pub(super) fn render_one_selected_page(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     preprocessing_dpi: Option<i32>,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<raster_dpi::PageWithDpi> {
     #[cfg(test)]
     record_render_thread();
@@ -1583,6 +1651,7 @@ pub(super) fn render_one_selected_page(
         security_limits,
         &mut exceeded,
         preprocessing_dpi,
+        warnings,
     )
     .map_err(|error| {
         let message = format!("Failed to render PDF page {}: {}", idx + 1, error);
@@ -1645,7 +1714,7 @@ fn upright_rgb8_page(
 /// is documented `Send + Sync` for exactly this reason (its own doc comment: "warm cache hits
 /// stay fully parallel"). Rendering used to run in a plain sequential loop regardless of the
 /// thread budget, while the sibling PNG-encode step a few lines away in `pipeline.rs` already
-/// used `.par_iter()` -- so widening `concurrency.max_threads` only ever widened the OCR
+/// used `.par_iter()` -- so widening the thread budget only ever widened the OCR
 /// recognition and encode stages, leaving rasterization as a floor no thread count could lower
 /// (issue #1666). `.par_iter().map(...).collect()` preserves `page_indices`' order, matching
 /// the previous sequential loop's output order exactly.
@@ -1680,6 +1749,7 @@ pub(super) fn render_selected_pages_with_dpi(
         security_limits,
         |_| images_config,
         preprocessing_dpi,
+        &mut Vec::new(),
     )
 }
 
@@ -1722,6 +1792,7 @@ pub(super) fn admit_render_pages<'a>(
                     planned_height,
                     "OCR render admission skipped page before rasterization"
                 );
+                crate::core::extractor::cacheability::block_outer_result_publication();
                 false
             } else {
                 true
@@ -1738,22 +1809,26 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: impl Fn(usize) -> Option<&'a crate::core::config::ImageExtractionConfig> + Sync,
     preprocessing_dpi: Option<i32>,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> (RenderedPages, PageRenderFailures, PageRasterDpis) {
     // rayon's work-stealing pool needs OS threads; wasm32 has none, so this falls back to a
     // sequential iterator there, matching the same gate used for the PNG-encode parallel path
     // in `pipeline.rs`. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
-        let outcomes = crate::pdf::render::par_render_pages_collecting_results(page_indices.to_vec(), |idx| {
-            render_one_selected_page(
-                doc,
-                page_rotations.get(idx).copied().unwrap_or(0),
-                idx,
-                security_limits,
-                images_config(idx),
-                preprocessing_dpi,
-            )
-        });
+        let (outcomes, page_warnings) =
+            crate::pdf::render::par_render_pages_collecting_results(page_indices.to_vec(), |idx, page_warnings| {
+                render_one_selected_page(
+                    doc,
+                    page_rotations.get(idx).copied().unwrap_or(0),
+                    idx,
+                    security_limits,
+                    images_config(idx),
+                    preprocessing_dpi,
+                    page_warnings,
+                )
+            });
+        crate::core::diagnostics::dedup_extend_warnings(warnings, page_warnings);
         partition_page_render_outcomes(outcomes)
     }
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
@@ -1770,6 +1845,7 @@ pub(super) fn render_selected_pages_with_image_config<'a>(
                         security_limits,
                         images_config(idx),
                         preprocessing_dpi,
+                        warnings,
                     ),
                 )
             })

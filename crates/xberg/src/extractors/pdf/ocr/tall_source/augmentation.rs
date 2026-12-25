@@ -4,6 +4,7 @@ use super::indexed::IndexedSource;
 use super::ordered::{BoxPx, SourceColumn, right_column};
 use super::{Attempt, MAX_TILE_SIDE, STRIP_OCR, wait_for_cancel};
 use crate::core::config::{ExtractionConfig, OcrConfig};
+use crate::ocr_receipt::OcrReadReceipt;
 use crate::plugins::OcrBackend;
 use crate::table_core::HocrWord;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -16,15 +17,8 @@ const MAX_ATTEMPTS: usize = 4;
 const MAX_OWNERS: usize = 1024;
 const MAX_PRIMARY_BYTES: usize = 16 * 1024;
 
-pub(in super::super) fn supports_run(ocr: &OcrConfig, height: u32) -> bool {
-    // A cached Tesseract read cannot certify the preprocessing of this raster. ~keep
+pub(in super::super) fn supports_run(height: u32) -> bool {
     height > MAX_TILE_SIDE
-        && ocr
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get("use_cache"))
-            .and_then(serde_json::Value::as_bool)
-            == Some(false)
 }
 
 #[derive(Clone, Copy)]
@@ -53,16 +47,12 @@ fn metadata_u32(result: &ExtractedDocument, key: &str) -> Option<u32> {
 }
 
 fn processed_frame(result: &ExtractedDocument) -> Option<(u32, u32)> {
-    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
-    Some((
-        metadata_u32(result, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)?,
-        metadata_u32(result, OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)?,
-    ))
+    OcrReadReceipt::from_metadata(&result.metadata).processed_size
 }
 
 fn accepted_raw_read(result: &ExtractedDocument) -> bool {
-    result.metadata.additional.get("psm").and_then(|value| value.as_str()) == Some("11")
-        && result.processing_warnings.is_empty()
+    crate::ocr_receipt::psm_text(&result.metadata) == Some("11")
+        && crate::ocr_metadata_keys::is_clean_read(&result.processing_warnings)
         && result.formulas.is_empty()
         && result.document.is_none()
         && result
@@ -271,23 +261,24 @@ fn source_tiles(
     Some(candidates)
 }
 
-pub(super) fn tile_config(config: &OcrConfig, dpi: f64) -> OcrConfig {
-    let mut config = super::ocr_config_with_page_rotation_hint(config, 0, Some(dpi), true, false, false).into_owned();
+pub(super) fn tile_config(plugins: &crate::plugins::set::PluginSet, config: &OcrConfig, dpi: f64) -> OcrConfig {
+    let mut config =
+        super::ocr_config_with_page_rotation_hint(plugins, config, 0, Some(dpi), true, false, false).into_owned();
     config.element_config = Some(crate::types::OcrElementConfig {
         include_elements: true,
         min_level: OcrElementLevel::Word,
         ..Default::default()
     });
-    if let Some(tesseract) = config.tesseract_config.as_mut() {
-        tesseract.preprocessing = Some(crate::types::ImagePreprocessingConfig {
+    if config.tesseract_config.is_some() || config.preprocessing.is_some() {
+        config.preprocessing = Some(crate::types::ImagePreprocessingConfig {
             target_dpi: dpi as i32,
-            auto_rotate: false,
             deskew: false,
             ..Default::default()
         });
     }
-    if let Some(options) = config.backend_options.as_mut() {
-        options["use_cache"] = serde_json::Value::Bool(false);
+    let options = config.backend_options.get_or_insert_with(|| serde_json::json!({}));
+    if let Some(options) = options.as_object_mut() {
+        options.insert("use_cache".into(), false.into());
     }
     config
 }
@@ -314,6 +305,7 @@ fn select_complete_run(mut reads: Vec<TileRead>) -> Option<(Range<u32>, Vec<Stri
 }
 
 async fn read_tiles(
+    plugins: &crate::plugins::set::PluginSet,
     proof: &PrimaryProof,
     source: &IndexedSource,
     backend: &Arc<dyn OcrBackend>,
@@ -321,7 +313,7 @@ async fn read_tiles(
     attempts: usize,
     cancel: impl Fn() -> bool,
 ) -> Option<crate::Result<(Range<u32>, Vec<String>)>> {
-    let mut config = tile_config(config, source.dpi);
+    let mut config = tile_config(plugins, config, source.dpi);
     let mut reads = Vec::new();
     let mut text_bytes = 0usize;
     for (rows, column) in source_tiles(proof, source, attempts, &cancel)? {
@@ -330,14 +322,12 @@ async fn read_tiles(
         }
         let png = source.encode(rows.clone())?;
         config.security_limits.get_or_insert_default().max_content_size = source.backend_limit(png.capacity())?;
+        if !config.admit_optional_read() {
+            return None;
+        }
         let result = match backend.process_image_owned(bytes::Bytes::from(png), &config).await {
             Ok(result) => result,
-            Err(error @ crate::XbergError::Cancelled) => return Some(Err(error)),
-            Err(error) => {
-                crate::core::extractor::cacheability::invalidate_current();
-                tracing::debug!(%error, "optional ordered source-strip OCR failed");
-                return None;
-            }
+            Err(error) => return Some(Err(error)),
         };
         let frame = (source.width, rows.end - rows.start);
         if !accepted_raw_read(&result) || processed_frame(&result)? != frame || !result.tables.is_empty() {
@@ -473,6 +463,7 @@ pub(in super::super) async fn augment(
     config: &ExtractionConfig,
     ocr: &OcrConfig,
     pdf: &PdfDocument,
+    warnings: &mut Vec<crate::types::ProcessingWarning>,
 ) -> crate::Result<bool> {
     let attempt = Attempt::new(pdf, 0, Some(proof.raster), config, ocr);
     let cancel = || attempt.cancel.is_some_and(|token| token.is_cancelled());
@@ -487,6 +478,7 @@ pub(in super::super) async fn augment(
         return Ok(false);
     };
     let result = read_tiles(
+        config.plugins(),
         &proof,
         &source,
         backend,
@@ -498,8 +490,17 @@ pub(in super::super) async fn augment(
     if cancel() {
         return Err(crate::XbergError::Cancelled);
     }
+    let result = match result {
+        Some(Err(error @ crate::XbergError::Cancelled)) => return Err(error),
+        Some(Err(error)) => {
+            tracing::debug!(%error, "optional ordered source-strip OCR failed");
+            crate::extractors::image::optional_read_failed(warnings, "source strips", &error);
+            return Ok(false);
+        }
+        Some(Ok(read)) => Some(read),
+        None => None,
+    };
     Ok(result
-        .transpose()?
         .and_then(|(rows, text)| apply(&proof, &source, doc, page, rows, text))
         .is_some())
 }
@@ -537,20 +538,9 @@ mod tests {
     }
 
     #[test]
-    fn source_strip_observation_requires_an_uncached_ocr_read() {
-        for (value, eligible) in [
-            (serde_json::Value::Bool(false), true),
-            (serde_json::Value::Bool(true), false),
-            (serde_json::Value::String("false".into()), false),
-        ] {
-            let config = OcrConfig {
-                backend_options: Some(serde_json::json!({"use_cache": value})),
-                ..Default::default()
-            };
-            assert_eq!(supports_run(&config, MAX_TILE_SIDE + 1), eligible);
-            assert!(!supports_run(&config, MAX_TILE_SIDE));
-        }
-        assert!(!supports_run(&OcrConfig::default(), MAX_TILE_SIDE + 1));
+    fn only_a_raster_taller_than_one_tile_is_read_in_strips() {
+        assert!(supports_run(MAX_TILE_SIDE + 1));
+        assert!(!supports_run(MAX_TILE_SIDE));
     }
 
     #[test]
@@ -579,23 +569,17 @@ mod tests {
     }
 
     #[test]
-    fn resolved_ocr_cache_policy_controls_optional_strip_recognition() {
-        use super::super::super::resolve_ocr_config;
-
-        let mut config = ExtractionConfig {
-            use_cache: true,
-            ..Default::default()
-        };
-        assert!(!supports_run(&resolve_ocr_config(&config), MAX_TILE_SIDE + 1));
-        config.ocr = Some(OcrConfig {
-            backend_options: Some(serde_json::json!({"use_cache": false})),
-            ..Default::default()
-        });
-        assert!(supports_run(&resolve_ocr_config(&config), MAX_TILE_SIDE + 1));
-
-        config.use_cache = false;
-        config.ocr = None;
-        assert!(supports_run(&resolve_ocr_config(&config), MAX_TILE_SIDE + 1));
+    fn tile_recognition_never_reads_the_ocr_cache() {
+        for backend_options in [None, Some(serde_json::json!({"use_cache": true}))] {
+            let config = OcrConfig {
+                backend_options,
+                ..Default::default()
+            };
+            let options = tile_config(crate::plugins::set::default_plugin_set(), &config, 72.0)
+                .backend_options
+                .unwrap();
+            assert_eq!(options["use_cache"], serde_json::Value::Bool(false));
+        }
     }
 
     #[test]
@@ -604,11 +588,10 @@ mod tests {
             backend: "tesseract".into(),
             ..Default::default()
         };
-        let tile = tile_config(&config, 72.0);
-        let preprocessing = tile.tesseract_config.unwrap().preprocessing.unwrap();
+        let tile = tile_config(crate::plugins::set::default_plugin_set(), &config, 72.0);
+        let preprocessing = tile.preprocessing.unwrap();
         assert_eq!(preprocessing.target_dpi, 72);
         assert!(!preprocessing.deskew);
-        assert!(!preprocessing.auto_rotate);
     }
 
     #[test]

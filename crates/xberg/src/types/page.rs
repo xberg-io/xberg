@@ -339,7 +339,6 @@ pub struct PageOcrConfidence {
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct LayoutRegion {
     /// Layout class name (e.g. "picture", "table", "text", "section_header").
-    #[serde(alias = "class")]
     pub class_name: String,
     /// Confidence score from the layout detection model (0.0 to 1.0).
     pub confidence: f64,
@@ -492,7 +491,7 @@ fn is_default_bool(v: &bool) -> bool {
 #[cfg(test)]
 mod binding_value_serde_tests {
     use super::{
-        HierarchicalBlock, HierarchicalBoundingBox, PageContent, PageDimensions, PageGeometry, PageInfo,
+        HierarchicalBlock, HierarchicalBoundingBox, LayoutRegion, PageContent, PageDimensions, PageGeometry, PageInfo,
         PageOcrConfidence,
     };
     use serde_json::json;
@@ -518,6 +517,19 @@ mod binding_value_serde_tests {
     fn should_describe_binding_dtos_as_named_object_schemas() {
         assert_named_object_schema::<PageDimensions>(&["width", "height"]);
         assert_named_object_schema::<HierarchicalBoundingBox>(&["left", "top", "right", "bottom"]);
+    }
+
+    #[test]
+    fn should_reject_class_key_for_layout_region() {
+        let region = json!({
+            "class": "table",
+            "confidence": 0.5,
+            "bounding_box": {"x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 1.0},
+            "area_fraction": 0.25
+        });
+        let error = serde_json::from_value::<LayoutRegion>(region).expect_err("class is not read");
+
+        assert_eq!(error.to_string(), "missing field `class_name`");
     }
 
     #[test]

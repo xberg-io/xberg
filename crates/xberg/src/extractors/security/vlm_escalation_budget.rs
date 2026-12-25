@@ -3,7 +3,7 @@
 /// Pages of one document that automatic VLM escalation may send to the VLM provider
 /// (`OcrConfig::vlm_escalation_max_pages`).
 ///
-/// The extractor of a document installs one budget in `ExtractionConfig::vlm_escalation_budget`,
+/// The extractor of a document installs one budget in `ExtractionRuntime::vlm_escalation_budget`,
 /// and every OCR pass, retry and layout-region read of that document draws from it through the
 /// config it inherits. A page takes a slot the first time it is admitted and keeps it, so a page
 /// read again by a later pass, a retry or another region counts once. Slots go to whichever pages

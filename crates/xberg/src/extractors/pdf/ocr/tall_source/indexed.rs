@@ -1000,6 +1000,7 @@ mod tests {
         document.save_to(&mut bytes).unwrap();
         let document = PdfDocument::from_bytes(bytes).unwrap();
         IndexedSource::load(&super::super::Attempt {
+            plugins: crate::plugins::set::default_plugin_set(),
             document: &document,
             page: 0,
             raster: Some((1, 100, 0)),
@@ -1007,6 +1008,7 @@ mod tests {
             byte_limit: 8 * FIXED_WORK_BYTES,
             max_strips: 4,
             cancel: None,
+            read_error: Default::default(),
         })
     }
 
@@ -1089,6 +1091,7 @@ mod tests {
         document.save_to(&mut bytes).unwrap();
         let document = PdfDocument::from_bytes(bytes).unwrap();
         let mut attempt = super::super::Attempt {
+            plugins: crate::plugins::set::default_plugin_set(),
             document: &document,
             page: 0,
             raster: Some((1, 100, 0)),
@@ -1096,6 +1099,7 @@ mod tests {
             byte_limit: 8 * FIXED_WORK_BYTES,
             max_strips: 4,
             cancel: None,
+            read_error: Default::default(),
         };
         let image = indexed_image(&attempt, None).expect("single supported indexed frame");
         assert!(IndexedSource::load(&attempt).is_some());

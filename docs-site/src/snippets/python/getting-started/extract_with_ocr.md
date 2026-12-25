@@ -7,7 +7,7 @@ async def main() -> None:
         ocr_mode="force",
         ocr=OcrConfig(
             backend="tesseract",
-            language="eng",
+            language=["eng"],
             tesseract_config=TesseractConfig(psm=3)
         )
     )

@@ -25,6 +25,7 @@ pub(in crate::extractors::pdf::ocr) struct LineOrder {
 }
 
 pub(super) fn plan(
+    plugins: &crate::plugins::set::PluginSet,
     primary: &ExtractedDocument,
     retry: &ExtractedDocument,
     backend: &str,
@@ -32,7 +33,7 @@ pub(super) fn plan(
     cancel: Option<&CancellationToken>,
 ) -> Option<LineOrder> {
     if !supported(retry)
-        || pipeline::effective_tesseract_psm(&retry.metadata, backend) != Some(3)
+        || pipeline::effective_tesseract_psm(plugins, &retry.metadata, backend) != Some(3)
         || document::processed_ocr_layout_dimensions(&retry.metadata) != Some(frame)
         || document::resolved_ocr_correction_degrees(&retry.metadata).is_some_and(|angle| angle != 0)
         || serde_json::to_value(&primary.metadata.image_preprocessing).ok()?
@@ -311,7 +312,7 @@ impl LineOrder {
         metadata: &crate::types::Metadata,
         frame: (u32, u32),
     ) -> Option<Vec<usize>> {
-        if self.frame != frame || pipeline::effective_tesseract_psm(metadata, "tesseract") != Some(11) {
+        if self.frame != frame || pipeline::recorded_psm(metadata) != Some(11) {
             return None;
         }
         let keys: Vec<_> = lines.iter().map(|line| self.paragraph_rank(line)).collect();
@@ -329,7 +330,7 @@ impl LineOrder {
         metadata: &crate::types::Metadata,
         frame: (u32, u32),
     ) -> Option<Vec<PdfParagraph>> {
-        if self.frame != frame || pipeline::effective_tesseract_psm(metadata, "tesseract") != Some(11) {
+        if self.frame != frame || pipeline::recorded_psm(metadata) != Some(11) {
             return None;
         }
         let keys: Vec<_> = paragraphs

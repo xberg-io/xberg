@@ -117,11 +117,11 @@ Main extraction configuration. All fields are optional and use sensible defaults
 
 | Field                       | Type                              | Default     | Description                                                          |
 | --------------------------- | --------------------------------- | ----------- | ------------------------------------------------------------------- |
-| `use_cache`                 | bool                              | True        | Cache extraction results to speed up repeated extractions.          |
+| `use_cache`                 | bool                              | False       | Cache extraction results to speed up repeated extractions.          |
 | `enable_quality_processing` | bool                              | True        | Quality post-processing to clean and normalize extracted text.      |
-| `ocr`                       | OcrConfig \| None                 | None        | OCR configuration. None = OCR disabled.                             |
-| `force_ocr`                 | bool                              | False       | Force OCR even for searchable PDFs that contain extractable text.   |
-| `xberg-chunking`                  | ChunkingConfig \| None            | None        | Text chunking configuration. None = disabled.                      |
+| `ocr`                       | OcrConfig \| None                 | None        | OCR settings. None = defaults; `ocr_mode` still decides whether OCR runs. Use `ocr_mode="disabled"` to turn it off. |
+| `ocr_mode`                  | OcrMode \| str                    | "auto"      | When OCR runs: `"auto"`, `"force"`, `"disabled"`, or `OcrMode({"mode": "force_pages", "pages": [1, 3]})` / `OcrMode({"mode": "scanned_pages", "min_confidence": 0.7})`. |
+| `chunking`                  | ChunkingConfig \| None            | None        | Text chunking configuration. None = disabled.                      |
 | `images`                    | ImageExtractionConfig \| None     | None        | Extract images FROM documents. None = no image extraction.         |
 | `pdf_options`               | PdfConfig \| None                 | None        | PDF-specific options.                                              |
 | `token_reduction`           | TokenReductionOptions \| None     | None        | Reduce token count in extracted content. None = no reduction.       |
@@ -130,9 +130,9 @@ Main extraction configuration. All fields are optional and use sensible defaults
 | `pages`                     | PageConfig \| None                | None        | Per-page content extraction and tracking.                          |
 | `postprocessor`             | PostProcessorConfig \| None       | None        | Post-processor pipeline configuration.                            |
 | `html_output`               | HtmlOutputConfig \| None          | None        | Styled HTML output configuration (when `output_format="html"`).    |
-| `max_concurrent_extractions`| int \| None                       | None        | Optional batch ceiling; when unset, concurrency derives from `concurrency.max_threads`. |
+| `max_concurrent_extractions`| int \| None                       | None        | Optional batch ceiling; when unset, concurrency derives from the process thread budget. |
 | `result_format`             | `"unified"` \| `"element_based"`  | "unified"   | Result structure format.                                          |
-| `output_format`             | OutputFormat \| str              | "plain"     | Content renderer: plain, markdown, djot, HTML, JSON, DocTags, or custom. |
+| `output_format`             | OutputFormat \| str              | "markdown"  | Content renderer: plain, markdown, djot, HTML, JSON, DocTags, or custom. |
 | `security_limits`           | SecurityLimits \| None            | None        | Security limits for archive extraction.                            |
 
 **Example:**
@@ -145,7 +145,7 @@ config = ExtractionConfig(
     enable_quality_processing=True,
     output_format="markdown",
     ocr=OcrConfig(backend="tesseract", language=["eng"]),
-    chunking=ChunkingConfig(max_characters=1000, overlap=200),
+    chunking=ChunkingConfig(max_size=1000, overlap=200),
 )
 result = await extract(ExtractInput(uri="document.pdf"), config)
 ```
@@ -161,7 +161,7 @@ scanned = ExtractInput(
     kind="uri",
     uri="scanned.pdf",
     config=FileExtractionConfig(
-        force_ocr=True,
+        ocr_mode="force",
         ocr=OcrConfig(backend="tesseract", language=["deu"]),
     ),
 )
@@ -174,7 +174,7 @@ OCR configuration for extracting text from images and scanned pages.
 | Field              | Type                    | Default     | Description                                                                                  |
 | ------------------ | ----------------------- | ----------- | ------------------------------------------------------------------------------------------- |
 | `enabled`          | bool                    | True        | Whether OCR is enabled.                                                                      |
-| `backend`          | str                     | `""`        | OCR backend: `"tesseract"`, `"paddleocr"`, `"paddle-ocr"`, or `"vlm"`.                       |
+| `backend`          | str                     | `"tesseract"` | OCR backend: `"tesseract"`, `"paddleocr"`, `"paddle-ocr"`, or `"vlm"`.                       |
 | `language`         | list[str]                | `["eng"]`   | Language codes. Use multiple entries for multilingual OCR. |
 | `tesseract_config` | TesseractConfig \| None | None        | Tesseract-specific configuration.                                                            |
 
@@ -195,15 +195,14 @@ Detailed Tesseract OCR tuning. Common fields:
 | `psm`                    | int                              | 3       | Page Segmentation Mode: 0 (detection only), 3 (auto), 6 (uniform block), 11 (sparse text). |
 | `oem`                    | int                              | 3       | OCR Engine Mode: 0 (legacy), 1 (LSTM), 2 (both), 3 (auto).                                 |
 | `min_confidence`         | float                            | 0.0     | Minimum confidence threshold (0.0–1.0).                                                    |
-| `preprocessing`          | ImagePreprocessingConfig \| None | None    | Image preprocessing before OCR.                                                            |
 | `enable_table_detection` | bool                             | True    | Detect and extract tables from OCR output.                                                 |
 | `tessedit_char_whitelist`| str                              | `""`    | Whitelist of characters to recognize (empty = all).                                        |
 
 ```python
-from xberg import TesseractConfig, ImagePreprocessingConfig
+from xberg import OcrConfig, TesseractConfig, ImagePreprocessingConfig
 
 TesseractConfig(psm=6, oem=1, min_confidence=0.8, enable_table_detection=True)
-TesseractConfig(preprocessing=ImagePreprocessingConfig(target_dpi=300, denoise=True))
+OcrConfig(preprocessing=ImagePreprocessingConfig(target_dpi=300, denoise=True))
 ```
 
 ### ChunkingConfig
@@ -212,14 +211,14 @@ Text chunking for RAG, indexing, and length-limited systems.
 
 | Field                     | Type                      | Default   | Description                                                                  |
 | ------------------------- | ------------------------- | --------- | -------------------------------------------------------------------------- |
-| `max_characters`          | int                       | 1000      | Maximum size per chunk (in units determined by `sizing`).                  |
+| `max_size`                | int                       | 1000      | Maximum size per chunk (in units determined by `sizing`).                  |
 | `overlap`                 | int                       | 200       | Overlap between consecutive chunks.                                         |
 | `trim`                    | bool                      | True      | Trim whitespace from chunk boundaries.                                      |
 | `chunker_type`            | `"text"` \| `"markdown"` \| `"semantic"` | "text" | Chunking strategy.                                          |
 | `embedding`               | EmbeddingConfig \| None   | None      | Generate an embedding per chunk. None = no embeddings.                      |
 | `preset`                  | str \| None               | None      | Named preset (overrides individual settings if provided).                  |
 
-> **IMPORTANT:** The fields are `max_characters` and `overlap` (NOT `max_chars`/`max_overlap` or `max_chars`/`max_chars`).
+> The fields are `max_size` and `overlap`.
 
 ```python
 from xberg import ExtractionConfig, ChunkingConfig, EmbeddingConfig, EmbeddingModelType
@@ -228,13 +227,13 @@ from xberg import ExtractionConfig, ChunkingConfig, EmbeddingConfig, EmbeddingMo
 ExtractionConfig(chunking=ChunkingConfig())
 
 # Custom size and overlap
-ExtractionConfig(chunking=ChunkingConfig(max_characters=512, overlap=100))
+ExtractionConfig(chunking=ChunkingConfig(max_size=512, overlap=100))
 
 # Markdown chunker with embeddings
 ExtractionConfig(
     chunking=ChunkingConfig(
         chunker_type="markdown",
-        max_characters=512,
+        max_size=512,
         overlap=50,
         embedding=EmbeddingConfig(model=EmbeddingModelType.preset("balanced")),
     )
@@ -427,7 +426,7 @@ from xberg import ExtractInput, extract, ExtractionConfig, ChunkingConfig
 
 async def main() -> None:
     config = ExtractionConfig(
-        chunking=ChunkingConfig(max_characters=512),
+        chunking=ChunkingConfig(max_size=512),
         output_format="markdown",
         language_detection=None,
     )
@@ -519,7 +518,7 @@ class WordCountProcessor:
         return "word_count"
 
     def version(self) -> str:
-        return "1.1.0"
+        return "1.0.0"
 
     def processing_stage(self) -> str:
         return "early"
@@ -551,7 +550,7 @@ class MinLengthValidator:
         return "min_length_validator"
 
     def version(self) -> str:
-        return "1.1.0"
+        return "1.0.0"
 
     def priority(self) -> int:
         return 100
@@ -578,7 +577,7 @@ class CustomJsonExtractor:
         return "custom-json-extractor"
 
     def version(self) -> str:
-        return "1.1.0"
+        return "1.0.0"
 
     def supported_mime_types(self) -> list[str]:
         return ["application/json"]
@@ -605,7 +604,7 @@ class MyEmbedder:
         return "my-embedder"
 
     def version(self) -> str:
-        return "1.1.0"
+        return "1.0.0"
 
     def dimensions(self) -> int:
         return 768
@@ -636,7 +635,7 @@ clear_validators()
 
 ### Content output format (`output_format`)
 
-`"plain"` (default), `"markdown"`, `"djot"`, `"html"`, `"json"`, `"doctags"`, or a registered custom renderer name.
+`"markdown"` (default), `"plain"`, `"djot"`, `"html"`, `"json"`, `"doctags"`, or a registered custom renderer name.
 
 ### Result format (`result_format`)
 

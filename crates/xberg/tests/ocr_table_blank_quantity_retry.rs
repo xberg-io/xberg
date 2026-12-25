@@ -17,10 +17,10 @@ fn a_missed_single_digit_quantity_is_recovered_into_its_row() {
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             tesseract_config: Some(TesseractConfig {
-                use_cache: false,
                 enable_table_detection: true,
                 ..Default::default()
             }),
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         }),
         ..Default::default()

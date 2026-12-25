@@ -8,7 +8,7 @@ use crate::types::builder::superscript;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::redaction::{PiiCategory, RedactionStrategy};
 use async_trait::async_trait;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RecursiveRwLock as RwLock};
 
 type Cache = super::super::cache::ProcessorCache;
 type Calls = Arc<Mutex<Vec<(serde_json::Value, serde_json::Value)>>>;

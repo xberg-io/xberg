@@ -714,7 +714,7 @@ fn apply_bfchar_section(cmap: &mut CMap, section: &str) {
     let mut malformed = 0usize;
     for line in section.lines().map(bfchar_line_code) {
         if cmap.is_full() {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "ToUnicode bfchar section exceeds {MAX_CMAP_CHAR_MAPPINGS} mappings; remaining lines ignored"
             );
             break;
@@ -766,7 +766,7 @@ fn apply_bfrange_section(cmap: &mut CMap, section: &str, budget: &mut usize) {
         }
     });
     if capped {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             "ToUnicode bfrange section exceeds {MAX_CMAP_CHAR_MAPPINGS} mappings; remaining records ignored"
         );
     }
@@ -833,7 +833,7 @@ pub(crate) fn significant_lines(section: &str) -> impl Iterator<Item = &str> {
 /// dropped, parsing continues with everything else in the block). ~keep
 fn warn_on_malformed_lines(section_kind: &str, attempted: usize, malformed: usize) {
     if malformed > 0 {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             "ToUnicode CMap: {} of {} {} line(s) failed to parse (malformed hex or unmappable \
              code point); those entries are skipped",
             malformed,
@@ -893,7 +893,7 @@ fn bf_sections_in_document_order(content: &str) -> impl Iterator<Item = (BfSecti
                 // rest of the stream. DEGRADED — drop this block and keep
                 // scanning; a single damaged block does not invalidate
                 // mappings found elsewhere in the CMap. ~keep
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     "ToUnicode CMap: `beginbfchar` has no matching `endbfchar`; dropping this \
                      truncated block"
                 );
@@ -902,7 +902,7 @@ fn bf_sections_in_document_order(content: &str) -> impl Iterator<Item = (BfSecti
                     remaining = &body[end + "endbfrange".len()..];
                     return Some((BfSectionKind::Range, &body[..end]));
                 }
-                tracing::warn!(
+                crate::diagnostics::diag_warn!(
                     "ToUnicode CMap: `beginbfrange` has no matching `endbfrange`; dropping this \
                      truncated block"
                 );
@@ -933,7 +933,7 @@ pub(crate) fn extract_sections<'a>(content: &'a str, begin: &str, end: &str) -> 
             // kind, so the rest of the stream is dropped for this
             // begin/end pair specifically (other keyword pairs, e.g. bfchar
             // sections, are scanned independently and are unaffected). ~keep
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "ToUnicode CMap: `{}` has no matching `{}`; the rest of the stream is dropped \
                  for this section type",
                 begin,
@@ -987,7 +987,7 @@ fn parse_wmode_directive(content: &str) -> Option<u8> {
         // the caller fall back to the horizontal default — the spec
         // (§9.7.5.4) only defines values 0 and 1. ~keep
         other => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 "Non-standard /WMode {} in CMap stream; falling back to horizontal (WMode 0)",
                 other
             );

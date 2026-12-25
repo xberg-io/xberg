@@ -14,8 +14,9 @@
 //! count scale with field count (hundreds of table cells, elements, or
 //! structure nodes). Every collection here is instead flattened into a list
 //! of strings and translated through [`translate_batch`], which groups up to
-//! [`MAX_BATCH_ITEMS`] segments into a single JSON-schema-constrained LLM
-//! call (`complete_with_json_schema`, asking for a same-length JSON array
+//! [`MAX_BATCH_ITEMS`] segments, within `TranslationConfig::max_segment_chars` characters, into a
+//! single JSON-schema-constrained LLM
+//! call (`complete_json`, asking for a same-length JSON array
 //! back). Concretely, for one document this module issues:
 //! - 1 call per table (cells, batched) — the table Markdown is rendered from
 //!   the translated cells.
@@ -38,7 +39,9 @@
 //! `Metadata::format`) is likewise left alone as it is not narrative text.
 
 use crate::core::config::TranslationConfig;
+use crate::llm::structured::{JsonRequest, complete_json};
 use crate::types::{DocumentStructure, Element, ExtractedDocument, LlmUsage, Metadata, PageContent, Table};
+use crate::utils::fence;
 
 use super::llm::translate_segment;
 
@@ -50,10 +53,10 @@ use super::llm::translate_segment;
 /// never grows the prompt unboundedly on a large document.
 const MAX_BATCH_ITEMS: usize = 25;
 
-/// Default Jinja2 template for batched LLM translation: translates a JSON
-/// array of independent segments and expects a same-length JSON array back.
+/// Default Jinja2 template for the system message of a batched LLM translation: the user message
+/// is a JSON array of independent segments and a same-length JSON array is expected back.
 const DEFAULT_TRANSLATION_BATCH_TEMPLATE: &str = "\
-You are a precise translation engine. You will receive a JSON array of independent text segments.
+You are a precise translation engine. The user message is a JSON array of independent text segments.
 Translate each segment {% if source_lang and source_lang != 'auto' %}from {{ source_lang }} {% endif %}\
 into {{ target_lang }}.
 
@@ -65,22 +68,23 @@ Rules:
 {% if preserve_markup %}- Preserve Markdown formatting (headings, lists, emphasis, links, code blocks) and HTML tags exactly as they appear.\
 {% else %}- Return plain text only for each segment.{% endif %}
 - If a segment is already in {{ target_lang }}, return it unchanged.
-- If a segment is empty, return an empty string for it.
+- If a segment is empty, return an empty string for it.";
 
-Segments (JSON array):
-{{ segments }}";
-
-/// Render the batch-translation prompt for `texts`.
-fn render_batch_prompt(config: &TranslationConfig, texts: &[String], preserve_markup: bool) -> crate::Result<String> {
+/// The system and user messages for a batch translation of `texts`.
+fn render_batch_prompt(
+    config: &TranslationConfig,
+    texts: &[String],
+    preserve_markup: bool,
+) -> crate::Result<(String, String)> {
     let segments = serde_json::to_string(texts)
         .map_err(|e| crate::XbergError::parsing(format!("failed to encode translation batch as JSON: {e}")))?;
     let ctx = minijinja::context! {
         target_lang => &config.target_lang,
         source_lang => config.source_lang.as_deref().unwrap_or("auto"),
         preserve_markup => preserve_markup,
-        segments => segments,
     };
-    crate::llm::prompts::render_template(DEFAULT_TRANSLATION_BATCH_TEMPLATE, &ctx)
+    let system = crate::llm::prompts::render_template(DEFAULT_TRANSLATION_BATCH_TEMPLATE, &ctx)?;
+    Ok((fence::instructions(&system), fence::fenced("SEGMENTS", &segments)))
 }
 
 /// Translate one group of at most [`MAX_BATCH_ITEMS`] non-empty segments with
@@ -93,7 +97,7 @@ async fn translate_batch_call(
     source_label: &str,
     usages: &mut Vec<LlmUsage>,
 ) -> crate::Result<Vec<String>> {
-    let prompt = render_batch_prompt(config, texts, preserve_markup)?;
+    let (system, user) = render_batch_prompt(config, texts, preserve_markup)?;
     let schema = serde_json::json!({
         "type": "array",
         "items": { "type": "string" },
@@ -101,14 +105,17 @@ async fn translate_batch_call(
         "maxItems": texts.len(),
     });
 
-    let (value, usage) = crate::llm::structured::complete_with_json_schema(
-        &config.llm,
-        &prompt,
-        "translated_segments",
-        &schema,
-        source_label,
-    )
-    .await?;
+    let request = JsonRequest {
+        system: Some(&system),
+        prompt: &user,
+        schema_name: "translated_segments",
+        description: None,
+        schema: &schema,
+        reply_schema: None,
+        strict: false,
+        source: source_label,
+    };
+    let (value, usage) = complete_json(&config.llm, request).await?;
     if let Some(u) = usage {
         usages.push(u);
     }
@@ -129,8 +136,9 @@ async fn translate_batch_call(
 }
 
 /// Translate `texts` in place order, skipping empty/whitespace-only entries
-/// (left unchanged, never sent to the LLM) and grouping the rest into
-/// [`MAX_BATCH_ITEMS`]-sized calls.
+/// (left unchanged, never sent to the LLM) and grouping the rest into calls of at most
+/// [`MAX_BATCH_ITEMS`] segments and `config.max_segment_chars` characters. A segment longer than
+/// that on its own is translated in windows by [`translate_segment`].
 async fn translate_batch(
     config: &TranslationConfig,
     texts: &[String],
@@ -139,17 +147,33 @@ async fn translate_batch(
     usages: &mut Vec<LlmUsage>,
 ) -> crate::Result<Vec<String>> {
     let mut output = texts.to_vec();
-    let non_empty_indices: Vec<usize> = texts
-        .iter()
-        .enumerate()
-        .filter(|(_, text)| !text.trim().is_empty())
-        .map(|(index, _)| index)
-        .collect();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut group_chars = 0;
+    for (index, text) in texts.iter().enumerate() {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let chars = text.chars().count();
+        if chars > config.max_segment_chars {
+            output[index] = translate_segment(config, text, preserve_markup, source_label, usages).await?;
+            continue;
+        }
+        match groups.last_mut() {
+            Some(group) if group.len() < MAX_BATCH_ITEMS && group_chars + chars <= config.max_segment_chars => {
+                group.push(index);
+                group_chars += chars;
+            }
+            _ => {
+                groups.push(vec![index]);
+                group_chars = chars;
+            }
+        }
+    }
 
-    for group in non_empty_indices.chunks(MAX_BATCH_ITEMS) {
+    for group in groups {
         let group_texts: Vec<String> = group.iter().map(|&index| texts[index].clone()).collect();
         let translated = translate_batch_call(config, &group_texts, preserve_markup, source_label, usages).await?;
-        for (&index, translated_text) in group.iter().zip(translated) {
+        for (index, translated_text) in group.into_iter().zip(translated) {
             output[index] = translated_text;
         }
     }
@@ -394,6 +418,36 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn batches_stay_within_the_character_limit_and_long_cells_go_alone() {
+        use crate::llm::transport::scoped;
+        use crate::llm::transport::test_client::RecordingClient;
+
+        let client = RecordingClient::new("[\"x\"]");
+        let config = TranslationConfig {
+            target_lang: "de".to_string(),
+            source_lang: None,
+            preserve_markup: false,
+            max_segment_chars: 4,
+            llm: crate::core::config::LlmConfig {
+                model: "openai/gpt-4o-mini".to_string(),
+                ..Default::default()
+            },
+        };
+        let texts = ["aaaa".to_string(), "bbbb cccc".to_string(), "dddd".to_string()];
+
+        let translated = scoped(
+            client.slot(),
+            translate_batch(&config, &texts, false, "translation_elements", &mut Vec::new()),
+        )
+        .await
+        .expect("translation succeeds");
+
+        // The long segment takes two windowed text calls, each short one a batch of its own.
+        assert_eq!(client.sources().len(), 4);
+        assert_eq!(translated, ["x", "[\"x\"] [\"x\"]", "x"]);
+    }
+
+    #[tokio::test]
     async fn translating_a_table_drops_the_annotations_of_changed_cells_only() {
         use wiremock::matchers::method;
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -414,6 +468,7 @@ mod tests {
             .mount(&server)
             .await;
         let config = TranslationConfig {
+            max_segment_chars: 16_000,
             target_lang: "de".to_string(),
             source_lang: None,
             preserve_markup: false,

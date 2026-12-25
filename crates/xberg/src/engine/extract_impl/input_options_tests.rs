@@ -1,25 +1,15 @@
 use super::*;
-use crate::core::config::ExtractInputWithOptions;
 
-fn paired(flag: Option<bool>) -> ExtractInputWithOptions {
-    let mut item = ExtractInputWithOptions::new(ExtractInput::from_bytes(
-        b"%PDF-1.7\n".to_vec(),
-        "application/pdf",
-        None,
-    ));
+fn paired(flag: Option<bool>) -> ExtractInput {
+    let mut item = ExtractInput::from_bytes(b"%PDF-1.7\n".to_vec(), "application/pdf", None);
     item.use_layout_for_markdown = flag;
     item
 }
 
 #[test]
-fn paired_omitted_options_preserve_legacy_borrowed_config() {
+fn paired_omitted_options_borrow_the_base_config() {
     let base = ExtractionConfig::default();
-    let legacy = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
-    let old = effective_input_config(&legacy, &base).unwrap();
-    assert!(matches!(old, Cow::Borrowed(_)));
-    assert!(std::ptr::eq(old.as_ref(), &base));
-    drop(old);
-    let item = ExtractInputWithOptions::new(legacy);
+    let item = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
     let actual = effective_input_config(&item, &base).unwrap();
     assert!(matches!(actual, Cow::Borrowed(_)));
     assert!(std::ptr::eq(actual.as_ref(), &base));
@@ -61,7 +51,7 @@ fn paired_layout_override_keeps_existing_file_override_precedence() {
         ..Default::default()
     };
     let mut item = paired(Some(false));
-    item.input.config = Some(crate::core::config::FileExtractionConfig {
+    item.config = Some(crate::core::config::FileExtractionConfig {
         enable_quality_processing: Some(false),
         strict_parse: Some(true),
         ..Default::default()
@@ -91,7 +81,7 @@ fn paired_pending_reorder_preserves_option_and_payload_identity() {
                 *index,
                 (
                     item.use_layout_for_markdown,
-                    item.input.bytes.as_ref().unwrap().as_ptr(),
+                    item.bytes.as_ref().unwrap().as_ptr(),
                     source.as_str(),
                 ),
             )
@@ -107,7 +97,7 @@ fn paired_pending_reorder_preserves_option_and_payload_identity() {
     for (index, item, source) in actual {
         let (flag, pointer, expected_source) = &expected[&index];
         assert_eq!(item.use_layout_for_markdown, *flag);
-        assert_eq!(item.input.bytes.as_ref().unwrap().as_ptr(), *pointer);
+        assert_eq!(item.bytes.as_ref().unwrap().as_ptr(), *pointer);
         assert_eq!(source, *expected_source);
     }
 }
@@ -118,10 +108,10 @@ fn layout_base(flag: bool) -> ExtractionConfig {
         layout: Some(Default::default()),
         use_layout_for_markdown: flag,
         ocr_mode: crate::OcrMode::Disabled,
-        concurrency: Some(crate::core::config::ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(8),
             ..Default::default()
-        }),
+        },
         ..Default::default()
     }
 }
@@ -137,7 +127,7 @@ fn paired_actual_classifier_resolves_the_complete_layout_matrix() {
             let inputs = (0..4).map(|_| paired(flag)).collect::<Vec<_>>();
             assert!(base.layout.is_some() && base.ocr_mode.is_disabled());
             for item in &inputs {
-                assert!(pdf_batch_evidence(&item.input) == PdfBatchEvidence::Likely);
+                assert!(pdf_batch_evidence(item) == PdfBatchEvidence::Likely);
             }
             let workload = classify_layout_batch(&base, &inputs);
             let plan = resolve_engine_batch_execution_plan(&base, &inputs);
@@ -167,7 +157,7 @@ fn paired_actual_pending_classifier_keeps_mixed_layout_options() {
         .map(|(index, flag)| (index, paired(flag), format!("input-{index}")))
         .collect::<VecDeque<_>>();
     for (_, item, _) in &pending {
-        assert!(pdf_batch_evidence(&item.input) == PdfBatchEvidence::Likely);
+        assert!(pdf_batch_evidence(item) == PdfBatchEvidence::Likely);
     }
     let plan = resolve_pending_batch_execution_plan(&base, &pending);
     assert_eq!(
@@ -193,10 +183,10 @@ fn pdf_prefixes_have_distinct_content_cache_keys() {
     let base = ExtractionConfig {
         use_cache: true,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(std::sync::Arc::new(crate::plugins::set::PluginSet::cached_for_test()));
     let mut item = paired(None);
-    let full_key = content_cache_key(&item.input, &base).unwrap();
-    assert_eq!(content_cache_key(&item, &base).unwrap(), full_key);
+    let full_key = content_cache_key(&item, &base).unwrap();
     item.pdf_page_limit = Some(1);
     let one = content_cache_key(&item, &base).unwrap();
     item.pdf_page_limit = Some(2);
@@ -220,30 +210,83 @@ fn resolving_input_options_rejects_nonpositive_pdf_page_limits() {
 }
 
 #[test]
-fn extract_input_layout_option_resolves_and_wrapper_overrides_it() {
-    let base = ExtractionConfig {
-        use_layout_for_markdown: false,
-        ..Default::default()
-    };
+fn extract_input_layout_option_overrides_the_base_config_in_both_directions() {
+    let base = ExtractionConfig::default();
     let mut input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
-    let borrowed = effective_input_config(&input, &base).unwrap();
-    assert!(matches!(borrowed, Cow::Borrowed(_)));
+    assert!(matches!(
+        effective_input_config(&input, &base).unwrap(),
+        Cow::Borrowed(_)
+    ));
 
     input.use_layout_for_markdown = Some(true);
-    let resolved = effective_input_config(&input, &base).unwrap();
-    assert!(resolved.use_layout_for_markdown);
+    assert!(effective_input_config(&input, &base).unwrap().use_layout_for_markdown);
 
-    let mut wrapper = ExtractInputWithOptions::new(input);
-    let resolved = effective_input_config(&wrapper, &base).unwrap();
+    let enabled = ExtractionConfig {
+        use_layout_for_markdown: true,
+        ..Default::default()
+    };
+    input.use_layout_for_markdown = Some(false);
     assert!(
-        resolved.use_layout_for_markdown,
-        "an omitted wrapper option inherits the nested input option"
+        !effective_input_config(&input, &enabled)
+            .unwrap()
+            .use_layout_for_markdown
     );
+}
 
-    wrapper.use_layout_for_markdown = Some(false);
-    let resolved = effective_input_config(&wrapper, &base).unwrap();
-    assert!(
-        !resolved.use_layout_for_markdown,
-        "an explicit wrapper option overrides the nested input option"
-    );
+#[test]
+fn a_pdf_page_limit_applies_only_to_the_input_that_carries_it() {
+    let base = ExtractionConfig::default();
+    let mut limited = paired(None);
+    limited.pdf_page_limit = Some(1);
+
+    let limits = [limited, paired(None)].map(|input| {
+        effective_input_config(&input, &base)
+            .unwrap()
+            .runtime
+            .cancel_token
+            .as_ref()
+            .and_then(|token| token.pdf_page_limit)
+    });
+
+    assert_eq!(limits, [Some(1), None]);
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn should_reject_an_invalid_per_input_override_before_extracting_any_input() {
+    use crate::core::config::{ChunkingConfig, FileExtractionConfig, LanguageDetectionConfig};
+
+    let overrides = [
+        FileExtractionConfig {
+            chunking: Some(ChunkingConfig {
+                max_size: 10,
+                overlap: 10,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        FileExtractionConfig {
+            language_detection: Some(LanguageDetectionConfig {
+                min_confidence: 2.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    ];
+    let engine = crate::engine::Engine::new_default();
+    let config = ExtractionConfig::default();
+    let plain = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
+
+    for override_config in overrides {
+        let invalid = ExtractInput {
+            config: Some(override_config),
+            ..plain.clone()
+        };
+
+        let single = engine.extract(invalid.clone(), &config).await;
+        assert!(matches!(single, Err(XbergError::Validation { .. })), "got: {single:?}");
+
+        let batch = engine.extract_batch(vec![plain.clone(), invalid], &config).await;
+        assert!(matches!(batch, Err(XbergError::Validation { .. })), "got: {batch:?}");
+    }
 }

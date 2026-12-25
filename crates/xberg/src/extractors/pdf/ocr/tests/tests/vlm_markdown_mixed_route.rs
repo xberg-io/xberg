@@ -8,6 +8,7 @@ use crate::extractors::pdf::ocr::document::merge_structured_ocr_pages_into_inter
 use crate::extractors::pdf::ocr::pipeline::{
     extract_mixed_ocr_native, extract_with_ocr_with_page_hints_and_evidence, run_ocr_pipeline,
 };
+use crate::extractors::pdf::page_model::MixedOcrPages;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::{ExtractedDocument, PageBoundary};
 use std::sync::Arc;
@@ -55,24 +56,20 @@ impl OcrBackend for CannedVlm {
     }
 }
 
-struct RestoreBuiltin;
-
-impl Drop for RestoreBuiltin {
-    fn drop(&mut self) {
-        crate::plugins::unregister_ocr_backend("vlm").expect("remove owned test backend");
-        crate::plugins::register_ocr_backend(Arc::new(crate::llm::vlm_ocr::VlmOcrBackend))
-            .expect("restore the built-in vlm backend");
-    }
+/// A plugin set whose `vlm` backend is the canned one.
+fn canned_vlm_plugins() -> Arc<crate::plugins::set::PluginSet> {
+    let plugins = crate::plugins::set::PluginSet::cached_for_test();
+    plugins
+        .replace_ocr_backend(Arc::new(CannedVlm))
+        .expect("the canned backend replaces the built-in");
+    Arc::new(plugins)
 }
 
 /// A scanned PDF page read with `ocr.backend = "vlm"` and no pipeline takes the single-backend
 /// fast path, which must still parse the response into structure for Markdown output (#3474).
 #[tokio::test]
-#[serial_test::serial]
 async fn single_backend_vlm_page_renders_its_markdown_structure() {
-    let _ = crate::plugins::unregister_ocr_backend("vlm");
-    crate::plugins::register_ocr_backend(Arc::new(CannedVlm)).unwrap();
-    let _restore = RestoreBuiltin;
+    let plugins = canned_vlm_plugins();
     let pdf = build_minimal_two_page_pdf(612.0, 792.0);
     let native = "native page one\nnative page two";
     let split = native.find('\n').unwrap();
@@ -96,8 +93,13 @@ async fn single_backend_vlm_page_renders_its_markdown_structure() {
         output_format: OutputFormat::Markdown,
         pdf_options: Some(pdf_config_with_disabled_page_margins()),
         ..Default::default()
-    };
-    let (_, replacements, pages, ..) = extract_mixed_ocr_native(
+    }
+    .with_plugin_set(plugins.clone());
+    let MixedOcrPages {
+        results_map: replacements,
+        structured_pages: pages,
+        ..
+    } = extract_mixed_ocr_native(
         native,
         &bounds,
         &[2],
@@ -119,11 +121,8 @@ async fn single_backend_vlm_page_renders_its_markdown_structure() {
 /// The whole-document single-backend route (`force_ocr`) hands the backend its config through
 /// `pre_page_ocr_config`, which must also tell the VLM backend the output format (#3474).
 #[tokio::test]
-#[serial_test::serial]
 async fn whole_document_vlm_read_renders_its_markdown_structure() {
-    let _ = crate::plugins::unregister_ocr_backend("vlm");
-    crate::plugins::register_ocr_backend(Arc::new(CannedVlm)).unwrap();
-    let _restore = RestoreBuiltin;
+    let plugins = canned_vlm_plugins();
     let pdf = build_minimal_two_page_pdf(612.0, 792.0);
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::Force,
@@ -134,7 +133,8 @@ async fn whole_document_vlm_read_renders_its_markdown_structure() {
         output_format: OutputFormat::Markdown,
         pdf_options: Some(pdf_config_with_disabled_page_margins()),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let (output, _) = extract_with_ocr_with_page_hints_and_evidence(
         Some(&bytes::Bytes::copy_from_slice(&pdf)),
         None,
@@ -210,7 +210,6 @@ fn assert_recovered_markdown_page(document: &crate::types::internal::InternalDoc
 /// its parsed page document, so a VLM Markdown page kept only its tables. The recovered page
 /// document must reach the page builder and keep its headings and lists.
 #[tokio::test]
-#[serial_test::serial]
 async fn batched_page_route_keeps_the_recovered_vlm_markdown_structure() {
     use crate::core::config::{OcrPipelineConfig, OcrPipelineStage};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -260,13 +259,16 @@ async fn batched_page_route_keeps_the_recovered_vlm_markdown_structure() {
     }
 
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(BlankThenMarkdownBackend { calls: calls.clone() })).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(BlankThenMarkdownBackend {
+        calls: calls.clone(),
+    })]);
     let pdf_bytes = single_xobject_fixture_bytes();
     let pipeline = OcrPipelineConfig {
         stages: vec![OcrPipelineStage {
             backend: BACKEND_NAME.to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -287,7 +289,8 @@ async fn batched_page_route_keeps_the_recovered_vlm_markdown_structure() {
         output_format: OutputFormat::Markdown,
         pdf_options: Some(pdf_config_with_disabled_page_margins()),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = run_ocr_pipeline(
         Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
@@ -301,8 +304,6 @@ async fn batched_page_route_keeps_the_recovered_vlm_markdown_structure() {
     )
     .await;
 
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
-
     let (_, _, _, doc, _, _, _, _, _, _) = result.expect("the batched page route must succeed");
     assert_recovered_markdown_page(&doc.expect("the recovered page must produce a document"));
 }
@@ -311,7 +312,6 @@ async fn batched_page_route_keeps_the_recovered_vlm_markdown_structure() {
 /// recovered page on as flat text, so a VLM Markdown page kept only its tables. Its joined parsed
 /// page documents must reach the page builder and keep their headings and lists.
 #[tokio::test]
-#[serial_test::serial]
 async fn multi_page_pipeline_recovery_keeps_the_vlm_markdown_structure() {
     use crate::core::config::{OcrPipelineConfig, OcrPipelineStage};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -364,13 +364,16 @@ async fn multi_page_pipeline_recovery_keeps_the_vlm_markdown_structure() {
     }
 
     let calls = Arc::new(AtomicUsize::new(0));
-    crate::plugins::register_ocr_backend(Arc::new(FailsTwiceThenMarkdownBackend { calls: calls.clone() })).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(FailsTwiceThenMarkdownBackend {
+        calls: calls.clone(),
+    })]);
     let pdf_bytes = full_page_jpeg_fixture_bytes();
     let pipeline = OcrPipelineConfig {
         stages: vec![OcrPipelineStage {
             backend: BACKEND_NAME.to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -388,7 +391,8 @@ async fn multi_page_pipeline_recovery_keeps_the_vlm_markdown_structure() {
         output_format: OutputFormat::Markdown,
         pdf_options: Some(pdf_config_with_disabled_page_margins()),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = run_ocr_pipeline(
         Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
@@ -401,8 +405,6 @@ async fn multi_page_pipeline_recovery_keeps_the_vlm_markdown_structure() {
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     let (_, _, _, doc, _, _, _, _, _, _) = result.expect("the pipeline-level recovery must try the embedded image");
     assert_eq!(
@@ -498,10 +500,7 @@ fn plain_text_structured_read(_: &[u8]) -> ExtractedDocument {
     let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("pdf");
     builder.push_heading(1, "A", None, None);
     let mut page_document = builder.build();
-    page_document.metadata.additional.insert(
-        std::borrow::Cow::Borrowed(crate::extraction::derive::ADOPTED_OCR_DOCUMENT_KEY),
-        serde_json::json!(true),
-    );
+    page_document.adopted_ocr_document = true;
     ExtractedDocument {
         content: "A".to_string(),
         document: Some(public_heading_structure("A")),
@@ -543,12 +542,13 @@ async fn batched_route_output(
 ) -> (String, Option<crate::types::internal::InternalDocument>) {
     use crate::core::config::{OcrPipelineConfig, OcrPipelineStage};
 
-    crate::plugins::register_ocr_backend(backend).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend]);
     let pipeline = OcrPipelineConfig {
         stages: vec![OcrPipelineStage {
             backend: name.to_string(),
             priority: 100,
             language: None,
+            preprocessing: None,
             tesseract_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
@@ -569,7 +569,8 @@ async fn batched_route_output(
         output_format: OutputFormat::Markdown,
         pdf_options: Some(pdf_config_with_disabled_page_margins()),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let result = run_ocr_pipeline(
         Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
@@ -581,7 +582,6 @@ async fn batched_route_output(
         None,
     )
     .await;
-    crate::plugins::unregister_ocr_backend(name).unwrap();
     let (text, _, _, doc, ..) = result.expect("the batched page route must succeed");
     (text, doc)
 }
@@ -738,7 +738,6 @@ impl OcrBackend for TwoPageBackend {
 /// The adopted flat retry of the second page drops that page's document and no other: the first
 /// page, whose document the route holds by then, keeps its heading.
 #[tokio::test]
-#[serial_test::serial]
 async fn adopted_flat_retry_keeps_the_page_document_of_the_other_page() {
     let (text, document) = batched_route_output(
         TWO_PAGE_BACKEND,

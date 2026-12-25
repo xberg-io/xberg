@@ -10,9 +10,8 @@ const SEP_TOKEN: &str = "<<SEP>>";
 
 /// Raw text input and zero-shot entity labels.
 ///
-/// Only consumed by the ORT-backed engines ([`crate::engine::Gliner`],
-/// [`crate::v2::engine::Gliner2`]) and their preprocessing; dead weight
-/// without `ort-backend`.
+/// Only consumed by the ORT-backed engine ([`crate::engine::Gliner`]) and its
+/// preprocessing; dead weight without `ort-backend`.
 #[cfg(feature = "ort-backend")]
 #[derive(Debug, Clone)]
 pub struct TextInput {

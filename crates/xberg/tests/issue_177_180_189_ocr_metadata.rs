@@ -27,8 +27,8 @@ use tracing_subscriber::layer::SubscriberExt as _;
 use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
 
 /// Captures the fields of the `extract_all_paragraphs` skip-diagnosis event
-/// emitted by `ocr::processor::execution::extract_elements_via_iterator`
-/// (`crates/xberg/src/ocr/processor/execution.rs`), so a CI failure can show
+/// emitted by `ocr::processor::execution::iterator_elements::extract_elements_via_iterator`
+/// (`crates/xberg/src/ocr/processor/execution/iterator_elements.rs`), so a CI failure can show
 /// *why* per-word paragraph metadata (`is_crown`/`is_list_item`/`justification`)
 /// is missing without needing `RUST_LOG=warn` set on the runner.
 ///
@@ -250,7 +250,8 @@ fn word_language_is_forwarded_per_ocr_element() {
         );
         // Paragraph metadata (is_crown / is_list_item / justification) is all-or-nothing:
         // `ocr/conversion.rs::iterator_word_to_element` writes all three from the same
-        // `Option<&ParaInfo>`, resolved in `ocr/processor/execution.rs::extract_elements_via_iterator`
+        // `Option<&ParaInfo>`, resolved in
+        // `ocr/processor/execution/iterator_elements.rs::extract_elements_via_iterator`
         // by matching this word's centroid against the RIL_PARA bboxes collected by
         // `xberg-tesseract::page_iterator::extract_all_paragraphs`. That match is observed to fail
         // on x86_64-linux CI only (ubuntu-24.04-arm and macos-latest both keep the metadata for this
@@ -348,7 +349,7 @@ fn word_language_is_forwarded_per_ocr_element() {
 // bare image with no explicit `tesseract_config`, `ImageExtractor` overrides
 // PSM to 11 ("sparse text, no OSD"). PSM 11 skips full page layout analysis
 // altogether, so Tesseract reports every word as `PT_FLOWING_TEXT` and the
-// non-text-block path in `ocr/processor/execution.rs` is unreachable. Only the
+// non-text-block path in `ocr/processor/execution/iterator_elements.rs` is unreachable. Only the
 // full-auto PSM 3 path — used by PDF page OCR and by any caller that supplies
 // its own `tesseract_config` — classifies polyblocks at all.
 
@@ -396,7 +397,6 @@ fn tesseract_full_page_config(output_format: OutputFormat) -> ExtractionConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],
             tesseract_config: Some(xberg::TesseractConfig {
-                language: vec!["eng".to_string()],
                 psm: Some(FULL_PAGE_SEGMENTATION_PSM),
                 ..Default::default()
             }),

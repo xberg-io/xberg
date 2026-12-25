@@ -4,7 +4,7 @@ title: "Format Support"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Xberg supports 116 file formats across 140 unique file extensions and accepts 53 compatibility MIME aliases.
+Xberg supports 134 file formats across 165 unique file extensions and accepts 66 compatibility MIME aliases.
 
 ## Overview
 
@@ -33,8 +33,11 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Word (Legacy)            | `.doc`                                                                      | `application/msword`                                                        | Native OLE/CFB          | Yes                       | Direct binary parsing                                       |
 | PowerPoint (Legacy)      | `.ppt`, `.pps`                                                              | `application/vnd.ms-powerpoint`                                             | Native OLE/CFB          | Yes                       | Direct binary parsing                                       |
 | OpenDocument Text        | `.odt`                                                                      | `application/vnd.oasis.opendocument.text`                                   | Native Rust             | No                        | Full OpenDocument support                                   |
+| OpenDocument Text Template and Flat XML | `.ott`, `.fodt` | `application/vnd.oasis.opendocument.text-template`, `application/vnd.oasis.opendocument.text-flat-xml` | Native Rust | No | Same extraction as `.odt` |
 | OpenDocument Spreadsheet | `.ods`                                                                      | `application/vnd.oasis.opendocument.spreadsheet`                            | Native Rust (calamine)  | No                        | Multi-sheet support                                         |
+| OpenDocument Flat XML Spreadsheet | `.fods` | `application/vnd.oasis.opendocument.spreadsheet-flat-xml` | Native Rust | No | Single-file XML spreadsheet |
 | OpenDocument Presentation | `.odp`                                                                     | `application/vnd.oasis.opendocument.presentation`                          | Native Rust (roxmltree) | Yes (for embedded images) | Slide extraction, tables, images, metadata                  |
+| OpenDocument Drawing | `.odg`, `.fodg` | `application/vnd.oasis.opendocument.graphics`, `application/vnd.oasis.opendocument.graphics-flat-xml` | Native Rust | No | Text extraction, metadata |
 | dBASE                    | `.dbf`                                                                      | `application/vnd.dbf`                                                       | Native Rust (dbase)     | No                        | Table data extraction, field type support                   |
 | ESRI Shapefile           | `.shp`                                                                      | `application/vnd.shp`                                                       | Native Rust             | No                        | Geometry type, feature count, bounding box, feature table   |
 | Zipped Shapefile         | `.shz`                                                                      | `application/vnd.shp+zip`                                                   | Native Rust (zip)       | No                        | Every layer's geometry, CRS and `.dbf` rows, plus members   |
@@ -73,6 +76,10 @@ All formats support async/await and batch processing. Image formats and PDFs sup
 | Docling DocTags  | `.doctags`         | `text/vnd.docling.doctags`           | Native Rust                                                                      | No          | Explicit DocTags representation                                                   |
 | AsciiDoc         | `.adoc`, `.asciidoc` | `text/asciidoc`                    | Native (asciidoc parser)                                                         | No          | Titles, section levels, lists, tables, admonitions, source blocks, attribute substitution |
 | WebVTT           | `.vtt`             | `text/vtt`                           | Native (vtt parser)                                                              | No          | Cue text extraction, voice spans, timing metadata                               |
+| SubRip           | `.srt`             | `application/x-subrip`               | Native (SubRip parser)                                                           | No          | Cue text extraction, timing metadata                                            |
+| iCalendar        | `.ics`             | `text/calendar`                      | Native (content-line parser)                                                     | No          | One section per component, one line per property                                |
+| vCard            | `.vcf`             | `text/vcard`                         | Native (content-line parser)                                                     | No          | One section per card; inline photos and other binary values omitted             |
+| MHTML            | `.mht`, `.mhtml`   | `multipart/related`                  | Native (mail-parser + HTML converter)                                            | No          | The saved page's HTML; embedded resources are not read                          |
 
 ### Structured Data
 
@@ -124,9 +131,10 @@ Audio/video formats use Whisper ONNX transcription when the `transcription` Carg
 | MP3             | `.mp3`, `.mpga`   | `audio/mpeg` | Whisper ONNX            | No          | Speech-to-text transcript                |
 | M4A / AAC       | `.m4a`           | `audio/mp4`  | Whisper ONNX            | No          | Speech-to-text transcript                |
 | WAV             | `.wav`           | `audio/wav`  | Whisper ONNX            | No          | Speech-to-text transcript                |
+| Ogg (Vorbis, Opus) | `.ogg`, `.oga`, `.opus` | `audio/ogg` | Whisper ONNX        | No          | Speech-to-text transcript                |
 | WebM Audio      | `.webm`          | `audio/webm` | Whisper ONNX            | No          | Speech-to-text transcript                |
 | MP4 Video Audio | `.mp4`, `.mpg4`, `.mp4v`, `.m4v` | `video/mp4` | Whisper ONNX          | No          | Audio-track transcription only           |
-| MPEG Video Audio | `.mpeg`, `.mpg`, `.mpe`, `.m1v`, `.m2v` | `video/mpeg` | Whisper ONNX       | No          | Audio-track transcription only           |
+| MPEG Video Audio | `.mpeg`, `.mpg`, `.mpe` | `video/mpeg` | Whisper ONNX              | No          | MPEG audio track of a program stream     |
 | WebM Video Audio | `.webm`         | `video/webm` | Whisper ONNX            | No          | Audio-track transcription only           |
 
 ### Archives
@@ -135,6 +143,7 @@ Audio/video formats use Whisper ONNX transcription when the `transcription` Carg
 | ------ | -------------- | ----------------------------------------------------------------------------------- | ------------------------- | ----------- | ------------------------------------------------ |
 | ZIP    | `.zip`         | `application/zip`, `application/x-zip-compressed`                                   | Native Rust (zip crate)   | No          | File listing, text content extraction            |
 | TAR    | `.tar`, `.tgz` | `application/x-tar`, `application/tar`, `application/x-gtar`, `application/x-ustar` | Native Rust (tar crate)   | No          | Unix archive support, gzip compression detection |
+| Compressed TAR | `.tbz2`, `.txz`, `.tzst` | `application/x-bzip-compressed-tar`, `application/x-xz-compressed-tar`, `application/x-zstd-compressed-tar` | Native Rust (tar crate) | No | bzip2, xz and Zstandard compression; Zstandard is not available on WebAssembly |
 | 7-Zip  | `.7z`          | `application/x-7z-compressed`                                                       | Native Rust (sevenz-rust) | No          | High compression format support                  |
 | Gzip   | `.gz`          | `application/gzip`, `application/x-gzip`                                            | Native Rust (flate2)      | No          | Gzip decompression with text extraction          |
 
@@ -189,16 +198,12 @@ Content formats control how extracted text is **rendered** inside the `content` 
 
 | Format       | Flag                        | Description                                                                   |
 | ------------ | --------------------------- | ----------------------------------------------------------------------------- |
-| **Plain**    | `--content-format plain`    | Raw text with no markup. Default.                                             |
-| **Markdown** | `--content-format markdown` | GitHub Flavored Markdown (GFM) via comrak. Tables, headings, lists preserved. |
+| **Plain**    | `--content-format plain`    | Raw text with no markup.                                                      |
+| **Markdown** | `--content-format markdown` | GitHub Flavored Markdown (GFM) via comrak. Tables, headings, lists preserved. Default. |
 | **HTML**     | `--content-format html`     | HTML5 rendering via comrak.                                                   |
 | **Djot**     | `--content-format djot`     | Djot markup format.                                                           |
 
 Wire format and content format are orthogonal. You can combine them freely, for example `--content-format markdown --format toon` produces a TOON-serialized result where the `content` field contains Markdown-formatted text.
-
-:::note
-The `--output-format` flag is a deprecated alias for `--content-format` and will be removed in a future release.
-:::
 
 ## Architecture Diagram
 
@@ -262,7 +267,7 @@ To enable specific features:
 ```toml title="Cargo.toml"
 [dependencies]
 # Enable only PDF and Excel format support
-xberg = { version = "1", features = ["pdf", "excel"] }
+xberg = { version = "2", features = ["pdf", "excel"] }
 ```
 
 To enable all features with `--all-features`:
@@ -278,21 +283,21 @@ All format extraction features (no server components):
 
 ```toml title="Cargo.toml"
 [dependencies]
-xberg = { version = "1", features = ["full"] }
+xberg = { version = "2", features = ["full"] }
 ```
 
 Server features (API, MCP) with common format support:
 
 ```toml title="Cargo.toml"
 [dependencies]
-xberg = { version = "1", features = ["server"] }
+xberg = { version = "2", features = ["server"] }
 ```
 
 CLI features with commonly used formats:
 
 ```toml title="Cargo.toml"
 [dependencies]
-xberg = { version = "1", features = ["cli"] }
+xberg = { version = "2", features = ["cli"] }
 ```
 
 ## System Dependencies
@@ -541,12 +546,12 @@ from xberg import ExtractInput, extract, ExtractionConfig, OcrConfig, TesseractC
 # Configure OCR with multi-language support and custom Tesseract settings
 config = ExtractionConfig(
     ocr=OcrConfig(
+        language=["eng", "deu"],  # English and German
         tesseract_config=TesseractConfig(
-            language=["eng", "deu"],  # English and German
             oem=1                     # OCR Engine mode: LSTM neural net
         )
     ),
-    force_ocr=False  # Only use OCR when native text extraction is insufficient
+    ocr_mode="auto",  # Only use OCR when native text extraction is insufficient
 )
 
 output = await extract(
@@ -563,7 +568,7 @@ For PDFs, Xberg automatically decides whether OCR is needed by analyzing native 
 - **No OCR**: Document has substantial, meaningful text (>64 non-whitespace chars, >32 chars/page average)
 - **OCR Fallback**: Document appears scanned (mostly punctuation, very low alphanumeric ratio)
 
-Override with `force_ocr=True` to always use OCR regardless of native text quality.
+Override with `ocr_mode="force"` to always use OCR regardless of native text quality.
 
 ## Performance Characteristics
 
@@ -611,8 +616,9 @@ for result in output.results:
 
 ### Unsupported Formats
 
-- Video containers outside MP4/WebM transcription support (AVI, MOV, MKV, etc.)
-- Audio codecs/containers outside MP3, M4A/AAC-in-MP4, WAV, and WebM audio (FLAC, OGG, etc.)
+- Video containers outside MP4, WebM and MPEG program-stream transcription support (AVI, MOV, MKV, MPEG transport streams, etc.)
+- Video-only MPEG streams (`.m1v`, `.m2v`), and AC-3, DTS or LPCM audio in MPEG program streams
+- Audio codecs/containers outside MP3, M4A/AAC-in-MP4, WAV, Ogg and WebM (FLAC, etc.)
 - CAD formats other than DXF, IFC, STEP and IGES (DWG)
 - Database files (MDB, ACCDB, etc.)
 - Compressed Office formats without proper headers

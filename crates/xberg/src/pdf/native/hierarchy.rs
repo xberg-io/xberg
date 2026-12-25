@@ -8,6 +8,7 @@
 //! (H1-H6) are read directly from the tree and assigned via `SegmentData::assigned_role`,
 //! bypassing font-size clustering entirely for more accurate heading detection.
 
+use crate::cancellation::CancellationToken;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ use crate::pdf::hierarchy::SegmentData;
 
 mod reading_order_memo;
 mod repeated_header_columns;
+mod rows;
 pub(crate) mod script_evidence;
 mod side_by_side_bullets;
 mod side_by_side_listings;
@@ -1475,6 +1477,12 @@ fn is_upright_words(run: &BandRun, text: &str) -> bool {
     run.cols.1 - run.cols.0 > run.rows.1 - run.rows.0 && text.chars().filter(|c| c.is_alphabetic()).count() >= 2
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Body cells [`grow_tables_over_tagged_header_rows`] has read on this thread.
+    static HEADER_CELLS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// ~keep A producer that repeats a table's header rows on every page can tag them as untyped pagination, from
 /// the title down to the column heads, so the rows below the top band are body text that is not a table row: the
 /// `(line 1a)` and `And the number of allowances is:` cells of the IRS wage bracket tables. Each such span inside
@@ -1488,15 +1496,63 @@ fn grow_tables_over_tagged_header_rows(tables: &mut [TableExtent], mut body: Vec
             .all(|v| v.is_finite())
     });
     body.sort_by(|a, b| a.rows.0.total_cmp(&b.rows.0));
+    let reaches = ReachTree::new(&body);
     for table in tables {
-        for cell in body.iter().filter(|cell| cell.rows.0 >= table.rows.0) {
-            let reach = (cell.rows.1 - cell.rows.0) * TABLE_ROW_GAP_HEIGHTS;
+        let mut next = body.partition_point(|cell| cell.rows.0 < table.rows.0);
+        while let Some(index) = reaches.next_reaching(&body, next, table.grown_rows.1) {
+            let cell = &body[index];
+            next = index + 1;
+            #[cfg(test)]
+            HEADER_CELLS_VISITED.set(HEADER_CELLS_VISITED.get() + 1);
             let inside_columns =
                 cell.cols.0 >= table.cols.0 - column_slack && cell.cols.1 <= table.cols.1 + column_slack;
-            if inside_columns && cell.rows.0 <= table.grown_rows.1 + reach {
+            if inside_columns {
                 table.grown_rows.1 = table.grown_rows.1.max(cell.rows.1);
             }
         }
+    }
+}
+
+/// A max-tree over the reaches of cells sorted by their lower row, so that a walk in row order steps over every cell
+/// too short to reach down to a table's top, however tall any other cell is.
+struct ReachTree {
+    leaves: usize,
+    furthest: Vec<f32>,
+}
+
+impl ReachTree {
+    fn new(cells: &[BandRun]) -> Self {
+        let leaves = cells.len().next_power_of_two();
+        let mut furthest = vec![f32::NEG_INFINITY; 2 * leaves];
+        for (leaf, cell) in furthest[leaves..].iter_mut().zip(cells) {
+            *leaf = (cell.rows.1 - cell.rows.0) * TABLE_ROW_GAP_HEIGHTS;
+        }
+        for node in (1..leaves).rev() {
+            furthest[node] = furthest[2 * node].max(furthest[2 * node + 1]);
+        }
+        Self { leaves, furthest }
+    }
+
+    /// The first of `cells`, from index `from` on, whose lower row is within its own reach above `top`.
+    fn next_reaching(&self, cells: &[BandRun], from: usize, top: f32) -> Option<usize> {
+        self.search(cells, (1, 0, self.leaves), from, top)
+    }
+
+    fn search(&self, cells: &[BandRun], node: (usize, usize, usize), from: usize, top: f32) -> Option<usize> {
+        let (node, first, width) = node;
+        if first + width <= from {
+            return None;
+        }
+        // The cells are in row order, so the first one of the node still to read is its lowest. ~keep
+        if cells.get(first.max(from))?.rows.0 > top + self.furthest[node] {
+            return None;
+        }
+        if width == 1 {
+            return Some(first);
+        }
+        let half = width / 2;
+        self.search(cells, (2 * node, first, half), from, top)
+            .or_else(|| self.search(cells, (2 * node + 1, first + half, half), from, top))
     }
 }
 
@@ -2069,11 +2125,12 @@ fn extract_segments_with_structure_tree(
     artifacts: ArtifactRetention,
     script_geometry: ScriptGeometry,
     skip_page: &(impl Fn(usize) -> bool + Sync),
+    cancel: Option<&CancellationToken>,
 ) -> Result<(Vec<Vec<SegmentData>>, bool)> {
     let Some(page_roles) = structure_tree_page_roles(doc)? else {
         return Ok((Vec::new(), false));
     };
-    let pages = read_pages(page_roles.len(), |page_idx| {
+    let pages = read_pages(page_roles.len(), cancel, |page_idx| {
         if skip_page(page_idx) {
             return Ok(Vec::new());
         }
@@ -2094,7 +2151,25 @@ fn extract_segments_with_structure_tree(
 /// uncached read would, and its recovery counts are sums. Each read uses the calling thread's
 /// reading-order memo, also a cache. So the pages equal those of a page-by-page loop, and the
 /// first failed page by index fails the whole read, as it would have stopped that loop.
-pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T> + Sync + Send) -> Result<Vec<T>> {
+///
+/// `cancel` is asked before each page: a cancelled token fails the read, and a page reached after
+/// the time limit asked for a stop records that the pass was cut and is returned as `T::default()`.
+pub(super) fn read_pages<T: Send + Default>(
+    count: usize,
+    cancel: Option<&CancellationToken>,
+    read: impl Fn(usize) -> Result<T> + Sync + Send,
+) -> Result<Vec<T>> {
+    let _page_loop = cancel.map(CancellationToken::enter_page_loop);
+    let read = |page: usize| {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            return Err(crate::pdf::error::PdfError::Cancelled);
+        }
+        if let Some(token) = cancel.filter(|token| token.stop_requested()) {
+            token.note_page_pass_cut();
+            return Ok(T::default());
+        }
+        read(page)
+    };
     // rayon's work-stealing pool needs OS threads; wasm32 has none. ~keep
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -2109,8 +2184,8 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
             .map(|page| {
                 context.run(|| {
                     let _memo = memo.enter();
-                    let _span = tracing::trace_span!(target: "xberg::pdf", "xberg::pdf::page_read", page_index = page)
-                        .entered();
+                    let _span =
+                        tracing::trace_span!(target: "xberg::pdf", "xberg.pdf.page_read", page_index = page).entered();
                     read(page)
                 })
             })
@@ -2122,7 +2197,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
         (0..count)
             .map(|page| {
                 let _span =
-                    tracing::trace_span!(target: "xberg::pdf", "xberg::pdf::page_read", page_index = page).entered();
+                    tracing::trace_span!(target: "xberg::pdf", "xberg.pdf.page_read", page_index = page).entered();
                 read(page)
             })
             .collect()
@@ -2135,7 +2210,7 @@ type PageHeadingRoles = Vec<HashMap<u32, Option<u8>>>;
 /// Each page's MCID heading roles from a reliable structure tree, or `None` when the document
 /// has no structure tree its headings can be read from.
 pub(super) fn structure_tree_page_roles(doc: &NativeDocument) -> Result<Option<PageHeadingRoles>> {
-    let _span = tracing::debug_span!(target: "xberg::pdf", "xberg::pdf::structure_tree_roles").entered();
+    let _span = tracing::debug_span!(target: "xberg::pdf", "xberg.pdf.structure_tree_roles").entered();
     let Some(all_page_content) = reliable_heading_content(doc) else {
         return Ok(None);
     };
@@ -2235,20 +2310,21 @@ pub(crate) fn extract_all_segments(
     doc: &mut NativeDocument,
     artifacts: ArtifactRetention,
 ) -> Result<(Vec<Vec<SegmentData>>, bool)> {
-    extract_all_segments_inner(doc, artifacts, ScriptGeometry::Preserve, &|_: usize| false)
+    extract_all_segments_inner(doc, artifacts, ScriptGeometry::Preserve, &|_: usize| false, None)
 }
 
 /// Heuristic table cells carry their sub/superscripts as table-cell sentinels until table
 /// reconstruction lifts them into `cell_annotations`.
 ///
 /// Pages for which `skip_page` (0-based) holds get an empty segment list without
-/// being read, so the result still has one slot per page.
+/// being read, so the result still has one slot per page. See [`read_pages`] for `cancel`.
 pub(crate) fn extract_all_segments_for_tables(
     doc: &NativeDocument,
     artifacts: ArtifactRetention,
     skip_page: impl Fn(usize) -> bool + Sync,
+    cancel: Option<&CancellationToken>,
 ) -> Result<(Vec<Vec<SegmentData>>, bool)> {
-    extract_all_segments_inner(doc, artifacts, ScriptGeometry::FlattenTableScripts, &skip_page)
+    extract_all_segments_inner(doc, artifacts, ScriptGeometry::FlattenTableScripts, &skip_page, cancel)
 }
 
 fn extract_all_segments_inner(
@@ -2256,8 +2332,10 @@ fn extract_all_segments_inner(
     artifacts: ArtifactRetention,
     script_geometry: ScriptGeometry,
     skip_page: &(impl Fn(usize) -> bool + Sync),
+    cancel: Option<&CancellationToken>,
 ) -> Result<(Vec<Vec<SegmentData>>, bool)> {
-    let (tree_segments, used_tree) = extract_segments_with_structure_tree(doc, artifacts, script_geometry, skip_page)?;
+    let (tree_segments, used_tree) =
+        extract_segments_with_structure_tree(doc, artifacts, script_geometry, skip_page, cancel)?;
     if used_tree && !tree_segments.is_empty() {
         return Ok((tree_segments, true));
     }
@@ -2267,7 +2345,7 @@ fn extract_all_segments_inner(
     })?;
 
     let no_roles = HashMap::new();
-    let all_pages = read_pages(page_count, |page_idx| {
+    let all_pages = read_pages(page_count, cancel, |page_idx| {
         if skip_page(page_idx) {
             return Ok(Vec::new());
         }
@@ -2290,6 +2368,8 @@ fn extract_all_segments_inner(
 ///
 /// Returns an empty map when the document has no `/StructTreeRoot`, no `/Pages`,
 /// or either could not be read; this is not an error, most PDFs are untagged.
+/// The flag is `true` when the walk stopped at [`MAX_FIGURE_WALK_ENTRIES`], so
+/// later figures have no alt text.
 ///
 /// # Implementation note
 ///
@@ -2302,40 +2382,91 @@ pub(crate) fn extract_figure_alt_text_by_page(
     doc: &mut NativeDocument,
     page_count: usize,
     page_limited: bool,
-) -> HashMap<u32, Vec<Option<String>>> {
+) -> (HashMap<u32, Vec<Option<String>>>, bool) {
     let mut by_page: HashMap<u32, Vec<Option<String>>> = HashMap::new();
 
     let Ok(catalog) = doc.doc.catalog() else {
-        return by_page;
+        return (by_page, false);
     };
     let Some(catalog_dict) = catalog.as_dict() else {
-        return by_page;
+        return (by_page, false);
     };
 
     let visible = build_page_id_map(doc, catalog_dict, page_count);
     if visible.is_empty() {
-        return by_page;
+        return (by_page, false);
     }
 
     let Some(struct_root_obj) = catalog_dict.get("StructTreeRoot") else {
-        return by_page;
+        return (by_page, false);
     };
     let struct_root = resolve_pdf_object(doc, struct_root_obj);
     let Some(struct_root_dict) = struct_root.as_dict() else {
-        return by_page;
+        return (by_page, false);
     };
 
+    #[cfg(not(test))]
+    let budget = MAX_FIGURE_WALK_ENTRIES;
+    #[cfg(test)]
+    let budget = FIGURE_WALK_BUDGET.get().unwrap_or(MAX_FIGURE_WALK_ENTRIES);
+    let mut walk = FigureWalk::new(budget);
     if let Some(k_obj) = struct_root_dict.get("K") {
         let pages = FigurePages { visible, page_limited };
-        walk_struct_kids(doc, k_obj, &pages, None, &mut by_page, 0);
+        walk_struct_kids(doc, k_obj, &pages, None, &mut by_page, &mut walk, 0);
     }
 
-    by_page
+    (by_page, walk.truncated)
 }
 
 /// Depth cap for `/Pages` and `/StructTreeRoot` tree walks, guarding against
 /// cyclic or pathologically deep object graphs in untrusted PDF input.
 const MAX_PDF_OBJECT_TREE_DEPTH: usize = 128;
+
+/// Cap on the `/K` entries one figure walk visits, well above what a tagged book holds.
+const MAX_FIGURE_WALK_ENTRIES: usize = 1_000_000;
+
+#[cfg(test)]
+thread_local! {
+    /// Replaces [`MAX_FIGURE_WALK_ENTRIES`] on this thread.
+    pub(crate) static FIGURE_WALK_BUDGET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// State of one figure walk. An indirect object is followed once, so a tree that lists an
+/// element under several parents costs no more than the file holds.
+struct FigureWalk {
+    visited: std::collections::HashSet<xberg_native_pdf::object::ObjectRef>,
+    remaining: usize,
+    truncated: bool,
+}
+
+impl FigureWalk {
+    fn new(budget: usize) -> Self {
+        Self {
+            visited: std::collections::HashSet::new(),
+            remaining: budget,
+            truncated: false,
+        }
+    }
+
+    /// Whether `obj` is direct or a reference not followed before.
+    fn first_visit(&mut self, obj: &xberg_native_pdf::object::Object) -> bool {
+        obj.as_reference()
+            .is_none_or(|reference| self.visited.insert(reference))
+    }
+
+    fn charge(&mut self) -> bool {
+        match self.remaining.checked_sub(1) {
+            Some(remaining) => {
+                self.remaining = remaining;
+                true
+            }
+            None => {
+                self.truncated = true;
+                false
+            }
+        }
+    }
+}
 
 /// Resolve `obj` to its underlying value if it is an indirect reference,
 /// otherwise clone it. Unresolvable references degrade to `Object::Null`.
@@ -2429,19 +2560,23 @@ fn walk_struct_kids(
     pages: &FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
+    walk: &mut FigureWalk,
     depth: usize,
 ) {
-    if depth > MAX_PDF_OBJECT_TREE_DEPTH {
+    if depth > MAX_PDF_OBJECT_TREE_DEPTH || !walk.first_visit(k_obj) {
         return;
     }
     match resolve_pdf_object(doc, k_obj) {
         xberg_native_pdf::object::Object::Array(items) => {
             for item in &items {
-                walk_struct_elem(doc, item, pages, inherited_page, by_page, depth + 1);
+                if !walk.charge() {
+                    return;
+                }
+                walk_struct_elem(doc, item, pages, inherited_page, by_page, walk, depth + 1);
             }
         }
-        resolved @ xberg_native_pdf::object::Object::Dictionary(_) => {
-            walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, depth + 1);
+        resolved @ xberg_native_pdf::object::Object::Dictionary(_) if walk.charge() => {
+            walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, walk, depth + 1);
         }
         _ => {}
     }
@@ -2453,10 +2588,14 @@ fn walk_struct_elem(
     pages: &FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
+    walk: &mut FigureWalk,
     depth: usize,
 ) {
+    if !walk.first_visit(elem_obj) {
+        return;
+    }
     let resolved = resolve_pdf_object(doc, elem_obj);
-    walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, depth);
+    walk_struct_elem_resolved(doc, &resolved, pages, inherited_page, by_page, walk, depth);
 }
 
 /// Core of the structure-element walk: records `/Alt` for `Figure` elements,
@@ -2468,6 +2607,7 @@ fn walk_struct_elem_resolved(
     pages: &FigurePages,
     inherited_page: Option<u32>,
     by_page: &mut HashMap<u32, Vec<Option<String>>>,
+    walk: &mut FigureWalk,
     depth: usize,
 ) {
     if depth > MAX_PDF_OBJECT_TREE_DEPTH {
@@ -2501,9 +2641,17 @@ fn walk_struct_elem_resolved(
     }
 
     if let Some(k_obj) = dict.get("K") {
-        walk_struct_kids(doc, k_obj, pages, effective_page, by_page, depth + 1);
+        walk_struct_kids(doc, k_obj, pages, effective_page, by_page, walk, depth + 1);
     }
 }
+
+#[cfg(test)]
+#[path = "hierarchy/tagged_header_rows_tests.rs"]
+mod tagged_header_rows_tests;
+
+#[cfg(test)]
+#[path = "hierarchy/figure_walk_tests.rs"]
+mod figure_walk_tests;
 
 #[cfg(test)]
 #[path = "inline_dot_row_tests.rs"]
@@ -4220,9 +4368,60 @@ mod tests {
         }
     }
 
+    /// Reads twelve pages on one thread, so in page order, running `act` inside the read of the
+    /// fourth. Returns the result and the number of pages read.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_twelve_pages(
+        token: &crate::cancellation::CancellationToken,
+        act: impl Fn() + Sync + Send,
+    ) -> (crate::pdf::error::Result<Vec<usize>>, usize) {
+        let visits = std::sync::atomic::AtomicUsize::new(0);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("build a one-thread pool");
+        let result = pool.install(|| {
+            super::read_pages(12, Some(token), |page| {
+                visits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if page == 3 {
+                    act();
+                }
+                Ok(page + 1)
+            })
+        });
+        (result, visits.into_inner())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_cancelled_page_read_fails_and_reads_no_further_page() {
+        let token = crate::cancellation::CancellationToken::new();
+
+        let (result, visits) = read_twelve_pages(&token, || token.cancel());
+
+        assert!(matches!(result, Err(crate::pdf::error::PdfError::Cancelled)));
+        assert_eq!(visits, 4);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_stopped_page_read_keeps_the_pages_read_and_records_the_cut() {
+        let token = crate::cancellation::CancellationToken::new();
+
+        let (result, visits) = read_twelve_pages(&token, || token.request_stop());
+
+        assert_eq!(
+            result.expect("a stop is not an error"),
+            vec![1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(visits, 4);
+        assert!(token.cut_short_by_time_limit());
+        assert_eq!(token.first_unread_page(), None);
+    }
+
     /// Runs in a child process. While the scoped subscriber is the only live dispatcher,
     /// tracing-core resolves a callsite's interest from the registering thread's default alone, so
-    /// a sibling test that first reaches `xberg::pdf::page_read` on a subscriber-less thread
+    /// a sibling test that first reaches `xberg.pdf.page_read` on a subscriber-less thread
     /// caches it as `never` for the whole process and the capture records no page spans.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -4284,14 +4483,14 @@ mod tests {
         let stage_id = stage.id().expect("the stage span is enabled").into_u64();
         let pages = {
             let _entered = stage.enter();
-            super::read_pages(4, Ok).unwrap()
+            super::read_pages(4, None, Ok).unwrap()
         };
 
         assert_eq!(pages, vec![0, 1, 2, 3]);
         let recorded = capture.0.lock().unwrap();
         let page_spans: Vec<_> = recorded
             .iter()
-            .filter(|(name, _)| name == "xberg::pdf::page_read")
+            .filter(|(name, _)| name == "xberg.pdf.page_read")
             .collect();
         assert_eq!(page_spans.len(), 4);
         assert!(page_spans.iter().all(|(_, parent)| *parent == Some(stage_id)));

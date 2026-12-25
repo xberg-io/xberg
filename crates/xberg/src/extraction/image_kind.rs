@@ -3,8 +3,9 @@
 //! This module provides heuristic classification of extracted images and
 //! spatial clustering to identify raster tile fragments that compose a single figure.
 
-use crate::types::{ExtractedImage, ImageKind};
-use std::collections::HashMap;
+use crate::extractors::security::SecurityLimits;
+use crate::types::{BoundingBox, ExtractedImage, ImageKind};
+use std::collections::{BTreeMap, HashMap};
 
 /// Pixel-area below which the small-image rules (Icon / Decoration) trigger.
 /// Tuned for typical icon sizes (16×16 to 64×64).
@@ -24,10 +25,9 @@ const SMALL_CHART_AREA: u64 = 400 * 400;
 const HIGH_ENTROPY_THRESHOLD: f64 = 6.0;
 /// Shannon-entropy threshold below which a small image is classified as Chart.
 const LOW_ENTROPY_THRESHOLD: f64 = 3.0;
-/// Hard cap on the source-image pixel count we are willing to fully decode for
-/// entropy analysis. Beyond this we skip the entropy step rather than risk a
-/// multi-gigabyte decoded allocation.
-const MAX_CLASSIFY_PIXELS: u64 = 64 * 1024 * 1024;
+/// Largest source image decoded for entropy analysis. The result is one confidence-0.65 hint,
+/// so a larger image is not worth a full decode.
+const MAX_CLASSIFY_PIXELS: u64 = 4 * 1024 * 1024;
 
 /// Grouped arguments for [`classify`].
 ///
@@ -60,14 +60,43 @@ pub struct ImageClassifyInput<'a> {
 ///
 /// Uses a rule cascade over already-captured signals: dimensions, aspect ratio,
 /// colorspace, bits-per-component, format, and histogram entropy on a downsampled
-/// 64×64 thumbnail.
+/// 64×64 thumbnail. A missing dimension is read from the image header.
 ///
 /// # Returns
 ///
 /// A tuple of `(ImageKind, confidence)` where confidence is in [0.0, 1.0].
-/// Returns `(Unknown, 0.0)` if bytes cannot be decoded.
+/// Returns `(Unknown, 0.0)` for a zero dimension, or when the dimensions are unknown and no
+/// size-independent rule applies; `(Unknown, 0.50)` when no rule matches a sized image.
 #[cfg_attr(alef, alef(skip))]
 pub fn classify(input: ImageClassifyInput<'_>) -> (ImageKind, f32) {
+    classify_with_limits(input, &SecurityLimits::default())
+}
+
+/// [`classify`] for an image an extractor pulled out of a document, decoding under `limits`.
+// Callers are feature-gated, so a narrow build compiles this with no users. ~keep
+#[allow(dead_code)]
+pub(crate) fn classify_extracted(
+    bytes: &[u8],
+    format: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+    limits: &SecurityLimits,
+) -> (ImageKind, f32) {
+    classify_with_limits(
+        ImageClassifyInput {
+            bytes,
+            format,
+            width,
+            height,
+            colorspace: None,
+            bits_per_component: None,
+            is_mask: false,
+        },
+        limits,
+    )
+}
+
+fn classify_with_limits(input: ImageClassifyInput<'_>, limits: &SecurityLimits) -> (ImageKind, f32) {
     let ImageClassifyInput {
         bytes,
         format,
@@ -81,26 +110,66 @@ pub fn classify(input: ImageClassifyInput<'_>) -> (ImageKind, f32) {
     if is_mask {
         return (ImageKind::Mask, 0.95);
     }
-
-    let w = width.unwrap_or(1);
-    let h = height.unwrap_or(1);
-    let area = (w as u64) * (h as u64);
-    let aspect = if h > 0 { (w as f64) / (h as f64) } else { 1.0 };
-
-    if w == 0 || h == 0 {
+    if width == Some(0) || height == Some(0) {
         return (ImageKind::Unknown, 0.0);
     }
+
+    let Some((w, h)) = width.zip(height).or_else(|| probe_dimensions(bytes, limits)) else {
+        // An area of zero leaves only the rules that do not depend on size. ~keep
+        return classify_by_colorspace_and_format(format, 0, colorspace, bits_per_component)
+            .unwrap_or((ImageKind::Unknown, 0.0));
+    };
+    let area = u64::from(w) * u64::from(h);
+    let aspect = f64::from(w) / f64::from(h);
+
     if let Some(result) = classify_small_image(area, aspect) {
         return result;
     }
     if let Some(result) = classify_by_colorspace_and_format(format, area, colorspace, bits_per_component) {
         return result;
     }
-    if let Some(result) = classify_by_entropy(bytes, w, h, area) {
+    if let Some(result) = classify_by_entropy(bytes, area, limits) {
         return result;
     }
 
     (ImageKind::Unknown, 0.50)
+}
+
+/// The dimensions in the image header, or `None` when there is no header decoder for `bytes`.
+#[cfg(any(
+    all(feature = "pdf", feature = "heuristics"),
+    feature = "ocr",
+    feature = "ocr-wasm",
+    feature = "ocr-pipeline",
+    feature = "image-encode",
+    feature = "qr-codes",
+    feature = "layout-detection",
+    feature = "layout-tract",
+    feature = "auto-rotate",
+    feature = "auto-rotate-tract",
+    feature = "captioning-onnx"
+))]
+fn probe_dimensions(bytes: &[u8], limits: &SecurityLimits) -> Option<(u32, u32)> {
+    crate::extraction::image_decode::probe_standard_image_with_security_limits(bytes, limits)
+        .ok()
+        .map(|(width, height, _)| (width, height))
+}
+
+#[cfg(not(any(
+    all(feature = "pdf", feature = "heuristics"),
+    feature = "ocr",
+    feature = "ocr-wasm",
+    feature = "ocr-pipeline",
+    feature = "image-encode",
+    feature = "qr-codes",
+    feature = "layout-detection",
+    feature = "layout-tract",
+    feature = "auto-rotate",
+    feature = "auto-rotate-tract",
+    feature = "captioning-onnx"
+)))]
+fn probe_dimensions(_bytes: &[u8], _limits: &SecurityLimits) -> Option<(u32, u32)> {
+    None
 }
 
 /// Icon/Decoration rules for small images: a near-square small image is an Icon, and any other
@@ -138,7 +207,7 @@ fn classify_by_colorspace_and_format(
     if colorspace == Some("CMYK") && bits_per_component == Some(8) {
         return Some((ImageKind::Photograph, 0.70));
     }
-    if format == "jpeg" && area > LARGE_JPEG_AREA {
+    if format.eq_ignore_ascii_case("jpeg") && area > LARGE_JPEG_AREA {
         return Some((ImageKind::Photograph, 0.85));
     }
     if format == "flate" && colorspace == Some("Indexed") {
@@ -152,11 +221,11 @@ fn classify_by_colorspace_and_format(
 
 /// Entropy-based fallback: a high-entropy thumbnail reads as a photograph, and a small,
 /// low-entropy one as a chart. Skips images too large to safely decode for the thumbnail.
-fn classify_by_entropy(bytes: &[u8], width: u32, height: u32, area: u64) -> Option<(ImageKind, f32)> {
+fn classify_by_entropy(bytes: &[u8], area: u64, limits: &SecurityLimits) -> Option<(ImageKind, f32)> {
     if area == 0 || area > MAX_CLASSIFY_PIXELS {
         return None;
     }
-    let entropy = compute_entropy_on_thumbnail(bytes, width, height).ok()?;
+    let entropy = compute_entropy_on_thumbnail(bytes, limits).ok()?;
     if entropy > HIGH_ENTROPY_THRESHOLD {
         return Some((ImageKind::Photograph, 0.65));
     }
@@ -203,19 +272,19 @@ fn uf_union(parent: &mut [usize], x: usize, y: usize) {
 ///
 /// Only available when the `image-processing` feature is enabled (via ocr or ocr-wasm).
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
-fn compute_entropy_on_thumbnail(bytes: &[u8], _width: u32, _height: u32) -> Result<f64, String> {
+fn compute_entropy_on_thumbnail(bytes: &[u8], limits: &SecurityLimits) -> Result<f64, String> {
     use image::imageops::FilterType;
 
     const THUMBNAIL_RGB_BYTES: u64 = 64 * 64 * 3;
-    let rgb =
-        crate::extraction::image_decode::decode_standard_rgb8_with_additional_live_bytes_and_default_security_limits(
-            bytes,
-            THUMBNAIL_RGB_BYTES,
-        )
-        .map_err(|error| error.to_string())?;
+    let rgb = crate::extraction::image_decode::decode_standard_rgb8_with_additional_live_bytes_and_security_limits(
+        bytes,
+        limits,
+        THUMBNAIL_RGB_BYTES,
+    )
+    .map_err(|error| error.to_string())?;
     let img = image::DynamicImage::ImageRgb8(rgb);
 
-    let thumb = img.resize_exact(64, 64, FilterType::Lanczos3);
+    let thumb = img.resize_exact(64, 64, FilterType::Nearest);
 
     let rgb = thumb.into_rgb8();
     let pixels = rgb.as_raw();
@@ -239,7 +308,7 @@ fn compute_entropy_on_thumbnail(bytes: &[u8], _width: u32, _height: u32) -> Resu
 
 /// Fallback entropy computation when image crate is unavailable.
 #[cfg(not(any(feature = "ocr", feature = "ocr-wasm")))]
-fn compute_entropy_on_thumbnail(_bytes: &[u8], _width: u32, _height: u32) -> Result<f64, String> {
+fn compute_entropy_on_thumbnail(_bytes: &[u8], _limits: &SecurityLimits) -> Result<f64, String> {
     Err("Image processing not available".to_string())
 }
 
@@ -262,7 +331,8 @@ pub fn cluster_tiles(images: &mut [ExtractedImage]) {
         return;
     }
 
-    let mut by_page: HashMap<Option<u32>, Vec<usize>> = HashMap::new();
+    // Ordered by page, so that cluster ids do not change from run to run. ~keep
+    let mut by_page: BTreeMap<Option<u32>, Vec<usize>> = BTreeMap::new();
     for (idx, img) in images.iter().enumerate() {
         by_page.entry(img.page_number).or_default().push(idx);
     }
@@ -359,6 +429,9 @@ fn narrow_by_median_dimensions(images: &[ExtractedImage], candidates: &[usize]) 
     Some(filtered)
 }
 
+/// How far apart in the image list two tiles without bounding boxes may be.
+const NO_BBOX_INDEX_WINDOW: usize = 3;
+
 /// Whether two candidate images are spatially adjacent enough to belong to the same tile
 /// cluster: within half a tile-side of each other when bounding boxes are known, or within a
 /// small index window when they are not.
@@ -378,24 +451,51 @@ fn should_connect_tiles(img_i: &ExtractedImage, img_j: &ExtractedImage, idx_i: u
         let dist = (dx * dx + dy * dy).sqrt();
         dist <= threshold
     } else {
-        const NO_BBOX_INDEX_WINDOW: i32 = 3;
-        (idx_i as i32 - idx_j as i32).abs() <= NO_BBOX_INDEX_WINDOW
+        idx_i.abs_diff(idx_j) <= NO_BBOX_INDEX_WINDOW
     }
 }
 
-/// Union-find adjacent candidates (pairwise, via [`should_connect_tiles`]) and return the
-/// resulting parent array, indexed by position within `candidates` (not by `images` index).
+/// How many of the next tiles to the right each tile is compared with. It bounds the work on a
+/// page of many images that share one column; a grid connects while a column is shorter.
+const MAX_TILE_COMPARISONS: usize = 256;
+
+/// Union-find adjacent candidates (via [`should_connect_tiles`]) and return the resulting parent
+/// array, indexed by position within `candidates` (not by `images` index). `candidates` is in
+/// ascending `images` index order.
 fn union_find_adjacent_tiles(images: &[ExtractedImage], candidates: &[usize]) -> Vec<usize> {
     let n = candidates.len();
     let mut parent: Vec<usize> = (0..n).collect();
+    let mut connect = |i: usize, j: usize| {
+        let (idx_i, idx_j) = (candidates[i], candidates[j]);
+        if should_connect_tiles(&images[idx_i], &images[idx_j], idx_i, idx_j) {
+            uf_union(&mut parent, i, j);
+        }
+    };
 
-    for (i, idx_i) in candidates.iter().enumerate() {
-        for (j, idx_j) in candidates.iter().enumerate().skip(i + 1) {
-            let img_i = &images[*idx_i];
-            let img_j = &images[*idx_j];
-            if should_connect_tiles(img_i, img_j, *idx_i, *idx_j) {
-                uf_union(&mut parent, i, j);
+    // A pair without two bounding boxes connects only within the index window. ~keep
+    for i in 0..n {
+        for j in i + 1..n {
+            if candidates[j] - candidates[i] > NO_BBOX_INDEX_WINDOW {
+                break;
             }
+            connect(i, j);
+        }
+    }
+
+    // A pair with bounding boxes connects only when close, so sweep them from left to right. ~keep
+    let mut boxed: Vec<(usize, &ExtractedImage, BoundingBox)> = candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &idx)| Some((i, &images[idx], images[idx].bounding_box?)))
+        .collect();
+    boxed.sort_by(|left, right| left.2.x0.total_cmp(&right.2.x0).then(left.2.y0.total_cmp(&right.2.y0)));
+    for (position, &(i, image, bbox)) in boxed.iter().enumerate() {
+        let reach = f64::from(image.width.unwrap_or(0).min(image.height.unwrap_or(0))) / 2.0;
+        for &(j, _, other) in boxed.iter().skip(position + 1).take(MAX_TILE_COMPARISONS) {
+            if other.x0 - bbox.x1 > reach {
+                break;
+            }
+            connect(i, j);
         }
     }
 

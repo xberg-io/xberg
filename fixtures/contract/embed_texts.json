@@ -1,0 +1,42 @@
+{
+	"id": "embed_texts",
+	"description": "Embed two texts with the fast preset, one vector each",
+	"docs": {
+		"topic": "contract",
+		"title": "Embed two texts with the fast preset, one vector each",
+		"description": "Embed two texts with the fast preset, one vector each",
+		"side_effects": "safe"
+	},
+	"tags": [
+		"contract",
+		"embeddings"
+	],
+	"call": "embed_texts",
+	"input": {
+		"texts": [
+			"The cat sat on the mat.",
+			"Quarterly revenue rose."
+		],
+		"config": {
+			"model": {
+				"type": "preset",
+				"name": "fast"
+			}
+		},
+		"role": "document"
+	},
+	"assertions": [
+		{
+			"type": "not_error"
+		},
+		{
+			"type": "count_equals",
+			"value": 2
+		},
+		{
+			"type": "count_equals",
+			"field": "[0]",
+			"value": 384
+		}
+	]
+}

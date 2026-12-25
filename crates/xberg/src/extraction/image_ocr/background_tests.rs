@@ -190,19 +190,17 @@ pub(crate) fn config(backend: &str) -> ExtractionConfig {
 
 /// The text of each picture, the backgrounds in the order they were read, and the images.
 async fn read(backend: ByBackground, pictures: Vec<Vec<u8>>) -> (Vec<String>, Vec<&'static str>, Vec<ExtractedImage>) {
-    let config = config(backend.name);
+    let name = backend.name;
     let backend = Arc::new(backend);
+    let config = config(name).with_plugin_set(crate::plugins::set::PluginSet::with_only_ocr_backend(backend.clone()));
     let images = pictures.into_iter().map(picture).collect();
-    let images = crate::plugins::registry::with_test_ocr_backend(
-        backend.clone(),
-        process_images_with_ocr(
-            images,
-            &config,
-            &Default::default(),
-            &mut Vec::new(),
-            None,
-            &mut WordBoxes::default(),
-        ),
+    let images = process_images_with_ocr(
+        images,
+        &config,
+        &Default::default(),
+        &mut Vec::new(),
+        None,
+        &mut WordBoxes::default(),
     )
     .await
     .expect("embedded-image OCR");
@@ -385,7 +383,7 @@ async fn a_picture_with_one_kind_of_ink_is_read_once() {
 #[tokio::test]
 async fn a_failed_added_read_keeps_the_others_and_stays_out_of_the_cache() {
     let backend = ByBackground::new("added-read-fails-test-backend", LABELS, Answer::Fails, NOTHING);
-    let ((texts, reads, _), cacheable) = cacheability::scope(async {
+    let ((texts, reads, images), cacheable) = cacheability::scope(async {
         let result = read(backend, vec![mixed_ink_png()]).await;
         (result, cacheability::is_cacheable())
     })
@@ -393,6 +391,16 @@ async fn a_failed_added_read_keeps_the_others_and_stays_out_of_the_cache() {
     assert_eq!(texts, ["Detect the signal"]);
     assert_eq!(reads, ["grey", "white", "black"]);
     assert!(!cacheable, "a result with a failed read must not be cached");
+    let warnings: Vec<&str> = images[0]
+        .ocr_result
+        .iter()
+        .flat_map(|read| &read.processing_warnings)
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert_eq!(
+        warnings,
+        ["Optional OCR retry (background) failed (ocr); kept the first read."]
+    );
 }
 
 #[tokio::test]

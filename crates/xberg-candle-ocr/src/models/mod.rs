@@ -18,10 +18,10 @@ pub use paddleocr_vl::{PaddleOcrVlEngine, PaddleOcrVlTask};
 pub mod glm_ocr;
 
 #[cfg(feature = "glm-ocr")]
-pub use glm_ocr::{GlmOcrConfig, GlmOcrEngine, GlmOcrTask};
+pub use glm_ocr::{GlmOcrEngine, GlmOcrTask};
 
 #[cfg(feature = "deepseek-ocr")]
 pub mod deepseek_ocr;
 
 #[cfg(feature = "deepseek-ocr")]
-pub use deepseek_ocr::{DeepseekOCRConfig, DeepseekOCREngine, DeepseekOCRModel};
+pub use deepseek_ocr::DeepseekOCREngine;

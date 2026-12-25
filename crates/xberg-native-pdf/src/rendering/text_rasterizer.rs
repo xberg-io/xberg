@@ -10,11 +10,7 @@
 //! - Uses system fonts as fallback when embedded fonts aren't available
 //! - Renders text using harfrust for shaping and tiny-skia for drawing glyph paths
 
-// TODO(xberg-io/xberg#1567): 4 cyclomatic-complexity and 28 size/complexity findings
-// in this file, currently excluded via the quality-debt baseline in alef.toml. Splitting
-// these needs compiler-in-the-loop verification, not a mechanical pass. Delete this
-// note and the file's baseline entry together once it goes green. Help wanted.
-
+use super::page_renderer::FontSource;
 use super::{create_fill_paint, create_stroke_paint, guarded_fill_path, guarded_stroke_path};
 use crate::content::GraphicsState;
 use crate::content::operators::TextElement;
@@ -312,6 +308,27 @@ fn system_fontdb() -> std::sync::Arc<fontdb::Database> {
         .clone()
 }
 
+/// Whether this process has read the installed fonts.
+#[doc(hidden)]
+pub fn system_fontdb_initialized() -> bool {
+    SYSTEM_FONTDB.get().is_some()
+}
+
+/// The database of [`FontSource::BundledOnly`]. The bundled Latin faces are not in
+/// it: they are reached when a lookup finds nothing.
+fn bundled_fontdb() -> std::sync::Arc<fontdb::Database> {
+    static BUNDLED_FONTDB: std::sync::OnceLock<std::sync::Arc<fontdb::Database>> = std::sync::OnceLock::new();
+    BUNDLED_FONTDB
+        .get_or_init(|| {
+            #[cfg_attr(not(feature = "cjk-render-fallback"), allow(unused_mut))]
+            let mut db = fontdb::Database::new();
+            #[cfg(feature = "cjk-render-fallback")]
+            db.load_font_source(fontdb::Source::Binary(bundled_cjk_bytes()));
+            std::sync::Arc::new(db)
+        })
+        .clone()
+}
+
 /// The bundled Droid Sans Fallback bytes, copied out of the binary once and
 /// shared by the system font database and the render-time CJK fallback face.
 #[cfg(feature = "cjk-render-fallback")]
@@ -479,6 +496,10 @@ fn cached_font_bytes(id: fontdb::ID, db: &fontdb::Database) -> Option<(Arc<Vec<u
     }
 }
 
+/// Whether the face came from the bundled-only database, then its ID and index: fontdb
+/// IDs repeat across databases.
+type FaceKey = (bool, fontdb::ID, u32);
+
 /// Parsed font faces cached by fontdb ID.
 ///
 /// Only owned data lives here: the font bytes, the `harfrust::Font` (an owned,
@@ -533,22 +554,22 @@ impl CachedFace {
     }
 }
 
-static FACE_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<(fontdb::ID, u32), Arc<CachedFace>>>,
-> = std::sync::OnceLock::new();
+static FACE_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<FaceKey, Arc<CachedFace>>>> =
+    std::sync::OnceLock::new();
 
-fn cached_face(id: fontdb::ID, data: Arc<Vec<u8>>, index: u32) -> Option<Arc<CachedFace>> {
+fn cached_face(key: FaceKey, data: Arc<Vec<u8>>) -> Option<Arc<CachedFace>> {
+    let index = key.2;
     let cache = FACE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
     {
         let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.get(&(id, index)) {
+        if let Some(entry) = guard.get(&key) {
             return Some(entry.clone());
         }
     }
     let face = CachedFace::new(data, index)?;
     let arc = Arc::new(face);
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    guard.insert((id, index), arc.clone());
+    guard.insert(key, arc.clone());
     Some(arc)
 }
 
@@ -559,7 +580,11 @@ fn cached_face(id: fontdb::ID, data: Arc<Vec<u8>>, index: u32) -> Option<Arc<Cac
 /// `load_cjk_fallback()`, which iterated 7+ fontdb queries and cloned a
 /// 10–20 MB Noto CJK binary. Now that work is done exactly once.
 #[cfg(not(test))]
-static CJK_FALLBACK: std::sync::OnceLock<Option<(fontdb::ID, Arc<Vec<u8>>, u32)>> = std::sync::OnceLock::new();
+type CjkFallbackCache = std::sync::OnceLock<Option<(fontdb::ID, Arc<Vec<u8>>, u32)>>;
+#[cfg(not(test))]
+static CJK_FALLBACK: CjkFallbackCache = std::sync::OnceLock::new();
+#[cfg(not(test))]
+static BUNDLED_CJK_FALLBACK: CjkFallbackCache = std::sync::OnceLock::new();
 
 fn find_cjk_fallback(db: &fontdb::Database) -> Option<(fontdb::ID, Arc<Vec<u8>>, u32)> {
     let prioritized_variants = [
@@ -606,14 +631,20 @@ fn find_cjk_fallback(db: &fontdb::Database) -> Option<(fontdb::ID, Arc<Vec<u8>>,
 
 /// Tests run in one process against differently populated databases, so the
 /// process-wide cache is bypassed there and each lookup sees its own database. ~keep
-fn get_cjk_fallback_cached(db: &fontdb::Database) -> Option<(fontdb::ID, Arc<Vec<u8>>, u32)> {
+fn get_cjk_fallback_cached(db: &fontdb::Database, bundled_only: bool) -> Option<(fontdb::ID, Arc<Vec<u8>>, u32)> {
     #[cfg(test)]
     {
+        let _ = bundled_only;
         find_cjk_fallback(db)
     }
     #[cfg(not(test))]
     {
-        CJK_FALLBACK
+        let cache = if bundled_only {
+            &BUNDLED_CJK_FALLBACK
+        } else {
+            &CJK_FALLBACK
+        };
+        cache
             .get_or_init(|| find_cjk_fallback(db))
             .as_ref()
             .map(|(id, arc, idx)| (*id, Arc::clone(arc), *idx))
@@ -660,6 +691,8 @@ struct CharAdvance {
 
 /// Rasterizer for PDF text operations.
 pub struct TextRasterizer {
+    /// Keeps this rasterizer's entries apart in the process-wide face caches.
+    bundled_only: bool,
     /// Font database for system font fallback, resolved through `load_fontdb`
     /// on the first lookup ([`Self::font_db`]).
     ///
@@ -801,12 +834,24 @@ impl TextRasterizer {
         Self::with_fontdb_loader(system_fontdb)
     }
 
+    /// Create a rasterizer whose font lookups are limited to `source`.
+    pub(crate) fn for_source(source: FontSource) -> Self {
+        match source {
+            FontSource::SystemThenBundled => Self::new(),
+            FontSource::BundledOnly => Self {
+                bundled_only: true,
+                ..Self::with_fontdb_loader(bundled_fontdb)
+            },
+        }
+    }
+
     /// Construct with a caller-supplied font database. Bypasses the
     /// process-wide cache — useful for tests or callers that need to
     /// pre-populate the database with non-system fonts.
     #[allow(dead_code)]
     pub fn with_fontdb(fontdb: std::sync::Arc<fontdb::Database>) -> Self {
         Self {
+            bundled_only: false,
             fontdb: std::sync::OnceLock::from(fontdb),
             load_fontdb: system_fontdb,
             warned_fonts: Default::default(),
@@ -819,6 +864,7 @@ impl TextRasterizer {
     /// font lookup.
     fn with_fontdb_loader(load_fontdb: fn() -> std::sync::Arc<fontdb::Database>) -> Self {
         Self {
+            bundled_only: false,
             fontdb: std::sync::OnceLock::new(),
             load_fontdb,
             warned_fonts: Default::default(),
@@ -903,7 +949,7 @@ impl TextRasterizer {
         if !self.first_report_for(font_name, reason) {
             return;
         }
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: "xberg_native_pdf::fonts",
             operation = "render_glyph",
             error_code = "glyph_dropped",
@@ -914,7 +960,7 @@ impl TextRasterizer {
     }
 
     fn warn_font_not_found(_pdf_font_name: &str) {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: "xberg_native_pdf::fonts",
             operation = "resolve_font",
             error_code = "font_not_found",
@@ -923,7 +969,7 @@ impl TextRasterizer {
     }
 
     fn warn_invalid_embedded_font(_pdf_font_name: &str) {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: "xberg_native_pdf::fonts",
             operation = "parse_embedded_font",
             error_code = "invalid_font_data",
@@ -933,7 +979,7 @@ impl TextRasterizer {
 
     #[cfg(any(feature = "cjk-render-fallback", test))]
     fn warn_cjk_fallback_unavailable(_pdf_font_name: &str) {
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             target: "xberg_native_pdf::fonts",
             operation = "load_cjk_fallback",
             error_code = "font_unavailable",
@@ -1154,7 +1200,7 @@ impl TextRasterizer {
                 ) {
                     Ok(advance) => return Ok(advance),
                     Err(error) => {
-                        tracing::warn!(
+                        crate::diagnostics::diag_warn!(
                             error_code = error.telemetry_code(),
                             error_offset = ?error.telemetry_offset(),
                             "direct CID/CFF rendering failed; falling back to system font"
@@ -1558,7 +1604,8 @@ impl TextRasterizer {
         // 1. Resolve faces — prefer process-wide cache to avoid re-parsing font tables
         //    on every text segment.  Embedded fonts (font_id == None) are not cached
         //    because they are unique per-PDF and typically only rendered once. ~keep
-        let cached_arc: Option<Arc<CachedFace>> = font_id.and_then(|id| cached_face(id, Arc::clone(&font_data), index));
+        let cached_arc: Option<Arc<CachedFace>> =
+            font_id.and_then(|id| cached_face((self.bundled_only, id, index), Arc::clone(&font_data)));
 
         // `FontRef` and the outline/charmap views are cheap table-directory
         // parses, so they are built here in both branches rather than stored.
@@ -1634,7 +1681,7 @@ impl TextRasterizer {
             &mut buffer,
             harfrust::ShapeOptions::new(),
         ) {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 target: "xberg_native_pdf::fonts",
                 operation = "shape_text",
                 error_code = "shape_rejected",
@@ -1889,8 +1936,8 @@ impl TextRasterizer {
                 // Try to find character in fallback CJK fonts.
                 // get_cjk_fallback_cached() hits a process-wide OnceLock after the
                 // first call — no fontdb queries or font clones on subsequent glyphs. ~keep
-                if let Some((cjk_id, cjk_arc, cjk_index)) = get_cjk_fallback_cached(self.font_db()) {
-                    if let Some(cjk_cached) = cached_face(cjk_id, cjk_arc, cjk_index) {
+                if let Some((cjk_id, cjk_arc, cjk_index)) = get_cjk_fallback_cached(self.font_db(), self.bundled_only) {
+                    if let Some(cjk_cached) = cached_face((self.bundled_only, cjk_id, cjk_index), cjk_arc) {
                         let cjk_face = cjk_cached.outline_face();
                         if let Some(cjk_glyph_id) = cjk_face.glyph_index(char_at_pos) {
                             let mut cjk_pb = PathBuilder::new();
@@ -2733,7 +2780,7 @@ mod tests {
         let mut collecting = false;
 
         for line in source.lines() {
-            if line.contains("tracing::") {
+            if line.contains("tracing::") || line.contains("diagnostics::diag_") {
                 invocation.clear();
                 collecting = true;
             }
@@ -2990,8 +3037,8 @@ mod tests {
         db.load_font_data(evicted_data.to_vec());
         db.load_font_data(kept_data.to_vec());
         let (evicted_id, kept_id) = (face_ids(&db)[0], face_ids(&db)[1]);
-        cached_face(evicted_id, Arc::clone(&evicted_data), 0).expect("face");
-        cached_face(kept_id, Arc::clone(&kept_data), 0).expect("face");
+        cached_face((false, evicted_id, 0), Arc::clone(&evicted_data)).expect("face");
+        cached_face((false, kept_id, 0), Arc::clone(&kept_data)).expect("face");
         drop_faces_over(&[Arc::clone(&evicted_data)]);
         let guard = FACE_CACHE.get().expect("face cache").lock().unwrap();
         assert!(guard.values().all(|face| !Arc::ptr_eq(&face.data, &evicted_data)));

@@ -33,7 +33,7 @@ when chunks are absent.
 pip install llama-index-node-parser-xberg
 ```
 
-Requires `llama-index-core>=0.14.23,<0.15`. This package does not depend on
+Requires `llama-index-core>=0.14.25,<0.15`. This package does not depend on
 `xberg` directly — `xberg` is a dependency of the reader
 (`llama-index-readers-xberg`), which produces the documents this parser splits.
 
@@ -50,7 +50,7 @@ from llama_index.readers.xberg import XbergReader
 
 # Preferred: native semantic chunks with heading path and page span.
 reader = XbergReader(
-    extraction_config=ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200))
+    extraction_config=ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200))
 )
 documents = reader.load_data("report.pdf")
 ```
@@ -77,7 +77,7 @@ from llama_index.readers.xberg import XbergReader
 from llama_index.node_parser.xberg import XbergNodeParser
 
 reader = XbergReader(
-    extraction_config=ExtractionConfig(chunking=ChunkingConfig(max_characters=1000, overlap=200))
+    extraction_config=ExtractionConfig(chunking=ChunkingConfig(max_size=1000, overlap=200))
 )
 documents = reader.load_data("report.pdf")
 

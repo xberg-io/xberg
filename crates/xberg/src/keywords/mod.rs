@@ -53,7 +53,7 @@ use once_cell::sync::OnceCell;
 #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
 use std::sync::Arc;
 
-pub mod config;
+pub use crate::core::config::keywords as config;
 pub mod processor;
 pub mod types;
 
@@ -77,6 +77,9 @@ pub use types::{Keyword, KeywordAlgorithm};
 ///
 /// This is the unified entry point for keyword extraction. The algorithm
 /// used is determined by `config.algorithm`.
+///
+/// Stopwords are those of `config.language`; a `language` of `None` means English, as does
+/// a code with no stopword list.
 ///
 /// # Arguments
 ///
@@ -177,12 +180,17 @@ pub(crate) fn extract_keywords_with_coverage(
         #[cfg(feature = "keywords-yake")]
         KeywordAlgorithm::Yake => yake::extract_keywords_yake(scored, config),
 
+        #[cfg(not(feature = "keywords-yake"))]
+        KeywordAlgorithm::Yake => Err(crate::XbergError::validation(
+            "the `yake` keyword algorithm requires a build with the `keywords-yake` feature",
+        )),
+
         #[cfg(feature = "keywords-rake")]
         KeywordAlgorithm::Rake => rake::extract_keywords_rake(scored, config),
 
-        #[cfg(not(any(feature = "keywords-yake", feature = "keywords-rake")))]
-        _ => Err(crate::XbergError::Other(
-            "No keyword extraction algorithm feature enabled".to_string(),
+        #[cfg(not(feature = "keywords-rake"))]
+        KeywordAlgorithm::Rake => Err(crate::XbergError::validation(
+            "the `rake` keyword algorithm requires a build with the `keywords-rake` feature",
         )),
     };
 
@@ -446,11 +454,32 @@ mod tests {
         configs
     }
 
-    /// RAKE orders equal-score keywords by hash order, so compare by text with no top-N cut.
+    /// Sorted by text, so that only the keywords and their scores are compared.
     #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
     fn by_text(mut keywords: Vec<Keyword>) -> Vec<Keyword> {
         keywords.sort_by(|a, b| a.text.cmp(&b.text));
         keywords
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    #[test]
+    fn should_read_an_unset_language_as_english() {
+        let (text, _) = multi_part_text();
+        for config in budget_configs() {
+            let unset = KeywordConfig {
+                language: None,
+                ..config.clone()
+            };
+            let english = KeywordConfig {
+                language: Some("en".to_string()),
+                ..config
+            };
+
+            assert_eq!(
+                by_text(extract_keywords(&text, &unset).unwrap()),
+                by_text(extract_keywords(&text, &english).unwrap())
+            );
+        }
     }
 
     #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]

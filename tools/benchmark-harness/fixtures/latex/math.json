@@ -6,7 +6,8 @@
 	"metadata": {
 		"description": "LaTeX document with inline math, display math, equation and align environments",
 		"source": "handcrafted",
-		"size_category": "tiny"
+		"size_category": "tiny",
+		"role": "eval"
 	},
 	"ground_truth": {
 		"text_file": "../../../../test_documents/ground_truth/latex/math.txt",

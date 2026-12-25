@@ -47,11 +47,16 @@ pub(crate) use native_auto_route::layer_holds_no_text;
 pub(crate) mod ocr;
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 mod outline_ocr;
+mod page_model;
 mod pages;
 #[cfg(all(feature = "pdf", feature = "pdf-pdfium", not(target_arch = "wasm32")))]
 mod pdfium_engine;
+#[cfg(all(feature = "pdf", feature = "pdf-pdfium", not(target_arch = "wasm32")))]
+pub(crate) use pdfium_engine::probe_binding as probe_pdfium_binding;
+mod policy;
 #[cfg(feature = "layout-detection")]
 pub(crate) mod reading_order;
+mod reconcile;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 mod region_vlm;
 #[cfg(feature = "pdf")]
@@ -60,6 +65,7 @@ mod unmapped_glyphs;
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
+use crate::plugins::extractor::BuiltinExtractor;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 use crate::types::{ExtractionMethod, Metadata};
@@ -72,6 +78,17 @@ use automatic_fallback::{automatic_page_acceptance_supported, with_native_page_a
 use extraction::extract_all_from_native_document;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use mixed_tables::merge_mixed_ocr_tables;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+use page_model::WholePageOcr;
+#[cfg(feature = "pdf")]
+use page_model::{MarkdownLayout, NativeExtraction};
+use policy::OCR_MERGE_POLICY;
+#[cfg(all(test, feature = "liter-llm", feature = "layout-detection"))]
+use reconcile::token_multiset;
+#[cfg(test)]
+use reconcile::{attach_unrepresented_tables, inject_unrepresented_table_elements};
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+use reconcile::{replace_tables_with_ocr_output, select_pdf_document};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn is_khmer_digit(character: char) -> bool {
     ('\u{17e0}'..='\u{17e9}').contains(&character)
@@ -250,6 +267,12 @@ pub(crate) fn accepted_mixed_ocr_coordinate_frames(
         .collect()
 }
 
+/// [`enforce_page_limit_with`], taking the `xberg_native_pdf` count itself.
+#[cfg(all(feature = "pdf", any(test, all(feature = "pdf-pdfium", not(target_arch = "wasm32")))))]
+fn enforce_page_limit(content: &PdfSource<'_>, config: &ExtractionConfig) -> Result<()> {
+    enforce_page_limit_with(content, config, || native_page_count(content, config))
+}
+
 /// Reject a document whose page count exceeds `security_limits.max_pages` before any
 /// per-page work (layout detection, OCR, rendering) begins (#1451).
 ///
@@ -270,13 +293,9 @@ pub(crate) fn accepted_mixed_ocr_coordinate_frames(
 /// A document neither parser can count is rejected when `max_pages` is set: letting it through
 /// would skip the limit for exactly the documents an attacker can shape to defeat the count.
 /// `max_pages` is opt-in (`SecurityLimits` defaults it to `None`, the fast path below).
-#[cfg(feature = "pdf")]
-fn enforce_page_limit(content: &PdfSource<'_>, config: &ExtractionConfig) -> Result<()> {
-    enforce_page_limit_with(content, config, || native_page_count(content, config))
-}
-
-/// [`enforce_page_limit`] with the `xberg_native_pdf` count supplied by a caller that has
-/// already taken it, so the document is not opened a second time to count it again.
+///
+/// `native_count` is supplied by the caller, so one that has already opened the document does
+/// not open it a second time to count it.
 #[cfg(feature = "pdf")]
 fn enforce_page_limit_with(
     content: &[u8],
@@ -288,7 +307,7 @@ fn enforce_page_limit_with(
         return Ok(());
     };
 
-    let Some(page_count) = native_count().or_else(|| lopdf_page_count(content)) else {
+    let Some(page_count) = native_count().or_else(|| lopdf_page_count(content, config)) else {
         return Err(crate::XbergError::validation(format!(
             "cannot count the pages of this PDF to enforce max_pages ({max_pages}); \
              if it is encrypted, set pdf_options.passwords"
@@ -342,11 +361,12 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 
 /// Page count via `xberg_native_pdf`. `None` when it cannot open or count the document,
 /// in which case the caller falls back to [`lopdf_page_count`].
-#[cfg(feature = "pdf")]
+#[cfg(all(feature = "pdf", any(test, all(feature = "pdf-pdfium", not(target_arch = "wasm32")))))]
 fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Option<usize> {
     crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
         content.to_shared(),
         configured_passwords(config),
+        crate::pdf::native::limits::config_native_limits(config),
     )
     .0
 }
@@ -361,33 +381,58 @@ pub(crate) fn configured_passwords(config: &ExtractionConfig) -> &[String] {
         .unwrap_or_default()
 }
 
-/// A native document opened once for a `max_pages` extraction so the page-limit gate and the
-/// main native extraction share one parse instead of parsing the same bytes twice.
+/// The native document of one extraction, parsed before the layout pass so the page-limit gate,
+/// that pass and the native read share one parse. It is shared only while the layout pass runs.
 #[cfg(feature = "pdf")]
 struct PreopenedNativeDocument {
-    result: Result<crate::pdf::native::NativeDocument>,
+    result: Result<(std::sync::Arc<xberg_native_pdf::PdfDocument>, Option<TruncatedPages>)>,
 }
 
-/// Open the document for a `max_pages` extraction, count it with the configured passwords and
-/// enforce the page limit, returning the opened document for the main extraction to consume.
+/// Open the document, apply the page limit of the extraction and also return the page count the
+/// file had before it.
+#[cfg(feature = "pdf")]
+fn open_limited_native_document(
+    content: bytes::Bytes,
+    config: &ExtractionConfig,
+) -> (
+    Option<usize>,
+    Result<(crate::pdf::native::NativeDocument, Option<TruncatedPages>)>,
+) {
+    let (native_count, result) = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
+        content,
+        configured_passwords(config),
+        crate::pdf::native::limits::config_native_limits(config),
+    );
+    let result = result.and_then(|mut document| {
+        let truncated_pages = limit_native_pages(&mut document.doc, pdf_page_limit(config))?;
+        Ok((document, truncated_pages))
+    });
+    (native_count, result)
+}
+
+/// Open the document, count it with the configured passwords and enforce `max_pages`, returning
+/// the count before the page limit and the opened document for the main extraction to consume.
 #[cfg(feature = "pdf")]
 fn open_native_document_with_page_limit(
     content: bytes::Bytes,
     config: &ExtractionConfig,
-) -> Result<PreopenedNativeDocument> {
+) -> Result<(Option<usize>, PreopenedNativeDocument)> {
     let source = PdfSource::Shared(content.clone());
-    let (native_count, result) = crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords_counting(
-        content,
-        configured_passwords(config),
-    );
+    let (native_count, result) = open_limited_native_document(content, config);
     enforce_page_limit_with(&source, config, || native_count)?;
-    Ok(PreopenedNativeDocument { result })
+    let preopened = PreopenedNativeDocument {
+        result: result.map(|(document, truncated_pages)| (std::sync::Arc::new(document.doc), truncated_pages)),
+    };
+    Ok((native_count, preopened))
 }
 
-/// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count.
+/// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count. Each stream
+/// lopdf decodes while loading is bounded as the native engine's are.
 #[cfg(feature = "pdf")]
-fn lopdf_page_count(content: &[u8]) -> Option<usize> {
-    let document = lopdf::Document::load_mem(content).ok()?;
+fn lopdf_page_count(content: &[u8], config: &ExtractionConfig) -> Option<usize> {
+    let limits = crate::pdf::native::limits::config_native_limits(config);
+    let options = lopdf::LoadOptions::with_max_decompressed_size(limits.max_decompressed_size);
+    let document = lopdf::Document::load_mem_with_options(content, options).ok()?;
     // lopdf reads the page tree of an encrypted object-stream document as empty, and a count of
     // zero would pass every `max_pages`. ~keep
     Some(document.get_pages().len()).filter(|&count| count > 0)
@@ -414,7 +459,7 @@ fn extract_outline_and_revision_data(
     let graph = crate::pdf::object_graph::NativeObjectGraph::new(document);
     let outline_entries = crate::pdf::bookmarks::extract_outline_entries(&graph, page_limit);
     let bookmark_uris = crate::pdf::bookmarks::extract_bookmarks_from_entries(&outline_entries);
-    let revisions = crate::pdf::xref_revisions::extract_pdf_xref_revisions(&document.source_bytes, &graph);
+    let revisions = crate::pdf::xref_revisions::extract_pdf_xref_revisions(document.source_bytes(), &graph);
     OutlineAndRevisionData {
         outline_entries,
         bookmark_uris,
@@ -422,9 +467,22 @@ fn extract_outline_and_revision_data(
     }
 }
 
+/// A cancelled extraction fails inside the native engine and the stages above it with their own
+/// errors, or those stages fall back and succeed without the content they could not read. Either
+/// way, report the cancellation.
+#[cfg(feature = "pdf")]
+fn report_cancellation<T>(result: Result<T>, config: &ExtractionConfig) -> Result<T> {
+    ensure_pdf_not_cancelled(config)?;
+    result
+}
+
 #[cfg(feature = "pdf")]
 fn pdf_page_limit(config: &ExtractionConfig) -> Option<usize> {
-    config.cancel_token.as_ref().and_then(|token| token.pdf_page_limit)
+    config
+        .runtime
+        .cancel_token
+        .as_ref()
+        .and_then(|token| token.pdf_page_limit)
 }
 
 /// The passwords and page limit every reopen of the source bytes applies.
@@ -440,7 +498,27 @@ fn pdf_reopen(config: &ExtractionConfig) -> crate::pdf::native::PdfReopen {
             .and_then(|options| options.passwords.clone())
             .unwrap_or_default(),
         page_limit: pdf_page_limit(config),
+        limits: crate::pdf::native::limits::config_native_limits(config),
+        shared: config.runtime.native_document.clone(),
     }
+}
+
+/// A copy of the configuration whose reopens read `document` instead of parsing its bytes again.
+///
+/// `None` without a document, and under settings that change what a page reads as: the probes and
+/// renderers read a document with neither, so each of them keeps a parse of its own.
+#[cfg(all(
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+))]
+fn config_with_shared_document(
+    config: &ExtractionConfig,
+    document: Option<&std::sync::Arc<xberg_native_pdf::PdfDocument>>,
+) -> Option<Box<ExtractionConfig>> {
+    let document = document.filter(|_| !keeps_white_text(config) && !extracts_text_style(config))?;
+    let mut shared = Box::new(config.clone());
+    shared.runtime.native_document = Some(std::sync::Arc::clone(document));
+    Some(shared)
 }
 
 #[cfg(feature = "pdf")]
@@ -478,10 +556,16 @@ fn prefix_warning(limit: usize, total: usize) -> crate::types::ProcessingWarning
 #[cfg(feature = "pdf")]
 struct NativeBlockingOutput {
     source: bytes::Bytes,
+    /// The parsed document, for the reopens that follow the native read.
+    #[cfg(all(
+        feature = "pdf",
+        any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+    ))]
+    shared_document: Option<std::sync::Arc<xberg_native_pdf::PdfDocument>>,
     truncated_pages: Option<TruncatedPages>,
     #[cfg(feature = "tokio-runtime")]
-    may_have_embedded_files: bool,
-    extraction: extraction::PdfExtractionPhaseResult,
+    attachments: crate::pdf::embedded_files::AttachmentSources,
+    extraction: NativeExtraction,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -510,6 +594,7 @@ fn native_text_stopped_by_time_limit(config: &ExtractionConfig) -> bool {
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         config
+            .runtime
             .cancel_token
             .as_ref()
             .is_some_and(crate::cancellation::CancellationToken::cut_short_by_time_limit)
@@ -523,7 +608,7 @@ fn native_text_stopped_by_time_limit(config: &ExtractionConfig) -> bool {
 
 #[cfg(feature = "pdf")]
 fn ensure_pdf_not_cancelled(config: &ExtractionConfig) -> Result<()> {
-    crate::cancellation::check_cancelled(config.cancel_token.as_ref())
+    crate::cancellation::check_cancelled(config.runtime.cancel_token.as_ref())
 }
 
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
@@ -532,11 +617,9 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    #[cfg(all(test, feature = "ocr-pipeline"))]
-    let work = crate::plugins::registry::carry_test_ocr_backend(work);
     tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(work))
         .await
-        .map_err(|error| crate::XbergError::Other(format!("native PDF extraction task failed: {error}")))?
+        .map_err(crate::core::runtime::join_error)?
 }
 
 #[cfg(all(feature = "pdf", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
@@ -576,17 +659,6 @@ enum BlockingThreadOutcome<T> {
     Panicked(Box<dyn std::any::Any + Send + 'static>),
 }
 
-#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn blocking_panic_message(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        (*message).to_string()
-    } else if let Some(message) = payload.downcast_ref::<String>() {
-        message.clone()
-    } else {
-        "unknown panic payload".to_string()
-    }
-}
-
 /// Run blocking PDF work off the async task and stop waiting when `token` cancels or the time
 /// limit ends, instead of holding the timer task until the blocking call returns.
 ///
@@ -608,8 +680,6 @@ where
     check_pdf_blocking_stop(token)?;
     let token = token.cloned();
     let wrapped = crate::core::extractor::cacheability::blocking(work);
-    #[cfg(all(test, feature = "ocr-pipeline"))]
-    let wrapped = crate::plugins::registry::carry_test_ocr_backend(wrapped);
     let worker_token = token.clone();
     let (sender, mut receiver) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
@@ -639,10 +709,9 @@ where
         };
         return match received {
             Ok(BlockingThreadOutcome::Completed(result)) => result,
-            Ok(BlockingThreadOutcome::Panicked(payload)) => Err(crate::XbergError::Other(format!(
-                "native PDF extraction task failed: task panicked with message {:?}",
-                blocking_panic_message(payload.as_ref())
-            ))),
+            Ok(BlockingThreadOutcome::Panicked(payload)) => {
+                Err(crate::core::runtime::contained_task_panic(payload.as_ref()))
+            }
             Err(_) => Err(crate::XbergError::Other(
                 "native PDF blocking task ended without a result".to_string(),
             )),
@@ -731,7 +800,7 @@ async fn load_pdf_source(path: &Path) -> Result<bytes::Bytes> {
         let path = path.to_path_buf();
         tokio::task::spawn_blocking(move || open(&path))
             .await
-            .map_err(|error| crate::XbergError::Other(format!("PDF file read task failed: {error}")))?
+            .map_err(crate::core::runtime::join_error)?
     }
     #[cfg(target_arch = "wasm32")]
     open(path)
@@ -785,7 +854,7 @@ fn may_have_embedded_files(document: &xberg_native_pdf::PdfDocument) -> bool {
         return false;
     };
     // A name tree of only `/Dests` or `/JavaScript` holds no attachment; anything this
-    // parser cannot resolve is left to the lopdf attachment pass.
+    // parser cannot resolve is left to the attachment listing.
     document
         .resolve_object(names)
         .ok()
@@ -828,23 +897,27 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
         preopened_native,
     } = input;
     ensure_pdf_not_cancelled(&config)?;
-    let passwords = config
-        .pdf_options
-        .as_ref()
-        .and_then(|options| options.passwords.as_deref())
-        .unwrap_or(&[]);
-    let mut native_document = match preopened_native {
-        Some(preopened) => preopened.result?,
-        None => crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content, passwords)?,
+    let (mut native_document, truncated_pages) = match preopened_native {
+        Some(preopened) => {
+            let (document, truncated_pages) = preopened.result?;
+            match std::sync::Arc::try_unwrap(document) {
+                Ok(doc) => {
+                    // What the layout pass read is dropped, so the read starts as on a new parse.
+                    doc.release_page_caches();
+                    (crate::pdf::native::NativeDocument { doc }, truncated_pages)
+                }
+                // A layout task that outlived its pass still holds the document.
+                Err(_) => open_limited_native_document(content, &config).1?,
+            }
+        }
+        None => open_limited_native_document(content, &config).1?,
     };
-    let page_limit = pdf_page_limit(&config);
-    let truncated_pages = limit_native_pages(&mut native_document.doc, page_limit)?;
     native_document.doc.set_keep_white_text(keeps_white_text(&config));
     native_document.doc.set_read_styles(extracts_text_style(&config));
     #[cfg(all(test, feature = "tokio-runtime"))]
     {
-        source_mapping_tests::record_opened(&native_document.doc.source_bytes);
-        style_reading_tests::record_read(&native_document.doc.source_bytes, native_document.doc.reads_styles());
+        source_mapping_tests::record_opened(native_document.doc.source_bytes());
+        style_reading_tests::record_read(native_document.doc.source_bytes(), native_document.doc.reads_styles());
     }
     let OutlineAndRevisionData {
         outline_entries,
@@ -852,7 +925,11 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
         revisions: pdf_revisions,
     } = extract_outline_and_revision_data(&native_document.doc, truncated_pages.map(|pages| pages.limit));
     #[cfg(feature = "tokio-runtime")]
-    let may_have_embedded_files = may_have_embedded_files(&native_document.doc);
+    let attachments = if may_have_embedded_files(&native_document.doc) {
+        crate::pdf::embedded_files::collect_embedded_files(&native_document.doc, &config)
+    } else {
+        Default::default()
+    };
     ensure_pdf_not_cancelled(&config)?;
     let diagrams = if wants_dot_output(&config) {
         crate::extraction::diagram::pdf::recover(&mut native_document)
@@ -894,10 +971,16 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
     ensure_pdf_not_cancelled(&config)?;
 
     Ok(NativeBlockingOutput {
-        source: std::mem::take(&mut native_document.doc.source_bytes),
+        source: native_document.doc.source_bytes().clone(),
+        #[cfg(all(
+            feature = "pdf",
+            any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+        ))]
+        shared_document: (!keeps_white_text(&config) && !extracts_text_style(&config))
+            .then(|| std::sync::Arc::new(native_document.doc)),
         truncated_pages,
         #[cfg(feature = "tokio-runtime")]
-        may_have_embedded_files,
+        attachments,
         extraction,
         #[cfg(all(
             feature = "pdf",
@@ -916,6 +999,120 @@ fn extract_native_blocking(input: NativeBlockingInput) -> Result<NativeBlockingO
         #[cfg(feature = "layout-detection")]
         layout_acceleration_override,
     })
+}
+
+/// Opens the document ahead of the layout pass and the native read, so `max_pages` is checked
+/// before any per-page work.
+#[cfg(feature = "pdf")]
+async fn preopen_native_document(
+    content: &PdfSource<'_>,
+    config: &ExtractionConfig,
+) -> Result<(Option<usize>, PreopenedNativeDocument)> {
+    let blocking_content = content.to_shared();
+    let blocking_config = Box::new(config.clone());
+    spawn_pdf_blocking(move || open_native_document_with_page_limit(blocking_content, &blocking_config)).await
+}
+
+/// Runs the layout pass over the Markdown rasters and then the native read, which consumes its hints.
+#[cfg(feature = "pdf")]
+async fn run_native_pass(
+    content: &PdfSource<'_>,
+    config: &ExtractionConfig,
+    #[cfg_attr(not(feature = "layout-detection"), allow(unused_variables))] layout_pages: Option<
+        &crate::core::layout_pages::LayoutPageSelection,
+    >,
+    preopened_native: PreopenedNativeDocument,
+) -> Result<(NativeBlockingOutput, MarkdownLayout)> {
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    let layout_pass_config = config_with_shared_document(
+        config,
+        preopened_native.result.as_ref().ok().map(|(document, _)| document),
+    );
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[allow(unused_mut, unused_variables)]
+    let (
+        mut markdown_layout_images,
+        markdown_layout_results,
+        markdown_layout_hints,
+        mut markdown_layout_detections,
+        markdown_layout_gate_decisions,
+        markdown_layout_warning,
+        mut markdown_layout_acceleration_override,
+        markdown_layout_glyph_drop_warnings,
+        mut markdown_rendered_pages,
+        markdown_degraded_pages,
+    ) = layout_runner::maybe_run_layout_for_markdown_with_pages(
+        content.to_shared(),
+        layout_pass_config.as_deref().unwrap_or(config),
+        layout_pages,
+    )
+    .await;
+    // The native read takes the document back, so no other handle on it may remain.
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    drop(layout_pass_config);
+
+    let blocking_content = content.to_shared();
+    // ~keep Boxed so the ~10 KiB config is not copied with the closure through spawn_blocking's frames.
+    let blocking_config = Box::new(config.clone());
+    #[cfg(feature = "layout-detection")]
+    let region_text_layout = layout_pages
+        .filter(|pages| pages.region_text.is_some() && crate::engine::layout_region_text::capture_allowed(config))
+        .zip(markdown_layout_detections.as_deref())
+        .map(
+            |(selection, detections)| crate::engine::layout_region_text::RegionTextLayout {
+                selection: selection.clone(),
+                detector_classes: detections
+                    .iter()
+                    .map(|page| page.detections.iter().map(|detection| detection.class_name).collect())
+                    .collect(),
+            },
+        );
+    #[cfg_attr(not(feature = "layout-detection"), allow(unused_mut))]
+    let mut native_output = spawn_pdf_blocking(move || {
+        extract_native_blocking(NativeBlockingInput {
+            content: blocking_content,
+            config: *blocking_config,
+            #[cfg(feature = "layout-detection")]
+            layout_images: markdown_layout_images,
+            #[cfg(feature = "layout-detection")]
+            layout_results: markdown_layout_results,
+            #[cfg(feature = "layout-detection")]
+            layout_hints: markdown_layout_hints,
+            #[cfg(feature = "layout-detection")]
+            layout_acceleration_override: markdown_layout_acceleration_override,
+            #[cfg(feature = "layout-detection")]
+            region_text_layout,
+            preopened_native: Some(preopened_native),
+        })
+    })
+    .await?;
+    let layout = MarkdownLayout {
+        #[cfg(feature = "layout-detection")]
+        images: native_output.layout_images.take(),
+        #[cfg(feature = "layout-detection")]
+        hints: native_output.layout_hints.take(),
+        #[cfg(feature = "layout-detection")]
+        acceleration_override: native_output.layout_acceleration_override.take(),
+        #[cfg(feature = "layout-detection")]
+        detections: markdown_layout_detections,
+        #[cfg(feature = "layout-detection")]
+        gate_decisions: markdown_layout_gate_decisions,
+        #[cfg(feature = "layout-detection")]
+        warning: markdown_layout_warning,
+        #[cfg(feature = "layout-detection")]
+        glyph_drop_warnings: markdown_layout_glyph_drop_warnings,
+        #[cfg(feature = "layout-detection")]
+        rendered_pages: markdown_rendered_pages,
+        #[cfg(feature = "layout-detection")]
+        degraded_pages: markdown_degraded_pages,
+        #[cfg(all(
+            feature = "layout-detection",
+            any(feature = "ocr", feature = "ocr-pipeline"),
+            any(feature = "formula-recognition", feature = "liter-llm")
+        ))]
+        native_only: None,
+    };
+    Ok((native_output, layout))
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -1003,9 +1200,6 @@ fn apply_extracted_pdf_metadata(
     metadata.pages = extracted.page_structure;
     metadata.format = Some(crate::types::FormatMetadata::Pdf(extracted.pdf_specific));
 }
-
-const MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE: usize = 20;
-const MIN_STRUCTURED_NATIVE_TOKEN_COVERAGE: f64 = 0.70;
 
 /// Lowercased words of `text` with edge ASCII punctuation trimmed. Tokens with no
 /// alphanumeric character (bullet and dash glyphs) are dropped: a structured list
@@ -1123,7 +1317,7 @@ fn without_math_spans(text: &str) -> String {
 fn structured_native_token_coverage(document: &InternalDocument, native_text: &str) -> Option<f64> {
     let native_text = without_math_spans(native_text);
     let native_tokens = pdf_token_keys(&native_text).collect::<Vec<_>>();
-    if native_tokens.len() < MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE {
+    if native_tokens.len() < OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage {
         return None;
     }
     let native_token_count = native_tokens.len();
@@ -1168,233 +1362,16 @@ fn select_native_pdf_document(
     document.mime_type = mime_type.to_string();
 
     let coverage = structured_native_token_coverage(&document, text);
-    if coverage.is_none_or(|coverage| coverage >= MIN_STRUCTURED_NATIVE_TOKEN_COVERAGE) {
+    if coverage.is_none_or(|coverage| coverage >= OCR_MERGE_POLICY.min_structured_native_token_coverage) {
         return (document, true);
     }
 
     tracing::warn!(
         coverage = coverage.unwrap_or_default(),
-        minimum_coverage = MIN_STRUCTURED_NATIVE_TOKEN_COVERAGE,
+        minimum_coverage = OCR_MERGE_POLICY.min_structured_native_token_coverage,
         "PDF structure omitted substantial native text; using complete native text"
     );
     (flat_pdf_document(text, mime_type, boundaries), false)
-}
-
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-#[allow(clippy::too_many_arguments)]
-fn select_pdf_document(
-    extraction_method: ExtractionMethod,
-    text: &str,
-    mime_type: &str,
-    pre_rendered_doc: Option<InternalDocument>,
-    ocr_internal_doc: Option<InternalDocument>,
-    ocr_results: Option<&ahash::AHashMap<u32, String>>,
-    structured_ocr_pages: Option<&ahash::AHashMap<u32, InternalDocument>>,
-    boundaries: Option<&[crate::types::PageBoundary]>,
-    output_format: &crate::core::config::OutputFormat,
-) -> (InternalDocument, PdfDocumentOrigin, bool) {
-    let (mut doc, origin, structured) = match extraction_method {
-        ExtractionMethod::Native => {
-            let (document, structured) = select_native_pdf_document(text, mime_type, pre_rendered_doc, boundaries);
-            (document, PdfDocumentOrigin::Native, structured)
-        }
-        ExtractionMethod::Mixed => {
-            // A native document with no text layer at all (a fully scanned PDF) makes
-            // `pre_rendered_doc` `None`: `extract_document_structure_from_segments` ran
-            // over zero segments and its caller (`extraction.rs`) collapses an empty
-            // result to `None` rather than an empty `InternalDocument`. That used to fall
-            // straight through to `flat_pdf_document`, which only ever emits `Paragraph`
-            // elements from `text` -- discarding every heading/list-item the document-global
-            // OCR heuristic (`ocr::heuristically_restructured_ocr_pages`) recovered into
-            // `structured_ocr_pages`, because nothing here ever looked at that map. `text`
-            // has already had the OCR replacements applied (see `apply_ocr_page_replacements`
-            // upstream) so `flat_pdf_document` still seeds the right per-page paragraphs for
-            // every page, OCR'd or not; the merge below then replaces the OCR'd pages'
-            // flattened paragraphs with their structured elements, exactly like the
-            // `Some(pre_rendered_doc)` branch already does for a native document.
-            //
-            // Gated on `output_format != Plain`: `render_plain` renders straight off
-            // `doc.elements`, so merging in `structured_ocr_pages` (paragraph-segmented
-            // per-page OCR documents, not the raw line-broken text `flat_pdf_document`
-            // splits on) would change Plain-format bytes for a document that previously
-            // never took this branch's merge path. Plain output for this `None` case
-            // must stay exactly what `flat_pdf_document(text, ..)` alone produced before
-            // this fix.
-            let had_native_document = pre_rendered_doc.is_some();
-            let mut doc = pre_rendered_doc.unwrap_or_else(|| flat_pdf_document(text, mime_type, boundaries));
-            let should_merge = had_native_document || *output_format != crate::core::config::OutputFormat::Plain;
-            let merged_ocr_content = if should_merge && let Some(results) = ocr_results {
-                if let Some(structured_pages) = structured_ocr_pages {
-                    ocr::merge_structured_ocr_pages_into_internal_document(&mut doc, results, structured_pages);
-                } else {
-                    ocr::merge_ocr_pages_into_internal_document(&mut doc, results);
-                }
-                true
-            } else {
-                false
-            };
-            (doc, PdfDocumentOrigin::Mixed, had_native_document || merged_ocr_content)
-        }
-        ExtractionMethod::Ocr => match ocr_internal_doc {
-            Some(doc) => (doc, PdfDocumentOrigin::Ocr, true),
-            None => (
-                flat_pdf_document(text, mime_type, boundaries),
-                PdfDocumentOrigin::Ocr,
-                false,
-            ),
-        },
-    };
-    if extraction_method == ExtractionMethod::Mixed
-        && let (Some(replacements), Some(pages)) = (ocr_results, structured_ocr_pages)
-    {
-        // Plain output can skip structural merging but still owns the accepted pages' diagnostics. ~keep
-        ocr::merge_source_strip_frames(&mut doc, replacements, pages);
-        ocr::merge_page_segmentation_modes(&mut doc, replacements, pages);
-    }
-    doc.mime_type = mime_type.to_string();
-    (doc, origin, structured)
-}
-
-fn attach_unrepresented_tables(doc: &mut InternalDocument, tables: Vec<crate::types::Table>) {
-    if doc.tables.is_empty() {
-        for table in tables {
-            doc.push_table(table);
-        }
-    }
-}
-
-/// Share of a table's cell tokens that must already be in the element stream
-/// before the table counts as represented; also the share of a table's or a
-/// paragraph's tokens a VLM region answer must carry to replace it.
-const MIN_TABLE_TOKEN_REPRESENTATION: f64 = 0.90;
-/// Cell-token count below which the containment check abstains: on a handful of
-/// tokens an incidental overlap with unrelated prose is likely, and injecting a
-/// duplicate is cheaper than dropping a real table.
-const MIN_TABLE_TOKENS_FOR_CONTAINMENT: usize = 8;
-
-/// Tokens of `texts`, as a consumable multiset.
-fn token_multiset<'a>(texts: impl IntoIterator<Item = &'a str>) -> ahash::AHashMap<String, usize> {
-    let mut represented = ahash::AHashMap::<String, usize>::new();
-    for text in texts {
-        for token in normalized_pdf_tokens(text) {
-            *represented.entry(token).or_default() += 1;
-        }
-    }
-    represented
-}
-
-/// Tokens the element stream already renders, as a consumable multiset.
-fn element_token_multiset(doc: &InternalDocument) -> ahash::AHashMap<String, usize> {
-    token_multiset(doc.elements.iter().map(|element| element.text.as_str()))
-}
-
-/// Whether `table`'s cell text is already carried by the element stream.
-///
-/// Compares on `normalized_pdf_tokens`, so whitespace, line wrapping and edge
-/// punctuation do not matter — a table reconstructed from prose lines that are
-/// still in the stream verbatim reads as represented. Accounting is multiset
-/// based like [`structured_native_token_coverage`]: each text occurrence backs at
-/// most one cell occurrence, and the occurrences are consumed only when the table
-/// is judged represented, so one table cannot mask the next.
-///
-/// Both bailouts err toward returning `false` (inject), because a duplicated
-/// table costs precision while a dropped one costs content.
-fn table_is_represented(table: &crate::types::Table, represented: &mut ahash::AHashMap<String, usize>) -> bool {
-    let tokens = token_multiset(table.cells.iter().flatten().map(String::as_str));
-    if tokens.values().sum::<usize>() < MIN_TABLE_TOKENS_FOR_CONTAINMENT {
-        return false;
-    }
-    take_if_represented(tokens, represented)
-}
-
-/// Takes `tokens` out of `pool` when the pool holds at least `MIN_TABLE_TOKEN_REPRESENTATION` of them, so
-/// two texts cannot claim the same tokens. Without verifiable tokens, preserve the original content. ~keep
-fn take_if_represented(tokens: ahash::AHashMap<String, usize>, pool: &mut ahash::AHashMap<String, usize>) -> bool {
-    let total: usize = tokens.values().sum();
-    if total == 0 {
-        return false;
-    }
-    let matched: usize = tokens
-        .iter()
-        .map(|(token, count)| (*count).min(pool.get(token).copied().unwrap_or_default()))
-        .sum();
-    if (matched as f64 / total as f64) < MIN_TABLE_TOKEN_REPRESENTATION {
-        return false;
-    }
-    for (token, count) in tokens {
-        if let Some(remaining) = pool.get_mut(&token) {
-            *remaining = remaining.saturating_sub(count);
-        }
-    }
-    true
-}
-
-fn inject_unrepresented_table_elements(doc: &mut InternalDocument, allow_injection: bool) {
-    if !allow_injection
-        || doc
-            .elements
-            .iter()
-            .any(|element| matches!(element.kind, ElementKind::Table { .. }))
-    {
-        return;
-    }
-
-    // The `Table`-element guard above only ever fires on the structured path;
-    // `flat_pdf_document` builds nothing but `Paragraph`s, so on the flat path
-    // every detected table was injected on top of native text that already
-    // contained the words it was reconstructed from — the same content rendered
-    // twice (pdfa_031). Inject only the tables whose cells are genuinely absent. ~keep
-    let mut represented = element_token_multiset(doc);
-    let unrepresented = (0..doc.tables.len() as u32)
-        .filter(|table_index| !table_is_represented(&doc.tables[*table_index as usize], &mut represented))
-        .collect::<Vec<_>>();
-    for table_index in unrepresented {
-        doc.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0));
-    }
-}
-
-/// Surface filled AcroForm/XFA field values in rendered content (issue #64).
-///
-/// `doc.form_fields` already reaches the typed `ExtractedDocument.form_fields`
-/// API, but nothing renders it into `content`. For the plain-text path this is
-/// usually harmless: `native::text`'s `append_missing_widget_values` already
-/// splices Widget `/V` values into the flat native text before it is chopped
-/// into `Paragraph` elements. But the *structured* path (Markdown/HTML/Djot,
-/// built from `pdf::native::hierarchy`'s span segments) never sees that
-/// splice — a filled, non-flattened form renders with none of its entered
-/// values.
-///
-/// Follows `inject_unrepresented_table_elements`'s pattern: push one
-/// `ElementKind::Paragraph` per field that has a non-empty value and isn't
-/// already present verbatim somewhere in the document (the containment check
-/// is what keeps the plain-text path, which already has the value, from
-/// getting a duplicate).
-fn inject_unrepresented_form_field_elements(
-    doc: &mut InternalDocument,
-    form_fields: &[crate::types::PdfFormField],
-    hidden_form_fields: &std::collections::HashSet<usize>,
-) {
-    for (index, field) in form_fields.iter().enumerate() {
-        if hidden_form_fields.contains(&index) {
-            continue;
-        }
-        let Some(value) = field.value.as_ref().filter(|v| !v.is_empty()) else {
-            continue;
-        };
-        if doc.elements.iter().any(|element| element.text.contains(value.as_str())) {
-            continue;
-        }
-        let display_name = if field.full_name.is_empty() {
-            field.name.as_str()
-        } else {
-            field.full_name.as_str()
-        };
-        doc.push_element(InternalElement::text(
-            ElementKind::Paragraph,
-            format!("{display_name}: {value}"),
-            0,
-        ));
-    }
 }
 
 /// A page the extraction time limit left unread is neither blank nor not blank, as on the native
@@ -1539,7 +1516,7 @@ fn record_implausible_text_pages(
 fn scanned_page_quality_gate_enabled(config: &ExtractionConfig) -> bool {
     config
         .ocr_scanned_page_quality_gate
-        .map(|on| on && (config.ocr.is_some() || automatic_ocr_backend_is_registered()))
+        .map(|on| on && (config.ocr.is_some() || automatic_ocr_backend_is_registered(config.plugins())))
         .unwrap_or(config.ocr.is_some())
 }
 
@@ -1569,9 +1546,10 @@ fn native_text_holds_no_content(native_text: &str) -> bool {
 fn near_empty_ocr_fallback_applies(config: &ExtractionConfig, native_text: &str) -> bool {
     match config.ocr_near_empty_fallback {
         Some(false) => false,
-        Some(true) => config.ocr.is_some() || automatic_ocr_backend_is_registered(),
+        Some(true) => config.ocr.is_some() || automatic_ocr_backend_is_registered(config.plugins()),
         None => {
-            config.ocr.is_some() || (native_text_holds_no_content(native_text) && automatic_ocr_backend_is_registered())
+            config.ocr.is_some()
+                || (native_text_holds_no_content(native_text) && automatic_ocr_backend_is_registered(config.plugins()))
         }
     }
 }
@@ -1628,16 +1606,6 @@ fn scanned_pages_to_ocr(
     if pages.is_empty() { None } else { Some(pages) }
 }
 use pages::{assign_hierarchy_to_pages, assign_tables_and_images_to_pages, reconcile_native_page_tables};
-
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn replace_tables_with_ocr_output(tables: &mut Vec<crate::types::Table>, mut ocr_tables: Vec<crate::types::Table>) {
-    if ocr_tables.is_empty() {
-        return;
-    }
-
-    ocr_tables.sort_by_key(|table| table.page_number);
-    *tables = ocr_tables;
-}
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 fn prepare_ocr_layout_inputs(
@@ -1724,7 +1692,7 @@ fn markdown_layout_reusable_for_ocr(
 
 /// Whether a page's markdown layout raster and detections may still feed the native path when
 /// OCR cannot reuse them: a rotated page's detections are in display space, but formula
-/// recognition maps them against the MediaBox (`pdf_page_sizes_pt`). Its layout hints are in the
+/// recognition maps them against the MediaBox (`page_box_pt`). Its layout hints are in the
 /// displayed frame too (`displayed_page_dimensions`), so region VLM would match a region against
 /// native text in the unrotated one.
 #[cfg(all(
@@ -1773,24 +1741,6 @@ fn config_with_layout_acceleration_override(
     std::borrow::Cow::Owned(effective)
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-type WholePageOcrOutput = (
-    String,
-    Vec<crate::types::Table>,
-    Vec<crate::types::OcrElement>,
-    Option<crate::types::internal::InternalDocument>,
-    Vec<crate::types::LlmUsage>,
-    Vec<String>,
-    Option<Vec<crate::types::ExtractedImage>>,
-    Vec<crate::types::Formula>,
-    ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
-    ahash::AHashMap<u32, crate::types::page::PageOcrConfidence>,
-    OcrLayoutGateDecisions,
-    Option<crate::types::ProcessingWarning>,
-    Vec<crate::types::ProcessingWarning>,
-    bool,
-);
-
 #[cfg(all(test, paddle_ocr, feature = "ocr"))]
 async fn run_ocr_with_layout(
     content: &bytes::Bytes,
@@ -1802,7 +1752,7 @@ async fn run_ocr_with_layout(
     #[cfg(feature = "layout-detection")] precomputed_layout_acceleration_override: Option<
         crate::core::config::acceleration::AccelerationConfig,
     >,
-) -> ocr::OcrRunResult<WholePageOcrOutput> {
+) -> ocr::OcrRunResult<WholePageOcr> {
     run_ocr_with_layout_pages(
         content,
         config,
@@ -1847,7 +1797,7 @@ async fn run_ocr_with_layout_pages(
     #[cfg(feature = "layout-detection")] precomputed_layout_acceleration_override: Option<
         crate::core::config::acceleration::AccelerationConfig,
     >,
-) -> ocr::OcrRunResult<WholePageOcrOutput> {
+) -> ocr::OcrRunResult<WholePageOcr> {
     let PageOcrLayoutContext {
         pages: layout_pages,
         hints: page_ocr_hints,
@@ -1881,7 +1831,7 @@ async fn run_ocr_with_layout_pages(
     #[cfg(all(feature = "pdf", feature = "layout-detection"))]
     let owned_layout = if precomputed_layout_detections.is_none() || precomputed_layout_images.is_none() {
         if let Some(layout_config) = config.resolved_layout_config() {
-            let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+            let thread_budget = config.thread_budget();
             let default_security_limits = crate::extractors::security::SecurityLimits::default();
             let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
             match layout_runner::run_layout_for_ocr_with_pages(
@@ -1892,7 +1842,7 @@ async fn run_ocr_with_layout_pages(
                 config.images.as_ref(),
                 layout_pages,
                 pdf_reopen(config),
-                config.cancel_token.as_ref(),
+                config.runtime.cancel_token.as_ref(),
             )
             .await
             {
@@ -2028,8 +1978,9 @@ async fn run_ocr_with_layout_pages(
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
+    // ~keep Names, not capabilities: the synthesized pipeline exists only for the built-in Tesseract.
     if ocr::uses_default_ocr_pipeline(ocr_config)
-        && ocr_config.backend == "tesseract"
+        && crate::plugins::registry::backend_is(&ocr_config.backend, crate::plugins::registry::TESSERACT)
         && ocr_images_absent
         && let Some(pipeline) = ocr_config.effective_pipeline()
     {
@@ -2068,7 +2019,9 @@ async fn run_ocr_with_layout_pages(
         // it here as one document lets a good page's score hide a bad page, so use the same
         // page-local runner as selected-page OCR. Explicit pipelines retain their configured
         // document scope because their stages may intentionally process the document. ~keep
-        if ocr::uses_default_ocr_pipeline(ocr_config) && ocr_config.backend == "tesseract" {
+        if ocr::uses_default_ocr_pipeline(ocr_config)
+            && crate::plugins::registry::backend_is(&ocr_config.backend, crate::plugins::registry::TESSERACT)
+        {
             let (text, tables, elements, document, usage, page_texts, rasters, formulas, preprocessing, confidence) =
                 Box::pin(ocr::extract_full_document_ocr_pipeline_per_page(
                     content,
@@ -2080,32 +2033,38 @@ async fn run_ocr_with_layout_pages(
                 ))
                 .await?;
             #[cfg(feature = "formula-recognition")]
-            let (mut document, mut formulas) = (document, formulas);
+            let (mut document, mut formulas, mut usage) = (document, formulas, usage);
             #[cfg(feature = "formula-recognition")]
             if let (Some((images, detections)), Some(context)) =
                 (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
             {
-                let warnings =
-                    recognize_pdf_formula_regions(document.as_mut(), &mut formulas, images, detections, &context)
-                        .await?;
+                let warnings = recognize_pdf_formula_regions(
+                    document.as_mut(),
+                    &mut formulas,
+                    images,
+                    detections,
+                    &context,
+                    &mut usage,
+                )
+                .await?;
                 crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
             }
-            return Ok((
+            return Ok(WholePageOcr {
                 text,
                 tables,
                 elements,
                 document,
-                usage,
+                llm_usage: usage,
                 page_texts,
-                rasters,
+                page_rasters: rasters,
                 formulas,
-                preprocessing,
-                confidence,
-                ocr_layout_gate_decisions,
+                preprocessing_by_page: preprocessing,
+                confidence_by_page: confidence,
+                layout_gate_audit: ocr_layout_gate_decisions,
                 layout_warning,
-                layout_glyph_drop_warnings,
-                false,
-            ));
+                layout_render_warnings: layout_glyph_drop_warnings,
+                discarded_visible_native_page: false,
+            });
         }
 
         let (
@@ -2146,7 +2105,7 @@ async fn run_ocr_with_layout_pages(
             );
         }
         #[cfg(feature = "formula-recognition")]
-        let (mut pipeline_doc, mut pipeline_formulas) = (pipeline_doc, pipeline_formulas);
+        let (mut pipeline_doc, mut pipeline_formulas, mut llm_usage) = (pipeline_doc, pipeline_formulas, llm_usage);
         #[cfg(feature = "formula-recognition")]
         if let (Some((images, detections)), Some(context)) =
             (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
@@ -2157,26 +2116,27 @@ async fn run_ocr_with_layout_pages(
                 images,
                 detections,
                 &context,
+                &mut llm_usage,
             )
             .await?;
             crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
         }
-        return Ok((
+        return Ok(WholePageOcr {
             text,
-            ocr_tables,
-            ocr_elements,
-            pipeline_doc,
+            tables: ocr_tables,
+            elements: ocr_elements,
+            document: pipeline_doc,
             llm_usage,
-            ocr_pts,
-            pipeline_rasters,
-            pipeline_formulas,
-            preprocessing,
-            pipeline_ocr_confidence,
-            ocr_layout_gate_decisions,
+            page_texts: ocr_pts,
+            page_rasters: pipeline_rasters,
+            formulas: pipeline_formulas,
+            preprocessing_by_page: preprocessing,
+            confidence_by_page: pipeline_ocr_confidence,
+            layout_gate_audit: ocr_layout_gate_decisions,
             layout_warning,
-            layout_glyph_drop_warnings,
-            false,
-        ));
+            layout_render_warnings: layout_glyph_drop_warnings,
+            discarded_visible_native_page: false,
+        });
     }
 
     let (
@@ -2242,31 +2202,38 @@ async fn run_ocr_with_layout_pages(
         );
     }
     #[cfg(feature = "formula-recognition")]
-    let (mut ocr_doc, mut formulas) = (ocr_doc, formulas);
+    let (mut ocr_doc, mut formulas, mut llm_usage) = (ocr_doc, formulas, llm_usage);
     #[cfg(feature = "formula-recognition")]
     if let (Some((images, detections)), Some(context)) =
         (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
     {
-        let warnings =
-            recognize_pdf_formula_regions(ocr_doc.as_mut(), &mut formulas, images, detections, &context).await?;
+        let warnings = recognize_pdf_formula_regions(
+            ocr_doc.as_mut(),
+            &mut formulas,
+            images,
+            detections,
+            &context,
+            &mut llm_usage,
+        )
+        .await?;
         crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
     }
-    Ok((
+    Ok(WholePageOcr {
         text,
-        ocr_tables,
-        ocr_elements,
-        ocr_doc,
+        tables: ocr_tables,
+        elements: ocr_elements,
+        document: ocr_doc,
         llm_usage,
-        ocr_pts,
-        ocr_rasters,
+        page_texts: ocr_pts,
+        page_rasters: ocr_rasters,
         formulas,
-        preprocessing,
-        ocr_confidence,
-        ocr_layout_gate_decisions,
+        preprocessing_by_page: preprocessing,
+        confidence_by_page: ocr_confidence,
+        layout_gate_audit: ocr_layout_gate_decisions,
         layout_warning,
-        layout_glyph_drop_warnings,
+        layout_render_warnings: layout_glyph_drop_warnings,
         discarded_visible_native_page,
-    ))
+    })
 }
 
 /// The formula detections of one page, sorted by raw `y1` then `x1`.
@@ -2511,30 +2478,40 @@ fn formula_synthesis_allowed(has_region_geometry: bool, formula_slot_count: usiz
     has_region_geometry || (formula_slot_count == 0 && element_slot_count == 0)
 }
 
-/// Per-page MediaBox sizes in points, for mapping detection bboxes into PDF
-/// point space. `None` when the document cannot be opened (for example an
-/// encrypted PDF); synthesized formulas then keep pixel coordinates, the
-/// documented fallback for pages whose geometry is unavailable.
+/// A page's MediaBox as its lower-left corner and its `(width, height)`, in points.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+type PageBoxPts = ((f32, f32), (f32, f32));
+
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn page_box_pt(doc: &xberg_native_pdf::PdfDocument, page_index: usize) -> PageBoxPts {
+    let origin = doc
+        .get_page_media_box(page_index)
+        .map_or((0.0, 0.0), |(llx, lly, urx, ury)| (llx.min(urx), lly.min(ury)));
+    (origin, crate::pdf::render::get_page_dimensions_pt(doc, page_index))
+}
+
+/// Per-page MediaBoxes, for mapping detection bboxes into PDF user space. `None`
+/// when the document cannot be opened (for example an encrypted PDF);
+/// synthesized formulas then keep pixel coordinates, the documented fallback for
+/// pages whose geometry is unavailable.
 ///
 /// The page rasters reaching formula recognition are MediaBox-oriented: OCR
 /// rasters are normalized, and a rotated page's markdown raster is replaced by
 /// a placeholder with no detections (`markdown_layout_page_usable_for_native`).
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-fn pdf_page_sizes_pt(
+fn pdf_page_boxes_pt(
     content: &bytes::Bytes,
     reopen: &crate::pdf::native::PdfReopen,
     page_count: usize,
-) -> Option<Vec<(f32, f32)>> {
+) -> Option<Vec<PageBoxPts>> {
     let reopen = crate::pdf::native::PdfReopen {
         passwords: reopen.passwords.clone(),
         page_limit: Some(page_count),
+        limits: reopen.limits.clone(),
+        shared: reopen.shared.clone(),
     };
-    let doc = reopen.open(content.clone()).ok()?;
-    Some(
-        (0..page_count)
-            .map(|index| crate::pdf::render::get_page_dimensions_pt(&doc, index))
-            .collect(),
-    )
+    let doc = reopen.open_shared(content).ok()?;
+    Some((0..page_count).map(|index| page_box_pt(&doc, index)).collect())
 }
 
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
@@ -2633,7 +2610,7 @@ impl<'a> FormulaContext<'a> {
             vlm,
             content,
             reopen: pdf_reopen(config),
-            cancel_token: config.cancel_token.clone(),
+            cancel_token: config.runtime.cancel_token.clone(),
         })
     }
 
@@ -2651,14 +2628,16 @@ impl<'a> FormulaContext<'a> {
 /// [`assign_formula_slots`] for the rule). Recognized LaTeX replaces the
 /// text of paired slots. A region paired with nothing — for example on a
 /// scanned page whose OCR backend emits plain text only — becomes a new
-/// formula with its bbox in PDF points. Failures keep the existing text.
+/// formula with its bbox in PDF points. Failures keep the existing text. The usage of
+/// `formula_model: vlm` requests is appended to `llm_usage`.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 async fn recognize_pdf_formula_regions(
-    ocr_doc: Option<&mut crate::types::internal::InternalDocument>,
+    mut ocr_doc: Option<&mut crate::types::internal::InternalDocument>,
     formulas: &mut Vec<crate::types::Formula>,
     images: &[impl AsPageRgb],
     detections: &[crate::layout::DetectionResult],
     context: &FormulaContext<'_>,
+    llm_usage: &mut Vec<crate::types::LlmUsage>,
 ) -> Result<Vec<crate::types::ProcessingWarning>> {
     let pages = images
         .iter()
@@ -2675,7 +2654,50 @@ async fn recognize_pdf_formula_regions(
         page_count: images.len(),
         pages,
     };
-    recognize_pdf_formula_page_inputs(ocr_doc, formulas, &inputs, context).await
+    // An OCR document's element boxes start at the MediaBox corner until `reconcile` moves them, while
+    // the regions and formulas are in user space, so the boxes move there for the pairing and back. ~keep
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    let mut offsets = media_box_origins(context, detections);
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if let Some(doc) = ocr_doc.as_deref_mut() {
+        reconcile::ocr_frame::translate_ocr_boxes(doc, &offsets);
+    }
+    let warnings =
+        recognize_pdf_formula_page_inputs(ocr_doc.as_deref_mut(), formulas, &inputs, context, llm_usage).await?;
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    if let Some(doc) = ocr_doc {
+        for offset in offsets.values_mut() {
+            *offset = (-offset.0, -offset.1);
+        }
+        reconcile::ocr_frame::translate_ocr_boxes(doc, &offsets);
+    }
+    Ok(warnings)
+}
+
+/// The MediaBox corners that are not at the origin, by one-indexed page. Empty, without reading the
+/// document, when no page has a formula region.
+#[cfg(all(
+    feature = "formula-recognition",
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+fn media_box_origins(
+    context: &FormulaContext<'_>,
+    detections: &[crate::layout::DetectionResult],
+) -> ahash::AHashMap<u32, (f64, f64)> {
+    if detections
+        .iter()
+        .all(|detection| formula_regions_in_reading_order(detection).is_empty())
+    {
+        return Default::default();
+    }
+    pdf_page_boxes_pt(context.content, &context.reopen, detections.len())
+        .into_iter()
+        .flatten()
+        .zip(1_u32..)
+        .filter(|&(((x, y), _), _)| x != 0.0 || y != 0.0)
+        .map(|(((x, y), _), page)| (page, (f64::from(x), f64::from(y))))
+        .collect()
 }
 
 /// Plans every page's regions, recognizes them all, then splices each page's answers. A formula
@@ -2688,6 +2710,7 @@ async fn recognize_pdf_formula_page_inputs(
     formulas: &mut Vec<crate::types::Formula>,
     inputs: &FormulaPageInputs<'_>,
     context: &FormulaContext<'_>,
+    llm_usage: &mut Vec<crate::types::LlmUsage>,
 ) -> Result<Vec<crate::types::ProcessingWarning>> {
     if context.model.is_none() {
         if context.layout.formula_model == Some(crate::core::config::layout::FormulaModel::Vlm) {
@@ -2696,7 +2719,7 @@ async fn recognize_pdf_formula_page_inputs(
         return Ok(Vec::new());
     }
     let plans = FormulaPlanner::new(ocr_doc.as_deref(), formulas.as_slice(), context, inputs.page_count).plan(inputs);
-    let mut answers = recognize_formula_jobs(&plans, context).await?.into_iter();
+    let mut answers = recognize_formula_jobs(&plans, context, llm_usage).await?.into_iter();
     let mut splice = FormulaSplice {
         demote_unanswered: context.reads_with_vlm(),
         ..FormulaSplice::default()
@@ -2764,9 +2787,9 @@ struct FormulaPlanner<'d> {
     formulas: &'d [crate::types::Formula],
     context: &'d FormulaContext<'d>,
     page_count: usize,
-    /// Page MediaBox sizes, parsed once on first need (geometric pairing or a
+    /// Page MediaBoxes, parsed once on first need (geometric pairing or a
     /// synthesized bbox); fully positional pages never pay for the parse.
-    page_sizes_pt: Option<Option<Vec<(f32, f32)>>>,
+    page_boxes_pt: Option<Option<Vec<PageBoxPts>>>,
     /// Under `formula_model: vlm`, each page's non-empty elements with their boxes, corners ordered.
     page_texts: Vec<Vec<(crate::types::BoundingBox, &'d str)>>,
 }
@@ -2805,7 +2828,7 @@ impl<'d> FormulaPlanner<'d> {
             formulas,
             context,
             page_count,
-            page_sizes_pt: None,
+            page_boxes_pt: None,
             page_texts,
         }
     }
@@ -2830,12 +2853,12 @@ impl<'d> FormulaPlanner<'d> {
             .collect()
     }
 
-    fn page_size(&mut self, page_idx: usize) -> Option<(f32, f32)> {
+    fn page_box(&mut self, page_idx: usize) -> Option<PageBoxPts> {
         let (content, reopen, page_count) = (self.context.content, &self.context.reopen, self.page_count);
-        self.page_sizes_pt
-            .get_or_insert_with(|| pdf_page_sizes_pt(content, reopen, page_count))
+        self.page_boxes_pt
+            .get_or_insert_with(|| pdf_page_boxes_pt(content, reopen, page_count))
             .as_ref()
-            .and_then(|sizes| sizes.get(page_idx).copied())
+            .and_then(|boxes| boxes.get(page_idx).copied())
     }
 
     fn plan_page<'a>(&mut self, input: &FormulaPageInput<'a>, elements: Vec<usize>) -> Option<FormulaPagePlan<'a>> {
@@ -2861,15 +2884,15 @@ impl<'d> FormulaPlanner<'d> {
         let (width, height) = input.image.page_dimensions();
         let counts_differ = formula_boxes.len() != regions.len() || element_boxes.len() != regions.len();
         // The VLM answer check needs the regions in points to find their text layer.
-        let page_size = if counts_differ
+        let page_box = if counts_differ
             || self.context.reads_with_vlm()
             || formula_boxes.iter().chain(&element_boxes).any(Option::is_some)
         {
-            self.page_size(input.page_index)
+            self.page_box(input.page_index)
         } else {
             None
         };
-        let regions_pts = page_size.map(|page_size| regions_in_points(&regions, (width, height), page_size));
+        let regions_pts = page_box.map(|page_box| regions_in_points(&regions, (width, height), page_box));
         if counts_differ && (!formula_boxes.is_empty() || !element_boxes.is_empty()) {
             warn_formula_counts_differ(
                 page_number,
@@ -2949,12 +2972,12 @@ impl<'d> FormulaPlanner<'d> {
     }
 }
 
-/// The regions' pixel boxes in PDF points, for a `(width, height)` raster of a page `page_size_pt`.
+/// The regions' pixel boxes in PDF user space, for a `(width, height)` raster of the page's MediaBox.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 fn regions_in_points(
     regions: &[&crate::layout::LayoutDetection],
     (width, height): (u32, u32),
-    (page_w_pt, page_h_pt): (f32, f32),
+    ((origin_x, origin_y), (page_w_pt, page_h_pt)): PageBoxPts,
 ) -> Vec<crate::types::BoundingBox> {
     regions
         .iter()
@@ -2965,7 +2988,12 @@ fn regions_in_points(
                 x1: f64::from(region.bbox.x2),
                 y1: f64::from(region.bbox.y2),
             };
-            crate::pdf::render::pixel_bbox_to_pdf_points(pixel, width, height, page_w_pt, page_h_pt)
+            let mut points = crate::pdf::render::pixel_bbox_to_pdf_points(pixel, width, height, page_w_pt, page_h_pt);
+            points.x0 += f64::from(origin_x);
+            points.x1 += f64::from(origin_x);
+            points.y0 += f64::from(origin_y);
+            points.y1 += f64::from(origin_y);
+            points
         })
         .collect()
 }
@@ -3001,11 +3029,14 @@ type FormulaAnswer = std::result::Result<Option<String>, String>;
 async fn recognize_formula_jobs(
     plans: &[FormulaPagePlan<'_>],
     context: &FormulaContext<'_>,
+    #[cfg_attr(not(feature = "liter-llm"), allow(unused_variables, clippy::ptr_arg))] llm_usage: &mut Vec<
+        crate::types::LlmUsage,
+    >,
 ) -> Result<Vec<FormulaAnswer>> {
     // Without `liter-llm`, `validate_backend` refuses `formula_model: vlm`.
     #[cfg(feature = "liter-llm")]
     if let Some(vlm) = context.vlm {
-        return Ok(ask_vlm_formulas(plans, context, vlm).await);
+        return Ok(ask_vlm_formulas(plans, context, vlm, llm_usage).await);
     }
     recognize_formula_crops(plans, context).await
 }
@@ -3061,6 +3092,7 @@ async fn ask_vlm_formulas(
     plans: &[FormulaPagePlan<'_>],
     context: &FormulaContext<'_>,
     vlm: &crate::core::config::LlmConfig,
+    llm_usage: &mut Vec<crate::types::LlmUsage>,
 ) -> Vec<FormulaAnswer> {
     let jobs: Vec<(&FormulaPagePlan<'_>, &FormulaJob)> = plans
         .iter()
@@ -3085,7 +3117,10 @@ async fn ask_vlm_formulas(
     let answers = region_vlm::ask_vlm_many(region_vlm::VlmBatchKind::Formula, requests, vlm, concurrency).await;
     jobs.iter()
         .zip(answers)
-        .map(|(&(plan, job), (answer, vlm_ms))| accept_formula_answer(plan, job, answer, vlm_ms))
+        .map(|(&(plan, job), (answer, usage, vlm_ms))| {
+            llm_usage.extend(usage);
+            accept_formula_answer(plan, job, answer, vlm_ms)
+        })
         .collect()
 }
 
@@ -3526,24 +3561,26 @@ pub(crate) async fn recognize_formula_regions_for_test(
         reopen: crate::pdf::native::PdfReopen::default(),
         cancel_token: None,
     };
-    let warnings = recognize_pdf_formula_regions(Some(&mut *doc), formulas, images, detections, &context)
-        .await
-        .expect("formula recognition is not cancelled");
+    let mut llm_usage = Vec::new();
+    let warnings =
+        recognize_pdf_formula_regions(Some(&mut *doc), formulas, images, detections, &context, &mut llm_usage)
+            .await
+            .expect("formula recognition is not cancelled");
     crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, warnings);
 }
 
 /// `ocr.backend_options.deskew` levels the raster, and this route cannot map boxes back out of
-/// the leveled frame, so a PDF extraction refuses it.
-fn reject_raster_deskew(config: &ExtractionConfig) -> Result<()> {
-    #[cfg(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32"))))]
+/// the leveled frame, so a PDF extraction refuses it. The returned config is the one the route
+/// reads with: it keeps the shared preprocessing `deskew` from leveling a page.
+fn hold_page_frame(config: &ExtractionConfig) -> Result<std::borrow::Cow<'_, ExtractionConfig>> {
+    use crate::core::config::ocr::deskew_request;
+
     if !config.effective_disable_ocr()
         && let Some(ocr) = config.ocr.as_ref()
     {
-        crate::image::deskew::reject_for_pdf(ocr)?;
+        deskew_request::reject_for_pdf(config.plugins(), ocr)?;
     }
-    #[cfg(not(any(paddle_ocr, all(sceptre_ocr, not(target_arch = "wasm32")))))]
-    let _ = config;
-    Ok(())
+    Ok(deskew_request::pinned_to_page_frame(config))
 }
 
 /// Whether the caller actually asked for the recovered diagram, i.e. the
@@ -3602,9 +3639,9 @@ async fn read_inline_image(
 async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], config: &ExtractionConfig) -> Result<()> {
     let resolved_ocr_config = ocr::resolve_ocr_config(config);
     let ocr_config = resolved_ocr_config.as_ref();
-    crate::plugins::ensure_ocr_backends_initialized();
+    crate::plugins::ensure_ocr_backends_initialized(config.plugins());
     let backend = {
-        let registry = crate::plugins::registry::get_ocr_backend_registry();
+        let registry = config.plugins().ocr();
         registry.read().get(&ocr_config.backend)?
     };
     let mut ocr_config_with_format = ocr_config.clone();
@@ -3617,7 +3654,7 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
     }
     let limits = ocr_config_with_format.security_limits.clone().unwrap_or_default();
     for img in imgs.iter_mut() {
-        if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
+        if config.runtime.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
             break;
         }
         let picture = (&img.data, img.page_number);
@@ -4064,7 +4101,7 @@ impl InternalDocumentExtractor for PdfExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        crate::pdf::render::with_task_render_warnings(self.extract_core(content.into(), mime_type, config, None)).await
+        self.extract_core(content.into(), mime_type, config, None).await
     }
 
     /// Takes the caller's shared buffer as the native document's source, so the upload is
@@ -4077,13 +4114,9 @@ impl InternalDocumentExtractor for PdfExtractor {
     ) -> Result<InternalDocument> {
         #[cfg(feature = "tokio-runtime")]
         let source = content.as_ptr() as usize..content.as_ptr() as usize + content.len();
-        let result = crate::pdf::render::with_task_render_warnings(self.extract_core(
-            PdfSource::Shared(content),
-            mime_type,
-            config,
-            None,
-        ))
-        .await;
+        let result = self
+            .extract_core(PdfSource::Shared(content), mime_type, config, None)
+            .await;
         #[cfg(feature = "tokio-runtime")]
         {
             // A cached result must not pin the caller's whole buffer through an image slice.
@@ -4100,25 +4133,27 @@ impl InternalDocumentExtractor for PdfExtractor {
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let bytes = load_pdf_source(path).await?;
         let source = bytes.as_ptr() as usize..bytes.as_ptr() as usize + bytes.len();
-        #[cfg(feature = "pdf")]
-        crate::pdf::native_text::set_current_pdf_path(Some(path.to_path_buf()));
-        let result = crate::pdf::render::with_task_render_warnings(self.extract_core(
-            PdfSource::Shared(bytes),
-            mime_type,
-            config,
-            Some(path),
-        ))
-        .await;
-        #[cfg(feature = "pdf")]
-        crate::pdf::native_text::set_current_pdf_path(None);
+        let result = self
+            .extract_core(PdfSource::Shared(bytes), mime_type, config, Some(path))
+            .await;
         result.map(|mut document| {
             detach_from_source(&mut document, &source);
             document
         })
     }
 
+    // PDF tables have no document total: ruled and tagged tables are each checked against
+    // `max_table_cells` when they are converted.
+    fn enforces_table_cell_limit(&self) -> bool {
+        false
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
         &["application/pdf"]
+    }
+
+    fn builtin_kind(&self) -> BuiltinExtractor {
+        BuiltinExtractor::Pdf
     }
 }
 
@@ -4142,16 +4177,34 @@ impl crate::core::layout_pages::LayoutPagesExtractor for PdfExtractor {
                 "explicit layout-page selection requires the native PDF backend".to_string(),
             ));
         }
-        reject_raster_deskew(config)?;
+        let mut held = hold_page_frame(config)?;
+        held.to_mut().runtime.render_warnings = Some(Default::default());
+        held.to_mut().install_ocr_call_budget();
+        let config: &ExtractionConfig = &held;
         let content = PdfSource::Borrowed(content).into_copied();
-        let native_count = native_page_count(&content, config);
-        enforce_page_limit_with(&content, config, || native_count)?;
+        let (native_count, preopened_native) =
+            report_cancellation(preopen_native_document(&content, config).await, config)?;
         let page_count = native_count.ok_or_else(|| {
             crate::XbergError::validation("unable to count PDF pages for explicit layout selection".to_string())
         })?;
-        let mut document = self
-            .extract_core_native_with_layout_pages(content, mime_type, config, None, Some(pages))
-            .await?;
+        let result = self
+            .extract_core_native_with_layout_pages(
+                content,
+                mime_type,
+                config,
+                None,
+                Some(pages),
+                Some(preopened_native),
+            )
+            .await;
+        let mut document = report_cancellation(result, config)?;
+        document.processing_warnings.extend(
+            config
+                .runtime
+                .ocr_call_budget
+                .as_ref()
+                .and_then(|budget| budget.warning()),
+        );
         for warning in pages.warnings(page_count) {
             crate::core::diagnostics::push_warning_deduped(&mut document.processing_warnings, warning);
         }
@@ -4184,7 +4237,10 @@ impl PdfExtractor {
         path: Option<&std::path::Path>,
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "pdf", size_bytes = content.len(), "extraction starting");
-        reject_raster_deskew(config)?;
+        let mut held = hold_page_frame(config)?;
+        held.to_mut().runtime.render_warnings = Some(Default::default());
+        held.to_mut().install_ocr_call_budget();
+        let config: &ExtractionConfig = &held;
         #[cfg(feature = "pdf")]
         {
             if let Some(options) = config.pdf_options.as_ref() {
@@ -4195,14 +4251,23 @@ impl PdfExtractor {
                 .as_ref()
                 .map(|options| options.backend)
                 .unwrap_or_default();
-            match backend {
+            let result = match backend {
                 crate::core::config::PdfBackend::Native => {
                     self.extract_core_native(content, mime_type, config, path).await
                 }
                 crate::core::config::PdfBackend::Pdfium => {
                     self.extract_core_pdfium(&content, mime_type, config, path).await
                 }
-            }
+            };
+            let mut document = report_cancellation(result, config)?;
+            document.processing_warnings.extend(
+                config
+                    .runtime
+                    .ocr_call_budget
+                    .as_ref()
+                    .and_then(|budget| budget.warning()),
+            );
+            Ok(document)
         }
         #[cfg(not(feature = "pdf"))]
         self.extract_core_native(content, mime_type, config, path).await
@@ -4272,11 +4337,12 @@ impl PdfExtractor {
     ) -> Result<InternalDocument> {
         // ~keep Keep the added compatibility wrapper from doubling the native future's stack footprint.
         crate::core::runtime::pin_boxed(|| {
-            self.extract_core_native_with_layout_pages(content, mime_type, config, path, None)
+            self.extract_core_native_with_layout_pages(content, mime_type, config, path, None, None)
         })
         .await
     }
 
+    /// `preopened_native` is the document of a caller that had to open it first.
     #[cfg(feature = "pdf")]
     async fn extract_core_native_with_layout_pages(
         &self,
@@ -4285,6 +4351,7 @@ impl PdfExtractor {
         config: &ExtractionConfig,
         path: Option<&std::path::Path>,
         layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
+        preopened_native: Option<PreopenedNativeDocument>,
     ) -> Result<InternalDocument> {
         let _ = (&path, &layout_pages);
 
@@ -4298,113 +4365,21 @@ impl PdfExtractor {
         let config = scoped_vlm_config.as_ref();
 
         let content = content.into_copied();
-        let preopened_native = if config
-            .security_limits
-            .as_ref()
-            .and_then(|limits| limits.max_pages)
-            .is_some()
-        {
-            let blocking_content = content.to_shared();
-            let blocking_config = config.clone();
-            Some(
-                spawn_pdf_blocking(move || open_native_document_with_page_limit(blocking_content, &blocking_config))
-                    .await?,
-            )
-        } else {
-            enforce_page_limit(&content, config)?;
-            None
+        let preopened_native = match preopened_native {
+            Some(preopened) => preopened,
+            None => preopen_native_document(&content, config).await?.1,
         };
-
-        #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-        #[allow(unused_mut, unused_variables)]
-        let (
-            mut markdown_layout_images,
-            markdown_layout_results,
-            markdown_layout_hints,
-            mut markdown_layout_detections,
-            markdown_layout_gate_decisions,
-            markdown_layout_warning,
-            mut markdown_layout_acceleration_override,
-            markdown_layout_glyph_drop_warnings,
-            mut markdown_rendered_pages,
-            markdown_degraded_pages,
-        ) = layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages).await;
-
-        let blocking_content = content.to_shared();
-        // ~keep Boxed so the ~10 KiB config is not copied with the closure through spawn_blocking's frames.
-        let blocking_config = Box::new(config.clone());
-        #[cfg(feature = "layout-detection")]
-        let region_text_layout = layout_pages
-            .filter(|pages| pages.region_text.is_some() && crate::engine::layout_region_text::capture_allowed(config))
-            .zip(markdown_layout_detections.as_deref())
-            .map(
-                |(selection, detections)| crate::engine::layout_region_text::RegionTextLayout {
-                    selection: selection.clone(),
-                    detector_classes: detections
-                        .iter()
-                        .map(|page| page.detections.iter().map(|detection| detection.class_name).collect())
-                        .collect(),
-                },
-            );
-        let native_output = spawn_pdf_blocking(move || {
-            extract_native_blocking(NativeBlockingInput {
-                content: blocking_content,
-                config: *blocking_config,
-                #[cfg(feature = "layout-detection")]
-                layout_images: markdown_layout_images,
-                #[cfg(feature = "layout-detection")]
-                layout_results: markdown_layout_results,
-                #[cfg(feature = "layout-detection")]
-                layout_hints: markdown_layout_hints,
-                #[cfg(feature = "layout-detection")]
-                layout_acceleration_override: markdown_layout_acceleration_override,
-                #[cfg(feature = "layout-detection")]
-                region_text_layout,
-                preopened_native,
-            })
-        })
-        .await?;
-        #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))]
-        let content = &native_output.source;
-        let bookmark_uris = native_output.bookmark_uris;
-        let pdf_revisions = native_output.pdf_revisions;
-        let diagrams = native_output.diagrams;
-        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
-        let mut markdown_layout_images = native_output.layout_images;
-        #[cfg(all(feature = "layout-detection", not(any(feature = "ocr", feature = "ocr-pipeline"))))]
-        let _markdown_layout_images = native_output.layout_images;
-        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
-        let mut markdown_layout_hints = native_output.layout_hints;
-        #[cfg(all(feature = "layout-detection", not(any(feature = "ocr", feature = "ocr-pipeline"))))]
-        let _markdown_layout_hints = native_output.layout_hints;
-        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
-        let mut markdown_layout_acceleration_override = native_output.layout_acceleration_override;
-        #[cfg(all(feature = "layout-detection", not(any(feature = "ocr", feature = "ocr-pipeline"))))]
-        let _markdown_layout_acceleration_override = native_output.layout_acceleration_override;
-
-        #[allow(unused_variables, unused_mut)]
-        let (
-            mut pdf_metadata,
-            native_text,
-            mut tables,
-            mut page_contents,
-            mut boundaries,
-            mut pre_rendered_doc,
-            _has_font_encoding_issues,
-            annotation_text_fallback,
-            pdf_annotations,
-            mut extracted_images,
-            pdf_form_fields,
-            mut pdf_extraction_warnings,
-            pdf_page_labels,
-            pdf_page_coordinate_frames,
-            mut outlined_ocr_pages,
-            hidden_form_fields,
-        ) = native_output.extraction;
+        #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_mut))]
+        let (mut native_output, mut layout) =
+            Box::pin(run_native_pass(&content, config, layout_pages, preopened_native)).await?;
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+        let reopening_config = config_with_shared_document(config, native_output.shared_document.as_ref());
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+        let config = reopening_config.as_deref().unwrap_or(config);
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         if inline_image_ocr_enabled(config)
-            && let Some(ref mut imgs) = extracted_images
+            && let Some(ref mut imgs) = native_output.extraction.images
             && !imgs.is_empty()
         {
             apply_inline_image_ocr(imgs, config).await?;
@@ -4412,494 +4387,34 @@ impl PdfExtractor {
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         let mut routing = native_routing::OcrRoutingState::default();
-
-        // Only formula recognition and VLM regions read the rasters on the native path.
-        #[cfg(all(
-            feature = "pdf",
-            feature = "layout-detection",
-            any(feature = "ocr", feature = "ocr-pipeline"),
-            any(feature = "formula-recognition", feature = "liter-llm")
-        ))]
-        let mut native_only_layout_inputs = None;
-        #[cfg(all(
-            feature = "pdf",
-            feature = "layout-detection",
-            any(feature = "ocr", feature = "ocr-pipeline")
-        ))]
-        native_routing::withhold_unreusable_layout(
-            config,
-            content,
-            markdown_layout_gate_decisions.as_deref(),
-            markdown_layout_hints.as_deref_mut(),
-            native_routing::MarkdownLayoutInputs {
-                images: &mut markdown_layout_images,
-                detections: &mut markdown_layout_detections,
-                acceleration_override: &mut markdown_layout_acceleration_override,
-                rendered_pages: &mut markdown_rendered_pages,
-                degraded_pages: &markdown_degraded_pages,
-                #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
-                native_only: &mut native_only_layout_inputs,
-            },
-        );
-
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        let (mut text, extraction_method) = native_routing::route_native_text(
-            &mut native_routing::OcrRouteInputs {
-                content,
-                config,
-                path: path.filter(|_| native_output.truncated_pages.is_none()),
-                layout_pages,
-                pdf_metadata: &pdf_metadata,
-                boundaries: boundaries.as_deref(),
-                page_contents: page_contents.as_deref(),
-                has_pre_rendered_doc: pre_rendered_doc.is_some(),
-                outlined_ocr_pages: &mut outlined_ocr_pages,
-                #[cfg(feature = "layout-detection")]
-                layout: native_routing::MarkdownLayoutInputs {
-                    images: &mut markdown_layout_images,
-                    detections: &mut markdown_layout_detections,
-                    acceleration_override: &mut markdown_layout_acceleration_override,
-                    rendered_pages: &mut markdown_rendered_pages,
-                    degraded_pages: &markdown_degraded_pages,
-                    #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
-                    native_only: &mut native_only_layout_inputs,
-                },
-                #[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
-                probe_layout_inputs: None,
-            },
+        let (text, extraction_method) = native_routing::route_native_pages(
+            &native_output.source,
+            config,
+            path.filter(|_| native_output.truncated_pages.is_none()),
+            layout_pages,
+            &mut native_output.extraction,
+            &mut layout,
             &mut routing,
-            native_text,
         )
         .await?;
-
         #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-        let (mut text, extraction_method) = (native_text, ExtractionMethod::Native);
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if let (Some(bounds), Some(replacements), Some(documents)) = (
-            boundaries.as_deref(),
-            routing.results_map.as_mut(),
-            routing.structured_pages.as_ref(),
-        ) {
-            ocr::render_mixed_plain_pages(
-                extraction_method,
-                &mut text,
-                bounds,
-                replacements,
-                documents,
-                &config.output_format,
-            );
-        }
-
-        native_finalize::strip_native_lost_glyphs(&mut page_contents, &mut tables, &mut pre_rendered_doc);
-
-        #[cfg(all(
-            feature = "pdf",
-            feature = "layout-detection",
-            any(feature = "ocr", feature = "ocr-pipeline"),
-            any(feature = "formula-recognition", feature = "liter-llm")
-        ))]
-        if let Some((images, detections, acceleration)) = native_only_layout_inputs {
-            markdown_layout_images = images;
-            markdown_layout_detections = detections;
-            #[cfg(feature = "formula-recognition")]
-            {
-                markdown_layout_acceleration_override = acceleration;
-            }
-            #[cfg(not(feature = "formula-recognition"))]
-            let _ = acceleration;
-        }
-
-        #[cfg(all(
-            test,
-            feature = "layout-detection",
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
-        let held_before_release = raster_pruning_tests::real_rasters(markdown_layout_images.as_deref());
-        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
-        if !layout_rasters_read_after_routing(config) {
-            markdown_layout_images.take();
-        }
-        #[cfg(all(
-            test,
-            feature = "layout-detection",
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
-        raster_pruning_tests::record_rasters_after_routing(held_before_release, markdown_layout_images.as_deref());
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        // Full-document OCR is authoritative for tables when it produced
-        // them. The structured OCR document already contains the same table
-        // values, so later document assembly must not inject them a second
-        // time. ~keep
-        replace_tables_with_ocr_output(&mut tables, routing.tables);
-
-        let (images, image_fallback_warning): (
-            Option<Vec<crate::types::ExtractedImage>>,
-            Option<crate::types::ProcessingWarning>,
-        ) = (extracted_images, None);
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        let ocr_text_pages = native_finalize::apply_ocr_to_page_contents(
-            config,
-            native_finalize::OcrPageSources {
-                page_texts: routing.page_texts.as_deref(),
-                document_page_texts: routing.document_page_texts.as_deref(),
-                results_map: routing.results_map.as_ref(),
-            },
-            &mut page_contents,
-            &mut pdf_metadata,
+        let (text, extraction_method) = (
+            std::mem::take(&mut native_output.extraction.text),
+            ExtractionMethod::Native,
         );
 
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        let image_preprocessing = attach_pdf_preprocessing_metadata(&mut page_contents, &routing.preprocessing_by_page);
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        attach_pdf_ocr_confidence(&mut page_contents, &routing.confidence_by_page);
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-        let image_preprocessing = None;
-
-        #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))]
-        let annotation_fallback_applied = annotation_text_fallback.is_some();
-        if let Some(annotation_text_fallback) = annotation_text_fallback.as_ref() {
-            extraction::apply_annotation_text_fallback(
-                annotation_text_fallback,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                routing.document_page_texts.as_deref().or(routing.page_texts.as_deref()),
-                #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-                None,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                routing.results_map.as_ref(),
-                #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-                None,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                (extraction_method == ExtractionMethod::Ocr),
-                #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-                false,
-                extraction::AnnotationFallbackTarget {
-                    text: &mut text,
-                    page_contents: &mut page_contents,
-                    boundaries: &mut boundaries,
-                    pdf_metadata: &mut pdf_metadata,
-                    page_config: config.pages.as_ref(),
-                },
-            );
-        }
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if extraction_method == ExtractionMethod::Mixed
-            && let Some(ref accepted_pages) = routing.structured_pages
-        {
-            merge_mixed_ocr_tables(&mut tables, accepted_pages);
-        }
-
-        let final_pages = assign_tables_and_images_to_pages(page_contents, &tables, images.as_deref().unwrap_or(&[]));
-
-        let pre_formatted_output: Option<String> = None;
-
-        let used_ocr = extraction_method.used_ocr();
-
-        // `boundaries` index the NATIVE text; on the mixed path the OCR replacements have
-        // already shifted every later offset, so re-map before handing them to the document
-        // selector or page tagging would attribute content to the wrong page. ~keep
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        let mut selector_boundaries = if annotation_fallback_applied {
-            boundaries.clone()
-        } else {
-            boundaries_for_ocr_output(
-                extraction_method,
-                &text,
-                boundaries.as_deref(),
-                routing.results_map.as_ref(),
-                routing.document_page_texts.as_deref().or(routing.page_texts.as_deref()),
-                config,
-            )
-        };
-        // The whole-document OCR route cleans and counts restored native fragments before joining them. ~keep
-        let lost_glyphs = if extraction_method == ExtractionMethod::Ocr {
-            0
-        } else {
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            let page_boundaries = selector_boundaries.as_mut();
-            #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-            let page_boundaries = boundaries.as_mut();
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            let ocr_pages: Vec<u32> = routing
-                .results_map
-                .iter()
-                .flat_map(|replaced| replaced.keys().copied())
-                .collect();
-            #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-            let ocr_pages: Vec<u32> = Vec::new();
-            unmapped_glyphs::strip_text(&mut text, page_boundaries, &ocr_pages)
-        };
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if let Some(ref mut page_structure) = pdf_metadata.page_structure {
-            page_structure.boundaries = selector_boundaries.clone();
-        }
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-        if lost_glyphs > 0
-            && let Some(ref mut page_structure) = pdf_metadata.page_structure
-        {
-            page_structure.boundaries = boundaries.clone();
-        }
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        let selector_replacements = routing.results_map.as_ref();
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        let filtered_replacements;
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        let selector_replacements = if routing.picture_pages.is_empty() {
-            selector_replacements
-        } else {
-            filtered_replacements = picture_layer::unapplied_replacements(
-                pre_rendered_doc.as_mut(),
-                &routing.picture_pages,
-                selector_replacements,
-            );
-            if extraction_method == ExtractionMethod::Native
-                && let (Some(document), Some(unapplied)) = (pre_rendered_doc.as_mut(), filtered_replacements.as_ref())
-            {
-                ocr::merge_ocr_pages_into_internal_document(document, unapplied);
-            }
-            filtered_replacements.as_ref()
-        };
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        let (mut doc, document_origin, document_is_structured) = select_pdf_document(
-            extraction_method,
-            &text,
+        Box::pin(reconcile::build_document(
+            config,
             mime_type,
-            pre_rendered_doc,
-            routing.internal_doc.take(),
-            selector_replacements,
-            routing.structured_pages.as_ref(),
-            selector_boundaries.as_deref(),
-            &config.output_format,
-        );
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if extraction_method == ExtractionMethod::Mixed
-            && let Some(ref accepted_pages) = routing.structured_pages
-        {
-            routing.elements = accepted_mixed_ocr_elements(accepted_pages);
-            routing.coordinate_frames = accepted_mixed_ocr_coordinate_frames(accepted_pages);
-        }
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-        let (mut doc, document_is_structured) =
-            select_native_pdf_document(&text, mime_type, pre_rendered_doc, boundaries.as_deref());
-        // #1575: `doc.metadata` is fully replaced by a fresh `Metadata { .. }` literal below
-        // (native/mixed extraction never populates `doc.metadata` this early, so this is a
-        // no-op for them), which would otherwise discard the OCR pipeline's `psm`/`language`/
-        // `tesseract_dict_invalid_word_ratio` keys set on `routing.internal_doc.metadata.additional`
-        // (`extract_with_ocr_for_page`) before they ever reached a caller. Taken here and
-        // merged back in after that literal is built. ~keep
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        let ocr_backend_additional_metadata = std::mem::take(&mut doc.metadata.additional);
-        if let Some(annotation_text_fallback) = annotation_text_fallback.as_ref() {
-            extraction::append_annotation_fallback_elements(annotation_text_fallback, &mut doc);
-        }
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        tracing::debug!(?document_origin, document_is_structured, "selected PDF document origin");
-
-        native_finalize::merge_document_warnings(
-            &mut doc,
-            config,
-            native_finalize::DocumentWarningSources {
-                lost_glyphs,
-                pdf_extraction_warnings: &mut pdf_extraction_warnings,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                ocr_fallback_warnings: &mut routing.fallback_warnings,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                ocr_page_failures: &mut routing.page_failures,
-                #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-                markdown_layout_warning,
-                #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-                markdown_layout_glyph_drop_warnings,
-            },
-        );
-
-        native_finalize::record_layout_gate_audit(
-            &mut pdf_metadata,
-            #[cfg(feature = "layout-detection")]
-            markdown_layout_gate_decisions.as_deref(),
+            native_output,
+            layout,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            routing.layout_gate_audit,
-        );
-
-        native_finalize::apply_document_metadata(
-            &mut doc,
-            config,
-            native_finalize::DocumentMetadataInputs {
-                pdf_metadata,
-                output_format: pre_formatted_output,
-                image_preprocessing,
-                used_ocr,
-                extraction_method,
-                pdf_page_labels,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                ocr_backend_additional_metadata,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                ocr_coordinate_frames: routing.coordinate_frames,
-            },
-        );
-
-        // Issue #64: surface filled field values in rendered content for
-        // output shapes (Markdown/HTML/Djot) that the plain-text widget
-        // splice in `native::text` never touches.
-        inject_unrepresented_form_field_elements(&mut doc, &pdf_form_fields, &hidden_form_fields);
-        doc.form_fields = pdf_form_fields;
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        let allow_table_injection = (!document_is_structured
-            && (config.output_format != crate::core::config::OutputFormat::Plain
-                || document_origin == PdfDocumentOrigin::Ocr))
-            || (document_origin == PdfDocumentOrigin::Ocr && doc.tables.is_empty());
-        #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-        let allow_table_injection =
-            document_is_structured || config.output_format != crate::core::config::OutputFormat::Plain;
-        attach_unrepresented_tables(&mut doc, tables);
-        inject_unrepresented_table_elements(&mut doc, allow_table_injection);
-
-        if let Some(imgs) = images {
-            native_finalize::inject_native_image_elements(
-                &mut doc,
-                imgs,
-                config,
-                #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-                extraction_method,
-                #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-                routing.results_map.as_ref(),
-            );
-        }
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        native_finalize::append_ocr_page_rasters(&mut doc, routing.page_rasters, config, used_ocr, extraction_method);
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        native_finalize::inject_ocr_image_placeholders(&mut doc, config, used_ocr);
-
-        if let Some(warning) = image_fallback_warning {
-            doc.processing_warnings.push(warning);
-        }
-        doc.annotations = pdf_annotations;
-
-        native_finalize::push_link_annotation_uris(&mut doc);
-
-        #[cfg(feature = "pdf")]
-        {
-            for uri in bookmark_uris {
-                doc.push_uri(uri);
-            }
-            doc.revisions = pdf_revisions;
-        }
-
-        #[cfg(all(feature = "pdf", feature = "tokio-runtime"))]
-        if native_output.may_have_embedded_files {
-            native_finalize::attach_embedded_files(&mut doc, content, config).await;
-        }
-
-        native_finalize::attach_prebuilt_pages(
-            &mut doc,
-            final_pages,
-            pdf_page_coordinate_frames,
+            routing,
+            text,
             extraction_method,
-            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-            &ocr_text_pages,
-        );
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if !routing.elements.is_empty() {
-            doc.prebuilt_ocr_elements = Some(routing.elements);
-        }
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if !routing.formulas.is_empty() {
-            doc.formulas = routing.formulas;
-        }
-
-        #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-        native_finalize::recognize_native_formulas(
-            &mut doc,
-            config,
-            content,
-            markdown_layout_images
-                .as_deref()
-                .zip(markdown_layout_detections.as_deref()),
-            &mut routing.mixed_formula_layout_inputs,
-            markdown_layout_acceleration_override.clone(),
-        )
-        .await?;
-
-        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-        if !routing.llm_usage.is_empty() {
-            doc.llm_usage = Some(routing.llm_usage);
-        }
-
-        doc.diagrams = diagrams;
-
-        tracing::debug!(
-            elements = doc.elements.len(),
-            tables = doc.tables.len(),
-            has_pages = doc.prebuilt_pages.is_some(),
-            diagrams = doc.diagrams.len(),
-            "InternalDocument finalized (native path)"
-        );
-
-        #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
-        if native_finalize::inject_vlm_region_results(
-            &mut doc,
-            config,
-            markdown_layout_images.as_deref(),
-            markdown_layout_hints.as_deref(),
-            markdown_layout_detections.as_deref(),
-        )
+        ))
         .await
-        {
-            native_finalize::reconcile_region_answer_pages(
-                &mut doc,
-                extraction_method,
-                #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-                &ocr_text_pages,
-                #[cfg(not(any(feature = "ocr", feature = "ocr-pipeline")))]
-                &[],
-            );
-        }
-
-        if let Some(TruncatedPages { limit, total }) = native_output.truncated_pages {
-            doc.set_source_page_count(total as u32);
-            doc.processing_warnings.push(prefix_warning(limit, total));
-            if let Some(pages) = doc.metadata.pages.as_mut() {
-                pages.total_count = total as u32;
-            }
-            if let Some(crate::types::FormatMetadata::Pdf(pdf)) = doc.metadata.format.as_mut() {
-                pdf.page_count = Some(total as u32);
-            }
-        }
-        native_finalize::account_document_text(&doc, config)?;
-        if let Some(filter) = config.content_filter.as_ref() {
-            doc.mark_retained_furniture_for_render(filter.include_headers, filter.include_footers);
-        }
-
-        #[cfg(all(
-            feature = "pdf",
-            feature = "ocr",
-            feature = "tokio-runtime",
-            not(target_arch = "wasm32")
-        ))]
-        {
-            // A page of a mixed document that OCR did not read still prints its layer beside its
-            // pictures, so the layer words go out for that document too. ~keep
-            let published = match extraction_method {
-                ExtractionMethod::Native => native_output.image_gap,
-                _ => crate::extraction::image_ocr::pdf_gap::Published {
-                    layer_words: native_output.image_gap.layer_words,
-                    ..Default::default()
-                },
-            };
-            crate::extraction::image_ocr::pdf_gap::publish(published);
-        }
-        Ok(doc)
     }
 
     /// Fallback extraction path when pdf feature is not enabled.
@@ -4933,6 +4448,33 @@ mod style_reading_tests;
 mod tests;
 #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod thin_layer_scan_tests;
+
+#[cfg(all(
+    test,
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+))]
+#[test]
+fn a_reopen_of_the_source_keeps_the_limits_of_the_extraction() {
+    let token = crate::cancellation::CancellationToken::new();
+    token.cancel();
+    let config = ExtractionConfig {
+        runtime: crate::core::config::ExtractionRuntime {
+            cancel_token: Some(token),
+            ..Default::default()
+        },
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_content_size: 1024,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let limits = pdf_reopen(&config).limits;
+
+    assert_eq!(limits.max_decompressed_size, 1024);
+    assert!(limits.interrupt.expect("a token installs an interrupt")());
+}
 
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
 #[test]

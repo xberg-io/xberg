@@ -152,7 +152,7 @@ fn backend(failures: usize, text: String, cancel: Option<xberg::cancellation::Ca
         text,
         cancel,
     });
-    xberg::plugins::register_ocr_backend(backend.clone()).unwrap();
+    xberg::plugins::replace_ocr_backend(backend.clone()).unwrap();
     Registered(backend)
 }
 
@@ -233,17 +233,19 @@ fn custom_backend_reads_do_not_survive_an_extraction() {
     }
 }
 
-#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 #[serial_test::serial]
 fn cancellation_after_the_probe_does_not_publish_its_accepted_read() {
     let token = xberg::cancellation::CancellationToken::new();
     let registered = backend(0, PROSE.repeat(4), Some(token.clone()));
-    let config = ExtractionConfig {
-        cancel_token: Some(token),
-        ..config(&registered)
-    };
-    assert!(extract(ARABIC, &config).is_err());
+    let options = xberg::cancellation::ExtractOptions::new().with_cancel(token);
+    let result = helpers::extract_bytes_document_with_options_blocking(
+        ARABIC,
+        "application/pdf",
+        &config(&registered),
+        &options,
+    );
+    assert!(result.is_err());
     assert_eq!(registered.0.calls.load(Ordering::SeqCst), 1);
 }
 

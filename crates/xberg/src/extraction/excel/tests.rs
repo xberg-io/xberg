@@ -601,9 +601,16 @@ fn should_keep_two_cell_sheets_under_the_span_cutoff_in_final_view_gh4930() {
                 .any(|warning| warning.message.contains("truncated") || warning.message.contains("Truncated")),
             "{last_row}: {raw_warnings:?}"
         );
-        let (workbook, warnings) =
-            read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-                .expect("the final view extracts");
+        let (workbook, warnings) = read_excel_bytes_with_options(
+            &bytes,
+            ".xlsx",
+            &limits,
+            SpreadsheetOptions {
+                final_view: true,
+                ..Default::default()
+            },
+        )
+        .expect("the final view extracts");
         let sheet = &workbook.sheets[0];
         assert_eq!(
             sheet.markdown, "## Sheet1\n\n| a |  |\n| --- | --- |\n|  | b |\n",
@@ -634,9 +641,16 @@ fn extract_final_view_sheet_gh4931(bytes: &[u8]) -> (ExcelSheet, Vec<ProcessingW
         max_table_cells: 20_000_000_000,
         ..Default::default()
     };
-    let (workbook, warnings) =
-        read_excel_bytes_with_options(bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-            .expect("the final view extracts");
+    let (workbook, warnings) = read_excel_bytes_with_options(
+        bytes,
+        ".xlsx",
+        &limits,
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
+    )
+    .expect("the final view extracts");
     assert_eq!(workbook.sheets.len(), 1);
     (workbook.sheets[0].clone(), warnings)
 }
@@ -938,9 +952,16 @@ fn should_keep_far_apart_cells_in_final_view_gh4869() {
         let (raw, raw_warnings) =
             read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions::default())
                 .expect("the default view extracts");
-        let (final_view, final_warnings) =
-            read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-                .expect("the final view extracts");
+        let (final_view, final_warnings) = read_excel_bytes_with_options(
+            &bytes,
+            ".xlsx",
+            &limits,
+            SpreadsheetOptions {
+                final_view: true,
+                ..Default::default()
+            },
+        )
+        .expect("the final view extracts");
 
         assert_eq!(
             raw.sheets[0].markdown, "## Sheet1\n\n| a |  |\n| --- | --- |\n|  | b |\n",
@@ -988,9 +1009,16 @@ fn should_apply_final_view_filters_to_far_apart_cells_gh4869() {
         max_table_cells: 20_000_000_000,
         ..Default::default()
     };
-    let (workbook, warnings) =
-        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-            .expect("the final view extracts");
+    let (workbook, warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &limits,
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
+    )
+    .expect("the final view extracts");
     let sheet = &workbook.sheets[0];
     assert_eq!(
         sheet.markdown,
@@ -1304,7 +1332,10 @@ fn assert_every_value_printed_gh4995(cells: &[(u32, u32, String)]) {
         r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{data}</sheetData></worksheet>"#
     ));
     for final_view in [false, true] {
-        let options = SpreadsheetOptions { final_view };
+        let options = SpreadsheetOptions {
+            final_view,
+            ..Default::default()
+        };
         let (workbook, warnings) = read_excel_bytes_with_options(&bytes, ".xlsx", &SecurityLimits::default(), options)
             .expect("the workbook extracts");
         let sheet = &workbook.sheets[0];
@@ -1412,7 +1443,10 @@ Target="https://example.com/" TargetMode="External"/>
         &bytes,
         ".xlsx",
         &test_limits(10_000),
-        SpreadsheetOptions { final_view: true },
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
     )
     .expect("workbook must parse");
 
@@ -1566,26 +1600,13 @@ fn should_surface_comments_in_full_xlsx_extraction() {
     );
 }
 
-/// Sibling of `test_revisions_read_is_bounded_for_oversized_member` for the
-/// `xl/comments*.xml` read path. `extract_xlsx_comments_from_archive` only lists
-/// entry names before reading -- it never looks at declared sizes -- so a single
-/// `xl/comments1.xml` member is the only thing that can bound its own decompressed
-/// length. The comment element sits after a `MAX_EXCEL_ZIP_MEMBER_SIZE`-sized XML
-/// comment: without `Read::take` on the entry, the whole member is read and the
-/// comment text is found; with the cap, the read truncates mid-comment, parsing
-/// fails, and the part contributes nothing.
+/// Sibling of `test_revisions_read_rejects_an_oversized_member` for the `xl/comments*.xml`
+/// read path: a part over the configured limit is an error, not a truncated read.
 #[test]
-fn test_comments_read_is_bounded_for_oversized_member() {
-    let padding_len = MAX_EXCEL_ZIP_MEMBER_SIZE as usize + 4096;
-    let mut xml = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <comments xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\n\
-         <authors><author>Alice</author></authors>\n<commentList>\n<!--",
-    );
-    xml.push_str(&"x".repeat(padding_len));
-    xml.push_str(
-        "-->\n<comment ref=\"Z99\" authorId=\"0\"><text><r><t>Late comment</t></r></text></comment>\n\
-         </commentList>\n</comments>",
+fn test_comments_read_rejects_an_oversized_member() {
+    let xml = format!(
+        "<comments xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><!--{}--></comments>",
+        "x".repeat(64)
     );
 
     let mut buffer = Vec::new();
@@ -1598,12 +1619,14 @@ fn test_comments_read_is_bounded_for_oversized_member() {
         zip.finish().unwrap();
     }
 
-    let result = extract_xlsx_comments_from_bytes(&buffer);
-    assert!(
-        result.is_none(),
-        "a comment sitting after MAX_EXCEL_ZIP_MEMBER_SIZE must never be reached; an \
-         unbounded read would find 'Late comment' and return Some(..) instead of None, got {result:?}"
-    );
+    let limits = SecurityLimits {
+        max_content_size: 64,
+        ..Default::default()
+    };
+    let mut package = crate::extraction::package::Package::open(Cursor::new(buffer.as_slice()), &limits).unwrap();
+    let error = package_metadata::extract_xlsx_comments_from_archive(&mut package, &Default::default()).unwrap_err();
+
+    assert!(matches!(error, XbergError::Security { .. }), "{error:?}");
 }
 
 /// xberg-io/xberg#103: `process_named_sheets` (the xls/xlsb/ods worksheet-range
@@ -1708,9 +1731,16 @@ fn should_keep_retained_prefix_formats_when_a_discarded_cell_is_unreadable() {
         ..Default::default()
     };
 
-    let (workbook, _warnings) =
-        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-            .expect("a truncated sheet must still extract");
+    let (workbook, _warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &limits,
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
+    )
+    .expect("a truncated sheet must still extract");
 
     assert_eq!(
         workbook.sheets[0].table_cells.as_ref().unwrap(),
@@ -1743,9 +1773,16 @@ fn should_filter_hidden_rows_from_a_truncated_final_view_sheet() {
         &[vec!["header".to_string()], vec!["secret".to_string()]]
     );
 
-    let (workbook, warnings) =
-        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-            .expect("a truncated sheet must still extract");
+    let (workbook, warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &limits,
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
+    )
+    .expect("a truncated sheet must still extract");
 
     assert_eq!(
         workbook.sheets[0].table_cells.as_ref().unwrap(),
@@ -1791,9 +1828,16 @@ fn should_read_final_view_visibility_when_the_container_exceeds_the_archive_budg
         ..Default::default()
     };
 
-    let (workbook, warnings) =
-        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-            .expect("the workbook must extract");
+    let (workbook, warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &limits,
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
+    )
+    .expect("the workbook must extract");
 
     assert_eq!(
         workbook.sheets[0].table_cells.as_ref().unwrap(),
@@ -1828,7 +1872,10 @@ fn should_apply_the_default_xlsx_number_format_outside_the_styled_range() {
         &bytes,
         ".xlsx",
         &SecurityLimits::default(),
-        SpreadsheetOptions { final_view: true },
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
     )
     .expect("the workbook must extract");
 
@@ -1841,7 +1888,7 @@ fn should_apply_the_default_xlsx_number_format_outside_the_styled_range() {
 
 #[test]
 fn should_not_charge_a_hidden_sheets_text_against_visible_sheets() {
-    let format = format!("0{}", "\\A".repeat(200));
+    let format = format!("0&quot;{}&quot;", "A".repeat(200));
     let hidden = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
         <sheetData><row r="1"><c r="A1" s="1"><v>2</v></c></row></sheetData>
         </worksheet>"#;
@@ -1874,9 +1921,16 @@ fn should_not_charge_a_hidden_sheets_text_against_visible_sheets() {
         ..Default::default()
     };
 
-    let (workbook, _warnings) =
-        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-            .expect("the visible sheet must still extract");
+    let (workbook, _warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &limits,
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
+    )
+    .expect("the visible sheet must still extract");
 
     assert_eq!(workbook.sheets.len(), 1, "only the visible sheet is returned");
     assert_eq!(workbook.sheets[0].name, "Visible");
@@ -1888,7 +1942,7 @@ fn should_not_charge_a_hidden_sheets_text_against_visible_sheets() {
 }
 #[test]
 fn should_restore_a_failed_sheets_text_charge() {
-    let format = format!("0{}", "\\A".repeat(200));
+    let format = format!("0&quot;{}&quot;", "A".repeat(200));
     let first = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
         <sheetData><row r="1"><c r="A1" s="1"><v>2</v></c><c r="B1" s="1"><v>3</v></c></row></sheetData>
         </worksheet>"#;
@@ -1921,9 +1975,16 @@ fn should_restore_a_failed_sheets_text_charge() {
         ..Default::default()
     };
 
-    let (workbook, warnings) =
-        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-            .expect("a failed sheet must not abort the workbook");
+    let (workbook, warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &limits,
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
+    )
+    .expect("a failed sheet must not abort the workbook");
 
     assert_eq!(workbook.sheets.len(), 1, "only the second sheet fits");
     assert_eq!(workbook.sheets[0].name, "Second");
@@ -1941,7 +2002,7 @@ fn should_restore_a_failed_sheets_text_charge() {
 }
 #[test]
 fn should_keep_truncated_formula_metadata_when_final_view_rendering_fails() {
-    let format = format!("0{}", "\\A".repeat(200));
+    let format = format!("0&quot;{}&quot;", "A".repeat(200));
     let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
         <sheetData>
         <row r="1"><c r="A1" s="1"><f>1+1</f><v>2</v></c><c r="B1" s="1"><v>7</v></c></row>
@@ -1965,9 +2026,16 @@ fn should_keep_truncated_formula_metadata_when_final_view_rendering_fails() {
         ..Default::default()
     };
 
-    let (workbook, warnings) =
-        read_excel_bytes_with_options(&bytes, ".xlsx", &limits, SpreadsheetOptions { final_view: true })
-            .expect("a render failure must not abort the workbook");
+    let (workbook, warnings) = read_excel_bytes_with_options(
+        &bytes,
+        ".xlsx",
+        &limits,
+        SpreadsheetOptions {
+            final_view: true,
+            ..Default::default()
+        },
+    )
+    .expect("a render failure must not abort the workbook");
 
     assert!(workbook.sheets.is_empty(), "the truncated sheet is skipped");
     assert_eq!(
@@ -2137,6 +2205,53 @@ fn workbook_from_sheet_parts(parts: &[(&str, Vec<u8>)]) -> Vec<u8> {
     sheets.push_str("</sheets>");
     let file_refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(path, xml)| (path.as_str(), xml.clone())).collect();
     make_xlsx(&sheets, &relationships, &file_refs)
+}
+
+#[test]
+fn should_validate_a_workbook_that_fits_in_one_read_per_sheet() {
+    super::table_budget::take_sheet_reads();
+    let (workbook, warnings) = read_excel_bytes(&three_sheet_workbook(), ".xlsx", &SecurityLimits::default())
+        .expect("a workbook within the limits must extract");
+
+    assert_eq!(super::table_budget::take_sheet_reads(), ["Small", "Big", "Tail"]);
+    assert_eq!(kept_rows(&workbook), [2, 5, 1], "{warnings:?}");
+}
+
+#[test]
+fn should_validate_a_workbook_over_the_table_budget_in_two_reads_per_sheet() {
+    let limits = SecurityLimits {
+        max_table_cells: 10,
+        ..Default::default()
+    };
+    super::table_budget::take_sheet_reads();
+    let (workbook, warnings) = read_excel_bytes(&three_sheet_workbook(), ".xlsx", &limits)
+        .expect("a workbook over the cell limit must degrade, not fail");
+
+    assert_eq!(
+        super::table_budget::take_sheet_reads(),
+        ["Small", "Big", "Tail", "Small", "Big", "Tail"]
+    );
+    assert_eq!(kept_rows(&workbook), [2, 0, 1], "{warnings:?}");
+}
+
+#[test]
+fn should_still_reject_sheets_whose_text_only_together_exceeds_the_content_limit() {
+    use calamine::Reader;
+
+    // The sheets hold 12, 75 and 6 bytes of text.
+    let limits = SecurityLimits {
+        max_content_size: 80,
+        ..Default::default()
+    };
+    let mut workbook = calamine::Xlsx::new(Cursor::new(three_sheet_workbook())).unwrap();
+    super::table_budget::take_sheet_reads();
+    let result = super::table_budget::validate_xlsx(&mut workbook, &limits);
+
+    assert!(matches!(result, Err(crate::XbergError::Security { .. })), "{result:?}");
+    assert_eq!(
+        super::table_budget::take_sheet_reads(),
+        ["Small", "Big", "Tail", "Small", "Big", "Small", "Big"]
+    );
 }
 
 #[test]
@@ -2825,6 +2940,12 @@ fn should_not_inflate_xlsx_formula_bounds_with_empty_formula_records_gh2296() {
 }
 
 fn ods_with_table_rows(rows: &str) -> Vec<u8> {
+    ods_with_document(&format!(
+        r#"<office:body><office:spreadsheet><table:table table:name="Data">{rows}</table:table></office:spreadsheet></office:body>"#
+    ))
+}
+
+fn ods_with_document(children: &str) -> Vec<u8> {
     use std::io::Write;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -2832,10 +2953,11 @@ fn ods_with_table_rows(rows: &str) -> Vec<u8> {
     writer
         .write_all(b"application/vnd.oasis.opendocument.spreadsheet")
         .unwrap();
+    // Calamine needs the part. It stays empty because its size is held to `max_content_size` too,
+    // which the text budget tests set to a few bytes.
     writer.start_file("META-INF/manifest.xml", options).unwrap();
-    writer.write_all(br#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#).unwrap();
     writer.start_file("content.xml", options).unwrap();
-    write!(writer, r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:body><office:spreadsheet><table:table table:name="Data">{rows}</table:table></office:spreadsheet></office:body></office:document-content>"#).unwrap();
+    write!(writer, r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.2">{children}</office:document-content>"#).unwrap();
     writer.finish().unwrap().into_inner()
 }
 
@@ -3440,5 +3562,211 @@ fn should_walk_past_a_chain_of_taken_ods_replacement_names_gh2820() {
             .count(),
         1,
         "{warnings:?}"
+    );
+}
+
+fn read_with_hidden_sheets_skipped(bytes: &[u8], extension: &str, skip: bool) -> ExcelWorkbook {
+    let options = SpreadsheetOptions {
+        skip_hidden_sheets: skip,
+        ..Default::default()
+    };
+    read_excel_bytes_with_options(bytes, extension, &test_limits(10_000), options)
+        .expect("workbook must parse")
+        .0
+}
+
+fn sheet_names_of(workbook: &ExcelWorkbook) -> Vec<&str> {
+    workbook.sheets.iter().map(|sheet| sheet.name.as_str()).collect()
+}
+
+/// Two sheets with a formula and a comment each, the second one hidden.
+fn xlsx_with_a_hidden_commented_sheet() -> Vec<u8> {
+    xlsx_with_hidden_comment_links("../comments2.xml", None)
+}
+
+/// [`xlsx_with_a_hidden_commented_sheet`] with the hidden sheet linking `target`, or holding
+/// `relationships` as its whole relationships part.
+fn xlsx_with_hidden_comment_links(target: &str, relationships_override: Option<&str>) -> Vec<u8> {
+    let sheet = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:B1"/><sheetData><row r="1"><c r="A1"><f>SUM(B1:B1)</f><v>5</v></c><c r="B1"><v>5</v></c></row></sheetData></worksheet>"#;
+    let relationships = |target: &str| {
+        format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="{target}"/></Relationships>"#
+        )
+        .into_bytes()
+    };
+    let hidden_relationships =
+        relationships_override.map_or_else(|| relationships(target), |part| part.as_bytes().to_vec());
+    let comments = |text: &str| {
+        format!(
+            r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><commentList><comment ref="A1" authorId="0"><text><t>{text}</t></text></comment></commentList></comments>"#
+        )
+        .into_bytes()
+    };
+    make_xlsx(
+        r#"<sheets><sheet name="Shown" sheetId="1" r:id="rId1"/><sheet name="Secret" sheetId="2" state="hidden" r:id="rId2"/></sheets>"#,
+        &format!(
+            "{WORKSHEET_REL}\
+             <Relationship Id=\"rId2\" \
+             Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" \
+             Target=\"worksheets/sheet2.xml\"/>"
+        ),
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.to_vec()),
+            ("xl/worksheets/sheet2.xml", sheet.to_vec()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", relationships("../comments1.xml")),
+            ("xl/worksheets/_rels/sheet2.xml.rels", hidden_relationships),
+            ("xl/comments1.xml", comments("public note")),
+            ("xl/comments2.xml", comments("private note")),
+        ],
+    )
+}
+
+#[test]
+fn should_follow_the_hidden_sheet_switch_for_xlsx_sheets_formulas_and_comments() {
+    let bytes = xlsx_with_a_hidden_commented_sheet();
+
+    let kept = read_with_hidden_sheets_skipped(&bytes, ".xlsx", false);
+    assert_eq!(sheet_names_of(&kept), ["Shown", "Secret"]);
+    assert_eq!(
+        kept.metadata.get("comments").map(String::as_str),
+        Some("A1: public note; A1: private note")
+    );
+    assert!(kept.metadata.contains_key("formulas_Secret"));
+
+    let skipped = read_with_hidden_sheets_skipped(&bytes, ".xlsx", true);
+    assert_eq!(sheet_names_of(&skipped), ["Shown"]);
+    assert_eq!(
+        skipped.metadata.get("comments").map(String::as_str),
+        Some("A1: public note")
+    );
+    assert!(skipped.metadata.contains_key("formulas_Shown"));
+    assert!(!skipped.metadata.contains_key("formulas_Secret"));
+}
+
+#[test]
+fn should_leave_out_a_hidden_sheets_comments_linked_in_another_letter_case() {
+    for target in ["../Comments2.xml", r"..\COMMENTS2.XML"] {
+        let skipped = read_with_hidden_sheets_skipped(&xlsx_with_hidden_comment_links(target, None), ".xlsx", true);
+
+        assert_eq!(
+            skipped.metadata.get("comments").map(String::as_str),
+            Some("A1: public note"),
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn should_leave_all_comments_out_when_a_hidden_sheets_links_cannot_be_read() {
+    let bytes = xlsx_with_hidden_comment_links("", Some("<Relationships><Relationship"));
+    let options = SpreadsheetOptions {
+        skip_hidden_sheets: true,
+        ..Default::default()
+    };
+
+    let (workbook, warnings) =
+        read_excel_bytes_with_options(&bytes, ".xlsx", &test_limits(10_000), options).expect("workbook must parse");
+
+    assert_eq!(workbook.metadata.get("comments"), None);
+    let messages: Vec<&str> = warnings
+        .iter()
+        .filter(|warning| warning.message.contains("comments"))
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert_eq!(
+        messages,
+        ["Could not tell which cell comments belong to hidden sheets; no cell comments were extracted"]
+    );
+}
+
+#[test]
+fn should_leave_xlsx_comments_out_when_asked() {
+    let options = SpreadsheetOptions {
+        skip_comments: true,
+        ..Default::default()
+    };
+
+    let (workbook, _) = read_excel_bytes_with_options(
+        &xlsx_with_a_hidden_commented_sheet(),
+        ".xlsx",
+        &test_limits(10_000),
+        options,
+    )
+    .expect("workbook must parse");
+
+    assert_eq!(workbook.metadata.get("comments"), None);
+    assert_eq!(sheet_names_of(&workbook), ["Shown", "Secret"]);
+}
+
+#[test]
+fn should_follow_the_hidden_sheet_switch_for_ods_and_never_read_ods_comments() {
+    let cell = |text: &str| {
+        format!(
+            r#"<table:table-row><table:table-cell office:value-type="string"><office:annotation><text:p>private note</text:p></office:annotation><text:p>{text}</text:p></table:table-cell></table:table-row>"#
+        )
+    };
+    let bytes = ods_with_document(&format!(
+        r#"<office:automatic-styles><style:style style:name="hidden" style:family="table"><style:table-properties table:display="false"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Shown">{}</table:table><table:table table:name="Secret" table:style-name="hidden">{}</table:table></office:spreadsheet></office:body>"#,
+        cell("visible"),
+        cell("concealed"),
+    ));
+
+    let kept = read_with_hidden_sheets_skipped(&bytes, ".ods", false);
+    assert_eq!(sheet_names_of(&kept), ["Shown", "Secret"]);
+    assert_eq!(
+        kept.sheets[0].table_cells.as_ref().expect("cells"),
+        &[vec!["visible".to_string()]]
+    );
+
+    let skipped = read_with_hidden_sheets_skipped(&bytes, ".ods", true);
+    assert_eq!(sheet_names_of(&skipped), ["Shown"]);
+}
+
+/// A one-row sheet in which the cell at `column` carries an array formula whose range calamine's
+/// formula reader rejects.
+fn xlsx_with_an_unreadable_formula_cell(column: usize) -> Vec<u8> {
+    let cells: String = [("A1", "first"), ("B1", "second"), ("C1", "third")]
+        .iter()
+        .enumerate()
+        .map(|(index, (reference, value))| {
+            let formula = if index == column {
+                r#"<f t="array" ref="bogus">1</f>"#
+            } else {
+                ""
+            };
+            format!(r#"<c r="{reference}" t="str">{formula}<v>{value}</v></c>"#)
+        })
+        .collect();
+    make_xlsx_with_worksheet(&format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">{cells}</row></sheetData></worksheet>"#
+    ))
+}
+
+#[test]
+fn should_warn_when_a_streamed_sheet_stops_at_an_unreadable_cell() {
+    let mut workbook = calamine::Xlsx::new(Cursor::new(xlsx_with_an_unreadable_formula_cell(1))).unwrap();
+    let mut warnings = Vec::new();
+
+    let (cells, ..) = collect_xlsx_sheet_cells(&mut workbook, "Sheet1", true, &mut warnings).unwrap();
+
+    assert_eq!(cells, vec![((0, 0), Data::String("first".to_owned()))]);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0]
+            .message
+            .starts_with("Sheet 'Sheet1' could not be read past its first 1 cells ("),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn should_keep_a_dense_sheet_whose_first_formula_cannot_be_read() {
+    let bytes = xlsx_with_an_unreadable_formula_cell(0);
+
+    let (workbook, _) = read_excel_bytes(&bytes, ".xlsx", &test_limits(10_000)).unwrap();
+
+    assert_eq!(
+        workbook.sheets[0].table_cells,
+        Some(vec![vec!["first".to_owned(), "second".to_owned(), "third".to_owned()]])
     );
 }

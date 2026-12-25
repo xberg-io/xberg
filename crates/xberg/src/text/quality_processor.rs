@@ -82,15 +82,15 @@ impl PostProcessor for QualityProcessor {
         let score = move |content: &str, metadata: Option<&ahash::AHashMap<Cow<'static, str>, serde_json::Value>>| {
             Ok(capped_quality_score(content, metadata, cap))
         };
-        let use_metadata = should_use_metadata(&result.metadata);
+        let fields = quality_metadata(&result.metadata);
         let quality_score = crate::core::runtime::offload_cpu(
             result.content.len(),
             || {
                 let content = result.content.clone();
-                let metadata = use_metadata.then(|| result.metadata.additional.clone());
-                move || score(&content, metadata.as_ref())
+                let fields = fields.clone();
+                move || score(&content, fields.as_ref())
             },
-            || score(&result.content, use_metadata.then_some(&result.metadata.additional)),
+            || score(&result.content, fields.as_ref()),
         )
         .await?;
 
@@ -107,27 +107,32 @@ impl PostProcessor for QualityProcessor {
         config.enable_quality_processing
     }
 
-    fn estimated_duration_ms(&self, result: &ExtractedDocument) -> u64 {
-        let text_length = result.content.len();
-        (text_length / 102400).max(1) as u64
-    }
-
     fn priority(&self) -> i32 {
         30
     }
 }
 
-/// Check if metadata contains any important fields without allocation.
+/// The fields that earn the metadata bonus of the quality score, from the typed fields of
+/// `metadata` or its `additional` map, or `None` when there is none.
 ///
-/// # Performance
-///
-/// O(1) check avoiding HashMap allocation when metadata is sparse.
-/// Only allocates HashMap when important metadata fields are present.
-fn should_use_metadata(metadata: &crate::types::Metadata) -> bool {
-    const IMPORTANT_FIELDS: &[&str] = &["title", "author", "subject", "description", "keywords"];
-    IMPORTANT_FIELDS
-        .iter()
-        .any(|field| metadata.additional.contains_key(*field))
+/// Only the names matter to the score, so no value is copied.
+fn quality_metadata(
+    metadata: &crate::types::Metadata,
+) -> Option<ahash::AHashMap<Cow<'static, str>, serde_json::Value>> {
+    let filled = |value: &Option<String>| value.as_deref().is_some_and(|text| !text.trim().is_empty());
+    let listed = |values: &Option<Vec<String>>| values.as_ref().is_some_and(|values| !values.is_empty());
+    let fields: ahash::AHashMap<Cow<'static, str>, serde_json::Value> = [
+        ("title", filled(&metadata.title)),
+        ("author", listed(&metadata.authors)),
+        ("subject", filled(&metadata.subject)),
+        ("description", false),
+        ("keywords", listed(&metadata.keywords)),
+    ]
+    .into_iter()
+    .filter(|&(name, typed)| typed || metadata.additional.contains_key(name))
+    .map(|(name, _)| (Cow::Borrowed(name), serde_json::Value::Null))
+    .collect();
+    (!fields.is_empty()).then_some(fields)
 }
 
 /// Below this many recognized words across a result's OCR output, the mean confidence is based
@@ -532,6 +537,41 @@ mod tests {
         processor.process(&mut result, &config).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn should_count_the_typed_metadata_fields_in_the_quality_score() {
+        let config = ExtractionConfig {
+            enable_quality_processing: true,
+            ..Default::default()
+        };
+        let metadata = crate::types::Metadata {
+            title: Some("Annual report".to_string()),
+            authors: Some(vec!["A. Writer".to_string()]),
+            subject: Some("Results".to_string()),
+            keywords: Some(vec!["revenue".to_string()]),
+            ..Default::default()
+        };
+        // Artifacts keep the score below 1.0, so the bonus shows.
+        let content = "... ".repeat(20);
+        let mut names = ahash::AHashMap::new();
+        for name in ["title", "author", "subject", "keywords"] {
+            names.insert(Cow::Borrowed(name), serde_json::Value::Null);
+        }
+
+        assert_eq!(quality_metadata(&metadata), Some(names.clone()));
+        assert_eq!(quality_metadata(&crate::types::Metadata::default()), None);
+
+        let mut result = ExtractedDocument {
+            content: content.clone(),
+            metadata,
+            ..Default::default()
+        };
+        QualityProcessor.process(&mut result, &config).await.unwrap();
+
+        let with_fields = capped_quality_score(&content, Some(&names), None);
+        assert_eq!(result.quality_score, Some(with_fields));
+        assert!(with_fields > capped_quality_score(&content, None, None));
+    }
+
     #[test]
     fn test_quality_processor_plugin_interface() {
         let processor = QualityProcessor;
@@ -571,28 +611,6 @@ mod tests {
     }
 
     #[test]
-    fn test_quality_processor_estimated_duration() {
-        let processor = QualityProcessor;
-
-        let short_result = ExtractedDocument {
-            content: "Short".to_string(),
-            mime_type: Cow::Borrowed("text/plain"),
-            ..Default::default()
-        };
-
-        let long_result = ExtractedDocument {
-            content: "a".repeat(1000000),
-            mime_type: Cow::Borrowed("text/plain"),
-            ..Default::default()
-        };
-
-        let short_duration = processor.estimated_duration_ms(&short_result);
-        let long_duration = processor.estimated_duration_ms(&long_result);
-
-        assert!(long_duration > short_duration);
-    }
-
-    #[test]
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn large_content_gives_the_same_result_on_the_blocking_pool() {
         let sentence = "The quick brown fox jumps over the lazy dog while the cat sleeps quietly. ";
@@ -608,7 +626,7 @@ mod tests {
             mime_type: Cow::Borrowed("text/plain"),
             ..Default::default()
         };
-        crate::core::runtime::block_on_shared_runtime(QualityProcessor.process(&mut result, &config), None)
+        crate::core::runtime::block_on_shared_runtime(QualityProcessor.process(&mut result, &config))
             .unwrap()
             .unwrap();
         assert_eq!(result.quality_score, Some(expected));

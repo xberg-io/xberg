@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::core::config::OutputFormat;
+use crate::types::FormatMetadata;
 
 fn markdown_backend_document(
     content: &str,

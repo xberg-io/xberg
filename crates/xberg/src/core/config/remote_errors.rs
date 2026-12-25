@@ -1,9 +1,11 @@
-//! Error text shown to remote callers of the REST API and the MCP HTTP transport.
+//! Error text shown to remote callers of the REST API and the MCP HTTP transport, and recorded
+//! on telemetry spans.
 //!
 //! Errors backed by the server filesystem get a fixed public message, because their text can
 //! name a path in a form no scrubber reliably finds. Other errors keep their text with server
 //! paths scrubbed, as defense in depth. The full error is always logged server-side.
 
+use super::ExtractionErrorType;
 use crate::XbergError;
 
 /// Placeholder for a filesystem path removed from an error message sent to a client.
@@ -38,12 +40,11 @@ pub(crate) fn filesystem_error_message(error: &XbergError) -> Option<&'static st
     }
 }
 
-/// [`filesystem_error_message`] for a per-input error, which carries only the kind's name from
-/// `XbergError::extraction_error_type`.
-fn filesystem_error_type_message(error_type: &str) -> Option<&'static str> {
+/// [`filesystem_error_message`] for a per-input error, which carries only the kind.
+fn filesystem_error_type_message(error_type: ExtractionErrorType) -> Option<&'static str> {
     match error_type {
-        "io" => Some(IO_ERROR_MESSAGE),
-        "cache" => Some(CACHE_ERROR_MESSAGE),
+        ExtractionErrorType::Io => Some(IO_ERROR_MESSAGE),
+        ExtractionErrorType::Cache => Some(CACHE_ERROR_MESSAGE),
         _ => None,
     }
 }
@@ -52,7 +53,7 @@ fn filesystem_error_type_message(error_type: &str) -> Option<&'static str> {
 pub(crate) fn redact_error_items(errors: &mut [super::ExtractionErrorItem]) {
     for item in errors {
         let message =
-            filesystem_error_type_message(&item.error_type).map_or_else(|| redact_paths(&item.message), str::to_string);
+            filesystem_error_type_message(item.error_type).map_or_else(|| redact_paths(&item.message), str::to_string);
         if message != item.message {
             tracing::warn!(
                 index = item.index,
@@ -206,26 +207,34 @@ mod tests {
 
     #[test]
     fn should_redact_server_paths_in_per_input_batch_errors() {
-        let item = |index, error_type: &str, message: &str| super::super::ExtractionErrorItem {
+        let item = |index, error_type: ExtractionErrorType, message: &str| super::super::ExtractionErrorItem {
             index,
             code: 2,
-            error_type: error_type.to_string(),
+            error_type,
             source: "report.pdf".to_string(),
             message: message.to_string(),
         };
         let mut errors = vec![
             item(
                 0,
-                "parsing",
+                ExtractionErrorType::Parsing,
                 "Parsing error: cannot open /srv/xberg/tmp/upload-7.pdf: truncated",
             ),
             item(
                 1,
-                "unsupported_format",
+                ExtractionErrorType::UnsupportedFormat,
                 "Unsupported format: application/x-unsupported-format",
             ),
-            item(2, "io", &format!("IO error: cannot read \"{POSIX_PATH}\"")),
-            item(3, "cache", &format!("Cache error: {WINDOWS_PATH} is full")),
+            item(
+                2,
+                ExtractionErrorType::Io,
+                &format!("IO error: cannot read \"{POSIX_PATH}\""),
+            ),
+            item(
+                3,
+                ExtractionErrorType::Cache,
+                &format!("Cache error: {WINDOWS_PATH} is full"),
+            ),
         ];
 
         redact_error_items(&mut errors);

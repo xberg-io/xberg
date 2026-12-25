@@ -17,7 +17,7 @@ pub struct AudioTags {
     pub title: Option<String>,
     /// Artist/performer — maps to `Metadata::authors` (wrapped in a Vec).
     pub artist: Option<String>,
-    /// Release year as a four-digit string (e.g. "2023") for `Metadata::created_at`.
+    /// Release year or date as tagged (e.g. "2023") for `Metadata::created_at`.
     pub year: Option<String>,
     /// ISO 639 language tag if present in the file (e.g. "eng", "deu").
     pub language: Option<String>,
@@ -38,6 +38,12 @@ pub struct AudioTags {
 /// Never panics or returns an error — failures produce `AudioTags::default()`.
 #[cfg_attr(alef, alef(skip))]
 pub fn read_audio_tags(bytes: &[u8]) -> AudioTags {
+    // Lofty reads no program streams, and would take the properties of audio frames found inside
+    // one for those of the whole file.
+    if crate::transcription::mpeg_ps::is_mpeg_stream(bytes) {
+        return AudioTags::default();
+    }
+
     let cursor = Cursor::new(bytes);
     let Some(tagged_file) = Probe::new(cursor).guess_file_type().ok().and_then(|p| {
         p.read()
@@ -53,7 +59,7 @@ pub fn read_audio_tags(bytes: &[u8]) -> AudioTags {
 
     let title = primary.and_then(|t| t.title()).map(|s| s.into_owned());
     let artist = primary.and_then(|t| t.artist()).map(|s| s.into_owned());
-    let year = primary.and_then(|t| t.get_string(ItemKey::Year)).map(|s| s.to_string());
+    let year = primary.and_then(release_date);
     let language = primary
         .and_then(|t| t.get_string(ItemKey::Language))
         .map(|s| s.to_string());
@@ -75,5 +81,29 @@ pub fn read_audio_tags(bytes: &[u8]) -> AudioTags {
         channels,
         bitrate,
         container,
+    }
+}
+
+/// The tagged release year, or the recording date, which is where the `DATE` field of the Vorbis
+/// comments of Ogg files is read to.
+fn release_date(tag: &lofty::tag::Tag) -> Option<String> {
+    use lofty::tag::ItemKey;
+
+    tag.get_string(ItemKey::Year)
+        .or_else(|| tag.get_string(ItemKey::RecordingDate))
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lofty::tag::{ItemKey, Tag, TagType};
+
+    #[test]
+    fn a_vorbis_comment_date_is_the_release_date() {
+        let mut tag = Tag::new(TagType::VorbisComments);
+        assert_eq!(release_date(&tag), None);
+        assert!(tag.insert_text(ItemKey::RecordingDate, "2023-05-01".to_string()));
+        assert_eq!(release_date(&tag).as_deref(), Some("2023-05-01"));
     }
 }

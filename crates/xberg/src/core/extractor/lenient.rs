@@ -12,6 +12,7 @@ use crate::core::mime::{GML_MIME_TYPE, GPX_MIME_TYPE, KML_MIME_TYPE, ODG_FLAT_MI
 use crate::extractors::security::{SecurityError, SecurityLimits};
 use crate::plugins::InternalDocumentExtractor;
 use crate::types::ExtractedDocument;
+use crate::types::internal::InternalDocument;
 
 /// `ProcessingWarning::source` for every warning recorded here. Part of the public result surface.
 const WARNING_SOURCE: &str = "parse-fallback";
@@ -105,6 +106,78 @@ fn truncate_on_char_boundary(content: &[u8], max: usize) -> &[u8] {
     }
 }
 
+fn cut_text(text: &mut String, max: usize) {
+    if text.len() > max {
+        text.truncate(text.floor_char_boundary(max));
+    }
+}
+
+/// Cut the content of `result` to `max` bytes, and with it everything that holds or addresses
+/// that text: the chunks, the page boundaries, the pages and the entities. The elements and the
+/// document structure repeat the text in pieces of their own, so they are left out.
+fn cut_result(result: &mut ExtractedDocument, max: usize) {
+    cut_text(&mut result.content, max);
+    let end = result.content.len();
+    if let Some(formatted) = result.formatted_content.as_mut() {
+        cut_text(formatted, end);
+    }
+    if let Some(chunks) = result.chunks.as_mut() {
+        chunks.retain(|chunk| chunk.metadata.byte_start < end);
+        let total_chunks = chunks.len();
+        for chunk in chunks {
+            chunk.metadata.total_chunks = total_chunks;
+            let overshoot = chunk.metadata.byte_end.saturating_sub(end);
+            if overshoot > 0 {
+                let kept = chunk.content.len().saturating_sub(overshoot);
+                cut_text(&mut chunk.content, kept);
+                chunk.metadata.byte_end = end;
+                // Both describe the uncut text. ~keep
+                chunk.metadata.token_count = None;
+                chunk.embedding = None;
+                chunk.sparse_embedding = None;
+                chunk.late_interaction = None;
+            }
+        }
+    }
+    let boundaries = result
+        .metadata
+        .pages
+        .as_mut()
+        .and_then(|pages| pages.boundaries.as_mut());
+    if let Some(boundaries) = boundaries {
+        boundaries.retain(|boundary| boundary.byte_start < end);
+        for boundary in boundaries {
+            boundary.byte_end = boundary.byte_end.min(end);
+        }
+    }
+    for page in result.pages.iter_mut().flatten() {
+        cut_text(&mut page.content, end);
+    }
+    if let Some(entities) = result.entities.as_mut() {
+        entities.retain(|entity| entity.end as usize <= end);
+    }
+    result.elements = None;
+    result.document = None;
+    result.internal_document = None;
+}
+
+/// Read `shared`, or else `content`, with `extractor`, returning a panic in it as an error.
+async fn read_contained(
+    extractor: &dyn InternalDocumentExtractor,
+    content: &[u8],
+    shared: Option<bytes::Bytes>,
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let extraction = async {
+        match shared {
+            Some(shared) => extractor.extract_shared(shared, mime_type, config).await,
+            None => extractor.extract_content(content, mime_type, config).await,
+        }
+    };
+    crate::core::runtime::contain_panic("extractor", extraction).await?
+}
+
 /// Re-extract `content` as plain text, recording `reason` (and any truncation to
 /// `security_limits.max_content_size`) in the result's warnings.
 pub(super) async fn extract_plain_text(
@@ -113,6 +186,7 @@ pub(super) async fn extract_plain_text(
     mime_type: &str,
     config: &ExtractionConfig,
     reason: &str,
+    supplement: Option<&super::DocumentSupplement>,
 ) -> Result<ExtractedDocument> {
     let max = max_content_size(config);
     let full_len = content.len();
@@ -124,25 +198,140 @@ pub(super) async fn extract_plain_text(
     };
 
     let extractor = crate::extractors::text::PlainTextExtractor::new();
-    let mut doc = match shared.filter(|shared| shared.len() == full_len) {
-        Some(shared) => {
-            let shared = if truncated {
-                shared.slice(..content.len())
-            } else {
-                shared.clone()
-            };
-            extractor.extract_shared(shared, mime_type, config).await?
+    let shared = shared.filter(|shared| shared.len() == full_len).map(|shared| {
+        if truncated {
+            shared.slice(..content.len())
+        } else {
+            shared.clone()
         }
-        None => extractor.extract_content(content, mime_type, config).await?,
-    };
+    });
+    let mut doc = read_contained(&extractor, content, shared, mime_type, config).await?;
     crate::core::diagnostics::push_warning(&mut doc.processing_warnings, WARNING_SOURCE, reason);
-    if truncated {
+    super::file::ensure_builtin_extraction_method(&mut doc, true);
+    if let Some(supplement) = supplement {
+        supplement.apply(&mut doc);
+    }
+    let mut result = Box::pin(crate::core::pipeline::run_pipeline(doc, config)).await?;
+    // Rendering can lengthen the text (Markdown escaping), so the output is bounded as well as the input. ~keep
+    let rendered_over_budget = result.content.len() > max;
+    if rendered_over_budget {
+        cut_result(&mut result, max);
+    }
+    if truncated || rendered_over_budget {
         crate::core::diagnostics::push_warning(
-            &mut doc.processing_warnings,
+            &mut result.processing_warnings,
             WARNING_SOURCE,
             format!("the plain-text content was truncated to {max} bytes (`security_limits.max_content_size`)"),
         );
     }
-    super::file::ensure_builtin_extraction_method(&mut doc, true);
-    Box::pin(crate::core::pipeline::run_pipeline(doc, config)).await
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::Plugin;
+
+    struct PanickingExtractor;
+
+    impl Plugin for PanickingExtractor {
+        fn name(&self) -> &str {
+            "panicking"
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+    #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+    impl InternalDocumentExtractor for PanickingExtractor {
+        async fn extract_content(&self, _: &[u8], _: &str, _: &ExtractionConfig) -> Result<InternalDocument> {
+            panic!("boom")
+        }
+
+        fn supported_mime_types(&self) -> &[&str] {
+            &["text/plain"]
+        }
+    }
+
+    #[test]
+    fn a_panic_in_the_plain_text_read_is_returned_as_an_error() {
+        let config = ExtractionConfig::default();
+        for shared in [None, Some(bytes::Bytes::from_static(b"text"))] {
+            let result = futures::executor::block_on(read_contained(
+                &PanickingExtractor,
+                b"text",
+                shared,
+                "text/plain",
+                &config,
+            ));
+            assert!(
+                matches!(&result, Err(XbergError::Other(text)) if text == "internal error in extractor: boom"),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cut_result_holds_nothing_past_the_cut() {
+        let entity = |start, end| crate::types::Entity {
+            category: crate::types::EntityCategory::Person,
+            text: "Ada".to_string(),
+            start,
+            end,
+            confidence: None,
+        };
+        let mut result = ExtractedDocument {
+            content: "Ada and Ada".to_string(),
+            entities: Some(vec![entity(0, 3), entity(8, 11)]),
+            elements: Some(Vec::new()),
+            document: Some(Default::default()),
+            ..Default::default()
+        };
+
+        cut_result(&mut result, 5);
+
+        assert_eq!(result.content, "Ada a");
+        assert_eq!(result.entities, Some(vec![entity(0, 3)]));
+        assert!(result.elements.is_none());
+        assert!(result.document.is_none());
+    }
+
+    #[cfg(feature = "chunking")]
+    #[tokio::test]
+    async fn chunks_end_where_the_cut_content_ends() {
+        let source = b"<root><a>text</root";
+        let config = ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_content_size: source.len(),
+                ..Default::default()
+            }),
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_size: 8,
+                overlap: 0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let result = extract_plain_text(source, None, "application/xml", &config, "reason", None)
+            .await
+            .unwrap();
+
+        assert_eq!(result.content, r"\<root\>\<a\>text\<");
+        let chunks = result.chunks.expect("chunking is on");
+        assert!(!chunks.is_empty());
+        for chunk in &chunks {
+            assert!(chunk.metadata.byte_end <= result.content.len(), "{chunk:?}");
+            assert!(result.content.contains(&chunk.content), "{chunk:?}");
+            assert_eq!(chunk.metadata.total_chunks, chunks.len());
+        }
+    }
 }

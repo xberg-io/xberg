@@ -51,8 +51,7 @@ pub enum ExtractMode {
 
 /// Options for [`AutoExtractor`](crate::extractors::auto).
 ///
-/// Plain struct + `Default` + `#[non_exhaustive]` (house style:
-/// `RedactionOptions`/`SplitByBookmarksOptions`); construct with
+/// Plain struct + `Default` + `#[non_exhaustive]`; construct with
 /// struct-update (`..Default::default()`), a preset
 /// ([`fast`](Self::fast)/[`balanced`](Self::balanced)/
 /// [`high_fidelity`](Self::high_fidelity)), or the
@@ -439,8 +438,7 @@ pub enum DocumentSummary {
 // Pure inspection of xberg-native-pdf *internals* — never the flattened output
 // string (00-common-foundation §9). Lowest-level decision logic takes
 // **injected primitives** so it is unit-testable without a
-// `PdfDocument` (00-common-foundation §8 — the `sanitize_catalog`
-// injected-resolver precedent). `PdfDocument::classify_page` /
+// `PdfDocument` (00-common-foundation §8). `PdfDocument::classify_page` /
 // `classify_document` (in `document.rs`) gather the internal signals and
 // delegate here. No OCR feature gate — this crate has never had one. ~keep
 
@@ -885,7 +883,7 @@ impl AutoExtractor {
         }
         // The page needs OCR, but this build has no OCR backend — always
         // fall back to native text. ~keep
-        tracing::warn!(
+        crate::diagnostics::diag_warn!(
             "auto-extract: OCR unavailable (no OCR backend compiled in) \
              for page {page} (kind={:?}); falling back to native \
              text (reason OcrRequestedButUnavailable)",

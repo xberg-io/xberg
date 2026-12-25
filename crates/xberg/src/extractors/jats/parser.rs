@@ -98,6 +98,46 @@ pub(super) fn extract_text_content(reader: &mut EntityReader<'_>, budget: &mut S
     Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
+/// The text of a `code` or `preformat` element with its white space as written.
+pub(super) fn extract_verbatim_content(reader: &mut EntityReader<'_>, budget: &mut SecurityBudget) -> Result<String> {
+    let mut text = String::new();
+    let mut depth = 0;
+
+    loop {
+        budget.step()?;
+        match reader.read_event() {
+            Ok(Event::Start(_)) => {
+                budget.enter()?;
+                depth += 1;
+            }
+            Ok(Event::End(_)) => {
+                budget.leave();
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            Ok(Event::Text(t)) => {
+                budget.check_entity(t.as_ref())?;
+                budget.account_text(t.as_ref().len())?;
+                text.push_str(t.as_ref());
+            }
+            Ok(Event::CData(t)) => {
+                budget.check_entity(t.as_ref())?;
+                budget.account_text(t.as_ref().len())?;
+                text.push_str(t.as_ref());
+            }
+            Ok(Event::Eof) => break,
+            Err(e) => {
+                return Err(crate::error::XbergError::parsing(format!("XML parsing error: {}", e)));
+            }
+            _ => {}
+        }
+    }
+
+    Ok(text.trim_matches(['\n', '\r']).trim_end().to_string())
+}
+
 /// Extract a formatted citation string from a `<ref>` element.
 ///
 /// Parses structured `<element-citation>` children (person-group, article-title,

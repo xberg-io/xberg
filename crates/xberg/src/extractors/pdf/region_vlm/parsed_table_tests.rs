@@ -26,7 +26,7 @@ fn should_render_a_table_answer_as_a_table_with_line_breaks_lifted_and_other_htm
 
     assert_eq!(
         markdown_with_answer(LayoutHintClass::Table, answer, below),
-        "above\n\n| Name | Note |\n| --- | --- |\n| Bold | one<br>two |\n| Tag | \\<script\\>x\\</script\\> |\n\nbelow\n"
+        "above\n\n| Name | Note |\n| --- | --- |\n| **Bold** | one<br>two |\n| Tag | \\<script\\>x\\</script\\> |\n\nbelow\n"
     );
 }
 

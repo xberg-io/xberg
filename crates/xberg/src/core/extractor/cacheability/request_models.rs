@@ -6,16 +6,12 @@ use super::{current, invalidate_current, is_cacheable, ocr_stop_requested};
 use crate::cache::blake3_hash_file;
 
 const MAX_PENDING_OCR_WRITES: usize = 64;
-/// Whole-extraction writes are bounded apart from the per-page OCR writes, so a document with
-/// more OCR'd pages than [`MAX_PENDING_OCR_WRITES`] still publishes its extraction.
-const MAX_PENDING_OUTER_WRITES: usize = 8;
 
 type PendingWrite = Box<dyn FnOnce() + Send>;
 
 #[derive(Default)]
 struct PendingWrites {
     ocr: Vec<PendingWrite>,
-    outer: Vec<PendingWrite>,
     dropped_ocr: usize,
 }
 
@@ -69,21 +65,6 @@ impl RequestModels {
         }
     }
 
-    pub(super) fn defer_outer(&self, write: impl FnOnce() + Send + 'static) {
-        let mut writes = self.writes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(writes) = writes.as_mut() {
-            if writes.outer.len() < MAX_PENDING_OUTER_WRITES {
-                writes.outer.push(Box::new(write));
-            } else {
-                // ~keep One extraction write per request is normal; reaching the bound is a bug.
-                tracing::warn!(
-                    bound = MAX_PENDING_OUTER_WRITES,
-                    "Extraction cache write over the per-request bound was not queued"
-                );
-            }
-        }
-    }
-
     pub(super) fn finish(&self) {
         let Some(writes) = self
             .writes
@@ -120,7 +101,7 @@ impl RequestModels {
             }
         }
         drop(digests);
-        for write in writes.ocr.into_iter().chain(writes.outer) {
+        for write in writes.ocr {
             if ocr_stop_requested() {
                 break;
             }
@@ -242,7 +223,7 @@ async fn worker_cannot_enqueue_after_deferred_ocr_queue_is_drained() {
 
 #[cfg(test)]
 #[tokio::test]
-async fn extraction_write_survives_more_ocr_writes_than_the_queue_holds() {
+async fn ocr_writes_over_the_queue_bound_are_not_queued() {
     use std::sync::{Arc, Mutex};
 
     let ran = Arc::new(Mutex::new(Vec::new()));
@@ -251,37 +232,9 @@ async fn extraction_write_survives_more_ocr_writes_than_the_queue_holds() {
             let ran = Arc::clone(&ran);
             super::defer_ocr_cache_write(move || ran.lock().unwrap().push(page));
         }
-        let outer = Arc::clone(&ran);
-        super::defer_outer_cache_write(move || outer.lock().unwrap().push(usize::MAX));
         assert!(ran.lock().unwrap().is_empty(), "writes wait for the request boundary");
     })
     .await;
-    let ran = ran.lock().unwrap();
-    let mut expected: Vec<usize> = (0..MAX_PENDING_OCR_WRITES).collect();
-    expected.push(usize::MAX);
-    assert_eq!(
-        *ran, expected,
-        "the OCR write over the bound is dropped, the extraction write is not"
-    );
-}
-
-#[cfg(test)]
-#[tokio::test]
-async fn extraction_writes_over_their_own_bound_are_not_queued() {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-
-    let ran = Arc::new(AtomicUsize::new(0));
-    super::with_ocr_cancellation(None, async {
-        for _ in 0..=MAX_PENDING_OUTER_WRITES {
-            let ran = Arc::clone(&ran);
-            super::defer_outer_cache_write(move || {
-                ran.fetch_add(1, Ordering::Relaxed);
-            });
-        }
-    })
-    .await;
-    assert_eq!(ran.load(Ordering::Relaxed), MAX_PENDING_OUTER_WRITES);
+    let expected: Vec<usize> = (0..MAX_PENDING_OCR_WRITES).collect();
+    assert_eq!(*ran.lock().unwrap(), expected, "the write over the bound is dropped");
 }

@@ -1284,7 +1284,7 @@ pub(in crate::extractors::pdf) fn budget_recovery_preserves_native(config: &Extr
     match config.ocr.as_ref() {
         Some(ocr) => ocr.element_config.is_none() && automatic_tesseract_page_settings(config, ocr, page),
         None => {
-            crate::plugins::registry::automatic_ocr_backend_is_registered()
+            crate::plugins::registry::automatic_ocr_backend_is_registered(config.plugins())
                 && automatic_tesseract_page_settings(config, &OcrConfig::default(), page)
         }
     }
@@ -1306,10 +1306,14 @@ fn automatic_tesseract_page_settings(config: &ExtractionConfig, ocr: &OcrConfig,
     }
     !config.ocr_mode.forces_all()
         && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
-        && !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
+        && !config
+            .runtime
+            .cancel_token
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
         && !config.images.as_ref().is_some_and(|images| images.include_page_rasters)
         && ocr.enabled
-        && ocr.backend == "tesseract"
+        && crate::plugins::registry::uses_stock_tesseract_profile(config.plugins(), &ocr.backend)
         && ocr.pipeline.is_none()
         && ocr.auto_rotate != Some(true)
 }
@@ -3393,16 +3397,10 @@ pub(super) fn undo_auto_rotate_document_bboxes(
     // Prefer the backend's own reported processed-image size; fall back to the
     // swap a lossless quarter-turn of the original raster implies, in case a
     // future backend sets `auto_rotated` without the paired width/height keys.
-    let reported_dimensions = metadata
-        .additional
-        .get(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
+    let (reported_width, reported_height) = crate::ocr_receipt::processed_size_values(metadata);
+    let reported_dimensions = reported_width
         .and_then(serde_json::Value::as_u64)
-        .zip(
-            metadata
-                .additional
-                .get(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)
-                .and_then(serde_json::Value::as_u64),
-        );
+        .zip(reported_height.and_then(serde_json::Value::as_u64));
     let (processed_width, processed_height) = match reported_dimensions {
         Some((width, height)) => (width as f64, height as f64),
         None if matches!(correction_degrees, 90 | 270) => (f64::from(render_height), f64::from(render_width)),
@@ -3737,11 +3735,12 @@ pub(super) fn single_stage_pipeline_for_layout(
         stages: vec![crate::core::config::OcrPipelineStage {
             backend: ocr_config.backend.clone(),
             priority: 100,
-            language: if ocr_config.language.len() == 1 && ocr_config.language[0] == "eng" {
+            language: if crate::ocr_language::is_default_language(&ocr_config.language) {
                 None
             } else {
                 Some(ocr_config.language.clone())
             },
+            preprocessing: None,
             tesseract_config: ocr_config.tesseract_config.clone(),
             paddle_ocr_settings: None,
             vlm_config: ocr_config.vlm_config.clone(),
@@ -4502,12 +4501,6 @@ pub(super) fn analyze_container_markers(
 // than from `crate::ocr`: this PDF OCR path also compiles under `ocr-pipeline` (VLM OCR,
 // e.g. the `binstall` CLI) or under `layout-detection` alone (layout without any OCR
 // backend enabled), where the `ocr` module — gated on `ocr`/`ocr-wasm` — is absent. ~keep
-#[cfg(any(
-    feature = "ocr",
-    feature = "ocr-wasm",
-    all(feature = "ocr-pipeline", feature = "pdf")
-))]
-use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
 // The render-space adapter needs this import only with layout detection; the shared resolver imports it locally.
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 use crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY;
@@ -4531,19 +4524,10 @@ pub(super) fn valid_ocr_layout_dimension(value: &serde_json::Value) -> Option<u3
     all(feature = "ocr-pipeline", feature = "pdf")
 ))]
 pub(super) fn processed_ocr_layout_dimensions(metadata: &crate::types::Metadata) -> Option<(u32, u32)> {
-    let width = metadata
-        .additional
-        .get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY)
-        .and_then(valid_ocr_layout_dimension);
-    let height = metadata
-        .additional
-        .get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY)
-        .and_then(valid_ocr_layout_dimension);
-
-    match (width, height) {
-        (Some(width), Some(height)) => Some((width, height)),
-        _ => None,
-    }
+    let (width, height) = crate::ocr_receipt::processed_size_values(metadata);
+    width
+        .and_then(valid_ocr_layout_dimension)
+        .zip(height.and_then(valid_ocr_layout_dimension))
 }
 
 // Defined exactly where it is called, which is not a single feature set. Three
@@ -5394,7 +5378,7 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
             inject_placeholders: false,
             layout_hints: None,
             allow_single_column: true,
-            cancel_token: config.cancel_token.as_ref(),
+            cancel_token: config.runtime.cancel_token.as_ref(),
             #[cfg(feature = "layout-detection")]
             layout_images: None,
             #[cfg(feature = "layout-detection")]

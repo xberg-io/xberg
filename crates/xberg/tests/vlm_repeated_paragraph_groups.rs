@@ -17,7 +17,7 @@ use helpers::extract_bytes_document_blocking;
 use std::sync::Arc;
 use xberg::ExtractedDocument;
 use xberg::core::config::{ContentFilterConfig, ExtractionConfig, OcrConfig, OutputFormat, PageConfig};
-use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, replace_ocr_backend, unregister_ocr_backend};
 
 const PAGE_PT: u32 = 200;
 const RASTER_PX: u32 = 64;
@@ -147,7 +147,7 @@ fn config(output_format: OutputFormat, content_filter: Option<ContentFilterConfi
 fn extract(config: &ExtractionConfig) -> ExtractedDocument {
     let pdf = raster_only_pdf();
     let _ = unregister_ocr_backend("tesseract");
-    register_ocr_backend(Arc::new(TextStub)).expect("the stub backend registers");
+    replace_ocr_backend(Arc::new(TextStub)).expect("the stub backend registers");
     let result = extract_bytes_document_blocking(&pdf, "application/pdf", config);
     unregister_ocr_backend("tesseract").expect("the stub backend unregisters");
     result.expect("extraction of the raster-only fixture must succeed")

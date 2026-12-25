@@ -832,3 +832,26 @@ fn trie_matching_selects_exactly_the_nodes_substring_matching_selects() {
         );
     }
 }
+
+#[test]
+fn should_name_only_the_first_of_two_identical_paragraphs_for_a_chunk_over_the_first() {
+    use crate::types::internal_builder::InternalDocumentBuilder;
+
+    let mut builder = InternalDocumentBuilder::new("docx");
+    builder.push_paragraph("The same repeated paragraph.", vec![], Some(1), None);
+    builder.push_paragraph("The same repeated paragraph.", vec![], Some(1), None);
+    let result = crate::extraction::derive::derive_extraction_result(
+        builder.build(),
+        true,
+        crate::core::config::OutputFormat::Plain,
+    );
+    let structure = result.document.as_ref().expect("a structure");
+    let mut chunks = vec![chunk_with_spans(
+        "The same repeated paragraph.",
+        vec![PageSpan { page: 1, bbox: None }],
+    )];
+
+    populate_page_span_bboxes_from_map(&mut chunks, structure, result.plain_source_map.as_ref());
+
+    assert_eq!(chunks[0].metadata.node_ids, vec![structure.nodes[0].id.clone()]);
+}

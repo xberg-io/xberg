@@ -70,16 +70,14 @@ fn has_code_blocks(md: &str) -> bool {
 #[test]
 fn test_baseline_produces_structural_markdown() {
     if !test_documents_available() {
-        println!("Skipping: test_documents not available");
         return;
     }
 
     for &(name, pdf_rel) in MARKDOWN_GT_DOCS {
-        let pdf_path = get_test_file_path(pdf_rel);
-        if !pdf_path.exists() {
-            println!("Skipping {}: file not found", name);
+        if skip_if_missing(pdf_rel) {
             continue;
         }
+        let pdf_path = get_test_file_path(pdf_rel);
 
         let content = extract_markdown(&pdf_path);
 
@@ -112,16 +110,14 @@ fn test_baseline_produces_structural_markdown() {
 #[test]
 fn test_layout_does_not_regress_text_content() {
     if !test_documents_available() {
-        println!("Skipping: test_documents not available");
         return;
     }
 
     for &(name, pdf_rel) in MARKDOWN_GT_DOCS {
-        let pdf_path = get_test_file_path(pdf_rel);
-        if !pdf_path.exists() {
-            println!("Skipping {}: file not found", name);
+        if skip_if_missing(pdf_rel) {
             continue;
         }
+        let pdf_path = get_test_file_path(pdf_rel);
 
         let baseline = extract_markdown(&pdf_path);
         let layout = extract_markdown_with_layout(&pdf_path);

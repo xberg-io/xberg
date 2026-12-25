@@ -48,6 +48,102 @@ fn test_decompress_gzip() {
     assert_eq!(String::from_utf8(decompressed).unwrap(), "test content");
 }
 
+fn gzip_stream(parts: &[&[u8]]) -> Vec<u8> {
+    let mut stream = Vec::new();
+    for part in parts {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(part).unwrap();
+        stream.extend(encoder.finish().unwrap());
+    }
+    stream
+}
+
+#[test]
+fn should_read_gzip_input_to_its_end() {
+    let mut stream = gzip_stream(&[b"first\n", b"", b"second\n"]);
+    assert_eq!(decompress_gzip(&stream, &default_limits()).unwrap(), b"first\nsecond\n");
+
+    stream.extend([0u8; 512]);
+    assert_eq!(decompress_gzip(&stream, &default_limits()).unwrap(), b"first\nsecond\n");
+}
+
+#[test]
+fn should_apply_the_size_limit_to_the_whole_gzip_stream() {
+    let limits = SecurityLimits {
+        max_archive_size: 10,
+        ..Default::default()
+    };
+    let stream = gzip_stream(&[b"first\n", b"second\n"]);
+    assert!(matches!(
+        decompress_gzip(&stream, &limits),
+        Err(crate::XbergError::Validation { .. })
+    ));
+}
+
+fn named_gzip(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::GzBuilder::new()
+        .filename(name)
+        .write(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn should_decode_a_non_utf8_gzipped_text_file() {
+    let latin1: &[u8] = b"Le caf\xe9 est tr\xe8s bon et la cr\xe8me br\xfbl\xe9e aussi.";
+    let limits = default_limits();
+    let budget = crate::extractors::security::ArchiveBudget::new(&limits);
+
+    let (_, text, bytes) = extract_gzip_with_bytes(
+        &named_gzip("notes.txt", latin1),
+        &limits,
+        &mut DecompressedBudget::shared(&budget),
+    )
+    .unwrap();
+
+    assert_eq!(
+        text.get("notes.txt").map(String::as_str),
+        Some("Le café est très bon et la crème brûlée aussi.")
+    );
+    assert_eq!(bytes.get("notes.txt").map(Vec::as_slice), Some(latin1));
+}
+
+#[test]
+fn should_decode_a_non_utf8_gzipped_text_file_without_a_stored_name() {
+    let latin1: &[u8] = b"Le caf\xe9 est tr\xe8s bon et la cr\xe8me br\xfbl\xe9e aussi.";
+    let binary: &[u8] = b"\x00\x01\xfe\xff\x02\x03";
+    let limits = default_limits();
+
+    for (data, expected) in [
+        (latin1, Some("Le café est très bon et la crème brûlée aussi.")),
+        (binary, None),
+    ] {
+        let budget = crate::extractors::security::ArchiveBudget::new(&limits);
+        let (_, text, bytes) =
+            extract_gzip_with_bytes(&gzip_stream(&[data]), &limits, &mut DecompressedBudget::shared(&budget)).unwrap();
+
+        assert_eq!(text.get("compressed_content").map(String::as_str), expected);
+        assert_eq!(bytes.get("compressed_content").map(Vec::as_slice), Some(data));
+    }
+}
+
+#[test]
+fn should_apply_the_content_limit_to_a_gzipped_text_file() {
+    let limits = SecurityLimits {
+        max_content_size: 4,
+        ..Default::default()
+    };
+    for name in ["notes.txt", "notes"] {
+        let budget = crate::extractors::security::ArchiveBudget::new(&limits);
+        let result = extract_gzip_with_bytes(
+            &named_gzip(name, b"five!"),
+            &limits,
+            &mut DecompressedBudget::shared(&budget),
+        );
+        assert!(matches!(result, Err(crate::XbergError::Validation { .. })), "{name}");
+    }
+}
+
 #[test]
 fn test_extract_gzip_invalid_data() {
     let invalid = vec![0, 1, 2, 3, 4, 5];

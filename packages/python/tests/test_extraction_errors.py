@@ -27,7 +27,7 @@ def _plain_input() -> xberg.ExtractInput:
 
 
 def _invalid_chunking() -> xberg.ExtractionConfig:
-    return xberg.ExtractionConfig(chunking=xberg.ChunkingConfig(max_characters=10, overlap=20))
+    return xberg.ExtractionConfig(chunking=xberg.ChunkingConfig(max_size=10, overlap=20))
 
 
 def _plain_config() -> xberg.ExtractionConfig:

@@ -9,9 +9,7 @@ pub(super) async fn whole(
     ocr: &OcrConfig,
     backend_name: &str,
 ) -> crate::Result<PipelineXObjectRecoveryOutcome> {
-    let backend = crate::plugins::registry::get_ocr_backend_registry()
-        .read()
-        .get(backend_name)?;
+    let backend = config.plugins().ocr().read().get(backend_name)?;
     let mut budget = crate::extractors::security::SecurityBudget::from_config(config);
     let ocr = pipeline_xobject_recovery_ocr_config(config, ocr);
     let mut result = collect_pipeline_xobject_pages(
@@ -19,7 +17,7 @@ pub(super) async fn whole(
         doc,
         doc.page_count().unwrap(),
         &ocr,
-        XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref()),
+        XObjectRecoveryContext::with_budget(config.plugins(), &mut budget, config.runtime.cancel_token.as_ref()),
         XObjectProjection::RawPayloads,
     )
     .await?;
@@ -34,9 +32,7 @@ pub(super) async fn detached(
     ocr: &OcrConfig,
     backend_name: &str,
 ) -> crate::Result<PipelineXObjectRecoveryOutcome> {
-    let backend = crate::plugins::registry::get_ocr_backend_registry()
-        .read()
-        .get(backend_name)?;
+    let backend = config.plugins().ocr().read().get(backend_name)?;
     let mut budget = crate::extractors::security::SecurityBudget::from_config(config);
     let ocr = pipeline_xobject_recovery_ocr_config(config, ocr);
     let limits = ocr.security_limits.clone().unwrap_or_default();
@@ -47,7 +43,7 @@ pub(super) async fn detached(
         0,
         doc.page_count().unwrap(),
         &ocr,
-        XObjectRecoveryContext::with_budget(&mut budget, config.cancel_token.as_ref()),
+        XObjectRecoveryContext::with_budget(config.plugins(), &mut budget, config.runtime.cancel_token.as_ref()),
     )
     .await?;
     let mut result = PipelineXObjectRecoveryOutcome::new(1);

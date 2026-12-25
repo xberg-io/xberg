@@ -393,6 +393,10 @@ fn form(name: &str, group: Option<bool>, content: impl Into<String>) -> Form<'_>
 
 /// A page whose resources name every form; a form called `Mask` is the soft mask of `/SM gs`.
 fn forms_document(size: &str, page: &str, forms: &[Form<'_>]) -> PdfDocument {
+    pdf(&forms_objects(size, page, forms))
+}
+
+fn forms_objects(size: &str, page: &str, forms: &[Form<'_>]) -> Vec<String> {
     let object = |name: &str| forms.iter().position(|form| form.name == name).map(|index| index + 5);
     let xobjects: String = forms
         .iter()
@@ -421,7 +425,7 @@ fn forms_document(size: &str, page: &str, forms: &[Form<'_>]) -> PdfDocument {
             &form.content,
         ));
     }
-    pdf(&objects)
+    objects
 }
 
 #[test]
@@ -499,6 +503,57 @@ fn nested_ordinary_form_fan_out_ends_at_the_paint_operation_cap() {
         renderer.knockout_resources.surface_work, 0,
         "ordinary groups charge no work"
     );
+}
+
+#[test]
+fn paints_in_plain_forms_count_toward_the_paint_operation_cap() {
+    let doc = forms_document(
+        "2 2",
+        "/F1 Do",
+        &[
+            form("F1", None, "/F2 Do ".repeat(1000)),
+            form("F2", None, "f ".repeat(1000)),
+        ],
+    );
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let Err(error) = renderer.render_page(&doc, 0) else {
+        panic!("a million paints inside forms end in a bounded error");
+    };
+    assert!(error.to_string().contains("paint operations"), "{error}");
+}
+
+#[test]
+fn form_invocations_are_capped_per_page_with_or_without_paints() {
+    const LIMIT: usize = 10;
+    let doc = forms_document("2 2", &"/F1 Do ".repeat(LIMIT + 1), &[form("F1", None, "")]);
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.knockout_resources.form_invocation_limit = LIMIT;
+
+    let Err(error) = renderer.render_page(&doc, 0) else {
+        panic!("one form more than the limit ends in a bounded error");
+    };
+    assert!(error.to_string().contains("form invocations"), "{error}");
+
+    let next = forms_document("2 2", &"/F1 Do ".repeat(LIMIT), &[form("F1", None, "")]);
+    renderer
+        .render_page(&next, 0)
+        .expect("the next page gets a fresh count");
+}
+
+#[test]
+fn separation_plates_share_the_form_paint_cap() {
+    let doc = forms_document(
+        "2 2",
+        "0 0 0 1 k /F1 Do",
+        &[
+            form("F1", None, "/F2 Do ".repeat(1000)),
+            form("F2", None, "f ".repeat(1000)),
+        ],
+    );
+    let Err(error) = crate::rendering::render_separations(&doc, 0, 72) else {
+        panic!("a million paints inside forms end in a bounded error");
+    };
+    assert!(error.to_string().contains("paint operations"), "{error}");
 }
 
 #[test]
@@ -1922,7 +1977,11 @@ fn a_cached_mask_plane_never_lowers_the_dpi_a_page_renders_at() {
 /// A soft-masked paint, then three nested groups: at 288 dpi the innermost group's workspace is
 /// refused, which forces a lower-DPI retry.
 fn soft_mask_then_three_groups_page() -> PdfDocument {
-    forms_document(
+    pdf(&soft_mask_then_three_groups_objects())
+}
+
+fn soft_mask_then_three_groups_objects() -> Vec<String> {
+    forms_objects(
         "100 100",
         "q /SM gs 1 0 0 rg 4 4 40 40 re f Q /Outer Do",
         &[
@@ -1963,6 +2022,45 @@ fn a_workspace_refusal_turns_the_soft_mask_cache_off_for_the_retry() {
         renderer.smask_cache_refused,
         "the refusal turns the cache off for the retry"
     );
+}
+
+#[test]
+fn a_retried_render_returns_only_the_diagnostics_of_the_attempt_it_returns() {
+    let doc = soft_mask_then_three_groups_page();
+    let budget = retry_budget();
+
+    let mut refused = PageRenderer::new(RenderOptions::with_dpi(288).as_raw());
+    refused.knockout_resources.reset(Some(budget.max_working_bytes));
+    let mut dpi = 288;
+    let (result, raised) = crate::diagnostics::collect(|| refused.render_page_at_dpi(0, &doc, Some(&budget), &mut dpi));
+    assert!(result.is_err(), "the first attempt is refused");
+    assert_ne!(raised, [], "the refused attempt raises a diagnostic");
+
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(288).as_raw());
+    let (image, dpi) = renderer
+        .render_page_with_budget(0, &doc, Some(retry_budget()))
+        .expect("a lower DPI fits");
+    assert!(dpi < 288);
+    assert_eq!(image.diagnostics, []);
+}
+
+/// A page stream is decoded once and cached, so the attempt that is returned does not raise the
+/// warnings of its decoding again.
+#[test]
+fn a_retried_render_keeps_the_warnings_of_reading_the_page() {
+    let mut objects = soft_mask_then_three_groups_objects();
+    let damaged = objects.len() + 1;
+    objects[2] = objects[2].replace("/Contents 4 0 R", &format!("/Contents [4 0 R {damaged} 0 R]"));
+    objects.push(stream("/Filter /FlateDecode", "bad"));
+    let doc = pdf(&objects);
+
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(288).as_raw());
+    let (image, dpi) = renderer
+        .render_page_with_budget(0, &doc, Some(retry_budget()))
+        .expect("a lower DPI fits");
+
+    assert!(dpi < 288, "the workspace refusal forces a lower DPI");
+    assert_ne!(image.diagnostics, []);
 }
 
 #[test]

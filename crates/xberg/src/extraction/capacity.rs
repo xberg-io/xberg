@@ -102,8 +102,7 @@ pub(crate) fn estimate_content_capacity(file_size: u64, format: &str) -> usize {
 ///
 /// An estimated capacity for the markdown table output
 #[inline]
-#[cfg(any(feature = "excel", feature = "excel-wasm", feature = "office", feature = "xml"))]
-#[cfg_attr(not(feature = "xml"), allow(dead_code))]
+#[cfg(any(feature = "excel", feature = "excel-wasm", test))]
 pub(crate) fn estimate_table_markdown_capacity(row_count: usize, col_count: usize) -> usize {
     let base = 50 + (col_count * 5);
     let cell_estimate = row_count.saturating_mul(col_count).saturating_mul(12);
@@ -171,14 +170,12 @@ mod tests {
         assert_eq!(lower, mixed);
     }
 
-    #[cfg(any(feature = "office", feature = "xml"))]
     #[test]
     fn test_table_markdown_capacity() {
         let capacity = estimate_table_markdown_capacity(10, 5);
         assert_eq!(capacity, 675);
     }
 
-    #[cfg(any(feature = "office", feature = "xml"))]
     #[test]
     fn test_table_markdown_capacity_minimum() {
         let capacity = estimate_table_markdown_capacity(0, 0);

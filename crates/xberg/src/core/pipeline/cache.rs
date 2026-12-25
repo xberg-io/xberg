@@ -6,9 +6,8 @@
 use crate::Result;
 use crate::plugins::registry::PostProcessorRegistry;
 use crate::plugins::{PostProcessor, ProcessingStage};
-use parking_lot::RwLock;
+use parking_lot::RecursiveRwLock as RwLock;
 use std::sync::Arc;
-use std::sync::LazyLock;
 
 /// Cached post-processors for each stage to reduce lock contention.
 ///
@@ -30,17 +29,7 @@ pub(super) struct ProcessorCache {
 }
 
 impl ProcessorCache {
-    /// Create a new processor cache by fetching from the global post-processor registry.
-    pub(super) fn new(registration_epoch: u64) -> Result<Self> {
-        let processor_registry = crate::plugins::registry::get_post_processor_registry();
-        Self::from_registry(&processor_registry, registration_epoch)
-    }
-
-    /// Create a new processor cache from an arbitrary registry.
-    ///
-    /// Split out of [`ProcessorCache::new`] so an isolated, per-test
-    /// [`super::initialization::ProcessorRegistryState`] can build its own snapshot without
-    /// touching the process-wide global registry. ~keep
+    /// Snapshot the post-processors of `processor_registry` by stage.
     pub(super) fn from_registry(
         processor_registry: &Arc<RwLock<PostProcessorRegistry>>,
         registration_epoch: u64,
@@ -59,13 +48,9 @@ impl ProcessorCache {
     }
 }
 
-/// Lazy processor cache - initialized on first use, then cached.
-pub(super) static PROCESSOR_CACHE: LazyLock<RwLock<Option<ProcessorCache>>> = LazyLock::new(|| RwLock::new(None));
-
 /// Clear the processor cache (primarily for testing when registry changes).
 #[cfg_attr(alef, alef(skip))]
 pub fn clear_processor_cache() -> Result<()> {
-    let mut cache = PROCESSOR_CACHE.write();
-    *cache = None;
+    *crate::plugins::set::default_plugin_set().lifecycle.cache.write() = None;
     Ok(())
 }

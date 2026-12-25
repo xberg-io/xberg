@@ -29,7 +29,7 @@ fn render_admission_hook_receives_planned_dimensions_and_can_skip_before_renderi
         "the hook must see the page index and the Letter page's planned 150 DPI raster"
     );
     let (pages, failures, dpis) =
-        render_selected_pages_with_image_config(&doc, &rotations, &admitted, &limits, |_| None, None);
+        render_selected_pages_with_image_config(&doc, &rotations, &admitted, &limits, |_| None, None, &mut Vec::new());
     assert!(pages.is_empty());
     assert!(failures.is_empty(), "a skipped page is not a render failure");
     assert!(dpis.is_empty());
@@ -38,7 +38,7 @@ fn render_admission_hook_receives_planned_dimensions_and_can_skip_before_renderi
     let admitted = admit_render_pages(&doc, &[0], &limits, |_| None, None, None);
     assert_eq!(admitted, [0]);
     let (pages, failures, _) =
-        render_selected_pages_with_image_config(&doc, &rotations, &admitted, &limits, |_| None, None);
+        render_selected_pages_with_image_config(&doc, &rotations, &admitted, &limits, |_| None, None, &mut Vec::new());
     assert!(failures.is_empty());
     assert_eq!(pages.len(), 1);
     assert_eq!(
@@ -63,8 +63,32 @@ fn render_admission_hook_admit_keeps_the_page() {
     let admitted = admit_render_pages(&doc, &[0], &limits, |_| None, None, Some(&hook));
     assert_eq!(admitted, [0]);
     let (pages, failures, _) =
-        render_selected_pages_with_image_config(&doc, &rotations, &admitted, &limits, |_| None, None);
+        render_selected_pages_with_image_config(&doc, &rotations, &admitted, &limits, |_| None, None, &mut Vec::new());
     assert!(failures.is_empty());
     assert_eq!(pages.len(), 1);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// The hook's decisions are part of no cache key, so a result with a skipped page must not be
+/// served to a call without the hook.
+#[tokio::test]
+async fn only_a_skipped_page_keeps_the_result_out_of_the_cache() {
+    use crate::core::extractor::cacheability;
+
+    let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
+    let (doc, _page_count, _rotations) =
+        open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture opens");
+    let limits = crate::extractors::security::SecurityLimits::default();
+
+    for (decision, publishable) in [
+        (RenderAdmissionDecision::Admit, true),
+        (RenderAdmissionDecision::Skip, false),
+    ] {
+        let hook = RenderAdmissionHook::new(move |_| decision);
+        cacheability::scope(async {
+            admit_render_pages(&doc, &[0], &limits, |_| None, None, Some(&hook));
+            assert_eq!(cacheability::can_publish_outer_result(), publishable, "{decision:?}");
+        })
+        .await;
+    }
 }

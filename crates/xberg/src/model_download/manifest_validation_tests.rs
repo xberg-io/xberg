@@ -7,21 +7,25 @@ fn entry(path: &str, checksum: char) -> String {
 #[test]
 fn duplicate_artifact_paths_are_rejected_even_with_identical_hashes() {
     let manifest = entry("model.onnx", 'a').repeat(2);
-    let error = parse_sha256_manifest(&manifest).expect_err("duplicate artifact identity");
+    let error = parse_sha256_manifest(&manifest)
+        .expect_err("duplicate artifact identity")
+        .to_string();
     assert!(error.contains("duplicate"), "{error}");
 }
 
 #[test]
 fn normalized_artifact_paths_cannot_hide_conflicting_checksums() {
     let manifest = entry("./model.onnx", 'a') + &entry("model.onnx", 'b');
-    let error = parse_sha256_manifest(&manifest).expect_err("conflicting normalized identity");
+    let error = parse_sha256_manifest(&manifest)
+        .expect_err("conflicting normalized identity")
+        .to_string();
     assert!(error.contains("duplicate"), "{error}");
 }
 
 #[test]
 fn extra_fields_cannot_be_silently_ignored() {
     let manifest = format!("{}  model.onnx unexpected\n", "a".repeat(64));
-    let error = parse_sha256_manifest(&manifest).expect_err("extra field");
+    let error = parse_sha256_manifest(&manifest).expect_err("extra field").to_string();
     assert!(error.contains("exactly"), "{error}");
 }
 
@@ -42,7 +46,7 @@ fn artifact_paths_must_be_portable_relative_files() {
         "model.onnx:weights",
         "https://example.com/model.onnx",
     ] {
-        let error = parse_sha256_manifest(&entry(path, 'a')).expect_err(path);
+        let error = parse_sha256_manifest(&entry(path, 'a')).expect_err(path).to_string();
         assert!(error.contains("path"), "{path}: {error}");
     }
 }
@@ -74,7 +78,7 @@ fn artifact_components_reject_windows_reserved_characters() {
         "model\".onnx",
         "encoder|decoder/model.onnx",
     ] {
-        let error = parse_sha256_manifest(&entry(path, 'a')).expect_err(path);
+        let error = parse_sha256_manifest(&entry(path, 'a')).expect_err(path).to_string();
         assert!(error.contains("path"), "{path}: {error}");
     }
 }
@@ -97,7 +101,7 @@ fn artifact_components_reject_windows_device_names_with_any_case_or_extension() 
         "LPT²/data",
         "lpt³.json",
     ] {
-        let error = parse_sha256_manifest(&entry(path, 'a')).expect_err(path);
+        let error = parse_sha256_manifest(&entry(path, 'a')).expect_err(path).to_string();
         assert!(error.contains("path"), "{path}: {error}");
     }
 }
@@ -106,7 +110,7 @@ fn artifact_components_reject_windows_device_names_with_any_case_or_extension() 
 fn trailing_dot_components_cannot_alias_distinct_manifest_entries() {
     for path in ["model.onnx.", "encoder./model.onnx", "encoder../model.onnx"] {
         let manifest = entry("model.onnx", 'a') + &entry(path, 'b');
-        let error = parse_sha256_manifest(&manifest).expect_err(path);
+        let error = parse_sha256_manifest(&manifest).expect_err(path).to_string();
         assert!(error.contains("path"), "{path}: {error}");
     }
 }
@@ -134,7 +138,7 @@ fn ascii_case_aliases_are_duplicates_even_with_equal_checksums() {
         ("encoder/Model.onnx", "encoder/model.onnx"),
     ] {
         let manifest = entry(original, 'a') + &entry(alias, 'a');
-        let error = parse_sha256_manifest(&manifest).expect_err(alias);
+        let error = parse_sha256_manifest(&manifest).expect_err(alias).to_string();
         assert!(error.contains("duplicate"), "{alias}: {error}");
     }
 }
@@ -147,7 +151,7 @@ fn ascii_case_aliases_cannot_hide_conflicting_checksums() {
         ("encoder/Model.onnx", "encoder/model.onnx"),
     ] {
         let manifest = entry(original, 'a') + &entry(alias, 'b');
-        let error = parse_sha256_manifest(&manifest).expect_err(alias);
+        let error = parse_sha256_manifest(&manifest).expect_err(alias).to_string();
         assert!(error.contains("duplicate"), "{alias}: {error}");
     }
 }

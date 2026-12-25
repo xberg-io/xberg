@@ -61,7 +61,7 @@ def test_per_page_splitting(fixtures_dir: Path) -> None:
 
 def test_native_chunking_populates_chunk_metadata(fixtures_dir: Path) -> None:
     reader = XbergReader(
-        extraction_config=ExtractionConfig(chunking=ChunkingConfig(max_characters=400, overlap=40)),
+        extraction_config=ExtractionConfig(chunking=ChunkingConfig(max_size=400, overlap=40)),
     )
     docs = reader.load_data(fixtures_dir / "sample.pdf")
 

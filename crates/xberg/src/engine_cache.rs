@@ -180,7 +180,8 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
         feature = "reranker",
         feature = "sparse-embeddings",
         feature = "late-interaction",
-        feature = "transcription"
+        feature = "transcription",
+        feature = "ner-onnx"
     ))]
     pub(crate) fn clear(&self) -> usize {
         self.clear_for_pid(fork_safety::current_pid())
@@ -191,7 +192,9 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
         feature = "static-embeddings",
         feature = "reranker",
         feature = "sparse-embeddings",
-        feature = "late-interaction"
+        feature = "late-interaction",
+        feature = "transcription",
+        feature = "ner-onnx"
     ))]
     fn clear_for_pid(&self, pid: u32) -> usize {
         let mut cache = self.write();
@@ -320,49 +323,50 @@ mod tests {
         );
     }
 
-    /// Every engine cache starts bounded at the default and follows `set_engine_cache_limits`.
-    /// Process-global, so this is the one test that changes the limits.
-    #[test]
-    fn set_engine_cache_limits_bounds_every_cache_and_defaults_to_two() {
-        #[allow(clippy::vec_init_then_push)] // each push is feature-gated
-        let limits = || -> Vec<(&'static str, NonZeroUsize)> {
-            let mut limits = Vec::new();
-            #[cfg(feature = "embeddings")]
-            limits.push(("embeddings", crate::embeddings::resident_limit()));
-            #[cfg(feature = "static-embeddings")]
-            limits.push(("static-embeddings", crate::embeddings::static_resident_limit()));
-            #[cfg(feature = "reranker")]
-            limits.push(("reranker", crate::reranking::resident_limit()));
-            #[cfg(feature = "sparse-embeddings")]
-            limits.push(("sparse", crate::sparse_embeddings::resident_limit()));
-            #[cfg(feature = "late-interaction")]
-            limits.push(("late-interaction", crate::late_interaction::resident_limit()));
-            #[cfg(feature = "chunking-tokenizers")]
-            limits.push(("tokenizer", crate::chunking::tokenizer_cache::resident_limit()));
-            #[cfg(feature = "ner-onnx")]
-            limits.push(("gliner", crate::text::ner::gline::resident_limit()));
-            #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
-            limits.push(("candle-ner", crate::text::ner::candle::resident_limit()));
-            #[cfg(feature = "transcription")]
-            limits.push(("whisper", crate::extractors::transcription::resident_limit()));
-            #[cfg(feature = "candle-trocr")]
-            limits.push(("trocr", crate::candle_ocr::trocr_backend::resident_limit()));
-            #[cfg(feature = "candle-paddleocr-vl")]
-            limits.push((
-                "paddleocr-vl",
-                crate::candle_ocr::paddleocr_vl_backend::resident_limit(),
-            ));
-            #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
-            limits.push(("glm-ocr", crate::candle_ocr::glm_ocr_backend::resident_limit()));
-            #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
-            limits.push((
-                "deepseek-ocr",
-                crate::candle_ocr::deepseek_ocr_backend::resident_limit(),
-            ));
-            limits
-        };
+    #[allow(clippy::vec_init_then_push)] // each push is feature-gated
+    fn resident_limits() -> Vec<(&'static str, NonZeroUsize)> {
+        let mut limits = Vec::new();
+        #[cfg(feature = "embeddings")]
+        limits.push(("embeddings", crate::embeddings::resident_limit()));
+        #[cfg(feature = "static-embeddings")]
+        limits.push(("static-embeddings", crate::embeddings::static_resident_limit()));
+        #[cfg(feature = "reranker")]
+        limits.push(("reranker", crate::reranking::resident_limit()));
+        #[cfg(feature = "sparse-embeddings")]
+        limits.push(("sparse", crate::sparse_embeddings::resident_limit()));
+        #[cfg(feature = "late-interaction")]
+        limits.push(("late-interaction", crate::late_interaction::resident_limit()));
+        #[cfg(feature = "chunking-tokenizers")]
+        limits.push(("tokenizer", crate::chunking::tokenizer_cache::resident_limit()));
+        #[cfg(feature = "ner-onnx")]
+        limits.push(("gliner", crate::text::ner::gline::resident_limit()));
+        #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
+        limits.push(("candle-ner", crate::text::ner::candle::resident_limit()));
+        #[cfg(feature = "transcription")]
+        limits.push(("whisper", crate::extractors::transcription::resident_limit()));
+        #[cfg(feature = "candle-trocr")]
+        limits.push(("trocr", crate::candle_ocr::trocr_backend::resident_limit()));
+        #[cfg(feature = "candle-paddleocr-vl")]
+        limits.push((
+            "paddleocr-vl",
+            crate::candle_ocr::paddleocr_vl_backend::resident_limit(),
+        ));
+        #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+        limits.push(("glm-ocr", crate::candle_ocr::glm_ocr_backend::resident_limit()));
+        #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+        limits.push((
+            "deepseek-ocr",
+            crate::candle_ocr::deepseek_ocr_backend::resident_limit(),
+        ));
+        limits
+    }
 
-        let defaults = limits();
+    /// Every engine cache starts bounded at the default and follows `set_engine_cache_limits`.
+    /// The limits are process-global, so every test that changes them is serialized.
+    #[test]
+    #[serial_test::serial(engine_cache_limits)]
+    fn set_engine_cache_limits_bounds_every_cache_and_defaults_to_two() {
+        let defaults = resident_limits();
         assert!(!defaults.is_empty(), "no engine cache is compiled in this feature set");
         for (name, limit) in &defaults {
             assert_eq!(*limit, DEFAULT_RESIDENT_ENGINES, "{name} does not start at the default");
@@ -370,14 +374,34 @@ mod tests {
 
         let five = NonZeroUsize::new(5);
         crate::set_engine_cache_limits(five);
-        for (name, limit) in limits() {
+        for (name, limit) in resident_limits() {
             assert_eq!(Some(limit), five, "{name} ignored set_engine_cache_limits");
         }
 
         crate::set_engine_cache_limits(Some(DEFAULT_RESIDENT_ENGINES));
-        for (name, limit) in limits() {
+        for (name, limit) in resident_limits() {
             assert_eq!(limit, DEFAULT_RESIDENT_ENGINES, "{name} was not restored");
         }
+    }
+
+    #[test]
+    #[serial_test::serial(engine_cache_limits)]
+    fn set_engine_cache_limit_maps_none_zero_and_positive_values() {
+        let cases = [
+            (None, NonZeroUsize::MAX),
+            (Some(0), NonZeroUsize::MIN),
+            (Some(3), NonZeroUsize::MIN.saturating_add(2)),
+        ];
+        for (requested, expected) in cases {
+            crate::set_engine_cache_limit(requested);
+            let limits = resident_limits();
+            assert!(!limits.is_empty(), "no engine cache is compiled in this feature set");
+            for (name, limit) in limits {
+                assert_eq!(limit, expected, "{name} after set_engine_cache_limit({requested:?})");
+            }
+        }
+
+        crate::set_engine_cache_limits(Some(DEFAULT_RESIDENT_ENGINES));
     }
 
     #[test]

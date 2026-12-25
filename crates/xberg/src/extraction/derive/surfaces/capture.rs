@@ -175,7 +175,6 @@ impl SurfaceContext {
                         && page.native_content.is_none()
                 });
         markup.verified
-            && (markup.kind != VerifiedMarkup::Djot || document.djot_content.is_none())
             && self.plain_document.matches(&document.content)
             && document
                 .formatted_content
@@ -429,7 +428,6 @@ impl ProcessingDocument for DerivedResult {
         };
         let pages = self.document.pages.as_deref().unwrap_or_default();
         let unchanged = seal.plain.matches(&self.document.content)
-            && (markup.kind != VerifiedMarkup::Djot || self.document.djot_content.is_none())
             && match (&seal.formatted, self.document.formatted_content.as_deref()) {
                 (None, None) => true,
                 (Some(hash), Some(text)) => hash.matches(text),
@@ -489,7 +487,14 @@ pub(crate) fn derive_with_surfaces(
     output_format: crate::core::config::OutputFormat,
     capture: bool,
 ) -> DerivedResult {
-    derive_observed(doc, include_document_structure, output_format, capture, (false, false))
+    derive_observed(
+        crate::ExtractionConfig::default().plugins(),
+        doc,
+        include_document_structure,
+        output_format,
+        capture,
+        (false, false),
+    )
 }
 
 pub(crate) fn derive_with_configured_surfaces(
@@ -508,6 +513,7 @@ pub(crate) fn derive_with_configured_surfaces(
     #[cfg(not(feature = "html"))]
     let delimiters = (false, false);
     derive_observed(
+        config.plugins(),
         doc,
         include_document_structure,
         config.output_format.clone(),
@@ -517,6 +523,7 @@ pub(crate) fn derive_with_configured_surfaces(
 }
 
 fn derive_observed(
+    plugins: &crate::plugins::set::PluginSet,
     doc: crate::types::internal::InternalDocument,
     include_document_structure: bool,
     output_format: crate::core::config::OutputFormat,
@@ -525,7 +532,7 @@ fn derive_observed(
 ) -> DerivedResult {
     if !capture {
         return DerivedResult::new(
-            super::super::derive_extraction_result(doc, include_document_structure, output_format),
+            super::super::derive_extraction_result_in(plugins, doc, include_document_structure, output_format),
             None,
         );
     }
@@ -534,7 +541,14 @@ fn derive_observed(
         html_heading_sources: html_heading_sources(&doc, unsupported_delimiters),
         ..Default::default()
     };
-    let document = super::super::derive(doc, include_document_structure, output_format, true, &mut observer);
+    let document = super::super::derive(
+        plugins,
+        doc,
+        include_document_structure,
+        output_format,
+        true,
+        &mut observer,
+    );
     DerivedResult::new(document, Some(observer))
 }
 

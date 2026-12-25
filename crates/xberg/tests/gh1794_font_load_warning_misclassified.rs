@@ -1,5 +1,5 @@
-//! GH#1794: `render_page_capturing_glyph_drops` (`crates/xberg/src/pdf/render.rs`)
-//! turned ANY non-image `xberg_native_pdf` engine warning captured during a render
+//! GH#1794: the render warnings of `crates/xberg/src/pdf/render.rs` once turned ANY
+//! non-image `xberg_native_pdf` engine warning raised during a render
 //! call into a "glyph ink is missing" `ProcessingWarning`, regardless of whether a
 //! glyph actually failed to paint. Two font-*load* warnings reach it this way: the
 //! Type 3 glyph-name fallback (`fonts/font_dict.rs`, unconditional for every Type 3
@@ -14,9 +14,7 @@
 
 #![cfg(feature = "pdf")]
 
-use xberg::pdf::render::{
-    install_pdf_render_diagnostics, render_pdf_page_to_png, take_xberg_native_pdf_render_warnings,
-};
+use xberg::pdf::render::PdfRenderSession;
 
 /// A one-page PDF with a Type 3 font holding a single glyph (a filled rectangle,
 /// via `d1` + `re f`), invoked once from the content stream. `FontMatrix
@@ -99,17 +97,12 @@ fn build_type3_font_pdf() -> Vec<u8> {
 
 #[test]
 fn type3_font_load_warning_is_not_reported_as_missing_glyph_ink() {
-    assert!(
-        install_pdf_render_diagnostics(),
-        "no other component should own the tracing dispatcher in this test binary"
-    );
-    let _ = take_xberg_native_pdf_render_warnings();
-
     let pdf = build_type3_font_pdf();
-    let png = render_pdf_page_to_png(&pdf, 0, Some(150), None).expect("a working Type 3 font page must render");
+    let (png, warnings) = PdfRenderSession::open(&pdf, None)
+        .expect("the Type 3 fixture opens")
+        .render_page_to_png_with_warnings(0, Some(150))
+        .expect("a working Type 3 font page must render");
     assert!(!png.is_empty(), "renderer must produce page bytes");
-
-    let warnings = take_xberg_native_pdf_render_warnings();
 
     // The Type 3 load diagnostic still fires and is still reported (GH#1794's fix must not
     // make the engine's diagnostics disappear), but never as a claim that ink is missing —
@@ -130,10 +123,9 @@ fn type3_font_load_warning_is_not_reported_as_missing_glyph_ink() {
     );
     let warning = &warnings[0];
     assert_eq!(warning.source, "pdf-render");
-    // The classifier that shipped decides by the engine event's structured `operation` field
-    // against `GLYPH_INK_LOSS_OPERATIONS`, and matches no message text at all. A Type 3
-    // glyph-name fallback reports `operation = "load_font"`, which is not in that list, so it
-    // takes the neutral notice wording rather than either ink-loss phrasing. What this test
+    // The classifier decides by the engine diagnostic's kind and matches no message text. A
+    // Type 3 glyph-name fallback is neither a glyph loss nor a skipped image, so it takes the
+    // neutral notice wording. What this test
     // exists to pin is that it is NOT described as content loss (asserted above) and that the
     // engine's own cause text survives (asserted below) -- not one particular sentence. ~keep
     assert!(

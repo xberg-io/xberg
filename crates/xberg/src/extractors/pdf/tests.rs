@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(feature = "ocr")]
 use crate::core::config::OcrQualityThresholds;
+use crate::types::internal::ElementSource;
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 use serial_test::serial;
 
@@ -443,13 +444,36 @@ fn native_pdf_blocking_phase_stops_when_cancelled() {
     let token = crate::cancellation::CancellationToken::new();
     token.cancel();
     let config = ExtractionConfig {
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         ..Default::default()
     };
 
     let error = ensure_pdf_not_cancelled(&config).expect_err("cancelled native PDF work must stop");
 
     assert!(matches!(error, crate::XbergError::Cancelled));
+}
+
+#[cfg(feature = "pdf")]
+#[test]
+fn a_failure_of_a_cancelled_extraction_is_reported_as_cancellation() {
+    let failure = || Err::<(), _>(crate::XbergError::parsing("the engine stopped".to_string()));
+    let token = crate::cancellation::CancellationToken::new();
+    let config = ExtractionConfig {
+        runtime: crate::core::config::ExtractionRuntime {
+            cancel_token: Some(token.clone()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let live = report_cancellation(failure(), &config).expect_err("the failure is kept");
+    assert!(matches!(live, crate::XbergError::Parsing { .. }), "{live:?}");
+
+    token.cancel();
+    let cancelled = report_cancellation(failure(), &config).expect_err("cancelled");
+    assert!(matches!(cancelled, crate::XbergError::Cancelled), "{cancelled:?}");
+    let partial = report_cancellation(Ok(()), &config).expect_err("cancelled");
+    assert!(matches!(partial, crate::XbergError::Cancelled), "{partial:?}");
 }
 
 #[cfg(feature = "pdf")]
@@ -514,7 +538,7 @@ async fn should_validate_direct_pdf_config_before_opening_document() {
 }
 
 fn coverage_native_text() -> String {
-    (0..MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE)
+    (0..OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage)
         .map(|index| format!("token{index}"))
         .collect::<Vec<_>>()
         .join(" ")
@@ -661,7 +685,7 @@ fn should_keep_structure_when_native_token_coverage_meets_floor() {
 }
 
 fn native_text_with_bullet_glyphs() -> String {
-    (0..MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE)
+    (0..OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage)
         .map(|index| format!("\u{2022} word{index} \u{2011}"))
         .collect::<Vec<_>>()
         .join(" ")
@@ -670,7 +694,7 @@ fn native_text_with_bullet_glyphs() -> String {
 #[test]
 fn should_keep_structure_when_it_only_drops_bullet_and_dash_glyphs() {
     let native_text = native_text_with_bullet_glyphs();
-    let words = (0..MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE)
+    let words = (0..OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage)
         .map(|index| format!("word{index}"))
         .collect::<Vec<_>>()
         .join(" ");
@@ -685,7 +709,7 @@ fn should_keep_structure_when_it_only_drops_bullet_and_dash_glyphs() {
 #[test]
 fn should_fall_back_when_words_are_missing_despite_ignored_bullet_glyphs() {
     let native_text = native_text_with_bullet_glyphs();
-    let words = (0..MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE / 2)
+    let words = (0..OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage / 2)
         .map(|index| format!("word{index}"))
         .collect::<Vec<_>>()
         .join(" ");
@@ -708,8 +732,8 @@ fn words_text(count: usize) -> String {
 /// A page of equations: the native text writes each as `$$..$$` TeX the structure rebuilt another way.
 #[test]
 fn should_keep_structure_when_native_text_only_adds_its_own_math_tokens() {
-    let words = words_text(MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE);
-    let equations = (0..MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE)
+    let words = words_text(OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage);
+    let equations = (0..OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage)
         .map(|index| format!("$$({index}x+1)(x-{index})(x^{{2}}+3)$$"))
         .collect::<Vec<_>>()
         .join(" ");
@@ -725,12 +749,12 @@ fn should_keep_structure_when_native_text_only_adds_its_own_math_tokens() {
 /// The same page with prose words missing from the structure still falls back to the native text.
 #[test]
 fn should_fall_back_when_prose_is_missing_beside_native_math() {
-    let words = words_text(MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE);
+    let words = words_text(OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage);
     let native_text = format!("{words} $$x^{{2}}+1$$");
     let mut structured = InternalDocument::new("pdf");
     structured.push_element(InternalElement::text(
         ElementKind::Paragraph,
-        words_text(MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE / 2),
+        words_text(OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage / 2),
         0,
     ));
 
@@ -812,7 +836,7 @@ fn should_add_a_table_whose_values_the_text_writes_as_inline_math() {
         ..Default::default()
     });
 
-    inject_unrepresented_table_elements(&mut doc, true);
+    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
 
     let added = doc.elements.get(1).map(|element| &element.kind);
     assert!(
@@ -821,18 +845,312 @@ fn should_add_a_table_whose_values_the_text_writes_as_inline_math() {
     );
 }
 
+/// The number of table elements added when one paragraph holds every word of one table.
+fn table_elements_added(
+    element_page: Option<u32>,
+    element_source: Option<ElementSource>,
+    table_page: u32,
+    table_source: ElementSource,
+) -> usize {
+    let mut doc = InternalDocument::new("pdf");
+    let mut paragraph = InternalElement::text(
+        ElementKind::Paragraph,
+        "alpha bravo charlie delta echo foxtrot golf hotel",
+        0,
+    );
+    paragraph.page = element_page;
+    paragraph.source = element_source;
+    doc.push_element(paragraph);
+    doc.push_table(crate::types::Table {
+        cells: vec![
+            ["alpha", "bravo", "charlie", "delta"].map(str::to_string).to_vec(),
+            ["echo", "foxtrot", "golf", "hotel"].map(str::to_string).to_vec(),
+        ],
+        page_number: table_page,
+        ..Default::default()
+    });
+
+    inject_unrepresented_table_elements(&mut doc, true, |_| table_source);
+
+    doc.elements
+        .iter()
+        .filter(|element| matches!(element.kind, ElementKind::Table { .. }))
+        .count()
+}
+
+#[test]
+fn should_add_a_table_whose_words_sit_only_on_another_page() {
+    let added = table_elements_added(Some(1), Some(ElementSource::Native), 2, ElementSource::Native);
+
+    assert_eq!(added, 1);
+}
+
+#[test]
+fn should_add_an_ocr_table_whose_words_sit_in_native_text_without_a_page() {
+    let added = table_elements_added(None, Some(ElementSource::Native), 1, ElementSource::Ocr);
+
+    assert_eq!(added, 1);
+}
+
+#[test]
+fn should_not_repeat_an_ocr_table_that_native_text_of_its_page_holds() {
+    let added = table_elements_added(Some(2), Some(ElementSource::Native), 2, ElementSource::Ocr);
+
+    assert_eq!(added, 0);
+}
+
+#[test]
+fn should_not_repeat_a_table_that_untagged_text_without_a_page_holds() {
+    let added = table_elements_added(None, None, 1, ElementSource::Ocr);
+
+    assert_eq!(added, 0);
+}
+
+#[test]
+fn should_not_repeat_a_native_table_that_an_ocr_read_without_a_page_holds() {
+    let added = table_elements_added(None, Some(ElementSource::Ocr), 1, ElementSource::Native);
+
+    assert_eq!(added, 0);
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn should_tag_each_flat_paragraph_of_a_mixed_document_with_its_read() {
+    let replacements = ahash::AHashMap::from([(2, "read words".to_string())]);
+    let boundaries = [
+        crate::types::PageBoundary {
+            byte_start: 0,
+            byte_end: 11,
+            page_number: 1,
+        },
+        crate::types::PageBoundary {
+            byte_start: 13,
+            byte_end: 23,
+            page_number: 2,
+        },
+    ];
+
+    let (document, _, _) = select_pdf_document(
+        ExtractionMethod::Mixed,
+        "layer words\n\nread words",
+        "application/pdf",
+        None,
+        None,
+        Some(&replacements),
+        None,
+        Some(&boundaries),
+        &crate::core::config::OutputFormat::Plain,
+    );
+
+    let sources: Vec<_> = document.elements.iter().map(|element| element.source).collect();
+    assert_eq!(sources, [Some(ElementSource::Native), Some(ElementSource::Ocr)]);
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn should_tag_the_merged_elements_of_a_mixed_native_document_with_their_reads() {
+    let mut native = InternalDocument::new("pdf");
+    native.push_element(InternalElement::text(ElementKind::Paragraph, "layer words", 0).with_page(1));
+    native.push_element(InternalElement::text(ElementKind::Paragraph, "stale words", 0).with_page(2));
+    let replacements = ahash::AHashMap::from([(2, "read words".to_string())]);
+
+    let (document, _, _) = select_pdf_document(
+        ExtractionMethod::Mixed,
+        "layer words\n\nread words",
+        "application/pdf",
+        Some(native),
+        None,
+        Some(&replacements),
+        None,
+        None,
+        &crate::core::config::OutputFormat::Plain,
+    );
+
+    let sources: Vec<_> = document
+        .elements
+        .iter()
+        .filter(|element| !matches!(element.kind, ElementKind::PageBreak))
+        .map(|element| (element.text.as_str(), element.source))
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            ("layer words", Some(ElementSource::Native)),
+            ("read words", Some(ElementSource::Ocr)),
+        ]
+    );
+}
+
+/// Two text pages and a third page whose only text is a free-text annotation.
+#[cfg(feature = "pdf")]
+fn two_text_pages_and_an_annotation_page_pdf(annotation_text: &str) -> Vec<u8> {
+    use lopdf::content::{Content, Operation};
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut document = Document::with_version("1.5");
+    let pages_id = document.new_object_id();
+    let font_id = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let page_texts = [
+        "Healthy native prose fills the first page of this ordinary document",
+        "The original native words stay on the second page",
+        "",
+    ];
+    let page_ids: Vec<_> = page_texts
+        .iter()
+        .map(|text| {
+            let content = Content {
+                operations: vec![
+                    Operation::new("BT", vec![]),
+                    Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                    Operation::new("Td", vec![72.into(), 400.into()]),
+                    Operation::new("Tj", vec![Object::string_literal(*text)]),
+                    Operation::new("ET", vec![]),
+                ],
+            };
+            let content_id = document.add_object(Stream::new(
+                dictionary! {},
+                content.encode().expect("fixture page content must encode"),
+            ));
+            document.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "Contents" => content_id,
+                "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            })
+        })
+        .collect();
+    let annotation = document.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "FreeText",
+        "Rect" => vec![10.into(), 10.into(), 250.into(), 35.into()],
+        "Contents" => Object::string_literal(annotation_text),
+    });
+    document
+        .get_object_mut(page_ids[2])
+        .and_then(Object::as_dict_mut)
+        .expect("third page dictionary")
+        .set("Annots", vec![Object::Reference(annotation)]);
+    document.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => page_ids.into_iter().map(Object::Reference).collect::<Vec<_>>(),
+            "Count" => 3,
+        }),
+    );
+    let catalog_id = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    document.trailer.set("Root", catalog_id);
+
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("annotation fixture must serialize");
+    bytes
+}
+
+#[cfg(feature = "pdf")]
+#[tokio::test]
+async fn should_tag_an_appended_annotation_paragraph_as_native() {
+    const ANNOTATION: &str = "Recovered annotation on the third page";
+    let config = ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Disabled,
+        output_format: crate::core::config::OutputFormat::Markdown,
+        ..Default::default()
+    };
+
+    let document = PdfExtractor::new()
+        .extract_content(
+            &two_text_pages_and_an_annotation_page_pdf(ANNOTATION),
+            "application/pdf",
+            &config,
+        )
+        .await
+        .expect("native extraction succeeds");
+
+    // Only the structured document emits page breaks; the flat one already holds the annotation. ~keep
+    assert!(
+        document
+            .elements
+            .iter()
+            .any(|element| matches!(element.kind, ElementKind::PageBreak)),
+        "{:?}",
+        document.elements
+    );
+    let annotation_sources: Vec<_> = document
+        .elements
+        .iter()
+        .filter(|element| element.text == ANNOTATION)
+        .map(|element| element.source)
+        .collect();
+    assert_eq!(annotation_sources, [Some(ElementSource::Native)]);
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn should_tag_the_elements_of_a_native_or_ocr_document_with_its_read() {
+    for (method, expected) in [
+        (ExtractionMethod::Native, ElementSource::Native),
+        (ExtractionMethod::Ocr, ElementSource::Ocr),
+    ] {
+        let (document, _, _) = select_pdf_document(
+            method,
+            "first words\n\nsecond words",
+            "application/pdf",
+            None,
+            None,
+            None,
+            None,
+            None,
+            &crate::core::config::OutputFormat::Plain,
+        );
+
+        let sources: Vec<_> = document.elements.iter().map(|element| element.source).collect();
+        assert_eq!(sources, [Some(expected), Some(expected)]);
+    }
+}
+
+#[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
+#[test]
+fn should_tag_the_elements_of_a_region_answer_as_vlm() {
+    for markdown in ["a description", "| a | b |\n| --- | --- |\n| 1 | 2 |"] {
+        let mut document = InternalDocument::new("pdf");
+
+        region_vlm::inject_region_results(
+            &mut document,
+            vec![region_vlm::RegionVlmResult {
+                page_index: 0,
+                markdown: markdown.to_string(),
+                hint: crate::pdf::structure::types::LayoutHint {
+                    class_name: crate::pdf::structure::types::LayoutHintClass::Table,
+                    confidence: 0.9,
+                    left: 50.0,
+                    bottom: 600.0,
+                    right: 400.0,
+                    top: 750.0,
+                },
+            }],
+            None,
+        );
+
+        let sources: Vec<_> = document.elements.iter().map(|element| element.source).collect();
+        assert_eq!(sources, [Some(ElementSource::Vlm)], "{markdown:?}");
+    }
+}
+
 /// Two occurrences of a native token are backed by one represented occurrence only once.
 #[test]
 fn structure_coverage_consumes_one_represented_occurrence_per_native_token() {
-    let words = words_text(MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE);
+    let words = words_text(OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage);
     let native_text = format!("{words} word0");
     let mut structured = InternalDocument::new("pdf");
     structured.push_element(InternalElement::text(ElementKind::Paragraph, words, 0));
 
-    let native_token_count = MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE + 1;
+    let native_token_count = OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage + 1;
     assert_eq!(
         structured_native_token_coverage(&structured, &native_text),
-        Some(MIN_NATIVE_TOKENS_FOR_STRUCTURE_COVERAGE as f64 / native_token_count as f64)
+        Some(OCR_MERGE_POLICY.min_native_tokens_for_structure_coverage as f64 / native_token_count as f64)
     );
 }
 
@@ -1220,9 +1538,20 @@ fn withholding_unreusable_layout_moves_its_provider_to_the_native_readers() {
     use crate::layout::DetectionResult;
     use crate::pdf::layout_gate::{GateReason, PageGateDecision};
 
+    // Each build depends on a single native reader, so the other cannot mask its failure: the formula
+    // model where `formula-recognition` is built, the VLM region reader otherwise. ~keep
+    let vlm_only = !cfg!(feature = "formula-recognition");
     let config = ExtractionConfig {
         layout: Some(LayoutDetectionConfig {
             formula_model: Some(FormulaModel::LatexOcr),
+            vlm_regions: vlm_only.then(crate::core::config::layout::VlmRegionConfig::default),
+            ..Default::default()
+        }),
+        ocr: vlm_only.then(|| crate::core::config::OcrConfig {
+            vlm_config: Some(crate::core::config::LlmConfig {
+                model: "openai/gpt-4o-mini".to_string(),
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         ..Default::default()
@@ -1557,7 +1886,7 @@ fn should_preserve_tables_without_injecting_text_when_plain_mixed_skips_structur
 
     let tables = accepted_mixed_ocr_tables(&structured_pages);
     attach_unrepresented_tables(&mut plain, tables);
-    inject_unrepresented_table_elements(&mut plain, false);
+    inject_unrepresented_table_elements(&mut plain, false, |_| ElementSource::Native);
 
     assert_eq!(plain.tables.len(), 1);
     assert_eq!(plain.tables[0].page_number, 2);
@@ -2801,12 +3130,11 @@ fn rot_ascii_letters(text: &str, shift: u8) -> String {
 /// any real language) at all.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_auto_strategy_routes_wrong_mapping_page_to_ocr() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const OCR_TEXT: &str = "issue sixteen ninety six wrong mapping ocr replacement text";
-    let _backend = register_mock_ocr_backend("pdf-1696-auto-wrong-mapping-routing", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-1696-auto-wrong-mapping-routing", OCR_TEXT);
     let shifted = rot_ascii_letters(WRONG_MAPPING_PROSE, 3);
 
     let config = ExtractionConfig {
@@ -2821,7 +3149,8 @@ async fn test_auto_strategy_routes_wrong_mapping_page_to_ocr() {
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(
@@ -2868,12 +3197,11 @@ async fn test_auto_strategy_routes_wrong_mapping_page_to_ocr() {
 /// suspect, only ones whose decoded text does not read as a real language.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_auto_strategy_keeps_native_text_for_identity_to_unicode() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const OCR_TEXT: &str = "mock ocr text that must never appear in a clean extraction";
-    let _backend = register_mock_ocr_backend("pdf-1696-identity-false-positive", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-1696-identity-false-positive", OCR_TEXT);
 
     let config = ExtractionConfig {
         ocr: Some(OcrConfig {
@@ -2887,7 +3215,8 @@ async fn test_auto_strategy_keeps_native_text_for_identity_to_unicode() {
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(
@@ -2949,12 +3278,11 @@ fn no_prose_table_text() -> String {
 /// flag no page. What must change is that the caller can see the check did not run.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_document_without_prose_reports_that_plausibility_was_not_evaluated() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const OCR_TEXT: &str = "mock ocr text that must never appear for a legitimate table";
-    let _backend = register_mock_ocr_backend("pdf-1709-no-prose-abstention", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-1709-no-prose-abstention", OCR_TEXT);
     let table_text = no_prose_table_text();
 
     let config = ExtractionConfig {
@@ -2969,7 +3297,8 @@ async fn test_document_without_prose_reports_that_plausibility_was_not_evaluated
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(&shifted_to_unicode_pdf(&table_text, 0), "application/pdf", &config)
@@ -3013,14 +3342,13 @@ async fn test_document_without_prose_reports_that_plausibility_was_not_evaluated
 /// nobody got and would close by advising the very thing the caller already did.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_forced_ocr_does_not_report_a_plausibility_abstention() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const OCR_TEXT: &str = "forced ocr replacement text for the table only fixture of issue \
             one thousand seven hundred and nine with plenty of additional alphanumeric content \
             so the native alnum retention guard keeps this replacement in place";
-    let _backend = register_mock_ocr_backend("pdf-1709-forced-ocr-abstention", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-1709-forced-ocr-abstention", OCR_TEXT);
     let table_text = no_prose_table_text();
 
     let config = ExtractionConfig {
@@ -3036,7 +3364,8 @@ async fn test_forced_ocr_does_not_report_a_plausibility_abstention() {
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(&shifted_to_unicode_pdf(&table_text, 0), "application/pdf", &config)
@@ -3128,7 +3457,6 @@ async fn test_wrong_mapping_page_without_ocr_config_warns_and_keeps_native() {
 /// own separate consultation of `implausible_text_pages`.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_scanned_pages_strategy_ocrs_implausible_pages() {
     use crate::core::config::{OcrConfig, PageConfig};
 
@@ -3145,7 +3473,7 @@ async fn test_scanned_pages_strategy_ocrs_implausible_pages() {
             configured scanned pages strategy and confirming the ocr backend actually produced \
             this replacement content for the page under test with plenty of additional \
             alphanumeric characters to clear the native alnum retention guard";
-    let _backend = register_mock_ocr_backend("pdf-1696-scanned-pages-strategy", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-1696-scanned-pages-strategy", OCR_TEXT);
 
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
@@ -3160,7 +3488,8 @@ async fn test_scanned_pages_strategy_ocrs_implausible_pages() {
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(
@@ -3282,7 +3611,7 @@ const LABEL_PAGE_WORDS: [&str; 6] = ["OAKLEAF", "MARLOW", "TERNWICK", "HOLLIS", 
 async fn label_page_content_with_ocr(name: &'static str, ocr_text: &'static str) -> String {
     use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, PageConfig};
 
-    let _backend = register_mock_ocr_backend(name, ocr_text);
+    let plugins = mock_ocr_set(name, ocr_text);
     let labels: Vec<&str> = (0..300)
         .map(|n| LABEL_PAGE_WORDS[(n * 5 + n / 3) % LABEL_PAGE_WORDS.len()])
         .collect();
@@ -3291,6 +3620,7 @@ async fn label_page_content_with_ocr(name: &'static str, ocr_text: &'static str)
         backend: name.to_string(),
         priority: 100,
         language: None,
+        preprocessing: None,
         tesseract_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
@@ -3312,7 +3642,8 @@ async fn label_page_content_with_ocr(name: &'static str, ocr_text: &'static str)
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let internal = PdfExtractor::new()
         .extract_content(&letter_by_letter_labels_pdf(&labels), "application/pdf", &config)
         .await
@@ -3611,7 +3942,7 @@ fn flat_plain_text_retains_table_asset_without_duplicate_rendering() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, false);
+    inject_unrepresented_table_elements(&mut doc, false, |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1, "table assets must remain available to callers");
     assert!(
@@ -3638,7 +3969,7 @@ fn table_element_injection_remains_available_for_structured_output() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true);
+    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1);
     assert_eq!(
@@ -3679,7 +4010,7 @@ fn structured_output_skips_tables_already_present_in_the_element_stream() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true);
+    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1, "table assets must remain available to callers");
     assert!(
@@ -3710,7 +4041,7 @@ fn structured_output_still_injects_tables_missing_from_the_element_stream() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true);
+    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
 
     assert_eq!(
         doc.elements
@@ -3722,7 +4053,7 @@ fn structured_output_still_injects_tables_missing_from_the_element_stream() {
     );
 }
 
-/// The containment check abstains below `MIN_TABLE_TOKENS_FOR_CONTAINMENT`, so a
+/// The containment check abstains below `OCR_MERGE_POLICY.min_table_tokens_for_containment`, so a
 /// short table cannot be suppressed by an incidental token overlap.
 #[test]
 fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
@@ -3736,7 +4067,7 @@ fn short_tables_are_injected_even_when_their_tokens_appear_in_the_text() {
     };
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, true);
+    inject_unrepresented_table_elements(&mut doc, true, |_| ElementSource::Native);
 
     assert_eq!(
         doc.elements
@@ -3909,7 +4240,7 @@ fn mixed_origin_replaces_only_targeted_structured_page() {
     assert!(doc.elements.iter().any(|element| element.text == "OCR page two"));
     assert!(!doc.elements.iter().any(|element| element.text == "stale page two"));
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, false);
+    inject_unrepresented_table_elements(&mut doc, false, |_| ElementSource::Native);
     assert_eq!(doc.tables.len(), 1, "structured table data must remain available");
     assert!(
         !doc.elements
@@ -4009,7 +4340,7 @@ fn full_ocr_structured_without_ocr_tables_injects_native_fallback_once() {
     let allow_injection = !structured || (origin == PdfDocumentOrigin::Ocr && doc.tables.is_empty());
 
     attach_unrepresented_tables(&mut doc, vec![table]);
-    inject_unrepresented_table_elements(&mut doc, allow_injection);
+    inject_unrepresented_table_elements(&mut doc, allow_injection, |_| ElementSource::Native);
 
     assert_eq!(doc.tables.len(), 1);
     assert_eq!(
@@ -4147,22 +4478,9 @@ impl crate::plugins::OcrBackend for MockPdfOcrBackend {
     }
 }
 
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-struct RegisteredOcrBackendGuard {
-    name: &'static str,
-}
-
-#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-impl Drop for RegisteredOcrBackendGuard {
-    fn drop(&mut self) {
-        let _ = crate::plugins::unregister_ocr_backend(self.name);
-    }
-}
-
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-fn register_mock_ocr_backend(name: &'static str, content: &'static str) -> RegisteredOcrBackendGuard {
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(MockPdfOcrBackend { name, content })).unwrap();
-    RegisteredOcrBackendGuard { name }
+fn mock_ocr_set(name: &'static str, content: &'static str) -> std::sync::Arc<crate::plugins::set::PluginSet> {
+    crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(MockPdfOcrBackend { name, content })])
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
@@ -4214,9 +4532,8 @@ impl crate::plugins::OcrBackend for FailingPdfOcrBackend {
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-fn register_failing_ocr_backend(name: &'static str, message: &'static str) -> RegisteredOcrBackendGuard {
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(FailingPdfOcrBackend { name, message })).unwrap();
-    RegisteredOcrBackendGuard { name }
+fn failing_ocr_set(name: &'static str, message: &'static str) -> std::sync::Arc<crate::plugins::set::PluginSet> {
+    crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(FailingPdfOcrBackend { name, message })])
 }
 
 /// A backend that reports the two metadata keys `PageContent.ocr_confidence` is built from
@@ -4299,9 +4616,8 @@ impl crate::plugins::OcrBackend for ConfidenceReportingOcrBackend {
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-fn register_confidence_reporting_ocr_backend(name: &'static str) -> RegisteredOcrBackendGuard {
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(ConfidenceReportingOcrBackend { name })).unwrap();
-    RegisteredOcrBackendGuard { name }
+fn confidence_reporting_ocr_set(name: &'static str) -> std::sync::Arc<crate::plugins::set::PluginSet> {
+    crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(ConfidenceReportingOcrBackend { name })])
 }
 
 /// Git-tracked, one-page scanned fixture with no native text layer. Embedded rather than
@@ -4317,12 +4633,11 @@ const SCANNED_HELLO_PDF: &[u8] = include_bytes!(concat!(
 /// because the per-page confidence the OCR loop already computes was never returned.
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial]
 async fn force_ocr_route_attaches_page_ocr_confidence() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const BACKEND_NAME: &str = "pdf-page-confidence-force-ocr-mock";
-    let _backend = register_confidence_reporting_ocr_backend(BACKEND_NAME);
+    let plugins = confidence_reporting_ocr_set(BACKEND_NAME);
 
     let config = ExtractionConfig {
         use_cache: false,
@@ -4336,7 +4651,8 @@ async fn force_ocr_route_attaches_page_ocr_confidence() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(SCANNED_HELLO_PDF, "application/pdf", &config)
@@ -4372,23 +4688,25 @@ async fn force_ocr_route_attaches_page_ocr_confidence() {
 /// touched would read the same as a working repair.
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial]
 async fn force_ocr_route_applies_numeric_repair() {
     use crate::core::config::OcrConfig;
 
     const BACKEND_NAME: &str = "pdf-1892-force-ocr-numeric-repair";
     const OCR_TEXT: &str = "Total operating revenue 1172 dollars";
-    let _backend = register_mock_ocr_backend(BACKEND_NAME, OCR_TEXT);
+    let plugins = mock_ocr_set(BACKEND_NAME, OCR_TEXT);
 
-    let config_for = |numeric_repair: bool| ExtractionConfig {
-        use_cache: false,
-        ocr_mode: crate::OcrMode::Force,
-        ocr: Some(OcrConfig {
-            backend: BACKEND_NAME.to_string(),
-            numeric_repair,
+    let config_for = |numeric_repair: bool| {
+        ExtractionConfig {
+            use_cache: false,
+            ocr_mode: crate::OcrMode::Force,
+            ocr: Some(OcrConfig {
+                backend: BACKEND_NAME.to_string(),
+                numeric_repair,
+                ..Default::default()
+            }),
             ..Default::default()
-        }),
-        ..Default::default()
+        }
+        .with_plugin_set(plugins.clone())
     };
 
     let plain_content = |config: ExtractionConfig| async move {
@@ -4433,7 +4751,6 @@ async fn force_ocr_route_applies_numeric_repair() {
 /// #2902's re-rendering honors the mark there.
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial]
 async fn a_pdfs_ocr_text_page_list_is_not_built_and_changes_no_output() {
     use crate::core::config::{OcrConfig, PageConfig};
 
@@ -4492,9 +4809,9 @@ async fn a_pdfs_ocr_text_page_list_is_not_built_and_changes_no_output() {
             })
         }
     }
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(SizeSensitiveOcrBackend { name: BACKEND_NAME }))
-        .expect("the size-sensitive backend registers");
-    let _backend = RegisteredOcrBackendGuard { name: BACKEND_NAME };
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(SizeSensitiveOcrBackend {
+        name: BACKEND_NAME,
+    })]);
 
     let config = ExtractionConfig {
         use_cache: false,
@@ -4513,7 +4830,8 @@ async fn a_pdfs_ocr_text_page_list_is_not_built_and_changes_no_output() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(&two_page_native_text_pdf(), "application/pdf", &config)
@@ -4707,18 +5025,19 @@ impl crate::plugins::OcrBackend for SizeSensitiveOcrBackend {
     }
 }
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-fn register_restoration_backend(
+fn restoration_set(
     name: &'static str,
     document_pages: &'static [&'static str],
-) -> RegisteredOcrBackendGuard {
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(SizeSensitiveOcrBackend { name, document_pages }))
-        .expect("the size-sensitive backend registers");
-    RegisteredOcrBackendGuard { name }
+) -> std::sync::Arc<crate::plugins::set::PluginSet> {
+    crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(SizeSensitiveOcrBackend {
+        name,
+        document_pages,
+    })])
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 async fn check_forced_ocr_discarded_page_restoration() {
-    let _backend = register_restoration_backend(RESTORE_BACKEND_NAME, &PLUGIN_PAGE_TEXTS);
+    let plugins = restoration_set(RESTORE_BACKEND_NAME, &PLUGIN_PAGE_TEXTS);
     for (numeric_repair, (extract_pages, keep_native_content)) in [false, true]
         .into_iter()
         .flat_map(|repair| [(true, true), (true, false), (false, false)].map(|pages| (repair, pages)))
@@ -4727,21 +5046,34 @@ async fn check_forced_ocr_discarded_page_restoration() {
             crate::core::config::OutputFormat::Plain,
             crate::core::config::OutputFormat::Markdown,
         ] {
-            run_forced_ocr_restoration_case(numeric_repair, extract_pages, keep_native_content, output_format).await;
+            run_forced_ocr_restoration_case(
+                &plugins,
+                numeric_repair,
+                extract_pages,
+                keep_native_content,
+                output_format,
+            )
+            .await;
         }
     }
-    assert_restoration_with_annotation_fallback(RESTORE_BACKEND_NAME, RESTORE_ACCEPTED_TEXT, RESTORE_NATIVE_PAGE_TWO)
-        .await;
+    assert_restoration_with_annotation_fallback(
+        &plugins,
+        RESTORE_BACKEND_NAME,
+        RESTORE_ACCEPTED_TEXT,
+        RESTORE_NATIVE_PAGE_TWO,
+    )
+    .await;
     assert_marker_body_collision_omits_public_ranges().await;
     #[cfg(feature = "tokio-runtime")]
     {
-        assert_document_plugin_page_ranges(RESTORE_BACKEND_NAME).await;
+        assert_document_plugin_page_ranges(&plugins, RESTORE_BACKEND_NAME).await;
         assert_blank_document_plugin_page_is_not_restored().await;
     }
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 async fn run_forced_ocr_restoration_case(
+    plugins: &std::sync::Arc<crate::plugins::set::PluginSet>,
     numeric_repair: bool,
     extract_pages: bool,
     keep_native_content: bool,
@@ -4777,7 +5109,8 @@ async fn run_forced_ocr_restoration_case(
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let case = format!(
         "numeric_repair: {numeric_repair}, extract_pages: {extract_pages}, \
          keep_native_content: {keep_native_content}, {output_format:?}"
@@ -4933,7 +5266,7 @@ async fn assert_blank_document_plugin_page_is_not_restored() {
 
     const BACKEND: &str = "pdf-3013-blank-document-plugin";
     const PAGE_TEXTS: [&str; 2] = ["The document plugin recognized the first page", ""];
-    let _backend = register_restoration_backend(BACKEND, &PAGE_TEXTS);
+    let plugins = restoration_set(BACKEND, &PAGE_TEXTS);
     let file = tempfile::NamedTempFile::new().expect("temporary PDF");
     std::fs::write(file.path(), two_page_native_text_pdf()).expect("write PDF fixture");
 
@@ -4961,7 +5294,8 @@ async fn assert_blank_document_plugin_page_is_not_restored() {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let internal = PdfExtractor::new()
             .extract_path(file.path(), "application/pdf", &config)
             .await
@@ -5006,7 +5340,12 @@ fn assert_public_pdf_paragraph(result: &crate::types::ExtractedDocument, page: u
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-async fn assert_restoration_with_annotation_fallback(backend: &str, accepted: &str, restored: &str) {
+async fn assert_restoration_with_annotation_fallback(
+    plugins: &std::sync::Arc<crate::plugins::set::PluginSet>,
+    backend: &str,
+    accepted: &str,
+    restored: &str,
+) {
     let config = ExtractionConfig {
         use_cache: false,
         ocr_mode: crate::OcrMode::Force,
@@ -5025,7 +5364,8 @@ async fn assert_restoration_with_annotation_fallback(backend: &str, accepted: &s
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let internal = PdfExtractor::new()
         .extract_content(
             &native_text_pdf_with_optional_annotation(true),
@@ -5055,7 +5395,7 @@ async fn assert_restoration_with_annotation_fallback(backend: &str, accepted: &s
 }
 
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
-async fn assert_document_plugin_page_ranges(backend: &str) {
+async fn assert_document_plugin_page_ranges(plugins: &std::sync::Arc<crate::plugins::set::PluginSet>, backend: &str) {
     let file = tempfile::NamedTempFile::new().expect("temporary PDF");
     std::fs::write(file.path(), two_page_native_text_pdf()).expect("write PDF fixture");
     let config = ExtractionConfig {
@@ -5072,7 +5412,8 @@ async fn assert_document_plugin_page_ranges(backend: &str) {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let internal = PdfExtractor::new()
         .extract_path(file.path(), "application/pdf", &config)
         .await
@@ -5518,19 +5859,18 @@ fn native_text_pdf_with_optional_annotation(add_annotation_page: bool) -> Vec<u8
 /// batch and the thread budget stops being the reason OCR turns off.
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial]
 async fn large_thread_budget_does_not_turn_off_ocr_at_a_fixed_content_limit() {
-    use crate::core::config::{ConcurrencyConfig, OcrConfig, PageConfig};
+    use crate::core::config::{OcrConfig, PageConfig};
     use crate::extractors::security::SecurityLimits;
 
     const OCR_TEXT: &str = "issue sixteen sixty five recovered scanned page text";
-    let _backend = register_mock_ocr_backend("pdf-1665-batch-peak-thread-budget", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-1665-batch-peak-thread-budget", OCR_TEXT);
 
     let config = ExtractionConfig {
-        concurrency: Some(ConcurrencyConfig {
+        runtime: crate::core::config::ExtractionRuntime {
             max_threads: Some(4),
-            max_concurrent_ocr: None,
-        }),
+            ..Default::default()
+        },
         ocr_mode: crate::OcrMode::ForcePages {
             pages: vec![1, 2, 3, 4],
         },
@@ -5549,7 +5889,8 @@ async fn large_thread_budget_does_not_turn_off_ocr_at_a_fixed_content_limit() {
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = PdfExtractor::new()
         .extract_content(&all_scanned_pages_pdf(4), "application/pdf", &config)
@@ -5581,12 +5922,11 @@ async fn large_thread_budget_does_not_turn_off_ocr_at_a_fixed_content_limit() {
 /// natively extracted page must keep `ocr_confidence: None`.
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial]
 async fn scanned_pages_route_attaches_page_ocr_confidence_only_to_ocred_pages() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const BACKEND_NAME: &str = "pdf-page-confidence-mixed-mock";
-    let _backend = register_confidence_reporting_ocr_backend(BACKEND_NAME);
+    let plugins = confidence_reporting_ocr_set(BACKEND_NAME);
 
     let config = ExtractionConfig {
         use_cache: false,
@@ -5600,7 +5940,8 @@ async fn scanned_pages_route_attaches_page_ocr_confidence_only_to_ocred_pages() 
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(&mixed_native_and_scanned_pdf(), "application/pdf", &config)
@@ -5674,11 +6015,10 @@ fn a_failed_ocr_fallback_with_native_text_still_returns_that_text() {
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial]
 async fn automatic_ocr_failure_with_no_native_text_returns_an_error() {
     const BACKEND_NAME: &str = "pdf-total-loss-ocr-failure";
     const FAILURE: &str = "deliberate total-loss OCR failure";
-    let _backend = register_failing_ocr_backend(BACKEND_NAME, FAILURE);
+    let plugins = failing_ocr_set(BACKEND_NAME, FAILURE);
     let content = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let config = ExtractionConfig {
         use_cache: false,
@@ -5687,18 +6027,19 @@ async fn automatic_ocr_failure_with_no_native_text_returns_an_error() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let error = PdfExtractor::new()
         .extract_content(&content, "application/pdf", &config)
         .await
         .expect_err("a failed automatic OCR fallback with no native text must not report success");
 
-    assert_eq!(error.extraction_error_type(), "plugin");
-    assert_eq!(error.extraction_error_code(), 1008);
+    assert_eq!(error.kind(), crate::ErrorKind::AllPagesOcrFailed);
+    assert_eq!(error.code(), 1022);
+    assert_eq!(error.error_type(), "ocr_all_pages_failed");
     #[cfg(feature = "api")]
     {
-        assert_eq!(error.api_error_type(), "PluginError");
         assert_eq!(error.api_status_category(), crate::error::ApiStatusCategory::Internal);
     }
 
@@ -5723,14 +6064,13 @@ async fn automatic_ocr_failure_with_no_native_text_returns_an_error() {
 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[tokio::test]
-#[serial]
 async fn automatic_ocr_failure_with_native_text_returns_native_content_and_warning() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const BACKEND_NAME: &str = "pdf-native-fallback-ocr-failure";
     const FAILURE: &str = "deliberate recoverable OCR failure";
     const NATIVE_TEXT: &str = "Issue 1281 native text remains on page one";
-    let _backend = register_failing_ocr_backend(BACKEND_NAME, FAILURE);
+    let plugins = failing_ocr_set(BACKEND_NAME, FAILURE);
     let config = ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig {
@@ -5742,7 +6082,8 @@ async fn automatic_ocr_failure_with_native_text_returns_native_content_and_warni
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(&mixed_native_and_scanned_pdf(), "application/pdf", &config)
@@ -6218,7 +6559,7 @@ fn scanned_page_quality_gate_on_without_an_ocr_block_requires_a_registered_backe
     };
     assert_eq!(
         scanned_page_quality_gate_enabled(&config),
-        automatic_ocr_backend_is_registered(),
+        automatic_ocr_backend_is_registered(crate::plugins::set::default_plugin_set()),
         "switched on without an `ocr` block, the gate must require a registered automatic \
              backend, exactly like its sibling `near_empty_ocr_fallback_applies`'s `Some(true)` arm"
     );
@@ -6250,7 +6591,7 @@ fn near_empty_fallback_unset_reproduces_the_1338_carve_out() {
     );
     assert_eq!(
         near_empty_ocr_fallback_applies(&without_block, "   \n  "),
-        automatic_ocr_backend_is_registered(),
+        automatic_ocr_backend_is_registered(crate::plugins::set::default_plugin_set()),
         "without a block, genuinely absent native text reaches OCR iff a backend is registered"
     );
 }
@@ -6261,7 +6602,6 @@ fn near_empty_fallback_unset_reproduces_the_1338_carve_out() {
 /// real text beside the U+FFFD stays native.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
-#[serial_test::serial]
 fn near_empty_fallback_treats_undecodable_only_text_as_absent_text() {
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
     use std::sync::Arc;
@@ -6299,16 +6639,12 @@ fn near_empty_fallback_treats_undecodable_only_text_as_absent_text() {
     }
 
     let name = crate::core::config::OcrConfig::default().backend;
-    let registered_here = !automatic_ocr_backend_is_registered()
-        && crate::plugins::register_ocr_backend(Arc::new(StandInBackend(name.clone()))).is_ok();
-    let without_block = ExtractionConfig::default();
+    let plugins = crate::plugins::set::PluginSet::with_only_ocr_backend(Arc::new(StandInBackend(name)));
+    let without_block = ExtractionConfig::default().with_plugin_set(plugins.clone());
 
     let lost = near_empty_ocr_fallback_applies(&without_block, "\u{FFFD}\u{FFFD} \n\u{FFFD}");
     let mixed = near_empty_ocr_fallback_applies(&without_block, "A real word \u{FFFD}");
-    let backend_present = automatic_ocr_backend_is_registered();
-    if registered_here {
-        crate::plugins::unregister_ocr_backend(&name).unwrap();
-    }
+    let backend_present = automatic_ocr_backend_is_registered(&plugins);
 
     assert!(backend_present, "the test needs an automatic backend to be registered");
     assert!(lost, "text of only U+FFFD reaches OCR like empty text");
@@ -6330,7 +6666,7 @@ fn near_empty_fallback_on_without_an_ocr_block_drops_the_empty_text_requirement(
 
     assert_eq!(
         near_empty_ocr_fallback_applies(&opted_in, "Page 3 of 412"),
-        automatic_ocr_backend_is_registered(),
+        automatic_ocr_backend_is_registered(crate::plugins::set::default_plugin_set()),
         "the stamp-only page must now be judged by the quality gate, not by the empty-text test"
     );
     assert_eq!(
@@ -6821,7 +7157,7 @@ fn page_limit_reuse_config(
     ExtractionConfig {
         use_cache: false,
         ocr_mode: crate::OcrMode::Disabled,
-        cancel_token: Some(token),
+        runtime: crate::core::config::ExtractionRuntime::with_token(token),
         security_limits: max_pages.map(|max_pages| crate::extractors::security::SecurityLimits {
             max_pages: Some(max_pages),
             ..Default::default()
@@ -6886,6 +7222,271 @@ async fn max_pages_shares_the_counted_document_without_changing_the_page_limit_v
     );
     assert_eq!(capped_text, baseline_text);
     assert_eq!(capped_warnings, baseline_warnings);
+}
+
+/// The layout pass and the native read share one parse of the document. No page is selected, so
+/// the layout pass opens the document and loads no model.
+#[tokio::test]
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
+async fn a_text_layer_extraction_with_a_layout_pass_parses_the_document_once() {
+    let mut content = build_two_page_text_pdf();
+    let position = content
+        .windows(8)
+        .position(|window| window == b"Page one")
+        .expect("the fixture names its first page");
+    content[position + 7] = b'1';
+    let config = ExtractionConfig {
+        use_layout_for_markdown: true,
+        ocr_mode: crate::OcrMode::Disabled,
+        layout: Some(Default::default()),
+        ..Default::default()
+    };
+    let selection = crate::core::layout_pages::LayoutPageSelection::new(Vec::new());
+    crate::pdf::native::reset_native_document_opens(&content);
+
+    let document = crate::core::layout_pages::LayoutPagesExtractor::extract_with_layout_pages(
+        &PdfExtractor::new(),
+        &content,
+        "application/pdf",
+        &config,
+        &selection,
+    )
+    .await
+    .expect("the text-layer extraction succeeds");
+
+    assert_eq!(crate::pdf::native::native_document_opens(&content), 1);
+    let (text, _) = plain_pdf_output(document);
+    assert!(text.contains("Page on1"), "{text}");
+}
+
+/// Forced OCR renders its pages from the document the native read parsed.
+#[tokio::test]
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+async fn a_forced_ocr_extraction_parses_the_document_once() {
+    use crate::core::config::OcrConfig;
+
+    const BACKEND_NAME: &str = "pdf-one-parse-force-ocr-mock";
+    const OCR_TEXT: &str = "Text read from the page raster";
+    let plugins = mock_ocr_set(BACKEND_NAME, OCR_TEXT);
+    let config = ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Force,
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .with_plugin_set(plugins.clone());
+    // A trailing comment gives this test its own open count.
+    let mut content = SCANNED_HELLO_PDF.to_vec();
+    content.extend_from_slice(b"\n% forced OCR parse count\n");
+    crate::pdf::native::reset_native_document_opens(&content);
+
+    let document = PdfExtractor::new()
+        .extract_content(&content, "application/pdf", &config)
+        .await
+        .expect("the forced OCR extraction succeeds");
+
+    assert_eq!(crate::pdf::native::native_document_opens(&content), 1);
+    let (text, _) = plain_pdf_output(document);
+    assert!(text.contains(OCR_TEXT), "{text}");
+}
+
+/// OCR of selected pages renders them from the document the native read parsed.
+#[tokio::test]
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+async fn a_selected_page_ocr_extraction_parses_the_document_once() {
+    use crate::core::config::OcrConfig;
+
+    const BACKEND_NAME: &str = "pdf-one-parse-selected-page-ocr-mock";
+    const OCR_TEXT: &str = "Text read from the page raster";
+    let config = ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::ForcePages { pages: vec![1] },
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .with_plugin_set(mock_ocr_set(BACKEND_NAME, OCR_TEXT));
+    // A trailing comment gives this test its own open count.
+    let mut content = SCANNED_HELLO_PDF.to_vec();
+    content.extend_from_slice(b"\n% selected page OCR parse count\n");
+    crate::pdf::native::reset_native_document_opens(&content);
+
+    let document = PdfExtractor::new()
+        .extract_content(&content, "application/pdf", &config)
+        .await
+        .expect("the selected-page OCR extraction succeeds");
+
+    assert_eq!(crate::pdf::native::native_document_opens(&content), 1);
+    let (text, _) = plain_pdf_output(document);
+    assert!(text.contains(OCR_TEXT), "{text}");
+}
+
+/// The layout pass of forced OCR shares the native read's parse. No page is selected, so it loads
+/// no model.
+#[tokio::test]
+#[cfg(all(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "layout-detection",
+    feature = "tokio-runtime"
+))]
+async fn a_forced_ocr_extraction_with_a_layout_pass_parses_the_document_once() {
+    use crate::core::config::OcrConfig;
+
+    const BACKEND_NAME: &str = "pdf-one-parse-force-ocr-layout-mock";
+    const OCR_TEXT: &str = "Text read from the page raster";
+    let plugins = mock_ocr_set(BACKEND_NAME, OCR_TEXT);
+    let config = ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Force,
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            ..Default::default()
+        }),
+        layout: Some(Default::default()),
+        ..Default::default()
+    }
+    .with_plugin_set(plugins.clone());
+    let selection = crate::core::layout_pages::LayoutPageSelection::new(Vec::new());
+    // A trailing comment gives this test its own open count.
+    let mut content = SCANNED_HELLO_PDF.to_vec();
+    content.extend_from_slice(b"\n% forced OCR with layout parse count\n");
+    crate::pdf::native::reset_native_document_opens(&content);
+
+    let document = crate::core::layout_pages::LayoutPagesExtractor::extract_with_layout_pages(
+        &PdfExtractor::new(),
+        &content,
+        "application/pdf",
+        &config,
+        &selection,
+    )
+    .await
+    .expect("the forced OCR extraction succeeds");
+
+    assert_eq!(crate::pdf::native::native_document_opens(&content), 1);
+    let (text, _) = plain_pdf_output(document);
+    assert!(text.contains(OCR_TEXT), "{text}");
+}
+
+/// One page set in a font resource that is not a dictionary, which the page render reports.
+#[cfg(all(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "layout-detection",
+    feature = "tokio-runtime"
+))]
+fn unreadable_font_pdf() -> Vec<u8> {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut pdf = Document::with_version("1.7");
+    let pages = pdf.new_object_id();
+    let font = pdf.add_object(Object::string_literal("NotAFontDict"));
+    let content = pdf.add_object(Stream::new(
+        dictionary! {},
+        b"BT /F1 24 Tf 72 700 Td (Hello) Tj ET".to_vec(),
+    ));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages,
+        "MediaBox" => vec![0.into(), 0.into(), 300.into(), 792.into()],
+        "Contents" => content, "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+    });
+    pdf.objects.insert(
+        pages,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1 }),
+    );
+    let catalog = pdf.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    pdf.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    pdf.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+/// The explicit layout-page route reports each document's render warnings on that document only,
+/// also when two extractions of one configuration run at once.
+#[tokio::test]
+#[cfg(all(
+    feature = "pdf",
+    feature = "ocr",
+    feature = "layout-detection",
+    feature = "tokio-runtime"
+))]
+async fn a_layout_page_extraction_reports_only_its_own_render_warnings() {
+    use crate::core::config::OcrConfig;
+    use crate::core::layout_pages::{LayoutPageSelection, LayoutPagesExtractor};
+
+    const BACKEND_NAME: &str = "pdf-layout-pages-render-warning-mock";
+    let config = ExtractionConfig {
+        use_cache: false,
+        ocr_mode: crate::OcrMode::Force,
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            ..Default::default()
+        }),
+        layout: Some(Default::default()),
+        ..Default::default()
+    }
+    .with_plugin_set(mock_ocr_set(BACKEND_NAME, "Text read from the page raster"));
+    let selection = LayoutPageSelection::new(Vec::new());
+    let extractor = PdfExtractor::new();
+    let noisy = unreadable_font_pdf();
+    let clean = crate::pdf::render::build_minimal_pdf_with_mediabox(300.0, 792.0);
+
+    let (noisy_document, clean_document) = tokio::join!(
+        extractor.extract_with_layout_pages(&noisy, "application/pdf", &config, &selection),
+        extractor.extract_with_layout_pages(&clean, "application/pdf", &config, &selection),
+    );
+    let render_warnings = |document: crate::Result<crate::types::internal::InternalDocument>| {
+        document
+            .expect("the forced OCR extraction succeeds")
+            .processing_warnings
+            .into_iter()
+            .filter(|warning| warning.source == "pdf-render")
+            .count()
+    };
+
+    assert_eq!(render_warnings(noisy_document), 1);
+    assert_eq!(render_warnings(clean_document), 0);
+}
+
+/// The shared document is withheld under the settings that change what a page reads as.
+#[test]
+#[cfg(all(
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+))]
+fn the_document_is_not_shared_when_a_setting_changes_what_a_page_reads_as() {
+    let document = std::sync::Arc::new(
+        crate::pdf::native::PdfReopen::default()
+            .open(build_two_page_text_pdf())
+            .expect("the fixture opens"),
+    );
+    let white_text = ExtractionConfig {
+        pdf_options: Some(crate::core::config::PdfConfig {
+            keep_white_text: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let structured = ExtractionConfig {
+        include_document_structure: true,
+        ..Default::default()
+    };
+
+    assert!(config_with_shared_document(&white_text, Some(&document)).is_none());
+    assert!(config_with_shared_document(&structured, Some(&document)).is_none());
+    let shared = config_with_shared_document(&ExtractionConfig::default(), Some(&document))
+        .expect("the default settings share the document");
+    let held = shared
+        .runtime
+        .native_document
+        .as_ref()
+        .expect("the copy carries the document");
+    assert!(std::sync::Arc::ptr_eq(held, &document));
 }
 
 /// `max_pages` keeps the configured passwords and their error for the one preopened document.
@@ -7167,11 +7768,10 @@ async fn test_pdf_exposes_native_extraction_method() {
 
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_pdf_exposes_ocr_extraction_method() {
     use crate::core::config::OcrConfig;
 
-    let _backend = register_mock_ocr_backend("pdf-extraction-method-ocr", "mock OCR text");
+    let plugins = mock_ocr_set("pdf-extraction-method-ocr", "mock OCR text");
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::Force,
@@ -7181,7 +7781,8 @@ async fn test_pdf_exposes_ocr_extraction_method() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let pdf_path = pdf_test_document("multi_page.pdf");
 
     if let Ok(content) = std::fs::read(pdf_path) {
@@ -7259,12 +7860,12 @@ impl crate::plugins::OcrBackend for WarningMetadataPdfOcrBackend {
 
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_pdf_ocr_route_surfaces_backend_warning_and_metadata() {
     const BACKEND_NAME: &str = "pdf-warning-metadata-ocr";
-    crate::plugins::register_ocr_backend(std::sync::Arc::new(WarningMetadataPdfOcrBackend { name: BACKEND_NAME }))
-        .unwrap();
-    let _guard = RegisteredOcrBackendGuard { name: BACKEND_NAME };
+    let plugins =
+        crate::plugins::set::PluginSet::with_ocr_backends([std::sync::Arc::new(WarningMetadataPdfOcrBackend {
+            name: BACKEND_NAME,
+        })]);
 
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
@@ -7275,7 +7876,8 @@ async fn test_pdf_ocr_route_surfaces_backend_warning_and_metadata() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let pdf_path = pdf_test_document("multi_page.pdf");
     let content = std::fs::read(pdf_path).expect("fixture must be present");
 
@@ -7311,7 +7913,6 @@ async fn test_pdf_ocr_route_surfaces_backend_warning_and_metadata() {
 
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 /// #1576: any `ImageExtractionConfig` -- default fields included -- must not suppress
 /// document-level page OCR on a scanned PDF. Before the fix, `ImageExtractionConfig::
 /// default()` (`run_ocr_on_images: true`) left `pages[0].content` empty because the
@@ -7322,7 +7923,7 @@ async fn images_config_does_not_suppress_scanned_page_ocr() {
 
     const BACKEND_NAME: &str = "pdf-1576-images-config-does-not-suppress-ocr";
     const RECOVERED_TEXT: &str = "recovered scan text";
-    let _backend = register_mock_ocr_backend(BACKEND_NAME, RECOVERED_TEXT);
+    let plugins = mock_ocr_set(BACKEND_NAME, RECOVERED_TEXT);
     // A single blank page (no `Contents` text) has empty native text, which the OCR
     // fallback decision (`ocr::scoring::OcrFallbackDecision`) always flags as a whole-
     // document failure -- deterministically exercising `OcrGateOutcome::RunFallback`,
@@ -7343,7 +7944,8 @@ async fn images_config_does_not_suppress_scanned_page_ocr() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     for (label, images) in [
         ("no images config", None),
@@ -7355,7 +7957,8 @@ async fn images_config_does_not_suppress_scanned_page_ocr() {
         let config = ExtractionConfig {
             images,
             ..base_config.clone()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let internal = PdfExtractor::new()
             .extract_content(&content, "application/pdf", &config)
             .await
@@ -7385,11 +7988,10 @@ async fn images_config_does_not_suppress_scanned_page_ocr() {
 
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn should_report_native_when_forced_page_ocr_is_rejected() {
     use crate::core::config::{OcrConfig, PageConfig};
 
-    let _backend = register_mock_ocr_backend("pdf-rejected-mixed-method", "a");
+    let plugins = mock_ocr_set("pdf-rejected-mixed-method", "a");
     let content =
         std::fs::read(pdf_test_document("multi_page.pdf")).expect("mixed extraction-method fixture must be available");
     let config = ExtractionConfig {
@@ -7404,7 +8006,8 @@ async fn should_report_native_when_forced_page_ocr_is_rejected() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(&content, "application/pdf", &config)
@@ -7419,7 +8022,6 @@ async fn should_report_native_when_forced_page_ocr_is_rejected() {
 
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "chunking"))]
-#[serial]
 async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
     use crate::core::config::{ChunkingConfig, OcrConfig, PageConfig};
 
@@ -7443,7 +8045,7 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
             of software rather than of mechanism. That transition is the through line connecting every milestone \
             described on the remainder of this page.";
     const RETAINED_PAGE_TWO_MARKER: &str = "Other notable software from this era included WordPerfect";
-    let _backend = register_mock_ocr_backend("pdf-extraction-method-mixed", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-extraction-method-mixed", OCR_TEXT);
     let extractor = PdfExtractor::new();
     let pdf_path = pdf_test_document("multi_page.pdf");
     let content = std::fs::read(pdf_path).expect("mixed OCR fixture must be available");
@@ -7453,7 +8055,8 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let native = extractor
         .extract_content(&content, "application/pdf", &native_config)
         .await
@@ -7483,7 +8086,8 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
     let internal = extractor
         .extract_content(&content, "application/pdf", &config)
         .await
@@ -7555,13 +8159,12 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
 
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "chunking"))]
-#[serial]
 async fn test_scanned_page_strategy_automatically_routes_only_the_scan_to_ocr() {
     use crate::core::config::{ChunkingConfig, OcrConfig, PageConfig};
 
     const NATIVE_TEXT: &str = "Issue 1281 native text remains on page one";
     const OCR_TEXT: &str = "Issue 1281 automatic OCR replacement on page two.";
-    let _backend = register_mock_ocr_backend("pdf-automatic-mixed-routing", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-automatic-mixed-routing", OCR_TEXT);
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         output_format: crate::core::config::OutputFormat::Markdown,
@@ -7582,7 +8185,8 @@ async fn test_scanned_page_strategy_automatically_routes_only_the_scan_to_ocr() 
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(&mixed_native_and_scanned_pdf(), "application/pdf", &config)
@@ -7761,12 +8365,11 @@ async fn targeted_fallback_failure_records_each_selected_page() {
 /// OCR even though every character-shape heuristic would call it clean.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_auto_strategy_routes_fabricated_provenance_page_to_ocr() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const OCR_TEXT: &str = "issue sixteen sixty seven automatic ocr replacement text";
-    let _backend = register_mock_ocr_backend("pdf-1667-auto-provenance-routing", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-1667-auto-provenance-routing", OCR_TEXT);
 
     // Echoes back as ordinary ASCII prose (CID == Unicode codepoint under the
     // CID-as-Unicode fallback), well past every `OcrQualityThresholds` default: > 64
@@ -7788,7 +8391,8 @@ async fn test_auto_strategy_routes_fabricated_provenance_page_to_ocr() {
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(
@@ -8036,12 +8640,11 @@ async fn explicit_force_ocr_pages_does_not_apply_the_automatic_block_mode() {
 /// presence.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_auto_strategy_keeps_native_text_when_page_carries_tounicode_map() {
     use crate::core::config::{OcrConfig, PageConfig};
 
     const OCR_TEXT: &str = "mock ocr text that must never appear in a clean extraction";
-    let _backend = register_mock_ocr_backend("pdf-1696-tounicode-false-positive", OCR_TEXT);
+    let plugins = mock_ocr_set("pdf-1696-tounicode-false-positive", OCR_TEXT);
 
     // > 64 non-whitespace chars (`OcrQualityThresholds::min_total_non_whitespace`'s
     // default): a shorter fixture never reaches the fabricated-ratio check at all,
@@ -8060,7 +8663,8 @@ async fn test_auto_strategy_keeps_native_text_when_page_carries_tounicode_map() 
         }),
         use_cache: false,
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let internal = PdfExtractor::new()
         .extract_content(&identity_h_mapping_pdf(NATIVE_TEXT, true), "application/pdf", &config)
@@ -8192,7 +8796,7 @@ async fn test_ocr_page_texts_override_native_page_content() {
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(PerPageMockBackend)).unwrap();
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(PerPageMockBackend)]);
 
     use image::ImageEncoder as _;
     let make_png = |width| {
@@ -8213,7 +8817,8 @@ async fn test_ocr_page_texts_override_native_page_content() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = super::ocr::extract_with_ocr(
         None,
@@ -8224,8 +8829,6 @@ async fn test_ocr_page_texts_override_native_page_content() {
         None,
     )
     .await;
-
-    crate::plugins::unregister_ocr_backend("per-page-ocr-mock-928").unwrap();
 
     let (_text, _conf, _tables, _elems, _doc, _llm, page_texts, _rasters, _formulas, preprocessing, _) =
         result.expect("extract_with_ocr should succeed");
@@ -8705,11 +9308,10 @@ fn test_ocr_scratch_pages_is_blank_set_from_content() {
 /// native-extraction state.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_force_ocr_sets_is_blank_from_ocr_content() {
     use crate::core::config::{OcrConfig, PageConfig};
 
-    let _backend = register_mock_ocr_backend("is-blank-fix-1095", "extracted ocr text content here");
+    let plugins = mock_ocr_set("is-blank-fix-1095", "extracted ocr text content here");
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::Force,
@@ -8723,7 +9325,8 @@ async fn test_force_ocr_sets_is_blank_from_ocr_content() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let pdf_path = pdf_test_document("non_searchable.pdf");
     let content = std::fs::read(&pdf_path).unwrap_or_else(|e| panic!("non_searchable.pdf must be readable: {e}"));
@@ -8754,11 +9357,10 @@ async fn test_force_ocr_sets_is_blank_from_ocr_content() {
 /// top-level page reported `is_blank=false`.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_metadata_page_info_is_blank_matches_page_content_after_ocr() {
     use crate::core::config::{OcrConfig, PageConfig};
 
-    let _backend = register_mock_ocr_backend("is-blank-metadata-fix-1293", "extracted ocr text content here");
+    let plugins = mock_ocr_set("is-blank-metadata-fix-1293", "extracted ocr text content here");
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
         ocr_mode: crate::OcrMode::Force,
@@ -8772,7 +9374,8 @@ async fn test_metadata_page_info_is_blank_matches_page_content_after_ocr() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let pdf_path = pdf_test_document("non_searchable.pdf");
     let content = std::fs::read(&pdf_path).unwrap_or_else(|e| panic!("non_searchable.pdf must be readable: {e}"));
@@ -8939,11 +9542,10 @@ fn test_ocr_gate_skips_when_substantive_doc_and_no_fallback() {
 /// is a known follow-up (tracked separately).
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_inject_placeholders_present_on_force_ocr_path() {
     use crate::core::config::{ImageExtractionConfig, OcrConfig, OutputFormat};
 
-    let _backend = register_mock_ocr_backend("inject-placeholder-ocr", "mock page text");
+    let plugins = mock_ocr_set("inject-placeholder-ocr", "mock page text");
     let extractor = PdfExtractor::new();
 
     let pdf_path = pdf_test_document("embedded_images_tables.pdf");
@@ -8967,7 +9569,8 @@ async fn test_inject_placeholders_present_on_force_ocr_path() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extractor
         .extract_content(&content, "application/pdf", &config)
@@ -8989,11 +9592,10 @@ async fn test_inject_placeholders_present_on_force_ocr_path() {
 /// so callers who never touched `config.images` do not get unexpected placeholders.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_inject_placeholders_absent_when_only_pdf_options_set() {
     use crate::core::config::{OcrConfig, OutputFormat, pdf::PdfConfig};
 
-    let _backend = register_mock_ocr_backend("inject-placeholder-absent-ocr", "mock page text");
+    let plugins = mock_ocr_set("inject-placeholder-absent-ocr", "mock page text");
     let extractor = PdfExtractor::new();
 
     let pdf_path = pdf_test_document("embedded_images_tables.pdf");
@@ -9016,7 +9618,8 @@ async fn test_inject_placeholders_absent_when_only_pdf_options_set() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extractor
         .extract_content(&content, "application/pdf", &config)
@@ -9162,7 +9765,6 @@ async fn plain_output_with_document_structure_renders_each_table_row_on_its_own_
 /// the same per-page loop deterministically observe call index >= 1.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_force_ocr_image_xobject_fallback_recovers_blank_page_and_warns() {
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -9219,11 +9821,9 @@ async fn test_force_ocr_image_xobject_fallback_recovers_blank_page_and_warns() {
         }
     }
 
-    crate::plugins::register_ocr_backend(Arc::new(BlankThenImageMockBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(BlankThenImageMockBackend {
         call_count: AtomicUsize::new(0),
-    }))
-    .unwrap();
-    let _guard = RegisteredOcrBackendGuard { name: BACKEND_NAME };
+    })]);
 
     let extractor = PdfExtractor::new();
     let pdf_path = pdf_test_document("embedded_images_tables.pdf");
@@ -9241,7 +9841,8 @@ async fn test_force_ocr_image_xobject_fallback_recovers_blank_page_and_warns() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extractor
         .extract_content(&content, "application/pdf", &config)
@@ -9276,14 +9877,13 @@ async fn test_force_ocr_image_xobject_fallback_recovers_blank_page_and_warns() {
 /// unchanged from whatever the (mock) OCR backend returned.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_force_ocr_image_xobject_fallback_does_not_fire_on_non_blank_page() {
     use crate::core::config::OcrConfig;
 
     const BACKEND_NAME: &str = "non-blank-no-fallback-mock-1355";
     const SENTINEL: &str = "genuine OCR text, not blank";
 
-    let _backend = register_mock_ocr_backend(BACKEND_NAME, SENTINEL);
+    let plugins = mock_ocr_set(BACKEND_NAME, SENTINEL);
 
     let extractor = PdfExtractor::new();
     let pdf_path = pdf_test_document("embedded_images_tables.pdf");
@@ -9297,7 +9897,8 @@ async fn test_force_ocr_image_xobject_fallback_does_not_fire_on_non_blank_page()
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = extractor
         .extract_content(&content, "application/pdf", &config)
@@ -9556,7 +10157,102 @@ impl crate::plugins::OcrBackend for ConfigCapturingBackend {
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
-#[serial_test::serial]
+async fn a_pdf_read_is_not_leveled_by_the_shared_preprocessing_block() {
+    use crate::core::config::{OcrConfig, PdfConfig};
+    use std::sync::{Arc, Mutex};
+
+    const BACKEND_NAME: &str = "mock-pdf-page-frame";
+    let received_config = Arc::new(Mutex::new(None));
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(ConfigCapturingBackend {
+        name: BACKEND_NAME,
+        sentinel: "page frame read",
+        received_config: Arc::clone(&received_config),
+    })]);
+    let content = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/repros/label-scan-over-image-budget/label-scan.pdf"
+    ));
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
+            preprocessing: Some(crate::types::ImagePreprocessingConfig::default()),
+            ..Default::default()
+        }),
+        ocr_embedded_images: Some(false),
+        ocr_near_empty_fallback: Some(false),
+        use_cache: false,
+        pdf_options: Some(PdfConfig {
+            extract_tables: false,
+            ocr_inline_images: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+    .with_plugin_set(plugins.clone());
+
+    PdfExtractor::new()
+        .extract_content(content, "application/pdf", &config)
+        .await
+        .expect("PDF extraction must succeed");
+
+    let received = received_config.lock().unwrap().take().expect("the backend was called");
+    assert!(received.call_context.page_frame_fixed);
+    assert!(!crate::core::config::ocr::deskew_request::requested(&received));
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[tokio::test]
+async fn a_pdf_embedded_picture_read_is_not_leveled_by_the_shared_preprocessing_block() {
+    use crate::core::config::OcrConfig;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+    use std::sync::{Arc, Mutex};
+
+    const BACKEND_NAME: &str = "mock-pdf-picture-page-frame";
+    let received_config = Arc::new(Mutex::new(None));
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(ConfigCapturingBackend {
+        name: BACKEND_NAME,
+        sentinel: "picture read",
+        received_config: Arc::clone(&received_config),
+    })]);
+
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(100, 100, image::Rgb([255, 255, 255]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let mut doc = InternalDocument::new("pdf");
+    let image_index = doc.push_image(crate::types::ExtractedImage {
+        data: bytes::Bytes::from(png),
+        format: std::borrow::Cow::Borrowed("png"),
+        width: Some(100),
+        height: Some(100),
+        ..Default::default()
+    });
+    doc.push_element(InternalElement::text(ElementKind::Image { image_index }, "", 0));
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            tesseract_config: Some(crate::types::TesseractConfig::default()),
+            preprocessing: Some(crate::types::ImagePreprocessingConfig::default()),
+            ..Default::default()
+        }),
+        ocr_embedded_images: Some(true),
+        use_cache: false,
+        ..Default::default()
+    }
+    .with_plugin_set(plugins.clone());
+
+    crate::core::pipeline::run_pipeline(doc, &config)
+        .await
+        .expect("the pipeline must succeed");
+
+    let received = received_config.lock().unwrap().take().expect("the backend was called");
+    assert!(received.call_context.page_frame_fixed);
+    assert!(!crate::core::config::ocr::deskew_request::requested(&received));
+}
+
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[tokio::test]
 async fn test_ocr_inline_images_respects_global_disable() {
     use crate::core::config::{OcrConfig, PdfConfig};
     use std::sync::{Arc, Mutex};
@@ -9564,13 +10260,11 @@ async fn test_ocr_inline_images_respects_global_disable() {
     const BACKEND_NAME: &str = "mock-inline-ocr-global-disable";
     const SENTINEL: &str = "inline image OCR ran";
     let received_config = Arc::new(Mutex::new(None));
-    crate::plugins::register_ocr_backend(Arc::new(ConfigCapturingBackend {
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(ConfigCapturingBackend {
         name: BACKEND_NAME,
         sentinel: SENTINEL,
         received_config: Arc::clone(&received_config),
-    }))
-    .unwrap();
-    let _guard = RegisteredOcrBackendGuard { name: BACKEND_NAME };
+    })]);
     let content = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/repros/label-scan-over-image-budget/label-scan.pdf"
@@ -9601,7 +10295,8 @@ async fn test_ocr_inline_images_respects_global_disable() {
                     ..Default::default()
                 }),
                 ..Default::default()
-            };
+            }
+            .with_plugin_set(plugins.clone());
             let result = extractor
                 .extract_content(content, "application/pdf", &config)
                 .await
@@ -9627,7 +10322,7 @@ async fn test_ocr_inline_images_respects_global_disable() {
 /// Regression for #1088: ocr_inline_images must call the backend named in
 /// OcrConfig.backend, not always Tesseract via OcrProcessor.
 ///
-/// Uses the existing register_mock_ocr_backend helper. The sentinel string
+/// Uses the existing mock_ocr_set helper. The sentinel string
 /// appearing in img.ocr_result.content proves which backend ran — no separate
 /// AtomicBool needed.
 ///
@@ -9635,11 +10330,10 @@ async fn test_ocr_inline_images_respects_global_disable() {
 /// because xberg_native_pdf reliably extracts its single raster XObject.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_ocr_inline_images_uses_configured_backend() {
     const BACKEND_NAME: &str = "mock-inline-ocr-routing-1088";
     const SENTINEL: &str = "__inline_ocr_sentinel_1088__";
-    let _guard = register_mock_ocr_backend(BACKEND_NAME, SENTINEL);
+    let plugins = mock_ocr_set(BACKEND_NAME, SENTINEL);
 
     let pdf_path = pdf_test_document("with_images.pdf");
     assert!(pdf_path.exists(), "missing test fixture: {pdf_path:?}");
@@ -9655,7 +10349,8 @@ async fn test_ocr_inline_images_uses_configured_backend() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = PdfExtractor::new()
         .extract_content(&content, "application/pdf", &config)
@@ -9697,7 +10392,6 @@ async fn test_ocr_inline_images_uses_configured_backend() {
     not(target_arch = "wasm32")
 ))]
 #[tokio::test]
-#[serial]
 async fn inline_image_ocr_backend_cancellation_stops_pdf_extraction() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9732,8 +10426,7 @@ async fn inline_image_ocr_backend_cancellation_stops_pdf_extraction() {
     }
 
     let backend = Arc::new(CancelInlineImage::default());
-    crate::plugins::register_ocr_backend(backend.clone()).unwrap();
-    let _guard = RegisteredOcrBackendGuard { name: BACKEND_NAME };
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
     let config = ExtractionConfig {
         use_cache: false,
         // With no requested OCR pages, only the inline-image route can call the backend. ~keep
@@ -9748,7 +10441,8 @@ async fn inline_image_ocr_backend_cancellation_stops_pdf_extraction() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = PdfExtractor::new()
         .extract_content(SCANNED_HELLO_PDF, "application/pdf", &config)
@@ -9770,7 +10464,6 @@ async fn inline_image_ocr_backend_cancellation_stops_pdf_extraction() {
 /// table rendering) to behave correctly for inline PDF images.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_ocr_inline_images_forwards_output_format() {
     use std::sync::{Arc, Mutex};
     const BACKEND_NAME: &str = "mock-inline-ocr-format-1088";
@@ -9782,8 +10475,7 @@ async fn test_ocr_inline_images_forwards_output_format() {
         sentinel: SENTINEL,
         received_config: Arc::clone(&received_config),
     });
-    crate::plugins::register_ocr_backend(backend).unwrap();
-    let _guard = RegisteredOcrBackendGuard { name: BACKEND_NAME };
+    let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend]);
 
     let pdf_path = pdf_test_document("with_images.pdf");
     assert!(pdf_path.exists(), "missing test fixture: {pdf_path:?}");
@@ -9800,7 +10492,8 @@ async fn test_ocr_inline_images_forwards_output_format() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = PdfExtractor::new()
         .extract_content(&content, "application/pdf", &config)
@@ -9826,10 +10519,9 @@ async fn test_ocr_inline_images_forwards_output_format() {
 /// though it is registered as the configured backend.
 #[tokio::test]
 #[cfg(all(feature = "pdf", feature = "ocr"))]
-#[serial]
 async fn test_ocr_inline_images_disabled_does_not_call_backend() {
     const BACKEND_NAME: &str = "mock-inline-ocr-disabled-1088";
-    let _guard = register_mock_ocr_backend(BACKEND_NAME, "should-never-appear");
+    let plugins = mock_ocr_set(BACKEND_NAME, "should-never-appear");
 
     let pdf_path = pdf_test_document("with_images.pdf");
     assert!(pdf_path.exists(), "missing test fixture: {pdf_path:?}");
@@ -9846,7 +10538,8 @@ async fn test_ocr_inline_images_disabled_does_not_call_backend() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+    .with_plugin_set(plugins.clone());
 
     let result = PdfExtractor::new()
         .extract_content(&content, "application/pdf", &config)
@@ -10171,7 +10864,7 @@ fn should_attach_distinct_preprocessing_metadata_to_each_pdf_page() {
 ///
 /// Runs in a child process. While the scoped subscriber below is the only live dispatcher,
 /// tracing-core resolves a callsite's interest from the registering thread's default alone, so a
-/// sibling test that first reaches `xberg::pdf::text_pass` (or calls `rebuild_interest_cache`) on
+/// sibling test that first reaches `xberg.pdf.text_pass` (or calls `rebuild_interest_cache`) on
 /// a subscriber-less thread caches it as `never` for the whole process.
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
@@ -10256,7 +10949,7 @@ async fn native_pdf_stage_spans_under_a_scoped_subscriber() {
     let recorded = capture.0.lock().unwrap();
     let text_pass: Vec<_> = recorded
         .iter()
-        .filter(|(name, _)| name == "xberg::pdf::text_pass")
+        .filter(|(name, _)| name == "xberg.pdf.text_pass")
         .collect();
     assert!(
         !text_pass.is_empty(),
@@ -10499,7 +11192,7 @@ async fn a_stage_failure_on_the_native_worker_reaches_the_calling_task() {
 }
 
 /// A panicking blocking task fails the call with the same `Other` error the Tokio blocking task
-/// reported, instead of resuming the panic on the extracting task.
+/// reports, instead of resuming the panic on the extracting task.
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
 async fn a_stage_panic_on_the_blocking_pdf_thread_returns_an_error() {
@@ -10508,14 +11201,7 @@ async fn a_stage_panic_on_the_blocking_pdf_thread_returns_an_error() {
         .expect_err("a panicking worker must fail the call");
     let message = error.to_string();
     assert!(matches!(&error, crate::XbergError::Other(_)), "got {error:?}");
-    assert!(
-        message.starts_with("native PDF extraction task failed:"),
-        "unexpected error message: {message}"
-    );
-    assert!(
-        message.contains("worker exploded"),
-        "unexpected error message: {message}"
-    );
+    assert_eq!(message, "internal error in blocking task: worker exploded");
 }
 
 /// ~keep A mixed PDF whose native page and scanned page each hold a table, extracted with the layout
@@ -10668,7 +11354,10 @@ mod mixed_pdf_table_model_warning {
     }
 
     /// ~keep The number of `pdf_tables` warnings on the returned document, and all of its warnings.
-    async fn table_model_warning_count(content: &[u8]) -> (usize, Vec<crate::types::ProcessingWarning>) {
+    async fn table_model_warning_count(
+        plugins: &std::sync::Arc<crate::plugins::set::PluginSet>,
+        content: &[u8],
+    ) -> (usize, Vec<crate::types::ProcessingWarning>) {
         let config = ExtractionConfig {
             ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
             use_cache: false,
@@ -10680,7 +11369,8 @@ mod mixed_pdf_table_model_warning {
             use_layout_for_markdown: true,
             output_format: crate::core::config::OutputFormat::Markdown,
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let doc = PdfExtractor::new()
             .extract_content(content, "application/pdf", &config)
             .await
@@ -10748,7 +11438,7 @@ mod mixed_pdf_table_model_warning {
         if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
             return;
         }
-        let _backend = super::register_mock_ocr_backend(BACKEND_NAME, "Region Q1 revenue Q2 revenue Change");
+        let plugins = super::mock_ocr_set(BACKEND_NAME, "Region Q1 revenue Q2 revenue Change");
         let config = ExtractionConfig {
             ocr_mode: crate::OcrMode::Force,
             use_cache: false,
@@ -10758,9 +11448,10 @@ mod mixed_pdf_table_model_warning {
             }),
             layout: Some(LayoutDetectionConfig::default()),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let content = pdf(&[Some(table_page_operations())], None);
-        let (native_count, native_warnings) = table_model_warning_count(&content).await;
+        let (native_count, native_warnings) = table_model_warning_count(&plugins, &content).await;
         assert_eq!(
             native_count, 1,
             "control: the same table fixture must raise the native warning: {native_warnings:?}"
@@ -10783,9 +11474,9 @@ mod mixed_pdf_table_model_warning {
         if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
             return;
         }
-        let _backend = super::register_mock_ocr_backend(BACKEND_NAME, "Region Q1 revenue Q2 revenue Change");
+        let plugins = super::mock_ocr_set(BACKEND_NAME, "Region Q1 revenue Q2 revenue Change");
         let native = pdf(&[Some(table_page_operations())], None);
-        let (native_count, native_warnings) = table_model_warning_count(&native).await;
+        let (native_count, native_warnings) = table_model_warning_count(&plugins, &native).await;
         assert_eq!(
             native_count, 1,
             "control: the same table fixture must raise the native warning: {native_warnings:?}"
@@ -10804,7 +11495,8 @@ mod mixed_pdf_table_model_warning {
             }),
             layout: Some(LayoutDetectionConfig::default()),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let doc = crate::extractors::image::ImageExtractor::new()
             .extract_content(&png, "image/png", &config)
             .await
@@ -10829,7 +11521,7 @@ mod mixed_pdf_table_model_warning {
         if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
             return;
         }
-        let _backend = super::register_mock_ocr_backend(BACKEND_NAME, "Region Q1 revenue Q2 revenue Change");
+        let plugins = super::mock_ocr_set(BACKEND_NAME, "Region Q1 revenue Q2 revenue Change");
 
         let native_only = pdf(&[Some(table_page_operations())], None);
         let png = crate::pdf::render::render_pdf_page_to_png(&native_only, 0, Some(150), None)
@@ -10840,18 +11532,18 @@ mod mixed_pdf_table_model_warning {
         let scanned_only = pdf(&[None], Some(&scan));
         let mixed = pdf(&[Some(table_page_operations()), None], Some(&scan));
 
-        let (native_count, native_warnings) = table_model_warning_count(&native_only).await;
+        let (native_count, native_warnings) = table_model_warning_count(&plugins, &native_only).await;
         assert_eq!(
             native_count, 1,
             "control: the native page must raise the warning: {native_warnings:?}"
         );
-        let (scanned_count, scanned_warnings) = table_model_warning_count(&scanned_only).await;
+        let (scanned_count, scanned_warnings) = table_model_warning_count(&plugins, &scanned_only).await;
         assert_eq!(
             scanned_count, 1,
             "control: the scanned page must raise the warning: {scanned_warnings:?}"
         );
 
-        let (mixed_count, mixed_warnings) = table_model_warning_count(&mixed).await;
+        let (mixed_count, mixed_warnings) = table_model_warning_count(&plugins, &mixed).await;
         assert_eq!(
             mixed_count, 1,
             "the mixed PDF must carry the warning once: {mixed_warnings:?}"
@@ -10871,7 +11563,7 @@ mod native_text_stop_tests {
 
     fn config_with(token: &CancellationToken) -> ExtractionConfig {
         ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             ..Default::default()
         }
     }
@@ -10910,7 +11602,7 @@ mod native_text_stop_tests {
         use crate::core::config::{HierarchyConfig, PdfConfig};
 
         ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             pdf_options: Some(PdfConfig {
                 hierarchy: Some(HierarchyConfig {
                     enabled: true,
@@ -10953,10 +11645,15 @@ mod native_text_stop_tests {
         let finished = CancellationToken::new();
         let control = extract_native(hierarchy_config(&finished)).extraction;
         assert!(
-            control.5.is_some(),
+            control.document.is_some(),
             "control: a finished text loop builds the document structure"
         );
-        assert!(control.11.iter().all(|warning| warning.source != "pdf_time_limit"));
+        assert!(
+            control
+                .warnings
+                .iter()
+                .all(|warning| warning.source != "pdf_time_limit")
+        );
 
         let token = CancellationToken::new();
         token.request_stop();
@@ -10966,11 +11663,14 @@ mod native_text_stop_tests {
             token.cut_short_by_time_limit(),
             "the stop must have cut the text loop short"
         );
-        assert!(stopped.5.is_none(), "no document structure after the time limit");
+        assert!(stopped.document.is_none(), "no document structure after the time limit");
         assert!(
-            stopped.11.iter().any(|warning| warning.source == "pdf_time_limit"),
+            stopped
+                .warnings
+                .iter()
+                .any(|warning| warning.source == "pdf_time_limit"),
             "the skipped stages must be reported: {:?}",
-            stopped.11
+            stopped.warnings
         );
     }
 
@@ -10983,7 +11683,7 @@ mod native_text_stop_tests {
         let content = std::fs::read(pdf_test_document("embedded_images_tables.pdf"))
             .expect("the corpus fixture embedded_images_tables.pdf must be present");
         let config_with = |token: &CancellationToken| ExtractionConfig {
-            cancel_token: Some(token.clone()),
+            runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             pdf_options: Some(PdfConfig {
                 extract_images: true,
                 ..PdfConfig::default()
@@ -10993,9 +11693,9 @@ mod native_text_stop_tests {
 
         let finished = CancellationToken::new();
         let control = extract_native_bytes(content.clone(), config_with(&finished)).extraction;
-        assert!(!control.2.is_empty(), "control: the fixture has tables");
+        assert!(!control.tables.is_empty(), "control: the fixture has tables");
         assert!(
-            control.9.as_ref().is_some_and(|images| !images.is_empty()),
+            control.images.as_ref().is_some_and(|images| !images.is_empty()),
             "control: the fixture has images"
         );
 
@@ -11004,8 +11704,128 @@ mod native_text_stop_tests {
         let stopped = extract_native_bytes(content, config_with(&token)).extraction;
 
         assert!(token.cut_short_by_time_limit());
-        assert!(stopped.2.is_empty(), "no tables after the time limit");
-        assert!(stopped.9.is_none(), "no images after the time limit");
+        assert!(stopped.tables.is_empty(), "no tables after the time limit");
+        assert!(stopped.images.is_none(), "no images after the time limit");
+    }
+
+    /// A time limit that ends inside the table loop returns the tables of the pages read and says
+    /// that tables were cut.
+    #[test]
+    fn a_table_loop_cut_short_by_the_time_limit_returns_the_tables_read() {
+        use crate::pdf::native::table::{STOP_AFTER_RULED_PAGE, ruled_table_pages_pdf};
+
+        // Plain output asks for no structure pass, so tables are what the limit cuts. ~keep
+        let plain_config = |token: &CancellationToken| ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            ..config_with(token)
+        };
+        let finished = CancellationToken::new();
+        let control = extract_native_bytes(ruled_table_pages_pdf(3), plain_config(&finished)).extraction;
+        assert_eq!(control.tables.len(), 3, "control: one table per page");
+
+        let token = CancellationToken::new();
+        STOP_AFTER_RULED_PAGE.set(Some(0));
+        // Outline OCR depends on which backends the process has registered. ~keep
+        let config = ExtractionConfig {
+            ocr_near_empty_fallback: Some(false),
+            ..plain_config(&token)
+        };
+        let stopped = extract_native_bytes(ruled_table_pages_pdf(3), config).extraction;
+        STOP_AFTER_RULED_PAGE.set(None);
+
+        assert_eq!(stopped.tables.len(), 1);
+        assert!(token.cut_short_by_time_limit());
+        assert_eq!(token.first_unread_page(), None);
+        assert_eq!(
+            time_limit_messages(&stopped.warnings),
+            vec![skipped_after_limit(&["tables", "form fields"], true)]
+        );
+    }
+
+    fn time_limit_messages(warnings: &[crate::types::ProcessingWarning]) -> Vec<String> {
+        warnings
+            .iter()
+            .filter(|warning| warning.source == "pdf_time_limit")
+            .map(|warning| warning.message.to_string())
+            .collect()
+    }
+
+    /// The warning naming `stages`, led by scan grading where that stage is compiled in and the
+    /// stop came before it ran.
+    fn skipped_after_limit(stages: &[&str], before_grading: bool) -> String {
+        let grading = before_grading && cfg!(any(feature = "ocr", feature = "ocr-pipeline"));
+        let stages: Vec<&str> = grading
+            .then_some("scan grading")
+            .into_iter()
+            .chain(stages.iter().copied())
+            .collect();
+        format!(
+            "Skipped after extraction_timeout_secs was reached: {}.",
+            stages.join(", ")
+        )
+    }
+
+    /// Run the native extraction with a stop requested as the segment read after it starts.
+    fn extract_stopped_at_segment_read(content: Vec<u8>, config: ExtractionConfig) -> NativeBlockingOutput {
+        use crate::pdf::native::hierarchy::script_evidence::STOP_BEFORE_SEGMENT_CARRIERS;
+
+        STOP_BEFORE_SEGMENT_CARRIERS.set(true);
+        let output = extract_native_bytes(content, config);
+        assert!(!STOP_BEFORE_SEGMENT_CARRIERS.take(), "the segment read must have run");
+        output
+    }
+
+    fn structure_config(token: &CancellationToken, extract_tables: bool) -> ExtractionConfig {
+        let mut config = hierarchy_config(token);
+        config.ocr_near_empty_fallback = Some(false);
+        if let Some(pdf) = config.pdf_options.as_mut() {
+            pdf.extract_tables = extract_tables;
+            pdf.extract_form_fields = false;
+        }
+        config
+    }
+
+    /// A structure built from a partial segment read would drop the text of the unread pages.
+    #[test]
+    fn a_segment_read_cut_short_by_the_time_limit_keeps_all_the_text() {
+        use crate::pdf::native::table::ruled_table_pages_pdf;
+
+        let finished = CancellationToken::new();
+        let control = extract_native_bytes(ruled_table_pages_pdf(3), structure_config(&finished, false)).extraction;
+        assert!(control.document.is_some(), "control: the structure is built");
+
+        let token = CancellationToken::new();
+        let stopped =
+            extract_stopped_at_segment_read(ruled_table_pages_pdf(3), structure_config(&token, false)).extraction;
+
+        assert!(token.cut_short_by_time_limit());
+        assert_eq!(token.first_unread_page(), None);
+        assert!(stopped.document.is_none(), "no structure from a partial read");
+        assert_eq!(stopped.text, control.text);
+        assert_eq!(
+            time_limit_messages(&stopped.warnings),
+            vec![skipped_after_limit(&["document structure"], false)]
+        );
+    }
+
+    /// The segment read that follows the table loops is not part of them: the tables are complete.
+    #[test]
+    fn a_stop_after_the_table_loops_does_not_report_tables_as_skipped() {
+        use crate::pdf::native::table::ruled_table_pages_pdf;
+
+        let finished = CancellationToken::new();
+        let control = extract_native_bytes(ruled_table_pages_pdf(3), structure_config(&finished, true)).extraction;
+        assert_eq!(control.tables.len(), 3, "control: one table per page");
+
+        let token = CancellationToken::new();
+        let stopped =
+            extract_stopped_at_segment_read(ruled_table_pages_pdf(3), structure_config(&token, true)).extraction;
+
+        assert_eq!(stopped.tables.len(), 3);
+        assert_eq!(
+            time_limit_messages(&stopped.warnings),
+            vec![skipped_after_limit(&["document structure"], true)]
+        );
     }
 
     /// Runs the whole extractor on the two-page fixture and returns the derived document.
@@ -11054,19 +11874,21 @@ mod native_text_stop_tests {
     /// call, losing the pages already read, so the native result is returned instead.
     #[cfg(feature = "ocr")]
     #[tokio::test]
-    #[serial]
     async fn a_stopped_text_loop_skips_forced_ocr() {
         use crate::core::config::OcrConfig;
 
-        let _backend = register_mock_ocr_backend("native-stop-forced-ocr", "mock OCR text");
-        let forced = |token: &CancellationToken| ExtractionConfig {
-            ocr_mode: crate::OcrMode::Force,
-            ocr: Some(OcrConfig {
-                backend: "native-stop-forced-ocr".to_string(),
-                language: vec!["eng".to_string()],
-                ..Default::default()
-            }),
-            ..config_with(token)
+        let plugins = mock_ocr_set("native-stop-forced-ocr", "mock OCR text");
+        let forced = |token: &CancellationToken| {
+            ExtractionConfig {
+                ocr_mode: crate::OcrMode::Force,
+                ocr: Some(OcrConfig {
+                    backend: "native-stop-forced-ocr".to_string(),
+                    language: vec!["eng".to_string()],
+                    ..Default::default()
+                }),
+                ..config_with(token)
+            }
+            .with_plugin_set(plugins.clone())
         };
 
         let finished = CancellationToken::new();
@@ -11241,25 +12063,21 @@ mod unread_page_blank_flag_tests {
     /// per-page flags in the page contents and in the page structure must agree.
     #[cfg(feature = "ocr")]
     #[tokio::test]
-    #[serial]
     async fn pages_a_stop_left_unread_keep_no_blank_flag_through_the_whole_extraction() {
-        use crate::core::config::{ConcurrencyConfig, OcrConfig, PageConfig};
+        use crate::core::config::{OcrConfig, PageConfig};
 
         let token = crate::cancellation::CancellationToken::new();
         let backend = std::sync::Arc::new(StoppingOcrBackend {
             token: token.clone(),
             calls: std::sync::atomic::AtomicUsize::new(0),
         });
-        crate::plugins::register_ocr_backend(backend.clone()).unwrap();
-        let _unregister = RegisteredOcrBackendGuard {
-            name: "unread-page-stopping-backend",
-        };
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
         let config = ExtractionConfig {
-            cancel_token: Some(token.clone()),
-            concurrency: Some(ConcurrencyConfig {
+            runtime: crate::core::config::ExtractionRuntime {
                 max_threads: Some(1),
+                cancel_token: Some(token.clone()),
                 ..Default::default()
-            }),
+            },
             pages: Some(PageConfig {
                 extract_pages: true,
                 ..Default::default()
@@ -11270,7 +12088,8 @@ mod unread_page_blank_flag_tests {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
 
         let result = extract_whole_pdf(&shifted_to_unicode_pdf_pages(WRONG_MAPPING_PROSE, 0, 4, true), &config).await;
 
@@ -11409,7 +12228,7 @@ mod unread_page_blank_flag_tests {
 
     #[cfg(feature = "ocr")]
     async fn assert_page_unread_after_stop(fail_after_stop: bool) {
-        use crate::core::config::{ConcurrencyConfig, OcrConfig};
+        use crate::core::config::OcrConfig;
 
         let token = crate::cancellation::CancellationToken::new();
         let backend = std::sync::Arc::new(SlowAfterStopBackend {
@@ -11417,23 +12236,21 @@ mod unread_page_blank_flag_tests {
             calls: std::sync::atomic::AtomicUsize::new(0),
             fail_after_stop,
         });
-        crate::plugins::register_ocr_backend(backend.clone()).unwrap();
-        let _unregister = RegisteredOcrBackendGuard {
-            name: "slow-after-stop-backend",
-        };
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
         let config = ExtractionConfig {
-            cancel_token: Some(token.clone()),
-            concurrency: Some(ConcurrencyConfig {
+            runtime: crate::core::config::ExtractionRuntime {
                 max_threads: Some(2),
+                cancel_token: Some(token.clone()),
                 ..Default::default()
-            }),
+            },
             ocr: Some(OcrConfig {
                 backend: "slow-after-stop-backend".to_string(),
                 language: vec!["eng".to_string()],
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
 
         let started = web_time::Instant::now();
         let result = extract_whole_pdf(&shifted_to_unicode_pdf_pages(WRONG_MAPPING_PROSE, 0, 4, true), &config).await;
@@ -11479,10 +12296,11 @@ mod inline_vlm_tables {
     use crate::core::config::{OcrConfig, OutputFormat};
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 
-    /// The `ocr.output_format` the canned backend last received.
-    static LAST_OUTPUT_FORMAT: std::sync::Mutex<Option<OutputFormat>> = std::sync::Mutex::new(None);
-
-    struct CannedVlm;
+    #[derive(Default)]
+    struct CannedVlm {
+        /// The `ocr.output_format` the backend last received.
+        last_output_format: std::sync::Arc<std::sync::Mutex<Option<OutputFormat>>>,
+    }
 
     impl Plugin for CannedVlm {
         fn name(&self) -> &str {
@@ -11512,7 +12330,7 @@ mod inline_vlm_tables {
             image: &[u8],
             config: &OcrConfig,
         ) -> crate::Result<crate::types::ExtractedDocument> {
-            *LAST_OUTPUT_FORMAT.lock().unwrap() = config.output_format.clone();
+            *self.last_output_format.lock().unwrap() = config.output_format.clone();
             crate::llm::vlm_ocr::build_vlm_result(
                 "| H |\n|---|\n| v |".into(),
                 None,
@@ -11524,24 +12342,15 @@ mod inline_vlm_tables {
         }
     }
 
-    struct RestoreBuiltin;
-
-    impl Drop for RestoreBuiltin {
-        fn drop(&mut self) {
-            crate::plugins::unregister_ocr_backend("vlm").expect("remove owned test backend");
-            crate::plugins::register_ocr_backend(std::sync::Arc::new(crate::llm::vlm_ocr::VlmOcrBackend))
-                .expect("restore the built-in vlm backend");
-        }
-    }
-
     /// An embedded PDF image read by the VLM backend keeps the table of its parsed page in the
     /// public `ocr_result.tables` (#3474).
     #[tokio::test]
-    #[serial_test::serial]
     async fn an_inline_image_lists_the_tables_of_a_parsed_vlm_page() {
-        let _ = crate::plugins::unregister_ocr_backend("vlm");
-        crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlm)).unwrap();
-        let _restore = RestoreBuiltin;
+        let plugins = crate::plugins::set::PluginSet::cached_for_test();
+        plugins
+            .replace_ocr_backend(std::sync::Arc::new(CannedVlm::default()))
+            .unwrap();
+        let plugins = std::sync::Arc::new(plugins);
         let config = ExtractionConfig {
             output_format: OutputFormat::Markdown,
             ocr: Some(OcrConfig {
@@ -11549,7 +12358,8 @@ mod inline_vlm_tables {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let mut images = [crate::types::ExtractedImage::default()];
         apply_inline_image_ocr(&mut images, &config)
             .await
@@ -11563,12 +12373,12 @@ mod inline_vlm_tables {
     /// A caller-set `ocr.output_format` reaches the VLM backend on the inline-image route as it
     /// does on the PDF page routes, so a plain answer is not parsed into a table (#3503).
     #[tokio::test]
-    #[serial_test::serial]
     async fn an_inline_image_keeps_a_caller_set_plain_vlm_output_format() {
-        *LAST_OUTPUT_FORMAT.lock().unwrap() = None;
-        let _ = crate::plugins::unregister_ocr_backend("vlm");
-        crate::plugins::register_ocr_backend(std::sync::Arc::new(CannedVlm)).unwrap();
-        let _restore = RestoreBuiltin;
+        let backend = CannedVlm::default();
+        let last_output_format = backend.last_output_format.clone();
+        let plugins = crate::plugins::set::PluginSet::cached_for_test();
+        plugins.replace_ocr_backend(std::sync::Arc::new(backend)).unwrap();
+        let plugins = std::sync::Arc::new(plugins);
         let config = ExtractionConfig {
             output_format: OutputFormat::Markdown,
             ocr: Some(OcrConfig {
@@ -11577,12 +12387,13 @@ mod inline_vlm_tables {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let mut images = [crate::types::ExtractedImage::default()];
         apply_inline_image_ocr(&mut images, &config)
             .await
             .expect("inline image OCR");
-        assert_eq!(*LAST_OUTPUT_FORMAT.lock().unwrap(), Some(OutputFormat::Plain));
+        assert_eq!(*last_output_format.lock().unwrap(), Some(OutputFormat::Plain));
         let ocr_result = images[0].ocr_result.as_ref().expect("ocr result");
         assert!(ocr_result.ocr_internal_document.is_none());
     }
@@ -11812,8 +12623,8 @@ mod formula_provider_and_warnings {
             ..Default::default()
         });
         begin();
-        let _ = crate::plugins::register_ocr_backend(Arc::new(Backend));
-        crate::plugins::ensure_ocr_backends_initialized();
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(Backend)]);
+        config = config.with_plugin_set(plugins);
         let (images, detections) = inputs();
         if matches!(route, Route::Native) {
             let mut doc = crate::types::internal::InternalDocument::new("pdf");
@@ -11838,6 +12649,7 @@ mod formula_provider_and_warnings {
                         backend: "tesseract".to_string(),
                         priority: 100,
                         language: None,
+                        preprocessing: None,
                         tesseract_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
@@ -11860,7 +12672,10 @@ mod formula_provider_and_warnings {
         )
         .await
         .expect("the whole-document route reads the page");
-        (out.3.map(|doc| doc.processing_warnings).unwrap_or_default(), out.12)
+        (
+            out.document.map(|doc| doc.processing_warnings).unwrap_or_default(),
+            out.layout_render_warnings,
+        )
     }
 
     fn formula_warnings(warnings: &[crate::types::ProcessingWarning]) -> Vec<String> {
@@ -12170,9 +12985,8 @@ mod formula_provider_and_warnings {
         ocr_page: Provider,
     ) {
         begin();
-        let _ = crate::plugins::register_ocr_backend(Arc::new(Backend));
-        crate::plugins::ensure_ocr_backends_initialized();
-        let mut config = config(None, None);
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(Backend)]);
+        let mut config = config(None, None).with_plugin_set(plugins);
         config.ocr_mode = crate::OcrMode::ForcePages { pages: vec![2] };
         config.use_cache = false;
         config.use_layout_for_markdown = true;
@@ -12268,9 +13082,8 @@ mod formula_provider_and_warnings {
     #[serial]
     async fn a_whole_document_route_reads_the_provider_its_own_layout_cpu_retry_ended_on() {
         begin();
-        let _ = crate::plugins::register_ocr_backend(Arc::new(Backend));
-        crate::plugins::ensure_ocr_backends_initialized();
-        let mut config = config(None, None);
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([Arc::new(Backend)]);
+        let mut config = config(None, None).with_plugin_set(plugins);
         config.ocr.as_mut().expect("the route needs OCR").backend = BACKEND.to_string();
 
         let (model, attempts) = layout_model(vec![true]);
@@ -12291,8 +13104,8 @@ mod formula_provider_and_warnings {
             [(0, Provider::Auto), (0, Provider::Cpu)],
             "the route's own layout run retried on CPU"
         );
-        let mut warnings = out.3.map(|doc| doc.processing_warnings).unwrap_or_default();
-        warnings.extend(out.12);
+        let mut warnings = out.document.map(|doc| doc.processing_warnings).unwrap_or_default();
+        warnings.extend(out.layout_render_warnings);
         assert_eq!(calls(), vec![Provider::Cpu; 4], "{warnings:?}");
         assert!(formula_warnings(&warnings).is_empty(), "{warnings:?}");
     }
@@ -12613,17 +13426,17 @@ mod inline_image_alpha {
     /// The inline-image route hands the backend a transparent image composited onto a
     /// background, not the raw RGBA a backend reads without its alpha.
     #[tokio::test]
-    #[serial_test::serial]
     async fn an_inline_image_reaches_ocr_composited_onto_a_background() {
         let backend = std::sync::Arc::new(PixelsBackend::default());
-        crate::plugins::register_ocr_backend(backend.clone()).expect("register pixels OCR backend");
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend.clone()]);
         let config = ExtractionConfig {
             ocr: Some(OcrConfig {
                 backend: PIXELS_BACKEND_NAME.into(),
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let mut images = [crate::types::ExtractedImage {
             data: bytes::Bytes::from(shaped_png()),
             format: std::borrow::Cow::Borrowed("png"),
@@ -12631,7 +13444,6 @@ mod inline_image_alpha {
         }];
 
         let outcome = apply_inline_image_ocr(&mut images, &config).await;
-        let _ = crate::plugins::unregister_ocr_backend(PIXELS_BACKEND_NAME);
         outcome.expect("inline image OCR");
 
         let read = images[0].ocr_result.as_ref().expect("ocr result");
@@ -12641,10 +13453,9 @@ mod inline_image_alpha {
     /// Issue #4868: a content-bearing transparent image with dark labels whose hidden pixels are
     /// stored as black reaches OCR composited onto white, so the labels stay visible.
     #[tokio::test]
-    #[serial_test::serial]
     async fn a_content_bearing_transparent_image_reaches_ocr_on_white() {
         let backend = std::sync::Arc::new(PixelsBackend::default());
-        crate::plugins::register_ocr_backend(backend).expect("register pixels OCR backend");
+        let plugins = crate::plugins::set::PluginSet::with_ocr_backends([backend]);
         let mut picture = image::RgbaImage::from_pixel(3, 1, image::Rgba([0, 0, 0, 0]));
         picture.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
         picture.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
@@ -12658,7 +13469,8 @@ mod inline_image_alpha {
                 ..Default::default()
             }),
             ..Default::default()
-        };
+        }
+        .with_plugin_set(plugins.clone());
         let mut images = [crate::types::ExtractedImage {
             data: bytes::Bytes::from(png),
             format: std::borrow::Cow::Borrowed("png"),
@@ -12666,7 +13478,6 @@ mod inline_image_alpha {
         }];
 
         let outcome = apply_inline_image_ocr(&mut images, &config).await;
-        let _ = crate::plugins::unregister_ocr_backend(PIXELS_BACKEND_NAME);
         outcome.expect("inline image OCR");
 
         let read = images[0].ocr_result.as_ref().expect("ocr result");
@@ -12856,6 +13667,8 @@ fn the_reopen_helper_authenticates_an_empty_user_password_without_a_configured_p
     let document = crate::pdf::native::PdfReopen {
         passwords: Vec::new(),
         page_limit: None,
+        limits: Default::default(),
+        shared: None,
     }
     .open(content)
     .expect("the empty user password authenticates");
@@ -12991,4 +13804,58 @@ fn extracts_text_style_follows_include_document_structure() {
         ..ExtractionConfig::default()
     };
     assert!(extracts_text_style(&structured));
+}
+
+#[cfg(feature = "pdf")]
+#[tokio::test]
+async fn the_configured_content_size_limit_bounds_the_extracted_images() {
+    use crate::core::config::PdfConfig;
+    use crate::extractors::security::SecurityLimits;
+    use crate::pdf::native::images::byte_budget_tests::image_pages_pdf;
+
+    async fn extract(pdf: &[u8], max_content_size: usize) -> crate::types::ExtractedDocument {
+        let config = ExtractionConfig {
+            ocr_mode: crate::OcrMode::Disabled,
+            pdf_options: Some(PdfConfig {
+                extract_images: true,
+                extract_tables: false,
+                ..PdfConfig::default()
+            }),
+            security_limits: Some(SecurityLimits {
+                max_content_size,
+                ..SecurityLimits::default()
+            }),
+            ..ExtractionConfig::default()
+        };
+        let internal = PdfExtractor::new()
+            .extract_content(pdf, "application/pdf", &config)
+            .await
+            .expect("the extraction must succeed");
+        crate::extraction::derive::derive_extraction_result(internal, true, crate::core::config::OutputFormat::Plain)
+    }
+    fn image_warnings(document: &crate::types::ExtractedDocument) -> Vec<&str> {
+        document
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source == "pdf_images")
+            .map(|warning| warning.message.as_ref())
+            .collect()
+    }
+
+    let pdf = image_pages_pdf(&[10, 20], &[&[0, 1]]);
+    let control = extract(&pdf, SecurityLimits::default().max_content_size).await;
+    let images = control.images.as_deref().unwrap_or_default();
+    assert_eq!(images.len(), 2, "control: both images extract");
+    assert!(image_warnings(&control).is_empty());
+    let budget = images[0].data.len() * 3 / 2;
+
+    let limited = extract(&pdf, budget).await;
+
+    assert_eq!(limited.images.as_ref().map(Vec::len), Some(1));
+    assert_eq!(
+        image_warnings(&limited),
+        vec![format!(
+            "some images were not extracted: the document's images exceed the {budget}-byte budget"
+        )]
+    );
 }

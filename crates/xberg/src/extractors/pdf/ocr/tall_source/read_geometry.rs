@@ -1,8 +1,8 @@
 use crate::ocr_metadata_keys::{
-    OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY, OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
-    OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY,
+    OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY, OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY,
     OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY, OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY,
 };
+use crate::ocr_receipt::{OcrReadReceipt, processed_size_values};
 use crate::types::ExtractedDocument;
 
 pub(super) fn select_read_width(original: &ExtractedDocument, (width, height): (u32, u32)) -> Option<u32> {
@@ -16,17 +16,10 @@ pub(super) fn select_read_width(original: &ExtractedDocument, (width, height): (
     {
         return None;
     }
-    let dimension = |key, bound| {
-        metadata
-            .get(key)
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|&value| value > 0 && value <= bound)
-    };
-    let Some(read_width) = dimension(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, width) else {
-        return Some(width);
-    };
-    let Some(read_height) = dimension(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, height) else {
+    let Some((read_width, read_height)) = OcrReadReceipt::from_metadata(&original.metadata)
+        .processed_size
+        .filter(|&(read_width, read_height)| (1..=width).contains(&read_width) && (1..=height).contains(&read_height))
+    else {
         return Some(width);
     };
     // One-pixel rounding of an aspect-preserving resize bounds this cross-product error. ~keep
@@ -35,14 +28,15 @@ pub(super) fn select_read_width(original: &ExtractedDocument, (width, height): (
 }
 
 pub(super) fn record_original_frame(original: &mut ExtractedDocument, (width, height): (u32, u32), page: usize) {
-    let metadata = &mut original.metadata.additional;
+    let (processed_width, processed_height) = processed_size_values(&original.metadata);
     let frame = serde_json::json!({
         "page_number": page + 1,
         "rendered_width": width,
         "rendered_height": height,
-        "processed_width": metadata.get(OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
-        "processed_height": metadata.get(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY),
+        "processed_width": processed_width,
+        "processed_height": processed_height,
     });
+    let metadata = &mut original.metadata.additional;
     metadata.insert(OCR_SOURCE_STRIP_ORIGINAL_FRAME_METADATA_KEY.into(), frame.clone());
     metadata.insert(
         OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY.into(),
@@ -53,6 +47,7 @@ pub(super) fn record_original_frame(original: &mut ExtractedDocument, (width, he
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
     use serde_json::json;
 
     fn read(width: Option<serde_json::Value>, height: Option<serde_json::Value>) -> ExtractedDocument {
@@ -170,6 +165,7 @@ mod tests {
 #[cfg(test)]
 mod frame_tests {
     use super::*;
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
     use serde_json::json;
 
     #[test]

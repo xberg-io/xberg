@@ -1,10 +1,10 @@
 {
 	"id": "config_llm_max_concurrency",
-	"description": "Tests that LLM max_concurrency is accepted independently of the extraction thread budget",
+	"description": "Tests that LLM max_concurrency is accepted on a per-model config",
 	"docs": {
 		"topic": "contract",
 		"title": "Configure per-LLM concurrency",
-		"description": "Tests that LLM max_concurrency is accepted independently of the extraction thread budget",
+		"description": "Tests that LLM max_concurrency is accepted on a per-model config",
 		"side_effects": "server"
 	},
 	"tags": ["contract", "config", "llm", "concurrency"],
@@ -39,9 +39,6 @@
 		}
 	],
 	"config": {
-		"concurrency": {
-			"max_threads": 8
-		},
 		"captioning": {
 			"llm": {
 				"model": "openai/gpt-4o",

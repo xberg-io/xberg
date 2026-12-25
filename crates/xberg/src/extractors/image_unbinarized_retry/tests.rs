@@ -1,6 +1,5 @@
 use super::*;
 use crate::core::config::OcrConfig;
-use crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION;
 use crate::extractors::security::SecurityLimits;
 use crate::hocr_attributes::{HOCR_LINE_FONT_SIZES_ATTRIBUTE, HOCR_LINE_X_HEIGHTS_ATTRIBUTE};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -908,16 +907,30 @@ async fn a_grainy_raster_skips_the_second_unbinarized_read() {
         cancel_during_read: None,
         error: None,
     });
-    let result = retry(&backend, grainy, &scan_config(), None, primary_document())
-        .await
-        .unwrap();
+    let result = retry(
+        crate::plugins::set::default_plugin_set(),
+        &backend,
+        grainy,
+        &scan_config(),
+        None,
+        primary_document(),
+    )
+    .await
+    .unwrap();
     assert!(calls.lock().unwrap().is_empty(), "grain skips the unbinarized read");
     assert_eq!(result.content, "alpha bravo delta");
 
     let plain = sample_raster(|_, _| 240);
-    let result = retry(&backend, plain, &scan_config(), None, primary_document())
-        .await
-        .unwrap();
+    let result = retry(
+        crate::plugins::set::default_plugin_set(),
+        &backend,
+        plain,
+        &scan_config(),
+        None,
+        primary_document(),
+    )
+    .await
+    .unwrap();
     assert_eq!(calls.lock().unwrap().len(), 1, "a clean raster still takes the read");
     assert_eq!(result.content, "alpha bravo charlie delta");
 }
@@ -1555,7 +1568,10 @@ fn a_repeated_line_only_the_second_read_has_is_added_at_its_own_position() {
 fn scan_config() -> OcrConfig {
     OcrConfig {
         backend: "tesseract".to_owned(),
-        backend_options: Some(serde_json::json!({ KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION: true })),
+        call_context: crate::core::config::OcrCallContext {
+            known_full_page_scan: true,
+            ..Default::default()
+        },
         ..OcrConfig::default()
     }
 }
@@ -1659,6 +1675,7 @@ async fn run_retry(
         error: None,
     });
     let result = retry(
+        crate::plugins::set::default_plugin_set(),
         &(backend as Arc<dyn OcrBackend>),
         bytes::Bytes::from_static(&[1, 2, 3]),
         config,
@@ -1684,9 +1701,8 @@ async fn a_known_scan_gets_a_second_unbinarized_contrast_read_merged_additively(
     let result = result.unwrap();
     assert_eq!(calls.len(), 1, "exactly one second read");
     let preprocessing = calls[0]
-        .tesseract_config
+        .preprocessing
         .as_ref()
-        .and_then(|config| config.preprocessing.as_ref())
         .expect("the second read carries explicit preprocessing");
     assert_eq!(preprocessing.binarization_method, "none");
     assert!(preprocessing.contrast_enhance);
@@ -1702,13 +1718,7 @@ async fn a_known_scan_gets_a_second_unbinarized_contrast_read_merged_additively(
         effective.backend_options, before.backend_options,
         "the caller's configuration is not mutated"
     );
-    assert!(
-        effective
-            .tesseract_config
-            .as_ref()
-            .and_then(|config| config.preprocessing.as_ref())
-            .is_none()
-    );
+    assert!(effective.preprocessing.is_none());
 }
 
 #[tokio::test]
@@ -1725,11 +1735,9 @@ async fn the_gate_prevents_the_second_read_when_it_does_not_apply() {
         (
             "explicit preprocessing",
             OcrConfig {
-                tesseract_config: Some(crate::types::TesseractConfig {
-                    preprocessing: Some(ImagePreprocessingConfig {
-                        deskew: false,
-                        ..Default::default()
-                    }),
+                tesseract_config: Some(crate::types::TesseractConfig::default()),
+                preprocessing: Some(ImagePreprocessingConfig {
+                    deskew: false,
                     ..Default::default()
                 }),
                 ..scan_config()
@@ -1756,7 +1764,7 @@ async fn the_gate_prevents_the_second_read_when_it_does_not_apply() {
             "hocr output",
             OcrConfig {
                 tesseract_config: Some(crate::types::TesseractConfig {
-                    output_format: "hocr".to_owned(),
+                    output_format: crate::types::TesseractOutputFormat::Hocr,
                     ..Default::default()
                 }),
                 ..scan_config()
@@ -1804,6 +1812,7 @@ async fn cancellation_before_during_or_after_the_read_returns_cancelled() {
         error: None,
     });
     let result = retry(
+        crate::plugins::set::default_plugin_set(),
         &(backend as Arc<dyn OcrBackend>),
         bytes::Bytes::from_static(&[1, 2, 3]),
         &scan_config(),
@@ -1831,6 +1840,7 @@ async fn a_failed_second_read_keeps_the_default_read_and_its_warnings() {
         message: "kept".into(),
     });
     let result = retry(
+        crate::plugins::set::default_plugin_set(),
         &(backend as Arc<dyn OcrBackend>),
         bytes::Bytes::from_static(&[1, 2, 3]),
         &scan_config(),
@@ -1840,8 +1850,21 @@ async fn a_failed_second_read_keeps_the_default_read_and_its_warnings() {
     .await
     .unwrap();
     assert_eq!(result.content, "alpha bravo delta");
-    assert_eq!(result.processing_warnings.len(), 1);
-    assert_eq!(result.processing_warnings[0].source, "primary");
+    let warnings: Vec<(&str, &str)> = result
+        .processing_warnings
+        .iter()
+        .map(|warning| (warning.source.as_ref(), warning.message.as_ref()))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            ("primary", "kept"),
+            (
+                "ocr",
+                "Optional OCR retry (unbinarized) failed (other); kept the first read."
+            ),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1890,6 +1913,7 @@ async fn the_whole_image_route_adds_the_second_read_for_a_known_scan_and_not_oth
         let mut effective = config.clone();
         effective.tesseract_config.get_or_insert_default().psm = Some(11);
         let result = crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+            crate::plugins::set::default_plugin_set(),
             &backend,
             Arc::new(vec![1, 2, 3]),
             &config,
@@ -2660,6 +2684,35 @@ fn a_changed_line_outside_a_table_is_added_even_when_it_is_matched_to_a_cell() {
 }
 
 #[test]
+fn a_line_only_the_second_read_has_stays_out_of_the_rows_of_a_table() {
+    let table = annotated_letters_table();
+    let markdown = crate::table_to_markdown(&table).trim_end().to_owned();
+    let mut primary = document(&[("intro", [10, 10, 70, 30], &[("intro", [10, 10, 70, 30])])]);
+    primary.content = format!("intro\n{markdown}");
+    primary.ocr_internal_document = None;
+    primary.tables = vec![Arc::new(table)];
+    let lines = build_lines(primary.ocr_elements.as_deref().unwrap(), false);
+    let new_line = |text: &str, after_line| NewLine {
+        candidate_index: 0,
+        text: text.to_owned(),
+        bounds: lines[0].bounds,
+        words: Vec::new(),
+        after_line,
+        before_line: None,
+    };
+    let new_lines = [
+        new_line("above", Some(0)),
+        new_line("below one", None),
+        new_line("below two", None),
+    ];
+    apply::apply_changes(&mut primary, &lines, &[], &new_lines);
+    assert_eq!(
+        primary.content,
+        format!("intro\nabove\n\n{markdown}\n\nbelow one\nbelow two")
+    );
+}
+
+#[test]
 fn a_changed_line_matched_to_a_table_cell_without_a_box_goes_into_the_cell_only() {
     let mut primary = read_with_a_filtered_line();
     primary.tables = vec![Arc::new(crate::types::Table {
@@ -2809,4 +2862,112 @@ fn a_line_that_the_text_holds_without_a_mark_does_not_take_the_words_of_a_remove
 #[test]
 fn a_line_does_not_count_the_words_of_a_table_row_as_missing() {
     assert_the_line_prints_once(&[("alpha 12 delta", 10), ("alpha 12", 200)], "alpha 12 deta");
+}
+
+/// A first read of one table row whose label and number are separate lines, each a cell of its own.
+fn ledger_row(number: &str, confidence: f64) -> ExtractedDocument {
+    let read = document(&[
+        (
+            "Bridge repair",
+            [100, 100, 400, 140],
+            &[("Bridge", [100, 100, 220, 140]), ("repair", [230, 100, 400, 140])],
+        ),
+        (number, [600, 100, 800, 140], &[(number, [600, 100, 800, 140])]),
+    ]);
+    let mut read = with_recognition_confidence(read, confidence);
+    let table = crate::types::Table {
+        cells: vec![vec!["Bridge repair".to_owned(), number.to_owned()]],
+        page_number: 1,
+        ..Default::default()
+    };
+    read.content = crate::table_to_markdown(&table).trim_end().to_owned();
+    read.tables = vec![Arc::new(table)];
+    read
+}
+
+#[test]
+fn a_more_confident_second_number_does_not_overwrite_a_table_cell() {
+    let mut primary = ledger_row("8681326716", 0.4);
+    let candidate = with_recognition_confidence(ledger_row("6681326716", 0.9), 0.9);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.tables[0].cells, [["Bridge repair", "8681326716 6681326716"]]);
+    assert_eq!(primary.content, crate::table_to_markdown(&primary.tables[0]).trim_end());
+    assert_eq!(words_of(&primary), ["Bridge", "repair", "8681326716", "6681326716"]);
+}
+
+#[test]
+fn a_less_confident_second_number_is_kept_beside_the_first_one() {
+    let read = |number: &str| {
+        let text = format!("Roof inspection {number}");
+        document(&[(
+            text.as_str(),
+            [100, 100, 800, 140],
+            &[
+                ("Roof", [100, 100, 180, 140]),
+                ("inspection", [190, 100, 400, 140]),
+                (number, [600, 100, 800, 140]),
+            ],
+        )])
+    };
+    let mut primary = read("1385202731");
+    let candidate = with_recognition_confidence(read("1388202731"), 0.5);
+    assert!(merge(&mut primary, &candidate));
+    assert_eq!(primary.content, "Roof inspection 1385202731 1388202731");
+    assert_eq!(words_of(&primary), ["Roof", "inspection", "1385202731", "1388202731"]);
+}
+
+#[test]
+fn a_second_number_of_a_table_row_line_prints_below_the_table() {
+    let read = |number: &str| {
+        let text = format!("Playground sand {number}");
+        document(&[(
+            text.as_str(),
+            [100, 200, 800, 240],
+            &[
+                ("Playground", [100, 200, 300, 240]),
+                ("sand", [310, 200, 400, 240]),
+                (number, [600, 200, 800, 240]),
+            ],
+        )])
+    };
+    let mut primary = read("454226");
+    let table = crate::types::Table {
+        cells: vec![vec!["Playground sand".to_owned(), "454226".to_owned()]],
+        page_number: 1,
+        bounding_box: Some(BoundingBox {
+            x0: 0.0,
+            y0: 190.0,
+            x1: 900.0,
+            y1: 300.0,
+        }),
+        ..Default::default()
+    };
+    let markdown = crate::table_to_markdown(&table).trim_end().to_owned();
+    primary.content = markdown.clone();
+    primary.ocr_internal_document = None;
+    primary.tables = vec![Arc::new(table)];
+    assert!(merge(&mut primary, &read("484226")));
+    assert_eq!(primary.content, format!("{markdown}\n\n484226"));
+    assert_eq!(primary.tables[0].cells, [["Playground sand", "454226"]]);
+}
+
+#[tokio::test]
+async fn optional_retry_failure_of_the_unbinarized_read_is_reported() {
+    let primary = ExtractedDocument {
+        content: "alpha bravo".into(),
+        ..Default::default()
+    };
+
+    let selected = reread_if_eligible(None, Some(OcrConfig::default()), primary, |_| async {
+        Err(crate::XbergError::ocr("engine stopped at /private/model"))
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(selected.content, "alpha bravo");
+    assert_eq!(selected.processing_warnings.len(), 1);
+    assert_eq!(
+        selected.processing_warnings[0].message,
+        "Optional OCR retry (unbinarized) failed (ocr); kept the first read."
+    );
 }

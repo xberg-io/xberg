@@ -1,8 +1,9 @@
 //! The `extraction_timeout_secs` handling shared by the file and bytes routes.
 //!
-//! These are plain functions, not one generic async wrapper: the callers' future types are
-//! already deep enough that adding another async layer to them overflows rustc's auto-trait
-//! recursion limit (E0275) when `extract` is type-erased to `dyn Future + Send`. ~keep
+//! The wrapper that applies these is `deadline::run_with_time_limit`. It takes an already
+//! type-erased future, not a generic one: the callers' future types are deep enough that another
+//! generic async layer overflows rustc's auto-trait recursion limit (E0275) when `extract` is
+//! type-erased to `dyn Future + Send`. ~keep
 
 use crate::cancellation::CancellationToken;
 use crate::types::ExtractedDocument;
@@ -20,9 +21,10 @@ pub(crate) const PARTIAL_RESULT_GRACE: Duration = Duration::from_secs(10);
 
 const WARNING_SOURCE: &str = "timeout";
 
-/// The wait of a timer around a whole entry point: a batch input or a server job. Paced page reads
+/// The wait of a server job's timer around a whole extraction call. Paced page reads
 /// end by themselves at the limit, so that the text they keep is returned; the outer timer gives
 /// them [`PARTIAL_RESULT_GRACE`] to do it. Any other work gets no time beyond `limit`.
+#[cfg(feature = "api")]
 pub(crate) async fn await_outer<F>(
     future: &mut F,
     limit: Duration,
@@ -55,16 +57,18 @@ pub(super) fn arm(token: Option<&CancellationToken>, secs: u64) {
 pub(super) fn for_entry_point(
     config: &crate::core::config::ExtractionConfig,
 ) -> Option<Box<crate::core::config::ExtractionConfig>> {
-    config.extraction_timeout_secs.map(|secs| {
+    let secs = config.extraction_timeout_secs;
+    (secs > 0).then(|| {
         let mut owned = Box::new(config.clone());
         owned.ensure_cancel_token();
         // Each timed extraction gets its own soft-stop state, so a caller's token that is
         // reused for another extraction never starts out stopped.
-        owned.cancel_token = owned
+        owned.runtime.cancel_token = owned
+            .runtime
             .cancel_token
             .as_ref()
             .map(crate::cancellation::CancellationToken::scoped);
-        arm(owned.cancel_token.as_ref(), secs);
+        arm(owned.runtime.cancel_token.as_ref(), secs);
         owned
     })
 }
@@ -240,6 +244,19 @@ mod tests {
     }
 
     #[test]
+    fn begin_grace_waits_for_a_document_a_stage_was_cut_from() {
+        let token = CancellationToken::new();
+        let stage = token.enter_page_loop();
+        token.note_stage_cut();
+        drop(stage);
+
+        let outcome = begin_grace(Some(&token), 3, Instant::now());
+
+        assert!(outcome.is_ok(), "the finished text must not be discarded");
+        assert!(!token.is_cancelled());
+    }
+
+    #[test]
     fn finish_grace_names_the_first_unread_page_of_a_partial_result() {
         let token = CancellationToken::new();
         token.note_unread_page(7);
@@ -255,6 +272,26 @@ mod tests {
             .expect("a partial result must carry the timeout warning");
         assert!(warning.message.contains("page 4 is the first page that was not read"));
         assert!(!token.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn finish_grace_names_no_unread_page_when_only_a_table_pass_was_cut() {
+        let token = CancellationToken::new();
+        token.request_stop();
+        token.note_page_pass_cut();
+        assert!(token.cut_short_by_time_limit());
+
+        super::super::cacheability::scope(async {
+            let document = finish_grace(Ok(Ok(ExtractedDocument::default())), &token, 3, Instant::now())
+                .expect("a table cut still returns its document");
+            assert!(
+                document.processing_warnings.is_empty(),
+                "{:?}",
+                document.processing_warnings
+            );
+            assert!(!super::super::cacheability::is_cacheable());
+        })
+        .await;
     }
 
     #[tokio::test]

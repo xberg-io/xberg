@@ -108,6 +108,27 @@ pub(crate) trait InternalRenderer: Plugin {
     fn capabilities(&self) -> RendererCapabilities {
         RendererCapabilities::default()
     }
+
+    /// Whether the output is the HTML of the document's markup.
+    fn writes_markup_html(&self) -> bool {
+        false
+    }
+
+    /// Whether [`render`](Self::render) returns the output of the Markdown writer.
+    fn writes_markdown(&self) -> bool {
+        false
+    }
+
+    /// Whether [`finish`](Self::finish) builds the output from that Markdown.
+    fn renders_from_markdown(&self) -> bool {
+        false
+    }
+
+    /// Whether the output prints headings, lists and tables in a markup that none of the
+    /// methods above names.
+    fn writes_structure(&self) -> bool {
+        false
+    }
 }
 
 impl<T> Renderer for T
@@ -133,35 +154,49 @@ where
 
 /// Register a renderer plugin with the global registry.
 ///
-/// The renderer's format name is taken from [`Plugin::name`]. Registering a
-/// renderer with a name that already exists replaces the previous renderer
-/// for that format.
+/// The renderer's format name is taken from [`Plugin::name`]. A name in use,
+/// built-in renderers included, is rejected; [`replace_renderer`] swaps one.
 ///
-/// # Note on `Result` return type
+/// # Errors
 ///
-/// Returns `Result<()>` for cross-language API symmetry required by the alef
-/// trait-bridge codegen. The underlying `parking_lot::RwLock` cannot be
-/// poisoned (parking_lot provides no poisoning semantics), so this function
-/// never returns `Err` in practice.
+/// - [`crate::XbergError::Validation`] if the name is empty or contains whitespace.
+/// - [`crate::XbergError::Plugin`] if a renderer with that name is already registered.
+/// - Any error returned by the renderer's `initialize()` method.
 pub fn register_renderer(renderer: Arc<dyn Renderer>) -> Result<()> {
-    use crate::plugins::registry::get_renderer_registry;
+    use crate::plugins::registry::{RegisteredRenderer, get_renderer_registry, register_unlocked};
 
-    let registry = get_renderer_registry();
-    let mut registry = registry.write();
-    registry.register(renderer)
+    register_unlocked(&get_renderer_registry(), RegisteredRenderer::public(renderer))
+}
+
+/// Register a renderer, shutting down any registered under the same name.
+///
+/// [`register_renderer`] rejects a name in use. Use this function to swap a plugin and
+/// release the old one's resources. The new plugin is initialized first; if that fails, the
+/// previous one stays registered. If the displaced plugin's `shutdown()` fails, the new one is
+/// already registered and the error is returned.
+///
+/// Returns `true` when a plugin was replaced and `false` when the name was free.
+///
+/// # Errors
+///
+/// - [`crate::XbergError::Validation`] for an invalid name.
+/// - Any error from the new plugin's `initialize()` or the displaced one's `shutdown()`.
+#[cfg_attr(alef, alef(skip))]
+pub fn replace_renderer(renderer: Arc<dyn Renderer>) -> Result<bool> {
+    use crate::plugins::registry::{RegisteredRenderer, get_renderer_registry, replace_unlocked};
+
+    replace_unlocked(&get_renderer_registry(), RegisteredRenderer::public(renderer))
 }
 
 /// Unregister a renderer by format name.
 ///
 /// # Errors
 ///
-/// Returns an error if the registry lock is poisoned.
+/// Returns the error of the renderer's `shutdown()` method.
 pub fn unregister_renderer(name: &str) -> Result<()> {
-    use crate::plugins::registry::get_renderer_registry;
+    use crate::plugins::registry::{get_renderer_registry, unregister_unlocked};
 
-    let registry = get_renderer_registry();
-    let mut registry = registry.write();
-    registry.remove(name)
+    unregister_unlocked(&get_renderer_registry(), name)
 }
 
 /// List names of all registered renderers.
@@ -185,19 +220,17 @@ pub fn list_renderers() -> Result<Vec<String>> {
 ///
 /// # Errors
 ///
-/// Returns an error if the registry lock is poisoned.
+/// Every renderer is still shut down, and the first `shutdown()` error is returned.
 pub fn clear_renderers() -> Result<()> {
-    use crate::plugins::registry::get_renderer_registry;
+    use crate::plugins::registry::{clear_unlocked, get_renderer_registry};
 
-    let registry = get_renderer_registry();
-    let mut registry = registry.write();
-    registry.clear_all()
+    clear_unlocked(&get_renderer_registry())
 }
 
-/// Ensure the global renderer registry has its built-in renderers registered.
+/// Ensure the renderer registry of `plugins` has its built-in renderers registered.
 ///
-/// The global registry is seeded with the built-in renderers (markdown, html, djot,
-/// doctags, dot, plain) when it is first constructed. However, [`clear_renderers`]
+/// A set's registry is seeded with the built-in renderers (markdown, html, djot,
+/// doctags, json, dot, plain) when it is first constructed. However, [`clear_renderers`]
 /// empties the registry, including the built-ins, leaving the `Custom` output-format
 /// dispatch path (`extraction::derive::derive_extraction_result`) unable to find any
 /// renderer by name — including a built-in such as `"dot"`, which is reached only
@@ -210,10 +243,8 @@ pub fn clear_renderers() -> Result<()> {
 /// by [`clear_renderers`] (e.g. by a sibling test or a plugin lifecycle reset) heals
 /// itself before the next render. Re-seeding is non-destructive (user-registered
 /// renderers are kept) and cheap to invoke before every `Custom`-format render. ~keep
-pub(crate) fn ensure_renderers_initialized() {
-    use crate::plugins::registry::get_renderer_registry;
-
-    let registry = get_renderer_registry();
+pub(crate) fn ensure_renderers_initialized(plugins: &crate::plugins::set::PluginSet) {
+    let registry = plugins.renderers();
 
     {
         let registry = registry.read();

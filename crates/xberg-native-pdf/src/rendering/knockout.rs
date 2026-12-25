@@ -35,7 +35,7 @@ pub(super) fn page_is_knockout(doc: &PdfDocument, page_num: usize) -> bool {
     match resolved {
         Ok(group) => group.as_ref().is_some_and(group_is_knockout),
         Err(error) => {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 error_code = error.telemetry_code(),
                 error_offset = ?error.telemetry_offset(),
                 "ignoring malformed optional page transparency group"
@@ -794,7 +794,7 @@ impl PageRenderer {
         let before = self.knockout_resources.degradations();
         let fallback = self.knockout_resources.fallback()?;
         if self.knockout_resources.degradations() != before {
-            tracing::warn!(
+            crate::diagnostics::diag_warn!(
                 page_num,
                 "knockout surface work limit reached; using non-knockout compositing"
             );
