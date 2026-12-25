@@ -395,7 +395,11 @@ mod tests {
         assert!(!registry.has_custom());
         assert!(
             registry
-                .register_if_absent(Arc::new(MockPostProcessor::new("builtin-like", ProcessingStage::Late, 10)))
+                .register_if_absent(Arc::new(MockPostProcessor::new(
+                    "builtin-like",
+                    ProcessingStage::Late,
+                    10
+                )))
                 .unwrap()
         );
         assert!(!registry.has_custom(), "a built-in registration is not custom");
@@ -409,7 +413,11 @@ mod tests {
 
         // A public registration replacing a built-in name makes that name custom.
         registry
-            .register(Arc::new(MockPostProcessor::new("builtin-like", ProcessingStage::Late, 10)))
+            .register(Arc::new(MockPostProcessor::new(
+                "builtin-like",
+                ProcessingStage::Late,
+                10,
+            )))
             .unwrap();
         assert!(registry.has_custom());
         registry.remove("builtin-like").unwrap();

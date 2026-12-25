@@ -391,6 +391,96 @@ impl FormExtractor {
         result
     }
 
+    /// Whether a field's widget annotation is suppressed by `/F` (`Hidden` or `NoView`) or
+    /// belongs to a default-off optional-content layer.
+    ///
+    /// `Invisible` does not hide a Widget, a standard annotation type (ISO 32000-1 Table 165).
+    /// A field with `/Kids` is hidden only when all its kids are hidden (or none resolve), so a
+    /// visible widget keeps the field's value visible. Without `/Kids`, the field's own `/F` and
+    /// `/OC` decide.
+    pub fn field_is_hidden(doc: &PdfDocument, field: &FormField) -> bool {
+        let excluded_layers = crate::optional_content::compute_default_off_layers(doc);
+        Self::field_is_hidden_with_layers(doc, field, &excluded_layers)
+    }
+
+    /// Like [`Self::field_is_hidden`], with precomputed excluded optional-content layers.
+    pub fn field_is_hidden_with_layers(
+        doc: &PdfDocument,
+        field: &FormField,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> bool {
+        let Some(reference) = field.object_ref else {
+            return false;
+        };
+        Self::field_object_is_hidden(doc, reference, excluded_layers, &mut HashSet::new(), 0)
+    }
+
+    fn field_object_is_hidden(
+        doc: &PdfDocument,
+        reference: ObjectRef,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+        visited: &mut HashSet<ObjectRef>,
+        depth: usize,
+    ) -> bool {
+        if depth > MAX_FIELD_DEPTH || !visited.insert(reference) {
+            return false;
+        }
+        let Ok(object) = doc.load_object_shared(reference) else {
+            return false;
+        };
+        let Some(dict) = object.as_dict() else {
+            return false;
+        };
+        let Some(kids) = dict.get("Kids") else {
+            return Self::annotation_dict_is_hidden(doc, dict, excluded_layers);
+        };
+        let Some(kids) = Self::resolve_object(doc, kids)
+            .ok()
+            .and_then(|kids| kids.as_array().cloned())
+        else {
+            return false;
+        };
+        let mut widgets = 0usize;
+        let mut hidden = 0usize;
+        for kid in kids {
+            match kid.as_reference() {
+                Some(kid_ref) => {
+                    widgets += 1;
+                    if Self::field_object_is_hidden(doc, kid_ref, excluded_layers, visited, depth + 1) {
+                        hidden += 1;
+                    }
+                }
+                None => {
+                    let Some(kid_dict) = kid.as_dict() else {
+                        continue;
+                    };
+                    widgets += 1;
+                    if Self::annotation_dict_is_hidden(doc, kid_dict, excluded_layers) {
+                        hidden += 1;
+                    }
+                }
+            }
+        }
+        widgets > 0 && hidden == widgets
+    }
+
+    fn annotation_dict_is_hidden(
+        doc: &PdfDocument,
+        dict: &std::collections::HashMap<String, Object>,
+        excluded_layers: &crate::optional_content::ExcludedLayers,
+    ) -> bool {
+        let flags = dict
+            .get("F")
+            .and_then(|flags| Self::resolve_object(doc, flags).ok())
+            .and_then(|flags| flags.as_integer())
+            .unwrap_or(0) as u32;
+        if flags & (0x2 | 0x20) != 0 {
+            return true;
+        }
+        dict.get("OC")
+            .is_some_and(|oc| crate::optional_content::annotation_is_excluded_in(oc, doc, excluded_layers))
+    }
+
     /// Extract AcroForm fields associated with widgets on visible pages.
     pub fn extract_visible_page_fields(doc: &PdfDocument) -> Result<Vec<FormField>> {
         if doc

@@ -272,23 +272,34 @@ fn a_start_override_does_not_survive_a_restart() {
     );
 }
 
+/// The binding the paragraph walk reads from a `sprmPIlfo` operand.
+fn binding_from_ilfo(raw: u16) -> Option<ListBinding> {
+    let mut grpprl = vec![0x0B, 0x46]; // sprmPIlfo, 2-byte operand
+    grpprl.extend_from_slice(&raw.to_le_bytes());
+    list_binding_from_grpprl(&grpprl)
+}
+
 #[test]
 fn special_ilfos_bind_no_list() {
-    // The review's `special-ilfo` case: `ilfo` 2047 (`ilfoNil`) and the negative values
-    // are how Word records a paragraph removed from a list; they name no list and join no
-    // sequence, rather than becoming numberless list items. The test reads the binding
-    // the way the paragraph walk does -- from the grpprl's sprms through
-    // `list_binding_from_grpprl` -- because `membership_for` alone cannot tell a refused
-    // binding from an `ilfo` that names no `LFO`: both resolve to no membership.
-    for raw in [2047u16, 65535, 63489] {
-        let mut grpprl = vec![0x0B, 0x46]; // sprmPIlfo, 2-byte operand
-        grpprl.extend_from_slice(&raw.to_le_bytes());
-        assert_eq!(
-            list_binding_from_grpprl(&grpprl),
-            None,
-            "ilfo {raw} records a paragraph removed from a list"
-        );
+    // `ilfo` 2047 (`ilfoNil`) and 0xF801 name no list and join no sequence. The test reads
+    // the binding from the sprm because `membership_for` alone cannot tell a refused binding
+    // from an `ilfo` that names no `LFO`: both resolve to no membership.
+    for raw in [0u16, 2047, 0xF801] {
+        assert_eq!(binding_from_ilfo(raw), None, "ilfo {raw} is not in a list");
     }
+}
+
+#[test]
+fn a_negated_ilfo_continues_the_sequence_of_the_list_it_negates() {
+    let formats = formats(&plf_lst(7, decimal_levels(1)), &plf_lfo(7, &[(0, None)]));
+    let paragraphs: Vec<(u16, u8)> = [1, 0xFFFF, 1]
+        .into_iter()
+        .map(|raw| {
+            let binding = binding_from_ilfo(raw).expect("a list binding");
+            (binding.ilfo, binding.ilvl)
+        })
+        .collect();
+    assert_eq!(walked(&formats, &paragraphs), [label("1."), label("2."), label("3.")]);
 }
 
 #[test]

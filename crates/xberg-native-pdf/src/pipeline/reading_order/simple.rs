@@ -18,13 +18,13 @@ impl ReadingOrderStrategy for SimpleStrategy {
     fn apply(&self, spans: Vec<TextSpan>, _context: &ReadingOrderContext) -> Result<Vec<OrderedTextSpan>> {
         let mut spans_with_index: Vec<_> = spans.into_iter().enumerate().collect();
 
-        spans_with_index.sort_by(|(_, a), (_, b)| {
-            let y_cmp = crate::utils::safe_float_cmp(b.bbox.y, a.bbox.y);
-            if y_cmp != std::cmp::Ordering::Equal {
-                return y_cmp;
-            }
-            crate::utils::safe_float_cmp(a.bbox.x, b.bbox.x)
-        });
+        crate::layout::column_tail::sort_by_exact_y_reading_order(
+            &mut spans_with_index,
+            |(_, span)| span.reading_order_y(),
+            |(_, span)| span.bbox.x,
+            |(_, span)| span.wmode != 0,
+            |(_, span)| !span.text.trim().is_empty(),
+        );
 
         Ok(spans_with_index
             .into_iter()

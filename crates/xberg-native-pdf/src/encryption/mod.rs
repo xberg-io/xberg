@@ -232,8 +232,10 @@ impl EncryptDict {
 
         let sub_filter = dict.get("SubFilter").and_then(|o| o.as_name()).map(|s| s.to_string());
 
+        // Some producers write the bit count as a real (`128.0`). ~keep
         let length = dict.get("Length").and_then(|o| match o {
             Object::Integer(i) => Some(*i as u32),
+            Object::Real(r) if r.fract() == 0.0 && (40.0..=256.0).contains(r) => Some(*r as u32),
             _ => None,
         });
 
@@ -345,13 +347,22 @@ impl EncryptDict {
         if let Some(length) = self.length {
             (length / 8) as usize
         } else {
+            // ISO 32000-1 Table 20: `/Length` applies to /V 2 and 3 and defaults to 40 bits. ~keep
             match self.version {
-                1 => 5,
-                2 => 16,
+                1..=3 => 5,
                 4 => 16,
                 5 => 32,
                 _ => 16,
             }
+        }
+    }
+
+    /// The key lengths in bytes to try a password with. A `/V` 2 or 3 dictionary that omits `/Length` means
+    /// 40 bits, but producers also omit it for 128-bit keys; `/U` tells which one it was.
+    pub(super) fn candidate_key_lengths(&self) -> Vec<usize> {
+        match (self.length, self.version) {
+            (None, 2 | 3) => vec![self.key_length_bytes(), 16],
+            _ => vec![self.key_length_bytes()],
         }
     }
 

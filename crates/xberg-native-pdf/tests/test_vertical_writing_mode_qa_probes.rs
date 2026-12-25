@@ -339,7 +339,8 @@ fn probe08_exact_5050_majority_routes_to_tategaki() {
 fn probe09_boundary_thresholds() {
     // 1 vertical, 2 horizontal → 1*2 < 3 → horizontal majority. ~keep
     let spans = vec![
-        span_with_wmode("V", 500.0, 700.0, 1),
+        // A vertical span starts at the top of its box, so this one starts on the row of A and B. ~keep
+        span_with_wmode("V", 500.0, 688.0, 1),
         span_with_wmode("A", 100.0, 700.0, 0),
         span_with_wmode("B", 200.0, 700.0, 0),
     ];

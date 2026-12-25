@@ -139,7 +139,7 @@ summary = "PDF rendering engine"
 
 [[component.texts]]
 name = "LICENSE"
-path = "crates/xberg-pdfium-render/include/LICENSE.pdfium"
+path = "scripts/ci/notices/vendored/pdfium/LICENSE"
 sha256 = "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9"
 
 [[component.pin]]
@@ -149,7 +149,7 @@ sha256 = "2e8a639a3c80e19d61b193177d588069f05c8d91724f5ca53b8a3abd12dea11a"
 
 [[component.pin.texts]]
 name = "LICENSE"
-path = "crates/xberg-pdfium-render/include/LICENSE.pdfium"
+path = "scripts/ci/notices/vendored/pdfium/LICENSE"
 sha256 = "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9"
 
 [[component]]

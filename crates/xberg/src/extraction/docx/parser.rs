@@ -22,6 +22,7 @@ use std::io::{Cursor, Read, Seek};
 use std::ops::Range;
 
 use crate::types::TextAnnotation;
+use crate::utils::xml_utils::read_package_xml;
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -3425,31 +3426,20 @@ impl<R: Read + Seek> DocxParser<R> {
 
         let styles = {
             let mut styles_result = None;
-            if let Ok(file) = archive.by_name("word/styles.xml") {
-                let mut xml = String::new();
-                if file
-                    .take(super::MAX_UNCOMPRESSED_FILE_SIZE)
-                    .read_to_string(&mut xml)
-                    .is_ok()
-                {
-                    styles_result =
-                        super::styles::parse_styles_xml(&super::namespace::strict_to_transitional(&xml)).ok();
-                }
+            if let Ok(file) = archive.by_name("word/styles.xml")
+                && let Ok(xml) = read_package_xml(file.take(super::MAX_UNCOMPRESSED_FILE_SIZE))
+            {
+                styles_result = super::styles::parse_styles_xml(&super::namespace::strict_to_transitional(&xml)).ok();
             }
             styles_result
         };
 
         let theme = {
             let mut theme_result = None;
-            if let Ok(file) = archive.by_name("word/theme/theme1.xml") {
-                let mut xml = String::new();
-                if file
-                    .take(super::MAX_UNCOMPRESSED_FILE_SIZE)
-                    .read_to_string(&mut xml)
-                    .is_ok()
-                {
-                    theme_result = super::theme::parse_theme_xml(&super::namespace::strict_to_transitional(&xml)).ok();
-                }
+            if let Ok(file) = archive.by_name("word/theme/theme1.xml")
+                && let Ok(xml) = read_package_xml(file.take(super::MAX_UNCOMPRESSED_FILE_SIZE))
+            {
+                theme_result = super::theme::parse_theme_xml(&super::namespace::strict_to_transitional(&xml)).ok();
             }
             theme_result
         };
@@ -3611,8 +3601,7 @@ impl<R: Read + Seek> DocxParser<R> {
             .by_name(path)
             .map_err(|_| DocxParseError::FileNotFound(path.to_string()))?;
 
-        let mut contents = String::new();
-        file.take(read_limit).read_to_string(&mut contents)?;
+        let contents = read_package_xml(file.take(read_limit))?;
         let canonical = super::namespace::canonicalize_prefixes(&contents);
         if canonical.gave_up {
             self.namespace_failures.push(path.to_string());

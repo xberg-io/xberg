@@ -42,6 +42,7 @@ mod raw_span_cache;
 mod reader_copies;
 mod reading_order;
 mod redaction;
+mod sideways_order;
 mod span_cache_actual_text;
 mod span_postprocess;
 mod spans_text;

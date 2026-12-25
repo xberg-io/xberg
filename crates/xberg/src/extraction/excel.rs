@@ -49,9 +49,32 @@ use crate::types::{ExcelSheet, ExcelWorkbook, ProcessingWarning};
 /// 100 million cells at ~64 bytes each = ~6.4 GB, which is a reasonable upper limit.
 const MAX_BOUNDING_BOX_CELLS: u64 = 100_000_000;
 
-/// Most rows and columns the sparse renderer lists in one table.
+/// Most rows and columns listed by a sparse table that is over [`MAX_UNCUT_SPARSE_POSITIONS`].
 const MAX_SPARSE_OUTPUT_ROWS: usize = 1000;
 const MAX_SPARSE_OUTPUT_COLS: usize = 50;
+/// A sparse table with at most this many positions (used rows x used columns) is kept whole.
+const MAX_UNCUT_SPARSE_POSITIONS: usize = 1_000_000;
+
+/// The rows and columns that a sparse table shows, out of its used rows and columns.
+fn sparse_display_size(rows: usize, cols: usize) -> (usize, usize) {
+    if rows.saturating_mul(cols) <= MAX_UNCUT_SPARSE_POSITIONS {
+        (rows, cols)
+    } else {
+        (rows.min(MAX_SPARSE_OUTPUT_ROWS), cols.min(MAX_SPARSE_OUTPUT_COLS))
+    }
+}
+
+/// A sheet claiming more rows than this with fewer than
+/// [`MIN_ACTUAL_CELLS_FOR_EXTREME_SHEET`] non-empty cells is rendered sparsely rather
+/// than allocating every position in its span.
+const MAX_REASONABLE_DENSE_ROWS: usize = 100_000;
+const MIN_ACTUAL_CELLS_FOR_EXTREME_SHEET: usize = 10_000;
+
+/// Dense grids keep blank rows and columns between stored cells. When a sheet's
+/// bounding span holds more positions per populated cell than this, it renders
+/// through the sparse layout so a few far-apart cells cannot allocate a huge
+/// blank grid.
+const MAX_DENSE_POSITIONS_PER_VISIBLE_CELL: u64 = 64;
 
 /// Maximum number of formula/hyperlink/comment entries recorded per sheet in
 /// `ExcelWorkbook::metadata` before the list is truncated. Keeps the metadata
@@ -156,8 +179,8 @@ mod open;
 #[cfg(all(test, unix))]
 pub(crate) use open::read_xlsx_family_file;
 pub(crate) use open::{
-    is_xlsx_family_path, read_excel_bytes_with_options, read_excel_file_with_options,
-    read_xlsx_family_file_with_options,
+    is_xlsx_family_path, read_converted_spreadsheet_file, read_excel_bytes_with_options, read_excel_file_with_options,
+    read_xlsx_family_file_with_options, utf16_file_parts_to_utf8, utf16_parts_to_utf8,
 };
 #[cfg(test)]
 pub(crate) use open::{read_excel_bytes, read_excel_file};
@@ -257,7 +280,7 @@ fn process_xlsx_sheet_safe<RS: Read + Seek>(
             workbook, sheet_name, epoch_1904, formulas, warnings, visibility, budget,
         );
     }
-    match classify_xlsx_sheet_shape(workbook, sheet_name)? {
+    match classify_xlsx_sheet_shape(workbook, sheet_name, formulas.show)? {
         XlsxSheetShape::Empty => return Ok(empty_excel_sheet(sheet_name)),
         XlsxSheetShape::Dense => {}
         XlsxSheetShape::Sparse => {
@@ -275,7 +298,12 @@ fn process_xlsx_sheet_safe<RS: Read + Seek>(
                 col_min,
                 col_max,
             };
-            return process_sparse_sheet_from_cells(sheet_name, cells, bounding_box, warnings);
+            return Ok(process_sparse_sheet_from_cells(
+                sheet_name,
+                cells,
+                bounding_box,
+                warnings,
+            ));
         }
     }
 
@@ -308,17 +336,32 @@ enum XlsxSheetView<'a> {
     Final(Option<&'a SheetVisibilityHints>),
 }
 
+/// Whether one streamed XLSX cell produces any rendered content: a non-empty value, or a
+/// formula with no saved result that is shown as its formula text.
+fn xlsx_cell_has_content(value: &DataRef<'_>, formula: Option<&str>, show_formulas: bool) -> bool {
+    match (value, formula) {
+        (DataRef::Empty, Some(formula)) => show_formulas && !formula.is_empty(),
+        (value, _) => !matches!(value, DataRef::Empty),
+    }
+}
+
 fn classify_xlsx_sheet_shape<RS: Read + Seek>(
     workbook: &mut calamine::Xlsx<RS>,
     sheet_name: &str,
+    show_formulas: bool,
 ) -> Result<XlsxSheetShape> {
     let mut cell_reader = workbook
         .worksheet_cells_reader(sheet_name)
         .map_err(|e| XbergError::parsing(format!("Failed to read sheet '{}': {}", sheet_name, e)))?;
     let mut bounds: Option<(u32, u32, u32, u32)> = None;
+    let mut cell_count = 0usize;
 
-    while let Ok(Some(cell)) = cell_reader.next_cell() {
-        let (row, col) = cell.get_position();
+    while let Ok(Some(cell)) = cell_reader.next_cell_with_formula() {
+        if !xlsx_cell_has_content(&cell.value, cell.formula.as_deref(), show_formulas) {
+            continue;
+        }
+        cell_count += 1;
+        let (row, col) = cell.pos;
         let (row_min, row_max, col_min, col_max) = bounds.get_or_insert((row, row, col, col));
         *row_min = (*row_min).min(row);
         *row_max = (*row_max).max(row);
@@ -332,10 +375,22 @@ fn classify_xlsx_sheet_shape<RS: Read + Seek>(
         }
     }
 
-    Ok(if bounds.is_some() {
-        XlsxSheetShape::Dense
-    } else {
-        XlsxSheetShape::Empty
+    Ok(match bounds {
+        None => XlsxSheetShape::Empty,
+        Some((row_min, row_max, col_min, col_max)) => {
+            let row_count = u64::from(row_max - row_min + 1);
+            let col_count = u64::from(col_max - col_min + 1);
+            let span_cells = row_count.saturating_mul(col_count);
+            let too_padded =
+                cell_count > 0 && span_cells > (cell_count as u64).saturating_mul(MAX_DENSE_POSITIONS_PER_VISIBLE_CELL);
+            let extreme_rows =
+                row_count > MAX_REASONABLE_DENSE_ROWS as u64 && cell_count < MIN_ACTUAL_CELLS_FOR_EXTREME_SHEET;
+            if extreme_rows || too_padded {
+                XlsxSheetShape::Sparse
+            } else {
+                XlsxSheetShape::Dense
+            }
+        }
     })
 }
 
@@ -359,17 +414,18 @@ fn collect_xlsx_sheet_cells<RS: Read + Seek>(
 
     while let Ok(Some(cell)) = cell_reader.next_cell_with_formula() {
         let (row, col) = cell.pos;
-        row_min = row_min.min(row);
-        row_max = row_max.max(row);
-        col_min = col_min.min(col);
-        col_max = col_max.max(col);
         let value = match (&cell.value, cell.formula.as_deref()) {
             (DataRef::Empty, Some(formula)) if show_formulas && !formula.is_empty() => {
                 unavailable += 1;
                 unavailable_formula_value(formula)
             }
+            (DataRef::Empty, _) => continue,
             (value, _) => owned_xlsx_cell_value(value),
         };
+        row_min = row_min.min(row);
+        row_max = row_max.max(row);
+        col_min = col_min.min(col);
+        col_max = col_max.max(col);
         cells.push(((row, col), value));
     }
     warn_unavailable_formulas(warnings, sheet_name, unavailable);
@@ -518,14 +574,15 @@ fn note_sparse_sheet_truncation(
 
 /// Process a sparse sheet directly from collected cells without creating a full Range.
 ///
-/// This is used when the bounding box would exceed MAX_BOUNDING_BOX_CELLS.
-/// Instead of creating a dense Range, we generate a markdown pipe table from the sparse cells.
+/// This is used when the bounding box would exceed MAX_BOUNDING_BOX_CELLS or when the
+/// sheet is too sparse for a dense table. Instead of creating a dense Range, we generate
+/// a markdown pipe table from the sparse cells.
 fn process_sparse_sheet_from_cells(
     sheet_name: &str,
     cells: Vec<((u32, u32), Data)>,
     bounding_box: SparseSheetBoundingBox,
     warnings: &mut Vec<ProcessingWarning>,
-) -> Result<ExcelSheet> {
+) -> ExcelSheet {
     let SparseSheetBoundingBox {
         row_min,
         row_max,
@@ -540,18 +597,17 @@ fn process_sparse_sheet_from_cells(
 
     if cols.is_empty() || rows.is_empty() {
         let markdown = format!("## {}\n\n*Empty sheet*", sheet_name);
-        return Ok(ExcelSheet {
+        return ExcelSheet {
             name: sheet_name.to_owned(),
             markdown,
             row_count: bb_rows,
             col_count: bb_cols,
             cell_count,
             table_cells: None,
-        });
+        };
     }
 
-    let display_rows = rows.len().min(MAX_SPARSE_OUTPUT_ROWS);
-    let display_cols = cols.len().min(MAX_SPARSE_OUTPUT_COLS);
+    let (display_rows, display_cols) = sparse_display_size(rows.len(), cols.len());
     let display_col_ids = &cols[..display_cols];
 
     let mut markdown = String::with_capacity(500 + cell_count * 20);
@@ -592,14 +648,14 @@ fn process_sparse_sheet_from_cells(
     };
     note_sparse_sheet_truncation(sheet_name, display_counts, &mut markdown, warnings);
 
-    Ok(ExcelSheet {
+    ExcelSheet {
         name: sheet_name.to_owned(),
         markdown,
         row_count: bb_rows,
         col_count: bb_cols,
         cell_count,
         table_cells: Some(table_cells),
-    })
+    }
 }
 
 /// Whether a workbook uses the 1904 date system, which calamine exposes per backend rather than on `Reader`.
@@ -809,6 +865,16 @@ fn process_sheet(name: &str, range: &Range<Data>, warnings: &mut Vec<ProcessingW
             cell_count,
             table_cells: None,
         }
+    } else if is_extreme_sparse_range(range) {
+        let start = range.start().unwrap_or_default();
+        let end = range.end().unwrap_or(start);
+        let bounding_box = SparseSheetBoundingBox {
+            row_min: start.0,
+            row_max: end.0,
+            col_min: start.1,
+            col_max: end.1,
+        };
+        process_sparse_sheet_from_cells(name, final_view::range_cells(range), bounding_box, warnings)
     } else {
         let (markdown, table_cells) = generate_markdown_and_cells(name, range, estimated_capacity, warnings);
         // The table starts at the range's first cell, not at A1.
@@ -827,49 +893,11 @@ fn process_sheet(name: &str, range: &Range<Data>, warnings: &mut Vec<ProcessingW
     }
 }
 
-/// Minimum populated-cell count below which a sheet declaring an implausibly large row count
-/// is treated as sparse-but-huge rather than genuinely large, and skipped (see
-/// [`skip_if_extreme_sparse_dimensions`]).
-const MIN_ACTUAL_CELLS_FOR_EXTREME_SHEET: usize = 10_000;
-
-/// Check whether `range` declares far more rows than [`MAX_BOUNDING_BOX_CELLS`]-scale content
-/// could plausibly need, with almost none of them actually populated — a shape that would
-/// otherwise force an oversized allocation for almost no real content. Returns the sheet's
-/// placeholder markdown/cells and records a matching warning when it should be skipped;
-/// `None` when normal processing should proceed.
-fn skip_if_extreme_sparse_dimensions(
-    range: &Range<Data>,
-    sheet_name: &str,
-    warnings: &mut Vec<ProcessingWarning>,
-) -> Option<(String, Vec<Vec<String>>)> {
-    const MAX_REASONABLE_ROWS: usize = 100_000;
-
+/// Whether `range` declares far more rows than its populated cells justify, so it
+/// should be rendered through the sparse path instead of a dense table.
+fn is_extreme_sparse_range(range: &Range<Data>) -> bool {
     let (declared_rows, _declared_cols) = range.get_size();
-    if declared_rows <= MAX_REASONABLE_ROWS {
-        return None;
-    }
-
-    let actual_cell_count = range.used_cells().count();
-    if actual_cell_count >= MIN_ACTUAL_CELLS_FOR_EXTREME_SHEET {
-        return None;
-    }
-
-    let result_capacity = 100 + sheet_name.len();
-    let mut result = String::with_capacity(result_capacity);
-    write!(
-        result,
-        "## {}\n\n*Sheet has extreme declared dimensions ({} rows) with minimal actual data ({} cells). Skipping to prevent OOM.*",
-        sheet_name, declared_rows, actual_cell_count
-    ).unwrap();
-    push_warning(
-        warnings,
-        "excel",
-        format!(
-            "Sheet '{sheet_name}' declared {declared_rows} rows but only {actual_cell_count} cells \
-             contain data; sheet content was skipped to avoid excessive memory use"
-        ),
-    );
-    Some((result, Vec::new()))
+    declared_rows > MAX_REASONABLE_DENSE_ROWS && range.used_cells().count() < MIN_ACTUAL_CELLS_FOR_EXTREME_SHEET
 }
 
 /// Estimate the markdown-string capacity to pre-allocate for a dense sheet table: an exact
@@ -899,12 +927,8 @@ fn generate_markdown_and_cells(
     sheet_name: &str,
     range: &Range<Data>,
     capacity: usize,
-    warnings: &mut Vec<ProcessingWarning>,
+    _warnings: &mut Vec<ProcessingWarning>,
 ) -> (String, Vec<Vec<String>>) {
-    if let Some(skipped) = skip_if_extreme_sparse_dimensions(range, sheet_name, warnings) {
-        return skipped;
-    }
-
     let rows: Vec<_> = range.rows().collect();
     if rows.is_empty() {
         let result_capacity = 50 + sheet_name.len();

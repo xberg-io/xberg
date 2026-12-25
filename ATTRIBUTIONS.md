@@ -411,36 +411,12 @@ Rust bindings and build scripts for Tesseract and Leptonica, forked as the `xber
 
 ## pdfium-render
 
-High-level idiomatic Rust wrapper around Pdfium, forked and vendored for xberg:
+High-level Rust wrapper around Pdfium, used as the published crates.io dependency behind the `pdf-pdfium` feature:
 
 - **Source**: <https://github.com/ajrcarey/pdfium-render>
-- **License**: MIT OR Apache-2.0 upstream (`license` in `Cargo.toml`); the fork takes the MIT option and is redistributed under MIT.
-- **Author**: Alastair Carey (<alastair@alastaircarey.com>), per upstream `Cargo.toml` `authors`.
-- **Copyright**: no copyright line exists upstream. The repository's only license file is `LICENSE.md` (checked at HEAD `79164d0d2837a2d6edef8f5a3487cc1f8017b9cd` and in the 0.8.37 crates.io package; the repository has never had a `LICENSE-MIT` file), a pointer reading "Licensed under either of Apache License, Version 2.0 (LICENSE-APACHE ...) or MIT License (LICENSE-MIT ...) at your option"; the `LICENSE-APACHE` and `LICENSE-MIT` files it names are absent from the HEAD tree. There is therefore no upstream copyright notice or license text to reproduce. An earlier "Copyright (c) 2022-2026" line here had no source in upstream and was removed
-- **Forked Version**: upstream 0.9.0 development line at or after commit 0dbad90 (2025-12-13), with bindings generated against pdfium 7678 (`src/bindings/version.rs`,
-  `src/bindgen/pdfium_7678.rs`). The runtime binary staged by `scripts/download_pdfium_runtime.sh`, the
-  two system installers and the Docker images is the same 7678, because the bindings are the ABI
-  contract and only one binding set exists in the tree
-- **Location**: `crates/xberg-pdfium-render/`
-- **Purpose**: PDF structure-tree and content-mark access, text extraction and rendering via
-  Google's Pdfium library
-
-### Modifications
-
-- Updated to Rust 2024 edition and workspace conventions
-- Added musl static linking support in `build.rs`
-- Removed examples and test data (kept in the upstream repo)
-- **Added** struct-tree and content-mark wrappers (~1,036 lines across `struct_element.rs`,
-  `struct_tree.rs`, `content_mark.rs`, `content_marks.rs`) that upstream does not provide —
-  upstream's `PdfPageStructureTree` exposes no public constructor and has no `PdfStructElement`
-  type at all
-
-### License Compatibility
-
-The upstream MIT OR Apache-2.0 dual license permits redistribution under MIT alone. The upstream
-author is recorded in this file, which is distributed with the source. Because upstream ships no
-copyright line or MIT text, none can be reproduced; `crates/xberg-pdfium-render/LICENSE` carries only
-Xberg's copyright; the author attribution is recorded here.
+- **License**: MIT OR Apache-2.0
+- **Author**: Alastair Carey (<alastair@alastaircarey.com>)
+- **Purpose**: PDF text and metadata extraction through Google's Pdfium library
 
 ---
 
@@ -501,7 +477,7 @@ Pure-Rust PDF parsing, extraction and rendering — xberg's default PDF engine, 
 ### Vendored and bundled third-party code
 
 `crates/xberg-native-pdf/ATTRIBUTIONS.md` is the authoritative record and ships with the crate.
-It covers `src/vendor/fontdb/` (derived from fontdb 0.24.0, Yevhenii Reizner, MIT) and the fonts
+It covers the fonts
 embedded via `include_bytes!` under `src/fonts/assets/`: DejaVuSans and DejaVuSans-Bold
 (Bitstream Vera / DejaVu licence), DroidSansFallbackFull.ttf (Apache-2.0) and
 NotoEmoji-Regular.ttf (SIL OFL 1.1), the latter two behind the `cjk-form-fonts` feature. The
@@ -619,8 +595,9 @@ Rust port of the Docling reading-order predictor in `crates/xberg/src/extractors
 - **Source**: `BoundingBox::is_strictly_above` and `overlaps_horizontally` port `docling_core/types/doc/base.py` in <https://github.com/docling-project/docling-core> (formerly DS4SD/docling-core). `ReadingOrderPredictor._predict_page`, `_init_ud_maps`, `_has_sequence_interruption`, `_depth_first_search_upwards`/`_downwards`, `_do_horizontal_dilation` and `PageElement.__lt__` port `docling_ibm_models/reading_order/reading_order_rb.py` in <https://github.com/docling-project/docling-ibm-models> (formerly DS4SD/docling-ibm-models). Both confirmed by reading the upstream files. The predictor has since moved: ibm-models v3.15.0 removed the models, and the current predictor is `docling/models/postprocessing/reading_order_rb.py` in <https://github.com/docling-project/docling> (also MIT). The `docling` repository is not the source of the port, which used the ibm-models layout
 - **License**: MIT, both repositories
 - **Copyright**: `Copyright (c) 2024 International Business Machines` in both `LICENSE` files (docling-core tag `v2.108.0`, commit `5b767924cced614163e893d87612f4f674fc99d6`; docling-ibm-models tag `v3.13.3`, commit `c655e0c9f12c3bed85f3c2226932f5788d2abbf4`; identical to current HEAD). Neither file's source carries a per-file copyright header in the versions read. Both texts are reproduced in `crates/xberg/LICENSE-THIRD-PARTY`
+- **Later fixes ported** from `docling/models/postprocessing/reading_order_rb.py` in `docling`: the predecessor sort in `_sort_ud_maps` (commit `42de1e20`, #4276) and `_is_separated_above` for ordering heads (commit `ecdba675`, #4438). The overlap check of a dilated box (`55df9347`) and `_is_one_to_one_vertical_edge` are not ported: together they moved content into the middle of a list on a corpus page
 - **Version/commit**: not recorded. The port landed in commit `97c46e9815` (2026-07-13). At that date the latest docling-ibm-models tag was `v3.13.3` (2026-06-04), which contains `reading_order_rb.py` with all the ported functions; that is the best-evidence version, not a confirmed one
-- **Modifications**: PDF-point coordinates with bottom-left origin, `f32` geometry, iterative (explicit-stack) depth-first searches, horizontal dilation capped at 0.15 of page width, integration with xberg layout hints and span projection
+- **Modifications**: PDF-point coordinates with bottom-left origin, `f32` geometry, iterative (explicit-stack) depth-first searches, horizontal dilation capped at 0.15 of page width, an insertion sort where upstream calls `sorted`, a pass after the head sort that moves every head separated above another in front of it, integration with xberg layout hints and span projection
 
 ---
 

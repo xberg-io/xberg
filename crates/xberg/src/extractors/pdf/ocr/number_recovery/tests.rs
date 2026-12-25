@@ -3,6 +3,7 @@ use crate::pdf::hierarchy::SegmentData;
 
 fn segment(text: &str) -> SegmentData {
     SegmentData {
+        vertical_writing: false,
         text: text.into(),
         x: 0.0,
         y: 0.0,
@@ -31,6 +32,7 @@ fn paragraph(authoritative: &str, located: &str) -> PdfParagraph {
         dominant_font_size: 20.0,
         is_bold: false,
         is_monospace: false,
+        end: Default::default(),
     };
     PdfParagraph {
         text: authoritative.into(),

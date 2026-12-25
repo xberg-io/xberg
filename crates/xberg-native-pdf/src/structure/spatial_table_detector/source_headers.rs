@@ -197,8 +197,8 @@ fn single_line(text: &str) -> String {
         .join(" ")
 }
 
-/// A band `strip_form_numbering_artifacts` removes: every cell empty or one digit 1-9, with at
-/// least one such digit. ~keep
+/// A form-numbering band, never a header: every cell empty or one digit 1-9, with at least one
+/// such digit. ~keep
 fn form_numbering_band(row: &TableRow) -> bool {
     let lone_digit = |text: &str| {
         let text = text.trim();

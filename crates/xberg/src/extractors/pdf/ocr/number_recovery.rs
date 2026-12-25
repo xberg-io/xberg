@@ -934,6 +934,7 @@ fn word_byte_range(text: &str, index: usize) -> Option<std::ops::Range<usize>> {
 
 fn numeric_segment(number: Number, bbox: Rect, scale: f32, font_size: f32) -> crate::pdf::hierarchy::SegmentData {
     crate::pdf::hierarchy::SegmentData {
+        vertical_writing: false,
         text: number.text,
         x: bbox.x,
         y: bbox.y,

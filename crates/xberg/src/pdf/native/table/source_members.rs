@@ -383,6 +383,7 @@ fn redistributed_keys(original: &TextSpan, source: &[TextSpan]) -> Option<Vec<Se
 
 fn redistributed_key(span: &TextSpan) -> SegmentKey {
     SegmentKey::from(&SegmentData {
+        vertical_writing: false,
         text: span.text.clone(),
         x: span.bbox.x,
         y: span.bbox.y,

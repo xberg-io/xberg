@@ -24,7 +24,7 @@ mod bounded_jpeg;
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]
-pub(crate) use bounded_jpeg::decode_sequential_gray_jpeg;
+pub(crate) use bounded_jpeg::decode_sequential_luma_jpeg;
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) use bounded_jpeg::jpeg_header_admission;

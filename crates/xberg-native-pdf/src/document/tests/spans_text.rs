@@ -771,6 +771,26 @@ fn reorder_same_line_runs_orders_suffix_superscript_by_x() {
 }
 
 #[test]
+fn reorder_same_line_runs_reads_equal_height_vertical_columns_right_to_left() {
+    let mut left = make_test_span("left", 100.0, 500.0, 20.0, 20.0);
+    left.wmode = 1;
+    let mut right = make_test_span("right", 130.0, 500.0, 20.0, 20.0);
+    right.wmode = 1;
+    let mut spans = vec![left.clone(), right.clone()];
+
+    PdfDocument::reorder_same_line_runs(&mut spans);
+
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["right", "left"]);
+
+    let horizontal = make_test_span("horizontal", 115.0, 500.0, 10.0, 20.0);
+    let mut mixed = vec![right, horizontal, left];
+    PdfDocument::reorder_same_line_runs(&mut mixed);
+    let texts: Vec<&str> = mixed.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["left", "horizontal", "right"]);
+}
+
+#[test]
 fn reorder_same_line_runs_de_interleaves_two_stacked_lines() {
     use crate::geometry::Rect;
     use crate::layout::TextSpan;

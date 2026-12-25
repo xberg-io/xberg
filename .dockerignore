@@ -20,7 +20,6 @@
 !crates/xberg-tesseract/
 !crates/xberg-paddle-ocr/
 !crates/xberg-candle-ocr/
-!crates/xberg-pdfium-render/
 !crates/xberg-native-pdf/
 !crates/xberg-ffi/
 !crates/xberg-libwpd/

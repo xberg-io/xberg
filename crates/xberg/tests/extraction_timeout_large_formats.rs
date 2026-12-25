@@ -2,16 +2,53 @@
 //! large DOCX, HTML and plain-text extraction on the bytes, file and batch routes.
 
 use std::io::Write;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use xberg::{ExtractInput, ExtractionConfig, XbergError, extract, extract_batch};
+use async_trait::async_trait;
+use xberg::plugins::{Plugin, Validator, register_validator};
+use xberg::{ExtractInput, ExtractedDocument, ExtractionConfig, XbergError, extract, extract_batch};
 
 const TIMEOUT_SECS: u64 = 1;
 // Generous for a loaded runner, while still below the un-offloaded parse time of the fixtures.
 const MAX_RETURN: Duration = Duration::from_secs(5);
 const FAILSAFE: Duration = Duration::from_secs(30);
+const HOLD_VALIDATOR: &str = "extraction-timeout-large-formats-hold";
+
+/// A host fast enough to finish parsing the fixtures before the limit would otherwise return
+/// `Ok` without ever exercising the timeout path. A validator that never completes keeps the
+/// extraction in flight until the deadline cancels it; unlike a post-processor it is not
+/// skipped once the deadline has passed, so the outer timeout still returns `Timeout` rather
+/// than a partial document.
+struct HoldValidator;
+
+impl Plugin for HoldValidator {
+    fn name(&self) -> &str {
+        HOLD_VALIDATOR
+    }
+
+    fn version(&self) -> String {
+        "1.0.0".to_string()
+    }
+}
+
+#[async_trait]
+impl Validator for HoldValidator {
+    async fn validate(&self, _result: &ExtractedDocument, _config: &ExtractionConfig) -> xberg::Result<()> {
+        std::future::pending::<()>().await;
+        Ok(())
+    }
+}
+
+fn ensure_hold_validator() {
+    static REGISTERED: OnceLock<()> = OnceLock::new();
+    REGISTERED.get_or_init(|| {
+        register_validator(Arc::new(HoldValidator)).expect("register the timeout hold validator");
+    });
+}
 
 fn timed_config() -> ExtractionConfig {
+    ensure_hold_validator();
     ExtractionConfig {
         extraction_timeout_secs: Some(TIMEOUT_SECS),
         use_cache: false,

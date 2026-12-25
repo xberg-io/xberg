@@ -145,7 +145,8 @@ impl XfaExtractor {
 
     /// Decode a stream's data using its filter chain.
     fn decode_stream_data(dict: &std::collections::HashMap<String, Object>, data: &[u8]) -> Result<Vec<u8>> {
-        let filters = Self::get_filters(dict);
+        let mut filters = Self::get_filters(dict);
+        crate::object::mark_late_change_lzw(&mut filters, dict.get("DecodeParms"));
         if filters.is_empty() {
             Ok(data.to_vec())
         } else {

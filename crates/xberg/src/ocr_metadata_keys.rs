@@ -49,6 +49,11 @@ pub(crate) const OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY: &str = "ocr_recognition
 /// by 90, 180 or 270 degrees.
 pub(crate) const OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY: &str = "ocr_recognition_page_turned";
 
+/// Page number whose OCR table detection stopped at the extraction time limit before it could
+/// finish, leaving its remaining tables omitted. Read by `TesseractBackend` into a time-limit
+/// warning and stripped from public metadata.
+pub(crate) const OCR_TABLE_DETECTION_STOPPED_METADATA_KEY: &str = "ocr_table_detection_stopped_page";
+
 /// Historical raster dimensions before source-strip recovery, in document page order.
 pub(crate) const OCR_SOURCE_STRIP_ORIGINAL_FRAMES_METADATA_KEY: &str = "ocr_source_strip_original_frames";
 /// Compatibility object for the first entry of `ocr_source_strip_original_frames`.

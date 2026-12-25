@@ -347,3 +347,31 @@ fn table_ids_are_unique_across_frames_and_match_their_page_copies() {
     assert_eq!(first.tables[0].table_id.as_deref(), Some("table-1"));
     assert_eq!(second.tables[0].table_id.as_deref(), Some("table-2"));
 }
+
+#[test]
+fn a_later_frames_page_hint_is_not_caller_tuning() {
+    let config = crate::core::config::ExtractionConfig::default();
+    let frame_two = frame_config_for_page(&config, 2);
+    let ocr = frame_two.ocr.as_ref().expect("frame two carries the OCR config");
+    assert_eq!(
+        ocr.backend_options
+            .as_ref()
+            .and_then(|options| options.get("page_number"))
+            .and_then(serde_json::Value::as_u64),
+        Some(2)
+    );
+    assert!(
+        !ocr.has_tuning_backend_options(),
+        "the route-owned page hint must not look like caller backend tuning"
+    );
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    assert!(
+        super::super::image_photo_title::eligible(&frame_two, ocr, "image/png"),
+        "frame two must keep the stock photo-title profile"
+    );
+    #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    assert!(
+        super::super::image_paddle_fallback::eligible(&frame_two, ocr, "image/jpeg"),
+        "frame two must keep the stock Paddle fallback profile"
+    );
+}

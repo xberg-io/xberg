@@ -287,6 +287,7 @@ make_java_elf_chain() {
 }
 
 @test "Java natives guard should name a versioned library that is missing two levels down" {
+	[ "$(uname -s)" = Linux ] || skip 'requires an ELF linker'
 	command -v cc >/dev/null
 	make_java_elf_chain natives/linux-musl-x86_64
 	run bash "$REPOSITORY_ROOT/scripts/ci/verify-java-natives-closure.sh" natives
@@ -304,6 +305,7 @@ make_java_elf_chain() {
 }
 
 @test "Java natives guard should read the finished jar and require each classifier it is given" {
+	[ "$(uname -s)" = Linux ] || skip 'requires an ELF linker'
 	command -v cc >/dev/null
 	make_java_elf_chain natives/linux-x86_64
 	make_java_elf_chain natives/linux-musl-x86_64

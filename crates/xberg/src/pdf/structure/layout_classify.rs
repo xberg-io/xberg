@@ -628,6 +628,7 @@ mod tests {
 
     fn make_segment(text: &str, x: f32, y: f32, width: f32, height: f32) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y,
@@ -656,6 +657,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }
     }
 

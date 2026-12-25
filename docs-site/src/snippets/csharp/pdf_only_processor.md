@@ -13,7 +13,7 @@ public class PdfOnlyProcessor : IPostProcessor
 
     public ulong EstimatedDurationMs(ExtractedDocument result) => 1;
 
-    public void Process(ExtractedDocument result, ExtractionConfig config) { }
+    public ExtractedDocument Process(ExtractedDocument result, ExtractionConfig config) => result;
 
     public bool ShouldProcess(ExtractedDocument result, ExtractionConfig config)
         => result.MimeType == "application/pdf";

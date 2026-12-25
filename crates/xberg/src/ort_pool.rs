@@ -5,17 +5,24 @@
 //! read safely from the model file, the same `OrtValue` initializers, so the large weight buffers
 //! exist once instead of once per session.
 
-use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use ort::value::DynValue;
+
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 use ort::session::Session;
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 use ort::session::builder::PrepackedWeights;
-use ort::value::{DynValue, PrimitiveTensorElementType, Tensor};
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
+use ort::value::{PrimitiveTensorElementType, Tensor};
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
+use std::path::{Component, Path, PathBuf};
 
 /// Sessions of one model, each behind its own lock because `Session::run` takes `&mut self`.
 ///
 /// [`acquire`](Self::acquire) hands out a free session, so concurrent callers run in parallel up
 /// to the pool size; with one session it is a plain mutex.
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 pub(crate) struct SessionPool {
     sessions: Vec<parking_lot::Mutex<crate::fork_safety::PidSession>>,
     next: std::sync::atomic::AtomicUsize,
@@ -23,6 +30,7 @@ pub(crate) struct SessionPool {
     _shared_initializers: Vec<Arc<DynValue>>,
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 impl SessionPool {
     /// Pool over `sessions`, which must not be empty.
     #[cfg(test)]
@@ -100,6 +108,7 @@ impl SessionPool {
 /// parsed, and `build` is called exactly once. With more sessions, every call to `build` gets the
 /// same prepacked-weights container and the same shared initializers; if building with shared
 /// initializers fails, the pool is rebuilt without them so model loading cannot regress.
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 pub(crate) fn build_pool<E>(
     model_path: &Path,
     mut build: impl FnMut(Option<&PrepackedWeights>, &[(String, Arc<DynValue>)]) -> Result<Session, E>,
@@ -126,6 +135,7 @@ pub(crate) fn build_pool<E>(
     Ok(SessionPool::from_parts(sessions, Some(weights), shared_values))
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn build_all<E>(
     build: &mut impl FnMut(Option<&PrepackedWeights>, &[(String, Arc<DynValue>)]) -> Result<Session, E>,
     count: usize,
@@ -175,6 +185,7 @@ pub(crate) fn applied_shared_initializer_ptrs() -> Vec<usize> {
 /// Returns an empty list when the file cannot be read or decoded; sharing is best-effort and
 /// never fails a model load. Unsupported initializer element types, malformed tensors and external
 /// data paths outside the model's directory are skipped.
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn load_shared_initializers(model_path: &Path) -> Vec<(String, Arc<DynValue>)> {
     let Ok(bytes) = crate::core::io::open_file_bytes(model_path) else {
         return Vec::new();
@@ -196,11 +207,13 @@ fn load_shared_initializers(model_path: &Path) -> Vec<(String, Arc<DynValue>)> {
 
 /// Minimal protobuf reader for the handful of `onnx.proto3` fields needed to find graph
 /// initializers. Unknown fields are skipped by wire type.
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 struct Reader<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 impl<'a> Reader<'a> {
     fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, pos: 0 }
@@ -268,6 +281,7 @@ impl<'a> Reader<'a> {
 }
 
 /// `ModelProto.graph` (field 7).
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn model_graph(bytes: &[u8]) -> Option<&[u8]> {
     let mut reader = Reader::new(bytes);
     while !reader.is_empty() {
@@ -281,6 +295,7 @@ fn model_graph(bytes: &[u8]) -> Option<&[u8]> {
 }
 
 /// Parse `GraphProto.initializer` (field 5) entries from `graph`.
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn parse_graph_initializers(
     graph: &[u8],
     model_dir: &Path,
@@ -307,8 +322,10 @@ fn parse_graph_initializers(
     }
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 const DATA_LOCATION_EXTERNAL: i64 = 1;
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 #[derive(Default)]
 struct ExternalTensor<'a> {
     location: Option<&'a str>,
@@ -316,6 +333,7 @@ struct ExternalTensor<'a> {
     length: Option<&'a str>,
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 struct RawTensor<'a> {
     name: Option<&'a str>,
     dims: Vec<i64>,
@@ -325,6 +343,7 @@ struct RawTensor<'a> {
     data_location: i64,
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn parse_initializer(raw: &[u8], model_dir: &Path) -> Option<(String, DynValue)> {
     let tensor = parse_tensor_fields(raw)?;
     let name = tensor.name?.to_string();
@@ -342,10 +361,12 @@ fn parse_initializer(raw: &[u8], model_dir: &Path) -> Option<(String, DynValue)>
 }
 
 /// Numeric ONNX tensor types this module can rebuild as shared initializers.
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn supports_initializer_dtype(data_type: i64) -> bool {
     matches!(data_type, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 10 | 11 | 12 | 13 | 16)
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn parse_tensor_fields(raw: &[u8]) -> Option<RawTensor<'_>> {
     let mut tensor = RawTensor {
         name: None,
@@ -372,6 +393,7 @@ fn parse_tensor_fields(raw: &[u8]) -> Option<RawTensor<'_>> {
     Some(tensor)
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn parse_packed_dims(bytes: &[u8], dims: &mut Vec<i64>) -> Option<()> {
     let mut reader = Reader::new(bytes);
     while !reader.is_empty() {
@@ -380,6 +402,7 @@ fn parse_packed_dims(bytes: &[u8], dims: &mut Vec<i64>) -> Option<()> {
     Some(())
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn parse_external_entry<'a>(entry: &'a [u8], external: &mut ExternalTensor<'a>) -> Option<()> {
     let mut reader = Reader::new(entry);
     let mut key = None;
@@ -403,6 +426,7 @@ fn parse_external_entry<'a>(entry: &'a [u8], external: &mut ExternalTensor<'a>) 
     Some(())
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn checked_shape(dims: &[i64]) -> Option<(Vec<usize>, usize)> {
     let mut shape = Vec::with_capacity(dims.len());
     let mut elements = 1usize;
@@ -414,6 +438,7 @@ fn checked_shape(dims: &[i64]) -> Option<(Vec<usize>, usize)> {
     Some((shape, elements))
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 enum TensorBytes<'a> {
     Borrowed(&'a [u8]),
     External {
@@ -423,6 +448,7 @@ enum TensorBytes<'a> {
     },
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 impl TensorBytes<'_> {
     fn as_slice(&self) -> &[u8] {
         match self {
@@ -432,6 +458,7 @@ impl TensorBytes<'_> {
     }
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn tensor_bytes<'a>(tensor: &RawTensor<'a>, model_dir: &Path) -> Option<TensorBytes<'a>> {
     let use_external = tensor.data_location == DATA_LOCATION_EXTERNAL
         || (tensor.raw_data.is_none() && tensor.external.location.is_some());
@@ -442,6 +469,7 @@ fn tensor_bytes<'a>(tensor: &RawTensor<'a>, model_dir: &Path) -> Option<TensorBy
     tensor.raw_data.map(TensorBytes::Borrowed)
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn read_external(
     external: &ExternalTensor<'_>,
     model_dir: &Path,
@@ -466,6 +494,7 @@ fn read_external(
 
 /// Resolve `location` relative to the model directory, accepting only plain relative path
 /// components so a model cannot point initializer reads at an unrelated file.
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn external_path(model_dir: &Path, location: &str) -> Option<PathBuf> {
     let path = Path::new(location);
     if location.is_empty() || path.is_absolute() {
@@ -477,6 +506,7 @@ fn external_path(model_dir: &Path, location: &str) -> Option<PathBuf> {
     plain_relative.then(|| model_dir.join(path))
 }
 
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn build_tensor(data_type: i64, shape: Vec<usize>, elements: usize, bytes: &[u8]) -> Option<DynValue> {
     match data_type {
         1 => tensor_from_le(shape, elements, bytes, f32::from_le_bytes),
@@ -501,6 +531,7 @@ fn build_tensor(data_type: i64, shape: Vec<usize>, elements: usize, bytes: &[u8]
 
 /// ONNX little-endian tensor bytes to a typed `Tensor`, checking the exact element count so a
 /// malformed model cannot produce a mis-sized shared initializer.
+#[cfg(any(onnx_retrieval, feature = "transcription", test))]
 fn tensor_from_le<T, const N: usize>(
     shape: Vec<usize>,
     elements: usize,

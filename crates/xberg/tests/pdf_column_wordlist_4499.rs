@@ -64,11 +64,12 @@ fn show(font: &str, size: f64, x: f64, y: f64, text: &str) -> String {
     format!("BT /{font} {size} Tf 1 0 0 1 {x:.2} {y:.2} Tm ({text}) Tj ET")
 }
 
-/// The show operators of one column, a line each.
+/// The show operators of one column, a line each. A blank line leaves its row empty.
 fn column(x: f64, lines: &[&str]) -> Vec<String> {
     lines
         .iter()
         .zip(0u32..)
+        .filter(|(text, _)| !text.is_empty())
         .map(|(text, row)| show("F1", BODY_SIZE, x, TOP - PITCH * f64::from(row), text))
         .collect()
 }
@@ -87,14 +88,23 @@ fn right_column(lines: &[&str]) -> Vec<String> {
 
 /// A document with one page for each list of show operators, each under the same title.
 fn pdf(pages_of_operators: &[Vec<String>]) -> Vec<u8> {
+    pdf_with_title(pages_of_operators, Some("Town Newsletter"))
+}
+
+/// A document with one page for each list of show operators, optionally without a title.
+fn pdf_with_title(pages_of_operators: &[Vec<String>], title: Option<&str>) -> Vec<u8> {
     let mut pdf = Document::with_version("1.4");
     let pages = pdf.new_object_id();
     let regular = pdf.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" });
     let bold = pdf.add_object(dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica-Bold" });
     let mut kids: Vec<Object> = Vec::new();
     for operators in pages_of_operators {
-        let title = show("F2", 20.0, LEFT_X, 732.0, "Town Newsletter");
-        let stream = format!("{title}\n{}", operators.join("\n"));
+        let mut stream = String::new();
+        if let Some(title) = title {
+            stream.push_str(&show("F2", 20.0, LEFT_X, 732.0, title));
+            stream.push('\n');
+        }
+        stream.push_str(&operators.join("\n"));
         let content = pdf.add_object(Stream::new(dictionary! {}, stream.into_bytes()));
         let page = pdf.add_object(dictionary! {
             "Type" => "Page", "Parent" => pages, "Contents" => content,
@@ -117,13 +127,17 @@ fn pdf(pages_of_operators: &[Vec<String>]) -> Vec<u8> {
 
 /// The Markdown blocks of the document, read with the default configuration.
 fn blocks(pages_of_operators: &[Vec<String>]) -> Vec<String> {
+    blocks_of(&pdf(pages_of_operators))
+}
+
+/// The Markdown blocks of `pdf`.
+fn blocks_of(pdf: &[u8]) -> Vec<String> {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
         use_cache: false,
         ..Default::default()
     };
-    let document = extract_bytes_document_blocking(&pdf(pages_of_operators), "application/pdf", &config)
-        .expect("extract the page");
+    let document = extract_bytes_document_blocking(pdf, "application/pdf", &config).expect("extract the page");
     document
         .content
         .split("\n\n")
@@ -193,4 +207,114 @@ fn running_text_still_joins_across_the_column_break() {
 #[test]
 fn running_text_painted_right_column_first_still_joins_across_the_column_break() {
     assert_the_text_joins(&[[right_column(&RIGHT_PROSE), column(LEFT_X, &LEFT_PROSE)].concat()]);
+}
+
+/// The word-list page of #4499 without a page title: `Nouns` is the only capitalised line.
+const ISSUE_WORD_LIST_LEFT: [&str; 9] = [
+    "Nouns",
+    "harbor meadow lantern",
+    "orchard compass thimble",
+    "granite willow ferry",
+    "quarry timber anchor",
+    "bridge cellar dune",
+    "fjord glacier hollow",
+    "island juniper kettle",
+    "lagoon mast nectar",
+];
+const ISSUE_WORD_LIST_RIGHT: [&str; 8] = [
+    "marble embers saddle",
+    "cobble beacon pasture",
+    "pebble oasis ribbon",
+    "walnut copper basket",
+    "ladder pillow candle",
+    "bucket feather button",
+    "curtain hammer pencil",
+    "blanket marble spoon",
+];
+
+/// The prose page of #4499 without a page title: no line of the left column opens in a capital.
+const ISSUE_PROSE_LEFT: [&str; 10] = [
+    "of the harbour lights is shown in the table,",
+    "which lists each lamp with its colour and the",
+    "hours it burns. Each lamp is checked on the",
+    "first day of the month. A lamp that fails is",
+    "replaced within the week, and the keeper",
+    "writes the date in the log. Spare lamps are",
+    "kept in the store beside the office, where the",
+    "keeper also holds the keys and the spare",
+    "glass for the lanterns on the quay and on the",
+    "long pier and",
+];
+const ISSUE_PROSE_RIGHT: [&str; 8] = [
+    "the old mole, where the same keeper checks",
+    "the beacon twice each year. The log is kept",
+    "for ten years.",
+    "",
+    "Volunteers wanted",
+    "We are looking for helpers who sort",
+    "the archive photographs on Thursday",
+    "evenings. Coffee and cake are served.",
+];
+
+/// The #4499 prose page, with the fourth left line opening in a capital when `capital` is set.
+fn issue_prose_page(capital: bool) -> Vec<String> {
+    let left: Vec<String> = ISSUE_PROSE_LEFT
+        .iter()
+        .map(|line| {
+            if capital {
+                line.replace("first day", "First day")
+            } else {
+                (*line).to_string()
+            }
+        })
+        .collect();
+    let left_refs: Vec<&str> = left.iter().map(String::as_str).collect();
+    [column(LEFT_X, &left_refs), column(RIGHT_X, &ISSUE_PROSE_RIGHT)].concat()
+}
+
+#[test]
+fn a_word_list_without_a_page_title_stays_two_panels() {
+    let page = [
+        column(LEFT_X, &ISSUE_WORD_LIST_LEFT),
+        column(RIGHT_X, &ISSUE_WORD_LIST_RIGHT),
+    ]
+    .concat();
+    let blocks = blocks_of(&pdf_with_title(&[page], None));
+    assert_eq!(
+        count_of(&blocks, &ISSUE_WORD_LIST_LEFT.join(" ")),
+        1,
+        "the left panel is one block, got {blocks:#?}"
+    );
+    assert_eq!(
+        count_of(&blocks, &ISSUE_WORD_LIST_RIGHT.join(" ")),
+        1,
+        "the right panel is one block, got {blocks:#?}"
+    );
+    assert_eq!(
+        blocks.len(),
+        2,
+        "the two word-list panels are the page's only blocks, got {blocks:#?}"
+    );
+}
+
+#[test]
+fn prose_without_a_title_or_a_capitalised_line_joins_across_the_column_break() {
+    let blocks = blocks_of(&pdf_with_title(&[issue_prose_page(false)], None));
+    assert!(
+        blocks
+            .iter()
+            .any(|block| block.contains("on the long pier and the old mole, where the same keeper checks")),
+        "the sentence joins across the column break, got {blocks:#?}"
+    );
+}
+
+#[test]
+fn a_capitalised_line_does_not_change_the_prose_column_join() {
+    let blocks = blocks_of(&pdf_with_title(&[issue_prose_page(true)], None));
+    assert!(
+        blocks
+            .iter()
+            .any(|block| block.contains("on the long pier and the old mole, where the same keeper checks")),
+        "the sentence still joins across the column break, got {blocks:#?}"
+    );
 }

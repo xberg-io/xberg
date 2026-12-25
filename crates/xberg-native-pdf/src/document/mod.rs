@@ -665,6 +665,26 @@ thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
     static RESOLVING_STACK: RefCell<HashSet<ObjectRef>> = RefCell::new(HashSet::new());
     static RECURSION_DEPTH: RefCell<u32> = const { RefCell::new(0) };
+    /// Set while this thread sweeps object streams. ~keep
+    static SWEEPING_OBJECT_STREAMS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks this thread's object-stream sweep for as long as it lives. A sweep resolves stream
+/// parameters, and a reference among them to a free object would otherwise start the sweep again
+/// inside itself until the stack is exhausted.
+struct SweepGuard;
+
+impl SweepGuard {
+    /// `None` when this thread is already sweeping.
+    fn enter() -> Option<Self> {
+        (!SWEEPING_OBJECT_STREAMS.replace(true)).then(|| Self)
+    }
+}
+
+impl Drop for SweepGuard {
+    fn drop(&mut self) {
+        SWEEPING_OBJECT_STREAMS.set(false);
+    }
 }
 
 const FONT_IDENTITY_MAX_REFERENCE_DEPTH: usize = 32;
@@ -818,6 +838,8 @@ pub struct PdfDocument {
     /// Advances only when object-stream loading publishes a previously absent or Null object.
     /// Path caches can then retry failures without retrying on every graphics-state use. ~keep
     object_recovery_epoch: AtomicUsize,
+    /// `/VE` expressions that used up their evaluation budget, see [`crate::optional_content`]. ~keep
+    pub(crate) visibility_expression_overruns: std::sync::atomic::AtomicU32,
     /// Objects whose failed parse became `Object::Null`; tells a corrupt object from a real null. ~keep
     corrupt_placeholders: Mutex<HashSet<ObjectRef>>,
     /// Parsed object streams keyed by the stream reference and bounded by accounted bytes.
@@ -958,7 +980,7 @@ pub struct PdfDocument {
     /// table path does an O(1) lookup instead of walking the tree per page.
     /// Each table is stored once and shared by every page it has content on.
     /// `None` = not yet built.
-    table_elements_cache: Mutex<Option<Arc<HashMap<u32, Vec<Arc<crate::structure::StructElem>>>>>>,
+    table_elements_cache: Mutex<Option<Arc<crate::structure::table_extractor::DeclaredTablesByPage>>>,
     /// Page object cache keyed by page index to avoid re-traversing the page tree.
     /// The page tree structure is static (§7.7.3.2), so pages can be safely cached.
     /// Mutex provides interior mutability for `&self` read-path methods.
@@ -968,6 +990,9 @@ pub struct PdfDocument {
     /// Moved on by `authenticate` when it clears `page_cache`, so a page read that started before
     /// it does not store a page decoded under the old state afterwards.
     page_cache_generation: AtomicU64,
+    /// Moved on by `authenticate` before it clears the object and output-intent caches, so a read that started
+    /// before it publishes nothing into them afterwards.
+    authentication_generation: AtomicU64,
     /// The visible page count once [`PdfDocument::page_count`] has read it, so a damaged page tree
     /// is walked, recovered and reported once per document rather than once per caller (#3923).
     /// Cleared when authentication changes what the page tree decrypts to.
@@ -1114,6 +1139,8 @@ pub struct PdfDocument {
     /// lifetime here. `Some(None)` means "checked once, no usable CMYK
     /// OutputIntent" — distinct from `None` (not yet checked).
     output_intent_cmyk_profile_cache: Mutex<Option<Option<std::sync::Arc<crate::color::IccProfile>>>>,
+    /// Streams [`Self::decrypt_loaded_stream`] left encrypted. ~keep
+    undecrypted_streams: Mutex<HashSet<ObjectRef>>,
     /// Tint tables of `/Separation` images, shared by every image painted in the same colour
     /// space; see `extractors::separation_tints`.
     pub(crate) separation_tint_cache: Mutex<crate::extractors::separation_tints::TintTableCache>,

@@ -65,3 +65,51 @@ fn cns_euc_consumes_four_byte_plane_code() {
         );
     }
 }
+
+#[test]
+fn cns_euc_unmapped_code_prints_replacement_not_raw_value() {
+    for encoding in ["CNS-EUC-H", "CNS-EUC-V"] {
+        assert_eq!(
+            extract(cns_euc_pdf(encoding, "41FEFE44454647")),
+            "A\u{FFFD}DEFG",
+            "{encoding} must replace unmapped FEFE and keep the remaining codes in order"
+        );
+        assert_eq!(
+            extract(cns_euc_pdf(encoding, "41A1804445")),
+            "A\u{FFFD}DE",
+            "{encoding} must replace an unmapped two-byte plane code and keep the rest"
+        );
+    }
+}
+
+#[test]
+fn cns_euc_damaged_four_byte_code_prints_replacement() {
+    for encoding in ["CNS-EUC-H", "CNS-EUC-V"] {
+        assert_eq!(
+            extract(cns_euc_pdf(encoding, "418E4144454647")),
+            "A\u{FFFD}FG",
+            "{encoding} must consume a broken four-byte code and keep the codes after it"
+        );
+        assert_eq!(
+            extract(cns_euc_pdf(encoding, "418E4144458EA1A1A14647")),
+            "A\u{FFFD}\u{3000}FG",
+            "{encoding} must recover a valid plane code after a broken one"
+        );
+    }
+}
+
+#[test]
+fn cns_euc_truncated_four_byte_code_is_one_replacement() {
+    for encoding in ["CNS-EUC-H", "CNS-EUC-V"] {
+        assert_eq!(
+            extract(cns_euc_pdf(encoding, "418EA1A1")),
+            "A\u{FFFD}",
+            "{encoding} must consume a truncated 0x8E tail as one damaged code"
+        );
+        assert_eq!(
+            extract(cns_euc_pdf(encoding, "418E41")),
+            "A\u{FFFD}",
+            "{encoding} must consume a truncated 0x8E tail without re-splitting it"
+        );
+    }
+}

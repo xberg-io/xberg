@@ -53,7 +53,6 @@ values = [
   "**/vendored/**",
   "**/stopwords/**",
   "**/testdata/**",
-  "crates/xberg-pdfium-render/include/pdfium_*/**",
   "e2e/**",
   "packages/zig/build.zig",
   "**/*.diff",
@@ -217,7 +216,6 @@ values = [
   "**/vendored/**",
   "**/stopwords/**",
   "**/testdata/**",
-  "crates/xberg-pdfium-render/include/pdfium_*/**",
   "e2e/**",
   "packages/zig/build.zig",
   "**/*.diff",
@@ -296,7 +294,6 @@ values = [
   "**/vendored/**",
   "**/stopwords/**",
   "**/testdata/**",
-  "crates/xberg-pdfium-render/include/pdfium_*/**",
   "e2e/**",
   "packages/zig/build.zig",
   "**/*.diff",
@@ -370,7 +367,6 @@ values = [
   "**/vendored/**",
   "**/stopwords/**",
   "**/testdata/**",
-  "crates/xberg-pdfium-render/include/pdfium_*/**",
   "e2e/**",
   "packages/zig/build.zig",
   "**/*.diff",
@@ -1031,51 +1027,6 @@ values = ["no-unused-vars"]
 [[entries]]
 relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg-paddle-ocr/src/ocr_lite.rs"
-values = ["too-many-parameters"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-pdfium-render/src/bindgen/pdfium_7678.rs"
-values = ["file-too-long"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-pdfium-render/src/bindings.rs"
-values = ["file-too-long", "too-many-parameters", "type-too-long"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-pdfium-render/src/bindings/dynamic_bindings.rs"
-values = ["file-too-long", "function-too-long", "too-many-parameters", "type-too-long"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-pdfium-render/src/bindings/static_bindings.rs"
-values = ["file-too-long", "too-many-parameters"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-pdfium-render/src/font_provider.rs"
-values = ["too-many-parameters"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-pdfium-render/src/pdf/document/page.rs"
-values = ["too-many-parameters"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-pdfium-render/src/pdf/document/page/object/path.rs"
-values = ["too-many-parameters"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-pdfium-render/src/pdf/document/page/objects/common.rs"
-values = ["too-many-parameters"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-pdfium-render/src/pdf/quad_points.rs"
 values = ["too-many-parameters"]
 
 [[entries]]

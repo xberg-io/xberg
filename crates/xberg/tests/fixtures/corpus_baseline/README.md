@@ -38,6 +38,12 @@ A document that fails to read gets one more try.
 
 The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`. `config.json` has its own `ocr.tesseract_config.language`, so `--ocr-no-cache` takes effect. `tooling.json` lists the files of the corpus repository that are no test documents: every path with a dot component, the `scripts` and `mise-tasks` folders, root files of kind `*.md`, `*.toml`, `*.json` and `*.lock`, and the licence file of each `vendored` folder.
 
+## Which source readings parse markup
+
+The source reading of `html`, `htm`, `xml` and `rst` is made through a parser, so a tag, directive name, option
+name or comment is no word of the reading. The reading of `rst` keeps the text of directives, roles and links and
+the text option values that the extractor prints (`scripts/ci/README.md`, "Which lost words count").
+
 ## Findings
 
 | line | fails the run | meaning |

@@ -329,6 +329,11 @@ pub(crate) fn ocr_stop_requested() -> bool {
 }
 
 #[cfg(all(feature = "ocr", target_arch = "wasm32"))]
+pub(crate) fn ocr_stop_token() -> Option<crate::cancellation::CancellationToken> {
+    None
+}
+
+#[cfg(all(feature = "ocr", target_arch = "wasm32"))]
 pub(crate) fn ocr_stop_requested() -> bool {
     false
 }

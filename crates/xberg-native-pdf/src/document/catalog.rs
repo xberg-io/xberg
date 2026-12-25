@@ -288,9 +288,22 @@ impl PdfDocument {
         if let Some(cached) = self.output_intent_cmyk_profile_cache.lock_or_recover().as_ref() {
             return cached.clone();
         }
+        let generation = self.authentication_generation();
         let resolved = self.compute_output_intent_cmyk_profile();
-        *self.output_intent_cmyk_profile_cache.lock_or_recover() = Some(resolved.clone());
+        self.store_output_intent_cmyk_profile(generation, resolved.clone());
         resolved
+    }
+
+    /// Memoises the output-intent lookup unless `authenticate` ran since `generation`.
+    pub(super) fn store_output_intent_cmyk_profile(
+        &self,
+        generation: u64,
+        resolved: Option<std::sync::Arc<crate::color::IccProfile>>,
+    ) {
+        let mut cache = self.output_intent_cmyk_profile_cache.lock_or_recover();
+        if self.authentication_generation() == generation {
+            *cache = Some(resolved);
+        }
     }
 
     /// True when the document catalog declares an `/OutputIntents`

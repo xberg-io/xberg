@@ -186,6 +186,13 @@ pub(crate) fn renders_from_markdown(name: &str) -> bool {
     (cfg!(feature = "office") && name == DOCX_RENDERER_NAME) || (cfg!(feature = "pdf") && name == PDF_RENDERER_NAME)
 }
 
+/// Whether the built-in renderer `name` prints headings, lists and tables: a markup renderer, or one
+/// that builds its output from the Markdown rendering.
+#[allow(dead_code)]
+pub(crate) fn renders_structure(name: &str) -> bool {
+    matches!(name, "markdown" | "html" | "djot" | "doctags") || renders_from_markdown(name)
+}
+
 /// Built-in DOCX renderer.
 ///
 /// Renders Markdown, which the redaction processor rewrites like any other text output,

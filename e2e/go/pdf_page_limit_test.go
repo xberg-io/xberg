@@ -19,7 +19,7 @@ func TestExtractBatchWithPageLimits(t *testing.T) {
 	}
 	kind := xberg.ExtractInputKindBytes
 	mime := "application/pdf"
-	input := xberg.ExtractInputWithOptions{Input: &xberg.ExtractInput{Kind: &kind, Bytes: pdf, MimeType: &mime}}
+	input := xberg.ExtractInputWithOptions{Input: &xberg.ExtractInput{Kind: kind, Bytes: pdf, MimeType: &mime}}
 	limit := int64(1)
 	useCache := false
 	config := xberg.ExtractionConfig{OcrMode: xberg.OcrModeDisabled{}, UseCache: &useCache}

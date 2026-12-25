@@ -277,14 +277,6 @@ if ! {
   # wasm-target's ner-candle-wasm would pull gemm-f16 in on aarch64 (no fullfp16),
   # past the --exclude xberg-gliner guard above. Matches every rust:build profile. ~keep
   extra_excludes+=(--exclude xberg-wasm)
-  # xberg-pdfium-render: --all-features enables its `bindings` feature, whose build.rs
-  # regenerates bindgen output from include/<release>/*.h. That directory ships only
-  # `rust-import-wrapper.h`, so the build script deliberately fails with
-  # NoHeaderFilesFound rather than silently reusing the checked-in bindings. Every
-  # rust:build profile already carries this exclude (mise-tasks/rust/build.sh); this
-  # leg was the one place it was missing, so the crate becoming a workspace member
-  # would have failed the workspace test run outright. ~keep
-  extra_excludes+=(--exclude xberg-pdfium-render)
   # The same fullfp16 wall as xberg-gliner and xberg-wasm above, reached by a third
   # route: under --all-features these four binding crates pull candle -> gemm-f16,
   # whose aarch64 inline asm needs a target feature this runner's baseline lacks.

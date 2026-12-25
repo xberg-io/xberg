@@ -646,6 +646,7 @@ fn intra_thread_count(options: &OrtSessionOptions) -> usize {
 }
 
 /// Re-exported for the engines that hold a [`SessionPool`].
+#[cfg(any(onnx_retrieval, test))]
 pub(crate) use crate::ort_pool::SessionPool;
 
 /// Build [`ort_sessions_per_model`](crate::ort_sessions_per_model) sessions of the model at

@@ -60,6 +60,9 @@ pub(crate) struct Canonicalized<'a> {
 /// so the downstream parser reports or tolerates it as before; `gave_up` flags the case where
 /// that loses content. Nesting depth is not limited here: the body parsers enforce the shared
 /// budget identically whatever the prefix, and the pass is linear in the part size.
+///
+/// `xml` must not start with a byte order mark (`read_package_xml` drops it): the reader skips one
+/// without counting it, so the copied ranges would be off by its length.
 pub(crate) fn canonicalize_prefixes(xml: &str) -> Canonicalized<'_> {
     let Some(scan) = scan_declarations(xml) else {
         return Canonicalized {

@@ -235,6 +235,10 @@ impl XmpExtractor {
     ///
     /// XMP metadata if present, or None if no XMP metadata exists.
     ///
+    /// Before [`PdfDocument::authenticate`] succeeds on a password-protected document, this reads only a
+    /// metadata stream that `/EncryptMetadata false` leaves in the clear (ISO 32000-1 Table 21); an
+    /// encrypted one is an error.
+    ///
     /// # Example
     ///
     /// ```no_run

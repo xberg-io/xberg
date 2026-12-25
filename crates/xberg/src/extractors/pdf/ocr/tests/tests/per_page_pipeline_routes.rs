@@ -32,6 +32,109 @@ fn full_pdf_ocr_reuses_open_document_across_bounded_batches() {
 }
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[test]
+#[serial_test::serial]
+fn pdf_ocr_stamps_backend_options_with_each_pages_true_number() {
+    crate::extractors::pdf::ocr::run_on_ocr_test_stack(
+        8 * 1024 * 1024,
+        check_pdf_ocr_stamps_backend_options_with_each_pages_true_number,
+    );
+}
+
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+async fn check_pdf_ocr_stamps_backend_options_with_each_pages_true_number() {
+    use crate::core::config::OcrConfig;
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::{ExtractedDocument, PageBoundary};
+    use std::sync::{Arc, Mutex};
+
+    const BACKEND_NAME: &str = "page-number-capturing-mock";
+
+    struct PageNumberCapturingBackend {
+        pages: Arc<Mutex<Vec<Option<u64>>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for PageNumberCapturingBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            let page = config
+                .backend_options
+                .as_ref()
+                .and_then(|options| options.get("page_number"))
+                .and_then(serde_json::Value::as_u64);
+            self.pages.lock().unwrap().push(page);
+            Ok(ExtractedDocument {
+                content: "Readable OCR page text for the multi-page pipeline test.".to_string(),
+                ..Default::default()
+            })
+        }
+    }
+
+    impl Plugin for PageNumberCapturingBackend {
+        fn name(&self) -> &str {
+            BACKEND_NAME
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    let pages = Arc::new(Mutex::new(Vec::new()));
+    crate::plugins::register_ocr_backend(Arc::new(PageNumberCapturingBackend {
+        pages: Arc::clone(&pages),
+    }))
+    .unwrap();
+
+    let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (612.0, 792.0));
+    let boundaries: Vec<PageBoundary> = (0..2u32)
+        .map(|index| PageBoundary {
+            byte_start: 0,
+            byte_end: 0,
+            page_number: index + 1,
+        })
+        .collect();
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let result = extract_mixed_ocr_native(
+        "",
+        &boundaries,
+        &[1, 2],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await;
+    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
+
+    assert!(result.is_ok(), "mixed OCR should succeed: {:?}", result.err());
+    let mut captured = pages.lock().unwrap().clone();
+    captured.sort_unstable();
+    assert_eq!(
+        captured,
+        vec![None, Some(2)],
+        "page 1 keeps the default page 1; page 2 must carry its true page number"
+    );
+}
+
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[tokio::test]
 async fn mixed_ocr_all_out_of_range_pages_skips_backend_lookup() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);

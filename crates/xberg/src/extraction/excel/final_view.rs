@@ -593,14 +593,15 @@ pub(crate) struct FinalViewGrid {
 /// Build the displayed grid: drop hidden rows/columns, blank covered merge
 /// cells, and render each value with its number format.
 ///
-/// Rows and columns between the retained bounds stay in place even when every cell
+/// Rows and columns between the retained content bounds stay in place even when every cell
 /// on them is blank, so a value in column C is not moved next to one in column A.
 /// Only the positions the workbook marks hidden are compacted.
 ///
-/// When the retained bounds span more than `MAX_BOUNDING_BOX_CELLS` positions, the
-/// grid falls back to the sparse layout the raw path uses: blank rows and columns
-/// between used ones are dropped, and the used rows and columns are capped like the
-/// sparse renderer's output.
+/// When the bounds of the visible content span more than `MAX_BOUNDING_BOX_CELLS` positions, or the
+/// dense positions outnumber the visible non-empty cells by more than
+/// [`super::MAX_DENSE_POSITIONS_PER_VISIBLE_CELL`], the grid falls back to the sparse layout
+/// the raw path uses: blank rows and columns between visible cells are dropped, and
+/// the visible rows and columns are capped like the sparse renderer's output.
 ///
 /// A number format can expand a cell far past its raw value, so each retained cell
 /// text is charged against `max_content_size`; a format that would cross the limit
@@ -627,8 +628,8 @@ pub(crate) fn build_final_view_grid(
     positions.sort_unstable();
     positions.dedup();
 
-    let min_row = positions.iter().map(|(row, _)| *row).min().unwrap_or_default();
-    let max_row = positions.iter().map(|(row, _)| *row).max().unwrap_or_default();
+    // Bounds of the stored cells only filter merges before formatting; the grid bounds
+    // below follow the visible content that survives formatting.
     let min_col = positions.iter().map(|(_, col)| *col).min().unwrap_or_default();
     let max_col = positions.iter().map(|(_, col)| *col).max().unwrap_or_default();
 
@@ -678,16 +679,32 @@ pub(crate) fn build_final_view_grid(
         displayed.insert((row, col), rendered);
     }
 
+    let content_positions: Vec<(u32, u32)> = positions
+        .iter()
+        .copied()
+        .filter(|position| displayed.get(position).is_some_and(|text| !text.is_empty()))
+        .collect();
+    if content_positions.is_empty() {
+        return Ok(FinalViewGrid::default());
+    }
+    let min_row = content_positions.iter().map(|(row, _)| *row).min().unwrap_or_default();
+    let max_row = content_positions.iter().map(|(row, _)| *row).max().unwrap_or_default();
+    let min_col = content_positions.iter().map(|(_, col)| *col).min().unwrap_or_default();
+    let max_col = content_positions.iter().map(|(_, col)| *col).max().unwrap_or_default();
+
     // A far-apart pair still spans a huge grid even when `max_table_cells` permits it.
     // Mirror the default view's sparse path with the same `MAX_BOUNDING_BOX_CELLS`
-    // cutoff instead of allocating every blank position.
+    // cutoff, and keep a small amount of visible content from allocating a huge dense
+    // grid of blank positions between its cells.
     let span_cells = u64::from(max_row)
         .saturating_sub(u64::from(min_row))
         .saturating_add(1)
         .checked_mul(u64::from(max_col).saturating_sub(u64::from(min_col)).saturating_add(1));
-    if span_cells.is_none_or(|cells| cells > super::MAX_BOUNDING_BOX_CELLS) {
+    let visible_positions = content_positions.len() as u64;
+    let dense_limit = visible_positions.saturating_mul(super::MAX_DENSE_POSITIONS_PER_VISIBLE_CELL);
+    if span_cells.is_none_or(|cells| cells > super::MAX_BOUNDING_BOX_CELLS || cells > dense_limit) {
         return Ok(build_sparse_final_view_grid(
-            &positions,
+            &content_positions,
             &displayed,
             (min_row, max_row, min_col, max_col),
             visibility,
@@ -718,24 +735,26 @@ pub(crate) fn build_final_view_grid(
     })
 }
 
-/// Build a table from the stored cells only when their bounding box is too large to walk.
+/// Build a table from the visible content cells only when their bounding box is too
+/// large to walk or too sparse for a dense grid.
 fn build_sparse_final_view_grid(
-    positions: &[(u32, u32)],
+    content_positions: &[(u32, u32)],
     displayed: &HashMap<(u32, u32), String>,
     bounds: (u32, u32, u32, u32),
     visibility: &SheetVisibilityHints,
 ) -> FinalViewGrid {
     let (min_row, max_row, min_col, max_col) = bounds;
-    let mut rows: Vec<u32> = positions.iter().map(|(row, _)| *row).collect();
+    let mut rows: Vec<u32> = content_positions.iter().map(|(row, _)| *row).collect();
     rows.sort_unstable();
     rows.dedup();
-    let mut cols: Vec<u32> = positions.iter().map(|(_, col)| *col).collect();
+    let mut cols: Vec<u32> = content_positions.iter().map(|(_, col)| *col).collect();
     cols.sort_unstable();
     cols.dedup();
     let total_rows = rows.len();
     let total_cols = cols.len();
-    rows.truncate(super::MAX_SPARSE_OUTPUT_ROWS);
-    cols.truncate(super::MAX_SPARSE_OUTPUT_COLS);
+    let (display_rows, display_cols) = super::sparse_display_size(total_rows, total_cols);
+    rows.truncate(display_rows);
+    cols.truncate(display_cols);
     let cells = rows
         .iter()
         .map(|row| {
@@ -1227,7 +1246,7 @@ mod tests {
             &mut budget,
         )
         .expect("the covered text must not be charged");
-        assert_eq!(grid.cells, vec![vec!["anchor".to_string(), String::new()]]);
+        assert_eq!(grid.cells, vec![vec!["anchor".to_string()]]);
     }
 
     #[test]
@@ -1402,6 +1421,7 @@ mod tests {
             vec![
                 ((1, 0), Data::String("label".to_string())),
                 ((1, 1), Data::String("covered".to_string())),
+                ((1, 2), Data::String("after".to_string())),
             ],
             &SheetVisibilityHints::default(),
             &merged,
@@ -1409,7 +1429,10 @@ mod tests {
             &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
         )
         .expect("the grid builds");
-        assert_eq!(grid.cells, vec![vec!["label".to_string(), String::new()]]);
+        assert_eq!(
+            grid.cells,
+            vec![vec!["label".to_string(), String::new(), "after".to_string()]]
+        );
     }
 
     #[test]
@@ -1426,6 +1449,42 @@ mod tests {
         )
         .expect("the grid builds");
         assert_eq!(grid.cells, vec![vec!["a".to_string(), String::new(), "c".to_string()]]);
+    }
+
+    #[test]
+    fn should_compute_sparse_bounds_from_rendered_content_not_blank_cells() {
+        let visibility = SheetVisibilityHints {
+            show_zeros: false,
+            ..Default::default()
+        };
+        let merged = vec![Dimensions::new((1000, 0), (1000, 1))];
+        let grid = build_final_view_grid(
+            vec![
+                ((0, 0), Data::String("a".to_string())),
+                ((2, 2), Data::String("c".to_string())),
+                ((999, 0), Data::Float(0.0)),
+                ((999, 1), Data::String("hidden".to_string())),
+                ((1000, 1), Data::String("covered".to_string())),
+            ],
+            &visibility,
+            &merged,
+            |row, col| ((row, col) == (999, 1)).then(|| ";;;".to_string()),
+            &mut FinalViewBudget::new(SecurityLimits::default().max_content_size),
+        )
+        .expect("the grid builds");
+        assert_eq!(
+            grid.cells,
+            vec![
+                vec!["a".to_string(), String::new(), String::new()],
+                vec![String::new(), String::new(), String::new()],
+                vec![String::new(), String::new(), "c".to_string()],
+            ]
+        );
+        assert_eq!(grid.rows, vec![0, 1, 2]);
+        assert_eq!(grid.cols, vec![0, 1, 2]);
+        assert_eq!(grid.row_count, 3);
+        assert_eq!(grid.col_count, 3);
+        assert_eq!(grid.sparse_total, None);
     }
 
     #[test]
@@ -1511,12 +1570,12 @@ mod tests {
         assert_eq!(
             grid.cells,
             vec![
-                vec!["a".to_string(), String::new(), String::new()],
-                vec![String::new(), String::new(), "12.50".to_string()],
+                vec!["a".to_string(), String::new()],
+                vec![String::new(), "12.50".to_string()],
             ]
         );
         assert_eq!(grid.rows, vec![0, 1_048_575]);
-        assert_eq!(grid.cols, vec![0, 1, 99]);
+        assert_eq!(grid.cols, vec![0, 99]);
         assert_eq!(grid.row_count, 1_048_575);
         assert_eq!(grid.col_count, 99);
     }
@@ -1553,9 +1612,10 @@ mod tests {
 
     #[test]
     fn should_note_sparse_final_view_truncation_past_the_output_cap() {
-        let mut cells: Vec<_> = (0..=1000u32)
+        let mut cells: Vec<_> = (0..20_000u32)
             .map(|row| ((row, 0), Data::String(format!("r{row}"))))
             .collect();
+        cells.extend((1..=48u32).map(|col| ((0, col), Data::String(format!("h{col}")))));
         cells.push(((1_048_575, 99), Data::String("far".to_string())));
         let grid = build_final_view_grid(
             cells,
@@ -1569,7 +1629,9 @@ mod tests {
         let sheet = process_display_grid("Sheet1", grid, &mut warnings);
         assert_eq!(sheet.table_cells.as_ref().map(Vec::len), Some(1000));
         assert!(
-            sheet.markdown.contains("*Truncated: showing 1000x2 of 1002x2 cells*"),
+            sheet
+                .markdown
+                .contains("*Truncated: showing 1000x50 of 20001x50 cells*"),
             "{}",
             sheet.markdown
         );
@@ -1578,12 +1640,13 @@ mod tests {
             .find(|warning| warning.source == "excel")
             .expect("the truncation warning is recorded");
         assert!(warning.message.contains("Sheet1"), "{warning:?}");
-        assert!(warning.message.contains("1000x2 of 1002x2"), "{warning:?}");
+        assert!(warning.message.contains("1000x50 of 20001x50"), "{warning:?}");
 
-        let mut columns: Vec<_> = (0..=50u32)
+        let mut columns: Vec<_> = (0..=1000u32)
             .map(|col| ((0, col), Data::String(format!("c{col}"))))
             .collect();
-        columns.push(((1_048_575, 99), Data::String("far".to_string())));
+        columns.extend((1..999u32).map(|row| ((row, 0), Data::String(format!("r{row}")))));
+        columns.push(((999, 5000), Data::String("far".to_string())));
         let grid = build_final_view_grid(
             columns,
             &SheetVisibilityHints::default(),
@@ -1599,14 +1662,16 @@ mod tests {
             Some(50)
         );
         assert!(
-            sheet.markdown.contains("*Truncated: showing 2x50 of 2x52 cells*"),
+            sheet
+                .markdown
+                .contains("*Truncated: showing 1000x50 of 1000x1002 cells*"),
             "{}",
             sheet.markdown
         );
         assert!(
             warnings
                 .iter()
-                .any(|warning| warning.source == "excel" && warning.message.contains("2x50 of 2x52")),
+                .any(|warning| warning.source == "excel" && warning.message.contains("1000x50 of 1000x1002")),
             "{warnings:?}"
         );
     }

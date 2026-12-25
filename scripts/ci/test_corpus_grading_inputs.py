@@ -234,7 +234,7 @@ class SourceExtensionTests(Readings):
         words = vocab("latin", 14)
         source = " ".join(words).encode()
         docs = {}
-        for ext in ("rst", "tex", "latex", "md", "markdown", "csv", "org", "tsv"):
+        for ext in ("tex", "latex", "md", "markdown", "csv", "org", "tsv"):
             docs[f"p/doc.{ext}"] = (source, " ".join([*words, JUNK[0]]), " ".join(words[1:]), None)
         self.stage_files(docs)
         code, _, data = self.night()
@@ -393,6 +393,126 @@ class SourceExtensionTests(Readings):
         _, text, data = self.night()
         for ext in ("html", "xml"):
             assert self.counted(data, f"p/a.{ext}") == sorted(words[:2]), text
+
+
+class RstSourceTests(Readings):
+    """An RST source is read as its plain output prints it: its markup names, options and comments are no words."""
+
+    counts_of_places = SourceExtensionTests.counts_of_places
+
+    def test_should_count_a_lost_word_of_each_place_of_an_rst_file_that_the_extractor_prints(self) -> None:
+        places = {
+            "text": "TEXT quillon\n",
+            "directive-argument": ".. rubric:: quillon\n\nTEXT\n",
+            "math-content": ".. math::\n\n   quillon = x\n\nTEXT\n",
+            "option-value": ".. code-block:: python\n   :caption: quillon\n\n   TEXT\n",
+            "csv-table-header": ".. csv-table::\n   :header: quillon, Cell\n\n   TEXT, cell\n",
+            "verbatim-body": ".. code-block:: rst\n\n   .. quillon\n\nTEXT\n",
+            "line-block-literal-body": ".. line-block::\n\n   .. quillon hidden\n\nTEXT\n",
+            "math-literal-body": ".. math::\n\n   .. quillon\n\nTEXT\n",
+            "inline-link-text": "See `quillon <https://example.com/x>`_. TEXT\n",
+            "role-content": "See :math:`quillon`. TEXT\n",
+            "reference-text": "See quillon_. TEXT\n\n.. _quillon: https://example.com\n",
+            "target-source-line": ".. _quillon: https://example.com/quillon\n\nTEXT\n",
+            "footnote-text": "Text [#]_\n\n.. [#] quillon TEXT\n",
+            "footnote-reference-label": "Text [#quillon]_ here.\n\nTEXT\n",
+            "table-cell": "=====  =====\nA      B\n=====  =====\nTEXT   quillon\n=====  =====\n",
+            "table-header-dotted-first-cell": (
+                "=====  =====\nA      B\n=====  =====\nTEXT   cell\n..     quillon\n=====  =====\n"
+            ),
+            "table-dotted-cell-under-blank-line": (
+                "=====  =====\nA      B\n=====  =====\nTEXT   cell\n\n..     quillon\n=====  =====\n"
+            ),
+            "image-alt-value": ".. image:: photo.png\n   :alt: quillon\n\nTEXT\n",
+            "figure-alt-value": ".. figure:: photo.png\n   :alt: quillon\n\nTEXT\n",
+            "list-item": "- quillon TEXT\n",
+            "parenthesized-continuation": "- item TEXT\n  (quillon) words\n",
+            "unknown-directive-option": ".. unknown-name:: title\n   :whatever: quillon\n\nTEXT\n",
+            "unaccepted-directive-option": ".. note:: title\n   :subtitle: quillon\n\nTEXT\n",
+        }
+        assert self.counts_of_places("rst", places) == dict.fromkeys(places, True)
+
+    def test_should_count_no_lost_word_of_a_place_of_an_rst_file_that_the_extractor_never_prints(self) -> None:
+        places = {
+            "directive-name": ".. quillon:: title\n\n   TEXT\n",
+            "option-value": ".. module:: mod\n   :synopsis: quillon\n\nTEXT\n",
+            "comment": ".. quillon comment\n\n   hidden\n\nTEXT\n",
+            "substitution-name": ".. |quillon| replace:: shown\n\nTEXT |quillon|\n",
+            "link-address": "See `text <https://example.com/quillon>`_. TEXT\n",
+            "footnote-definition-label": "Text [#]_\n\n.. [#quillon] cited TEXT\n",
+            "list-table-caption": ".. list-table::\n   :header-rows: 1\n   :caption: quillon\n\n   * - TEXT\n",
+            "csv-table-caption": ".. csv-table::\n   :header-rows: 1\n   :caption: quillon\n\n   TEXT, cell\n",
+            "math-option-name": ".. math::\n   :name: quillon\n\n   TEXT = x\n",
+            "table-border": "=====  =====\nTEXT   cell\n=====  =====\n",
+            "image-alt": ".. image:: quillon.png\n   :alt: photo\n\nTEXT\n",
+            "figure-alt": ".. figure:: quillon.png\n   :alt: photo\n\nTEXT\n",
+            "underline-underscores": "TEXT\n___\n\nBody.\n",
+        }
+        assert self.counts_of_places("rst", places) == dict.fromkeys(places, False)
+
+    def test_should_keep_a_target_source_line_and_a_footnote_reference_label_as_plain_prints_them(self) -> None:
+        target = ".. _quillon: https://example.com/quillon\n\nTEXT\n"
+        assert {"_quillon", "https", "example", "com", "quillon", "TEXT"} <= set(
+            CORPUS.words_of(CORPUS.rst_text(target))
+        )
+        reference = "Text [#quillon]_ here.\n\nTEXT\n"
+        assert "quillon" in CORPUS.words_of(CORPUS.rst_text(reference))
+        definition = "Text [#]_\n\n.. [#quillon] cited TEXT\n"
+        assert "quillon" not in CORPUS.words_of(CORPUS.rst_text(definition))
+
+    def test_should_count_no_rst_markup_word_that_the_extractor_hides(self) -> None:
+        source = (
+            ".. module:: statsmodels\n"
+            "   :synopsis: Mixed Linear Models\n\n"
+            ".. plot::\n"
+            "   :include-source:\n\n"
+            "   x = 1\n\n"
+            ".. autosummary::\n"
+            "   :toctree: generated/\n\n"
+            "   Text\n\n"
+            "=====  ======\n"
+            "name   isomath_\n"
+            "=====  ======\n\n"
+            ".. _isomath: https://example.com/isomath\n\n"
+            ".. math::\n"
+            "   :label: coherent-elastic-probability\n\n"
+            "   x = 1\n\n"
+            ".. only:: html\n\n"
+            "   .. rubric:: References\n\n"
+            "Text [#]_ here.\n"
+        )
+        reading = CORPUS.words_of(CORPUS.rst_text(source))
+        for word in [
+            "toctree",
+            "synopsis",
+            "include",
+            "source",
+            "Linear",
+            "Mixed",
+            "Models",
+            "generated",
+            "isomath_",
+            "_",
+            "math",
+            "rubric",
+            "probability",
+        ]:
+            assert word not in reading, word
+        for word in ["References", "Text", "name", "isomath"]:
+            assert word in reading, word
+
+    def test_should_keep_words_of_a_multiline_inline_link_in_an_rst_source(self) -> None:
+        source = "See `Wien's Law\n<https://example.com/wien>`_ and TEXT.\n"
+        reading = CORPUS.words_of(CORPUS.rst_text(source))
+        for word in ["Wien", "s", "Law", "TEXT"]:
+            assert word in reading, word
+        for word in ["https", "example", "wien"]:
+            assert word not in reading, word
+
+    def test_should_end_an_rst_comment_at_its_indent_across_a_blank_line(self) -> None:
+        source = ".. comment\n\n   still comment\n\nTEXT\n"
+        words = CORPUS.words_of(CORPUS.rst_text(source))
+        assert "comment" not in words and "still" not in words and "TEXT" in words
 
 
 class ReadingDecidesTests(GRADING.Grading):

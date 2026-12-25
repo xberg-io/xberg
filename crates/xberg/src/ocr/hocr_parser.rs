@@ -264,6 +264,8 @@ struct HocrLinePolicy<'a> {
     replacements: Option<&'a HashMap<[u32; 4], Vec<WordReading>>>,
     /// [`crate::table_core::word_spacing::letter_spaced_pitch`] of every word in the hOCR.
     letter_spaced_pitch: Option<f64>,
+    /// [`reads_unjudged_language`] of the whole hOCR.
+    unjudged_language: bool,
 }
 
 /// One word of a read: its box, its text and its confidence.
@@ -509,6 +511,9 @@ fn parse_hocr_document_with_policy(
     let mut doc = InternalDocument::new("ocr");
     doc.mime_type = "application/x-hocr".to_string();
     line_policy.letter_spaced_pitch = hocr_letter_spaced_pitch(hocr_html);
+    line_policy.unjudged_language = line_policy
+        .dictionary_filter
+        .is_some_and(|filter| reads_unjudged_language(hocr_html, filter));
 
     let mut element_index: u32 = 0;
     let mut last_page: Option<u32> = None;
@@ -869,6 +874,93 @@ pub(crate) const DEFAULT_DICT_INVALID_LINE_RATIO: f64 = 0.6;
 /// confidence is judged by the dictionary alone.
 const MIN_CONFIDENT_LINE_MEAN_WCONF: f64 = 88.0;
 
+/// The floor that replaces [`MIN_CONFIDENT_LINE_MEAN_WCONF`] on a read whose text is in a language the
+/// dictionary cannot judge (#5028).
+///
+/// German and Polish lines read with the English model score 70 to 87 there. Lines returned by this floor
+/// on a German gazette, a German scan and generated French, Spanish, Polish, German and English pages were
+/// all printed text; the junk started below it.
+const MIN_UNJUDGED_LANGUAGE_LINE_MEAN_WCONF: f64 = 70.0;
+
+/// Word confidence at or above which a word counts as evidence of the language of a read.
+const MIN_LANGUAGE_EVIDENCE_WCONF: f64 = 80.0;
+
+/// Fewest confident out-of-dictionary words that show a read is in another language, so that two run-together
+/// words on a short English page do not.
+const MIN_LANGUAGE_EVIDENCE_WORDS: usize = 5;
+
+/// A read is in another language when at least one in this many confident lower-case words is out of the
+/// dictionary. German and Polish pages measured 18 to 85 per cent, English scans 1.3 per cent at most.
+const LANGUAGE_EVIDENCE_ONE_IN: usize = 10;
+
+/// Longest consonant run of a word that counts as language evidence.
+const MAX_PRONOUNCEABLE_CONSONANT_RUN: usize = 4;
+
+/// Lower-case vowels of the Latin, Cyrillic and Greek scripts. A read in a configured language of any of
+/// them can hold a neighbouring language the dictionary cannot judge, such as Ukrainian read with `rus`.
+const VOWELS: &str = concat!(
+    "aeiouyàáâãäåæèéêëìíîïòóôõöøùúûüýÿāăąēĕėęěīĭįıōŏőœūŭůűųŷ",
+    "аеёиоуыэюяіїєъ",
+    "αεηιουωάέήίόύώϊϋΐΰ",
+);
+
+/// Whether `word` has a vowel and no long consonant run, which random letter strings mostly fail.
+fn is_pronounceable(word: &str) -> bool {
+    let mut has_vowel = false;
+    let mut consonant_run = 0usize;
+    for character in word.chars() {
+        if VOWELS.contains(character) {
+            has_vowel = true;
+            consonant_run = 0;
+        } else {
+            consonant_run += 1;
+            if consonant_run > MAX_PRONOUNCEABLE_CONSONANT_RUN {
+                return false;
+            }
+        }
+    }
+    has_vowel
+}
+
+/// Whether the confidently read words of a whole read show a language the dictionary cannot judge (#5028).
+///
+/// Only lower-case words count: names, codes and labels are capitalised and out of any dictionary on
+/// pages of every language.
+fn reads_unjudged_language(hocr_html: &str, filter: &DictionaryLineFilter<'_>) -> bool {
+    let bytes = hocr_html.as_bytes();
+    let mut pos = 0;
+    let mut judged = 0usize;
+    let mut unknown = 0usize;
+    while let Some(tag_start) = memchr(b'<', &bytes[pos..]).map(|i| pos + i) {
+        let Some(tag_end) = memchr(b'>', &bytes[tag_start..]).map(|i| tag_start + i) else {
+            break;
+        };
+        let tag_content = &hocr_html[tag_start + 1..tag_end];
+        pos = tag_end + 1;
+        if tag_content.starts_with('/') || tag_content.ends_with('/') || !has_class(tag_content, "ocrx_word") {
+            continue;
+        }
+        let confidence = parse_title_properties(&extract_title_attr(tag_content)).x_wconf;
+        if !confidence.is_some_and(|confidence| confidence >= MIN_LANGUAGE_EVIDENCE_WCONF) {
+            continue;
+        }
+        let decoded = decode_html_entities(&extract_inner_text(hocr_html, pos));
+        let word = decoded.trim().trim_end_matches(['.', ',', ';', ':']);
+        if word.chars().count() < MIN_WORD_LEN_FOR_DICT_CHECK || !word.chars().all(char::is_lowercase) {
+            continue;
+        }
+        match (filter.is_valid_word)(word) {
+            Some(true) => judged += 1,
+            Some(false) => {
+                judged += 1;
+                unknown += usize::from(is_pronounceable(word));
+            }
+            None => {}
+        }
+    }
+    unknown >= MIN_LANGUAGE_EVIDENCE_WORDS && unknown.saturating_mul(LANGUAGE_EVIDENCE_ONE_IN) >= judged
+}
+
 /// Mean word confidence of `line`, or `None` when no word carries one.
 fn mean_word_confidence(line: &HocrLineInfo) -> Option<f64> {
     let (sum, count) = line
@@ -880,12 +972,51 @@ fn mean_word_confidence(line: &HocrLineInfo) -> Option<f64> {
     (count > 0).then(|| sum / count as f64)
 }
 
+/// Common function words of languages whose prose can appear under an English OCR model. A line
+/// carrying one of these words is prose, not dictionary noise, even when the English dictionary
+/// rejects most of its words. Kept as a short curated function-word subset separate from the
+/// embedded `crates/xberg/stopwords` tables: full stopword lists include content words and
+/// short tokens that would keep genuine garbage lines, while this list also carries the ASCII
+/// fallbacks OCR produces when it drops `ü`, `ö` or `ä` (`uber`, `fur`, `konnen`, `mussen`).
+const PROSE_FUNCTION_WORDS: &[&str] = &[
+    "and", "are", "but", "for", "from", "had", "has", "have", "her", "his", "into", "not", "only", "our", "out",
+    "that", "the", "their", "then", "there", "these", "they", "this", "those", "was", "were", "what", "when", "where",
+    "which", "while", "will", "with", "would", "you", "your", "über", "uber", "aber", "auch", "aus", "bei", "das",
+    "dass", "dem", "den", "der", "des", "die", "durch", "ein", "eine", "einem", "einen", "einer", "eines", "fur",
+    "für", "gegen", "haben", "hat", "ist", "kann", "kein", "keine", "konnen", "können", "mit", "muss", "müssen",
+    "mussen", "nach", "nicht", "nur", "noch", "ohne", "schon", "sehr", "sich", "sind", "soll", "sollen", "und", "vom",
+    "von", "war", "waren", "werden", "wird", "wurde", "wurden", "zum", "zur", "zwischen", "avec", "aux", "comme",
+    "dans", "elle", "est", "ils", "les", "mais", "nous", "par", "pas", "plus", "pour", "que", "qui", "sont", "sur",
+    "tout", "une", "vous", "como", "con", "del", "desde", "donde", "entre", "esta", "este", "estos", "hasta", "hay",
+    "las", "los", "mas", "más", "muy", "para", "pero", "por", "porque", "ser", "sin", "sobre", "son", "sus", "una",
+    "anche", "che", "come", "della", "fra", "gli", "nel", "nella", "non", "per", "più", "piu", "questo", "questa",
+    "sono", "tra", "aan", "als", "bij", "dan", "dat", "een", "geen", "het", "hebben", "maar", "met", "naar", "niet",
+    "nog", "ook", "over", "uit", "van", "voor", "wel", "worden", "wordt", "zijn",
+];
+
+/// Whether a line contains a common prose function word rather than only dictionary-invalid
+/// tokens, as a non-English line read with an English OCR model does.
+fn line_holds_prose_function_word(line: &HocrLineInfo) -> bool {
+    line.words.iter().any(|word| {
+        let text = word
+            .text
+            .trim()
+            .trim_matches(|character: char| !character.is_alphabetic());
+        if text.chars().count() < MIN_WORD_LEN_FOR_DICT_CHECK {
+            return false;
+        }
+        let lower = text.to_lowercase();
+        PROSE_FUNCTION_WORDS.contains(&lower.as_str())
+    })
+}
+
 /// Whether `line`'s dictionary-checkable words are, on balance, not real words.
 ///
 /// Returns `false` (never noise) for a line with fewer than
-/// [`MIN_DICT_CANDIDATES_FOR_LINE`] checkable words — see that constant's doc comment — and for a line
-/// whose mean word confidence reaches [`MIN_CONFIDENT_LINE_MEAN_WCONF`].
-fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'_>) -> bool {
+/// [`MIN_DICT_CANDIDATES_FOR_LINE`] checkable words — see that constant's doc comment — for a line
+/// that holds a common prose function word, and for a line whose mean word confidence reaches
+/// `confidence_floor`.
+fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'_>, confidence_floor: f64) -> bool {
     let mut candidates = 0usize;
     let mut invalid = 0usize;
     for word in &line.words {
@@ -908,7 +1039,10 @@ fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'
     if (invalid as f64 / candidates as f64) <= filter.max_invalid_ratio {
         return false;
     }
-    !mean_word_confidence(line).is_some_and(|mean| mean >= MIN_CONFIDENT_LINE_MEAN_WCONF)
+    if line_holds_prose_function_word(line) {
+        return false;
+    }
+    !mean_word_confidence(line).is_some_and(|mean| mean >= confidence_floor)
 }
 
 /// Whether any word on `line` holds a numeral: a dictionary cannot judge a number, and a number
@@ -1145,8 +1279,13 @@ fn parse_paragraph(
     let mut kept_numeral_line_count = 0usize;
     if let Some(filter) = line_policy.dictionary_filter {
         let lines_before = lines.len();
+        let confidence_floor = if line_policy.unjudged_language {
+            MIN_UNJUDGED_LANGUAGE_LINE_MEAN_WCONF
+        } else {
+            MIN_CONFIDENT_LINE_MEAN_WCONF
+        };
         lines.retain(|line| {
-            let noise = is_dictionary_noise_line(line, filter)
+            let noise = is_dictionary_noise_line(line, filter, confidence_floor)
                 && !line_policy
                     .protected_words
                     .is_some_and(|words| line_matches_rejected_table_words(line, words));
@@ -2987,6 +3126,177 @@ mod tests {
         /// module tests is the *filtering mechanism* at a fixed, known threshold, not
         /// that the production default stays at any particular value.
         const TEST_THRESHOLD: f64 = 0.6;
+
+        /// A German line read with the English model has almost no dictionary-valid words but
+        /// carries common function words, so it is prose and must survive the dictionary filter.
+        #[test]
+        fn keeps_a_non_english_prose_line_with_a_function_word() {
+            let hocr = confident_line(&[
+                ("Bisher", 91),
+                ("versorgte", 91),
+                ("das", 93),
+                ("Nahwarmenetz", 88),
+                ("lediglich", 92),
+                ("die", 92),
+                ("Mérburghalle", 64),
+            ]);
+            let always_invalid = |_: &str| Some(false);
+            let filter = DictionaryLineFilter {
+                is_valid_word: &always_invalid,
+                max_invalid_ratio: TEST_THRESHOLD,
+            };
+
+            let result = parse_hocr_to_internal_document_with_page_offset_and_stats(&hocr, Some(&filter), 1);
+
+            assert_eq!(result.dictionary_filtered_line_count, 0);
+            assert_eq!(
+                result.document.elements[0].text,
+                "Bisher versorgte das Nahwarmenetz lediglich die Mérburghalle"
+            );
+        }
+
+        /// A one-page read with one hOCR line per entry.
+        fn page_of_lines(lines: &[&[(&str, u32)]]) -> String {
+            let spans: String = lines
+                .iter()
+                .enumerate()
+                .map(|(row, words)| {
+                    let y = 10 + row * 40;
+                    let words: String = words
+                        .iter()
+                        .enumerate()
+                        .map(|(column, (text, conf))| {
+                            let x = 10 + column * 100;
+                            format!(
+                                r#"<span class="ocrx_word" title="bbox {x} {y} {} {}; x_wconf {conf}">{text}</span>"#,
+                                x + 90,
+                                y + 30
+                            )
+                        })
+                        .collect();
+                    format!(r#"<span class="ocr_line">{words}</span>"#)
+                })
+                .collect();
+            format!(r#"<div class="ocr_page" title="ppageno 0"><p class="ocr_par">{spans}</p></div>"#)
+        }
+
+        fn parsed_text_and_removed_count(hocr: &str) -> (String, usize) {
+            let english = |word: &str| Some(matches!(word, "the" | "council" | "meets" | "monday"));
+            let filter = DictionaryLineFilter {
+                is_valid_word: &english,
+                max_invalid_ratio: TEST_THRESHOLD,
+            };
+            let result = parse_hocr_to_internal_document_with_page_offset_and_stats(hocr, Some(&filter), 1);
+            let text = result
+                .document
+                .elements
+                .iter()
+                .map(|element| element.text.as_str())
+                .collect();
+            (text, result.dictionary_filtered_line_count)
+        }
+
+        /// A Polish line read with the English model holds no listed function word and reads below the
+        /// English floor of 88.
+        const POLISH_LINE: &[(&str, u32)] = &[("Prosze", 74), ("wniosek", 74), ("przed", 74), ("koncem", 74)];
+
+        #[test]
+        fn keeps_a_line_below_the_english_floor_on_a_page_read_in_another_language() {
+            let hocr = page_of_lines(&[
+                &[
+                    ("przyjmuje", 92),
+                    ("kazdy", 92),
+                    ("wtorek", 92),
+                    ("rano.", 92),
+                    ("nowej", 92),
+                ],
+                POLISH_LINE,
+                &[("balreny", 42), ("patengl", 42)],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(text, "przyjmuje kazdy wtorek rano. nowej\nProsze wniosek przed koncem");
+            assert_eq!(removed, 1, "the line below 70 is still noise");
+        }
+
+        /// The dictionary of a Cyrillic or Greek model judges a neighbouring language no better than the
+        /// English one judges Polish.
+        #[test]
+        fn keeps_a_line_below_the_floor_on_a_cyrillic_page_in_another_language() {
+            let hocr = page_of_lines(&[
+                &[
+                    ("приймає", 92),
+                    ("кожен", 92),
+                    ("вівторок", 92),
+                    ("вранці.", 92),
+                    ("нової", 92),
+                ],
+                &[("Прошу", 74), ("подати", 74), ("заяву", 74), ("сьогодні", 74)],
+                &[("балрены", 42), ("патенгл", 42)],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(
+                text,
+                "приймає кожен вівторок вранці. нової\nПрошу подати заяву сьогодні"
+            );
+            assert_eq!(removed, 1, "the line below 70 is still noise");
+        }
+
+        #[test]
+        fn keeps_a_line_below_the_floor_on_a_greek_page_in_another_language() {
+            let hocr = page_of_lines(&[
+                &[
+                    ("δέχεται", 92),
+                    ("κάθε", 92),
+                    ("τρίτη", 92),
+                    ("πρωί.", 92),
+                    ("νέας", 92),
+                ],
+                &[("Παρακαλώ", 74), ("υποβάλετε", 74), ("αίτηση", 74), ("σήμερα", 74)],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(text, "δέχεται κάθε τρίτη πρωί. νέας\nΠαρακαλώ υποβάλετε αίτηση σήμερα");
+            assert_eq!(removed, 0);
+        }
+
+        #[test]
+        fn four_unknown_words_do_not_show_another_language() {
+            let hocr = page_of_lines(&[
+                &[("przyjmuje", 92), ("kazdy", 92), ("wtorek", 92), ("rano", 92)],
+                POLISH_LINE,
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(text, "przyjmuje kazdy wtorek rano");
+            assert_eq!(removed, 1);
+        }
+
+        /// Random consonant strings read with confidence are not evidence of a language, or a page of them
+        /// would lower the floor for itself.
+        #[test]
+        fn confident_random_letters_do_not_lower_the_floor() {
+            let hocr = page_of_lines(&[
+                &[("the", 95), ("council", 95), ("meets", 95), ("monday", 95)],
+                &[
+                    ("xqzvkjw", 92),
+                    ("bmpfhgtq", 81),
+                    ("wqzrdklv", 80),
+                    ("jfqxzkw", 84),
+                    ("qvzkxjw", 84),
+                ],
+            ]);
+
+            let (text, removed) = parsed_text_and_removed_count(&hocr);
+
+            assert_eq!(text, "the council meets monday");
+            assert_eq!(removed, 1);
+        }
 
         #[test]
         fn rejected_table_restores_an_exact_repeat_at_its_original_line_position() {

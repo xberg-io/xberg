@@ -2196,8 +2196,7 @@ fn detect_ooxml_content_type<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -
     if file.size() > MAX_CONTENT_TYPES_LENGTH {
         return None;
     }
-    let mut xml = String::with_capacity(file.size() as usize);
-    file.take(MAX_CONTENT_TYPES_LENGTH + 1).read_to_string(&mut xml).ok()?;
+    let xml = crate::utils::xml_utils::read_package_xml(file.take(MAX_CONTENT_TYPES_LENGTH + 1)).ok()?;
     let document = roxmltree::Document::parse(&xml).ok()?;
     let mut detected = None;
     for node in document.descendants().filter(|node| node.has_tag_name("Override")) {

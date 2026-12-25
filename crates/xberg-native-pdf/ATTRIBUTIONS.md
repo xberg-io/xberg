@@ -24,26 +24,6 @@ unmodified library. Per upstream's trademark policy, describing this crate as
 upstream's names (`PDFOxide`, `pdf_oxide`) as the name of this distribution is
 not, and no endorsement or affiliation with upstream or its author is implied.
 
-## Vendored: fontdb
-
-`src/vendor/fontdb/` vendors code derived from
-[fontdb](https://github.com/RazrFalcon/fontdb) 0.24.0 by Yevhenii Reizner,
-MIT-licensed:
-
-```text
-The MIT License (MIT)
-
-Copyright (c) 2020 Yevhenii Reizner
-```
-
-(full text at `fontdb`'s own `LICENSE`, reproduced from the crates.io source
-of `fontdb` 0.24.0). This code is vendored, not pulled in as a Cargo
-dependency, and has been modified from upstream:
-
-- The inlined font parser was replaced with the `fontations`/`skrifa` stack.
-- `log` call sites were replaced with `tracing`.
-- The unsafe memory-mapping path was removed.
-
 ## Bundled font files
 
 The following font files are embedded into the compiled binary via

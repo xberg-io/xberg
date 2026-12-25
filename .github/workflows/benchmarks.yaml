@@ -651,9 +651,8 @@ jobs:
   # `xberg/pdf-pdfium` (crates/xberg-cli/Cargo.toml), so the CLI binary this job downloads already
   # has the pdfium engine compiled in -- what it lacks is a real `libpdfium` runtime library,
   # provisioned below via the same `download-pdfium` composite action `ci-rust.yaml`'s
-  # `pdfium-engine` job uses, pinned to the same 7678 release the checked-in
-  # `crates/xberg-pdfium-render` bindings were generated against (see that job for the version
-  # mismatch rationale). Restricted to the `baseline` pipeline and the PDF-only cohort: the
+  # `pdfium-engine` job uses, pinned by scripts/pdfium-version (see that job for why the runtime
+  # and the bindings must match). Restricted to the `baseline` pipeline and the PDF-only cohort: the
   # pdfium engine has no OCR fallback and is deliberately smaller in scope than the native engine
   # (no tables/images/annotations/form fields), so this is not a fair substitute for the
   # native-backend legs above -- it is a distinct measurement, hence the `-pdfium` framework

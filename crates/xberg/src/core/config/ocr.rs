@@ -606,6 +606,19 @@ pub(crate) const SOURCE_DPI_BACKEND_OPTION: &str = "source_dpi";
 #[allow(dead_code)]
 pub(crate) const PAGE_ROTATION_DEGREES_BACKEND_OPTION: &str = "page_rotation_degrees";
 
+/// [`OcrConfig::backend_options`] key carrying the true, 1-indexed page number of the raster in
+/// this one call.
+///
+/// Stamped per page by the PDF OCR route and per frame by the multi-frame TIFF route, the only
+/// callers that know which document page the bytes belong to. `TesseractBackend::config_to_tesseract`
+/// copies it into the internal `TesseractConfig::page_number`, so page-stamped OCR elements,
+/// tables and warnings name the real page instead of Tesseract's per-call `1`.
+///
+/// Declared here rather than as a literal at each end so the producers and the consumer cannot
+/// drift apart.
+#[allow(dead_code)]
+pub(crate) const PAGE_NUMBER_BACKEND_OPTION: &str = "page_number";
+
 /// [`OcrConfig::backend_options`] key carrying whether the PDF OCR route's scan-detection density
 /// check classified this page as a whole-page raster scan.
 ///
@@ -656,6 +669,42 @@ pub(crate) fn with_source_dpi(config: &OcrConfig, dpi: Option<f64>) -> std::borr
     options.insert(SOURCE_DPI_BACKEND_OPTION.to_owned(), serde_json::json!(dpi));
     config.backend_options = Some(serde_json::Value::Object(options));
     Cow::Owned(config)
+}
+
+/// Stamp the true document page number into `config.backend_options`, for the routes that know
+/// which page of a multi-page document they are reading. Page 1 stays unset because it is the
+/// default `TesseractConfig::page_number`.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+pub(crate) fn stamp_page_number_hint(config: &mut OcrConfig, page_number: u32) {
+    if page_number <= 1 {
+        return;
+    }
+    let mut options = match config.backend_options.take() {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(options)) => options,
+        // Options in a shape this cannot extend are the caller's to keep.
+        Some(other) => {
+            config.backend_options = Some(other);
+            return;
+        }
+    };
+    options.insert(PAGE_NUMBER_BACKEND_OPTION.to_owned(), serde_json::json!(page_number));
+    config.backend_options = Some(serde_json::Value::Object(options));
+}
+
+/// `config` carrying `page_number` as its per-call page-number hint, or borrowed unchanged when
+/// the page has nothing beyond the default to report.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(crate) fn with_page_number_hint(config: &OcrConfig, page_number: u32) -> std::borrow::Cow<'_, OcrConfig> {
+    if page_number <= 1 {
+        return std::borrow::Cow::Borrowed(config);
+    }
+    let mut config = config.clone();
+    stamp_page_number_hint(&mut config, page_number);
+    std::borrow::Cow::Owned(config)
 }
 
 /// The PDF OCR route's note that a scan page reads in the implicit page segmentation mode, so the
@@ -1723,15 +1772,26 @@ impl OcrConfig {
     }
 
     /// Whether [`OcrConfig::backend_options`] tunes the backend: any key besides the result-cache
-    /// switch (`use_cache`). The stock-profile recovery lanes opt out of caller tuning, but turning
-    /// the cache off for a cold read (as `use_cache: false` requests and benchmarks do) changes no
-    /// recognition, so it must not move a request off the default route.
+    /// switch (`use_cache`) and the route-owned per-call hints this crate stamps itself. The
+    /// stock-profile recovery lanes opt out of caller tuning, but turning the cache off for a
+    /// cold read (as `use_cache: false` requests and benchmarks do), naming the source page or
+    /// resolution, or flagging a known scan changes no caller choice, so none of them may move a
+    /// request off the default route.
     #[cfg(feature = "ocr")]
     pub(crate) fn has_tuning_backend_options(&self) -> bool {
+        const ROUTE_OWNED_OPTIONS: [&str; 5] = [
+            PAGE_NUMBER_BACKEND_OPTION,
+            SOURCE_DPI_BACKEND_OPTION,
+            PAGE_ROTATION_DEGREES_BACKEND_OPTION,
+            KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION,
+            AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION,
+        ];
         self.backend_options.as_ref().is_some_and(|options| {
-            options
-                .as_object()
-                .is_none_or(|fields| fields.keys().any(|key| key != "use_cache"))
+            options.as_object().is_none_or(|fields| {
+                fields
+                    .keys()
+                    .any(|key| key != "use_cache" && !ROUTE_OWNED_OPTIONS.contains(&key.as_str()))
+            })
         })
     }
 
@@ -2177,6 +2237,33 @@ mod tests {
         let base = config_with_options(Some(serde_json::json!("opaque")));
         let stamped = with_source_dpi(&base, Some(150.0));
         assert_eq!(stamped.backend_options, Some(serde_json::json!("opaque")));
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn route_owned_backend_options_are_not_caller_tuning() {
+        let stock = OcrConfig::default();
+        assert!(!stock.has_tuning_backend_options());
+        let hinted = OcrConfig {
+            backend_options: Some(serde_json::json!({
+                "use_cache": false,
+                "page_number": 2,
+                "source_dpi": 150.0,
+                "page_rotation_degrees": 90,
+                "known_full_page_scan": true,
+                "automatic_segmentation_retry": true,
+            })),
+            ..stock.clone()
+        };
+        assert!(
+            !hinted.has_tuning_backend_options(),
+            "route-owned hints must not look like caller tuning"
+        );
+        let tuned = OcrConfig {
+            backend_options: Some(serde_json::json!({ "use_cache": false, "mode": "fast" })),
+            ..stock
+        };
+        assert!(tuned.has_tuning_backend_options());
     }
 
     #[test]

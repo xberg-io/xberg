@@ -919,7 +919,7 @@ fn save_state_shares_the_clip_until_the_new_level_narrows_it() {
     use tiny_skia::{FillRule, PathBuilder, Pixmap, Rect, Transform};
 
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
-    let excluded = HashSet::new();
+    let excluded = crate::optional_content::ExcludedLayers::new();
     let mut st = OpLoopState::new(GraphicsStateStack::new(), &excluded, None);
     let pixmap = Pixmap::new(64, 64).expect("pixmap");
     let rect_clip = |left: f32| {

@@ -13,6 +13,7 @@ use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::revisions::{DiffLine, DocumentRevision, RevisionAnchor, RevisionDelta, RevisionKind};
 use crate::types::uri::{ExtractedUri, UriKind};
+use crate::utils::xml_utils::read_package_xml;
 use ahash::AHashMap;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -436,15 +437,15 @@ pub(crate) fn pre_extract_formulas<R: std::io::Read + std::io::Seek>(
         if !name.ends_with("/content.xml") || name == "content.xml" {
             continue;
         }
-        if let Ok(file) = archive.by_name(name) {
-            let mut xml = String::new();
-            if file.take(MAX_ODT_MEMBER_SIZE).read_to_string(&mut xml).is_ok() && xml.contains("math") {
-                let text = crate::extraction::mathml::convert_mathml_str_to_latex(&xml, budget)?;
-                if !text.is_empty() {
-                    let dir = name.trim_end_matches("/content.xml");
-                    formulas.insert(dir.to_string(), text.clone());
-                    formulas.insert(format!("{}/", dir), text);
-                }
+        if let Ok(file) = archive.by_name(name)
+            && let Ok(xml) = read_package_xml(file.take(MAX_ODT_MEMBER_SIZE))
+            && xml.contains("math")
+        {
+            let text = crate::extraction::mathml::convert_mathml_str_to_latex(&xml, budget)?;
+            if !text.is_empty() {
+                let dir = name.trim_end_matches("/content.xml");
+                formulas.insert(dir.to_string(), text.clone());
+                formulas.insert(format!("{}/", dir), text);
             }
         }
     }
@@ -744,14 +745,11 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     let image_data = pre_extract_images(archive, load_image_data)?;
     let formula_data = pre_extract_formulas(archive, budget)?;
 
-    let mut xml_content = String::new();
-
-    match archive.by_name("content.xml") {
+    let xml_content = match archive.by_name("content.xml") {
         Ok(file) => {
             use std::io::Read;
-            file.take(MAX_ODT_MEMBER_SIZE)
-                .read_to_string(&mut xml_content)
-                .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read content.xml: {}", e)))?;
+            read_package_xml(file.take(MAX_ODT_MEMBER_SIZE))
+                .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read content.xml: {}", e)))?
         }
         Err(_) => {
             // A ZIP without content.xml is not an ODF document at all (#112):
@@ -762,7 +760,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
                 "ODT archive is missing content.xml; this is not a valid OpenDocument Text file",
             ));
         }
-    }
+    };
 
     let doc = Document::parse(&xml_content)
         .map_err(|e| crate::error::XbergError::parsing(format!("Failed to parse content.xml: {}", e)))?;
@@ -830,14 +828,9 @@ fn ensure_content_is_not_encrypted<R: std::io::Read + std::io::Seek>(
     let Ok(file) = archive.by_name("META-INF/manifest.xml") else {
         return Ok(());
     };
-    let mut manifest_xml = String::new();
-    if file
-        .take(MAX_ODT_MEMBER_SIZE)
-        .read_to_string(&mut manifest_xml)
-        .is_err()
-    {
+    let Ok(manifest_xml) = read_package_xml(file.take(MAX_ODT_MEMBER_SIZE)) else {
         return Ok(());
-    }
+    };
     let Ok(manifest) = Document::parse(&manifest_xml) else {
         return Ok(());
     };
@@ -1323,9 +1316,8 @@ fn read_styles_xml<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchi
     let Ok(file) = archive.by_name("styles.xml") else {
         return StylesXml::Missing;
     };
-    let mut styles_xml = String::new();
-    match file.take(MAX_ODT_MEMBER_SIZE).read_to_string(&mut styles_xml) {
-        Ok(_) => StylesXml::Text(styles_xml),
+    match read_package_xml(file.take(MAX_ODT_MEMBER_SIZE)) {
+        Ok(styles_xml) => StylesXml::Text(styles_xml),
         Err(_) => StylesXml::Unreadable,
     }
 }

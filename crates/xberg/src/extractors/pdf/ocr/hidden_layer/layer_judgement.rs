@@ -15,6 +15,10 @@ const MIN_JUDGED_LAYER_WORDS: usize = 20;
 /// transcript of the picture and not a text of its own. ~keep
 const MIN_TRANSCRIPT_ALIGNMENT: f64 = 0.4;
 
+/// The share of the read's words that a displaced or re-set invisible layer must hold for it to be a
+/// transcript of the picture rather than a short label laid over it. ~keep
+const MIN_PAGE_SIZED_LAYER_SHARE_PERCENT: usize = 50;
+
 /// A word lowercased with its leading and trailing punctuation removed. Digits stay.
 fn normalized(word: &str) -> String {
     word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()
@@ -65,6 +69,17 @@ pub(in crate::extractors::pdf::ocr) fn ocr_supersedes_disjoint_layer(native: &st
 /// does. An unknown share (the read has no placed words) is no proof, so the layer stays.
 pub(in crate::extractors::pdf::ocr) fn layer_is_transcript_of_picture(aligned_share: Option<f64>) -> bool {
     aligned_share.is_some_and(|share| share >= MIN_TRANSCRIPT_ALIGNMENT)
+}
+
+/// Whether an invisible layer holds at least half as many words as the picture's read. A junk layer that
+/// stands in for the page's text is comparable in length to the read even when its lines are displaced
+/// or its words have other widths, while a short label laid over a picture holds far fewer words.
+/// Unknown word counts and an empty read are no proof, so the layer stays.
+pub(in crate::extractors::pdf::ocr) fn layer_is_page_sized(native: &str, read: &str) -> bool {
+    let (Some(native), Some(read)) = (normalized_words(native), normalized_words(read)) else {
+        return false;
+    };
+    !read.is_empty() && native.len() * 100 >= read.len() * MIN_PAGE_SIZED_LAYER_SHARE_PERCENT
 }
 
 /// Whether a page's calibrated OCR score alone clears the default `min_ocr_mean_confidence`.

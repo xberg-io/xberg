@@ -92,6 +92,7 @@ fn png_encode_borrows_rgb8_pixels_and_admits_exactly_what_the_clone_admits() {
     }
 }
 
+#[cfg(feature = "ocr")]
 #[test]
 fn raster_page_pixels_are_not_counted_as_encoded_bytes_while_a_stored_png_is() {
     let raster = PageSource::from_rgb8(vec![0; 8 * 16 * 3], 8, 16).unwrap();

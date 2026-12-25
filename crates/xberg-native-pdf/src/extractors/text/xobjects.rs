@@ -291,7 +291,12 @@ impl<'doc> TextExtractor<'doc> {
             self.skip_nonpainting_text || !self.excluded_layers.is_empty() || !self.excluded_inks.is_empty();
         // Cached spans carry no hold identity. A placed scope or a character
         // verdict pass must walk the form to preserve its groups. ~keep
-        let span_cache_open = self.extract_spans && !has_filters && !self.verdict_run && !self.inside_placed_pdf;
+        // Spans drawn under an inherited MCID carry this caller's id and scope. ~keep
+        let span_cache_open = self.extract_spans
+            && !has_filters
+            && !self.verdict_run
+            && !self.inside_placed_pdf
+            && self.current_mcid.is_none();
         if span_cache_open {
             let cached_spans = doc
                 .xobject_spans_cache

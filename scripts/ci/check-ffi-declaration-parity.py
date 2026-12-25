@@ -113,6 +113,7 @@ KNOWN_BROKEN = {
         # The polygon writer returns int32_t; XbergRs.java:47 narrows it with `(int)(long)`
         # exactly as the entries above do. ~keep
         "xberg_append_polygon_annotation": _INT32_AS_LONG,
+        "xberg_append_polygon_annotations": _INT32_AS_LONG,
         **dict.fromkeys(_PLUGIN_REGISTRY_INT32, _INT32_AS_LONG),
         **dict.fromkeys(
             (
@@ -413,10 +414,14 @@ def check_surface(
             if name in waivers:
                 stale.append(name)
             continue
-        if name in waivers:
-            waived.extend(f"[{surface}] {problem}  [waived: {waivers[name]}]" for problem in problems)
-        else:
-            failures.extend(f"[{surface}] {problem}" for problem in problems)
+        # A waiver covers one defect only: a 32-bit header return declared JAVA_LONG. ~keep
+        header_return = header_functions[name][0]
+        widened_return = f"{name}: return -- header `{header_return}` vs {surface} `JAVA_LONG`"
+        for problem in problems:
+            if name in waivers and problem == widened_return and width_class(header_return, typedefs) == 32:
+                waived.append(f"[{surface}] {problem}  [waived: {waivers[name]}]")
+            else:
+                failures.append(f"[{surface}] {problem}")
 
     if stale:
         print(f"[{surface}] FATAL: waivers no longer reproduce and must be removed:")

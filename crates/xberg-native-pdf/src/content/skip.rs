@@ -57,6 +57,9 @@ pub(super) struct StringEnds<'a> {
     /// Each `<<` that a scan found never to close, with the first string of that scan that never closes.
     unclosed_dicts: BTreeMap<usize, Option<usize>>,
     no_gt_from: Option<usize>,
+    /// The last search for a `>` that found one, with the byte it starts at: no `>` lies between the two, so
+    /// a later hex string whose search starts in that range finds the same `>` without reading it again.
+    gt_after: Option<(usize, usize)>,
     recovery_scanned: usize,
     stop_lines: StopLines,
 }
@@ -71,6 +74,7 @@ impl<'a> StringEnds<'a> {
             unclosed: None,
             unclosed_dicts: BTreeMap::new(),
             no_gt_from: None,
+            gt_after: None,
             recovery_scanned: 0,
             stop_lines: StopLines::default(),
         }
@@ -142,12 +146,20 @@ impl<'a> StringEnds<'a> {
     /// The index after the first `>` that follows the `<` at `data[open]`, or `None` when the data ends first.
     /// The first failure records that no `>` is left from there on, so a later question costs nothing.
     fn closing_hex_end(&mut self, open: usize) -> Option<usize> {
-        if self.no_gt_from.is_some_and(|from| open + 1 >= from) {
+        let from = open + 1;
+        if let Some((searched_from, gt)) = self.gt_after
+            && from >= searched_from
+            && from <= gt
+        {
+            return Some(gt + 1);
+        }
+        if self.no_gt_from.is_some_and(|no_gt_from| from >= no_gt_from) {
             return None;
         }
         let end = closing_hex_end(self.data, open);
-        if end.is_none() {
-            self.no_gt_from = Some(open + 1);
+        match end {
+            Some(end) => self.gt_after = Some((from, end - 1)),
+            None => self.no_gt_from = Some(from),
         }
         end
     }
@@ -328,6 +340,13 @@ impl<'a> StringEnds<'a> {
     pub(super) fn hex_string_end_in(&mut self, suffix: &[u8], open: usize) -> StringEnd {
         let base = self.offset_of(suffix);
         shifted_back(self.hex_string_end(base + open), base)
+    }
+
+    /// The index after the first `>` that follows the `<` at `data[open]`, or `None` when the data ends first,
+    /// without the stop-line recovery of [`Self::hex_string_end`]. The paths-only scanner skips a hex string by
+    /// its raw `>` as it always has, and shares the `>` record so a run of broken hex strings scans once.
+    pub(super) fn raw_hex_string_end(&mut self, open: usize) -> Option<usize> {
+        self.closing_hex_end(open)
     }
 
     /// The length to skip after a parse error at `input[0]`, a tail of the data of this stream: to the end of a

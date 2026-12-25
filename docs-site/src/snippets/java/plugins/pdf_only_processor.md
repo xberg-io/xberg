@@ -3,9 +3,8 @@ import io.xberg.ExtractedDocument;
 import io.xberg.ExtractionConfig;
 import io.xberg.IPostProcessor;
 
-// Post-processors observe the extracted document (process() returns void);
-// ExtractedDocument is an immutable record, so this hook can no longer
-// inject new metadata fields the way older PostProcessor implementations could.
+// process() returns the document; ExtractedDocument is an immutable record,
+// so return the input unchanged when there is nothing to replace.
 IPostProcessor pdfOnly = new IPostProcessor() {
     @Override
     public String name() {
@@ -18,11 +17,12 @@ IPostProcessor pdfOnly = new IPostProcessor() {
     }
 
     @Override
-    public void process(ExtractedDocument result, ExtractionConfig config) throws Exception {
+    public ExtractedDocument process(ExtractedDocument result, ExtractionConfig config) throws Exception {
         if (!result.mimeType().equals("application/pdf")) {
-            return;
+            return result;
         }
         // Handle PDF-specific processing here.
+        return result;
     }
 
     @Override

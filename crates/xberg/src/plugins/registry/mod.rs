@@ -25,7 +25,7 @@ pub use renderer::RendererRegistry;
 // ~keep Read only by the redaction engine and the PDF extractor; see
 // `renderer::DOCX_RENDERER_NAME` (GH#1951).
 #[allow(unused_imports)]
-pub(crate) use renderer::{holds_encoded_package, renders_from_markdown};
+pub(crate) use renderer::{holds_encoded_package, renders_from_markdown, renders_structure};
 pub use reranker::RerankerBackendRegistry;
 pub use tokenizer::TokenizerBackendRegistry;
 pub use validator::ValidatorRegistry;

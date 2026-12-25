@@ -23,12 +23,13 @@ class StatefulPlugin implements IPostProcessor {
     }
 
     @Override
-    public void process(ExtractedDocument result, ExtractionConfig config) {
+    public ExtractedDocument process(ExtractedDocument result, ExtractionConfig config) {
         // Increment counter atomically
         callCount.incrementAndGet();
 
         // Update cache (thread-safe)
         cache.put("last_mime", result.mimeType());
+        return result;
     }
 
     @Override

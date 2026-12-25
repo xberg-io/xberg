@@ -146,6 +146,12 @@ impl ParsedExtGState {
     }
 }
 
+/// ISO 32000-1 §11.3.7.2 limits constant opacity to 0..1. tiny-skia rejects anything outside it,
+/// which would leave the paint opaque black. ~keep
+fn clamp_alpha(alpha: f32) -> f32 {
+    alpha.clamp(0.0, 1.0)
+}
+
 /// Parse the fields we need from an `ExtGState` *entry* (the inner dict, not
 /// the resource dict that holds it). Resolves `state_obj` once if it is a
 /// reference.
@@ -169,13 +175,15 @@ pub(crate) fn parse_ext_g_state_inner(state_obj: &Object, doc: &impl ObjectResol
         out.fill_alpha = ca
             .as_real()
             .map(|v| v as f32)
-            .or_else(|| ca.as_integer().map(|v| v as f32));
+            .or_else(|| ca.as_integer().map(|v| v as f32))
+            .map(clamp_alpha);
     }
     if let Some(ca_upper) = read("CA") {
         out.stroke_alpha = ca_upper
             .as_real()
             .map(|v| v as f32)
-            .or_else(|| ca_upper.as_integer().map(|v| v as f32));
+            .or_else(|| ca_upper.as_integer().map(|v| v as f32))
+            .map(clamp_alpha);
     }
     out.dash = read("D").and_then(|d| parse_dash(&d, doc));
     out.font = read("Font").and_then(|font| parse_font(&font, doc));

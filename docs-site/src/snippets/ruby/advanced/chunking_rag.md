@@ -8,7 +8,7 @@ config = Xberg::ExtractionConfig.new(
     embedding: Xberg::EmbeddingConfig.new(
       model: Xberg::EmbeddingModelType.new(
         type: 'preset',
-        name: 'all-mpnet-base-v2'
+        name: 'balanced'
       ),
       normalize: true,
       batch_size: 16

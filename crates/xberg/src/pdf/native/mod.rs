@@ -5,6 +5,7 @@
 //! form field extraction, and font metrics for heading hierarchy detection.
 
 pub(crate) mod annotations;
+pub(crate) mod captions;
 pub(crate) mod forms;
 pub(crate) mod geometry;
 pub(crate) mod hierarchy;

@@ -760,6 +760,7 @@ fn should_read_every_page_as_a_page_by_page_loop_does() {
 #[test]
 fn segment_key_borrowed_comparisons_agree_with_owned_key_equality() {
     let base = SegmentData {
+        vertical_writing: false,
         text: "2".to_owned(),
         x: 100.0,
         y: 700.0,

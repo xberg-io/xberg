@@ -80,7 +80,7 @@ impl PathRasterizer {
         );
 
         let dash = if !gs.dash_pattern.0.is_empty() {
-            tiny_skia::StrokeDash::new(gs.dash_pattern.0.clone(), gs.dash_pattern.1)
+            crate::rendering::stroke_dash(&gs.dash_pattern)
         } else {
             None
         };

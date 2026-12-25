@@ -18,7 +18,7 @@ class MyPlugin implements IPostProcessor {
     }
 
     @Override
-    public void process(ExtractedDocument result, ExtractionConfig config) {
+    public ExtractedDocument process(ExtractedDocument result, ExtractionConfig config) {
         logger.info("Processing " + result.mimeType() +
             " (" + result.content().length() + " bytes)");
 
@@ -27,6 +27,7 @@ class MyPlugin implements IPostProcessor {
         if (result.content().isEmpty()) {
             logger.warning("Processing resulted in empty content");
         }
+        return result;
     }
 
     @Override

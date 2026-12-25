@@ -576,10 +576,767 @@ def json_text(raw: str) -> str:
         return raw
 
 
+# RST markup that the extractor does not print. A directive argument is text unless the directive names or points to
+# something else. Options are metadata unless their value is shown as text. ~keep
+RST_HIDDEN_ARGUMENT_DIRECTIVES = frozenset(
+    {
+        "class",
+        "code",
+        "code-block",
+        "codeauthor",
+        "container",
+        "cssclass",
+        "currentmodule",
+        "default-domain",
+        "default-role",
+        "digraph",
+        "doctest",
+        "graph",
+        "graphviz",
+        "highlight",
+        "highlightlang",
+        "include",
+        "index",
+        "inheritance-diagram",
+        "ipython",
+        "literalinclude",
+        "meta",
+        "module",
+        "moduleauthor",
+        "only",
+        "plot",
+        "program",
+        "productionlist",
+        "py:currentmodule",
+        "py:module",
+        "raw",
+        "role",
+        "rst-class",
+        "sectionauthor",
+        "sourcecode",
+        "tabularcolumns",
+        "testcleanup",
+        "testcode",
+        "testoutput",
+        "testsetup",
+        "title",
+        "toctree",
+    }
+)
+RST_CODE_OPTIONS = frozenset(
+    {
+        "caption",
+        "class",
+        "dedent",
+        "emphasize-lines",
+        "force",
+        "lineno-start",
+        "linenos",
+        "name",
+        "number-lines",
+    }
+)
+RST_DOCTEST_OPTIONS = frozenset(
+    {"hide", "no-trim-doctest-flags", "options", "pyversion", "skipif", "trim-doctest-flags"}
+)
+RST_DIRECTIVE_OPTIONS: dict[str, frozenset[str]] = {
+    "admonition": frozenset({"class", "collapsible", "name"}),
+    "attention": frozenset({"class", "collapsible", "name"}),
+    "caution": frozenset({"class", "collapsible", "name"}),
+    "danger": frozenset({"class", "collapsible", "name"}),
+    "error": frozenset({"class", "collapsible", "name"}),
+    "hint": frozenset({"class", "collapsible", "name"}),
+    "important": frozenset({"class", "collapsible", "name"}),
+    "note": frozenset({"class", "collapsible", "name"}),
+    "seealso": frozenset({"class", "collapsible", "name"}),
+    "tip": frozenset({"class", "collapsible", "name"}),
+    "todo": frozenset({"class", "collapsible", "name"}),
+    "warning": frozenset({"class", "collapsible", "name"}),
+    "compound": frozenset({"class", "name"}),
+    "line-block": frozenset({"class", "name"}),
+    "parsed-literal": frozenset({"class", "name"}),
+    "topic": frozenset({"class", "name"}),
+    "rubric": frozenset({"class", "heading-level", "name"}),
+    "sidebar": frozenset({"class", "name", "subtitle"}),
+    "hlist": frozenset({"columns"}),
+    "glossary": frozenset({"sorted"}),
+    "table": frozenset({"align", "class", "name", "width", "widths"}),
+    "csv-table": frozenset(
+        {
+            "align",
+            "class",
+            "delim",
+            "encoding",
+            "escape",
+            "file",
+            "header",
+            "header-rows",
+            "keepspace",
+            "name",
+            "quote",
+            "stub-columns",
+            "url",
+            "width",
+            "widths",
+        }
+    ),
+    "list-table": frozenset({"align", "class", "header-rows", "name", "stub-columns", "width", "widths"}),
+    "contents": frozenset({"backlinks", "class", "depth", "local"}),
+    "autosummary": frozenset({"caption", "class", "nosignatures", "recursive", "signatures", "template", "toctree"}),
+    "code": RST_CODE_OPTIONS,
+    "code-block": RST_CODE_OPTIONS,
+    "sourcecode": RST_CODE_OPTIONS,
+    "literalinclude": frozenset(
+        {
+            "append",
+            "caption",
+            "class",
+            "dedent",
+            "diff",
+            "emphasize-lines",
+            "encoding",
+            "end-at",
+            "end-before",
+            "force",
+            "language",
+            "lineno-match",
+            "lineno-start",
+            "linenos",
+            "lines",
+            "name",
+            "prepend",
+            "pyobject",
+            "start-after",
+            "start-at",
+            "tab-width",
+        }
+    ),
+    "toctree": frozenset(
+        {
+            "caption",
+            "class",
+            "glob",
+            "hidden",
+            "includehidden",
+            "maxdepth",
+            "name",
+            "numbered",
+            "reversed",
+            "titlesonly",
+        }
+    ),
+    "digraph": frozenset({"align", "alt", "caption", "class", "graphviz_dot", "layout", "name"}),
+    "graph": frozenset({"align", "alt", "caption", "class", "graphviz_dot", "layout", "name"}),
+    "graphviz": frozenset({"align", "alt", "caption", "class", "graphviz_dot", "layout", "name"}),
+    "inheritance-diagram": frozenset({"caption", "include-subclasses", "parts", "private-bases", "top-classes"}),
+    "plot": frozenset(
+        {
+            "align",
+            "alt",
+            "caption",
+            "class",
+            "code-caption",
+            "context",
+            "filename-prefix",
+            "format",
+            "height",
+            "include-source",
+            "nofigs",
+            "scale",
+            "show-source-link",
+            "width",
+        }
+    ),
+    "ipython": frozenset({"doctest", "okexcept", "okwarning", "python", "suppress", "verbatim"}),
+    "doctest": RST_DOCTEST_OPTIONS,
+    "testcleanup": RST_DOCTEST_OPTIONS,
+    "testcode": RST_DOCTEST_OPTIONS,
+    "testoutput": RST_DOCTEST_OPTIONS,
+    "testsetup": RST_DOCTEST_OPTIONS,
+    "container": frozenset({"name"}),
+    "index": frozenset({"name"}),
+    "raw": frozenset({"class", "encoding", "file", "url"}),
+    "module": frozenset(
+        {
+            "deprecated",
+            "no-contents-entry",
+            "no-index",
+            "no-index-entry",
+            "no-typesetting",
+            "nocontentsentry",
+            "noindex",
+            "platform",
+            "synopsis",
+        }
+    ),
+    "py:module": frozenset(
+        {
+            "deprecated",
+            "no-contents-entry",
+            "no-index",
+            "no-index-entry",
+            "no-typesetting",
+            "nocontentsentry",
+            "noindex",
+            "platform",
+            "synopsis",
+        }
+    ),
+    "class": frozenset(),
+    "codeauthor": frozenset(),
+    "cssclass": frozenset(),
+    "currentmodule": frozenset(),
+    "default-domain": frozenset(),
+    "default-role": frozenset(),
+    "highlightlang": frozenset(),
+    "meta": frozenset(),
+    "moduleauthor": frozenset(),
+    "only": frozenset(),
+    "productionlist": frozenset(),
+    "program": frozenset(),
+    "py:currentmodule": frozenset(),
+    "role": frozenset(),
+    "rst-class": frozenset(),
+    "sectionauthor": frozenset(),
+    "tabularcolumns": frozenset(),
+    "title": frozenset(),
+    "image": frozenset({"align", "alt", "class", "height", "name", "scale", "target", "width"}),
+    "figure": frozenset(
+        {"align", "alt", "class", "figclass", "figwidth", "height", "name", "scale", "target", "width"}
+    ),
+    "math": frozenset({"label", "nowrap"}),
+    "include": frozenset(),
+    "highlight": frozenset(),
+}
+RST_VERBATIM_DIRECTIVES = frozenset(
+    {
+        "code",
+        "code-block",
+        "doctest",
+        "line-block",
+        "literalinclude",
+        "math",
+        "parsed-literal",
+        "raw",
+        "sourcecode",
+        "testcleanup",
+        "testcode",
+        "testoutput",
+        "testsetup",
+    }
+)
+RST_BODY_ON_DIRECTIVE_LINE = frozenset(
+    {
+        "attention",
+        "caution",
+        "compound",
+        "danger",
+        "epigraph",
+        "error",
+        "footer",
+        "header",
+        "highlights",
+        "hint",
+        "important",
+        "line-block",
+        "note",
+        "pull-quote",
+        "seealso",
+        "tip",
+        "todo",
+        "warning",
+    }
+)
+RST_ADMONITIONS = frozenset({"caution", "hint", "important", "note", "tip", "warning"})
+RST_ADORNMENT = frozenset("=-~`'\"^_*+#<>:.\t ")
+RST_OPTION = re.compile(r"^\s+:([A-Za-z0-9_-]+):(?:\s+(.*))?$")
+RST_DIRECTIVE = re.compile(r"^\.\.\s+([A-Za-z0-9][A-Za-z0-9_:+-]*)\s*::(?:\s*(.*))?$")
+RST_TARGET = re.compile(r"^\.\.\s+_(?:`([^`]+)`|([^:\s][^:]*?))\s*:")
+RST_SUBSTITUTION = re.compile(r"^\.\.\s+\|([^|]+)\|\s+replace::\s*(.*)$")
+RST_LABEL = re.compile(r"^\.\.\s+\[([^\]]+)\](.*)$")
+RST_LIST_MARKER = re.compile(
+    r"^(?:[*+\-\u2022\u2023\u2043]|\d+[.)]|#\.|[A-Za-z][.)]|\(\d+\)|\([A-Za-z]\)|\([ivxlcdmIVXLCD]+\)|\(#\))\s+"
+)
+RST_SIMPLE_REFERENCE = re.compile(r"(?<![\w])([A-Za-z0-9](?:[A-Za-z0-9]|[._:+-](?=[A-Za-z0-9]))*)_(?![\w])")
+
+
+def rst_column(line: str) -> int:
+    """The column of the first character of `line` that is not white space, with tabs of eight columns."""
+    column = 0
+    for char in line:
+        if char == " ":
+            column += 1
+        elif char == "\t":
+            column = (column // 8 + 1) * 8
+        else:
+            break
+    return column
+
+
+def rst_punctuation_line(line: str) -> bool:
+    """A line of punctuation, such as a section underline, a transition or a table border; no word of a reading."""
+    return all(char in RST_ADORNMENT for char in line) and not any(char.isalnum() for char in line)
+
+
+def rst_block_end(lines: list[str], index: int, indent: int) -> int:
+    """The first line after an explicit markup block that has text and is not indented deeper."""
+    for next_index in range(index + 1, len(lines)):
+        if lines[next_index].strip() and rst_column(lines[next_index]) <= indent:
+            return next_index
+    return len(lines)
+
+
+def rst_item_content(line: str) -> tuple[str, bool]:
+    """The text of a list item without its markers, and whether a marker was removed."""
+    text = line.strip()
+    found = False
+    while match := RST_LIST_MARKER.match(text):
+        found = True
+        text = text[match.end() :].lstrip()
+    return text, found
+
+
+def rst_definitions(lines: list[str]) -> tuple[set[str], dict[str, str]]:
+    """The link target names and the `replace::` substitution texts of an RST source."""
+    targets: set[str] = set()
+    substitutions: dict[str, str] = {}
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith(".. "):
+            continue
+        target = RST_TARGET.match(stripped)
+        if target:
+            name = target.group(1) or target.group(2) or ""
+            if name.strip():
+                targets.add(rst_normalize(name))
+            continue
+        substitution = RST_SUBSTITUTION.match(stripped)
+        if not substitution:
+            continue
+        name = rst_normalize(substitution.group(1))
+        parts = [substitution.group(2).strip()] if substitution.group(2).strip() else []
+        indent = rst_column(line)
+        for next_line in lines[index + 1 :]:
+            if not next_line.strip() or rst_column(next_line) <= indent:
+                break
+            parts.append(next_line.strip())
+        substitutions[name] = " ".join(parts)
+    return targets, substitutions
+
+
+def rst_normalize(name: str) -> str:
+    """A reference name as docutils compares it: white space collapsed and case folded."""
+    return " ".join(name.split()).lower()
+
+
+def rst_inline(text: str, targets: set[str], substitutions: dict[str, str]) -> str:
+    """The text of an RST paragraph with its inline markup removed, keeping the words a reader sees."""
+    # A role name is markup; its content is text (an equation for `:math:`).
+    text = re.sub(r":([A-Za-z][A-Za-z0-9_+:.-]*):`([^`]*)`", r"\2", text)
+    # An explicit link shows its text, not the address in angle brackets.
+    text = re.sub(r"`([^`<]*?)\s*<[^<>]*>`_{0,2}", r"\1", text)
+    # A named link or interpreted text shows only its content.
+    text = re.sub(r"``([^`]*)``", r"\1", text)
+    text = re.sub(r"`([^`]*)`_{0,2}", r"\1", text)
+    if substitutions:
+
+        def replace(match: re.Match[str]) -> str:
+            name = rst_normalize(match.group(1))
+            replacement = substitutions.get(name)
+            return rst_inline(replacement, targets, {}) if replacement is not None else match.group(0)
+
+        text = re.sub(r"\|([^|]+)\|_{0,2}", replace, text)
+    # Plain output keeps every footnote or citation label and drops the trailing underscore.
+    text = re.sub(r"\[([^\]]+)\]_+", r"[\1]", text)
+    if targets:
+
+        def replace_reference(match: re.Match[str]) -> str:
+            name = match.group(1)
+            return name if rst_normalize(name) in targets else match.group(0)
+
+        text = RST_SIMPLE_REFERENCE.sub(replace_reference, text)
+    return text
+
+
+def rst_table_separator(line: str) -> bool:
+    """Whether `line` is a simple-table separator line, as the extractor detects one."""
+    trimmed = line.strip()
+    return len(trimmed) >= 3 and "=" in trimmed and all(char in "= " for char in trimmed)
+
+
+def rst_table_columns(separator: str) -> list[tuple[int, int]]:
+    """The display-column start and end of each run of `=` in a table border."""
+    columns: list[tuple[int, int]] = []
+    index = 0
+    while index < len(separator):
+        if separator[index] != "=":
+            index += 1
+            continue
+        start = index
+        while index < len(separator) and separator[index] == "=":
+            index += 1
+        columns.append((start, index))
+    return columns
+
+
+def rst_char_width(char: str) -> int:
+    """The display columns that `char` takes, as the extractor measures a table row."""
+    if unicodedata.category(char) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
+def rst_fits_columns(line: str, columns: list[tuple[int, int]]) -> bool:
+    """Whether `line` has only white space outside the table columns; the last column is unbounded."""
+    at = 0
+    for char in line:
+        if not char.isspace() and at < columns[-1][0] and not any(start <= at < end for start, end in columns):
+            return False
+        at += rst_char_width(char)
+    return True
+
+
+def rst_is_comment(trimmed: str) -> bool:
+    """Whether `trimmed` starts a comment: `..` with no directive, target, substitution or label."""
+    if not trimmed.startswith(".."):
+        return False
+    rest = trimmed[2:]
+    if not rest:
+        return True
+    if not rest.startswith(" "):
+        return False
+    return not any(pattern.match(trimmed) for pattern in (RST_DIRECTIVE, RST_TARGET, RST_SUBSTITUTION, RST_LABEL))
+
+
+def rst_is_dotted_row(lines: list[str], row: int, gap: range) -> bool:
+    """Whether `lines[row]` is a table row whose first cell is two dots, not a comment."""
+    if lines[row].strip() == "..":
+        next_line = lines[row + 1] if row + 1 < len(lines) else ""
+        return bool(next_line.strip()) and rst_column(next_line) >= gap.stop
+    cells = lines[row][gap.start : gap.stop]
+    return all(char.isspace() for char in cells) and any(not char.isspace() for char in lines[row][gap.start :])
+
+
+def rst_is_list_item(trimmed: str) -> bool:
+    """Whether `trimmed` starts a list item marker, as the extractor reads one."""
+    text = trimmed.lstrip()
+    if text.startswith(("* ", "+ ", "- ", "*\t", "+\t", "-\t", "#. ", "#.\t", "(#) ", "(#)\t")):
+        return True
+    if text.startswith("(") and 1 < (close := text.find(")")) < 6:
+        inner, after = text[1:close], text[close + 1 :]
+        if after[:1] in {" ", "\t"} and (inner == "#" or inner.isalnum()):
+            return True
+    spaces = [pos for pos in (text.find(" "), text.find("\t")) if pos >= 0]
+    space = min(spaces) if spaces else -1
+    if 0 < space < 6:
+        prefix = text[:space]
+        if prefix.endswith((".", ")")):
+            body = prefix[:-1]
+            if all(char in "0123456789" for char in body):
+                return True
+            if body.isascii() and body.isalpha() and len(body) <= 3:
+                return True
+    return False
+
+
+def rst_opens_literal_block(trimmed: str) -> bool:
+    """Whether `trimmed` ends in `::` and opens a literal block."""
+    if not trimmed.endswith("::") or trimmed.startswith(".."):
+        return False
+    content = trimmed
+    if rst_is_list_item(trimmed):
+        for marker in ("* ", "*\t", "+ ", "+\t", "- ", "-\t", "#. ", "#.\t", "(#) ", "(#)\t"):
+            if trimmed.startswith(marker):
+                content = trimmed[len(marker) :].lstrip()
+                break
+        else:
+            spaces = [pos for pos in (trimmed.find(" "), trimmed.find("\t")) if pos >= 0]
+            content = trimmed[(min(spaces) if spaces else 0) + 1 :].lstrip()
+    elif trimmed.startswith(":") and ":" in trimmed[1:]:
+        name, value = trimmed[1:].split(":", 1)
+        if name:
+            content = value.lstrip()
+    if content.startswith(".. "):
+        directive = RST_DIRECTIVE.match(content)
+        if not directive:
+            return False
+        argument = (directive.group(2) or "").strip()
+        return directive.group(1).lower() in RST_BODY_ON_DIRECTIVE_LINE and bool(argument) and argument.endswith("::")
+    return True
+
+
+def rst_section_underline(trimmed: str) -> bool:
+    """Whether `trimmed` is an RST section underline rather than a table row."""
+    if len(trimmed) < 3:
+        return False
+    first = trimmed[0]
+    is_adornment = first in '=-~+^"`#*' or (first == ":" and len(trimmed) >= 4)
+    return is_adornment and all(char == first for char in trimmed)
+
+
+def rst_closes_below_blank_lines(lines: list[str], top: int, blank: int, closer: int) -> bool:
+    """Whether `lines[closer]` closes the simple table at `lines[top]` across the blank line `blank`."""
+    if (
+        lines[closer].rstrip() != lines[top].rstrip()
+        or rst_column(lines[closer]) != rst_column(lines[top])
+        or (closer + 1 < len(lines) and bool(lines[closer + 1].strip()))
+    ):
+        return False
+    columns = rst_table_columns(lines[top].rstrip())
+    gap = range(columns[0][1], columns[1][0])
+    for row in range(blank, closer):
+        trimmed = lines[row].strip()
+        if (
+            (rst_is_comment(trimmed) and not rst_is_dotted_row(lines, row, gap))
+            or not rst_fits_columns(lines[row], columns)
+            or rst_is_list_item(trimmed)
+            or rst_opens_literal_block(trimmed)
+            or trimmed.startswith("::")
+            or rst_section_underline(trimmed)
+        ):
+            return False
+    return True
+
+
+def rst_table_rows(lines: list[str]) -> set[int]:
+    """The row indices of simple RST tables, through internal header borders to the closing border."""
+    rows: set[int] = set()
+    index = 0
+    while index < len(lines):
+        top = lines[index].strip()
+        groups = top.split()
+        is_border = len(groups) > 1 and all(group and set(group) == {"="} for group in groups)
+        if not is_border:
+            index += 1
+            continue
+        indent = rst_column(lines[index])
+        cursor = index + 1
+        while cursor < len(lines):
+            if not lines[cursor].strip():
+                closer = next(
+                    (at for at in range(cursor + 1, len(lines)) if rst_table_separator(lines[at])),
+                    None,
+                )
+                if closer is not None and rst_closes_below_blank_lines(lines, index, cursor, closer):
+                    rows.update(at for at in range(cursor, closer + 1) if lines[at].strip())
+                    cursor = closer + 1
+                break
+            rows.add(cursor)
+            if rst_column(lines[cursor]) == indent and lines[cursor].strip() == top:
+                next_line = lines[cursor + 1] if cursor + 1 < len(lines) else ""
+                if not next_line.strip():
+                    cursor += 1
+                    break
+            cursor += 1
+        index = cursor
+    return rows
+
+
+# The extractor branches that read every leading option line of a directive and drop its value unless the branch
+# prints it: image/figure/list-table/csv-table use `parse_image_options`, and math reads its option block itself. ~keep
+RST_ALL_OPTION_DIRECTIVES = frozenset({"image", "figure", "list-table", "csv-table", "math"})
+
+
+def rst_directive_options(
+    body: list[str], name: str, targets: set[str], substitutions: dict[str, str]
+) -> tuple[list[str], int, bool]:
+    """The values of the options that show text, the first line that is no option, and whether `:alt:` is present."""
+    accepted = RST_DIRECTIVE_OPTIONS.get(name)
+    consumes_all = name in RST_ALL_OPTION_DIRECTIVES
+    out: list[str] = []
+    alt_present = False
+    index = 0
+    while index < len(body) and body[index].strip():
+        line = body[index]
+        option = RST_OPTION.match(line)
+        if option is None:
+            break
+        option_name = option.group(1).lower()
+        if not consumes_all and (accepted is None or option_name not in accepted):
+            break
+        if name in {"image", "figure"} and option_name == "alt":
+            alt_present = True
+        value = option.group(2) or ""
+        values = [value.strip()] if value.strip() else []
+        option_indent = rst_column(line)
+        index += 1
+        while (
+            index < len(body)
+            and body[index].strip()
+            and rst_column(body[index]) > option_indent
+            and not RST_OPTION.match(body[index])
+        ):
+            values.append(body[index].strip())
+            index += 1
+        if name in {"image", "figure"}:
+            shows_text = option_name == "alt"
+        elif name == "csv-table":
+            shows_text = option_name == "header"
+        elif name in {"list-table", "math"}:
+            shows_text = False
+        else:
+            shows_text = option_name in {"caption", "subtitle"}
+        if shows_text and values:
+            out.append(rst_inline(" ".join(values), targets, substitutions))
+    return out, index, alt_present
+
+
+def rst_directive(
+    lines: list[str],
+    index: int,
+    *,
+    indent: int,
+    content: str,
+    targets: set[str],
+    substitutions: dict[str, str],
+) -> tuple[int, list[str]]:
+    """Read the explicit markup at `index`: a directive, comment, target, substitution or label definition."""
+    directive = RST_DIRECTIVE.match(content)
+    if directive:
+        name = directive.group(1).lower()
+        argument = (directive.group(2) or "").strip()
+        end = rst_block_end(lines, index, indent)
+        body = lines[index + 1 : end]
+        option_lines, body_index, alt_present = rst_directive_options(body, name, targets, substitutions)
+        out: list[str] = [name] if name in RST_ADMONITIONS else []
+        if (
+            name not in RST_HIDDEN_ARGUMENT_DIRECTIVES
+            and argument
+            and not (name in {"image", "figure"} and alt_present)
+        ):
+            visible = rst_inline(argument, targets, substitutions)
+            if visible.strip():
+                out.append(visible)
+        out.extend(option_lines)
+        remainder = body[body_index:]
+        if remainder:
+            literal_body = name in RST_VERBATIM_DIRECTIVES or (
+                name in RST_BODY_ON_DIRECTIVE_LINE and argument.endswith("::")
+            )
+            if literal_body:
+                out.extend(line for line in remainder if line.strip())
+            else:
+                out.extend(rst_lines(remainder, targets, substitutions))
+        return end, out
+    if content == "..":
+        next_is_blank = index + 1 >= len(lines) or not lines[index + 1].strip()
+        return (index + 1 if next_is_blank else rst_block_end(lines, index, indent)), []
+    target = RST_TARGET.match(content)
+    if target:
+        cursor = index + 1
+        while cursor < len(lines) and lines[cursor].strip() and rst_column(lines[cursor]) > indent:
+            cursor += 1
+        # Plain output shows a target with an address as its source line; a target without one stays hidden.
+        shown = [content] if content[target.end() :].strip() else []
+        return cursor, shown
+    if RST_SUBSTITUTION.match(content):
+        return rst_block_end(lines, index, indent), []
+    label = RST_LABEL.match(content)
+    if label:
+        name = label.group(1)
+        prefix = "" if name.startswith(("#", "*")) else f"[{name}] "
+        shown = rst_inline(f"{prefix}{label.group(2).strip()}".strip(), targets, substitutions)
+        return index + 1, [shown]
+    return rst_block_end(lines, index, indent), []
+
+
+def rst_paragraph(
+    lines: list[str],
+    index: int,
+    *,
+    table_rows: set[int],
+    content: str,
+    trimmed: str,
+    indent: int,
+    is_item: bool,
+    targets: set[str],
+    substitutions: dict[str, str],
+) -> tuple[int, list[str], int | None]:
+    """Read a paragraph, table row or literal introduction, joining its lines so inline markup crosses line ends."""
+    if index in table_rows or content.endswith("::"):
+        raw_content = content
+        stripped = rst_inline(content, targets, substitutions)
+        literal_indent = None
+        if raw_content.endswith("::") and not raw_content.startswith(".. "):
+            literal_indent = indent if not is_item else indent + len(trimmed) - len(raw_content)
+        return index + 1, ([stripped] if stripped.strip() else []), literal_indent
+    block = [content]
+    cursor = index + 1
+    while cursor < len(lines) and cursor not in table_rows:
+        next_trimmed = lines[cursor].strip()
+        if not next_trimmed or next_trimmed.startswith(".. ") or next_trimmed == "..":
+            break
+        if rst_punctuation_line(next_trimmed):
+            break
+        _, next_is_item = rst_item_content(next_trimmed)
+        if next_is_item:
+            break
+        block.append(next_trimmed)
+        cursor += 1
+    stripped = rst_inline("\n".join(block), targets, substitutions)
+    return cursor, ([stripped] if stripped.strip() else []), None
+
+
+def rst_lines(lines: list[str], targets: set[str], substitutions: dict[str, str]) -> list[str]:
+    """The printed lines of an RST source, without its markup, comments or directive options."""
+    out: list[str] = []
+    table_rows = rst_table_rows(lines)
+    literal_indent: int | None = None
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        trimmed = line.strip()
+        indent = rst_column(line)
+        if literal_indent is not None:
+            if not trimmed:
+                index += 1
+                continue
+            if indent > literal_indent:
+                out.append(line)
+                index += 1
+                continue
+            literal_indent = None
+        if not trimmed:
+            index += 1
+            continue
+        content, is_item = rst_item_content(trimmed)
+        if index not in table_rows and (content == ".." or content.startswith(".. ")):
+            index, explicit = rst_directive(
+                lines, index, indent=indent, content=content, targets=targets, substitutions=substitutions
+            )
+            out.extend(explicit)
+            continue
+        if rst_punctuation_line(content):
+            index += 1
+            continue
+        index, added, literal = rst_paragraph(
+            lines,
+            index,
+            table_rows=table_rows,
+            content=content,
+            trimmed=trimmed,
+            indent=indent,
+            is_item=is_item,
+            targets=targets,
+            substitutions=substitutions,
+        )
+        out.extend(added)
+        if literal is not None:
+            literal_indent = literal
+    return out
+
+
+def rst_text(source: str) -> str:
+    """The text of an RST source, with its markup parsed and the words that its extractor prints kept."""
+    lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    targets, substitutions = rst_definitions(lines)
+    return "\n".join(rst_lines(lines, targets, substitutions))
+
+
 # A text format that writes a character as an escape is read through its decoder, so the reading holds the character
 # that an extractor prints. Markup is read through a parser, so the reading holds what the extractor prints of it and no
 # other word of a tag. A format with no decoder is read as it is. ~keep
-SOURCE_DECODERS = {"html": html_text, "htm": html_text, "xml": xml_text, "json": json_text}
+SOURCE_DECODERS = {"html": html_text, "htm": html_text, "rst": rst_text, "xml": xml_text, "json": json_text}
 SOURCE_ENCODINGS = {"html": page_encoding, "htm": page_encoding, "xml": xml_encoding}
 
 

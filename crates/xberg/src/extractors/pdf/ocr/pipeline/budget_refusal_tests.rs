@@ -187,13 +187,13 @@ fn retry_causes_are_capped_and_keep_the_typed_source() {
         source: Some(Box::new(std::io::Error::other("render refused"))),
     };
     let causes: Vec<String> = (0..5)
-        .map(|i| format!("image {i}: exceeds a configured size limit"))
+        .map(|i| format!("image {i}: exceeds security_limits.max_content_size"))
         .collect();
     let crate::XbergError::Parsing { message, source } = with_retry_causes(original, &causes) else {
         panic!("a parsing error stays a parsing error");
     };
     assert!(
-        message.contains("image 2: exceeds a configured size limit; +2 more"),
+        message.contains("image 2: exceeds security_limits.max_content_size; +2 more"),
         "{message}"
     );
     assert!(!message.contains("image 3"), "{message}");

@@ -579,6 +579,161 @@ fn declined_mixed_plain_preserves_excess_cells_and_literal_table_examples() {
 }
 
 #[test]
+fn declined_mixed_plain_keeps_element_lines_the_transcript_lacks_above_their_table() {
+    use crate::types::BoundingBox;
+    use crate::types::Table;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let mut document = InternalDocument::new("pdf");
+    let table_index = document.push_table(Table {
+        cells: vec![vec!["Name".into(), "Count".into()], vec!["North".into(), "2".into()]],
+        page_number: 1,
+        bounding_box: Some(BoundingBox {
+            x0: 10.0,
+            y0: 10.0,
+            x1: 100.0,
+            y1: 100.0,
+        }),
+        ..Default::default()
+    });
+    let mut caption = InternalElement::text(ElementKind::Paragraph, "Revenues", 0).with_page(1);
+    caption.bbox = Some(BoundingBox {
+        x0: 12.0,
+        y0: 90.0,
+        x1: 50.0,
+        y1: 98.0,
+    });
+    document.push_element(caption);
+    document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(1));
+    let table = "| Name | Count |\n| --- | --- |\n| North | 2 |";
+    assert_eq!(
+        render_transcript_tables_as_plain(table, &document, 1).as_deref(),
+        Some("Revenues\nName Count\nNorth 2")
+    );
+    let accepted = format!("Revenues\n\n{table}");
+    assert_eq!(
+        render_transcript_tables_as_plain(&accepted, &document, 1).as_deref(),
+        Some("Revenues\n\nName Count\nNorth 2")
+    );
+}
+
+#[test]
+fn declined_mixed_plain_matches_formatted_markdown_captions_as_plain_words() {
+    use crate::types::BoundingBox;
+    use crate::types::Table;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let table = "| Name | Count |\n| --- | --- |\n| North | 2 |";
+    for (element_text, formatted) in [
+        ("Revenues", "**Revenues**"),
+        ("Revenues", "`Revenues`"),
+        ("Revenues", "[Revenues](https://example.com)"),
+        ("Revenues", "Rev&#101;nues"),
+        ("Revenues_2025", r"Revenues\_2025"),
+    ] {
+        let mut document = InternalDocument::new("pdf");
+        let table_index = document.push_table(Table {
+            cells: vec![vec!["Name".into(), "Count".into()], vec!["North".into(), "2".into()]],
+            page_number: 1,
+            bounding_box: Some(BoundingBox {
+                x0: 10.0,
+                y0: 10.0,
+                x1: 100.0,
+                y1: 100.0,
+            }),
+            ..Default::default()
+        });
+        let mut caption = InternalElement::text(ElementKind::Paragraph, element_text, 0).with_page(1);
+        caption.bbox = Some(BoundingBox {
+            x0: 12.0,
+            y0: 90.0,
+            x1: 50.0,
+            y1: 98.0,
+        });
+        document.push_element(caption);
+        document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(1));
+        let accepted = format!("{formatted}\n\n{table}");
+        let expected = format!("{formatted}\n\nName Count\nNorth 2");
+        assert_eq!(
+            render_transcript_tables_as_plain(&accepted, &document, 1).as_deref(),
+            Some(expected.as_str()),
+            "formatted caption {formatted} was inserted again"
+        );
+    }
+}
+
+#[test]
+fn declined_mixed_plain_does_not_duplicate_an_element_table_row() {
+    use crate::types::BoundingBox;
+    use crate::types::Table;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let mut document = InternalDocument::new("pdf");
+    let table_index = document.push_table(Table {
+        cells: vec![vec!["Name".into(), "Count".into()], vec!["North".into(), "2".into()]],
+        page_number: 1,
+        bounding_box: Some(BoundingBox {
+            x0: 10.0,
+            y0: 10.0,
+            x1: 100.0,
+            y1: 100.0,
+        }),
+        ..Default::default()
+    });
+    let mut row = InternalElement::text(ElementKind::Paragraph, "Name Count", 0).with_page(1);
+    row.bbox = Some(BoundingBox {
+        x0: 12.0,
+        y0: 80.0,
+        x1: 50.0,
+        y1: 88.0,
+    });
+    document.push_element(row);
+    document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(1));
+    let table = "| Name | Count |\n| --- | --- |\n| North | 2 |";
+    assert_eq!(
+        render_transcript_tables_as_plain(table, &document, 1).as_deref(),
+        Some("Name Count\nNorth 2")
+    );
+}
+
+#[test]
+fn declined_mixed_plain_keeps_each_caption_with_its_own_repeated_table() {
+    use crate::types::BoundingBox;
+    use crate::types::Table;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let mut document = InternalDocument::new("pdf");
+    for (caption, y0) in [("Revenues", 100.0), ("Spending", 50.0)] {
+        let table_index = document.push_table(Table {
+            cells: vec![vec!["Name".into(), "Count".into()], vec!["North".into(), "2".into()]],
+            page_number: 1,
+            bounding_box: Some(BoundingBox {
+                x0: 10.0,
+                y0,
+                x1: 100.0,
+                y1: y0 + 20.0,
+            }),
+            ..Default::default()
+        });
+        let mut label = InternalElement::text(ElementKind::Paragraph, caption, 0).with_page(1);
+        label.bbox = Some(BoundingBox {
+            x0: 12.0,
+            y0: y0 + 10.0,
+            x1: 50.0,
+            y1: y0 + 18.0,
+        });
+        document.push_element(label);
+        document.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(1));
+    }
+    let table = "| Name | Count |\n| --- | --- |\n| North | 2 |";
+    let accepted = format!("{table}\n\n{table}");
+    assert_eq!(
+        render_transcript_tables_as_plain(&accepted, &document, 1).as_deref(),
+        Some("Revenues\nName Count\nNorth 2\n\nSpending\nName Count\nNorth 2")
+    );
+}
+
+#[test]
 fn declined_mixed_plain_groups_many_distinct_and_repeated_tables() {
     use crate::types::Table;
     use crate::types::internal::{ElementKind, InternalDocument, InternalElement};

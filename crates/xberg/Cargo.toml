@@ -147,7 +147,7 @@ pdf-native = [
     "image-encode",
 ]
 # PdfConfig::backend and PdfBackend (core/config/pdf.rs) always compile under
-# `pdf`. This feature pulls in the `xberg-pdfium-render` crate (crates/xberg-pdfium-render)
+# `pdf`. This feature pulls in the `pdfium-render` crate
 # and wires a real (if intentionally smaller-scope than pdf-native) extraction engine
 # behind `extractors::pdf::PdfExtractor::extract_core_pdfium` (#702) -- see
 # `crates/xberg/src/extractors/pdf/pdfium_engine.rs` for exactly what it extracts.
@@ -1404,7 +1404,6 @@ jotdown = "0.10"
 # The reduced-decode memory bound follows the decoder's internals, and
 # `tests/bounded_jpeg_peak.rs` measures it. Re-run that test after a bump. ~keep
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["rayon"], optional = true }
-zune-jpeg = { version = "0.5.15", optional = true }
 jsonschema = { version = "0.66", optional = true, default-features = false }
 libc = { workspace = true }
 # lofty: pure-Rust audio tag reader (ID3v1/v2, MP4 atoms, Vorbis comments, FLAC, etc.)
@@ -1570,6 +1569,7 @@ xberg-tesseract = { path = "../xberg-tesseract", optional = true }
 yaml_serde = "0.10.7"
 zeroize = { version = "1", optional = true }
 zip = { version = "9.10.0", optional = true, default-features = false, features = ["deflate-flate2"] }
+zune-jpeg = { version = "0.5.15", optional = true }
 
 # `tower` (GH#1381) unlocks the `cache`/`budget`/`rate_limit`/`cost_tracking`/`tracing`/
 # `cooldown_secs`/`health_check_secs` fields on liter-llm's `client::ClientConfigBuilder` —

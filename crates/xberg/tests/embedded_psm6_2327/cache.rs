@@ -23,7 +23,10 @@ async fn cached_default_recovers_embedded_line_in_cold_and_warm_reads() {
 
     let mut cached = config(None, true);
     cached.ocr = Some(OcrConfig::default());
-    let expected = format!("{}\n\n{FIRST}\n\n{MISSING}\n\n{LAST}", NATIVE.join("\n\n"));
+    let expected = format!(
+        "{} {} {}\n\n{}\n\n{FIRST} {MISSING} {LAST}\n",
+        NATIVE[0], NATIVE[1], NATIVE[2], NATIVE[3]
+    );
     let cold = extract(bytes.clone(), &cached).await;
     assert_eq!(cold.content, expected);
     assert_eq!(cold.pages.as_deref().unwrap()[0].content, expected);

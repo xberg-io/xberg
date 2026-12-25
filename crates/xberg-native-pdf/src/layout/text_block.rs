@@ -316,11 +316,20 @@ impl TextStyles {
             return None;
         }
         let mut slice: Option<TextStyles> = None;
-        for (range, style) in self.runs() {
-            if range.end <= start || range.start >= end {
+        let covering = self
+            .runs
+            .partition_point(|(at, _)| *at as usize <= start)
+            .saturating_sub(1);
+        for (index, (at, style)) in self.runs.iter().enumerate().skip(covering) {
+            let at = *at as usize;
+            if at >= end {
+                break;
+            }
+            let next = self.runs.get(index + 1).map_or(self.len, |(next, _)| *next);
+            if next as usize <= start {
                 continue;
             }
-            let from = range.start.max(start) - start;
+            let from = at.max(start) - start;
             match slice.as_mut() {
                 Some(runs) => runs.restyle(from, style.clone()),
                 None => slice = Some(TextStyles::new(style.clone(), end - start)),
@@ -482,6 +491,39 @@ impl TextSpan {
         self.ligature_glyph && crate::extractors::text::is_ligature_expansion(&self.text)
     }
 
+    /// The y coordinate at which the span starts in reading order.
+    ///
+    /// A horizontal span starts on its baseline (`bbox.y`). A vertical-writing span's box covers the
+    /// whole physical column, with `bbox.y` at its lower end, while its reading starts at the top
+    /// of that box. Sorting or measuring a vertical span by `bbox.y` therefore makes its position
+    /// depend on how many glyphs the column holds. ~keep
+    pub fn reading_order_y(&self) -> f32 {
+        if self.wmode == 0 {
+            self.bbox.y
+        } else {
+            self.bbox.y + self.bbox.height
+        }
+    }
+
+    /// The span's type-size analogue for reading-order and spacing decisions.
+    ///
+    /// For a horizontal span this is the box height, keeping existing upright calculations
+    /// byte-identical. For a vertical-writing span `bbox.height` is the advance length of the whole
+    /// column, not a font size, so the span's font size is used instead (with the across-line width
+    /// as a fallback when no font size was recorded). ~keep
+    pub fn reading_order_height(&self) -> f32 {
+        if self.wmode == 0 {
+            return self.bbox.height;
+        }
+        if self.font_size.is_finite() && self.font_size > 0.0 {
+            self.font_size
+        } else if self.bbox.width.is_finite() && self.bbox.width > 0.0 {
+            self.bbox.width
+        } else {
+            self.bbox.height
+        }
+    }
+
     /// Where the run physically sits on the page.
     ///
     /// [`Self::bbox`] carries the run's own extents: `width` is the advance
@@ -560,6 +602,10 @@ impl TextSpan {
             return Vec::new();
         }
 
+        if self.wmode != 0 {
+            return self.to_chars_vertical(char_count);
+        }
+
         // Preferred path: accurate per-glyph x-origins captured from the
         // spec-aligned char extractor (ISO 32000-1:2008 §9.4.3 / §9.4.4). These
         // carry the real text-space positions, so they do not accumulate the
@@ -614,14 +660,43 @@ impl TextSpan {
         }
     }
 
+    /// Decompose a vertical-writing span down its column: each glyph's box has the span's
+    /// across-line width and its own vertical advance, placed from the top of the span down.
+    /// Negative `char_widths` are the extractor's signed vertical advances. ~keep
+    fn to_chars_vertical(&self, char_count: usize) -> Vec<TextChar> {
+        let uniform = self.bbox.height / char_count as f32;
+        let has_widths = self.char_widths.len() == char_count;
+        let mut top = self.bbox.y + self.bbox.height;
+        self.text
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let advance = if has_widths && self.char_widths[i].is_finite() {
+                    self.char_widths[i].abs()
+                } else {
+                    uniform
+                };
+                let char_y = top - advance;
+                top = char_y;
+                self.text_char_at_rect(c, Rect::new(self.bbox.x, char_y, self.bbox.width, advance), advance)
+            })
+            .collect()
+    }
+
     /// Builds a single [`TextChar`] at `char_x` with `width`, inheriting every other
     /// styling and geometry field from this span. Split out of [`Self::to_chars`]'s
-    /// three branches, which otherwise built an identical [`TextChar`] shape from
+    /// branches, which otherwise built an identical [`TextChar`] shape from
     /// differently-derived `(char_x, width)` pairs.
     fn text_char_at(&self, c: char, char_x: f32, width: f32) -> TextChar {
+        self.text_char_at_rect(c, Rect::new(char_x, self.bbox.y, width, self.bbox.height), width)
+    }
+
+    /// Builds one [`TextChar`] from an explicit glyph box and advance, inheriting every
+    /// styling field from this span.
+    fn text_char_at_rect(&self, c: char, bbox: Rect, advance: f32) -> TextChar {
         TextChar {
             char: c,
-            bbox: Rect::new(char_x, self.bbox.y, width, self.bbox.height),
+            bbox,
             font_name: self.font_name.clone(),
             font_size: self.font_size,
             font_weight: self.font_weight,
@@ -629,11 +704,11 @@ impl TextSpan {
             is_monospace: self.is_monospace,
             color: self.color,
             mcid: self.mcid,
-            origin_x: char_x,
-            origin_y: self.bbox.y,
+            origin_x: bbox.x,
+            origin_y: bbox.y,
             rotation_degrees: self.rotation_degrees,
-            advance_width: width,
-            rendered_advance: width,
+            advance_width: advance,
+            rendered_advance: advance,
             ascent: 0.95 * self.font_size,
             descent: -0.35 * self.font_size,
             matrix: Some([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),

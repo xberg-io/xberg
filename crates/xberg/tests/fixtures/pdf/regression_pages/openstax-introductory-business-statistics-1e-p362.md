@@ -48,4 +48,6 @@ The general form for a confidence interval for a single mean, population standar
 
 ### 8.3 A Confidence Interval for A Population Proportion
 
-*x p′=* where *x* represents the number of successes in a *n* sample and *n* represents the sample size. The variable *p*′ is the sample proportion and serves as the point estimate for the true population proportion. *q*′ = 1 – *p*′
+*x p′=* where *x* represents the number of successes in a *n* sample and *n* represents the sample size. The variable *p*′ is the sample proportion and serves as the point estimate for the true population proportion.
+
+*q*′ = 1 – *p*′

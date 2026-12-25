@@ -283,6 +283,7 @@ fn parse_structure_tree_checked(
 
     let mut element_count: usize = 0;
     let mut visited: HashSet<u32> = HashSet::new();
+    let role_ends = resolve_role_map(&struct_tree.role_map);
 
     if let Some(k_obj) = struct_tree_dict.get("K") {
         let k_obj = resolve_object(document, k_obj)?;
@@ -305,7 +306,7 @@ fn parse_structure_tree_checked(
                     if let Some(elem) = parse_struct_elem(
                         document,
                         elem_obj,
-                        &struct_tree.role_map,
+                        &role_ends,
                         &page_map,
                         deadline,
                         &mut element_count,
@@ -320,7 +321,7 @@ fn parse_structure_tree_checked(
                 if let Some(elem) = parse_struct_elem(
                     document,
                     k_obj,
-                    &struct_tree.role_map,
+                    &role_ends,
                     &page_map,
                     deadline,
                     &mut element_count,
@@ -457,12 +458,11 @@ fn parse_struct_elem(
         None => return Ok(None),
     };
 
-    let mapped = role_map.get(s_name);
-    let struct_type_str = mapped.map(|s| s.as_str()).unwrap_or(s_name);
+    let struct_type_str = resolve_role(s_name, role_map);
     let struct_type = StructType::from_str(struct_type_str);
 
     let mut struct_elem = StructElem::new(struct_type);
-    if mapped.is_some() {
+    if struct_type_str != s_name {
         struct_elem.source_role = Some(s_name.to_string());
     }
 
@@ -901,6 +901,61 @@ fn resolve_mcr_scope(
         "MCR /Stm has unknown subtype/pattern type; defaulting to page scope"
     );
     McidScope::Page(page)
+}
+
+fn is_custom_role(name: &str) -> bool {
+    matches!(StructType::from_str(name), StructType::Custom(_))
+}
+
+/// Where each `/RoleMap` name's chain ends: at the first standard type it reaches, or at the last
+/// name before one repeats (ISO 32000-1 §14.7.3). Each name is walked once, so a long chain
+/// shared by many elements costs its length and no more. ~keep
+fn resolve_role_map(role_map: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut ends: HashMap<&str, &str> = HashMap::with_capacity(role_map.len());
+    for start in role_map.keys() {
+        let mut path: Vec<&str> = Vec::new();
+        let mut on_path: HashMap<&str, usize> = HashMap::new();
+        let mut current = start.as_str();
+        // `end` is the result shared by the path, and `cycle` where a loop begins on it. ~keep
+        let (end, cycle) = loop {
+            if let Some(&end) = ends.get(current) {
+                break (end, None);
+            }
+            let Some(next) = role_map.get(current).map(String::as_str) else {
+                break (current, None);
+            };
+            on_path.insert(current, path.len());
+            path.push(current);
+            // Before the loop check: a loop through a standard type would otherwise end wherever
+            // the hash order happened to start it. ~keep
+            if !is_custom_role(next) {
+                break (next, None);
+            }
+            if let Some(&entry) = on_path.get(next) {
+                break (current, Some(entry));
+            }
+            current = next;
+        };
+        for (index, &name) in path.iter().enumerate() {
+            let resolved = match cycle {
+                Some(entry) if index > entry => path[index - 1],
+                _ => end,
+            };
+            ends.insert(name, resolved);
+        }
+    }
+    ends.into_iter()
+        .map(|(name, end)| (name.to_string(), end.to_string()))
+        .collect()
+}
+
+/// The role `name` stands for, given the chain ends of [`resolve_role_map`]. A chain that leaves a
+/// standard type for names nothing resolves keeps that standard type. ~keep
+fn resolve_role<'a>(name: &'a str, ends: &'a HashMap<String, String>) -> &'a str {
+    match ends.get(name) {
+        Some(end) if is_custom_role(name) || !is_custom_role(end) => end,
+        _ => name,
+    }
 }
 
 #[cfg(test)]

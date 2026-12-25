@@ -293,11 +293,6 @@ pub(super) fn text_starts_lowercase(text: &str) -> bool {
     text.trim_start().chars().next().is_some_and(|c| c.is_lowercase())
 }
 
-/// Whether `text` opens with an uppercase letter, the way a sentence begins.
-pub(super) fn text_starts_uppercase(text: &str) -> bool {
-    text.trim_start().chars().next().is_some_and(|c| c.is_uppercase())
-}
-
 /// Check if a paragraph's last line ends with sentence-terminating punctuation.
 ///
 /// Used by merge_continuation_paragraphs to determine if two consecutive
@@ -776,6 +771,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
     // ~keep One segment rather than one per word: zero-geometry word segments on a shared baseline
     // read as touching, so assembly welds them without spaces (GH#2115).
     let segments = vec![SegmentData {
+        vertical_writing: false,
         text: text.to_string(),
         x: 0.0,
         y: 0.0,
@@ -802,6 +798,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
         dominant_font_size: font_size,
         is_bold,
         is_monospace: false,
+        end: Default::default(),
     };
 
     let lines = vec![line];
@@ -836,6 +833,7 @@ mod tests {
         use crate::pdf::hierarchy::SegmentData;
 
         let segments = vec![SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x: 0.0,
             y: 700.0,
@@ -862,6 +860,7 @@ mod tests {
             dominant_font_size: font_size,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         PdfParagraph {
@@ -1404,6 +1403,7 @@ mod tests {
     fn wrapped_heading_paragraph(text: &str, x: f32, right_edge: f32, baseline_y: f32) -> PdfParagraph {
         use crate::pdf::hierarchy::SegmentData;
         let segments = vec![SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y: baseline_y,
@@ -1429,6 +1429,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: true,
             is_monospace: false,
+            end: Default::default(),
         }];
         let word_count = PdfParagraph::compute_word_count("", &lines);
         PdfParagraph {

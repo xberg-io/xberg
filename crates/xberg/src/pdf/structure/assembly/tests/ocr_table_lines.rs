@@ -59,6 +59,7 @@ fn assemble(page: Vec<PdfParagraph>, tables: &[Table], frame: Option<Option<f32>
         &Default::default(),
         false,
         &[frame],
+        &[],
     )
 }
 

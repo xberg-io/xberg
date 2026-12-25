@@ -911,12 +911,93 @@ fn is_dup_punct_byte(b: u8) -> bool {
     matches!(b, b',' | b'.' | b';' | b':')
 }
 
+/// A combining mark or joiner that `char::is_alphabetic` leaves out: an accent, a virama or nukta,
+/// a tone or cantillation mark, a zero-width joiner. It belongs to the letter before it.
+fn is_word_internal_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036F}'
+            | '\u{0483}'..='\u{0489}'
+            | '\u{0591}'..='\u{05BD}'
+            | '\u{05BF}'
+            | '\u{05C1}'
+            | '\u{05C2}'
+            | '\u{05C4}'
+            | '\u{05C5}'
+            | '\u{05C7}'
+            | '\u{0610}'..='\u{061A}'
+            | '\u{064B}'..='\u{065F}'
+            | '\u{0670}'
+            | '\u{06D6}'..='\u{06DC}'
+            | '\u{06DF}'..='\u{06E4}'
+            | '\u{06E7}'
+            | '\u{06E8}'
+            | '\u{06EA}'..='\u{06ED}'
+            | '\u{093C}'
+            | '\u{094D}'
+            | '\u{0951}'..='\u{0954}'
+            | '\u{09BC}'
+            | '\u{09CD}'
+            | '\u{0A3C}'
+            | '\u{0A4D}'
+            | '\u{0ABC}'
+            | '\u{0ACD}'
+            | '\u{0B3C}'
+            | '\u{0B4D}'
+            | '\u{0BCD}'
+            | '\u{0C4D}'
+            | '\u{0CBC}'
+            | '\u{0CCD}'
+            | '\u{0D3B}'
+            | '\u{0D3C}'
+            | '\u{0D4D}'
+            | '\u{0DCA}'
+            | '\u{0E3A}'
+            | '\u{0E47}'..='\u{0E4E}'
+            | '\u{0EBA}'
+            | '\u{0EC8}'..='\u{0ECE}'
+            | '\u{0F84}'
+            | '\u{1037}'
+            | '\u{1039}'
+            | '\u{103A}'
+            | '\u{17C9}'..='\u{17D3}'
+            | '\u{17DD}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{200C}'
+            | '\u{200D}'
+            | '\u{20D0}'..='\u{20F0}'
+            | '\u{FE20}'..='\u{FE2F}'
+    )
+}
+
+/// A letter, or what a word can end in before a break: a combining mark or an apostrophe.
+fn ends_word_fragment(c: char) -> bool {
+    c.is_alphabetic() || is_word_internal_mark(c) || matches!(c, '\'' | '\u{2019}')
+}
+
+/// Whether a U+00AD between `previous` and `next` stands for a hyphen: at the end of a word, or
+/// between characters that are not both letters.
+fn soft_hyphen_shows(previous: Option<char>, next: Option<char>) -> bool {
+    match (previous, next) {
+        (_, None) => true,
+        (_, Some(next)) if next.is_whitespace() => true,
+        // The last soft hyphen of a run decides. ~keep
+        (_, Some('\u{00AD}')) => false,
+        (Some(previous), Some(next)) => {
+            !previous.is_whitespace() && !(ends_word_fragment(previous) && next.is_alphabetic())
+        }
+        (None, Some(_)) => false,
+    }
+}
+
 /// Normalize text encoding: handle soft hyphens, PDF word-break markers,
 /// and strip control characters.
 ///
 /// - `\u{00AD}` (soft hyphen) at end of text → replaced with `-` so downstream
 ///   hyphen-rejoining logic can merge word fragments.
-/// - `\u{00AD}` mid-text → removed (invisible break hint).
+/// - `\u{00AD}` mid-text between two letters → removed (invisible break hint). Next to anything
+///   else, such as a digit in a part number, it is a hyphen the page shows → replaced with `-`.
 /// - `\x02` (STX) followed by space/newline → both removed, rejoining the word
 ///   fragments. Pdfium emits `\x02` at soft-hyphen positions where the hyphen
 ///   character was discarded by the PDF producer.
@@ -932,8 +1013,7 @@ pub(super) fn normalize_text_encoding(text: &str) -> Cow<'_, str> {
     while let Some(ch) = chars.next() {
         match ch {
             '\u{00AD}' => {
-                let at_end = chars.peek().is_none_or(|c| c.is_whitespace());
-                if at_end {
+                if soft_hyphen_shows(result.chars().next_back(), chars.peek().copied()) {
                     result.push('-');
                 }
             }
@@ -968,7 +1048,9 @@ pub(super) fn normalize_text_encoding_with_inferred_spaces<'a>(
         let (old_byte, ch) = chars[index];
         match ch {
             '\u{00AD}' => {
-                if chars.get(index + 1).is_none_or(|(_, next)| next.is_whitespace()) {
+                // The character written before this one, as `normalize_text_encoding` sees it. ~keep
+                let previous = normalized.get(..new_byte).and_then(|head| head.chars().next_back());
+                if soft_hyphen_shows(previous, chars.get(index + 1).map(|&(_, next)| next)) {
                     new_byte += 1;
                 }
                 index += 1;
@@ -1176,6 +1258,28 @@ mod tests {
     #[test]
     fn test_normalize_mid_word_soft_hyphen_removed() {
         assert_eq!(normalize_text_encoding("soft\u{00AD}ware"), "software");
+    }
+
+    #[test]
+    fn test_normalize_soft_hyphen_between_digits_is_a_hyphen() {
+        assert_eq!(
+            normalize_text_encoding("SS\u{00AD}2541\u{00AD}03\u{00AD}M"),
+            "SS-2541-03-M"
+        );
+        assert_eq!(normalize_text_encoding("2023\u{00AD}06\u{00AD}15"), "2023-06-15");
+    }
+
+    #[test]
+    fn test_normalize_consecutive_soft_hyphens_in_a_word_are_removed() {
+        assert_eq!(normalize_text_encoding("soft\u{00AD}\u{00AD}ware"), "software");
+        assert_eq!(normalize_text_encoding("soft\u{00AD}\u{00AD}"), "soft-");
+    }
+
+    #[test]
+    fn test_normalize_inferred_spaces_after_a_soft_hyphen_behind_a_control_character() {
+        let (text, spaces) = normalize_text_encoding_with_inferred_spaces("a\u{1}\u{00AD}b c", &[5]);
+        assert_eq!(text, "ab c");
+        assert_eq!(spaces, vec![2]);
     }
 
     #[test]
@@ -1581,5 +1685,32 @@ mod overreach_regression_tests {
             repair_contextual_ligatures("method:skippedTest()"),
             "method:skippedTest()"
         );
+    }
+
+    #[test]
+    fn a_soft_hyphen_after_an_accent_or_apostrophe_stays_invisible() {
+        assert_eq!(normalize_text_encoding("cafe\u{301}\u{AD}teria"), "cafe\u{301}teria");
+        assert_eq!(normalize_text_encoding("l\u{2019}\u{AD}eau"), "l\u{2019}eau");
+    }
+
+    #[test]
+    fn a_soft_hyphen_after_a_virama_tone_mark_or_joiner_stays_invisible() {
+        assert_eq!(
+            normalize_text_encoding("\u{935}\u{93F}\u{926}\u{94D}\u{AD}\u{92F}\u{93E}\u{932}\u{92F}"),
+            "\u{935}\u{93F}\u{926}\u{94D}\u{92F}\u{93E}\u{932}\u{92F}"
+        );
+        assert_eq!(
+            normalize_text_encoding("\u{E17}\u{E35}\u{E48}\u{AD}\u{E19}\u{E35}\u{E48}"),
+            "\u{E17}\u{E35}\u{E48}\u{E19}\u{E35}\u{E48}"
+        );
+        assert_eq!(
+            normalize_text_encoding("\u{995}\u{9CD}\u{200D}\u{AD}\u{9B7}"),
+            "\u{995}\u{9CD}\u{200D}\u{9B7}"
+        );
+    }
+
+    #[test]
+    fn a_soft_hyphen_after_a_mark_still_shows_before_a_digit() {
+        assert_eq!(normalize_text_encoding("\u{926}\u{94D}\u{AD}7"), "\u{926}\u{94D}-7");
     }
 }

@@ -1420,7 +1420,8 @@ async fn timeout_extraction<F>(
 where
     F: std::future::Future,
 {
-    match tokio::time::timeout(duration, future).await {
+    let mut future = std::pin::pin!(future);
+    match crate::core::extractor::time_limit::await_outer(&mut future, duration, cancel_token.as_ref()).await {
         Ok(output) => Ok(output),
         Err(elapsed) => {
             if let Some(token) = cancel_token {
@@ -1627,6 +1628,9 @@ pub(super) async fn settle_job<F>(
 ) where
     F: std::future::Future<Output = Result<serde_json::Value, String>>,
 {
+    if let Some(token) = &cancel_token {
+        token.set_job_limit(timeout);
+    }
     tokio::pin!(extraction);
     match timeout_extraction(timeout, cancel_token, &mut extraction).await {
         Ok(Ok(value)) => store.complete(job_id, value, super::jobs::now_rfc3339()),
@@ -2928,6 +2932,108 @@ mod tests {
 
         assert!(result.is_err(), "the pending extraction should time out");
         assert!(token.is_cancelled(), "the timeout must cancel the extraction token");
+    }
+
+    /// A one-page scan whose hidden layer holds only symbols. The page is small: the test is about
+    /// the job timer, and a debug build takes seconds to render a full one.
+    #[cfg(all(feature = "api", feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+    fn symbol_layer_scan() -> Vec<u8> {
+        use lopdf::{Dictionary, Document, Object, Stream, dictionary};
+
+        let mut document = Document::with_version("1.4");
+        let pages = document.new_object_id();
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+        });
+        let raster = document.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+                "Width" => 200, "Height" => 100,
+            },
+            vec![0xA0; 200 * 100],
+        ));
+        let operators = "q 200 0 0 100 0 0 cm /Scan Do Q\n\
+            BT /F1 8 Tf 3 Tr 1 0 0 1 10 80 Tm (? ?? ??? ???? ????? ?????? ??????? ????????) Tj ET\n";
+        let content = document.add_object(Stream::new(Dictionary::new(), operators.as_bytes().to_vec()));
+        let page = document.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 100.into()],
+            "Resources" => dictionary! {
+                "Font" => dictionary! { "F1" => font },
+                "XObject" => dictionary! { "Scan" => raster },
+            },
+            "Contents" => content,
+        });
+        let kids = vec![Object::Reference(page)];
+        document.objects.insert(
+            pages,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => 1 }),
+        );
+        let root = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        document.trailer.set("Root", root);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("serialize the scan");
+        bytes
+    }
+
+    /// One job timer covers every document of a job. A slow first document must not turn the job
+    /// into a failure, and the second one says that it was not read.
+    #[cfg(all(feature = "api", feature = "pdf", feature = "ocr", feature = "bundle-tessdata-eng"))]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_first_document_leaves_the_second_its_text_layer_and_a_warning() {
+        use crate::api::types::JobState;
+        use crate::core::config::{ExtractInput, RenderAdmissionDecision, RenderAdmissionHook};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let store = Arc::new(crate::api::jobs::JobStore::with_execution_slots(None));
+        let job_id = store.create_job().expect("capacity available");
+        let token = store.cancellation_token(&job_id).expect("token registered");
+        let slow = Arc::new(AtomicBool::new(true));
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            extraction_timeout_secs: Some(5),
+            cancel_token: Some(token.clone()),
+            concurrency: Some(crate::core::config::ConcurrencyConfig {
+                max_threads: Some(1),
+                ..Default::default()
+            }),
+            render_admission_hook: Some(RenderAdmissionHook::new(move |_| {
+                if slow.swap(false, Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_secs(6));
+                }
+                RenderAdmissionDecision::Admit
+            })),
+            ..Default::default()
+        };
+        let inputs = vec![
+            ExtractInput::from_bytes(symbol_layer_scan(), "application/pdf", None),
+            ExtractInput::from_bytes(symbol_layer_scan(), "application/pdf", None),
+        ];
+        let work = async move {
+            let batch = crate::extract_batch(inputs, &config)
+                .await
+                .map_err(|error| error.to_string())?;
+            let warned = batch
+                .results
+                .iter()
+                .filter(|document| document.processing_warnings.iter().any(|w| w.source == "timeout"))
+                .count();
+            Ok(serde_json::json!({
+                "errors": batch.errors.len(),
+                "documents": batch.results.len(),
+                "warned": warned,
+            }))
+        };
+
+        settle_job(&store, &job_id, std::time::Duration::from_secs(5), Some(token), work).await;
+
+        let status = store.get(&job_id).expect("the job exists");
+        assert_eq!(status.state, JobState::Completed, "{:?}", status.error);
+        let result = status.result_json().expect("a completed job has a result");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(result).expect("the result is JSON"),
+            serde_json::json!({ "errors": 0, "documents": 2, "warned": 2 })
+        );
     }
 
     #[cfg(feature = "api")]

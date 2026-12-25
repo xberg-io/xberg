@@ -65,6 +65,7 @@ fn explicit_deskew_option(options: Option<&serde_json::Value>) -> Option<bool> {
 
 /// Backend names that read the raster through [`deskew_if`], including the aliases the
 /// registry accepts.
+#[cfg(feature = "pdf")]
 fn reads_deskewed_raster(backend: &str) -> bool {
     matches!(backend, "paddle-ocr" | "paddleocr" | "sceptre")
 }
@@ -76,7 +77,7 @@ fn route_pipeline(config: &OcrConfig) -> Option<crate::core::config::OcrPipeline
     config.effective_pipeline()
 }
 
-#[cfg(not(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))))]
+#[cfg(all(feature = "pdf", not(any(feature = "ocr", feature = "ocr-pipeline"))))]
 fn route_pipeline(config: &OcrConfig) -> Option<crate::core::config::OcrPipelineConfig> {
     config.pipeline.clone()
 }
@@ -84,6 +85,7 @@ fn route_pipeline(config: &OcrConfig) -> Option<crate::core::config::OcrPipeline
 /// Refuses a PDF extraction that asks PaddleOCR or Sceptre to deskew. The PDF route maps
 /// boxes back to the page frame, margins and points, and knows only the quarter-turn it
 /// applied, not the leveling angle, so the boxes would land off the text.
+#[cfg(feature = "pdf")]
 pub(crate) fn reject_for_pdf(config: &OcrConfig) -> crate::Result<()> {
     let requests_deskew = if config.pipeline.is_some() {
         route_pipeline(config).is_some_and(|pipeline| {
@@ -419,6 +421,7 @@ mod tests {
         assert_eq!(log.matches("must be a boolean").count(), 3, "{log}");
     }
 
+    #[cfg(feature = "pdf")]
     #[test]
     fn pdf_input_refuses_deskew_for_the_backends_that_would_honor_it() {
         let config = |backend: &str, deskew: bool| OcrConfig {
@@ -442,6 +445,7 @@ mod tests {
         assert!(reject_for_pdf(&staged).is_err());
     }
 
+    #[cfg(feature = "pdf")]
     #[test]
     fn pdf_input_refuses_deskew_for_the_paddleocr_alias() {
         let config = OcrConfig {
@@ -453,6 +457,7 @@ mod tests {
         assert!(reject_for_pdf(&config).is_err());
     }
 
+    #[cfg(feature = "pdf")]
     #[test]
     fn pdf_input_refuses_preprocessing_deskew_for_paddle_and_sceptre_but_not_tesseract() {
         let config = |backend: &str, deskew: bool| OcrConfig {
@@ -473,6 +478,7 @@ mod tests {
         assert!(reject_for_pdf(&config("tesseract", true)).is_ok());
     }
 
+    #[cfg(feature = "pdf")]
     #[test]
     fn pdf_input_refuses_a_paddle_ocr_stage_under_a_tesseract_top_level_backend() {
         let config: OcrConfig = serde_json::from_value(serde_json::json!({
@@ -486,6 +492,7 @@ mod tests {
         assert!(reject_for_pdf(&config).is_err());
     }
 
+    #[cfg(feature = "pdf")]
     #[test]
     fn pdf_input_ignores_deskew_on_a_stage_that_does_not_read_the_raster() {
         let config: OcrConfig = serde_json::from_value(serde_json::json!({

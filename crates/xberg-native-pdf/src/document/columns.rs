@@ -19,19 +19,44 @@ thread_local! {
 }
 
 /// Column-major band emission order, as a permutation of `spans`' indices. Geometry is read from
-/// `spans` (already normalized to page-space boxes by [`crate::layout::column_layout_spans`]); the caller applies
-/// the permutation to the original spans so their stored coordinates are preserved.
+/// `spans` directly (raw span boxes, preserving the run baseline); rotated runs are classified
+/// by their painted page-space box so a sideways line or stamp in the gutter/margin is held out
+/// of the columns and emitted around them, never sorted into a column's rows by its lower edge.
 fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<usize> {
+    use crate::layout::column_tail::{page_vertical_anchor, upright_column_extents};
     // A genuine full-width BAND (title/heading/footer that spans both
     // columns) extends meaningfully on BOTH sides of the gutter. Require an
-    // 8pt overhang each side so a column item whose bbox merely *clips* the
+    // 8pt overhang each side so a column item whose box merely *clips* the
     // gutter by a few points — e.g. a hanging reference number ("42.") at the
     // right column's left edge, or a wrapped line reaching just past the
-    // gutter — is NOT mistaken for a band and pulled out of its column. ~keep
+    // gutter — is NOT mistaken for a band and pulled out of its column. A
+    // sideways run is measured by its painted box so its flattened advance
+    // cannot make a label inside one column look like a band. ~keep
     let crosses = |index: usize| {
-        let bbox = spans[index].bbox;
-        bbox.x < gutter_x - 8.0 && bbox.x + bbox.width > gutter_x + 8.0
+        let painted = spans[index].page_bbox();
+        painted.x < gutter_x - 8.0 && painted.right() > gutter_x + 8.0
     };
+    let inked_upright = |index: usize| {
+        let span = &spans[index];
+        span.rotation_degrees.abs() <= f32::EPSILON && !span.text.trim().is_empty()
+    };
+    let column_extents = upright_column_extents(spans, gutter_x);
+    let separate: Vec<usize> = column_extents
+        .map(|(left_ext, right_ext)| {
+            (0..spans.len())
+                .filter(|&index| {
+                    let span = &spans[index];
+                    if span.rotation_degrees.abs() <= f32::EPSILON || span.text.trim().is_empty() {
+                        return false;
+                    }
+                    let painted = span.page_bbox();
+                    let overlaps = |(lo, hi): (f32, f32)| painted.x < hi && painted.right() > lo;
+                    overlaps(left_ext) == overlaps(right_ext)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let separate_set: std::collections::HashSet<usize> = separate.iter().copied().collect();
     // Top→bottom, then left→right within a row. Quantize Y to the row band
     // (`row_aware_span_cmp`) so sub-point baseline jitter between spans on
     // the SAME visual line (font-metric rounding, a superscript citation's
@@ -42,11 +67,15 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
     // it is clear" — the "83" citation lifts ". Thus" onto a 0.001pt-higher
     // baseline). The downstream row grouping already uses a 3pt tolerance; ~keep
     // matching it here keeps the two consistent.
-    let mut src: Vec<usize> = (0..spans.len()).collect();
-    src.sort_by(|&a, &b| {
-        crate::utils::row_aware_span_cmp(spans[a].bbox.y, spans[a].bbox.x, spans[b].bbox.y, spans[b].bbox.x)
-    });
-    let mut out: Vec<usize> = Vec::with_capacity(src.len());
+    let mut src: Vec<usize> = (0..spans.len()).filter(|index| !separate_set.contains(index)).collect();
+    crate::layout::column_tail::sort_by_reading_order(
+        &mut src,
+        |&index| spans[index].reading_order_y(),
+        |&index| spans[index].bbox.x,
+        |&index| spans[index].wmode != 0,
+        |&index| !spans[index].text.trim().is_empty(),
+    );
+    let mut out: Vec<usize> = Vec::with_capacity(spans.len());
     let mut col_buf: Vec<usize> = Vec::new();
     let flush = |buf: &mut Vec<usize>, out: &mut Vec<usize>| {
         if buf.is_empty() {
@@ -54,18 +83,16 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         }
         // A full line-height, used to decide when a block sits clearly
         // *below* the opposite column rather than beside it. ~keep
-        let mut heights: Vec<f32> = buf.iter().map(|&index| spans[index].bbox.height).collect();
+        let mut heights: Vec<f32> = buf.iter().map(|&index| spans[index].reading_order_height()).collect();
         heights.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
         let line_h = heights.get(heights.len() / 2).copied().unwrap_or(10.0).max(1.0);
-        let (mut left, mut right): (Vec<usize>, Vec<usize>) = std::mem::take(buf)
-            .into_iter()
-            .partition(|&index| spans[index].bbox.x + spans[index].bbox.width * 0.5 < gutter_x);
+        let (mut left, mut right): (Vec<usize>, Vec<usize>) = std::mem::take(buf).into_iter().partition(|&index| {
+            let painted = spans[index].page_bbox();
+            painted.x + painted.width * 0.5 < gutter_x
+        });
         // Row-banded (Y quantized to ROW_BAND_TOLERANCE_PT) so sub-point
         // baseline jitter on a single visual line cannot invert the X order
         // within that line; see the pre-sort note above. ~keep
-        let by_yx = |&a: &usize, &b: &usize| {
-            crate::utils::row_aware_span_cmp(spans[a].bbox.y, spans[a].bbox.x, spans[b].bbox.y, spans[b].bbox.x)
-        };
         // Trailing-block peel: a block lying a full line-height BELOW the
         // entire opposite column is a bottom-spanning block (e.g. a
         // bottom-left References section), not a parallel column member, so
@@ -75,13 +102,17 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         // "below" = smaller y. Only fires when the opposite column has real
         // content (>=2 spans) and the block clears its bottom by a line, so ~keep
         // balanced 2-col bodies (columns ending at ~equal y) are untouched.
-        let bottom_y = |v: &[usize]| v.iter().map(|&index| spans[index].bbox.y).fold(f32::INFINITY, f32::min);
+        let bottom_y = |v: &[usize]| {
+            v.iter()
+                .map(|&index| spans[index].reading_order_y())
+                .fold(f32::INFINITY, f32::min)
+        };
         let right_bottom = bottom_y(&right);
         let left_bottom = bottom_y(&left);
         let mut trailing: Vec<usize> = Vec::new();
         if right.len() >= 2 {
             left.retain(|&index| {
-                let below = spans[index].bbox.y < right_bottom - line_h;
+                let below = spans[index].reading_order_y() < right_bottom - line_h;
                 if below {
                     trailing.push(index);
                 }
@@ -90,38 +121,110 @@ fn column_major_order(spans: &[crate::layout::TextSpan], gutter_x: f32) -> Vec<u
         }
         if left.len() >= 2 {
             right.retain(|&index| {
-                let below = spans[index].bbox.y < left_bottom - line_h;
+                let below = spans[index].reading_order_y() < left_bottom - line_h;
                 if below {
                     trailing.push(index);
                 }
                 !below
             });
         }
-        left.sort_by(by_yx);
-        right.sort_by(by_yx);
-        trailing.sort_by(by_yx);
-        out.append(&mut left);
-        out.append(&mut right);
+        let sort_column = |column: &mut Vec<usize>| {
+            crate::layout::column_tail::sort_by_reading_order(
+                column,
+                |&index| spans[index].reading_order_y(),
+                |&index| spans[index].bbox.x,
+                |&index| spans[index].wmode != 0,
+                |&index| !spans[index].text.trim().is_empty(),
+            );
+        };
+        sort_column(&mut left);
+        sort_column(&mut right);
+        sort_column(&mut trailing);
+        // Vertical-writing columns read right-to-left, so the side at the larger x comes first;
+        // horizontal two-column prose keeps its left-to-right column order. ~keep
+        let vertical_columns = left.iter().chain(&right).any(|&index| spans[index].wmode != 0)
+            && left
+                .iter()
+                .chain(&right)
+                .all(|&index| spans[index].wmode != 0 || spans[index].text.trim().is_empty());
+        if vertical_columns {
+            out.append(&mut right);
+            out.append(&mut left);
+        } else {
+            out.append(&mut left);
+            out.append(&mut right);
+        }
         out.append(&mut trailing);
     };
     let mut i = 0;
     while i < src.len() {
-        let y0 = spans[src[i]].bbox.y;
+        let y0 = spans[src[i]].reading_order_y();
         let mut row: Vec<usize> = Vec::new();
-        while i < src.len() && (spans[src[i]].bbox.y - y0).abs() <= 3.0 {
+        while i < src.len() && (spans[src[i]].reading_order_y() - y0).abs() <= 3.0 {
             row.push(src[i]);
             i += 1;
         }
         if row.iter().any(|&index| crosses(index)) {
             flush(&mut col_buf, &mut out);
-            row.sort_by(|&a, &b| crate::utils::safe_float_cmp(spans[a].bbox.x, spans[b].bbox.x));
+            crate::layout::column_tail::sort_row_reading_order(
+                &mut row,
+                |&index| spans[index].reading_order_y(),
+                |&index| spans[index].bbox.x,
+                |&index| spans[index].wmode != 0,
+                |&index| !spans[index].text.trim().is_empty(),
+            );
             out.append(&mut row);
         } else {
             col_buf.append(&mut row);
         }
     }
     flush(&mut col_buf, &mut out);
-    out
+    if separate.is_empty() {
+        return out;
+    }
+    let (left_ext, right_ext) = column_extents.expect("held-out runs are classified only when both columns carry ink");
+    let mut ys: Vec<f32> = (0..spans.len())
+        .filter(|&index| inked_upright(index))
+        .map(|index| spans[index].reading_order_y())
+        .collect();
+    ys.sort_by(|a, b| crate::utils::safe_float_cmp(*a, *b));
+    let midpoint = if ys.is_empty() {
+        f32::NAN
+    } else {
+        (ys[0] + ys[ys.len() - 1]) * 0.5
+    };
+    let mut separate = separate;
+    separate.sort_by(|&a, &b| page_vertical_anchor(&spans[b]).total_cmp(&page_vertical_anchor(&spans[a])));
+    let mut start = 0;
+    while start < separate.len() {
+        let anchor = page_vertical_anchor(&spans[separate[start]]);
+        let mut end = start + 1;
+        while end < separate.len()
+            && page_vertical_anchor(&spans[separate[end]]).total_cmp(&anchor) == std::cmp::Ordering::Equal
+        {
+            end += 1;
+        }
+        crate::layout::column_tail::sort_row_reading_order(
+            &mut separate[start..end],
+            |&index| spans[index].reading_order_y(),
+            |&index| spans[index].bbox.x,
+            |&index| spans[index].wmode != 0,
+            |&index| !spans[index].text.trim().is_empty(),
+        );
+        start = end;
+    }
+    let (mut leading, mut trailing) = (Vec::new(), Vec::new());
+    for index in separate {
+        let painted = spans[index].page_bbox();
+        let in_gutter = painted.x >= left_ext.1 && painted.right() <= right_ext.0;
+        let anchor = page_vertical_anchor(&spans[index]);
+        if in_gutter && anchor.is_finite() && midpoint.is_finite() && anchor >= midpoint {
+            leading.push(index);
+        } else {
+            trailing.push(index);
+        }
+    }
+    leading.into_iter().chain(out).chain(trailing).collect()
 }
 
 impl PdfDocument {
@@ -985,10 +1088,7 @@ impl PdfDocument {
     /// the §14.8.3 layout model: full-width BLSEs interleave with columns by
     /// block position, so a mid-body heading is NOT split across the gutter.
     pub(super) fn reorder_column_major_with_bands(spans: &mut [crate::layout::TextSpan], gutter_x: f32) {
-        let order = {
-            let layout = crate::layout::column_layout_spans(spans, false);
-            column_major_order(layout.as_ref(), gutter_x)
-        };
+        let order = column_major_order(spans, gutter_x);
         let mut taken: Vec<Option<crate::layout::TextSpan>> =
             spans.iter_mut().map(|span| Some(std::mem::take(span))).collect();
         for (slot, &index) in spans.iter_mut().zip(&order) {

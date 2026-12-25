@@ -1,7 +1,7 @@
 //! The automatic OCR route of the native PDF path: the per-page quality gate and the fallbacks it selects.
 
-#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-use super::extraction_method_after_mixed_ocr;
+use ahash::{AHashMap, AHashSet};
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use super::ink_probe;
 #[cfg(all(
@@ -26,6 +26,7 @@ use super::{
     with_native_page_acceptance,
 };
 use crate::Result;
+use crate::core::config::ExtractionConfig;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use crate::core::config::OutputFormat;
 use crate::types::ExtractionMethod;
@@ -59,11 +60,13 @@ pub(super) async fn route_auto_fallback(
     routing: &mut OcrRoutingState,
     native_text: String,
     scope: GateScope,
+    no_text: &[u32],
 ) -> Result<(String, ExtractionMethod)> {
     let (decision, thresholds) = independent_gate_decision(route, &native_text, scope);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    let hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
-    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, (decision, thresholds)).await?;
+    let mut hidden_layers = judge_hidden_layers_first(route, &native_text, &decision).await?;
+    let independent = (decision, thresholds);
+    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope, independent, no_text).await?;
     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = (gate.total_chars, gate.alnum_ws_chars, gate.alnum_ws_ratio);
     let routed = match outcome {
         ocr::OcrGateOutcome::SkipNonText => {
@@ -86,22 +89,27 @@ pub(super) async fn route_auto_fallback(
             );
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
             {
-                probe_hidden_layers(route, routing, native_text, &hidden_layers.judged).await?
+                let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
+                hidden_layers.reads.extend(probe);
             }
-            #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
-            {
-                (native_text, ExtractionMethod::Native)
-            }
+            (native_text, ExtractionMethod::Native)
         }
         ocr::OcrGateOutcome::RunFallback => run_whole_document_fallback(route, routing, native_text, &gate).await?,
         ocr::OcrGateOutcome::RunFallbackOnPages(pages) => {
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            {
+                let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &pages).await?;
+                hidden_layers.reads.extend(probe);
+            }
             run_selected_pages_fallback(route, routing, native_text, pages, &gate).await?
         }
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         ocr::OcrGateOutcome::UseNative => {
-            probe_hidden_layers(route, routing, native_text, &hidden_layers.judged).await?
+            let probe = probe_hidden_layers(route, &native_text, &hidden_layers.judged, &[]).await?;
+            hidden_layers.reads.extend(probe);
+            (native_text, ExtractionMethod::Native)
         }
     };
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -167,6 +175,7 @@ async fn evaluate_auto_gate(
     native_text: &str,
     scope: GateScope,
     (mut decision, thresholds): (ocr::OcrFallbackDecision, crate::core::config::OcrQualityThresholds),
+    no_text: &[u32],
 ) -> Result<(ocr::OcrGateOutcome, AutoGate)> {
     let boundaries = route.boundaries;
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -193,6 +202,7 @@ async fn evaluate_auto_gate(
             has_boundaries,
         );
     }
+    flag_no_text_pages(&mut decision, no_text, route.pdf_metadata.pdf_specific.page_count);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates
@@ -222,6 +232,78 @@ async fn evaluate_auto_gate(
             picture_candidates: script.picture_candidates,
         },
     ))
+}
+
+/// Adds the pages whose layer holds no text to the pages to read. A failure of the whole document
+/// already reads them, and its own page list stays as it is.
+fn flag_no_text_pages(decision: &mut ocr::OcrFallbackDecision, no_text: &[u32], page_count: Option<u32>) {
+    if !decision.whole_doc_failure {
+        ocr::apply_flagged_pages(decision, no_text, !no_text.is_empty(), page_count);
+    }
+}
+
+/// The pages the scan detector lists whose text layer holds no text, so the picture is the only source of
+/// their words. Empty when the caller switched the near-empty fallback off.
+pub(super) fn no_text_pages(
+    config: &ExtractionConfig,
+    scanned_pages: &[u32],
+    boundaries: Option<&[crate::types::PageBoundary]>,
+    native_text: &str,
+) -> Vec<u32> {
+    if config.ocr_near_empty_fallback == Some(false) {
+        return Vec::new();
+    }
+    boundaries
+        .unwrap_or(&[])
+        .iter()
+        .filter(|boundary| scanned_pages.contains(&boundary.page_number))
+        .filter(|boundary| {
+            native_text
+                .get(boundary.byte_start..boundary.byte_end)
+                .is_some_and(layer_holds_no_text)
+        })
+        .map(|boundary| boundary.page_number)
+        .collect()
+}
+
+/// Whether the layer is text whose letters all turned into one symbol. Letters and digits are under a tenth
+/// of the non-whitespace characters, one symbol is at least nine tenths of the others, and the tokens that
+/// hold a symbol come in at least eight different lengths, as words do. Tally marks, rows of arrows, sums of
+/// operators and tables of dashes fail one of these. A run of four or more equal leader characters is a ruled
+/// line of a form and does not count. An empty layer is not judged here: the blank-text route covers it.
+pub(crate) fn layer_holds_no_text(layer: &str) -> bool {
+    const LEADERS: &str = "._-·…–—=";
+    const WORD_LENGTHS: usize = 8;
+    let (mut counted, mut alphanumeric) = (0_usize, 0_usize);
+    let mut symbols: AHashMap<char, usize> = AHashMap::new();
+    let mut lengths: AHashSet<usize> = AHashSet::new();
+    for token in layer.split_whitespace() {
+        let (mut length, mut holds_symbol) = (0_usize, false);
+        let mut rest = token.chars().peekable();
+        while let Some(c) = rest.next() {
+            let mut run = 1;
+            while rest.next_if_eq(&c).is_some() {
+                run += 1;
+            }
+            if run >= 4 && LEADERS.contains(c) {
+                continue;
+            }
+            counted += run;
+            length += run;
+            if c.is_alphanumeric() {
+                alphanumeric += run;
+            } else {
+                *symbols.entry(c).or_default() += run;
+                holds_symbol = true;
+            }
+        }
+        if holds_symbol {
+            lengths.insert(length);
+        }
+    }
+    let marks: usize = symbols.values().sum();
+    let main = symbols.values().copied().max().unwrap_or(0);
+    alphanumeric * 10 < counted && main * 10 >= marks * 9 && lengths.len() >= WORD_LENGTHS
 }
 
 struct ScriptProbe {
@@ -977,7 +1059,7 @@ async fn run_targeted_pages_ocr(
     selected_run
 }
 
-fn selected_pages_failed(
+pub(super) fn selected_pages_failed(
     routing: &mut OcrRoutingState,
     native_text: String,
     bounds: &[crate::types::PageBoundary],
@@ -1051,10 +1133,10 @@ fn hidden_layer_probe_layout<'a>(route: &'a OcrRouteInputs<'_>) -> ocr::HiddenLa
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 async fn probe_hidden_layers(
     route: &OcrRouteInputs<'_>,
-    routing: &mut OcrRoutingState,
-    native_text: String,
+    native_text: &str,
     judged: &[u32],
-) -> Result<(String, ExtractionMethod)> {
+    already_read: &[u32],
+) -> Result<HiddenLayerReads> {
     let (content, config, pdf_metadata, boundaries) =
         (route.content, route.config, route.pdf_metadata, route.boundaries);
     let scanned: Vec<u32> = pdf_metadata
@@ -1064,10 +1146,10 @@ async fn probe_hidden_layers(
         .unwrap_or(&[])
         .iter()
         .copied()
-        .filter(|page| !judged.contains(page))
+        .filter(|page| !judged.contains(page) && !already_read.contains(page))
         .collect();
     let probe = ocr::probe_incomplete_hidden_layers(
-        &native_text,
+        native_text,
         boundaries.unwrap_or(&[]),
         &scanned,
         content,
@@ -1076,15 +1158,10 @@ async fn probe_hidden_layers(
         hidden_layer_probe_layout(route),
     )
     .await?;
-    Ok(if let Some(mixed_run) = probe {
-        let (text, reads) = HiddenLayerReads::from_run(mixed_run, config.output_format != OutputFormat::Plain);
-        let replacements = reads.adopt(routing);
-        let method = extraction_method_after_mixed_ocr(&replacements);
-        routing.results_map = Some(replacements);
-        (text, method)
-    } else {
-        (native_text, ExtractionMethod::Native)
-    })
+    let Some(mixed_run) = probe else {
+        return Ok(HiddenLayerReads::default());
+    };
+    Ok(HiddenLayerReads::from_run(mixed_run, config.output_format != OutputFormat::Plain).1)
 }
 
 /// What a run of the hidden-layer probe put in place of the layers it replaced, kept apart from the routing
@@ -1120,6 +1197,16 @@ impl HiddenLayerReads {
             page_failures,
         };
         (text, reads)
+    }
+
+    /// Merges another probe's reads into this one.
+    fn extend(&mut self, other: Self) {
+        self.pages.extend(other.pages);
+        self.structured_pages.extend(other.structured_pages);
+        self.preprocessing.extend(other.preprocessing);
+        self.confidence.extend(other.confidence);
+        self.warnings.extend(other.warnings);
+        self.page_failures.extend(other.page_failures);
     }
 
     /// Moves the warnings, the page failures and the per-page OCR facts of the kept pages into `routing`,
@@ -1200,27 +1287,10 @@ async fn judge_hidden_layers_first(
     } else {
         HiddenLayerReads::default()
     };
-    if route.config.output_format == OutputFormat::Plain {
-        route
-            .outlined_ocr_pages
-            .margin_only
-            .retain(|page| !reads.pages.contains_key(page));
-    } else {
-        // A structured format prints the OCR read of a page whose hidden layer is a partial
-        // transcript with its headings and tables. Keep that page for the gate's read instead
-        // of replacing it with the probe's literal text; a disjoint junk layer still leaves. ~keep
-        let boundaries = route.boundaries.unwrap_or(&[]);
-        route.outlined_ocr_pages.margin_only.retain(|&page| {
-            let Some(read) = reads.pages.get(&page) else {
-                return true;
-            };
-            boundaries
-                .iter()
-                .find(|boundary| boundary.page_number == page)
-                .and_then(|boundary| native_text.get(boundary.byte_start..boundary.byte_end))
-                .is_some_and(|native| ocr::adds_text_preserving_native(native, read))
-        });
-    }
+    route
+        .outlined_ocr_pages
+        .margin_only
+        .retain(|page| !reads.pages.contains_key(page));
     Ok(HiddenLayerJudgement { judged, reads })
 }
 
@@ -1388,6 +1458,17 @@ mod outlined_pages_tests {
     }
 
     #[test]
+    fn a_whole_document_failure_takes_no_page_list_from_the_symbol_layers() {
+        let mut whole = decision(Vec::new(), true);
+        flag_no_text_pages(&mut whole, &[2], Some(4));
+        assert!(whole.failing_pages.is_empty(), "{:?}", whole.failing_pages);
+
+        let mut pages = decision(vec![1], false);
+        flag_no_text_pages(&mut pages, &[2], Some(4));
+        assert_eq!(pages.failing_pages, vec![1, 2]);
+    }
+
+    #[test]
     fn a_whole_document_failure_clears_the_sparse_body_pages() {
         let (mut outlined, mut decision) = (pages(&[2], &[3]), decision(vec![], true));
         apply_outlined_pages(&mut outlined, &mut decision, &mut Vec::new(), &[], true);
@@ -1499,6 +1580,149 @@ mod held_inputs_tests {
     #[test]
     fn the_automatic_route_holds_nothing_when_no_page_keeps_native_text() {
         assert_eq!(held_provider(Vec::new()), None);
+    }
+}
+
+#[cfg(test)]
+mod no_text_pages_tests {
+    use super::*;
+
+    const SYMBOLS: &str = "? ?? ??? ???? ????? ?????? ??????? ???????? ????????? ??????????";
+
+    fn pages_of(layers: &[&str]) -> (String, Vec<crate::types::PageBoundary>) {
+        let mut text = String::new();
+        let boundaries = (1..)
+            .zip(layers)
+            .map(|(page_number, layer)| {
+                let byte_start = text.len();
+                text.push_str(layer);
+                crate::types::PageBoundary {
+                    byte_start,
+                    byte_end: text.len(),
+                    page_number,
+                }
+            })
+            .collect();
+        (text, boundaries)
+    }
+
+    /// Words of the given lengths, every letter turned into `glyph`.
+    fn words_of(glyph: char, lengths: impl IntoIterator<Item = usize>) -> String {
+        let words: Vec<String> = lengths
+            .into_iter()
+            .map(|length| String::from(glyph).repeat(length))
+            .collect();
+        words.join(" ")
+    }
+
+    #[test]
+    fn a_layer_of_one_symbol_in_words_holds_no_text() {
+        assert!(layer_holds_no_text(SYMBOLS));
+        assert!(layer_holds_no_text(&format!("A {SYMBOLS}")), "one stray letter");
+        assert!(
+            !layer_holds_no_text(&format!("Page 12 and 345678 {SYMBOLS}")),
+            "a label among symbols"
+        );
+        assert!(!layer_holds_no_text(""), "an empty layer");
+        assert!(!layer_holds_no_text(" \n\t "), "a blank layer");
+        assert!(!layer_holds_no_text("abcdefghi#"), "ordinary text");
+    }
+
+    #[test]
+    fn one_symbol_must_be_nine_tenths_of_the_symbols() {
+        let words = words_of('?', 1..=12);
+        assert!(layer_holds_no_text(&format!("{words} !@%^&*")), "78 of 84");
+        assert!(!layer_holds_no_text(&format!("{words} !@%^&*+~#")), "78 of 87");
+    }
+
+    #[test]
+    fn the_symbol_tokens_must_have_eight_lengths() {
+        let seven = words_of('?', 1..=7);
+        assert!(!layer_holds_no_text(&format!("{seven} {seven} {seven}")));
+        assert!(layer_holds_no_text(&format!("{seven} ????????")));
+    }
+
+    #[test]
+    fn marks_that_are_not_words_hold_text() {
+        for (name, rows) in [
+            ("tally marks", "| || ||| |||| ||||| |||| |||\n"),
+            ("arrows", "→ → ← ↑ ↓ →→ ← → ↑\n"),
+            ("operators", "+ - = / < > += -= <= >= <>\n"),
+            (
+                "rows of number signs with a word",
+                "################ total ################\n",
+            ),
+            ("zero amounts", "$ -    $ -    ( $ - )    % -    ** $ -\n"),
+            ("number sign and colon", "# : # : # :\n"),
+            ("ditto marks and bullets", "\" \" \" • • • □ □ □ ? ?\n"),
+        ] {
+            assert!(!layer_holds_no_text(&rows.repeat(12)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_ruled_line_does_not_count() {
+        for leader in "._-·…–—=".chars() {
+            assert!(
+                !layer_holds_no_text(&words_of(leader, 4..=20)),
+                "rules of {leader:?} in many lengths"
+            );
+            assert!(
+                layer_holds_no_text(&format!(
+                    "{} {}",
+                    words_of('?', 1..=8),
+                    String::from(leader).repeat(200)
+                )),
+                "a rule of {leader:?} under words"
+            );
+        }
+        assert!(!layer_holds_no_text("S u r n a m e"), "letter-spaced text");
+        let labelled: Vec<String> = (4..=15).map(|width| format!("{}:", "_".repeat(width))).collect();
+        assert!(
+            !layer_holds_no_text(&labelled.join("\n")),
+            "rules of many widths that end in a colon have one length without the rule"
+        );
+    }
+
+    /// The stated limit of the rule: a document that draws words or bars of many widths from one symbol is
+    /// read by OCR although its layer is correct.
+    #[test]
+    fn a_bar_chart_of_one_symbol_counts_as_a_layer_without_text() {
+        let chart: Vec<String> = [12, 25, 18, 31, 22, 40, 15, 28]
+            .iter()
+            .enumerate()
+            .map(|(row, &width)| format!("Q{row} {}", "*".repeat(width)))
+            .collect();
+        assert!(layer_holds_no_text(&chart.join("\n")));
+    }
+
+    #[test]
+    fn a_masked_document_counts_as_a_layer_without_text() {
+        assert!(layer_holds_no_text(&words_of('#', [4, 2, 7, 3, 9, 5, 1, 11, 6, 8])));
+    }
+
+    #[test]
+    fn a_symbol_page_the_scan_detector_does_not_list_is_not_selected() {
+        let (text, boundaries) = pages_of(&[SYMBOLS, SYMBOLS, "A page of ordinary words."]);
+        let config = ExtractionConfig::default();
+        assert_eq!(no_text_pages(&config, &[2, 3], Some(&boundaries), &text), vec![2]);
+        assert!(no_text_pages(&config, &[], Some(&boundaries), &text).is_empty());
+        assert!(no_text_pages(&config, &[1, 2], None, &text).is_empty());
+    }
+
+    #[test]
+    fn near_empty_fallback_false_selects_no_symbol_page() {
+        let (text, boundaries) = pages_of(&[SYMBOLS]);
+        let selected = |ocr_near_empty_fallback| {
+            let config = ExtractionConfig {
+                ocr_near_empty_fallback,
+                ..Default::default()
+            };
+            no_text_pages(&config, &[1], Some(&boundaries), &text)
+        };
+        assert_eq!(selected(None), vec![1]);
+        assert_eq!(selected(Some(true)), vec![1]);
+        assert!(selected(Some(false)).is_empty());
     }
 }
 

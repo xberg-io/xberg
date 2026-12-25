@@ -950,7 +950,9 @@ fn path_paints(content: &str, hidden_layer: bool) -> usize {
     let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
     let resources = doc.get_page_resources(0).expect("page resources");
     if hidden_layer {
-        renderer.excluded_layers_snapshot = Some(Arc::new(std::iter::once("L".to_string()).collect()));
+        renderer.excluded_layers_snapshot = Some(Arc::new(crate::optional_content::ExcludedLayers::from_names(
+            std::iter::once("L".to_string()).collect(),
+        )));
     }
     let operators = crate::content::parse_content_stream(content.as_bytes()).expect("real path operators");
     renderer.certain_path_paints(&operators, &doc, &resources)
@@ -1082,7 +1084,9 @@ fn run_with_room_for(content: &str, surfaces: usize, hidden_layer: bool) -> (boo
     let resources = doc.get_page_resources(0).expect("page resources");
     renderer.load_resources(&doc, &resources).expect("load resources");
     if hidden_layer {
-        renderer.excluded_layers_snapshot = Some(Arc::new(std::iter::once("L".to_string()).collect()));
+        renderer.excluded_layers_snapshot = Some(Arc::new(crate::optional_content::ExcludedLayers::from_names(
+            std::iter::once("L".to_string()).collect(),
+        )));
     }
     let operators = crate::content::parse_content_stream(content.as_bytes()).expect("real operators");
     let mut pixmap = tiny_skia::Pixmap::new(72, 72).expect("initial backdrop");

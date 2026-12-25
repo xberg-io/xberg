@@ -6,7 +6,8 @@
 use pulldown_cmark::{Event, HeadingLevel as MdLevel, Options, Parser, Tag, TagEnd};
 use xberg::types::{HeadingContext, HeadingLevel, PageBoundary};
 
-pub fn heading_entries(markdown: &str) -> Vec<(usize, u8, String)> {
+/// `(start, level, text, end)` per heading, in document order.
+pub fn heading_entries(markdown: &str) -> Vec<(usize, u8, String, usize)> {
     let mut entries = Vec::new();
     let mut current: Option<(usize, u8)> = None;
     let mut text = String::new();
@@ -28,7 +29,7 @@ pub fn heading_entries(markdown: &str) -> Vec<(usize, u8, String)> {
             Event::Code(c) if current.is_some() => text.push_str(&c),
             Event::End(TagEnd::Heading(_)) => {
                 if let Some((offset, level)) = current.take() {
-                    entries.push((offset, level, text.clone()));
+                    entries.push((offset, level, text.clone(), range.end));
                 }
             }
             _ => {}
@@ -46,17 +47,25 @@ fn page_start_for_offset(offset: usize, pages: &[PageBoundary]) -> Option<usize>
 }
 
 pub fn heading_context(
-    entries: &[(usize, u8, String)],
+    entries: &[(usize, u8, String, usize)],
     byte_start: usize,
     pages: Option<&[PageBoundary]>,
 ) -> Option<HeadingContext> {
-    let page_start = pages.and_then(|p| page_start_for_offset(byte_start, p));
+    // A page that starts inside a heading line holds that heading: a page located by the heading's
+    // text begins behind its `# ` marker (#4359). ~keep
+    let page_start = pages.and_then(|p| {
+        let line_end = entries.iter().take_while(|e| e.0 <= byte_start).last().map(|e| e.3);
+        p.iter()
+            .map(|b| b.byte_start)
+            .find(|&start| start > byte_start && line_end.is_some_and(|end| start < end))
+            .or_else(|| page_start_for_offset(byte_start, p))
+    });
     let mut stack: Vec<HeadingLevel> = Vec::new();
-    for (offset, level, text) in entries {
+    for (offset, level, text, end) in entries {
         if *offset > byte_start {
             break;
         }
-        if page_start.is_some_and(|start| *offset < start) {
+        if page_start.is_some_and(|start| *offset < start && *end <= start) {
             continue;
         }
         while stack.last().is_some_and(|h| h.level >= *level) {

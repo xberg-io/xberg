@@ -3,9 +3,13 @@
 //! Uses PDF Tagged structure tree (ISO 32000-1:2008 Section 14.7) to determine
 //! the correct reading order for text spans based on their MCID values.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use crate::error::Result;
 use crate::layout::TextSpan;
 use crate::pipeline::{OrderedTextSpan, ReadingOrderInfo};
+use crate::structure::McidScope;
 
 use super::{ArticleThreadStrategy, ReadingOrderContext, ReadingOrderStrategy, XYCutStrategy};
 
@@ -25,6 +29,10 @@ pub struct StructureTreeStrategy {
     /// Fallback for spans without MCIDs and for MCID orderings that
     /// fail the column-respecting sanity check.
     fallback: XYCutStrategy,
+    /// The content stream each `ReadingOrderContext::mcid_order` entry names, index for index:
+    /// an MCID is unique only inside its stream (ISO 32000-1 §14.7.4.3). Empty when only bare
+    /// ids are known, which then match a span by number. ~keep
+    mcid_scopes: Vec<McidScope>,
 }
 
 impl StructureTreeStrategy {
@@ -32,6 +40,14 @@ impl StructureTreeStrategy {
     pub fn new() -> Self {
         Self {
             fallback: XYCutStrategy::new(),
+            mcid_scopes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn with_mcid_scopes(mcid_scopes: Vec<McidScope>) -> Self {
+        Self {
+            mcid_scopes,
+            ..Self::new()
         }
     }
 
@@ -140,18 +156,15 @@ fn column_lines_are_paired(ordered_spans: &[&TextSpan], left_lines: &[f32], righ
 /// 3. If crossings exceed `2 * (num_columns - 1)` the order is zigzagging
 ///    (a column-respecting order crosses columns only at bottom-of-one /
 ///    top-of-next transitions).
-fn mcid_order_zigzags_columns(spans: &[TextSpan], mcid_order: &[u32]) -> bool {
+fn mcid_order_zigzags_columns(spans: &[TextSpan], positions: &[Option<usize>]) -> bool {
     let rtl_dominant = is_rtl_dominant(spans);
-    let mcid_to_idx: std::collections::HashMap<u32, usize> = spans
+    // One span stands for each position: the last one drawn under its id. ~keep
+    let by_position: std::collections::BTreeMap<usize, usize> = positions
         .iter()
         .enumerate()
-        .filter_map(|(i, s)| s.mcid.map(|m| (m, i)))
+        .filter_map(|(index, position)| position.map(|position| (position, index)))
         .collect();
-    let ordered_spans: Vec<&TextSpan> = mcid_order
-        .iter()
-        .filter_map(|m| mcid_to_idx.get(m))
-        .map(|&i| &spans[i])
-        .collect();
+    let ordered_spans: Vec<&TextSpan> = by_position.values().map(|&index| &spans[index]).collect();
     let ordered_x: Vec<f32> = ordered_spans
         .iter()
         .map(|span| {
@@ -206,6 +219,67 @@ fn mcid_order_zigzags_columns(spans: &[TextSpan], mcid_order: &[u32]) -> bool {
     crossings > 3
 }
 
+/// Each span's place in the structure order, or `None` for a span the tree does not name.
+///
+/// A reference names a marked-content sequence by stream and number. A bare integer kid
+/// resolves to the page stream even where a producer drew that id through a Form XObject,
+/// so an id numbered by one stream only, on both sides, also matches by number. ~keep
+fn tagged_positions(spans: &[TextSpan], mcids: &[u32], scopes: &[McidScope], page: u32) -> Vec<Option<usize>> {
+    let scope_of = |span: &TextSpan| span.mcid_scope.clone().unwrap_or(McidScope::Page(page));
+    if scopes.len() != mcids.len() {
+        let by_number: HashMap<u32, usize> = mcids.iter().enumerate().map(|(order, &mcid)| (mcid, order)).collect();
+        return spans
+            .iter()
+            .map(|span| span.mcid.and_then(|mcid| by_number.get(&mcid).copied()))
+            .collect();
+    }
+
+    let by_key: HashMap<(McidScope, u32), usize> = scopes
+        .iter()
+        .cloned()
+        .zip(mcids.iter().copied())
+        .enumerate()
+        .map(|(order, key)| (key, order))
+        .collect();
+    let referenced = sole_scopes(by_key.keys().map(|(scope, mcid)| (scope.clone(), *mcid)));
+    let drawn = sole_scopes(
+        spans
+            .iter()
+            .filter_map(|span| span.mcid.map(|mcid| (scope_of(span), mcid))),
+    );
+
+    spans
+        .iter()
+        .map(|span| {
+            let mcid = span.mcid?;
+            let scope = scope_of(span);
+            if let Some(&order) = by_key.get(&(scope, mcid)) {
+                return Some(order);
+            }
+            drawn.get(&mcid)?.as_ref()?;
+            let named = referenced.get(&mcid)?.clone()?;
+            by_key.get(&(named, mcid)).copied()
+        })
+        .collect()
+}
+
+/// For each id, the one stream that numbers it, or `None` when several do.
+fn sole_scopes(keys: impl Iterator<Item = (McidScope, u32)>) -> HashMap<u32, Option<McidScope>> {
+    let mut sole: HashMap<u32, Option<McidScope>> = HashMap::new();
+    for (scope, mcid) in keys {
+        match sole.entry(mcid) {
+            Entry::Vacant(entry) => {
+                entry.insert(Some(scope));
+            }
+            Entry::Occupied(mut entry) if entry.get().as_ref() != Some(&scope) => {
+                entry.insert(None);
+            }
+            Entry::Occupied(_) => {}
+        }
+    }
+    sole
+}
+
 impl Default for StructureTreeStrategy {
     fn default() -> Self {
         Self::new()
@@ -229,34 +303,25 @@ impl ReadingOrderStrategy for StructureTreeStrategy {
             _ => return self.fallback_order(spans, context),
         };
 
+        let positions = tagged_positions(&spans, mcid_order, &self.mcid_scopes, context.page_number);
+
         // Trust-check: if the MCID ordering would zigzag horizontally
         // across a clear two-column layout, the structure tree is
         // untrustworthy for reading order (common in PDFs where the
         // authoring tool assigned MCIDs in content-stream order without
         // respecting column visual order). Fall back to geometric. ~keep
-        if mcid_order_zigzags_columns(&spans, mcid_order) {
+        if mcid_order_zigzags_columns(&spans, &positions) {
             tracing::debug!("MCID order zigzags across columns, falling back to geometric ordering");
             return self.fallback_order(spans, context);
         }
 
-        let mcid_to_order: std::collections::HashMap<u32, usize> = mcid_order
-            .iter()
-            .enumerate()
-            .map(|(order, &mcid)| (mcid, order))
-            .collect();
-
         let mut with_mcid: Vec<(TextSpan, usize)> = Vec::new();
         let mut without_mcid: Vec<TextSpan> = Vec::new();
 
-        for span in spans {
-            if let Some(mcid) = span.mcid {
-                if let Some(&order) = mcid_to_order.get(&mcid) {
-                    with_mcid.push((span, order));
-                } else {
-                    without_mcid.push(span);
-                }
-            } else {
-                without_mcid.push(span);
+        for (span, position) in spans.into_iter().zip(positions) {
+            match position {
+                Some(order) => with_mcid.push((span, order)),
+                None => without_mcid.push(span),
             }
         }
 
@@ -463,7 +528,10 @@ mod tests {
             .collect();
         let order: Vec<u32> = (0..12).collect();
 
-        assert!(!mcid_order_zigzags_columns(&spans, &order));
+        assert!(!mcid_order_zigzags_columns(
+            &spans,
+            &tagged_positions(&spans, &order, &[], 0)
+        ));
     }
 
     #[test]
@@ -478,7 +546,10 @@ mod tests {
             .collect();
         let order: Vec<u32> = (0..12).collect();
 
-        assert!(mcid_order_zigzags_columns(&spans, &order));
+        assert!(mcid_order_zigzags_columns(
+            &spans,
+            &tagged_positions(&spans, &order, &[], 0)
+        ));
     }
 
     #[test]
@@ -497,7 +568,10 @@ mod tests {
             .collect();
         let order: Vec<u32> = (0..12).collect();
 
-        assert!(mcid_order_zigzags_columns(&spans, &order));
+        assert!(mcid_order_zigzags_columns(
+            &spans,
+            &tagged_positions(&spans, &order, &[], 0)
+        ));
     }
 
     #[test]
@@ -510,7 +584,10 @@ mod tests {
             .collect();
         let order: Vec<u32> = (0..12).collect();
 
-        assert!(mcid_order_zigzags_columns(&spans, &order));
+        assert!(mcid_order_zigzags_columns(
+            &spans,
+            &tagged_positions(&spans, &order, &[], 0)
+        ));
     }
 
     #[test]
@@ -524,6 +601,9 @@ mod tests {
         spans[0].text.push_str(" עברית");
         let order: Vec<u32> = (0..12).collect();
 
-        assert!(mcid_order_zigzags_columns(&spans, &order));
+        assert!(mcid_order_zigzags_columns(
+            &spans,
+            &tagged_positions(&spans, &order, &[], 0)
+        ));
     }
 }

@@ -302,6 +302,471 @@ fn layout_table_header_in_the_top_band_is_kept_and_the_running_head_above_it_is_
     }
 }
 
+/// The displayed distance between two numbered lines of a transcript page.
+const TRANSCRIPT_STEP: i32 = 26;
+/// The width of a Helvetica digit at 10 points, in hundredths of a point.
+const DIGIT_WIDTH: i32 = 556;
+
+/// A transcript page: 25 line numbers under the layout tag, set flush right as `9` over `10`, each beside an untagged
+/// line of testimony. The first number stands `first_row` points below the displayed top.
+fn transcript_page(media_box: [i32; 4], rotate: i32, first_row: i32) -> Page {
+    let mut lines = Vec::new();
+    for n in 1..=25 {
+        let row = first_row + TRANSCRIPT_STEP * (n - 1);
+        let number = n.to_string();
+        let col = 90 - number.len() as i32 * DIGIT_WIDTH / 100;
+        lines.push(cell_at(media_box, rotate, Some(LAYOUT), row, col, &number));
+        let words = "the witness tells how the cider press turns";
+        lines.push(cell_at(media_box, rotate, None, row, 120, words));
+    }
+    let mut page = Page::new(lines);
+    page.media_box = media_box;
+    page.rotate = rotate;
+    page
+}
+
+/// The numbers that stand alone as a word, in the order of the output.
+fn numbers(content: &str) -> Vec<u32> {
+    content
+        .split_whitespace()
+        .filter_map(|word| word.parse().ok())
+        .collect()
+}
+
+/// `first_row` 40 puts the numbers 1 and 2 in the top band; 100 puts 25 in the bottom band, and 118 puts 24 and 25.
+#[test]
+fn layout_line_numbers_that_run_into_a_margin_band_are_kept_in_every_mode() {
+    let all: Vec<u32> = (1..=25).collect();
+    for (media_box, rotate) in [
+        ([0, 0, 612, 792], 0),
+        ([0, 0, 612, 792], 180),
+        ([0, 0, 792, 612], 90),
+        ([0, 0, 792, 612], 270),
+    ] {
+        for first_row in [40, 100, 118] {
+            let bytes = pdf(&[transcript_page(media_box, rotate, first_row)]);
+            for mode in MODES {
+                let content = extract(&bytes, mode);
+                assert_eq!(
+                    numbers(&content),
+                    all,
+                    "page turned {rotate}, first number at {first_row}, mode {mode:?}: {content}"
+                );
+            }
+        }
+    }
+}
+
+/// Layout words on the row of a kept line number are a running head: they follow the setting, at either side of it.
+#[test]
+fn layout_words_beside_a_kept_line_number_follow_the_header_setting() {
+    for (what, shift, col) in [
+        ("words after line number 1", 0, 440),
+        ("words before line number 1", 450, 380),
+    ] {
+        let mut page = transcript_page([0, 0, 612, 792], 0, 60);
+        for line in page.lines.iter_mut().filter(|line| line.tag.is_some()) {
+            line.x += shift;
+        }
+        page.lines
+            .push(cell_at(page.media_box, 0, Some(LAYOUT), 60, col, "Volume Nine"));
+        let bytes = pdf(&[page]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert_eq!(
+                content.matches("Volume Nine").count(),
+                usize::from(mode.0),
+                "{what}, mode {mode:?}: {content}"
+            );
+            assert!(numbers(&content).contains(&1), "{what}, mode {mode:?}: {content}");
+        }
+    }
+}
+
+/// Numbers on every fifth line put `5` over `10`, so only the side that the numbers are set flush to carries the column
+/// to it.
+#[test]
+fn a_layout_number_flush_with_wider_numbers_at_one_side_is_kept_in_every_mode() {
+    let media_box = [0, 0, 612, 792];
+    let all: Vec<u32> = (1..=10).map(|n| 5 * n).collect();
+    for flush_right in [true, false] {
+        let mut lines = Vec::new();
+        for (row, number) in (60..).step_by(60).zip(&all) {
+            let number = number.to_string();
+            let width = number.len() as i32 * DIGIT_WIDTH / 100;
+            let col = if flush_right { 90 - width } else { 78 };
+            lines.push(cell_at(media_box, 0, Some(LAYOUT), row, col, &number));
+            lines.push(cell_at(media_box, 0, None, row, 120, "the claim names a turning press"));
+        }
+        let bytes = pdf(&[Page::new(lines)]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert_eq!(
+                numbers(&content),
+                all,
+                "flush right {flush_right}, mode {mode:?}: {content}"
+            );
+        }
+    }
+}
+
+/// A page number beside a running head goes with it: on a page with no line numbers, and one step above line number 1
+/// at its edge.
+#[test]
+fn a_layout_page_number_beside_a_running_head_does_not_stay_without_it() {
+    let media_box = [0, 0, 612, 792];
+    let col = 90 - 2 * DIGIT_WIDTH / 100;
+    let mut plain = with_body(Page::new(Vec::new()), 200);
+    let mut numbered = transcript_page(media_box, 0, 90);
+    for page in [&mut plain, &mut numbered] {
+        let row = 90 - TRANSCRIPT_STEP;
+        page.lines.push(cell_at(media_box, 0, Some(LAYOUT), row, col, "88"));
+        page.lines
+            .push(cell_at(media_box, 0, Some(LAYOUT), row, 250, RUNNING_HEAD));
+    }
+    for (what, page) in [("no line numbers", plain), ("line numbers below", numbered)] {
+        let pages = [page];
+        for text in ["88", RUNNING_HEAD] {
+            assert_count(&pages, text, what, |(headers, _)| usize::from(headers));
+        }
+    }
+}
+
+/// The mark of a layout note in the bottom margin goes with its words, also when it counts on from the marks above, and
+/// when the marks are raised.
+#[test]
+fn a_layout_note_mark_in_the_bottom_margin_does_not_stay_without_its_words() {
+    let media_box = [0, 0, 612, 792];
+    for rise in [0, 3, 5] {
+        let mut page = with_body(Page::new(Vec::new()), 200);
+        for (n, words) in ["amber", "barley", "cobalt", "dahlia"].into_iter().enumerate() {
+            let row = 620 + 35 * n as i32;
+            let mark = (41 + n).to_string();
+            page.lines
+                .push(cell_at(media_box, 0, Some(LAYOUT), row - rise, 72, &mark));
+            let note = format!("see the {words} ledger of the harbour office");
+            page.lines.push(cell_at(media_box, 0, Some(LAYOUT), row, 100, &note));
+        }
+        let pages = [page];
+        for text in ["43", "cobalt"] {
+            assert_count(
+                &pages,
+                text,
+                &format!("a note between the margins, mark raised {rise}"),
+                |_| 1,
+            );
+        }
+        for text in ["44", "dahlia"] {
+            assert_count(
+                &pages,
+                text,
+                &format!("a note in the bottom margin, mark raised {rise}"),
+                kept_with_either_setting,
+            );
+        }
+    }
+}
+
+/// A page of layout numbers set flush right, each a display row and a text, beside untagged testimony.
+fn numbered_page(numbers: &[(i32, String)]) -> Page {
+    let media_box = [0, 0, 612, 792];
+    let mut lines = Vec::new();
+    for (row, number) in numbers {
+        let col = 90 - number.trim_end().len() as i32 * DIGIT_WIDTH / 100;
+        lines.push(cell_at(media_box, 0, Some(LAYOUT), *row, col, number));
+        let words = "the witness tells how the cider press turns";
+        lines.push(cell_at(media_box, 0, None, *row, 120, words));
+    }
+    Page::new(lines)
+}
+
+/// `values` from the display row `first`, one step apart.
+fn stepped(first: i32, step: i32, values: impl IntoIterator<Item = u32>) -> Vec<(i32, String)> {
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(n, value)| (first + step * n as i32, value.to_string()))
+        .collect()
+}
+
+/// Every number of the page is read in every mode.
+fn assert_all_numbers_kept(page: Page, all: &[(i32, String)], what: &str) {
+    let want: Vec<u32> = all.iter().map(|(_, number)| number.trim().parse().unwrap()).collect();
+    let bytes = pdf(&[page]);
+    for mode in MODES {
+        let content = extract(&bytes, mode);
+        assert_eq!(numbers(&content), want, "{what}, mode {mode:?}: {content}");
+    }
+}
+
+/// A number in a margin joins a column whose other numbers are not all in order.
+#[test]
+fn a_layout_line_number_joins_a_column_with_odd_rows() {
+    let row_of = |n: u32| 60 + TRANSCRIPT_STEP * (n as i32 - 1);
+    let on_own_line =
+        |values: &[u32]| -> Vec<(i32, String)> { values.iter().map(|n| (row_of(*n), n.to_string())).collect() };
+    let without_3: Vec<u32> = (1..=24).filter(|n| *n != 3).collect();
+    let mut misread = stepped(60, TRANSCRIPT_STEP, 1..=24);
+    misread[2].1 = "8".to_string();
+    let spaced: Vec<(i32, String)> = stepped(60, TRANSCRIPT_STEP, 1..=24)
+        .into_iter()
+        .map(|(row, number)| (row, number + " "))
+        .collect();
+    for (what, column) in [
+        ("no number 3", on_own_line(&without_3)),
+        ("the 3 is read as 8", misread),
+        ("1 and every fifth line", on_own_line(&[1, 5, 10, 15, 20])),
+        ("every second number", stepped(60, TRANSCRIPT_STEP, (1..=47).step_by(2))),
+        ("numbers above 255", stepped(60, TRANSCRIPT_STEP, 998..=1021)),
+        ("a space after each number", spaced),
+        ("a first step of 1.2", {
+            let mut column = stepped(74, TRANSCRIPT_STEP, 1..=22);
+            column[0].0 = 69;
+            column
+        }),
+    ] {
+        assert_all_numbers_kept(numbered_page(&column), &column, what);
+    }
+}
+
+/// Two small transcript pages above each other on one sheet: the numbers start again at the same edge.
+#[test]
+fn the_layout_line_numbers_of_two_small_pages_on_one_sheet_are_kept_in_every_mode() {
+    for first in [60, 110] {
+        let column = stepped(first, 13, (1..=25).chain(1..=25));
+        assert_all_numbers_kept(numbered_page(&column), &column, &format!("first row {first}"));
+    }
+}
+
+/// A number in the top margin over a column that it does not join follows the header setting.
+#[test]
+fn a_layout_number_off_the_line_of_the_column_follows_the_header_setting() {
+    let under = |number: &str, row: i32, column: Vec<(i32, String)>| {
+        let mut all = vec![(row, number.to_string())];
+        all.extend(column);
+        all
+    };
+    for (what, column) in [
+        ("equal numbers", stepped(60, TRANSCRIPT_STEP, [7; 20])),
+        (
+            "numbers that grow up the page",
+            stepped(60, TRANSCRIPT_STEP, (1..=24).rev()),
+        ),
+        (
+            "the next value at 1.35 steps",
+            under("1", 65, stepped(100, TRANSCRIPT_STEP, 2..=22)),
+        ),
+        (
+            "the next value at 1.5 steps",
+            under("1", 61, stepped(100, TRANSCRIPT_STEP, 2..=22)),
+        ),
+        (
+            "another value at one step",
+            under("88", 60, stepped(86, TRANSCRIPT_STEP, 2..=22)),
+        ),
+        (
+            "most numbers misread",
+            under("1", 60, stepped(86, TRANSCRIPT_STEP, [2, 3, 4, 4, 9, 5, 11])),
+        ),
+    ] {
+        let all: Vec<u32> = column.iter().map(|(_, number)| number.parse().unwrap()).collect();
+        let bytes = pdf(&[numbered_page(&column)]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert_eq!(
+                numbers(&content),
+                all[usize::from(!mode.0)..],
+                "{what}, mode {mode:?}: {content}"
+            );
+        }
+    }
+}
+
+/// The name of a reporting firm set vertically beside the line numbers, in the ways a producer draws it.
+#[test]
+fn a_vertical_firm_name_beside_layout_line_numbers_does_not_drop_the_first() {
+    const NAME: &str = "Marlowe Finch Reporting";
+    /// Turns the page a quarter turn to the left about its origin, so a line runs up the page.
+    const UPWARD: &str = "0 1 -1 0 0 0 cm";
+    let turned = |along: i32, text: &str| Line {
+        tag: Some(LAYOUT),
+        x: along,
+        y: -30,
+        text: text.to_string(),
+        state: UPWARD,
+    };
+    let letters = || NAME.chars().enumerate().filter(|(_, c)| *c != ' ');
+    let upright = |row: i32, text: String| cell_at([0, 0, 612, 792], 0, Some(LAYOUT), row, 30, &text);
+    for (what, name) in [
+        ("one turned run", vec![turned(560, NAME)]),
+        (
+            "one turned run for each letter",
+            letters()
+                .map(|(n, c)| turned(540 + 7 * n as i32, &c.to_string()))
+                .collect(),
+        ),
+        (
+            "upright letters under each other",
+            letters()
+                .map(|(n, c)| upright(90 + 9 * n as i32, c.to_string()))
+                .collect(),
+        ),
+        (
+            "upright words under each other",
+            NAME.split(' ')
+                .enumerate()
+                .map(|(n, word)| upright(112 + 11 * n as i32, word.to_string()))
+                .collect(),
+        ),
+    ] {
+        let column = stepped(60, TRANSCRIPT_STEP, 1..=24);
+        let mut page = numbered_page(&column);
+        page.lines.extend(name);
+        let bytes = pdf(&[page]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert!(numbers(&content).contains(&1), "{what}, mode {mode:?}: {content}");
+        }
+    }
+}
+
+/// Upright layout words beside three of the seven nearest numbers leave the column whole; beside four, it is a list.
+/// The words stand in place of the testimony: a third column would make a table of the rows, and a table keeps the line
+/// above it.
+#[test]
+fn layout_words_beside_most_of_the_nearest_numbers_make_them_a_list() {
+    for (beside, kept) in [(1, true), (3, true), (4, false)] {
+        let column = stepped(60, TRANSCRIPT_STEP, 1..=24);
+        let mut page = numbered_page(&column);
+        // Each number is followed by its testimony.
+        for words in page.lines.iter_mut().skip(3).step_by(2).take(beside) {
+            words.tag = Some(LAYOUT);
+        }
+        let bytes = pdf(&[page]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            assert_eq!(
+                numbers(&content).contains(&1),
+                kept || mode.0,
+                "words beside {beside}, mode {mode:?}: {content}"
+            );
+        }
+    }
+}
+
+/// A producer draws a line number twice, at one place or less than a point apart, to make it look bold.
+#[test]
+fn a_layout_line_number_drawn_twice_is_kept_in_every_mode() {
+    let all: Vec<u32> = (1..=25).collect();
+    for shift in ["", "1 0 0 1 0.3 0 cm", "1 0 0 1 0.3 0.3 cm", "1 0 0 1 0.8 0 cm"] {
+        let mut page = transcript_page([0, 0, 612, 792], 0, 60);
+        page.lines = page
+            .lines
+            .into_iter()
+            .flat_map(|line| {
+                let again = line.tag.map(|_| Line {
+                    text: line.text.clone(),
+                    state: shift,
+                    ..line
+                });
+                [Some(line), again].into_iter().flatten()
+            })
+            .collect();
+        let bytes = pdf(&[page]);
+        for mode in MODES {
+            let content = extract(&bytes, mode);
+            let mut read = numbers(&content);
+            read.dedup();
+            assert_eq!(read, all, "second copy moved by {shift:?}, mode {mode:?}: {content}");
+        }
+    }
+}
+
+/// The running lines of a transcript page follow the settings: a tagged running head, and a page number under the
+/// layout tag that stands in the middle, one step below the last number or not, or in the column of line numbers at
+/// two steps or another distance.
+#[test]
+fn running_lines_beside_a_layout_number_column_still_follow_the_settings() {
+    for tag in [TYPED_HEADER, UNTYPED, LAYOUT] {
+        let mut page = transcript_page([0, 0, 612, 792], 0, 50);
+        page.lines
+            .push(cell_at(page.media_box, 0, Some(tag), 20, 250, RUNNING_HEAD));
+        assert_count(&[page], RUNNING_HEAD, tag, |(headers, _)| usize::from(headers));
+    }
+    for (row, col) in [
+        (740, 300),
+        (70 + 25 * TRANSCRIPT_STEP, 300),
+        (70 + 26 * TRANSCRIPT_STEP, 90 - 2 * DIGIT_WIDTH / 100),
+        (760, 90 - 2 * DIGIT_WIDTH / 100),
+    ] {
+        let mut page = transcript_page([0, 0, 612, 792], 0, 70);
+        page.lines
+            .push(cell_at(page.media_box, 0, Some(LAYOUT), row, col, "26"));
+        assert_count(
+            &[page],
+            "26",
+            &format!("page number at row {row}, column {col}"),
+            kept_with_either_setting,
+        );
+    }
+}
+
+/// A line of `text` in the top band under the layout tag, over `body_lines` numbers at its edge and step.
+fn number_column_page(text: &str, body_tag: Option<&'static str>, body_lines: i32) -> [Page; 1] {
+    let mut lines = vec![cell_at([0, 0, 612, 792], 0, Some(LAYOUT), 60, 72, text)];
+    for n in 1..=body_lines {
+        let number = (41 + n).to_string();
+        lines.push(cell_at([0, 0, 612, 792], 0, body_tag, 60 + 20 * n, 72, &number));
+    }
+    [with_body(Page::new(lines), 400)]
+}
+
+/// Two numbers between the margins are not a column, nor is a column of untyped pagination or of plain text.
+#[test]
+fn a_layout_number_in_a_band_with_no_column_of_layout_numbers_follows_the_settings() {
+    let with_headers = |(headers, _): (bool, bool)| usize::from(headers);
+    for (what, tag, lines) in [
+        ("two layout numbers", Some(LAYOUT), 2),
+        ("untyped pagination column", Some(UNTYPED), 5),
+        ("untagged column", None, 5),
+    ] {
+        assert_count(&number_column_page("41", tag, lines), "41", what, with_headers);
+    }
+    assert_count(
+        &number_column_page("41", Some(LAYOUT), 3),
+        "41",
+        "three layout numbers",
+        |_| 1,
+    );
+}
+
+/// Words, or a number that does not count on, that stand where the next line number would stand.
+#[test]
+fn a_layout_line_that_is_not_a_line_number_follows_the_settings_over_a_number_column() {
+    for text in [RUNNING_HEAD, "2024", "4a"] {
+        assert_count(
+            &number_column_page(text, Some(LAYOUT), 5),
+            text,
+            "over five layout numbers",
+            |(headers, _)| usize::from(headers),
+        );
+    }
+}
+
+/// A running head at the edge and step of a column of layout text: the page's words are not line numbers.
+#[test]
+fn a_layout_running_head_over_a_column_of_layout_text_follows_the_header_setting() {
+    let mut lines = vec![cell_at([0, 0, 612, 792], 0, Some(LAYOUT), 60, 72, RUNNING_HEAD)];
+    for n in 1..=5 {
+        let text = format!("Entry {n} of the ledger");
+        lines.push(cell_at([0, 0, 612, 792], 0, Some(LAYOUT), 60 + 20 * n, 72, &text));
+    }
+    let pages = [with_body(Page::new(lines), 400)];
+    assert_count(&pages, RUNNING_HEAD, "column of layout text", |(headers, _)| {
+        usize::from(headers)
+    });
+}
+
 /// A contents line with its dot leaders under the tag, a ruled line of dashes and single symbols, in the body
 /// and in the top band.
 #[test]

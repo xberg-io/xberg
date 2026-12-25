@@ -14,6 +14,7 @@ use crate::core::diagnostics::push_warning;
 use crate::error::{Result, XbergError};
 use crate::extractors::security::{SecurityLimits, ZipBombValidator};
 use crate::types::ProcessingWarning;
+use crate::utils::xml_utils::{is_xml_part, package_xml_to_utf8};
 
 /// Maximum bytes read from a single PPTX zip member (slide XML, relationship
 /// XML, chart/diagram part, or embedded image).
@@ -115,6 +116,15 @@ fn check_entry_count<R: Read + Seek>(archive: &ZipArchive<R>, max_entries: usize
     Ok(())
 }
 
+/// The bytes of a part, with an XML part converted to the UTF-8 its parsers expect.
+fn part_contents(path: &str, contents: Vec<u8>) -> Vec<u8> {
+    if is_xml_part(path) {
+        package_xml_to_utf8(contents)
+    } else {
+        contents
+    }
+}
+
 impl<R: Read + Seek> PptxContainer<R> {
     pub(super) fn slide_paths(&self) -> &[String] {
         &self.slide_paths
@@ -126,7 +136,7 @@ impl<R: Read + Seek> PptxContainer<R> {
                 let mut contents = Vec::new();
                 // IO errors must bubble up - file read issues need user reports ~keep
                 file.take(MAX_PPTX_MEMBER_SIZE).read_to_end(&mut contents)?;
-                Ok(contents)
+                Ok(part_contents(path, contents))
             }
             Err(zip::result::ZipError::FileNotFound) => {
                 Err(XbergError::parsing("File not found in archive".to_string()))
@@ -187,7 +197,7 @@ impl<R: Read + Seek> PptxContainer<R> {
         let mut contents = Vec::new();
         // IO errors must bubble up - file read issues need user reports ~keep
         file.take(MAX_PPTX_MEMBER_SIZE).read_to_end(&mut contents)?;
-        Ok(contents)
+        Ok(part_contents(path, contents))
     }
 }
 

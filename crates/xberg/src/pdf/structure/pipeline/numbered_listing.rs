@@ -420,6 +420,7 @@ mod tests {
 
     fn segment(text: &str, x: f32, baseline: f32, monospace: bool) -> SegmentData {
         SegmentData {
+            vertical_writing: false,
             text: text.to_string(),
             x,
             y: baseline,
