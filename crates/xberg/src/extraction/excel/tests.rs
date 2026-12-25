@@ -2953,8 +2953,9 @@ fn ods_with_document(children: &str) -> Vec<u8> {
     writer
         .write_all(b"application/vnd.oasis.opendocument.spreadsheet")
         .unwrap();
+    // Calamine needs the part. It stays empty because its size is held to `max_content_size` too,
+    // which the text budget tests set to a few bytes.
     writer.start_file("META-INF/manifest.xml", options).unwrap();
-    writer.write_all(br#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#).unwrap();
     writer.start_file("content.xml", options).unwrap();
     write!(writer, r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.2">{children}</office:document-content>"#).unwrap();
     writer.finish().unwrap().into_inner()
