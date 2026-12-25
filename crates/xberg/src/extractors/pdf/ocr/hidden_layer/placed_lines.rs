@@ -103,8 +103,13 @@ pub(in crate::extractors::pdf::ocr) fn place_lines<'a>(
 
     let mut lines = Vec::with_capacity(read_lines.len() + placed.len());
     let mut next = placed.iter().peekable();
+    let is_row = |line: Option<&&str>| line.is_some_and(|line| line.starts_with('|'));
     for index in 0..=read_lines.len() {
         while let Some(&(_, line)) = next.next_if(|&&(before, _)| before == index) {
+            // Markdown takes a line right under the last row of a table for one more row. ~keep
+            if is_row(lines.last()) && !is_row(read_lines.get(index)) {
+                lines.push("");
+            }
             lines.push(line);
         }
         lines.extend(read_lines.get(index).copied());
@@ -258,6 +263,14 @@ mod tests {
         );
         assert_eq!(text, "Report introduction\napples\n12\n13\ntotal\nEnd of report");
         assert_eq!(placed, vec![(0, "Report introduction"), (4, "End of report")]);
+    }
+
+    #[test]
+    fn a_line_under_a_table_is_no_row_of_it() {
+        let table = "| Year | North |\n| --- | --- |\n| 1 | 137 |";
+        let (text, placed) = joined(table, "End of report\nPage 7", None);
+        assert_eq!(text, format!("{table}\n\nEnd of report\nPage 7"));
+        assert_eq!(placed, vec![(3, "End of report"), (3, "Page 7")]);
     }
 
     #[test]

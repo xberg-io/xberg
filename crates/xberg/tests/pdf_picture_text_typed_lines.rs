@@ -97,12 +97,15 @@ async fn a_typed_line_beside_scanned_tables_is_printed_as_often_as_it_is_typed()
     for baselines in [vec![above], vec![below], vec![above, below]] {
         for format in [OutputFormat::Plain, OutputFormat::Markdown] {
             let case = format!("{baselines:?} {format:?}");
-            let body = text_of(captioned_scan_with_notes(&baselines), format, None).await;
+            let body = text_of(captioned_scan_with_notes(&baselines), format.clone(), None).await;
             for words in [NOTE, "beside"] {
                 let printed = body.matches(words).count();
                 if printed != baselines.len() {
                     faults.push(format!("{case}: {words:?} is printed {printed} times"));
                 }
+            }
+            if format == OutputFormat::Plain && body.lines().any(|line| line.starts_with('|')) {
+                faults.push(format!("{case}: a table is printed with Markdown bars"));
             }
             // The first and the last number of the two tables. ~keep
             let (first, last) = (body.find("137").expect("table 1"), body.rfind("621").expect("table 2"));
