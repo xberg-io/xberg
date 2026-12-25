@@ -415,6 +415,11 @@ impl FictionBookExtractor {
                         _ => {}
                     }
                 }
+                // A self-closed cell (`<td/>`) is an empty cell and still holds its column ~keep
+                Ok(Event::Empty(e)) if in_row && matches!(e.name().as_ref(), "td" | "th") => {
+                    budget.add_cells(1)?;
+                    current_row.push(String::new());
+                }
                 Ok(Event::End(e)) => {
                     budget.leave();
                     let name = e.name();
@@ -1669,6 +1674,37 @@ mod tests {
             Some("Проверка"),
             "title must be decoded from windows-1251"
         );
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_column_of_a_self_closed_cell() {
+        let fb2 = r#"<FictionBook><body><section><table><tr><th/><th>B</th><th>C</th></tr><tr><td>1</td><td/><td>3</td></tr><tr><td></td><td>5</td><td align="left"/></tr></table></section></body></FictionBook>"#;
+        let doc = FictionBookExtractor::new()
+            .extract_content(
+                fb2.as_bytes(),
+                "application/x-fictionbook+xml",
+                &ExtractionConfig::default(),
+            )
+            .await
+            .expect("extraction should succeed");
+
+        assert_eq!(doc.tables[0].cells, [["", "B", "C"], ["1", "", "3"], ["", "5", ""]]);
+    }
+
+    #[test]
+    fn should_count_self_closed_cells_against_the_cell_limit() {
+        let extract = |max_table_cells| {
+            let limits = crate::extractors::security::SecurityLimits {
+                max_table_cells,
+                ..Default::default()
+            };
+            let mut reader = EntityReader::from_str("<table><tr><td/><td/><td/></tr></table>");
+            reader.read_event().expect("the opening table tag");
+            FictionBookExtractor::extract_table(&mut reader, &mut SecurityBudget::from_limits(&limits))
+        };
+
+        assert_eq!(extract(3).expect("within the limit"), [["", "", ""]]);
+        assert!(extract(2).is_err());
     }
 
     /// A security-limit breach inside a paragraph must fail the extraction, not be dropped.

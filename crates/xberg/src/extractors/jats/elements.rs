@@ -286,6 +286,11 @@ pub(super) fn extract_jats_all_in_one(content: &str) -> Result<(JatsMetadataExtr
                     _ => {}
                 }
             }
+            // A self-closed cell (`<td/>`) is an empty cell and still holds its column ~keep
+            Ok(Event::Empty(e)) if in_row && matches!(e.name().as_ref(), "td" | "th") => {
+                budget.add_cells(1)?;
+                current_row.push(String::new());
+            }
             Ok(Event::End(e)) => {
                 budget.leave();
                 let tag = e.name().as_ref().to_string();

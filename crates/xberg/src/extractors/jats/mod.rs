@@ -464,6 +464,11 @@ fn build_jats_internal_document(content: &str, budget: &mut SecurityBudget) -> c
                     _ => {}
                 }
             }
+            // A self-closed cell (`<td/>`) is an empty cell and still holds its column ~keep
+            Ok(Event::Empty(e)) if in_row && matches!(e.name().as_ref(), "td" | "th") => {
+                budget.add_cells(1)?;
+                current_row.push(String::new());
+            }
             Ok(Event::End(e)) => {
                 budget.leave();
                 let name = e.name();
