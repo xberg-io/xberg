@@ -6,16 +6,16 @@
 
 use super::{
     PdfParagraph, TableTokenCoverage, TokenCounts, paragraph_effective_text, paragraph_line_texts,
-    positioned_line_rect, table_coverage_tokens, token_counts, token_counts_within,
+    positioned_line_rect, table_carries_every_token, table_coverage_tokens,
 };
 use crate::extraction::value_signs::{sign_of, value_signs};
 use crate::pdf::structure::pipeline::{HyphenWitnesses, is_wrap_hyphen};
 use crate::types::Table;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// `paragraphs` without the lines that `tables` print, or `None` when every line stays. The indices
-/// do not move: a paragraph that loses all its lines is added to `gone`. A line of a paragraph in
-/// `gone` counts as printed, so its twin elsewhere on the page does not leave as well.
+/// do not move: a paragraph that loses all its lines is added to `gone`. The words of a paragraph in
+/// `gone` count as copies of a line, so its twin elsewhere on the page does not leave as well.
 pub(super) fn without_printed_lines(
     paragraphs: &[PdfParagraph],
     tables: &[(&Table, TableTokenCoverage)],
@@ -35,23 +35,30 @@ pub(super) fn without_printed_lines(
     // A caption prints below the paragraph it belongs to, so both keep their lines. ~keep
     let captioned: HashSet<usize> = paragraphs.iter().filter_map(|p| p.caption_for).collect();
     let mut open: Vec<PageLine> = Vec::new();
-    for (index, paragraph) in paragraphs.iter().enumerate() {
-        let fixed = gone.contains(&index)
-            || paragraph.caption_for.is_some()
-            || captioned.contains(&index)
-            || paragraph.lines.is_empty();
-        open.extend(texts[index].iter().enumerate().map(|(line, text)| PageLine {
-            paragraph: index,
-            line,
-            fixed,
-            words: words_and_signs(text),
-            tokens: sorted_tokens(text),
-            letters: letters_of(text),
+    for (index, paragraph) in paragraphs.iter().enumerate().filter(|(index, _)| !gone.contains(index)) {
+        let fixed = paragraph.caption_for.is_some() || captioned.contains(&index) || paragraph.lines.is_empty();
+        open.extend(texts[index].iter().enumerate().map(|(line, text)| {
+            PageLine {
+                paragraph: index,
+                line,
+                fixed,
+                items: items_of(std::slice::from_ref(text))
+                    .into_iter()
+                    .map(|(_, item)| item)
+                    .collect(),
+                tokens: sorted_tokens(text),
+                letters: letters_of(text),
+            }
         }));
     }
     let mut printed = HashSet::new();
-    for (table, _) in tables {
-        let taken = lines_printed_by(table, &open);
+    for (table, coverage) in tables {
+        let blocks: Vec<&[String]> = gone
+            .iter()
+            .map(|&index| texts[index].as_slice())
+            .filter(|lines| table_carries_every_token(&lines.join(" "), &coverage.table))
+            .collect();
+        let taken = lines_printed_by(table, &open, &blocks);
         open.retain(|line| !taken.contains(&(line.paragraph, line.line)));
         printed.extend(taken);
     }
@@ -78,8 +85,8 @@ struct PageLine {
     line: usize,
     /// Whether the line must stay.
     fixed: bool,
-    /// The words of the line and the signs that change a value.
-    words: TokenCounts,
+    /// The words, the numbers with their signs and the lone signs of the line, in order.
+    items: Vec<String>,
     /// The words alone, in order of the alphabet. A sign is no word.
     tokens: Vec<String>,
     letters: String,
@@ -97,65 +104,128 @@ fn sorted_tokens(line: &str) -> Vec<String> {
     tokens
 }
 
-/// How often `text` holds each word and each sign that changes a value. No word is a sign, because a
-/// word is its letters and digits.
-fn words_and_signs(text: &str) -> TokenCounts {
-    let mut counts = token_counts([text]);
-    for (_, sign) in value_signs(text) {
-        *counts.entry(sign.to_string()).or_insert(0) += 1;
-    }
+/// The words, the numbers with their signs and the lone signs of a row, in order, each with its cell. A line
+/// is a row of one cell. `%`, a money sign and the minus of `5-` belong to the number before them, any other
+/// sign to the number after it, and a money sign between two numbers to both.
+fn items_of(cells: &[String]) -> Vec<(usize, String)> {
+    let text = cells.join(" ");
+    let mut cuts: Vec<(usize, Option<char>)> = value_signs(&text).map(|(index, sign)| (index, Some(sign))).collect();
     // `(5)` and `5-` can stand for minus five, so both marks count as signs here. ~keep
-    for (index, character) in text.char_indices() {
+    cuts.extend(text.char_indices().filter_map(|(index, character)| {
         let after = &text[index + character.len_utf8()..];
         let starts_value = |next: char| next.is_ascii_digit() || ".$€£¥".contains(next);
-        let mark = if character == '(' && after.trim_start().starts_with(starts_value) {
-            "("
-        } else if sign_of(character) == Some('-')
-            && text[..index].ends_with(|last: char| last.is_ascii_digit())
-            && !after.starts_with(char::is_alphanumeric)
-        {
-            "5-"
-        } else {
+        let is_mark = character == '(' && after.trim_start().starts_with(starts_value)
+            || sign_of(character) == Some('-')
+                && text[..index].ends_with(|last: char| last.is_ascii_digit())
+                && !after.starts_with(char::is_alphanumeric);
+        is_mark.then_some((index, sign_of(character).or(Some(character))))
+    }));
+    let ends = cells.iter().scan(0, |end, cell| {
+        *end += cell.len() + 1;
+        Some((*end - 1, None))
+    });
+    cuts.extend(ends);
+    cuts.sort_unstable();
+    let is_number = |item: &str| without_signs(item).starts_with(|first: char| first.is_ascii_digit());
+    let mut items: Vec<(usize, String)> = Vec::new();
+    // The signs that wait for a number, each with whether the number before has it as well. ~keep
+    let mut waiting: Vec<(char, bool)> = Vec::new();
+    let (mut cell, mut from) = (0, 0);
+    for (at, sign) in cuts {
+        for word in table_coverage_tokens(&text[from..at]) {
+            if is_number(&word) {
+                let signs: String = waiting.drain(..).map(|(sign, _)| sign).collect();
+                items.push((cell, signs + &word));
+            } else {
+                items.extend(
+                    waiting
+                        .drain(..)
+                        .filter(|(_, has)| !has)
+                        .map(|(sign, _)| (cell, sign.to_string())),
+                );
+                items.push((cell, word));
+            }
+        }
+        from = at + text[at..].chars().next().map_or(0, char::len_utf8);
+        let Some(sign) = sign else {
+            cell += 1;
             continue;
         };
-        *counts.entry(mark.to_string()).or_insert(0) += 1;
+        let is_money = "$€£¥¢".contains(sign);
+        let is_after =
+            is_money || sign == '%' || sign == '-' && text[..at].ends_with(|last: char| last.is_ascii_digit());
+        let before = items
+            .last_mut()
+            .filter(|(_, item)| is_after && waiting.is_empty() && is_number(item));
+        let has = before.is_some();
+        if let Some((_, item)) = before {
+            item.push(sign);
+        }
+        if is_money || !has {
+            waiting.push((sign, has));
+        }
+    }
+    items.extend(
+        waiting
+            .into_iter()
+            .filter(|(_, has)| !has)
+            .map(|(sign, _)| (cell, sign.to_string())),
+    );
+    items
+}
+
+/// The number of an item without its signs, or nothing for a lone sign.
+fn without_signs(item: &str) -> &str {
+    item.trim_matches(|character: char| !character.is_alphanumeric())
+}
+
+/// How often each of `items` occurs.
+fn count(items: impl IntoIterator<Item = String>) -> TokenCounts {
+    let mut counts = TokenCounts::new();
+    for item in items {
+        *counts.entry(item).or_insert(0) += 1;
     }
     counts
 }
 
-/// All of `counts` in one count.
-fn sum<'a>(counts: impl IntoIterator<Item = &'a TokenCounts>) -> TokenCounts {
-    let mut total = TokenCounts::new();
-    for (word, count) in counts.into_iter().flatten() {
-        *total.entry(word.clone()).or_insert(0) += count;
-    }
-    total
+/// How often each of `items` occurs, where a number with a sign is also the number without it.
+fn count_both_forms<'a>(items: impl IntoIterator<Item = &'a String>) -> TokenCounts {
+    count(items.into_iter().flat_map(|item| {
+        let bare = Some(without_signs(item)).filter(|bare| !bare.is_empty() && bare != item);
+        [Some(item.clone()), bare.map(str::to_string)].into_iter().flatten()
+    }))
 }
 
 /// The `(paragraph, line)` of each line of `open` that `table` prints.
 ///
 /// A line leaves only when the output still holds, for each time that its words stand on the page,
-/// one copy with every sign.
+/// one copy with every sign. `blocks` are the lines of each block that the table already took.
 ///
 /// The lines of an OCR paragraph are spread evenly over its box, so no box on the page is evidence:
 /// neither the box of a line, nor the box of a paragraph that is built again from such lines. The
 /// place of a line comes from the read of the page that found the table. ~keep
-fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)> {
+fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> HashSet<(usize, usize)> {
     let Some(read) = table.ocr_read.0.as_deref().filter(|_| table.bounding_box.is_some()) else {
         return HashSet::new();
     };
-    let counts_of = |lines: &[String]| -> Vec<TokenCounts> { lines.iter().map(|line| words_and_signs(line)).collect() };
-    let (inside, strays) = (counts_of(&read.inside), counts_of(&read.strays));
-    let in_box = sum(inside.iter().chain(&strays));
-    let inside = occurrences(&inside);
+    let items = |lines: &[String]| -> Vec<String> { items_of(lines).into_iter().map(|(_, item)| item).collect() };
+    let in_read_box: Vec<Vec<String>> = read
+        .inside
+        .iter()
+        .map(|line| items(std::slice::from_ref(line)))
+        .collect();
+    let strays: Vec<String> = read
+        .strays
+        .iter()
+        .flat_map(|line| items(std::slice::from_ref(line)))
+        .collect();
+    let in_box = count_both_forms(in_read_box.iter().flatten().chain(&strays));
+    let mut rows: Vec<Vec<(usize, String)>> = table.cells.iter().map(|row| items_of(row)).collect();
+    rows.retain(|row| !row.is_empty());
+    let in_table = count_both_forms(rows.iter().flatten().map(|(_, item)| item));
+    let in_blocks: Vec<String> = blocks.iter().flat_map(|lines| items(lines)).collect();
     // OCR can read a sign that the page line lacks, so a line outside is known by its words alone. ~keep
     let outside: HashSet<Vec<String>> = read.outside.iter().map(|line| sorted_tokens(line)).collect();
-    let rows = table.cells.iter().map(|row| row.join(" "));
-    let rows: Vec<TokenCounts> = rows
-        .filter(|row| !letters_of(row).is_empty())
-        .map(|row| words_and_signs(&row))
-        .collect();
-    let in_table = sum(&rows);
     let beside: HashSet<String> = read.outside.iter().map(|line| letters_of(line)).collect();
     // The page can join a word that wraps, so its line can hold letters of two lines of the read. ~keep
     let wrapped: Vec<String> = read
@@ -164,7 +234,6 @@ fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)>
         .filter(|pair| pair[0].trim_end().ends_with(is_wrap_hyphen))
         .map(|pair| letters_of(&pair[0]) + &letters_of(&pair[1]))
         .collect();
-    let printed = occurrences(open.iter().map(|line| &line.words));
     // OCR can miss a line beside the table that repeats words of it, and the page can print that line
     // from the text layer. The read then has these words in the box only, so a line leaves only beside
     // another line of the read in its block, and a line of one word only between two of them. A line
@@ -187,12 +256,27 @@ fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)>
     // The table can lack a word or a sign that the read has in its box, and the read can lack a line or
     // a sign of the page. Then a line can be the only print: a table that prints `21.0` for `< 21.0` does
     // not hold the line. No line with the same words leaves then, because its copy can be gone with a
-    // whole block. ~keep
+    // whole block. The breaks and the order of a block say nothing, so it counts as all copies that its
+    // words can make. ~keep
+    let with_signs = Copies::new(open.iter().map(|line| sorted(&line.items)), &in_read_box, &in_blocks);
+    let bare = |items: &[String]| -> Vec<String> {
+        let bare = items.iter().map(|item| without_signs(item).to_string());
+        bare.filter(|item| !item.is_empty()).collect()
+    };
+    let bare_inside: Vec<Vec<String>> = in_read_box.iter().map(|items| bare(items)).collect();
+    let without = Copies::new(
+        open.iter().map(|line| line.tokens.clone()),
+        &bare_inside,
+        &bare(&in_blocks),
+    );
     let in_doubt: HashSet<&[String]> = open
         .iter()
         .filter(|line| {
-            let key = in_order(&line.words);
-            printed.get(&key) > inside.get(&key) || line.words.keys().any(|word| in_table.get(word) < in_box.get(word))
+            with_signs.miss_one(&sorted(&line.items))
+                || without.miss_one(&line.tokens)
+                || count_both_forms(&line.items)
+                    .keys()
+                    .any(|item| in_table.get(item) < in_box.get(item))
         })
         .map(|line| line.tokens.as_slice())
         .collect();
@@ -211,56 +295,104 @@ fn lines_printed_by(table: &Table, open: &[PageLine]) -> HashSet<(usize, usize)>
     // A line of one row pays before a line of several rows, and a long line before a short one. ~keep
     asked.sort_by_cached_key(|line| {
         (
-            !rows.iter().any(|row| token_counts_within(&line.words, row)),
+            !rows.iter().any(|row| places_in(&line.items, row).is_some()),
             std::cmp::Reverse(line.tokens.len()),
         )
     });
-    // A row pays with its own words and signs, so the `<` of one row does not pay for another row. ~keep
-    let mut left = rows.clone();
     asked
         .into_iter()
-        .filter(|line| rows_pay_for(&line.words, &rows, &mut left))
+        .filter(|line| take(&line.items, &mut rows))
         .map(|line| (line.paragraph, line.line))
         .collect()
 }
 
-/// How often each line occurs in `lines`. A lookup, because a page can hold thousands of lines.
-fn occurrences<'a>(lines: impl IntoIterator<Item = &'a TokenCounts>) -> HashMap<BTreeMap<&'a str, usize>, usize> {
-    let mut counts = HashMap::new();
-    for words in lines {
-        *counts.entry(in_order(words)).or_insert(0) += 1;
-    }
-    counts
+/// `items` in order of the alphabet, so that two lines with the same items are equal.
+fn sorted(items: &[String]) -> Vec<String> {
+    let mut items = items.to_vec();
+    items.sort_unstable();
+    items
 }
 
-/// `words` as a key that two lines with the same words share.
-fn in_order(words: &TokenCounts) -> BTreeMap<&str, usize> {
-    words.iter().map(|(word, count)| (word.as_str(), *count)).collect()
+/// The copies of each line on the page and in the read of the table. A lookup, because a page can hold
+/// thousands of lines.
+struct Copies {
+    open: HashMap<Vec<String>, usize>,
+    inside: HashMap<Vec<String>, usize>,
+    in_blocks: TokenCounts,
 }
 
-/// Whether one row still holds all of `words`, or whole neighbouring rows together hold them and no
-/// other. `left` is what the lines before this one left of `rows`: each word of a cell pays once.
-fn rows_pay_for(words: &TokenCounts, rows: &[TokenCounts], left: &mut [TokenCounts]) -> bool {
-    if let Some(row) = left.iter_mut().find(|row| token_counts_within(words, row)) {
-        for (word, count) in words {
-            if let Some(rest) = row.get_mut(word) {
-                *rest -= count;
-            }
+impl Copies {
+    fn new(open: impl Iterator<Item = Vec<String>>, inside: &[Vec<String>], in_blocks: &[String]) -> Self {
+        let count_lines = |lines: &mut dyn Iterator<Item = Vec<String>>| {
+            let mut counts = HashMap::new();
+            lines.for_each(|line| *counts.entry(line).or_insert(0) += 1);
+            counts
+        };
+        Self {
+            open: count_lines(&mut { open }),
+            inside: count_lines(&mut inside.iter().map(|line| sorted(line))),
+            in_blocks: count(in_blocks.iter().cloned()),
         }
+    }
+
+    /// Whether the page can have the line of these sorted items more often than the read has it inside.
+    fn miss_one(&self, line: &[String]) -> bool {
+        let of = |counts: &HashMap<Vec<String>, usize>| counts.get(line).copied().unwrap_or(0);
+        let items = count(line.iter().cloned());
+        let made = items
+            .iter()
+            .map(|(item, count)| self.in_blocks.get(item).unwrap_or(&0) / count);
+        of(&self.open) + made.min().unwrap_or(0) > of(&self.inside)
+    }
+}
+
+/// The places of `line` in `row`: its items in their order. Inside a cell they stand next to each other,
+/// so a title cell of two lines holds both, and a cell that puts a word into a line does not hold it.
+fn places_in(line: &[String], row: &[(usize, String)]) -> Option<Vec<usize>> {
+    let follows = |place: usize, next: usize| next == place + 1 || next > place && row[next].0 != row[place].0;
+    // The places where the rest of the line can start, from its last item to its first. ~keep
+    let mut starts: Vec<Vec<usize>> = Vec::with_capacity(line.len());
+    for item in line.iter().rev() {
+        let next = starts.last();
+        let goes_on = |place: usize| next.is_none_or(|next| next.iter().any(|&next| follows(place, next)));
+        let found: Vec<usize> = (0..row.len()).filter(|&at| row[at].1 == *item && goes_on(at)).collect();
+        if found.is_empty() {
+            return None;
+        }
+        starts.push(found);
+    }
+    let mut places: Vec<usize> = Vec::with_capacity(line.len());
+    for found in starts.iter().rev() {
+        let last = places.last().copied();
+        places.push(*found.iter().find(|&&at| last.is_none_or(|last| follows(last, at)))?);
+    }
+    Some(places)
+}
+
+/// Whether one row still holds `line`, or whole neighbouring rows are the line. What the line takes is
+/// used up: an item that is taken is empty.
+fn take(line: &[String], rows: &mut [Vec<(usize, String)>]) -> bool {
+    if let Some((row, places)) = rows
+        .iter_mut()
+        .find_map(|row| places_in(line, row).map(|places| (row, places)))
+    {
+        places.into_iter().for_each(|place| row[place].1.clear());
         return true;
     }
     for start in 0..rows.len() {
-        let mut joined = TokenCounts::new();
+        let mut held = 0;
         for end in start..rows.len() {
-            for (word, count) in &rows[end] {
-                *joined.entry(word.clone()).or_insert(0) += count;
-            }
-            if joined == *words && left[start..=end] == rows[start..=end] {
-                left[start..=end].iter_mut().for_each(TokenCounts::clear);
-                return true;
-            }
-            if !token_counts_within(&joined, words) {
+            let row = rows[end].iter().map(|(_, item)| item);
+            if !line[held..].iter().take(row.len()).eq(row) {
                 break;
+            }
+            held += rows[end].len();
+            if held == line.len() {
+                rows[start..=end]
+                    .iter_mut()
+                    .flatten()
+                    .for_each(|(_, item)| item.clear());
+                return true;
             }
         }
     }

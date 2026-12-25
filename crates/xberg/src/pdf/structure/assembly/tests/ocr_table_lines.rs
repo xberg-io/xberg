@@ -49,6 +49,29 @@ fn block(lines: &[&str]) -> PdfParagraph {
     paragraph
 }
 
+/// A block that lies in the box of the table, so the check of the whole paragraph can take it.
+fn block_in_table(lines: &[&str]) -> PdfParagraph {
+    let mut paragraph = block(lines);
+    for (index, line) in paragraph.lines.iter_mut().enumerate() {
+        let y = 780.0 - 20.0 * index as f32;
+        line.baseline_y = Some(y);
+        (line.segments[0].y, line.segments[0].baseline_y) = (y, y);
+    }
+    paragraph.block_bbox = Some((40.0, 730.0, 560.0, 790.0));
+    paragraph
+}
+
+/// The blocks of `page` that the check of the whole paragraph takes.
+fn taken_whole(page: &[PdfParagraph], table: &Table) -> HashSet<usize> {
+    let coverage = TableTokenCoverage::new(table, false);
+    let witnesses = Default::default();
+    let is_taken = |paragraph: &PdfParagraph| {
+        let text = paragraph_effective_text(paragraph, &witnesses);
+        paragraph_is_covered_and_carried_by_table(paragraph, &text, table, &coverage, &witnesses)
+    };
+    (0..page.len()).filter(|&index| is_taken(&page[index])).collect()
+}
+
 fn assemble(page: Vec<PdfParagraph>, tables: &[Table], frame: Option<Option<f32>>) -> InternalDocument {
     assemble_internal_document_with_inline_math(
         vec![page],
@@ -225,11 +248,18 @@ fn a_line_with_a_sign_that_the_table_dropped_stays() {
 }
 
 #[test]
-fn a_table_that_dropped_one_sign_of_two_keeps_both_lines() {
+fn a_table_that_dropped_one_sign_of_two_keeps_the_line_of_that_sign() {
     let lines = &["Name Pay", "Ada < 21", "Ben < 22"];
     let printed = table(&[&["Name", "Pay"], &["Ada", "< 21"], &["Ben", "22"]], lines, &[NOTE]);
     let page = vec![block(&["Name Pay", "Ada < 21", "Ben < 22", NOTE])];
-    assert_eq!(text_beside(page, &[printed]), format!("Ada < 21 Ben < 22 {NOTE}"));
+    let printed = [printed];
+    let document = assemble(page.clone(), &printed, None);
+    assert_eq!(
+        document.tables[0].cells[1],
+        ["Ada", "< 21"],
+        "the other copy of the line"
+    );
+    assert_eq!(text_beside(page, &printed), format!("Ben < 22 {NOTE}"));
 }
 
 #[test]
@@ -292,6 +322,22 @@ fn a_section_label_that_the_table_dropped_stays() {
     );
     let page = vec![block(&[lines[0], lines[1], lines[2], NOTE])];
     assert_eq!(text_beside(page, &[table]), format!("Revenues {NOTE}"));
+}
+
+/// The read of the table can hold a title line that no cell prints. The line stays, and so does a row
+/// that has a word of it.
+#[test]
+fn a_title_line_that_only_the_read_of_the_table_holds_stays() {
+    for (title, kept) in [
+        ("Crew list", "Crew list"),
+        ("Early crew", "Early crew Ada 38 early"),
+        ("Ada crew", "Ada crew Ada 38 early"),
+    ] {
+        let lines = [&[title], DUTY_LINES].concat();
+        let page = vec![block(&[title, DUTY_LINES[0], DUTY_LINES[1], DUTY_LINES[2], NOTE])];
+        let printed = text_beside(page, &[table(DUTY, &lines, &[NOTE])]);
+        assert_eq!(printed, format!("{kept} {NOTE}"), "{title}");
+    }
 }
 
 #[test]
@@ -472,7 +518,12 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
         copies.extend(both.map(|read| both.map(|cell| (on_page, Some((read, cell))))).concat());
     }
     let mut twins: Vec<Option<(Print, bool)>> = vec![None];
-    twins.extend(copies.iter().flat_map(|&twin| both.map(|gone| Some((twin, gone)))));
+    twins.extend(
+        copies
+            .iter()
+            .flat_map(|&twin| both.map(|in_table| Some((twin, in_table)))),
+    );
+    let (mut blocks_taken, mut signs_lost_before) = (0, 0);
     for signed in ["< 38", "-38", "−38", "–38", "(38)", "38-", "38−", "38 %", "$38"] {
         let hours = |sign: bool| if sign { signed } else { "38" };
         let text = |sign: bool| format!("Ada {} early", hours(sign));
@@ -489,12 +540,26 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
                 let inside: Vec<&str> = inside.iter().map(String::as_str).collect();
                 let printed = [table(&rows, &inside, &[NOTE])];
                 let first = twin.map_or("Dan 42 night".to_string(), |(twin, _)| text(twin.0));
+                let is_in_table = twin.is_some_and(|(_, in_table)| in_table);
+                let block_of_twin = if is_in_table { block_in_table } else { block };
                 let page = [
-                    block(&[&first, "Cleo 41 noon"]),
+                    block_of_twin(&[&first, "Cleo 41 noon"]),
                     block(&[&text(line.0), "Ben 40 late", NOTE]),
                 ];
-                let gone_before = HashSet::from_iter(twin.filter(|(_, gone)| *gone).map(|_| 0));
-                let (kept, gone) = checked(&page, &printed, gone_before);
+                let gone_before = taken_whole(&page, &printed[0]);
+                let has_row = on_page.iter().any(|copy| copy.1.is_some());
+                let case = format!("{signed}: line {line:?}, twin and whether its block is in the table {twin:?}");
+                assert_eq!(
+                    gone_before.contains(&0),
+                    is_in_table && has_row,
+                    "the check of the block: {case}"
+                );
+                assert!(
+                    !gone_before.contains(&1),
+                    "the check of the block takes the line: {case}"
+                );
+                blocks_taken += gone_before.len();
+                let (kept, gone) = checked(&page, &printed, gone_before.clone());
                 let left: Vec<String> = kept
                     .as_deref()
                     .unwrap_or(&page)
@@ -504,7 +569,6 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
                     .flat_map(|(_, paragraph)| &paragraph.lines)
                     .map(|line| line.segments[0].text.clone())
                     .collect();
-                let case = format!("{signed}: line {line:?}, twin and whether its block left {twin:?}");
                 let count = |lines: &[String], sign: bool| lines.iter().filter(|line| **line == text(sign)).count();
                 let line_left = kept
                     .as_ref()
@@ -517,10 +581,22 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
                             .count()
                     };
                     let with_sign = count(&left, true) + cells(true);
-                    assert!(
-                        with_sign >= on_page.iter().filter(|copy| copy.0).count(),
-                        "a sign is lost: {case}"
-                    );
+                    // The check of the whole block compares no signs. It took the only copy with the sign, and this
+                    // line has none: the sign is not printed, with or without the line. ~keep
+                    let is_lost_before =
+                        gone_before.contains(&0) && twin.is_some_and(|(twin, _)| twin.0) && !line.0 && cells(true) == 0;
+                    if is_lost_before {
+                        assert_eq!(
+                            with_sign, 0,
+                            "the sign prints again, so this case is no exception: {case}"
+                        );
+                        signs_lost_before += 1;
+                    } else {
+                        assert!(
+                            with_sign >= on_page.iter().filter(|copy| copy.0).count(),
+                            "a sign is lost: {case}"
+                        );
+                    }
                     assert!(
                         with_sign + count(&left, false) + cells(false) >= on_page.len(),
                         "a copy is lost: {case}"
@@ -534,6 +610,8 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
             }
         }
     }
+    // For each of the nine signs, 96 of the 100 pairs: OCR read at least one of the two copies. ~keep
+    assert_eq!((blocks_taken, signs_lost_before), (864, 27));
 }
 
 /// A known limit: a dash that stands alone is often an empty cell, and a bracket before a word is often a
@@ -545,6 +623,162 @@ fn a_lone_dash_and_a_bracket_before_a_word_are_no_signs() {
         let page = vec![block(&["Name Pay", line, NOTE])];
         assert_eq!(text_beside(page, &[printed]), NOTE);
     }
+}
+
+/// The limit of a lone dash does not reach the minus of a number beside it: the line leaves only when the
+/// table prints the minus. ~keep
+#[test]
+fn a_minus_before_a_number_stays_in_a_row_with_a_lone_dash() {
+    let line = "Ada -38 —";
+    for (cells, text) in [
+        (["Ada", "-38", ""], NOTE.to_string()),
+        (["Ada", "38", ""], format!("{line} {NOTE}")),
+    ] {
+        let printed = table(&[&["Name", "Pay", "Note"], &cells], &["Name Pay Note", line], &[NOTE]);
+        let page = vec![block(&["Name Pay Note", line, NOTE])];
+        assert_eq!(text_beside(page, &[printed]), text);
+    }
+}
+
+#[test]
+fn a_line_stays_when_its_sign_stands_on_another_value_of_the_row() {
+    let mut lost = Vec::new();
+    for (row, line) in [
+        (&["Ada", "38", "< 40"], "Ada < 38 40"),
+        (&["Ada", "< 35", "38"], "Ada < 38"),
+        (&["Ada", "-35", "38"], "Ada -38"),
+    ] {
+        let printed = table(&[row, &["Ben", "41", "42"]], &[line, "Ben 41 42"], &[NOTE]);
+        let text = text_beside(vec![block(&["Ben 41 42", line, NOTE])], &[printed]);
+        if text != format!("{line} {NOTE}") {
+            lost.push(format!("row {row:?}, line {line:?}: only {text:?} is left"));
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+#[test]
+fn a_line_with_a_sign_before_a_word_stays_when_the_table_lacks_the_sign() {
+    let rows: &[&[&str]] = &[&["Ada", "LOD"], &["Ben", "41"]];
+    let printed = table(rows, &["Ada < LOD", "Ben 41"], &[NOTE]);
+    let page = vec![block(&["Ben 41", "Ada < LOD", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("Ada < LOD {NOTE}"));
+}
+
+#[test]
+fn a_line_stays_when_its_values_stand_in_another_order_in_the_row() {
+    let rows: &[&[&str]] = &[&["Ada", "38", "40"], &["Ben", "41", "42"]];
+    let printed = table(rows, &["Ada 38 40", "Ben 41 42"], &[NOTE]);
+    let page = vec![block(&["Ben 41 42", "Ada 40 38", NOTE])];
+    assert_eq!(text_beside(page, &[printed]), format!("Ada 40 38 {NOTE}"));
+}
+
+#[test]
+fn a_line_stays_when_its_twin_that_left_has_other_line_breaks() {
+    let rows: &[&[&str]] = &[&["Ada", "38", "early"], &["Ben", "40", "late"], &["Cleo", "41", "noon"]];
+    let inside = &["Ada 38 early", "Ben 40 late", "Cleo 41 noon"];
+    let mut lost = Vec::new();
+    for twin in [
+        vec!["Ada 38 early", "Ben 40 late"],
+        vec!["Ada 38 early Ben 40 late"],
+        vec!["Ada 38", "early", "Ben 40", "late"],
+        vec!["Ada < 38 early Ben 40 late"],
+        vec!["Ada < 38", "early", "Ben 40", "late"],
+    ] {
+        let gone: Vec<&str> = [vec!["Cleo 41 noon"], twin.clone()].concat();
+        let page = [block(&gone), block(&["Ada 38 early", "Ben 40 late", NOTE])];
+        let (kept, _) = checked(&page, &[table(rows, inside, &[NOTE])], HashSet::from([0]));
+        if let Some(kept) = kept {
+            let left: Vec<&str> = kept[1]
+                .lines
+                .iter()
+                .map(|line| line.segments[0].text.as_str())
+                .collect();
+            lost.push(format!("twin {twin:?}: only {left:?} is left"));
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+#[test]
+fn a_line_stays_when_its_twin_left_with_a_block_of_rows_that_share_words() {
+    let rows: &[&[&str]] = &[&["Ada", "38"], &["Ben", "40"], &["Ada", "40"], &["Ben", "38"]];
+    let inside = &["Ada 38", "Ben 40", "Ada 40", "Ben 38"];
+    let mut lost = Vec::new();
+    for twin in [
+        vec!["Ada 38 Ben 40"],
+        vec!["Ada Ben", "38 40"],
+        vec!["Ada", "Ben", "38", "40"],
+        vec!["40 Ben 38 Ada"],
+    ] {
+        for below in [["Ada 40", "Ada 38"], ["Ada 38", "Ada 40"]] {
+            let page = [block(&twin), block(&[below[0], below[1], NOTE])];
+            let (kept, _) = checked(&page, &[table(rows, inside, &[NOTE])], HashSet::from([0]));
+            let Some(kept) = kept else { continue };
+            let left: Vec<&str> = kept[1]
+                .lines
+                .iter()
+                .map(|line| line.segments[0].text.as_str())
+                .collect();
+            if !left.contains(&"Ada 38") {
+                lost.push(format!("twin {twin:?}, below {below:?}: only {left:?} is left"));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// The page prints the row twice, once with a sign that the table dropped, and the read has it once. The line
+/// with the sign left with its block, so the table is its copy, and the other line has no copy. ~keep
+#[test]
+fn a_line_stays_when_its_twin_with_a_sign_left_with_a_block() {
+    let table = table(&[&["Zinc", "5"], &["Lead", "9"]], &["Zinc 5", "Lead 9"], &[NOTE]);
+    let page = [block(&["Zinc 5%"]), block(&["Zinc 5", "Lead 9", NOTE])];
+
+    let (kept, _) = checked(&page, &[table], HashSet::from([0]));
+
+    let kept = kept.expect("the other row of the table leaves");
+    let left: Vec<&str> = kept[1]
+        .lines
+        .iter()
+        .map(|line| line.segments[0].text.as_str())
+        .collect();
+    assert_eq!(left, ["Zinc 5", NOTE]);
+}
+
+/// The table step mixes the heading above the table with the first title. The clean heading is then the only
+/// one, so it stays, and so does the line of the titles. ~keep
+#[test]
+fn a_heading_stays_when_a_title_cell_puts_a_word_between_its_words() {
+    let rows: &[&[&str]] = &[
+        &["Academic Name Honors or Other Achievements Yr", "Yr", "Description"],
+        &["09", "10", "was earned"],
+    ];
+    let lines = &[
+        "Academic Honors or Other Achievements",
+        "Name Yr Yr Description",
+        "09 10 was earned",
+    ];
+    let page = vec![block(&[lines[0], lines[1], lines[2], NOTE])];
+    let kept = format!("{} {} {NOTE}", lines[0], lines[1]);
+    assert_eq!(text_beside(page, &[table(rows, lines, &[NOTE])]), kept);
+}
+
+#[test]
+fn both_lines_leave_when_several_titles_take_two_lines() {
+    let rows: &[&[&str]] = &[&["Station", "Morning\nreading", "Noon\nreading"], &["Dock", "38", "40"]];
+    let lines = &["Station Morning Noon", "reading reading", "Dock 38 40"];
+    let page = vec![block(&[lines[0], lines[1], lines[2], NOTE])];
+    assert_eq!(text_beside(page, &[table(rows, lines, &[NOTE])]), NOTE);
+}
+
+/// A known limit: a heading that stands whole in a title cell leaves, and only the cell prints it. ~keep
+#[test]
+fn a_heading_that_stands_whole_in_a_title_cell_leaves() {
+    let rows: &[&[&str]] = &[&["Honors or Other Achievements Name", "Yr"], &["Ada", "10"]];
+    let lines = &["Honors or Other Achievements", "Name Yr", "Ada 10"];
+    let page = vec![block(&[lines[0], lines[1], lines[2], NOTE])];
+    assert_eq!(text_beside(page, &[table(rows, lines, &[NOTE])]), NOTE);
 }
 
 #[test]
