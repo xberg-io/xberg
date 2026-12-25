@@ -236,6 +236,7 @@ fn implicit_upright_pdf_ocr_preserves_text_confidence_and_geometry() {
     let config = ExtractionConfig {
         ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
+        output_format: xberg::OutputFormat::Plain,
         include_document_structure: true,
         pages: Some(PageConfig {
             extract_pages: true,
@@ -311,7 +312,8 @@ fn scan_270_text(ocr: Option<xberg::OcrConfig>) -> String {
         .join(" ")
 }
 
-/// Without `quality` a page is read once, so only the orientation model can recover this scan. ~keep
+/// Without `quality` there is no second read in automatic page segmentation, so only the retry with
+/// the orientation model can recover this scan. ~keep
 #[cfg(all(feature = "pdf", feature = "auto-rotate-tract", not(feature = "quality")))]
 #[test]
 fn implicit_pdf_ocr_recovers_the_empty_270_degree_scan() {
@@ -338,7 +340,8 @@ fn implicit_pdf_ocr_recovers_the_empty_270_degree_scan() {
     assert_eq!(implicit, SCAN_270_SENTENCE, "implicit cached orientation recovery");
 }
 
-/// Without `quality` a page is read once, so only the orientation model can recover this scan. ~keep
+/// Without `quality` there is no second read in automatic page segmentation, so only the retry with
+/// the orientation model can recover this scan. ~keep
 #[cfg(all(feature = "pdf", feature = "auto-rotate-tract", not(feature = "quality")))]
 #[test]
 fn implicit_pdf_ocr_keeps_the_270_degree_scan_empty_without_a_cached_model() {
@@ -474,6 +477,7 @@ fn implicit_pdf_ocr_recovers_the_complete_rotated_table() {
     let bytes = include_bytes!("fixtures/ocr/rotated_financial_table.pdf");
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: xberg::OutputFormat::Plain,
         ..Default::default()
     };
     let extract = |config: &ExtractionConfig| {
@@ -600,6 +604,7 @@ fn implicit_detached_pdf_ocr_scales_recovered_table_to_page() {
     let mixed = prepend_native_page(rotated);
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: xberg::OutputFormat::Plain,
         images: Some(ImageExtractionConfig {
             target_dpi: Some(150),
             auto_adjust_dpi: Some(false),
