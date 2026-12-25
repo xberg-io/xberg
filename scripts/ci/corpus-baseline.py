@@ -2394,6 +2394,21 @@ def held_count(state: Record, path: str) -> int | None:
     return held[0] if held else None
 
 
+def counted_at(old: Record, new: Record, mine: list[Record], kept: list[str], commit: str) -> str | None:
+    """The run that counted the words of a group that `commit` writes again; none when its counts are from two runs.
+
+    A count that the run carries over, for a document that it did not read, is from an earlier run. The earlier name
+    then stays only while the counts that the run did read are the same as before.
+    """
+    shown, was = shown_kinds(new), shown_kinds(old)
+    if not any(shown[p] == "lost" and held_count(new, p) is not None for p in kept):
+        return commit
+    same = all(
+        was[r["path"]] == "lost" and held_count(old, r["path"]) == r["lost_real"] for r in mine if r["kind"] == "lost"
+    )
+    return old.get("at") if same else None
+
+
 def note_changes(
     old: Record,
     new: Record,
@@ -2417,7 +2432,8 @@ def note_changes(
         before, after = held_count(old, p) if was[p] == "lost" else None, held_count(new, p)
         name = code_span(label[p], cell=True)
         if now[p] != "lost":
-            earlier = UNREAD_NOW.get(was[p]) or ("not recorded" if before is None else str(before))
+            counted = "not recorded" if before is None else str(before) if compared else "not compared"
+            earlier = UNREAD_NOW.get(was[p]) or counted
             unread.append((0, p, name, earlier, UNREAD_NOW[now[p]]))
         elif was[p] != "lost":
             value = f"**{after}**" if p in read and after is not None else "not compared"
@@ -2900,13 +2916,14 @@ class Reporter:
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
             new["back"] = {p: v for p, v in held.items() if p in kept} | back_of(mine)
+            new["at"] = counted_at(state, new, mine, kept, self.a.commit)
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
             title = group_title(state["mime"], shown_kinds(new))
             # The comment comes first: a body that holds the change stops the next comment about it. ~keep
             if gone or changed or moved:
                 touched = {r["path"] for r in changed} | moved
                 read = {r["path"] for r in mine} | failed.keys()
-                self.comment(issue, self.change_note(state, new, gone, touched, read, prev=prev, legacy=legacy))
+                self.comment(issue, self.change_note(state, new, gone, touched, read, legacy=legacy))
             self.call(
                 "PATCH",
                 f"issues/{issue['number']}",
@@ -2921,18 +2938,19 @@ class Reporter:
         touched: set[str],
         read: set[str],
         *,
-        prev: str | None,
         legacy: bool,
     ) -> str:
         """The comment of a change: the totals before and now, and the documents of each kind of change.
 
         `touched` are the documents that changed and `read` the ones that this run compared or failed to read. A group
-        of the old form has no earlier counts, and a run that graded no word compared none: the comment then has no
-        column of the earlier run and says nothing about more or fewer.
+        of the old form has no earlier counts, a run that graded no word compared none, and counts whose run the issue
+        does not name (`at`) have no commit to stand under: the comment then has no column of the earlier run and says
+        nothing about more or fewer.
         """
-        compared = not legacy and self.words_graded
+        counted = old.get("at")
+        compared = not legacy and self.words_graded and counted is not None
         commit = self.a.commit
-        low = prev if prev != commit else None
+        low = counted if counted != commit else None
         was, now = shown_kinds(old), shown_kinds(new)
         label = short_labels(sorted(was.keys() | now.keys()))
 
@@ -2988,8 +3006,10 @@ class Reporter:
                 end.append(f"{plural(skipped, 'document')} {were} not compared in this run.")
         elif legacy:
             end.append("The earlier counts of this issue were not recorded, so this comment compares none.")
-        else:
+        elif not self.words_graded:
             end.append("This run compared no words.")
+        else:
+            end.append("The issue does not record which run counted its earlier words, so this comment compares none.")
         end.append("The issue text has the full word lists.")
         return "\n\n".join([*out, " ".join(end)])
 
@@ -3011,6 +3031,7 @@ class Reporter:
                 "back": back_of(group),
                 "trend": None,
                 "oracle": 1,
+                "at": self.a.commit,
             }
             title = group_title(mime, state["docs"])
             listed = {r["path"]: doc_line(r) for r in group}

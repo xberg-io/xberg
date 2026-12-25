@@ -630,17 +630,74 @@ class NoteTests(Base):
         text = self.note_of([lost("books/a|b`c.epub", 1)], [lost("books/a|b`c.epub", 2)])
         assert "| ``a\\|b`c.epub`` | 1 | **2** |" in text
 
-    def test_should_link_no_commits_when_the_earlier_commit_is_not_known(self) -> None:
-        self.ok(part([lost("books/b0.epub", 1)]))
+    def test_should_name_the_push_run_that_counted_the_words_and_not_the_last_checked_commit(self) -> None:
+        clean = row("other/a.pdf", PDF)
+        self.ok(part([clean]))
+        self.ok(part([lost("books/b0.epub", 2), lost("books/b1.epub", 8)]), commit=H2, event="push")
         n = self.group_of()
-        epic = self.state()
-        epic["issues"][str(self.epic())]["body"] = ""
-        self.state_path.write_text(json.dumps(epic))
         at = self.mark()
-        self.ok(part([lost("books/b0.epub", 2)]), commit=H2)
+        self.ok(part([clean, lost("books/b0.epub", 5), lost("books/b1.epub", 8)]), commit=H3)
         (note,) = self.comments(n, at)
-        assert "| | Before | " in note["input"]["body"]
-        assert "compare/" not in note["input"]["body"]
+        text = note["input"]["body"]
+        assert totals(H2, H3, (2, 10), (2, 13)) in text
+        assert between(H2, H3) in text
+        assert link(H1) not in text
+
+    def test_should_keep_the_run_of_the_counts_when_a_later_run_reads_the_same_words(self) -> None:
+        group = [lost("books/b0.epub", 2), lost("books/b1.epub", 8)]
+        self.ok(part(group))
+        n = self.group_of()
+        self.ok(part(group), commit=H2)
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 5), group[1]]), commit=H3)
+        (note,) = self.comments(n, at)
+        assert totals(H1, H3, (2, 10), (2, 13)) in note["input"]["body"]
+
+    def test_should_name_the_earlier_run_after_a_nightly_that_graded_no_word(self) -> None:
+        group = [lost("books/b0.epub", 2), lost("books/b1.epub", 8)]
+        self.ok(part(group))
+        n = self.group_of()
+        self.ok(part([row("books/b1.epub", kind="fails")], words_graded=False), commit=H2)
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 5), group[1]]), commit=H3)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert f"| | {link(H1)} | {H3[:7]} (17 Dec) |" in text
+        assert between(H1, H3) in text
+
+    def test_should_compare_nothing_when_the_counts_of_an_issue_come_from_two_runs(self) -> None:
+        self.ok(part([lost("books/b0.epub", 2), lost("books/b1.epub", 8)]))
+        n = self.group_of()
+        # b1 is not read at all, so the issue keeps its count of H1 beside the count of H2 for b0 ~keep
+        self.ok(part([lost("books/b0.epub", 5)], ok=[]), commit=H2)
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 6), lost("books/b1.epub", 8)]), commit=H3)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert f"| | {H3[:7]} (17 Dec) |\n|---|---|\n" in text
+        assert "| Real words lost | **14** |" in text
+        assert "compare/" not in text
+
+    def test_should_show_only_the_current_totals_when_the_issue_does_not_name_the_run_of_its_counts(self) -> None:
+        self.ok(part([lost("books/b0.epub", 1), lost("books/b1.epub", 8)]))
+        n = self.group_of()
+        issues = self.state()
+        body = issues["issues"][str(n)]["body"]
+        held = CORPUS.decode_state(body)
+        held.pop("at", None)
+        issues["issues"][str(n)]["body"] = CORPUS.STATE_MARK.sub(
+            lambda _: f"<!-- corpus-regression-state: {CORPUS.encode_state(held)} -->", body
+        )
+        self.state_path.write_text(json.dumps(issues))
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 3), row("books/b1.epub", kind="fails")]), commit=H2)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert f"| | {H2[:7]} (17 Dec) |\n|---|---|\n" in text
+        assert "| Real words lost | **3** |" in text
+        assert table(("`b1.epub`", "not compared", "fails to read")) in text
+        assert "compare/" not in text
+        assert "The issue does not record which run counted its earlier words, so this comment compares none." in text
 
     def test_should_say_that_a_document_has_no_recorded_count_and_leave_it_out_of_the_word_totals(self) -> None:
         old = {
