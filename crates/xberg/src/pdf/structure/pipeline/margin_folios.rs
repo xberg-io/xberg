@@ -396,6 +396,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn should_count_the_running_piece_without_the_number_pieces() {
+        let mut pages = vec![vec![folio_line(15.0)]];
+        // The stand-in marks each paragraph with the number of paragraphs that it counted. ~keep
+        let split = split_margin_folios(
+            &mut pages,
+            &frames(),
+            |marked| {
+                for page in marked {
+                    let counted = page.len() as u8;
+                    for piece in page {
+                        piece.heading_level = Some(counted);
+                    }
+                }
+            },
+            |removed| removed.iter_mut().for_each(Vec::clear),
+        );
+        assert!(split);
+        let counted: Vec<Option<u8>> = pages[0].iter().map(|piece| piece.heading_level).collect();
+        assert_eq!(counted, [Some(1), Some(2)]);
+    }
+
     /// Whether the number stays on the page when the running line leaves it.
     fn keeps_the_number(ocr_text: bool) -> bool {
         let pages: Vec<Vec<SegmentData>> = (1..=8)

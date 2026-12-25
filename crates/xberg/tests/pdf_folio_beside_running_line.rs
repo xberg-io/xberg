@@ -355,20 +355,32 @@ fn should_still_lose_a_number_beside_a_line_of_more_than_eighty_letters_and_digi
     assert!(!content.contains("417"), "{content}");
 }
 
-#[test]
-fn should_keep_a_number_on_a_short_page_whose_running_line_is_hidden() {
-    // The line stands on every page, so it is a footer there. Page 6 holds little else. ~keep
-    let pages: Vec<String> = (1..=PAGES)
+/// The running line on every page, and a number beside it on page 6, which holds little else.
+fn short_page_under_a_running_line(header: bool) -> Vec<String> {
+    let (folio_y, line_y) = if header { (760.0, 760.18) } else { (15.36, 15.54) };
+    (1..=PAGES)
         .map(|number| {
+            let line = artifact(9.5, 243.0, line_y, LINE);
             if number == 6 {
-                artifact(10.0, 568.0, 15.36, "417")
-                    + &artifact(9.5, 243.0, 15.54, LINE)
-                    + "BT /F1 10 Tf 54 700 Td (The committee met once and set the next date for the spring visit.) Tj ET\n"
+                artifact(10.0, 568.0, folio_y, "417")
+                    + &line
+                    + "BT /F1 10 Tf 54 700 Td (The committee met once.) Tj ET\n"
             } else {
-                page(number, None, Some((243.0, LINE)))
+                page(number, None, None) + &line
             }
         })
-        .collect();
-    let content = extract(&pages, false);
-    assert_eq!(printed(&pages), (0, 1), "{content}");
+        .collect()
+}
+
+// On page 6 the line is too large a share of the text to remove, so only the header or footer
+// layer that the caller did not ask for hides it. The number must not go to that layer. ~keep
+
+#[test]
+fn should_keep_a_number_on_a_short_page_whose_running_footer_is_hidden() {
+    assert_eq!(printed(&short_page_under_a_running_line(false)), (0, 1));
+}
+
+#[test]
+fn should_keep_a_number_on_a_short_page_whose_running_header_is_hidden() {
+    assert_eq!(printed(&short_page_under_a_running_line(true)), (0, 1));
 }
