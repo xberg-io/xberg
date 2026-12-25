@@ -652,6 +652,7 @@ class NoteTests(Base):
             [
                 head(H2, "a change"),
                 f"| | {H2[:7]} (17 Dec) |\n|---|---|\n| Documents that lose words | **2** |\n| Real words lost | **3** |",
+                "1 document in the column was not read in this run and keeps what an earlier run found.",
                 "1 document has no recorded count, so the word totals leave it out.",
                 "### Changed, with no earlier count: 1 document",
                 "- `b0.epub` (3 now)",
@@ -661,6 +662,18 @@ class NoteTests(Base):
                 ),
             ]
         )
+
+    def test_should_say_how_many_documents_of_the_one_column_were_not_read(self) -> None:
+        n = self.open_issue({"books/a.epub": None, "books/b.epub": 8})
+        text = self.note_on(n, [lost("books/a.epub", 3)], ok=[])
+        assert "| Real words lost | **11** |" in text
+        assert "\n\n1 document in the column was not read in this run and keeps what an earlier run found.\n\n" in text
+
+    def test_should_say_nothing_of_unread_documents_when_the_run_read_every_document(self) -> None:
+        n = self.open_issue({"books/a.epub": None, "books/b.epub": None})
+        text = self.note_on(n, [lost("books/a.epub", 3), lost("books/b.epub", 8)])
+        assert "| Real words lost | **11** |" in text
+        assert "not read in this run" not in text
 
     def test_should_call_the_words_unknown_when_no_document_that_loses_words_has_a_count(self) -> None:
         n = self.open_issue({"books/b0.epub": None, "books/b1.epub": None})

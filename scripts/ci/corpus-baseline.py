@@ -3022,6 +3022,13 @@ class Reporter:
         out = [f"**The nightly check of {commit_link(self.a.repo, commit)} ({day}) finds {finding}.**"]
         # with nothing compared and no document that loses words, a table would state zeros that no run counted ~keep
         out += [totals] if compared or lost_now else []
+        # with nothing compared, the one column keeps the documents that this run did not read ~keep
+        stale = 0 if compared else len(lost_now - read - set(self.ok))
+        if stale:
+            out.append(
+                f"{plural(stale, 'document')} in the column {'was' if stale == 1 else 'were'} not read in this run "
+                f"and {'keeps' if stale == 1 else 'keep'} what an earlier run found."
+            )
         if compared and counted is None:
             out.append("The earlier counts can come from different runs.")
         if excluded:
