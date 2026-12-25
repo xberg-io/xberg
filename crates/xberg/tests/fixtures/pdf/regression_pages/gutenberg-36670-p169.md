@@ -10,13 +10,13 @@ FRACTIONAL EQUATIONS.
 
 6. Find the principal that will amount to ?590 in 4 years
    
-   at 4<sup>1</sup> <sub>2</sub>%.
+   at 4<sup>1</sup><sub>2</sub>%.
 
 7. Find the rate if the amount of ?250 for 4 years is ?300.
 
 8. Find the rate if ?1000 amounts to ?2000 in 16 years and 8 months.
 
-at 4<sup>1</sup> <sub>2</sub>%.
+at 4<sup>1</sup><sub>2</sub>%.
 
 9. Find the time required for the interest on ?400 to be ?54
 10. Find the time required for ?160 to amount to ?250 at 6%.

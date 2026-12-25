@@ -2,7 +2,7 @@
 
 **AND CHARTS FOR COMPRESSIBLE FLOW**
 
-# ENERGYRELATIONS
+# ENERGY RELATIONS
 
 The law of conservation of energy gives *dq=du_dw* (first law of thermodynamics)_
 

@@ -15,7 +15,7 @@
 
 1
 
-*C*<sub>*i*</sub> <sup>*m*</sup> = *n* +1− *m* and
+*C*<sub>*i*</sub><sup>*m*</sup> = *n* +1− *m* and
 
 Approximate entropy characteristics [1] are based on repeating patterns in the string. If \#{*j* :1≤ $j < n$ − *m*,*Y*<sub>*j*</sub>
 
@@ -25,13 +25,13 @@ Approximate entropy characteristics [1] are based on repeating patterns in the s
 
 1 Φ<sup>( *m*</sup> <sup>)</sup> =
 
-∑<sup>logC</sup><sub>*i*</sub> <sup>*m*</sup>
+∑<sup>logC</sup><sub>*i*</sub><sup>*m*</sup>
 
 , *n* + 1− *m*
 
 *i* +1
 
-*C*<sub>*i*</sub> <sup>*m*</sup> is the relative frequency of occurrences of the pattern *Y*<sub>*i*</sub>(*m*) in the string, and -Φ<sup>(*m*</sup><sup>)</sup>
+*C*<sub>*i*</sub><sup>*m*</sup> is the relative frequency of occurrences of the pattern *Y*<sub>*i*</sub>(*m*) in the string, and -Φ<sup>(*m*</sup><sup>)</sup>
 
 the empirical distribution arising on the set of all 2<sup>*m*</sup> possible patterns of length *m*,
 

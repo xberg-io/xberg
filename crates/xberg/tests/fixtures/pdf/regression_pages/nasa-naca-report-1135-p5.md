@@ -11,7 +11,7 @@ REPORT
 
 FOR
 
-**AERONAUTICS PRESSURE-DENSITYRELATION**
+**AERONAUTICS PRESSURE-DENSITY RELATION**
 
 Energy equation From equations (27) and (28b) it follows that
 
@@ -43,7 +43,7 @@ of equations (32b) and (35) gives Bernoulli's compressible flow in the form
 
 ()
 
-**RELATIONSBETWEENLOCALAND** FREE-STREAM **CONDITIONS**
+**RELATIONS BETWEEN LOCALAND** FREE-STREAM **CONDITIONS**
 
 &#95;49.0 n/&#95;' ft/sec for air
 
