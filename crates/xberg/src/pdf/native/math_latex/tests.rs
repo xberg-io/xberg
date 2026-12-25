@@ -2457,7 +2457,8 @@ fn should_space_one_glyph_words_and_numbers_beside_words() {
     }
 }
 
-/// A set difference and a relation drawn with ASCII slots, each before a letter.
+/// A set difference and a relation drawn with ASCII slots, each before a letter. The subscript makes
+/// the inline run a formula: one with no script stays as the source prints it.
 #[test]
 fn should_keep_a_letter_apart_from_a_backslash_or_tilde_command() {
     for (sign, command) in [("\\", "\\backslash"), ("~", "\\sim")] {
@@ -2466,7 +2467,8 @@ fn should_keep_a_letter_apart_from_a_backslash_or_tilde_command() {
             span("R", "CMMI10", 10.0, 72.0, 7.0, 700.0),
             span(sign, "CMSY10", 10.0, 82.0, 5.0, 700.0),
             span("U", "CMMI10", 10.0, 90.0, 7.0, 700.0),
-            span("is a closed set of the plane.", "CMR10", 10.0, 101.0, 130.0, 700.0),
+            span("n", "CMMI7", 7.0, 97.0, 4.0, 698.5),
+            span("is a closed set of the plane.", "CMR10", 10.0, 104.0, 130.0, 700.0),
         ];
 
         let rewritten = rewrite_math_spans(&spans).expect("the run is math");
@@ -2475,7 +2477,7 @@ fn should_keep_a_letter_apart_from_a_backslash_or_tilde_command() {
             texts(&rewritten),
             [
                 "where",
-                format!("$R{command} U$").as_str(),
+                format!("$R{command} U_{{n}}$").as_str(),
                 "is a closed set of the plane."
             ]
         );
