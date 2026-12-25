@@ -110,7 +110,6 @@ pub(crate) enum HeadingScope {
     Page,
     /// Across pages, for formats whose page breaks record a layout rather than a document
     /// boundary, such as DOCX (#4357).
-    #[cfg(feature = "office")]
     Document,
 }
 
