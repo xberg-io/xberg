@@ -2438,9 +2438,9 @@ mod tessdata_env_tests {
                 (&[NO_FILE] as &[&str], true),
                 (&["--config", silent], true),
                 (&["--config", off], false),
-                (&[NO_FILE, "--no-cache", "true"], false),
+                (&[NO_FILE, "--no-cache"], false),
                 (&[NO_FILE, "--config-json", r#"{"use_cache":false}"#], false),
-                (&["--config", off, "--no-cache", "false"], true),
+                (&["--config", off, "--cache"], true),
             ] {
                 let args = [&["xberg", command, "scan.pdf"][..], extra].concat();
                 let config = resolved(&args).expect("the config resolves");
