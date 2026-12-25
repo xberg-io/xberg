@@ -3011,17 +3011,20 @@ mod tests {
         use wiremock::matchers::{body_partial_json, method, path};
         use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+        /// The texts of an embedding request: `input` is one string or a list of strings.
+        fn request_texts(request: &Request) -> Vec<String> {
+            let body: serde_json::Value = request.body_json().expect("JSON request");
+            match &body["input"] {
+                serde_json::Value::String(text) => vec![text.clone()],
+                input => serde_json::from_value(input.clone()).expect("a text or a list of texts"),
+            }
+        }
+
         /// Refuses more than two inputs. A text's vector and billed tokens are its last digit.
         fn two_input_provider(request: &Request) -> ResponseTemplate {
-            let body: serde_json::Value = request.body_json().expect("JSON request");
-            let digits: Vec<u32> = body["input"]
-                .as_array()
-                .expect("a list of inputs")
+            let digits: Vec<u32> = request_texts(request)
                 .iter()
-                .map(|text| {
-                    let text = text.as_str().expect("a text input");
-                    text.chars().last().and_then(|c| c.to_digit(10)).expect("a last digit")
-                })
+                .map(|text| text.chars().last().and_then(|c| c.to_digit(10)).expect("a last digit"))
                 .collect();
             if digits.len() > 2 {
                 return ResponseTemplate::new(400);
@@ -3076,13 +3079,11 @@ mod tests {
         /// Takes any number of inputs. A text's vector is its last word, its billed tokens the
         /// input count.
         fn any_input_provider(request: &Request) -> ResponseTemplate {
-            let body: serde_json::Value = request.body_json().expect("JSON request");
-            let inputs = body["input"].as_array().expect("a list of inputs");
+            let inputs = request_texts(request);
             let data: Vec<serde_json::Value> = inputs
                 .iter()
                 .enumerate()
                 .map(|(index, text)| {
-                    let text = text.as_str().expect("a text input");
                     let number: u8 = text.rsplit(' ').next().and_then(|n| n.parse().ok()).expect("a number");
                     serde_json::json!({"object": "embedding", "index": index, "embedding": [number]})
                 })
