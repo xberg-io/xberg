@@ -376,6 +376,10 @@ impl PdfDocument {
             xref_reconstructed,
             image_xobject_cache: Mutex::new(HashSet::new()),
             xobject_text_free_cache: Mutex::new(HashSet::new()),
+            placed_tag_forms: Mutex::new(HashMap::new()),
+            stop_flag: Default::default(),
+            #[cfg(test)]
+            placed_tag_searches: AtomicUsize::new(0),
             xobject_stream_cache: Mutex::new(HashMap::new()),
             xobject_stream_cache_bytes: AtomicUsize::new(0),
             xobject_spans_cache: Mutex::new(BoundedEntryCache::new(DEFAULT_XOBJECT_CACHE_MAX_ENTRIES)),
@@ -398,6 +402,9 @@ impl PdfDocument {
             read_styles: AtomicBool::new(false),
             page_limit: None,
             dropped_white_text: Mutex::new(HashMap::new()),
+            placed_text_by_visibility: AtomicBool::new(false),
+            saw_placed_text: AtomicBool::new(false),
+            shown_reader: std::sync::OnceLock::new(),
             small_painted_text: std::sync::OnceLock::new(),
             search_index: Mutex::new(HashMap::new()),
             page_chars_cache: Mutex::new(BoundedEntryCache::new(PAGE_CHARS_CACHE_ENTRIES)),
@@ -967,6 +974,7 @@ impl PdfDocument {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
+            self.placed_tag_forms.lock_or_recover().clear();
             self.icc_cache.clear();
             // A profile looked up before authentication was cached as absent. ~keep
             *self.output_intent_cmyk_profile_cache.lock_or_recover() = None;

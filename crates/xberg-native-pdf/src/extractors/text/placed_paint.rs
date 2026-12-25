@@ -1,0 +1,836 @@
+//! Which text of a `/PlacedPDF` region the page shows. A glyph does not show when the clip leaves its
+//! centre out, or when the box of a later paint holds its centre: a fill, a stroke, a picture or a shading,
+//! of any colour, transparency and outline. The reader that judges only adds text to a read that left it
+//! out, so doubt is enough to leave a glyph out. ~keep
+//!
+//! The text parser of a page without a placed region skips paths and clips, so this state is tracked
+//! only where such a region exists. ~keep
+
+use super::*;
+use crate::cache::MutexExt;
+use crate::geometry::Point;
+
+/// The chords that stand for one curve of a clip path.
+const CHORDS: u8 = 8;
+/// The most points of the clip paths in force that a glyph is tested against. Under more of them, no
+/// glyph counts as shown.
+const MAX_CLIP_POINTS: usize = 4096;
+
+/// A clip path.
+#[derive(Debug)]
+struct ClipShape {
+    /// The subpaths on the page. Each one closes from its last point to its first.
+    paths: Vec<Vec<Point>>,
+    even_odd: bool,
+    /// The shape in force before this one.
+    outer: Option<usize>,
+    /// The points of this shape and of the ones before it.
+    points: usize,
+}
+
+impl ClipShape {
+    /// Whether the inside of the path holds `point`, by the fill rule of the clip operator.
+    fn holds(&self, point: Point) -> bool {
+        let mut winding = 0_i32;
+        for path in &self.paths {
+            for (from, to) in path.iter().zip(path.iter().cycle().skip(1)) {
+                if (from.y <= point.y) != (to.y <= point.y)
+                    && from.x + (point.y - from.y) / (to.y - from.y) * (to.x - from.x) > point.x
+                {
+                    winding += if to.y > from.y { 1 } else { -1 };
+                }
+            }
+        }
+        if self.even_odd { winding % 2 != 0 } else { winding != 0 }
+    }
+}
+
+/// A box on the page: a clip, a cover or a glyph.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ClipBox {
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+}
+
+impl ClipBox {
+    fn at(point: Point) -> Self {
+        Self {
+            min_x: point.x,
+            min_y: point.y,
+            max_x: point.x,
+            max_y: point.y,
+        }
+    }
+
+    /// The box around both.
+    fn with(self, other: Self) -> Self {
+        Self {
+            min_x: self.min_x.min(other.min_x),
+            min_y: self.min_y.min(other.min_y),
+            max_x: self.max_x.max(other.max_x),
+            max_y: self.max_y.max(other.max_y),
+        }
+    }
+
+    /// The part of both. Two boxes that share nothing give a box that holds nothing.
+    fn within(self, other: Self) -> Self {
+        Self {
+            min_x: self.min_x.max(other.min_x),
+            min_y: self.min_y.max(other.min_y),
+            max_x: self.max_x.min(other.max_x),
+            max_y: self.max_y.min(other.max_y),
+        }
+    }
+
+    fn has_area(self) -> bool {
+        self.max_x > self.min_x && self.max_y > self.min_y
+    }
+
+    /// The box grown by `by` on each side.
+    fn grown(self, by: f32) -> Self {
+        Self {
+            min_x: self.min_x - by,
+            min_y: self.min_y - by,
+            max_x: self.max_x + by,
+            max_y: self.max_y + by,
+        }
+    }
+
+    fn holds_exactly(&self, x: f32, y: f32) -> bool {
+        self.min_x <= x && x <= self.max_x && self.min_y <= y && y <= self.max_y
+    }
+}
+
+/// The cell sizes of [`Covers`], in points. An extent past the largest is not cut into cells.
+const CELL_SIZES: [f32; 3] = [8.0, 64.0, 512.0];
+
+/// A cell: the size of each axis, as a place in [`CELL_SIZES`], and the column and row of the cell.
+type Cell = (u8, u8, i32, i32);
+
+/// The boxes of the paints that cover, by the cells of the page that they reach. Each axis of a cover takes the
+/// smallest cell size that holds its extent, so a cover stands in two cells of an axis at most, and a glyph
+/// reads one cell for each pair of sizes in use. Each cover has the number of glyph runs before it, and a
+/// cell holds its covers in paint order. ~keep
+#[derive(Debug, Default)]
+struct Covers {
+    cells: HashMap<Cell, Vec<(usize, ClipBox)>>,
+    /// The pairs of sizes that hold a cover.
+    sizes: HashSet<(u8, u8)>,
+}
+
+impl Covers {
+    fn size_of(extent: f32) -> u8 {
+        CELL_SIZES
+            .iter()
+            .position(|&size| extent <= size)
+            .unwrap_or(CELL_SIZES.len()) as u8
+    }
+
+    /// The column or row that holds `at`. An axis that is not cut has the one cell.
+    fn index(size: u8, at: f32) -> i32 {
+        CELL_SIZES
+            .get(usize::from(size))
+            .map_or(0, |&points| (at / points).floor() as i32)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
+
+    /// Add a cover. The caller adds them in paint order.
+    fn push(&mut self, order: usize, cover: ClipBox) {
+        // A box without an area paints nothing. ~keep
+        if !cover.has_area() {
+            return;
+        }
+        let wide = Self::size_of(cover.max_x - cover.min_x);
+        let high = Self::size_of(cover.max_y - cover.min_y);
+        self.sizes.insert((wide, high));
+        for column in Self::index(wide, cover.min_x)..=Self::index(wide, cover.max_x) {
+            for row in Self::index(high, cover.min_y)..=Self::index(high, cover.max_y) {
+                self.cells
+                    .entry((wide, high, column, row))
+                    .or_default()
+                    .push((order, cover));
+            }
+        }
+    }
+
+    /// Whether a cover painted after the run `order` holds the centre of `glyph`. Covers that together
+    /// hide a glyph hold its centre with one of them.
+    fn hide(&self, glyph: ClipBox, order: usize) -> bool {
+        let x = (glyph.min_x + glyph.max_x) / 2.0;
+        let y = (glyph.min_y + glyph.max_y) / 2.0;
+        self.sizes.iter().any(|&(wide, high)| {
+            let cell = (wide, high, Self::index(wide, x), Self::index(high, y));
+            self.cells.get(&cell).is_some_and(|covers| {
+                let later = covers.partition_point(|&(cover_order, _)| cover_order <= order);
+                covers[later..].iter().any(|&(_, cover)| cover.holds_exactly(x, y))
+            })
+        })
+    }
+}
+
+/// The centre on the page of the box that a run of glyphs fills. The box starts at `origin`, runs `advance`
+/// along the image of the text x axis and `size` along the image of the text y axis under `rendering`,
+/// which is `Tm × CTM` (ISO 32000-1 §9.4.4). Both lengths are signed and in page units, as a span's box
+/// holds them, so a flip, a turn, a slant or a negative size needs no case of its own.
+pub(super) fn glyph_box_centre(origin: Point, rendering: &Matrix, advance: f32, size: f32) -> Point {
+    let advance_scale = rendering.advance_scale();
+    let cross_scale = rendering.cross_scale();
+    let u = if advance_scale > 0.0 {
+        advance / advance_scale
+    } else {
+        0.0
+    };
+    let v = if cross_scale > 0.0 { size / cross_scale } else { 0.0 };
+    Point {
+        x: origin.x + 0.5 * (u * rendering.a + v * rendering.c),
+        y: origin.y + 0.5 * (u * rendering.b + v * rendering.d),
+    }
+}
+
+/// The part of the graphics state that the text reader does not keep and `q` saves.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct PaintState {
+    pub(super) clip: Option<ClipBox>,
+    /// The /BBox of the forms in hand. It cuts a cover as the clip does.
+    frame: Option<ClipBox>,
+    /// The last clip path in force, in [`PlacedPaint::shapes`].
+    shape: Option<usize>,
+    /// Inside a form of a layer that is off: it shows nothing and covers nothing.
+    pub(super) off: bool,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct PlacedPaint {
+    /// The content in hand holds a placed region: paths and clips are read.
+    pub(super) track: bool,
+    /// The box around the path in hand.
+    path: Option<ClipBox>,
+    /// The box of each part of the path in hand, for a stroke, which paints the outline only.
+    segments: Vec<ClipBox>,
+    /// The first and the current point of the subpath in hand, on the page.
+    pen: Option<(Point, Point)>,
+    /// A clip waits for the path to end; `true` under the even-odd rule.
+    pending_clip: Option<bool>,
+    shapes: Vec<ClipShape>,
+    /// The subpaths of the path in hand, curves as chords, and the number of their points.
+    outline: Vec<Vec<Point>>,
+    outline_points: usize,
+    pub(super) state: PaintState,
+    saved: Vec<PaintState>,
+    covers: Covers,
+    /// The `Tm × CTM` of each placed span that can show, by sequence number, and the last clip path
+    /// in force for it.
+    spans: HashMap<usize, (Matrix, Option<usize>)>,
+}
+
+impl PlacedPaint {
+    pub(super) fn new(track: bool) -> Self {
+        Self {
+            track,
+            ..Self::default()
+        }
+    }
+
+    /// Enter a form that paints under `ctm`.
+    pub(super) fn enter_form(&mut self, bbox: Option<[f32; 4]>, ctm: &Matrix) {
+        let Some([x0, y0, x1, y1]) = bbox else {
+            return;
+        };
+        let corner = |x: f32, y: f32| ClipBox::at(ctm.transform_point(x, y));
+        let frame = corner(x0, y0)
+            .with(corner(x1, y0))
+            .with(corner(x0, y1))
+            .with(corner(x1, y1));
+        self.state.frame = Some(self.state.frame.map_or(frame, |outer| outer.within(frame)));
+    }
+
+    /// `q`.
+    pub(super) fn save(&mut self) {
+        self.saved.push(self.state);
+    }
+
+    /// `Q`.
+    pub(super) fn restore(&mut self) {
+        if let Some(state) = self.saved.pop() {
+            self.state = state;
+        }
+    }
+
+    /// Note a paint over `cover`, as far as the clip and the form let it through.
+    fn cover(&mut self, order: usize, mut cover: ClipBox) {
+        if self.state.off {
+            return;
+        }
+        for clip in self.state.clip.iter().chain(&self.state.frame) {
+            cover = cover.within(*clip);
+        }
+        self.covers.push(order, cover);
+    }
+
+    /// Keep the box of each part of the path, as the construction operator `op` draws it.
+    fn follow(&mut self, op: &Operator, ctm: &Matrix) {
+        let at = |x: f32, y: f32| ctm.transform_point(x, y);
+        let (controls, end) = match *op {
+            Operator::MoveTo { x, y } => {
+                self.pen = Some((at(x, y), at(x, y)));
+                return;
+            }
+            Operator::LineTo { x, y } => (None, at(x, y)),
+            Operator::CurveTo { x1, y1, x2, y2, x3, y3 } => (Some((Some(at(x1, y1)), at(x2, y2))), at(x3, y3)),
+            Operator::CurveToV { x2, y2, x3, y3 } => (Some((None, at(x2, y2))), at(x3, y3)),
+            Operator::CurveToY { x1, y1, x3, y3 } => (Some((Some(at(x1, y1)), at(x3, y3))), at(x3, y3)),
+            Operator::Rectangle { x, y, width, height } => {
+                let round = [at(x, y), at(x + width, y), at(x + width, y + height), at(x, y + height)];
+                for side in 0..4 {
+                    let side = ClipBox::at(round[side]).with(ClipBox::at(round[(side + 1) % 4]));
+                    self.segments.push(side);
+                }
+                self.add_to_outline(None, &round);
+                self.pen = Some((round[0], round[0]));
+                return;
+            }
+            _ => return,
+        };
+        let Some((first, current)) = self.pen else {
+            return;
+        };
+        // A line or a curve from the point that closed a subpath starts a new one. ~keep
+        let from = Some(current);
+        match controls {
+            None => {
+                self.segments.push(ClipBox::at(current).with(ClipBox::at(end)));
+                self.add_to_outline(from, &[end]);
+            }
+            Some((one, two)) => {
+                let one = one.unwrap_or(current);
+                let part = [one, two, end].map(ClipBox::at);
+                self.segments
+                    .push(part.into_iter().fold(ClipBox::at(current), ClipBox::with));
+                self.add_to_outline(from, &chords([current, one, two, end]));
+            }
+        }
+        self.pen = Some((first, end));
+    }
+
+    /// Add `points` to the outline: to the subpath that ends at `from`, or else as a subpath of their own.
+    fn add_to_outline(&mut self, from: Option<Point>, points: &[Point]) {
+        self.outline_points = self.outline_points.saturating_add(points.len());
+        if self.outline_points > MAX_CLIP_POINTS {
+            return;
+        }
+        let last = self.outline.last().and_then(|path| path.last());
+        if from.is_none() || last.is_none_or(|last| Some(*last) != from) {
+            self.outline.push(from.into_iter().collect());
+        }
+        if let Some(path) = self.outline.last_mut() {
+            path.extend_from_slice(points);
+        }
+    }
+
+    /// Put the outline in force as a clip.
+    fn clip_to_outline(&mut self, even_odd: bool) {
+        let outer = self.state.shape;
+        let before = outer.map_or(0, |index| self.shapes[index].points);
+        self.shapes.push(ClipShape {
+            paths: std::mem::take(&mut self.outline),
+            even_odd,
+            outer,
+            points: before.saturating_add(self.outline_points.max(1)),
+        });
+        self.state.shape = Some(self.shapes.len() - 1);
+    }
+
+    /// Whether the clip path `last` and the ones around it all hold `point`.
+    fn shapes_hold(&self, last: Option<usize>, point: Point) -> bool {
+        let Some(last) = last else {
+            return true;
+        };
+        self.shapes[last].points <= MAX_CLIP_POINTS
+            && std::iter::successors(Some(last), |&index| self.shapes[index].outer)
+                .all(|index| self.shapes[index].holds(point))
+    }
+
+    pub(super) fn note_span(&mut self, sequence: usize, rendering: &Matrix) {
+        if !self.state.off {
+            self.spans.insert(sequence, (*rendering, self.state.shape));
+        }
+    }
+}
+
+/// The points after the first of the chords that stand for a cubic Bézier curve.
+fn chords([a, b, c, d]: [Point; 4]) -> Vec<Point> {
+    (1..=CHORDS)
+        .map(|step| {
+            let t = f32::from(step) / f32::from(CHORDS);
+            let s = 1.0 - t;
+            let (one, two, three, four) = (s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t);
+            Point {
+                x: one * a.x + two * b.x + three * c.x + four * d.x,
+                y: one * a.y + two * b.y + three * c.y + four * d.y,
+            }
+        })
+        .collect()
+}
+
+/// A box that holds the whole page.
+const EVERYWHERE: ClipBox = ClipBox {
+    min_x: f32::MIN,
+    min_y: f32::MIN,
+    max_x: f32::MAX,
+    max_y: f32::MAX,
+};
+
+/// The box on the page of the square that an image fills.
+fn unit_square(ctm: &Matrix) -> ClipBox {
+    let corner = |x: f32, y: f32| ClipBox::at(ctm.transform_point(x, y));
+    corner(0.0, 0.0)
+        .with(corner(1.0, 0.0))
+        .with(corner(0.0, 1.0))
+        .with(corner(1.0, 1.0))
+}
+
+/// The box on the page of the part `from..to` of a run's advance, down to the descenders.
+fn run_box(origin: Point, rendering: &Matrix, from: f32, to: f32, size: f32) -> ClipBox {
+    let along = rendering.advance_scale().max(f32::EPSILON);
+    let across = rendering.cross_scale().max(f32::EPSILON);
+    let corner = |u: f32, v: f32| {
+        ClipBox::at(Point {
+            x: origin.x + u / along * rendering.a + v / across * rendering.c,
+            y: origin.y + u / along * rendering.b + v / across * rendering.d,
+        })
+    };
+    let (low, high) = (-0.2 * size, 0.8 * size);
+    corner(from, low)
+        .with(corner(to, low))
+        .with(corner(from, high))
+        .with(corner(to, high))
+}
+
+impl<'doc> TextExtractor<'doc> {
+    /// Read one operator for the clip of the page.
+    pub(super) fn track_clip(&mut self, op: &Operator) -> Result<()> {
+        // The text parse does not keep the line width, which widens a stroke that can cover text. ~keep
+        if let Operator::SetLineWidth { width } = op {
+            self.state_stack.current_mut().line_width = *width;
+        }
+        let ctm = self.state_stack.current().ctm;
+        // Half the line width on the page. ~keep
+        let reach = self.state_stack.current().line_width / 2.0 * ctm.a.hypot(ctm.b).max(ctm.c.hypot(ctm.d));
+        // Text still in the `TJ` buffer was painted before this operator. ~keep
+        let order = self.cover_order();
+        let paint = &mut self.placed_paint;
+        match op {
+            Operator::InlineImage { .. } => paint.cover(order, unit_square(&ctm)),
+            // A shading paints all of the clip. ~keep
+            Operator::PaintShading { .. } => paint.cover(order, EVERYWHERE),
+            _ => {}
+        }
+        if matches!(
+            op,
+            Operator::CloseStroke | Operator::CloseFillStroke | Operator::CloseFillStrokeEvenOdd | Operator::ClosePath
+        ) && let Some((first, current)) = paint.pen
+        {
+            paint.segments.push(ClipBox::at(current).with(ClipBox::at(first)));
+            paint.pen = Some((first, first));
+        }
+        if matches!(
+            op,
+            Operator::Fill
+                | Operator::FillEvenOdd
+                | Operator::FillStroke
+                | Operator::FillStrokeEvenOdd
+                | Operator::CloseFillStroke
+                | Operator::CloseFillStrokeEvenOdd
+        ) && let Some(path) = paint.path
+        {
+            paint.cover(order, path);
+        }
+        if matches!(
+            op,
+            Operator::Stroke
+                | Operator::CloseStroke
+                | Operator::FillStroke
+                | Operator::FillStrokeEvenOdd
+                | Operator::CloseFillStroke
+                | Operator::CloseFillStrokeEvenOdd
+        ) {
+            for segment in std::mem::take(&mut paint.segments) {
+                paint.cover(order, segment.grown(reach));
+                paint.segments.push(segment);
+            }
+        }
+        paint.follow(op, &ctm);
+        let mut extend = |points: &[(f32, f32)]| {
+            for &(x, y) in points {
+                let point = ClipBox::at(ctm.transform_point(x, y));
+                paint.path = Some(paint.path.map_or(point, |path| path.with(point)));
+            }
+        };
+        match *op {
+            Operator::MoveTo { x, y } | Operator::LineTo { x, y } => extend(&[(x, y)]),
+            Operator::CurveTo { x1, y1, x2, y2, x3, y3 } => extend(&[(x1, y1), (x2, y2), (x3, y3)]),
+            Operator::CurveToV { x2, y2, x3, y3 } => extend(&[(x2, y2), (x3, y3)]),
+            Operator::CurveToY { x1, y1, x3, y3 } => extend(&[(x1, y1), (x3, y3)]),
+            Operator::Rectangle { x, y, width, height } => {
+                extend(&[(x, y), (x + width, y), (x + width, y + height), (x, y + height)]);
+            }
+            Operator::ClipNonZero => paint.pending_clip = Some(false),
+            Operator::ClipEvenOdd => paint.pending_clip = Some(true),
+            Operator::EndPath
+            | Operator::Stroke
+            | Operator::CloseStroke
+            | Operator::Fill
+            | Operator::FillEvenOdd
+            | Operator::CloseFillStroke
+            | Operator::FillStroke
+            | Operator::FillStrokeEvenOdd
+            | Operator::CloseFillStrokeEvenOdd => {
+                let path = paint.path.take();
+                paint.segments.clear();
+                paint.pen = None;
+                if let Some(even_odd) = paint.pending_clip.take()
+                    && let Some(path) = path
+                {
+                    // Text still in the `TJ` buffer was painted under the clip before this one. ~keep
+                    self.flush_tj_span_buffer()?;
+                    let paint = &mut self.placed_paint;
+                    paint.clip_to_outline(even_odd);
+                    paint.state.clip = Some(paint.state.clip.map_or(path, |clip| clip.within(path)));
+                }
+                self.placed_paint.outline.clear();
+                self.placed_paint.outline_points = 0;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The number of glyph runs painted before the operator in hand.
+    fn cover_order(&self) -> usize {
+        self.span_sequence_counter + usize::from(self.tj_span_buffer.is_some())
+    }
+
+    /// Note a picture that an XObject paints over the unit square.
+    pub(super) fn cover_with_image(&mut self) {
+        let square = unit_square(&self.state_stack.current().ctm);
+        let order = self.cover_order();
+        self.placed_paint.cover(order, square);
+    }
+
+    /// Whether a form of the page holds the `/PlacedPDF` tag that the page itself lacks: the paint must
+    /// then be read from the start of the page. ~keep
+    pub(super) fn a_form_holds_the_tag(&self, content: &[u8]) -> bool {
+        let (Some(doc), Some(resources)) = (self.document, self.resources.as_ref()) else {
+            return false;
+        };
+        Self::forms_hold_the_tag(doc, content, resources)
+    }
+
+    /// Whether a form that `content` draws, or a form drawn below it, holds the `/PlacedPDF` tag.
+    /// `resources` gives the names. A form that nothing draws is not decoded. ~keep
+    pub(crate) fn forms_hold_the_tag(doc: &crate::document::PdfDocument, content: &[u8], resources: &Object) -> bool {
+        // Shared objects are borrowed: a copy of a resource dictionary costs as much as its entries. ~keep
+        let load = |object: &Object| {
+            object
+                .as_reference()
+                .and_then(|reference| doc.load_object_shared(reference).ok())
+        };
+        let named = |content: &[u8], resources: &Object| -> Vec<ObjectRef> {
+            let loaded = load(resources);
+            let Some(entry) = loaded
+                .as_deref()
+                .unwrap_or(resources)
+                .as_dict()
+                .and_then(|d| d.get("XObject"))
+            else {
+                return Vec::new();
+            };
+            let loaded = load(entry);
+            let forms = loaded.as_deref().unwrap_or(entry).as_dict();
+            forms.map_or_else(Vec::new, |forms| {
+                let drawn = drawn_names(content);
+                forms
+                    .iter()
+                    .filter(|(name, _)| drawn.contains(name.as_str()))
+                    .filter_map(|(_, form)| form.as_reference())
+                    .collect()
+            })
+        };
+        // A form can name itself or a form above it, so each one is visited once. ~keep
+        let mut seen = HashSet::new();
+        let mut pending = named(content, resources);
+        while let Some(reference) = pending.pop() {
+            if !seen.insert(reference) {
+                continue;
+            }
+            let known = doc.placed_tag_forms.lock_or_recover().get(&reference).cloned();
+            let (holds_tag, inner) = match known {
+                Some(known) => known,
+                None => {
+                    let Some(found) = Self::search_for_tag(doc, reference, &named) else {
+                        continue;
+                    };
+                    doc.placed_tag_forms.lock_or_recover().insert(reference, found.clone());
+                    found
+                }
+            };
+            if holds_tag {
+                return true;
+            }
+            pending.extend(inner.iter().copied());
+        }
+        false
+    }
+
+    /// Whether the XObject is a form that holds the `/PlacedPDF` tag, and the XObjects that it names;
+    /// `None` when the object cannot be loaded. The decoded stream goes to the shared form cache, so
+    /// that drawing the form does not decode it again. ~keep
+    fn search_for_tag(
+        doc: &crate::document::PdfDocument,
+        reference: ObjectRef,
+        named: &dyn Fn(&[u8], &Object) -> Vec<ObjectRef>,
+    ) -> Option<crate::document::PlacedTagSearch> {
+        #[cfg(test)]
+        doc.placed_tag_searches
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let form = doc.load_object_shared(reference).ok()?;
+        let nothing = || (false, std::sync::Arc::from([]));
+        let Some(dict) = form.as_dict() else {
+            return Some(nothing());
+        };
+        if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
+            return Some(nothing());
+        }
+        let cached = doc.xobject_stream_cache.lock_or_recover().get(&reference).cloned();
+        let data = cached.or_else(|| {
+            let data = doc.decode_stream_with_encryption(&form, reference).ok()?;
+            Some(doc.share_decoded_form_stream(reference, data))
+        });
+        let holds_tag = data.as_ref().is_some_and(|data| Self::has_placed_tag(data));
+        let inner = data
+            .zip(dict.get("Resources"))
+            .map(|(data, resources)| named(&data, resources))
+            .unwrap_or_default();
+        Some((holds_tag, inner.into()))
+    }
+
+    /// Whether text emitted now is judged: placed text. Vertical text is not: a glyph box here runs
+    /// along a horizontal baseline. The read that judges takes no text of render modes 3 and 7. ~keep
+    pub(super) fn judges_placed_text(&self) -> bool {
+        let state = self.state_stack.current();
+        self.placed_paint.track && self.inside_placed_pdf && state.text_wmode == 0
+    }
+
+    /// Read the line width that a `gs` sets: it widens a stroke that can cover text. ~keep
+    pub(super) fn track_ext_g_state(&mut self, name: &str) {
+        let width = self.document.zip(self.resources.as_ref()).and_then(|(doc, resources)| {
+            let load = |object: &Object| match object.as_reference() {
+                Some(reference) => doc.load_object(reference).ok(),
+                None => Some(object.clone()),
+            };
+            load(resources)
+                .and_then(|r| r.as_dict().and_then(|d| d.get("ExtGState")).and_then(&load))
+                .and_then(|s| s.as_dict().and_then(|d| d.get(name)).and_then(&load))
+                .and_then(|state| state.as_dict().and_then(|d| d.get("LW")).and_then(&load))
+        });
+        let width = width.and_then(|width| width.as_real().or_else(|| width.as_integer().map(|width| width as f64)));
+        if let Some(width) = width {
+            self.state_stack.current_mut().line_width = width as f32;
+        }
+    }
+
+    /// In a read that judges placed text by what the page shows, keep the placed spans only, without the
+    /// glyphs that a clip path cuts off or a later paint covers. The page's own text is what the first read gives: the two reads
+    /// can put one glyph of it at two places, and it would then count as added. ~keep
+    pub(super) fn keep_shown_placed_spans(&mut self) {
+        let noted = std::mem::take(&mut self.placed_paint.spans);
+        let document = self.document;
+        if !document.is_some_and(|document| document.judges_placed_visibility(false)) {
+            return;
+        }
+        let stopped = || document.is_some_and(|document| document.stopped_by_caller());
+        for span in std::mem::take(&mut self.spans) {
+            // A stopped read searches no more covers, so it shows nothing more. ~keep
+            if stopped() {
+                break;
+            }
+            let Some((rendering, shape)) = noted.get(&span.sequence) else {
+                continue;
+            };
+            if shape.is_none() && self.placed_paint.covers.is_empty() {
+                self.spans.push(span);
+                continue;
+            }
+            let (sequence, size) = (span.sequence, span.bbox.height);
+            let origin = Point {
+                x: span.bbox.x,
+                y: span.bbox.y,
+            };
+            let advance = span.bbox.width;
+            let pieces = shown_pieces(span, rendering, advance, |from, to| {
+                self.placed_paint
+                    .shapes_hold(*shape, glyph_box_centre(origin, rendering, from + to, size))
+                    && !self
+                        .placed_paint
+                        .covers
+                        .hide(run_box(origin, rendering, from, to, size), sequence)
+            });
+            self.spans.extend(pieces);
+        }
+    }
+
+    /// Take the `TJ` offset that follows the last glyph out of a judged span: the glyph is judged by its own
+    /// cell. `advance` and `width` are that offset as the span's box and its glyph widths hold it.
+    pub(super) fn trim_offset_after_last_glyph(&self, span: &mut TextSpan, advance: f32, width: f32) {
+        if !self.judges_placed_text() {
+            return;
+        }
+        span.bbox.width = (span.bbox.width - advance).max(0.0);
+        if let Some(last) = span.char_widths.last_mut() {
+            *last = (*last - width).max(0.0);
+        }
+    }
+}
+
+/// The names that the `Do` operators of a content stream draw.
+fn drawn_names(content: &[u8]) -> HashSet<String> {
+    if !content.windows(2).any(|pair| pair == b"Do") {
+        return HashSet::new();
+    }
+    let operators = crate::content::parser::parse_content_stream_images_only(content).unwrap_or_default();
+    operators
+        .into_iter()
+        .filter_map(|operator| match operator {
+            Operator::Do { name } => Some(name),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The parts of `span` whose glyphs show. `shows` reads where a glyph starts and ends on the advance.
+fn shown_pieces(span: TextSpan, rendering: &Matrix, advance: f32, shows: impl Fn(f32, f32) -> bool) -> Vec<TextSpan> {
+    let chars: Vec<char> = span.text.chars().collect();
+    let widths = if span.char_widths.len() == chars.len() && span.char_widths.iter().sum::<f32>() > 0.0 {
+        span.char_widths.clone()
+    } else {
+        vec![1.0; chars.len()]
+    };
+    let total: f32 = widths.iter().sum();
+    // Where each glyph starts, as a share of the advance of the span. ~keep
+    let mut edges = vec![0.0];
+    for width in &widths {
+        edges.push(edges[edges.len() - 1] + width / total);
+    }
+    let shown = |index: usize| shows(advance * edges[index], advance * edges[index + 1]);
+    let shown: Vec<bool> = (0..chars.len()).map(shown).collect();
+    if !shown.contains(&false) {
+        return vec![span];
+    }
+    let scale = rendering.advance_scale().max(f32::EPSILON);
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    for run in shown.chunk_by(|a, b| a == b) {
+        let range = start..start + run.len();
+        start = range.end;
+        if !run[0] {
+            continue;
+        }
+        let mut piece = span.clone();
+        let offset = advance * edges[range.start] / scale;
+        piece.bbox.x += offset * rendering.a;
+        piece.bbox.y += offset * rendering.b;
+        piece.bbox.width = advance * (edges[range.end] - edges[range.start]);
+        piece.text = chars[range.clone()].iter().collect();
+        if span.char_widths.len() == chars.len() {
+            piece.char_widths = span.char_widths[range.clone()].to_vec();
+        }
+        if span.char_x_offsets.len() == chars.len() {
+            piece.char_x_offsets = span.char_x_offsets[range].to_vec();
+        }
+        pieces.push(piece);
+    }
+    pieces
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The next number of a fixed sequence, from 0 to 1.
+    fn next(state: &mut u64) -> f32 {
+        *state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (*state >> 40) as f32 / (1_u64 << 24) as f32
+    }
+
+    fn boxed(state: &mut u64, extents: &[f32]) -> ClipBox {
+        let x = next(state) * 1400.0 - 100.0;
+        let y = next(state) * 1800.0 - 100.0;
+        let mut extent =
+            || extents[(next(state) * extents.len() as f32) as usize % extents.len()] * (0.5 + next(state));
+        let (width, height) = (extent(), extent());
+        ClipBox {
+            min_x: x,
+            min_y: y,
+            max_x: x + width,
+            max_y: y + height,
+        }
+    }
+
+    /// A cover can start past a cell edge that its glyph starts before. ~keep
+    #[test]
+    fn a_cover_that_starts_in_the_next_cell_hides_its_glyph() {
+        let boxed = |min_x, min_y, max_x, max_y| ClipBox {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        };
+        let mut covers = Covers::default();
+        covers.push(1, boxed(8.0, 8.0, 15.0, 15.0));
+        assert!(covers.hide(boxed(7.8, 7.8, 14.8, 14.8), 0));
+    }
+
+    /// The index answers as a search through every cover does, for boxes of every cell size, for boxes past
+    /// the largest, and for boxes off the page.
+    #[test]
+    fn the_cover_index_answers_as_a_search_through_every_cover() {
+        let extents = [0.0, 0.5, 4.0, 8.0, 30.0, 64.0, 200.0, 512.0, 900.0, 3000.0];
+        let mut state = 4791;
+        let mut covers = Covers::default();
+        let mut all = Vec::new();
+        for order in 0..3000 {
+            let cover = boxed(&mut state, &extents);
+            covers.push(order / 3, cover);
+            all.push((order / 3, cover));
+        }
+        let mut hidden = 0;
+        for step in 0..6000 {
+            // Half of the glyphs stand on a cover, so that both answers come up often.
+            let glyph = if step % 2 == 0 {
+                boxed(&mut state, &[0.5, 4.0, 12.0, 90.0])
+            } else {
+                let (_, cover) = all[step % all.len()];
+                let shift = (next(&mut state) - 0.5) * 2.0;
+                ClipBox {
+                    min_x: cover.min_x + shift,
+                    min_y: cover.min_y + shift,
+                    max_x: cover.min_x + shift + 5.0,
+                    max_y: cover.min_y + shift + 8.0,
+                }
+            };
+            let order = step % 1100;
+            let (x, y) = ((glyph.min_x + glyph.max_x) / 2.0, (glyph.min_y + glyph.max_y) / 2.0);
+            let expected = all
+                .iter()
+                .any(|&(later, cover)| later > order && cover.has_area() && cover.holds_exactly(x, y));
+            assert_eq!(covers.hide(glyph, order), expected, "{glyph:?} after {order}");
+            hidden += usize::from(expected);
+        }
+        assert!((600..5400).contains(&hidden), "{hidden}");
+    }
+}

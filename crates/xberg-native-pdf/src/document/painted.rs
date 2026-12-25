@@ -52,6 +52,32 @@ struct PaintAudit {
 }
 
 impl PdfDocument {
+    /// Give the reader a flag that the caller sets when it no longer waits for the result. From then
+    /// on the reader does not search for fills that cover placed text, and that text stays. The
+    /// first flag given to a document is the one it keeps.
+    pub fn set_stop_flag(&self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        let _ = self.stop_flag.set(flag);
+    }
+
+    pub(crate) fn stopped_by_caller(&self) -> bool {
+        self.stop_flag.get().is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+
+    /// Whether a read so far met a `/PlacedPDF` tag, so that a page can have added text
+    /// ([`PdfDocument::shown_placed_lines`]).
+    pub fn saw_placed_text(&self) -> bool {
+        self.saw_placed_text.load(Ordering::Relaxed)
+    }
+
+    /// Note a `/PlacedPDF` tag, and say whether this reader judges its text by what the page shows.
+    /// Only the reader of [`PdfDocument::shown_placed_lines`] does.
+    pub(crate) fn judges_placed_visibility(&self, has_tag: bool) -> bool {
+        if has_tag {
+            self.saw_placed_text.store(true, Ordering::Relaxed);
+        }
+        self.placed_text_by_visibility.load(Ordering::Relaxed)
+    }
+
     /// Keep white text even where nothing painted lies under it. By default such text is dropped
     /// as unseen; a page whose painted content the check cannot fully resolve keeps it either way.
     /// Set it before reading pages: changing it empties the per-page span and character caches.

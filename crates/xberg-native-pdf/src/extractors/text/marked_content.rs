@@ -95,6 +95,9 @@ fn apply_verdicts<T>(items: &mut Vec<T>, holds: &mut Vec<u32>, verdicts: &[bool]
     holds.clear();
 }
 
+/// The hold mark of placed text that the rule rejects before it forms a group. No group has this number. ~keep
+const REJECTED_WITHOUT_GROUP: u32 = u32::MAX;
+
 impl<'doc> TextExtractor<'doc> {
     /// Start the `/PlacedPDF` state of a char run: the page verdict from its own
     /// stream, and group numbers from the start, as in its verdict run.
@@ -107,6 +110,12 @@ impl<'doc> TextExtractor<'doc> {
     /// hold no ASCII word opens a hold group for that text, judged by
     /// `span_verdicts` on the decoded text (#3921).
     pub(super) fn open_placed_page_verdict(&mut self, content_stream: &[u8]) {
+        let has_tag = Self::has_placed_tag(content_stream);
+        let by_visibility = self.document.is_some_and(|d| d.judges_placed_visibility(has_tag));
+        self.placed_paint =
+            super::PlacedPaint::new(by_visibility && (has_tag || self.a_form_holds_the_tag(content_stream)));
+        // A read by visibility has the same verdict and the same hold groups, and gives the other side:
+        // only the placed text that the verdict rejects, so it cannot offer text that a read keeps. ~keep
         let verdict = Self::placed_pdf_text_dominates(content_stream);
         self.placed_pdf_keep = verdict == Some(true);
         self.placed_page_group = if verdict.is_none() {
@@ -123,10 +132,11 @@ impl<'doc> TextExtractor<'doc> {
         if self.is_content_suppressed() {
             None
         } else if self.inside_placed_pdf && !self.placed_pdf_keep {
-            Some(if self.placed_hold == 0 {
-                self.placed_page_group
-            } else {
-                self.placed_hold
+            Some(match (self.placed_hold, self.placed_page_group) {
+                // Only a read by visibility gets here: a read by the rule drops this text above. ~keep
+                (0, 0) => REJECTED_WITHOUT_GROUP,
+                (0, page) => page,
+                (region, _) => region,
             })
         } else {
             Some(0)
@@ -138,7 +148,7 @@ impl<'doc> TextExtractor<'doc> {
     /// `invisible` says the span paints no ink of its own ([`super::paints_invisible_text`]); such a
     /// span is noted so [`Self::drop_unpainted_invisible_text`] can drop it unless painted content
     /// lies under it.
-    pub(super) fn push_span(&mut self, mut span: TextSpan, render_mode: u8, invisible: bool) {
+    pub(super) fn push_span(&mut self, mut span: TextSpan, render_mode: u8, invisible: bool, rendering: &Matrix) {
         // ~keep Layout text that the page does not paint is decoration that no reader sees. Only here is the render
         // mode known, so the span is retyped: a raw read keeps it, and a filter on the type drops it. A blank run
         // shows nothing to hide and can be the only space between two words, so it keeps its type.
@@ -149,16 +159,23 @@ impl<'doc> TextExtractor<'doc> {
         if (!self.skip_nonpainting_text || !matches!(render_mode, 3 | 7))
             && let Some(hold) = self.emit_hold()
         {
-            // Noted on every read, not only one that drops white text: a Form's span-cache entry
-            // stores these, and a later dropping read replays them from it. ~keep
-            if invisible {
-                self.invisible_spans.push((span.sequence, span.bbox));
+            if self.judges_placed_text() && !self.placed_pdf_keep && !matches!(render_mode, 3 | 7) {
+                self.placed_paint.note_span(span.sequence, rendering);
             }
-            if render_mode == 3 && self.xobject_depth == 0 {
-                self.ocr_layer_spans.insert(SpanKey::of(&span));
-            }
-            push_held(&mut self.spans, &mut self.span_holds, span, hold);
+            self.push_shown_span(span, render_mode, invisible, hold);
         }
+    }
+
+    fn push_shown_span(&mut self, span: TextSpan, render_mode: u8, invisible: bool, hold: u32) {
+        // Noted on every read, not only one that drops white text: a Form's span-cache entry
+        // stores these, and a later dropping read replays them from it. ~keep
+        if invisible {
+            self.invisible_spans.push((span.sequence, span.bbox));
+        }
+        if render_mode == 3 && self.xobject_depth == 0 {
+            self.ocr_layer_spans.insert(SpanKey::of(&span));
+        }
+        push_held(&mut self.spans, &mut self.span_holds, span, hold);
     }
 
     /// Drop white text ([`super::paints_invisible_text`]) unless painted content lies under it.
@@ -225,6 +242,10 @@ impl<'doc> TextExtractor<'doc> {
         let mut held = vec![HeldText::default(); self.placed_hold_groups as usize];
         for (index, span) in self.spans.iter().enumerate() {
             let hold = self.span_holds.get(index).copied().unwrap_or(0);
+            // The rule's read does not hold this text, so it is on neither side of the measure. ~keep
+            if hold == REJECTED_WITHOUT_GROUP {
+                continue;
+            }
             match hold.checked_sub(1).and_then(|group| held.get_mut(group as usize)) {
                 Some(group) => group.add_span(span),
                 None => other.add_span(span),
@@ -254,7 +275,13 @@ impl<'doc> TextExtractor<'doc> {
         if self.span_holds.is_empty() {
             return;
         }
-        let verdicts = self.span_verdicts();
+        let mut verdicts = self.span_verdicts();
+        if self
+            .document
+            .is_some_and(|document| document.judges_placed_visibility(false))
+        {
+            verdicts.iter_mut().for_each(|keep| *keep = !*keep);
+        }
         apply_verdicts(&mut self.spans, &mut self.span_holds, &verdicts);
     }
 
@@ -309,7 +336,7 @@ impl<'doc> TextExtractor<'doc> {
     }
 
     /// Whether a content stream contains a marked-content tag decoded as `/PlacedPDF`.
-    pub(super) fn has_placed_tag(content_stream: &[u8]) -> bool {
+    pub(crate) fn has_placed_tag(content_stream: &[u8]) -> bool {
         if !content_stream.windows(b"PlacedPDF".len()).any(|w| w == b"PlacedPDF") && !content_stream.contains(&b'#') {
             return false;
         }
@@ -341,7 +368,11 @@ impl<'doc> TextExtractor<'doc> {
     pub(super) fn is_content_suppressed(&self) -> bool {
         self.inside_excluded_layer
             || self.inside_excluded_ink
-            || (self.inside_placed_pdf && !self.placed_pdf_keep && self.placed_hold == 0 && self.placed_page_group == 0)
+            || (self.inside_placed_pdf
+                && !self.placed_paint.track
+                && !self.placed_pdf_keep
+                && self.placed_hold == 0
+                && self.placed_page_group == 0)
     }
 
     /// Decide whether `/PlacedPDF` text should be kept (not suppressed) for a page.
@@ -624,7 +655,7 @@ impl<'doc> TextExtractor<'doc> {
     /// ```
     ///
     /// Returns the resolved color space array if the name refers to a resource entry.
-    fn resolve_color_space(&self, name: &str) -> Option<Vec<Object>> {
+    pub(super) fn resolve_color_space(&self, name: &str) -> Option<Vec<Object>> {
         let resources = self.resources.as_ref()?;
         let res_dict = if let Some(res_ref) = resources.as_reference() {
             self.document?.load_object_shared(res_ref).ok()?

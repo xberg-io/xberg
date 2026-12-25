@@ -803,7 +803,7 @@ fn retain_segments_inside_page_margins(
 }
 
 #[cfg(feature = "pdf")]
-fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergError {
+pub(super) fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergError {
     match error {
         crate::pdf::error::PdfError::Cancelled => crate::XbergError::Cancelled,
         // A malformed document is reported as itself, with the typed error as the source. ~keep
