@@ -546,14 +546,15 @@ impl CancellationToken {
         self.stop.unread_pictures.load(Ordering::Relaxed)
     }
 
-    /// Whether the grace period that a droppable read opened cost more than droppable reads. Such an
-    /// extraction ends with the timeout error: its document lacks text and names no unread page.
+    /// Whether the grace period that a droppable read opened cost the text of a picture. Such an
+    /// extraction ends with the timeout error. A stage that was cut is no lost text: the text that was
+    /// read stays, and a warning names the stage.
     #[cfg(any(test, all(feature = "tokio-runtime", not(target_arch = "wasm32"))))]
     pub(crate) fn lost_text_to_time_limit(&self) -> bool {
         self.stop.background_read_overtaken.load(Ordering::Relaxed)
             && !self.own_reads_are_paced()
             && self.first_unread_page().is_none()
-            && (self.unread_pictures() > 0 || self.stop.stage_cut.load(Ordering::Relaxed))
+            && self.unread_pictures() > 0
     }
 
     /// Record that a page loop stopped before reading `page` (1-based). The lowest page wins.
@@ -926,7 +927,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_lost_read_or_stage_after_a_dropped_read_loses_text() {
+    fn only_an_unread_picture_after_a_dropped_read_loses_text() {
         let token = CancellationToken::new();
         token.note_unread_picture(None);
         assert!(
@@ -935,6 +936,11 @@ mod tests {
         );
         token.note_background_read_overtaken();
         assert!(token.lost_text_to_time_limit());
+        token.note_stage_cut();
+        assert!(
+            token.lost_text_to_time_limit(),
+            "a cut stage does not bring the picture back"
+        );
         token.note_unread_page(2);
         assert!(!token.lost_text_to_time_limit(), "the warning names the unread page");
 
@@ -942,7 +948,11 @@ mod tests {
         dropped_only.note_background_read_overtaken();
         assert!(!dropped_only.lost_text_to_time_limit());
         dropped_only.note_stage_cut();
-        assert!(dropped_only.lost_text_to_time_limit());
+        assert!(
+            !dropped_only.lost_text_to_time_limit(),
+            "a cut stage leaves the text as it was read"
+        );
+        assert!(dropped_only.result_is_partial(), "the document must not be cached");
     }
 
     #[cfg(all(

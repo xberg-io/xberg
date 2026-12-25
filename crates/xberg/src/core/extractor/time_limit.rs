@@ -271,6 +271,30 @@ mod tests {
         .await;
     }
 
+    /// The limit falls in an added read of a picture, so the stages after it are skipped. All text was
+    /// read: the document is returned with it and is not cached.
+    #[tokio::test]
+    async fn finish_grace_keeps_the_text_when_a_stage_is_cut_after_a_dropped_read() {
+        let token = CancellationToken::new();
+        let added_read = token.enter_page_loop();
+        begin_grace(Some(&token), 3, Instant::now()).expect("the added read opens the grace period");
+        drop(added_read);
+        token.note_background_read_overtaken();
+        token.note_stage_cut();
+        let read = ExtractedDocument {
+            content: "FIRSTREAD".to_string(),
+            ..Default::default()
+        };
+
+        super::super::cacheability::scope(async {
+            let document = finish_grace(Ok(Ok(read)), &token, 3, Instant::now())
+                .expect("a cut stage must not cost the text that was read");
+            assert_eq!(document.content, "FIRSTREAD");
+            assert!(!super::super::cacheability::is_cacheable());
+        })
+        .await;
+    }
+
     #[tokio::test]
     async fn finish_grace_leaves_the_operation_caches_on_when_nothing_was_cut() {
         let token = CancellationToken::new();
