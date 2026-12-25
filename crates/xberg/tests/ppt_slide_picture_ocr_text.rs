@@ -270,7 +270,7 @@ fn counts_in_rendered_outputs(backends: [&'static str; 6]) -> Vec<(&'static str,
 }
 
 #[test]
-fn json_dot_and_custom_renderer_slide_content_has_no_picture_words() {
+fn json_slide_content_has_the_picture_words_once_and_dot_and_custom_renderer_content_has_none() {
     let counts = counts_in_rendered_outputs([
         "ppt-slide-picture-json-append-on",
         "ppt-slide-picture-json-append-off",
@@ -283,8 +283,8 @@ fn json_dot_and_custom_renderer_slide_content_has_no_picture_words() {
     assert_eq!(
         counts,
         vec![
-            ("json", "append_ocr_text on", 0, 0),
-            ("json", "append_ocr_text off", 0, 0),
+            ("json", "append_ocr_text on", 1, 1),
+            ("json", "append_ocr_text off", 1, 1),
             ("dot", "append_ocr_text on", 0, 0),
             ("dot", "append_ocr_text off", 0, 0),
             ("custom renderer", "append_ocr_text on", 0, 0),

@@ -288,8 +288,8 @@ jobs:
         # ~keep --no-fail-fast runs every named test binary, so one broken contract does not hide
         # ~keep failures in the other targets (observed in run 31632507453).
         run: >-
-          cargo test --locked -p benchmark-harness --no-fail-fast --lib
-          --test validate_artifacts --test lossless_aggregation
+          cargo test --locked -p benchmark-harness --no-fail-fast
+          --lib --test validate_artifacts --test lossless_aggregation
           --test fixture_validation --test aggregate_schema
 
       # Per-document minimum scores for real extraction. The corpus run needs an optimized build,

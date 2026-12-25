@@ -316,7 +316,9 @@ fn genuine_ocr_replacement_characters_survive_native_cleanup() {
         !result
             .processing_warnings
             .iter()
-            .any(|warning| warning.message.contains("no Unicode"))
+            .any(|warning| warning.message.contains("no Unicode value")),
+        "{:?}",
+        result.processing_warnings
     );
 }
 

@@ -176,9 +176,7 @@ impl<'a> NormalizedPage<'a> {
             if index > 0 {
                 let rest = tail.get(cursor..)?;
                 let gap = rest.len() - rest.trim_start().len();
-                if rest.get(..gap)?.matches('\n').nth(1).is_none() {
-                    return None;
-                }
+                rest.get(..gap)?.matches('\n').nth(1)?;
                 cursor += gap;
             }
             if !tail.get(cursor..)?.starts_with(segment) {
