@@ -212,6 +212,8 @@ impl ScriptOwner {
 #[derive(Debug, Clone)]
 pub(crate) struct NativePageSegments {
     pub(crate) segments: Vec<SegmentData>,
+    /// The page's push button captions, which layout analysis does not read. ~keep
+    pub(crate) captions: Vec<TextSpan>,
     owners: Vec<ScriptOwner>,
     prose_rows: Vec<Vec<SegmentKey>>,
     #[cfg(feature = "formula-recognition")]
@@ -270,6 +272,7 @@ impl NativePageSegments {
             #[cfg(feature = "formula-recognition")]
             inline_math_glyphs: Vec::new(),
             segments,
+            captions: Vec::new(),
             owners,
             prose_rows,
         }

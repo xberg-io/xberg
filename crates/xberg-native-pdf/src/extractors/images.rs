@@ -4883,6 +4883,13 @@ impl<'doc> PdfImageHandle<'doc> {
         }
     }
 
+    /// The matrix that paints the unit square of the image on the page, as `[a, b, c, d, e, f]`.
+    #[must_use]
+    pub fn matrix(&self) -> [f32; 6] {
+        let ctm = &self.ctm;
+        [ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f]
+    }
+
     /// Width and height, in points, the image is painted at, when its placement is exactly known.
     ///
     /// Known means the transformation matrix is an unsheared quarter-turn multiple (the image
@@ -4948,7 +4955,7 @@ impl<'doc> PdfImageHandle<'doc> {
         // Use pre-computed bbox and rotation from Phase 1 — no need to call
         // back into document.rs helpers here. ~keep
         image.set_bbox(self.bbox);
-        image.set_matrix([self.ctm.a, self.ctm.b, self.ctm.c, self.ctm.d, self.ctm.e, self.ctm.f]);
+        image.set_matrix(self.matrix());
         image.set_rotation_degrees(self.rotation_degrees as i32);
 
         Ok(image)

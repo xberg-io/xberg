@@ -17,6 +17,10 @@ use crate::types::{ExtractedDocument, Metadata, OcrBoundingGeometry, OcrElement,
 /// when the engine is sure of the same word elsewhere and the first read does not hold it at its place.
 const MIN_ADDED_WORD_CONFIDENCE: f64 = 0.5;
 
+/// The part of the smaller box that two words at one place share at least. Words of neighbouring lines
+/// touch at most, and a repeat lies almost whole on the word it repeats.
+const MIN_SHARED_PART: f64 = 0.5;
+
 /// A word that joins the first read, with the element that reports it when the read has one.
 type AddedWord<'a> = (&'a str, Option<&'a OcrElement>);
 
@@ -32,13 +36,35 @@ struct Union<'a> {
 /// frame that a scale relates, the words join the text alone: an element in the wrong place is
 /// worse than none.
 pub(super) fn join_second_read(first: &mut ExtractedDocument, second: &ExtractedDocument) {
+    join_read(first, second, Repeat::SameWord);
+}
+
+/// [`join_second_read`] for a read of the same raster on another background. Its boxes agree with
+/// those of `first`, so letters that `first` prints at a place stay out however they are cut into words.
+/// Another word joins at that place only when the engine is surer of it, and a second number never does.
+pub(super) fn join_background_read(first: &mut ExtractedDocument, second: &ExtractedDocument) {
+    join_read(first, second, Repeat::SameLetters);
+}
+
+/// What the second read must hold at a place of the first read to be a repeat.
+#[derive(Clone, Copy, PartialEq)]
+enum Repeat {
+    SameWord,
+    SameLetters,
+}
+
+fn join_read(first: &mut ExtractedDocument, second: &ExtractedDocument, repeat: Repeat) {
     let elements = second.ocr_elements.as_deref().unwrap_or_default();
     let scale = scale_between(&second.metadata, &first.metadata);
     let held = scale.map_or_else(HashMap::new, |(scale_x, scale_y)| {
         let words = first.ocr_elements.as_deref().unwrap_or_default();
         word_places(words, (scale_x.recip(), scale_y.recip()), &word_counts(&first.content))
     });
-    let union = union_of_reads(&first.content, &second.content, Occurrences::new(elements, held));
+    let union = union_of_reads(
+        &first.content,
+        &second.content,
+        Occurrences::new(elements, held, repeat),
+    );
     if let Some(scale) = scale {
         let added = added_elements(&union.added, scale);
         if !added.is_empty() {
@@ -49,7 +75,7 @@ pub(super) fn join_second_read(first: &mut ExtractedDocument, second: &Extracted
 }
 
 /// A word counts by its lowercase alphanumerics, so punctuation and case do not make a word new.
-fn word_key(token: &str) -> String {
+pub(super) fn word_key(token: &str) -> String {
     token
         .chars()
         .filter(|c| c.is_alphanumeric())
@@ -78,7 +104,7 @@ enum Occurrence<'a> {
     /// The first read holds this word at this place.
     Held,
     /// The engine is not sure of it. Either it is sure of no other occurrence of the word, or the
-    /// first read holds the word at this place.
+    /// first read holds the word at this place, or words there that leave no room for it.
     Doubtful,
     /// The engine is sure of it or of the same word elsewhere, or reports no confidence per word. The
     /// element reports it, if any.
@@ -94,9 +120,9 @@ struct Occurrences<'a> {
 }
 
 impl<'a> Occurrences<'a> {
-    /// The occurrences in `elements`. `held` gives the places of the words of the first read, in the
+    /// The occurrences in `elements`. `held` gives the words of the first read with their places, in the
     /// raster of `elements`.
-    fn new(elements: &'a [OcrElement], mut held: HashMap<String, Vec<Extent>>) -> Self {
+    fn new(elements: &'a [OcrElement], mut held: HashMap<String, Vec<HeldWord>>, repeat: Repeat) -> Self {
         let per_word = elements.iter().any(|element| element.level == OcrElementLevel::Word);
         let level = if per_word {
             OcrElementLevel::Word
@@ -111,7 +137,12 @@ impl<'a> Occurrences<'a> {
         let first_places = held.clone();
         let is_repeat_at = |key: &str, place: &Extent| {
             let mut same_word = first_places.get(key).into_iter().flatten();
-            same_word.any(|other| overlaps(other, place))
+            same_word.any(|other| overlaps(&other.place, place))
+        };
+        let printed = if repeat == Repeat::SameLetters {
+            left_to_right(&first_places)
+        } else {
+            Vec::new()
         };
         let mut by_key: HashMap<String, VecDeque<Occurrence<'a>>> = HashMap::new();
         for element in words() {
@@ -121,6 +152,8 @@ impl<'a> Occurrences<'a> {
                     Occurrence::Credible(Some(element))
                 } else if takes_place(held.get_mut(&key), &place) {
                     Occurrence::Held
+                } else if is_taken(&words_at(&printed, &place), &key, element) {
+                    Occurrence::Doubtful
                 } else if is_sure(element) || (sure_keys.contains(&key) && !is_repeat_at(&key, &place)) {
                     Occurrence::Credible(Some(element))
                 } else {
@@ -156,9 +189,23 @@ fn is_sure(word: &OcrElement) -> bool {
 }
 
 /// The left, top, right and bottom of a box.
-type Extent = [f64; 4];
+pub(super) type Extent = [f64; 4];
 
-fn extent(element: &OcrElement, (scale_x, scale_y): (f64, f64)) -> Extent {
+/// The place of a word that the first read holds, and how sure the engine is of the word there.
+#[derive(Clone, Copy)]
+struct HeldWord {
+    place: Extent,
+    /// Without a measured confidence this is infinite: no other word is surer.
+    confidence: f64,
+}
+
+impl std::borrow::Borrow<Extent> for HeldWord {
+    fn borrow(&self) -> &Extent {
+        &self.place
+    }
+}
+
+pub(super) fn extent(element: &OcrElement, (scale_x, scale_y): (f64, f64)) -> Extent {
     let (left, top, width, height) = element.geometry.to_aabb();
     let (left, top) = (f64::from(left), f64::from(top));
     [
@@ -173,10 +220,62 @@ fn overlaps(one: &Extent, other: &Extent) -> bool {
     one[0] < other[2] && other[0] < one[2] && one[1] < other[3] && other[1] < one[3]
 }
 
+/// The part of the smaller of two boxes that the other box covers, from 0 to 1.
+fn shared_part(one: &Extent, other: &Extent) -> f64 {
+    let area = |of: &Extent| (of[2] - of[0]) * (of[3] - of[1]);
+    let shared = [
+        one[0].max(other[0]),
+        one[1].max(other[1]),
+        one[2].min(other[2]),
+        one[3].min(other[3]),
+    ];
+    if !overlaps(one, other) {
+        return 0.0;
+    }
+    area(&shared) / area(one).min(area(other))
+}
+
+/// Every word of `held`, from left to right.
+fn left_to_right(held: &HashMap<String, Vec<HeldWord>>) -> Vec<(&str, HeldWord)> {
+    let mut words: Vec<(&str, HeldWord)> = held
+        .iter()
+        .flat_map(|(key, words)| words.iter().map(move |word| (key.as_str(), *word)))
+        .collect();
+    words.sort_by(|(left_key, left), (right_key, right)| {
+        left.place[0]
+            .total_cmp(&right.place[0])
+            .then(left.place[1].total_cmp(&right.place[1]))
+            .then(left_key.cmp(right_key))
+    });
+    words
+}
+
+/// The words of `printed` at `place`. A word that only touches the place is not there.
+fn words_at<'a>(printed: &[(&'a str, HeldWord)], place: &Extent) -> Vec<(&'a str, HeldWord)> {
+    let there = printed
+        .iter()
+        .filter(|(_, held)| shared_part(&held.place, place) >= MIN_SHARED_PART);
+    there.copied().collect()
+}
+
+/// Whether `there`, the words of the first read at the place of `word`, leave no room for its `key`.
+///
+/// They hold its letters, or the engine is not surer of `word` than of each of them. A number also stays
+/// out at the place of a number: at least one of the two is wrong, and nothing in the text says which.
+fn is_taken(there: &[(&str, HeldWord)], key: &str, word: &OcrElement) -> bool {
+    let letters: String = there.iter().map(|&(key, _)| key).collect();
+    let has_digit = |text: &str| text.contains(char::is_numeric);
+    let is_surer = word.has_recognition_confidence()
+        && there
+            .iter()
+            .all(|(_, held)| word.confidence.recognition > held.confidence);
+    letters.contains(key) || (has_digit(&letters) && has_digit(key)) || !(there.is_empty() || is_surer)
+}
+
 /// Whether one of `places` overlaps `extent`. That place is then used up.
-fn takes_place(places: Option<&mut Vec<Extent>>, extent: &Extent) -> bool {
+pub(super) fn takes_place<P: std::borrow::Borrow<Extent>>(places: Option<&mut Vec<P>>, extent: &Extent) -> bool {
     let Some(places) = places else { return false };
-    let found = places.iter().position(|place| overlaps(place, extent));
+    let found = places.iter().position(|held| overlaps(held.borrow(), extent));
     found.map(|index| places.swap_remove(index)).is_some()
 }
 
@@ -188,14 +287,22 @@ fn word_places(
     elements: &[OcrElement],
     scale: (f64, f64),
     counts: &HashMap<String, usize>,
-) -> HashMap<String, Vec<Extent>> {
-    let mut places: HashMap<String, Vec<Extent>> = HashMap::new();
+) -> HashMap<String, Vec<HeldWord>> {
+    let mut places: HashMap<String, Vec<HeldWord>> = HashMap::new();
     for element in elements.iter().filter(|element| element.level == OcrElementLevel::Word) {
+        let held = HeldWord {
+            place: extent(element, scale),
+            confidence: if element.has_recognition_confidence() {
+                element.confidence.recognition
+            } else {
+                f64::INFINITY
+            },
+        };
         for key in element.text.split_whitespace().map(word_key) {
             let limit = counts.get(&key).copied().unwrap_or_default();
             let of_word = places.entry(key).or_default();
             if of_word.len() < limit {
-                of_word.push(extent(element, scale));
+                of_word.push(held);
             }
         }
     }
@@ -383,7 +490,7 @@ fn scale_between(from: &Metadata, to: &Metadata) -> Option<(f64, f64)> {
     }
 }
 
-fn raster_size(metadata: &Metadata) -> Option<(f64, f64)> {
+pub(super) fn raster_size(metadata: &Metadata) -> Option<(f64, f64)> {
     let side = |key: &str| {
         let value = metadata.additional.get(key).and_then(serde_json::Value::as_f64);
         value.filter(|side| *side > 0.0)
@@ -395,7 +502,7 @@ fn raster_size(metadata: &Metadata) -> Option<(f64, f64)> {
 }
 
 /// The turn, in degrees, that the boxes of a read still carry.
-fn applied_turn(metadata: &Metadata) -> Option<i64> {
+pub(super) fn applied_turn(metadata: &Metadata) -> Option<i64> {
     let is_set = |key: &str| metadata.additional.get(key).and_then(serde_json::Value::as_bool) == Some(true);
     if !is_set(OCR_AUTO_ROTATED_METADATA_KEY) || is_set(OCR_BACKEND_ROTATION_UNDONE_METADATA_KEY) {
         return None;
@@ -435,7 +542,12 @@ mod tests {
     }
 
     fn joined(first: &str, second: &str, elements: &[OcrElement]) -> String {
-        union_of_reads(first, second, Occurrences::new(elements, HashMap::new())).content
+        union_of_reads(
+            first,
+            second,
+            Occurrences::new(elements, HashMap::new(), Repeat::SameWord),
+        )
+        .content
     }
 
     fn read(
@@ -638,6 +750,168 @@ mod tests {
             let second = read(&content.join("\n"), words.clone(), &sized(4000, 4000));
             join_second_read(&mut first, &second);
             assert_eq!(first.content, expected, "{reading} {recognition} {sure_elsewhere:?}");
+        }
+    }
+
+    /// `text` read with confidence 0.9 in the box `[left, top, right, bottom]`.
+    fn boxed(text: &str, [left, top, right, bottom]: [u32; 4]) -> OcrElement {
+        OcrElement {
+            geometry: OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width: right - left,
+                height: bottom - top,
+            },
+            ..word(text, 0.9)
+        }
+    }
+
+    fn with_confidence(recognition: f64, of: OcrElement) -> OcrElement {
+        OcrElement {
+            confidence: OcrConfidence {
+                detection: None,
+                recognition,
+            },
+            ..of
+        }
+    }
+
+    /// The text of `first` after the read `second` of the same raster on another background.
+    fn joined_on_a_background(first: &[OcrElement], second: &[OcrElement]) -> String {
+        let of = |words: &[OcrElement]| {
+            let content: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+            read(&content.join("\n"), words.to_vec(), &sized(4000, 4000))
+        };
+        let mut joined = of(first);
+        join_background_read(&mut joined, &of(second));
+        joined.content
+    }
+
+    /// The boxes are those that Tesseract reports for three public documents.
+    #[test]
+    fn letters_that_the_first_read_prints_at_a_place_stay_out_however_they_are_cut_into_words() {
+        let whole = [boxed("MECHANICALQUARTZ", [639, 852, 1102, 891])];
+        let cut = [
+            boxed("MECHANICAL", [639, 847, 896, 900]),
+            boxed("QUARTZ", [953, 852, 1102, 891]),
+        ];
+        assert_eq!(joined_on_a_background(&whole, &cut), "MECHANICALQUARTZ");
+        assert_eq!(joined_on_a_background(&cut, &whole), "MECHANICAL\nQUARTZ");
+        let word = [boxed("diversion", [2001, 3478, 2304, 3539])];
+        let piece = [boxed("iversion", [2047, 3494, 2303, 3537])];
+        assert_eq!(joined_on_a_background(&word, &piece), "diversion");
+        let letters = [boxed("supply", [2643, 3391, 2870, 3491])];
+        let letter = [boxed("y", [2834, 3410, 2868, 3468])];
+        assert_eq!(joined_on_a_background(&letters, &letter), "supply");
+    }
+
+    #[test]
+    fn a_word_read_twice_over_one_word_of_the_first_read_stays_out_on_a_background() {
+        let first = [boxed("START", [400, 400, 720, 480])];
+        let twice = [
+            boxed("START", [404, 390, 700, 470]),
+            boxed("START", [410, 400, 720, 480]),
+        ];
+        assert_eq!(joined_on_a_background(&first, &twice), "START");
+    }
+
+    /// Tesseract reads each of these numbers in another way on another background. Two numbers for one
+    /// place tell the reader nothing, so the number of the first read stands alone. The boxes are those
+    /// it reports for four public documents.
+    #[test]
+    fn a_second_number_at_the_place_of_a_number_stays_out_on_a_background() {
+        for (first, second) in [
+            (boxed("1990", [402, 766, 497, 796]), boxed("1980", [401, 766, 497, 797])),
+            (
+                boxed("29", [3870, 1037, 3914, 1074]),
+                boxed("25", [3870, 1037, 3914, 1074]),
+            ),
+            (
+                boxed("ALC=0.7878", [1682, 96, 1930, 133]),
+                boxed("ALC=0.7678", [1682, 96, 1930, 133]),
+            ),
+            (boxed("26", [1195, 529, 1248, 636]), boxed("2m", [1156, 606, 1245, 637])),
+        ] {
+            let expected = first.text.clone();
+            let surer = with_confidence(0.95, second);
+            assert_eq!(joined_on_a_background(&[first], &[surer]), expected);
+        }
+    }
+
+    /// Only two numbers for one place exclude each other.
+    #[test]
+    fn a_number_joins_beside_a_word_and_at_a_place_of_its_own_on_a_background() {
+        for (first, second) in [
+            (boxed("3", [66, 430, 100, 509]), boxed("Speed", [66, 430, 106, 566])),
+            (
+                boxed("On-site", [401, 766, 497, 797]),
+                boxed("1980", [401, 766, 497, 797]),
+            ),
+            (boxed("1990", [402, 766, 497, 796]), boxed("1980", [201, 766, 297, 796])),
+        ] {
+            let joined = joined_on_a_background(&[first], &[with_confidence(0.95, second)]);
+            assert_eq!(joined.lines().count(), 2, "{joined:?}");
+        }
+    }
+
+    /// Two different words for one place: the engine must be surer of the added one than of each word that
+    /// the first read prints there. The boxes and confidences are those of three public documents.
+    #[test]
+    fn another_word_at_a_place_joins_only_when_the_engine_is_surer_of_it() {
+        let place = [2036, 2561, 2311, 2636];
+        let garbled = with_confidence(0.198, boxed("abelling", place));
+        let label = with_confidence(0.968, boxed("labelling", [2037, 2561, 2310, 2635]));
+        let joined = joined_on_a_background(&[garbled], &[label]);
+        assert_eq!(joined.lines().count(), 2, "{joined:?}");
+
+        let wo = with_confidence(0.689, boxed("wo", [335, 518, 367, 555]));
+        let io = with_confidence(0.666, boxed("io", [335, 518, 367, 554]));
+        assert_eq!(joined_on_a_background(&[wo], &[io]), "wo");
+
+        let several = [
+            with_confidence(0.908, boxed("min", [1278, 540, 1372, 636])),
+            with_confidence(0.0, boxed("miles", [1208, 606, 1321, 637])),
+        ];
+        let nes = with_confidence(0.668, boxed("Nes", [1251, 607, 1321, 637]));
+        assert_eq!(joined_on_a_background(&several, &[nes]), "min\nmiles");
+
+        let as_sure = [boxed("valve", place), boxed("value", place)];
+        assert_eq!(joined_on_a_background(&as_sure[..1], &as_sure[1..]), "valve");
+    }
+
+    /// A word without a measured confidence is neither surer than another word nor less sure.
+    #[test]
+    fn a_word_without_a_measured_confidence_keeps_another_word_from_its_place() {
+        let place = [2036, 2561, 2311, 2636];
+        let measured = with_confidence(0.968, boxed("labelling", place));
+        let mut unmeasured = boxed("abelling", place);
+        unmeasured.mark_recognition_confidence_unavailable();
+        for (first, second) in [(&unmeasured, &measured), (&measured, &unmeasured)] {
+            let joined = joined_on_a_background(std::slice::from_ref(first), std::slice::from_ref(second));
+            assert_eq!(joined, first.text);
+        }
+    }
+
+    /// A longer reading, another reading, and the same letters at another place are not repeats.
+    #[test]
+    fn a_word_whose_letters_the_first_read_does_not_print_at_its_place_joins_on_a_background() {
+        for (first, second) in [
+            (
+                boxed("abelling", [2036, 2561, 2311, 2636]),
+                boxed("labelling", [2037, 2561, 2310, 2635]),
+            ),
+            (
+                boxed("darthou", [1885, 182, 2022, 210]),
+                boxed("Northern", [1881, 182, 2023, 210]),
+            ),
+            (
+                boxed("MECHANICALQUARTZ", [639, 852, 1102, 891]),
+                boxed("QUARTZ", [953, 880, 1102, 919]),
+            ),
+        ] {
+            let expected = format!("{}\n{}", first.text, second.text);
+            let joined = joined_on_a_background(&[first], &[with_confidence(0.95, second)]);
+            assert_eq!(joined.lines().count(), 2, "{joined:?} is not {expected:?}");
         }
     }
 

@@ -454,6 +454,13 @@ impl Default for TextSpan {
 }
 
 impl TextSpan {
+    /// Whether the span is a layout artifact with no letter or digit: dot leaders, ruled lines of dashes, single
+    /// symbols. Such a run is decoration, not text of the page.
+    pub fn is_layout_decoration(&self) -> bool {
+        self.artifact_type == Some(crate::extractors::text::ArtifactType::Layout)
+            && !self.text.chars().any(char::is_alphanumeric)
+    }
+
     /// Record `offset` as the byte position of a synthesized space in [`Self::text`].
     pub fn mark_inferred_space(&mut self, offset: usize) {
         if let Err(index) = self.inferred_space_offsets.binary_search(&offset) {

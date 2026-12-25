@@ -20,6 +20,25 @@ pub(crate) const PARTIAL_RESULT_GRACE: Duration = Duration::from_secs(10);
 
 const WARNING_SOURCE: &str = "timeout";
 
+/// The wait of a timer around a whole entry point: a batch input or a server job. Paced page reads
+/// end by themselves at the limit, so that the text they keep is returned; the outer timer gives
+/// them [`PARTIAL_RESULT_GRACE`] to do it. Any other work gets no time beyond `limit`.
+pub(crate) async fn await_outer<F>(
+    future: &mut F,
+    limit: Duration,
+    token: Option<&CancellationToken>,
+) -> std::result::Result<F::Output, tokio::time::error::Elapsed>
+where
+    F: std::future::Future + Unpin,
+{
+    match tokio::time::timeout(limit, &mut *future).await {
+        Err(_elapsed) if token.is_some_and(CancellationToken::has_paced_reads) => {
+            tokio::time::timeout(PARTIAL_RESULT_GRACE, future).await
+        }
+        outcome => outcome,
+    }
+}
+
 /// Starts the limit on `token`: records its deadline for the post-processing stages that check it
 /// between batches (a model call that never yields keeps the timeout future from firing).
 pub(super) fn arm(token: Option<&CancellationToken>, secs: u64) {
@@ -50,7 +69,8 @@ pub(super) fn for_entry_point(
     })
 }
 
-/// The limit passed. Asks an extraction whose page loop is running on `token` to stop at the
+/// The limit passed. Asks an extraction whose page loop is running on `token`, or whose page reads
+/// are paced, to stop at the
 /// next page boundary and returns the token to await the extraction for [`PARTIAL_RESULT_GRACE`]
 /// more. Any other extraction is cancelled and gets the timeout error at once.
 pub(super) fn begin_grace(
@@ -61,7 +81,7 @@ pub(super) fn begin_grace(
     if token.is_some_and(CancellationToken::is_cancelled) {
         return Err(XbergError::Cancelled);
     }
-    match token.filter(|token| token.page_loop_running()) {
+    match token.filter(|token| token.keeps_partial_result()) {
         Some(token) => {
             token.request_stop();
             Ok(token)
@@ -71,8 +91,9 @@ pub(super) fn begin_grace(
 }
 
 /// The outcome of awaiting an extraction through its grace period. A stopped extraction returns
-/// the pages it finished with a warning naming the first page it did not read; one that did not
-/// return in time is cancelled and gets the timeout error.
+/// the pages it finished with a warning naming the first page it did not read, and one with the
+/// number and the first page of the pictures it did not read; one that did not return in time is
+/// cancelled and gets the timeout error.
 pub(super) fn finish_grace(
     outcome: std::result::Result<Result<ExtractedDocument>, tokio::time::error::Elapsed>,
     token: &CancellationToken,
@@ -83,6 +104,10 @@ pub(super) fn finish_grace(
         return Err(XbergError::Cancelled);
     }
     match outcome {
+        Ok(Ok(_)) if token.lost_text_to_time_limit() => {
+            super::cacheability::invalidate_current();
+            Err(timed_out(secs, started))
+        }
         Ok(Ok(mut document)) => {
             if token.result_is_partial() {
                 // The operation-wide caches must not keep a partial document.
@@ -95,6 +120,22 @@ pub(super) fn finish_grace(
                     format!(
                         "Extraction reached extraction_timeout_secs ({secs}s) and returned the pages it finished: \
                          page {page} is the first page that was not read."
+                    ),
+                );
+            }
+            let unread = token.unread_pictures();
+            if unread > 0 {
+                let pictures = if unread == 1 { "picture was" } else { "pictures were" };
+                let place = token
+                    .first_page_with_an_unread_picture()
+                    .map(|page| format!(" (the first on page {page})"))
+                    .unwrap_or_default();
+                crate::core::diagnostics::push_warning(
+                    &mut document.processing_warnings,
+                    WARNING_SOURCE,
+                    format!(
+                        "Extraction reached extraction_timeout_secs ({secs}s): {unread} {pictures} not read{place}, \
+                         so the text of the result is not complete."
                     ),
                 );
             }
@@ -230,6 +271,30 @@ mod tests {
         .await;
     }
 
+    /// The limit falls in an added read of a picture, so the stages after it are skipped. All text was
+    /// read: the document is returned with it and is not cached.
+    #[tokio::test]
+    async fn finish_grace_keeps_the_text_when_a_stage_is_cut_after_a_dropped_read() {
+        let token = CancellationToken::new();
+        let added_read = token.enter_page_loop();
+        begin_grace(Some(&token), 3, Instant::now()).expect("the added read opens the grace period");
+        drop(added_read);
+        token.note_background_read_overtaken();
+        token.note_stage_cut();
+        let read = ExtractedDocument {
+            content: "FIRSTREAD".to_string(),
+            ..Default::default()
+        };
+
+        super::super::cacheability::scope(async {
+            let document = finish_grace(Ok(Ok(read)), &token, 3, Instant::now())
+                .expect("a cut stage must not cost the text that was read");
+            assert_eq!(document.content, "FIRSTREAD");
+            assert!(!super::super::cacheability::is_cacheable());
+        })
+        .await;
+    }
+
     #[tokio::test]
     async fn finish_grace_leaves_the_operation_caches_on_when_nothing_was_cut() {
         let token = CancellationToken::new();
@@ -238,6 +303,79 @@ mod tests {
             finish_grace(Ok(Ok(ExtractedDocument::default())), &token, 3, Instant::now())
                 .expect("a finished run is returned as it is");
             assert!(super::super::cacheability::is_cacheable());
+        })
+        .await;
+    }
+
+    /// The embedded pictures of a document are read before the pages that are paced. The limit falls in
+    /// an added read of the first picture, and the engine then refuses the other pictures.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[tokio::test]
+    async fn finish_grace_names_the_unread_pictures_when_the_pacing_starts_after_the_limit() {
+        for unread_page in [None, Some(2)] {
+            let token = CancellationToken::new();
+            arm(Some(&token), 3);
+            let added_read = token.enter_page_loop();
+            begin_grace(Some(&token), 3, Instant::now()).expect("the added read opens the grace period");
+            drop(added_read);
+            token.note_background_read_overtaken();
+            for page in [Some(5), None, Some(4)] {
+                token.note_unread_picture(page);
+            }
+            token.pace_page_reads();
+            if let Some(page) = unread_page {
+                token.note_unread_page(page);
+            }
+
+            let document = super::super::cacheability::scope(async {
+                let document = finish_grace(Ok(Ok(ExtractedDocument::default())), &token, 3, Instant::now())
+                    .expect("the paced pages are kept");
+                assert!(!super::super::cacheability::is_cacheable());
+                document
+            })
+            .await;
+            assert!(token.result_is_partial(), "the document must not be cached");
+
+            let named = |text: &str| document.processing_warnings.iter().any(|w| w.message.contains(text));
+            assert!(
+                named("3 pictures were not read (the first on page 4)"),
+                "{:?}",
+                document.processing_warnings
+            );
+            assert_eq!(
+                named("page 2 is the first page that was not read"),
+                unread_page.is_some()
+            );
+        }
+    }
+
+    /// The limit cut an added read and then a first read. The document that lost the text of a picture
+    /// is refused, and nothing of the run is cached.
+    #[cfg(all(
+        any(feature = "ocr", feature = "ocr-pipeline"),
+        feature = "pdf",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    #[tokio::test]
+    async fn finish_grace_keeps_a_run_that_lost_text_out_of_the_cache() {
+        let token = CancellationToken::new();
+        let added_read = token.enter_page_loop();
+        begin_grace(Some(&token), 3, Instant::now()).expect("the added read opens the grace period");
+        drop(added_read);
+        token.note_background_read_overtaken();
+        token.note_unread_picture(Some(1));
+
+        super::super::cacheability::scope(async {
+            assert!(super::super::cacheability::is_cacheable());
+            let result = finish_grace(Ok(Ok(ExtractedDocument::default())), &token, 3, Instant::now());
+            assert!(matches!(result, Err(XbergError::Timeout { .. })), "{result:?}");
+            assert!(!super::super::cacheability::is_cacheable());
         })
         .await;
     }

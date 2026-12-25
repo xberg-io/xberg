@@ -6308,6 +6308,7 @@ mod tests {
             dominant_font_size: 12.0,
             is_bold: false,
             is_monospace: false,
+            end: Default::default(),
         };
         PdfParagraph {
             word_count: PdfParagraph::compute_word_count("", std::slice::from_ref(&line)),

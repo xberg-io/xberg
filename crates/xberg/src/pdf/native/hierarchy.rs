@@ -48,6 +48,13 @@ const MIN_TABLE_ROW_SPANS: usize = 3;
 const MIN_TABLE_ROWS: usize = 3;
 const TABLE_ROW_GAP_HEIGHTS: f32 = 3.0;
 const TABLE_COLUMN_SLACK_PTS: f32 = 1.0;
+/// Line numbers between the margins that must agree to make a column.
+const LINE_NUMBER_COLUMN_LINES: usize = 3;
+/// Numbers nearest to a margin number that vote on its column. Two small pages above each other on one sheet number
+/// their lines at one edge, so the whole edge is not one column.
+const LINE_NUMBER_VOTERS: usize = 7;
+/// Difference allowed between the side edges of a column of line numbers.
+const LINE_NUMBER_COLUMN_SLACK_PTS: f32 = 1.0;
 // GH#2227: two pages printed side by side are kept apart by both pages' margins, an empty
 // corridor no text crosses. One inch is two half-inch margins. ~keep
 const MIN_TWO_UP_CORRIDOR_PTS: f32 = 72.0;
@@ -127,12 +134,13 @@ impl ArtifactRetention {
             // ~keep Page numbers sit in either running region; the spec does not say which.
             ArtifactType::Pagination(PaginationSubtype::PageNumber) => self.headers || self.footers,
             ArtifactType::Pagination(PaginationSubtype::Watermark) => self.watermarks,
-            // ~keep A tag with no subtype that `resolve_untyped_pagination` could not place stays unresolved, and
-            // an unresolved tag is dropped in every mode: only a confirmed position keeps it.
+            // ~keep A tag typed by its place that `resolve_position_typed_artifacts` left as it was stays dropped in
+            // every mode: it has no position, or it is layout decoration.
             ArtifactType::Pagination(PaginationSubtype::Other)
             | ArtifactType::Layout
             | ArtifactType::Page
-            | ArtifactType::Background => false,
+            | ArtifactType::Background
+            | ArtifactType::UnpaintedLayout => false,
         }
     }
 }
@@ -1324,9 +1332,10 @@ fn extract_final_spans_from_page_with_primes(
         }
         xberg_native_pdf::document::reorder_ltr_key_value_rows(&mut page_text_data.spans);
     }
-    // ~keep The reading-order passes read the untyped tags as extracted: a retyped span joins the flow that the
-    // stream-column test judges, and its position can split a column that the stream order reads whole.
-    resolve_untyped_pagination(doc, page_index, &mut page_text_data);
+    // ~keep The reading-order passes read the tags typed by place as extracted: a retyped span joins the flow that
+    // the stream-column test judges, and its position can split a column that the stream order reads whole. Only the
+    // repeated-halves pass counts such a span as flow before this point.
+    resolve_position_typed_artifacts(doc, page_index, &mut page_text_data);
     // Formulas are rebuilt before script rejoining folds their scripts into base text. ~keep
     let spans = math
         .and_then(|delimiters| super::math_latex::rewrite_math_spans_with(&page_text_data.spans, delimiters))
@@ -1334,35 +1343,46 @@ fn extract_final_spans_from_page_with_primes(
     Ok(rejoin_inline_scripts_inner(spans, script_geometry))
 }
 
-/// ~keep A prime is a witness only on a span that no artifact tag covers. The reading-order passes read an untyped
-/// pagination tag as extracted, so the witnesses are captured on a copy typed by position: an untyped tag in the
-/// body is then body text, as it is when the retention filter reads it.
+/// ~keep A prime is a witness only on a span that no artifact tag covers. The reading-order passes read a tag typed
+/// by its place as extracted, so the witnesses are captured on a copy typed by position: such a tag in the body is
+/// then body text, as it is when the retention filter reads it.
 fn capture_literal_primes_as_typed(
     doc: &NativeDocument,
     page_index: usize,
     page_text_data: &xberg_native_pdf::layout::PageText,
 ) -> Vec<script_evidence::LiteralPrimeWitness> {
-    use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
-
-    let untyped = Some(ArtifactType::Pagination(PaginationSubtype::Other));
-    if !page_text_data.spans.iter().any(|span| span.artifact_type == untyped) {
+    if !page_text_data.spans.iter().any(is_typed_by_place) {
         return script_evidence::capture_literal_primes(&page_text_data.spans);
     }
     let mut typed = page_text_data.clone();
-    resolve_untyped_pagination(doc, page_index, &mut typed);
+    resolve_position_typed_artifacts(doc, page_index, &mut typed);
     script_evidence::capture_literal_primes(&typed.spans)
 }
 
-/// ~keep A pagination tag with no recognised subtype names no region, so its position decides. Inside the
+/// Whether the span's artifact tag names no region, so its place on the page decides: a pagination tag with no
+/// recognised subtype, or a layout tag.
+fn is_typed_by_place(span: &xberg_native_pdf::layout::TextSpan) -> bool {
+    use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
+
+    matches!(
+        span.artifact_type,
+        Some(ArtifactType::Pagination(PaginationSubtype::Other) | ArtifactType::Layout)
+    )
+}
+
+/// ~keep A tag that `is_typed_by_place` accepts names no region, so its position decides. Programs put running
+/// heads, footers, folios and repeated table headings under either tag. Inside the
 /// running-margin band the page's other margin passes read, it becomes pagination: a tag in the top band
 /// becomes a header and follows the header setting, a tag in the bottom band becomes a page number and
 /// follows the page-number rule. Outside the band it is a column header or a caption, and its text is
-/// ordinary body text. A tag that no band can place, because the visible box has no height or the span
-/// has no finite extent, keeps its untyped value and is dropped in every mode. The band is the one the structure
-/// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
+/// ordinary body text. A line number under a layout tag that continues a column of line numbers from the body is
+/// body text in a band too: the first and last line numbers of a legal transcript. A layout tag on a run that
+/// `is_layout_decoration` accepts is not placed. A tag that no band can place, because the visible box has no
+/// height or the span has no finite extent, keeps a value that is dropped in every mode. The band is the one the
+/// structure pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
 /// axis, which is the horizontal axis of a page turned by 90 or 270 degrees. It runs after the reading-order
 /// passes, which see the tag as extracted.
-fn resolve_untyped_pagination(
+fn resolve_position_typed_artifacts(
     doc: &NativeDocument,
     page_index: usize,
     page_text_data: &mut xberg_native_pdf::layout::PageText,
@@ -1370,12 +1390,7 @@ fn resolve_untyped_pagination(
     use crate::pdf::structure::pipeline::PageBandFrame;
     use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
 
-    let untyped = ArtifactType::Pagination(PaginationSubtype::Other);
-    if !page_text_data
-        .spans
-        .iter()
-        .any(|span| span.artifact_type.as_ref() == Some(&untyped))
-    {
+    if !page_text_data.spans.iter().any(is_typed_by_place) {
         return;
     }
     let rotation = doc.doc.get_page_rotation(page_index).unwrap_or(0);
@@ -1405,18 +1420,36 @@ fn resolve_untyped_pagination(
     let line_height = median_line_height(&page_text_data.spans, display_rows);
     let mut pending: Vec<BandRun> = Vec::new();
     let mut tagged_body: Vec<BandRun> = Vec::new();
+    let mut body_numbers: Vec<LineNumber> = Vec::new();
+    let mut band_numbers: Vec<LineNumber> = Vec::new();
+    let mut layout_words: Vec<BandRun> = Vec::new();
     for (index, span) in page_text_data.spans.iter_mut().enumerate() {
-        if span.artifact_type.as_ref() != Some(&untyped) {
+        if !is_typed_by_place(span) || span.is_layout_decoration() {
             continue;
         }
         let bbox = span.page_bbox();
         let rows = display_rows(&bbox);
+        let is_layout = span.artifact_type == Some(ArtifactType::Layout);
         span.artifact_type = untyped_tag_at_rows(rows.0, rows.1, frame);
         let run = BandRun {
             index,
             cols: display_cols(&bbox),
             rows,
         };
+        if is_layout {
+            let number = span.text.trim().parse::<u16>().ok();
+            match (number, &span.artifact_type) {
+                (Some(value), None) => body_numbers.push(LineNumber { run, value }),
+                (
+                    Some(value),
+                    Some(ArtifactType::Pagination(PaginationSubtype::Header | PaginationSubtype::PageNumber)),
+                ) => {
+                    band_numbers.push(LineNumber { run, value });
+                }
+                (None, None) if is_upright_words(&run, &span.text) => layout_words.push(run),
+                _ => {}
+            }
+        }
         match span.artifact_type {
             None if !span.text.trim().is_empty() => tagged_body.push(run),
             Some(ArtifactType::Pagination(PaginationSubtype::Header | PaginationSubtype::PageNumber)) => {
@@ -1428,6 +1461,18 @@ fn resolve_untyped_pagination(
     let column_slack = TABLE_COLUMN_SLACK_PTS.max(line_height);
     grow_tables_over_tagged_header_rows(&mut tables, tagged_body, column_slack);
     release_table_lines(&mut page_text_data.spans, pending, tables, column_slack);
+    // Only the number is released: a running head on its line keeps its tag.
+    for number in band_numbers {
+        if number.joins_column(&body_numbers, &layout_words) {
+            page_text_data.spans[number.run.index].artifact_type = None;
+        }
+    }
+}
+
+/// True for a run of words that reads along the display's rows. A name set vertically beside a transcript is one
+/// tall run, or a run for each letter, so it is not one.
+fn is_upright_words(run: &BandRun, text: &str) -> bool {
+    run.cols.1 - run.cols.0 > run.rows.1 - run.rows.0 && text.chars().filter(|c| c.is_alphabetic()).count() >= 2
 }
 
 /// ~keep A producer that repeats a table's header rows on every page can tag them as untyped pagination, from
@@ -1455,11 +1500,76 @@ fn grow_tables_over_tagged_header_rows(tables: &mut [TableExtent], mut body: Vec
     }
 }
 
-/// A span carrying an untyped pagination tag, with its display extent.
+/// A span carrying a tag typed by its place, with its display extent.
+#[derive(Clone, Copy)]
 struct BandRun {
     index: usize,
     cols: (f32, f32),
     rows: (f32, f32),
+}
+
+/// A layout run whose whole text is a number.
+#[derive(Clone, Copy)]
+struct LineNumber {
+    run: BandRun,
+    value: u16,
+}
+
+impl LineNumber {
+    /// ~keep A producer that tags the line numbers of a transcript as layout numbers the whole page, so the first and
+    /// the last number can stand in a margin band. In a column of line numbers the value of a number gives its row:
+    /// `row = start - pitch * value`. The [`LINE_NUMBER_VOTERS`] numbers of `body` nearest to this one at its left or
+    /// its right edge give that line, and more than half of them, [`LINE_NUMBER_COLUMN_LINES`] at least, must stand on
+    /// it. This number gives no part of the line, because its own error would move the line towards it. A list or
+    /// notes under the layout tag have words beside more than half of their numbers, and are no such column.
+    fn joins_column(&self, body: &[LineNumber], words: &[BandRun]) -> bool {
+        let row = |number: &LineNumber| number.run.rows.0;
+        let distance = |number: &LineNumber| (row(number) - row(self)).abs();
+        let median = |mut values: Vec<f32>| {
+            values.sort_by(f32::total_cmp);
+            values.get(values.len() / 2).copied()
+        };
+        let joins_at = |edge: fn(&BandRun) -> f32| {
+            let mut near: Vec<LineNumber> = body
+                .iter()
+                .filter(|other| (edge(&other.run) - edge(&self.run)).abs() <= LINE_NUMBER_COLUMN_SLACK_PTS)
+                .copied()
+                .collect();
+            near.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+            near.truncate(LINE_NUMBER_VOTERS);
+            let pitches = near.iter().enumerate().flat_map(|(index, a)| {
+                near[index + 1..]
+                    .iter()
+                    .filter(move |b| a.value != b.value)
+                    .map(move |b| (row(a) - row(b)) / (f32::from(b.value) - f32::from(a.value)))
+            });
+            let pitch = median(pitches.collect())?;
+            let start_of = |number: &LineNumber| row(number) + pitch * f32::from(number.value);
+            let start = median(near.iter().map(start_of).collect())?;
+            // Numbers that grow up the page have a pitch below 0, and nothing is on their line.
+            let on_line = |number: &LineNumber| (start_of(number) - start).abs() <= pitch / 4.0;
+            let voters = near.len();
+            near.retain(on_line);
+            let with_words = near.iter().filter(|number| number.has_beside(words)).count();
+            Some(
+                near.len() >= LINE_NUMBER_COLUMN_LINES
+                    && 2 * near.len() > voters
+                    && 2 * with_words <= near.len()
+                    && on_line(self),
+            )
+        };
+        joins_at(|run| run.cols.0) == Some(true) || joins_at(|run| run.cols.1) == Some(true)
+    }
+
+    /// True when the rows of a run of `words` overlap those of the number by a third of the smaller height, so the
+    /// raised mark of a note has its words beside it.
+    fn has_beside(&self, words: &[BandRun]) -> bool {
+        let (low, high) = self.run.rows;
+        words.iter().any(|word| {
+            let overlap = high.min(word.rows.1) - low.max(word.rows.0);
+            overlap >= (high - low).min(word.rows.1 - word.rows.0) / 3.0
+        })
+    }
 }
 
 /// A line is kept or dropped whole: a header chopped into word runs must not lose some of its words. A line of
@@ -1653,9 +1763,9 @@ fn table_extents(
     tables
 }
 
-/// ~keep The tag that replaces an untyped pagination tag on the display rows `low..high`: a header in the top
-/// band, a page number in the bottom band, none outside both. A run with no finite extent has no position, so it
-/// keeps the untyped tag, which `ArtifactRetention` drops in every mode.
+/// ~keep The tag that replaces a tag typed by its place (untyped pagination or layout) on the display rows
+/// `low..high`: a header in the top band, a page number in the bottom band, none outside both. A run with no finite
+/// extent has no position, so it takes the untyped pagination tag, which `ArtifactRetention` drops in every mode.
 fn untyped_tag_at_rows(
     low: f32,
     high: f32,
@@ -1772,6 +1882,7 @@ fn project_final_span(
 
     let assigned_role = span.mcid.and_then(|mcid| mcid_roles.get(&mcid).copied()).flatten();
     let ink = span.ink_x_range();
+    let leading_word = leading_word_advance(&span);
     let style = span.style.clone();
 
     let mut segment = SegmentData {
@@ -1795,7 +1906,28 @@ fn project_final_span(
         text_style: style,
     };
     segment.set_ink_x_range(ink);
+    segment.set_leading_word(leading_word);
     segment
+}
+
+/// The advance of the span's first word and of the space after it, summed from the glyph advances.
+/// `None` when the span has no glyph advances or holds no space after its first word.
+fn leading_word_advance(span: &xberg_native_pdf::layout::TextSpan) -> Option<(f32, f32)> {
+    let chars: Vec<char> = span.text.chars().collect();
+    let advances: Vec<f32> = if !chars.is_empty() && span.char_x_offsets.len() == chars.len() {
+        let mut steps: Vec<f32> = span.char_x_offsets.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        steps.push(f32::NAN);
+        steps
+    } else if !chars.is_empty() && span.char_widths.len() == chars.len() {
+        span.char_widths.clone()
+    } else {
+        return None;
+    };
+    let start = chars.iter().position(|c| !c.is_whitespace())?;
+    let end = start + chars[start..].iter().position(|c| c.is_whitespace())?;
+    let word: f32 = advances[start..end].iter().sum();
+    let space = advances[end];
+    (word.is_finite() && space.is_finite()).then_some((word, space))
 }
 
 /// Reorder `spans` by the structure tree when the page holds RTL text and the tree supplies
@@ -3639,6 +3771,44 @@ mod tests {
             char_x_offsets,
             ..super::test_spans::span(text, x, y, width, font_size)
         }
+    }
+
+    #[test]
+    fn leading_word_advance_sums_the_origins_of_the_first_word_and_its_space() {
+        let span = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![0.0, 5.0, 10.0, 17.0, 22.0]);
+        assert_eq!(super::leading_word_advance(&span), Some((10.0, 7.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_skips_leading_blanks_and_falls_back_to_char_widths() {
+        let mut span = positioned_span(" ab c", 0.0, 0.0, 12.0, 10.0, vec![]);
+        span.char_widths = vec![2.0, 3.0, 3.0, 2.0, 3.0];
+        assert_eq!(super::leading_word_advance(&span), Some((6.0, 2.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_is_none_without_a_space_or_glyph_advances() {
+        let one_word = positioned_span("abc", 0.0, 0.0, 15.0, 10.0, vec![0.0, 5.0, 10.0]);
+        assert_eq!(super::leading_word_advance(&one_word), None);
+        let unmeasured = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![]);
+        assert_eq!(super::leading_word_advance(&unmeasured), None);
+    }
+
+    #[test]
+    fn projected_segment_carries_the_leading_word_advance_of_its_span() {
+        let span = positioned_span("ab cd", 0.0, 0.0, 25.0, 10.0, vec![0.0, 5.0, 10.0, 17.0, 22.0]);
+        let segment =
+            super::project_final_span(span, &std::collections::HashMap::new(), super::ScriptGeometry::Flatten);
+        assert_eq!(segment.leading_word_advance(), Some((10.0, 7.0)));
+    }
+
+    #[test]
+    fn leading_word_advance_is_none_when_the_space_is_the_last_glyph() {
+        let trailing = positioned_span("ab ", 0.0, 0.0, 15.0, 10.0, vec![0.0, 5.0, 10.0]);
+        assert_eq!(super::leading_word_advance(&trailing), None);
+        let mut widths = positioned_span("ab ", 0.0, 0.0, 15.0, 10.0, vec![]);
+        widths.char_widths = vec![5.0, 5.0, f32::NAN];
+        assert_eq!(super::leading_word_advance(&widths), None);
     }
 
     #[test]

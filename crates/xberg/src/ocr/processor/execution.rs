@@ -1454,6 +1454,11 @@ const MIN_ORIENTATION_CONFIDENCE: f32 = 0.35;
 #[cfg(auto_rotate)]
 const _: () = assert!(MIN_ORIENTATION_CONFIDENCE == crate::doc_orientation::MIN_CONFIDENCE);
 
+/// Whether the classifier's answer turns the page before recognition.
+fn turns_page((degrees, confidence): (i32, f32)) -> bool {
+    degrees != 0 && confidence > MIN_ORIENTATION_CONFIDENCE
+}
+
 /// Bytes per pixel of the RGB raster handed to Tesseract.
 const RGB_BYTES_PER_PIXEL: u32 = 3;
 
@@ -2832,7 +2837,7 @@ fn auto_rotate_rgb(
         format!("orientation={}° confidence={:.2}", orient_deg, orient_conf)
     });
 
-    if orient_deg != 0 && orient_conf > MIN_ORIENTATION_CONFIDENCE {
+    if turns_page((orient_deg, orient_conf)) {
         tracing::info!(
             "Auto-rotating image by {} degrees (confidence: {:.2})",
             orient_deg,
@@ -2975,6 +2980,13 @@ pub(super) fn perform_ocr_source(
     let dictionary = api.word_dictionary();
 
     let (detected_orientation, auto_rotate_unavailable) = request.orient_page(&mut image);
+    // An error is never cached, and the caller keeps the read it already has. ~keep
+    if super::TURNED_PAGE_ONLY.try_with(|only| *only).unwrap_or(false) && !detected_orientation.is_some_and(turns_page)
+    {
+        return Err(OcrError::ProcessingFailed(
+            "the page is upright, so it is not read a second time".to_string(),
+        ));
+    }
     let (ocr_image_width, ocr_image_height) = (image.width, image.height);
     #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
     let leader_raster = request.set_page_image(&api, &mut image)?;
@@ -3432,6 +3444,8 @@ impl OcrRequest<'_> {
     /// Recognize the page and report what the read and its optional script retry produced.
     fn recognize(&self, api: &TesseractAPI, source_dpi: i32) -> Result<Recognition, OcrError> {
         let config = self.config;
+        #[cfg(all(test, feature = "pdf", feature = "tokio-runtime", feature = "bundle-tessdata-eng"))]
+        crate::ocr::tesseract_backend::read_counter::record_recognition(config);
         recognize_until_stop(api)
             .map_err(|e| OcrError::ProcessingFailed(format!("Failed to recognize text: {}", e)))?;
 

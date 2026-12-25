@@ -51,9 +51,13 @@ fn the_fixture_text_depends_on_the_mc_actual_text_set() {
         Some(&HashSet::from([0]))
     );
     let options = crate::converters::ConversionOptions::default();
-    let with_set = doc.assemble_text_from_spans(0, spans.clone(), &options).unwrap();
+    let with_set = doc
+        .assemble_text_from_spans(0, spans.clone(), &options, &Default::default())
+        .unwrap();
     doc.mc_actualtext_mcids.lock().unwrap().remove(&0);
-    let without_set = doc.assemble_text_from_spans(0, spans, &options).unwrap();
+    let without_set = doc
+        .assemble_text_from_spans(0, spans, &options, &Default::default())
+        .unwrap();
     assert_ne!(with_set, without_set);
 }
 

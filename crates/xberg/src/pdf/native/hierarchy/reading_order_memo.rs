@@ -355,6 +355,7 @@ impl Digest {
             Some(ArtifactType::Pagination(PaginationSubtype::Watermark)) => 6,
             Some(ArtifactType::Pagination(PaginationSubtype::PageNumber)) => 7,
             Some(ArtifactType::Pagination(PaginationSubtype::Other)) => 8,
+            Some(ArtifactType::UnpaintedLayout) => 9,
         });
     }
 }

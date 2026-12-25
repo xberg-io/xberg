@@ -52,6 +52,8 @@ use web_time::Instant;
 
 tokio::task_local! {
     pub(super) static CAPTURE_REGION_HOCR: bool;
+    /// Set for a read whose result counts only when the orientation classifier turns the page. ~keep
+    pub(super) static TURNED_PAGE_ONLY: bool;
 }
 
 /// Tesseract-backed OCR processor with persistent result caching.

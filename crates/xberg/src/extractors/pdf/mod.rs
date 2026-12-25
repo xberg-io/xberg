@@ -42,6 +42,8 @@ mod unreadable_script;
 mod whole_document_hints_tests;
 #[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]
 pub(crate) use layout_runner::inherit_test_selected_page_detections;
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(crate) use native_auto_route::layer_holds_no_text;
 pub(crate) mod ocr;
 #[cfg(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32")))]
 mod outline_ocr;
@@ -3565,6 +3567,37 @@ fn inline_image_ocr_enabled(config: &ExtractionConfig) -> bool {
             .is_some_and(|options| options.ocr_inline_images)
 }
 
+/// One inline image of `page` read by the backend, on more backgrounds when its transparency asks for it.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+async fn read_inline_image(
+    backend: &dyn crate::plugins::OcrBackend,
+    (data, page): (&bytes::Bytes, Option<u32>),
+    limits: &crate::extractors::security::SecurityLimits,
+    ocr_config: &crate::core::config::OcrConfig,
+) -> Result<crate::types::ExtractedDocument> {
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    {
+        use crate::extraction::image_ocr::backgrounds;
+
+        let reads = backgrounds::PictureReads::new(data, limits);
+        let mut ocr_config = std::borrow::Cow::Borrowed(ocr_config);
+        if reads.has_others() {
+            backgrounds::ask_for_words(ocr_config.to_mut());
+        }
+        let ocr_config = ocr_config.as_ref();
+        let read = |bytes: bytes::Bytes| async move { backend.process_image(&bytes, ocr_config).await };
+        let mut result = reads.first(page, read).await;
+        reads.add_others(&mut result, read).await;
+        result
+    }
+    #[cfg(not(all(feature = "ocr", feature = "tokio-runtime")))]
+    {
+        let _ = page;
+        let on_background = crate::extraction::image_decode::flatten_alpha_for_ocr(data, limits);
+        backend.process_image(&on_background, ocr_config).await
+    }
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], config: &ExtractionConfig) -> Result<()> {
     let resolved_ocr_config = ocr::resolve_ocr_config(config);
@@ -3587,8 +3620,8 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
         if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
             break;
         }
-        let data = crate::extraction::image_decode::flatten_alpha_for_ocr(&img.data, &limits);
-        match backend.process_image(&data, &ocr_config_with_format).await {
+        let picture = (&img.data, img.page_number);
+        match read_inline_image(backend.as_ref(), picture, &limits, &ocr_config_with_format).await {
             Ok(mut ocr_result) => {
                 crate::extraction::derive::backfill_public_tables(&mut ocr_result);
                 ocr_config.apply_public_element_policy(&mut ocr_result);
@@ -4854,8 +4887,17 @@ impl PdfExtractor {
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        if extraction_method == ExtractionMethod::Native {
-            crate::extraction::image_ocr::pdf_gap::publish(native_output.image_gap);
+        {
+            // A page of a mixed document that OCR did not read still prints its layer beside its
+            // pictures, so the layer words go out for that document too. ~keep
+            let published = match extraction_method {
+                ExtractionMethod::Native => native_output.image_gap,
+                _ => crate::extraction::image_ocr::pdf_gap::Published {
+                    layer_words: native_output.image_gap.layer_words,
+                    ..Default::default()
+                },
+            };
+            crate::extraction::image_ocr::pdf_gap::publish(published);
         }
         Ok(doc)
     }
@@ -4874,6 +4916,15 @@ impl PdfExtractor {
     }
 }
 
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "ocr",
+    feature = "ocr-pipeline",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+mod inline_background_tests;
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
 mod source_mapping_tests;
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]

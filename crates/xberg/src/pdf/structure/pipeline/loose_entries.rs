@@ -18,7 +18,7 @@ const HEADING_MIN_SIZE_FACTOR: f32 = 1.2;
 /// continuation merge's stack of one-line paragraphs needs. ~keep
 const SHORT_ENTRY_MIN_STACK_ADVANCES: usize = 3;
 /// How far, in font sizes, two entries' left edges may differ and still be one stack.
-const ALIGNED_LEFT_EDGE_FONT_FACTOR: f32 = 0.5;
+pub(super) const ALIGNED_LEFT_EDGE_FONT_FACTOR: f32 = 0.5;
 /// Points within which two entries are set at one size.
 pub(super) const SAME_SIZE_TOLERANCE_PT: f32 = 0.5;
 /// Abbreviations, lowercased and without their full stop, that commonly end a name, an address

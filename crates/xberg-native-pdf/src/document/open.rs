@@ -30,7 +30,7 @@ pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 pub(super) const FORM_IMAGES_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// What one `form_xobject_images_cache` entry keeps alive: the image records and their bytes.
-pub(super) fn form_images_bytes(images: &Vec<crate::extractors::PdfImage>) -> usize {
+pub(super) fn form_images_bytes(images: &[crate::extractors::PdfImage]) -> usize {
     images
         .iter()
         .map(|image| {
@@ -382,7 +382,7 @@ impl PdfDocument {
             form_xobject_images_cache: Mutex::new(BoundedEntryCache::with_byte_budget(
                 DEFAULT_XOBJECT_CACHE_MAX_ENTRIES,
                 FORM_IMAGES_CACHE_MAX_BYTES,
-                form_images_bytes,
+                |images: &Vec<crate::extractors::PdfImage>| form_images_bytes(images),
             )),
             page_annotations_cache: Mutex::new(BoundedEntryCache::new(PAGE_ANNOTATIONS_CACHE_ENTRIES)),
             erase_regions: Mutex::new(HashMap::new()),
