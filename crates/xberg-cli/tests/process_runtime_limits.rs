@@ -51,7 +51,8 @@ fn assert_limits_refused(dir: &TempDir, args: &[&str]) {
     let output = run(dir.path(), args);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
-    assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+    // 5 is the exit code of an invalid configuration.
+    assert_eq!(output.status.code(), Some(5), "{args:?}: {stderr}");
     assert!(stderr.contains("max_threads must be at least 1"), "{args:?}: {stderr}");
 }
 
