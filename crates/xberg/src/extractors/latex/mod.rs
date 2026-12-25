@@ -2047,7 +2047,9 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
             ("{@{}l\n  >{\\bfseries}r@{}}", ">{\\bfseries}r@{}}"),
             ("\n{lr}", "{lr}"),
             ("[t]\n  {@{}l\n  >{\\bfseries}r@{}}", "{@{}l >{\\bfseries}r@{}}"),
+            ("\n{lr} % columns", "{lr}"),
             ("\n{\\linewidth}\n{Xr}", "{\\linewidth} {Xr}"),
+            ("\n{\\linewidth} % width\n{Xr}", "{\\linewidth} {Xr}"),
         ] {
             assert_eq!(
                 table_cells_of(&format!(
@@ -2115,6 +2117,7 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
         for source in [
             format!("\\begin{{document}}\n{tabular}\n\\end{{document}}"),
             format!("\\begin{{document}}\n\\begin{{table}}\n{tabular}\n\\end{{table}}\n\\end{{document}}"),
+            format!("\\begin{{document}}\n{tabular}\n\\end{{document}}").replace("\\end{tabular}", "\\end {tabular}"),
         ] {
             assert_eq!(table_cells_of(&source), [["A", "1"], ["B", "2"]], "{source}");
         }
@@ -2147,7 +2150,7 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
 
     #[test]
     fn should_not_count_the_brace_of_a_character_code_as_a_group() {
-        for code in ["\\char`{", "\\char`}", "\\char `{", "\\char`\\{"] {
+        for code in ["\\char`{", "\\char`}", "\\char `{", "\\char`\\{", "\\char`\\\\"] {
             let cell = code.replace("\\char `", "\\char`");
             let rows = utilities::split_table_rows(&format!("{code} & Open \\\\\nClose & 2 \\\\\nTotal & 3 \\\\"));
             assert_eq!(
@@ -2163,6 +2166,11 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
         assert_eq!(
             tabular_cells("\\hline\nAlpha & 1 \\nl % first\nBeta & {2\n3} \\nl% second\n\nGamma & 4 \\nl"),
             [["Alpha", "1 \\nl"], ["Beta", "{2 3} \\nl"], ["Gamma", "4 \\nl"]]
+        );
+        // A row break inside a cell is not one of the table.
+        assert_eq!(
+            tabular_cells("Alpha & \\shortstack{a \\\\ b} \\nl\nBeta & 2 \\nl"),
+            [["Alpha", "\\shortstack{a b} \\nl"], ["Beta", "2 \\nl"]]
         );
         // One row break is enough to read the rows by their row breaks.
         assert_eq!(
@@ -2199,16 +2207,30 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
                 [vec![command], vec!["A", "1"]]
             );
         }
-        for command in ["\\textbf{Long}", "\\bfseries", "\\centering"] {
+        // A command after the start of the row belongs to its cell, and `\ ` is a space.
+        assert_eq!(utilities::split_table_rows("\\ \nname & 1 \\\\"), [["\\ name", "1"]]);
+        assert_eq!(
+            tabular_cells("A \\note{x}\nb & 1 \\\\\n& \\note{x}\nc \\\\"),
+            [["A \\note{x} b", "1"], ["", "\\note{x} c"]]
+        );
+        let styles = "\\textbf{Long} \\multicolumn{1}{l}{Long} \\ttfamily \\bfseries \\itshape \\bf \\it \\em \\tt \\sc \\rm \\sf \\sl \\emph{Long} \\underline{Long} \\mbox{Long} \\makecell{Long} \\thead{Long} \\shortstack{Long} \\parbox{2cm}{Long} \\cellcolor{gray} \\color{red} \\centering \\raggedright \\raggedleft \\normalfont \\tiny \\scriptsize \\footnotesize \\small \\normalsize \\large \\Large \\LARGE \\huge \\Huge";
+        for command in styles.split(' ') {
             assert_eq!(
                 tabular_cells(&format!("{command}\nname & 1 \\\\")),
                 [[format!("{command} name"), "1".to_string()]],
                 "{command}"
             );
         }
-        for command in ["\\vspace{2pt}", "\\vspace*{2pt}", "\\rowcolor{gray}"] {
+        for command in ["\\vspace{2pt}", "\\vspace*{2pt}", "\\rowcolor{gray}", "\\label{tab:a}"] {
             assert_eq!(
                 tabular_cells(&format!("A & 1 \\\\\n{command}\nB {command} & 2 \\\\")),
+                [["A", "1"], ["B", "2"]],
+                "{command}"
+            );
+        }
+        for command in ["\\kill", "\\cr", "\\tabularnewline", "\\end{minipage}"] {
+            assert_eq!(
+                tabular_cells(&format!("A & 1 \\\\\n{command}\nB & 2 \\\\")),
                 [["A", "1"], ["B", "2"]],
                 "{command}"
             );

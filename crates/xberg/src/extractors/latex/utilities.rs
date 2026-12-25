@@ -539,7 +539,7 @@ fn split_rows(source: &str, at_line_ends: bool) -> Option<Vec<Vec<String>>> {
             literals_close = literal.is_some();
         }
         if let Some(len) = literal {
-            push_to_cell(&mut row, &rest[..len].replace('\n', " "));
+            push_to_cell(&mut row, &rest[..len]);
             rest = &rest[len..];
             continue;
         }
@@ -583,7 +583,7 @@ fn split_rows(source: &str, at_line_ends: bool) -> Option<Vec<Vec<String>>> {
             && row[0].trim().is_empty()
             && let Some(len) = lone_command_line_len(rest)
         {
-            push_to_cell(&mut row, &rest[..len].replace('\n', " "));
+            push_to_cell(&mut row, &rest[..len]);
             finish_table_row(&mut rows, &mut row);
             rest = &rest[len..];
             continue;
@@ -607,13 +607,15 @@ fn split_rows(source: &str, at_line_ends: bool) -> Option<Vec<Vec<String>>> {
             "cr" | "crcr" | "endline" if !nested => finish_table_row(&mut rows, &mut row),
             // A `longtable` row that ends in `\kill` only sets the column widths and is not printed.
             "kill" if !nested => row = vec![String::new()],
-            // The character after the backquote is a number here, so a brace opens or closes no group.
-            "char" if tail.trim_start().starts_with(['`']) => {
-                let character = tail.trim_start()[1..].chars().next().filter(|c| ['{', '}'].contains(c));
-                let len = tail.len() - tail.trim_start().len() + 1 + character.map_or(0, char::len_utf8);
+            // The character after the backquote is a number here, so in \char`{ the brace opens no group and in
+            // \char`\\ the backslashes end no row.
+            "char" if tail.trim_start().starts_with('`') => {
+                let code = tail.trim_start();
+                let character = ["{", "}", "\\\\"].into_iter().find(|c| code[1..].starts_with(c));
+                let (code, after_code) = code.split_at(1 + character.map_or(0, str::len));
                 push_to_cell(&mut row, "\\char");
-                push_to_cell(&mut row, tail[..len].trim_start());
-                rest = &tail[len..];
+                push_to_cell(&mut row, code);
+                rest = after_code;
             }
             // These stay inside a row and print nothing.
             "vspace" => rest = skip_command_arguments(tail, "*{"),
@@ -681,9 +683,7 @@ fn lone_command_line_len(text: &str) -> Option<usize> {
     let after = text.strip_prefix('\\')?;
     let name_len = after.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(after.len());
     let (name, tail) = after.split_at(name_len);
-    let line = tail.split('\n').next().unwrap_or(tail);
     if name.is_empty()
-        || !(line.is_empty() || line.starts_with(['*', '[', '{', ' ', '\t']))
         || ["begin", "end", "kill", "label", "vspace", "rowcolor", "rowcolors"].contains(&name)
         || ROW_BREAKS.contains(&name)
         || row_separator_arguments(name).is_some()
@@ -700,15 +700,7 @@ fn lone_command_line_len(text: &str) -> Option<usize> {
         };
     }
     let next = rest.trim_start_matches([' ', '\t']).strip_prefix('\n')?.trim_start();
-    let goes_on = next.starts_with('&')
-        || next.strip_prefix('\\').is_some_and(|command| {
-            ROW_BREAKS.iter().any(|name| {
-                command
-                    .strip_prefix(name)
-                    .is_some_and(|c| !c.starts_with(|c: char| c.is_ascii_alphabetic()))
-            })
-        });
-    (!goes_on).then_some(text.len() - rest.len())
+    (!next.starts_with('&')).then_some(text.len() - rest.len())
 }
 
 /// Whether a command sets or styles text of a cell, so text on the next source line belongs to it.
@@ -770,14 +762,11 @@ fn push_to_cell(row: &mut [String], text: &str) {
     }
 }
 
-/// Adds a space to the last cell. A run of whitespace is one character, a line break if it holds one.
+/// Adds a space or a line break to the last cell, unless it ends in one.
 fn push_space_to_cell(row: &mut [String], is_line_break: bool) {
     if let Some(cell) = row.last_mut() {
         if !cell.ends_with([' ', '\n']) {
             cell.push(if is_line_break { '\n' } else { ' ' });
-        } else if is_line_break {
-            cell.pop();
-            cell.push('\n');
         }
     }
 }
@@ -901,7 +890,9 @@ fn strip_table_comments(content: &str) -> String {
         let ends_in_command = source[start..]
             .trim_end_matches(|c: char| c.is_ascii_alphabetic())
             .ends_with('\\');
-        if !glued || ends_in_command || source[start..].ends_with([' ', '\t']) {
+        let ends_in_space = source[start..].ends_with([' ', '\t']);
+        source.truncate(start + source[start..].trim_end_matches([' ', '\t']).len());
+        if !glued || ends_in_command || ends_in_space {
             source.push('\n');
         }
     }
