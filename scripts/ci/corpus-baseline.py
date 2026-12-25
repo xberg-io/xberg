@@ -2432,8 +2432,7 @@ def note_changes(
         before, after = held_count(old, p) if was[p] == "lost" else None, held_count(new, p)
         name = code_span(label[p], cell=True)
         if now[p] != "lost":
-            counted = "not recorded" if before is None else str(before) if compared else "not compared"
-            earlier = UNREAD_NOW.get(was[p]) or counted
+            earlier = UNREAD_NOW.get(was[p]) or ("not recorded" if before is None else str(before))
             unread.append((0, p, name, earlier, UNREAD_NOW[now[p]]))
         elif was[p] != "lost":
             value = f"**{after}**" if p in read and after is not None else "not compared"
@@ -2943,12 +2942,12 @@ class Reporter:
         """The comment of a change: the totals before and now, and the documents of each kind of change.
 
         `touched` are the documents that changed and `read` the ones that this run compared or failed to read. A group
-        of the old form has no earlier counts, a run that graded no word compared none, and counts whose run the issue
-        does not name (`at`) have no commit to stand under: the comment then has no column of the earlier run and says
-        nothing about more or fewer.
+        of the old form has no earlier counts, and a run that graded no word compared none: the comment then has no
+        column of the earlier run and says nothing about more or fewer. The run that counted the earlier words (`at`)
+        names that column and the link; when the issue records none, the column says `Before` and there is no link.
         """
         counted = old.get("at")
-        compared = not legacy and self.words_graded and counted is not None
+        compared = not legacy and self.words_graded
         commit = self.a.commit
         low = counted if counted != commit else None
         was, now = shown_kinds(old), shown_kinds(new)
@@ -2980,6 +2979,8 @@ class Reporter:
         documents = (len(lost_was), len(lost_now))
         totals = totals_table(columns, documents, (words_was, words_now), compared=compared)
         out = [f"**The nightly check of {commit_link(self.a.repo, commit)} ({day}) finds {finding}.**", totals]
+        if compared and counted is None:
+            out.append("The earlier counts can come from different runs.")
         if excluded:
             n = len(excluded)
             out.append(
@@ -3006,10 +3007,8 @@ class Reporter:
                 end.append(f"{plural(skipped, 'document')} {were} not compared in this run.")
         elif legacy:
             end.append("The earlier counts of this issue were not recorded, so this comment compares none.")
-        elif not self.words_graded:
-            end.append("This run compared no words.")
         else:
-            end.append("The issue does not record which run counted its earlier words, so this comment compares none.")
+            end.append("This run compared no words.")
         end.append("The issue text has the full word lists.")
         return "\n\n".join([*out, " ".join(end)])
 

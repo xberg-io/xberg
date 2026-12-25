@@ -527,6 +527,73 @@ class NoteTests(Base):
         (note,) = self.comments(n, at)
         return note["input"]["body"]
 
+    def open_issue(self, counts: dict[str, int | None]) -> int:
+        """An issue as the open ones are stored today (read from #5028 and #5097): counts, and no run of them."""
+        rows = [lost(p, c or 1) for p, c in counts.items()]
+        state = {
+            "mime": EPUB,
+            "ref": REF,
+            "red": H1,
+            "between": 3,
+            "night": "2026-12-16",
+            "since": "2026-12-16",
+            "docs": {r["path"]: "lost" for r in rows},
+            "rows": {r["path"]: CORPUS.row_digest(r) for r in rows},
+            "counts": {r["path"]: None if counts[r["path"]] is None else CORPUS.row_counts(r) for r in rows},
+            "back": CORPUS.back_of(rows),
+            "cut": [],
+            "trend": None,
+            "unread": {},
+            "oracle": 1,
+        }
+        body = (
+            f"<!-- corpus-regression: {EPUB} {H1} -->\n<!-- corpus-regression-state: {CORPUS.encode_state(state)} -->\n"
+        )
+        return self.add_issue(f"bug(epub): {len(rows)} EPUB documents lose words", ["bug", "testing"], body)
+
+    def note_on(self, n: int, after: list[dict], **more: Any) -> str:
+        at = self.mark()
+        self.ok(part(after, **more), commit=H2)
+        (note,) = self.comments(n, at)
+        return note["input"]["body"]
+
+    def test_should_say_worse_with_both_counts_for_an_issue_that_records_no_run(self) -> None:
+        n = self.open_issue({"books/w1.epub": 2, "books/b1.epub": 8, "books/g1.epub": 5})
+        after = [lost("books/w1.epub", 241), lost("books/b1.epub", 6)]
+        assert self.note_on(n, after, ok=["books/g1.epub"]) == "\n\n".join(
+            [
+                head(H2, "more lost words in fewer documents"),
+                (
+                    f"| | Before | {H2[:7]} (17 Dec) |\n|---|---|---|\n"
+                    "| Documents that lose words | 3 | **2** |\n| Real words lost | 15 | **247** |"
+                ),
+                "The earlier counts can come from different runs.",
+                "### Worse: 1 document",
+                table(("`w1.epub`", "2", "**241**")),
+                "### Better, but words are still lost: 1 document",
+                table(("`b1.epub`", "8", "**6**")),
+                "### No lost word left: 1 document",
+                "- `g1.epub` (5 before)",
+                "The issue text has the full word lists.",
+            ]
+        )
+
+    def test_should_say_fewer_with_both_counts_for_an_issue_that_records_no_run(self) -> None:
+        n = self.open_issue({"books/b0.epub": 9, "books/b1.epub": 8})
+        text = self.note_on(n, [lost("books/b0.epub", 3), row("books/b1.epub", kind="fails")])
+        assert head(H2, "fewer lost words, and 1 document that it could not read") in text
+        assert "| Real words lost | 9 | **3** |" in text
+        assert table(("`b1.epub`", "8", "fails to read")) in text
+        assert table(("`b0.epub`", "9", "**3**")) in text
+        assert "compare/" not in text
+
+    def test_should_say_that_only_a_document_with_no_stored_count_has_no_earlier_count(self) -> None:
+        n = self.open_issue({"books/b0.epub": 2, "books/b1.epub": None})
+        text = self.note_on(n, [lost("books/b0.epub", 4), lost("books/b1.epub", 7)])
+        assert table(("`b0.epub`", "2", "**4**")) in text
+        assert "### Changed, with no earlier count: 1 document\n\n- `b1.epub` (7 now)" in text
+        assert "1 document has no recorded count, so the word totals leave it out." in text
+
     def test_should_write_one_heading_for_each_kind_of_change(self) -> None:
         before = [lost(f"books/{name}.epub", count) for name, count in (("w1", 2), ("w2", 7), ("b1", 19), ("g1", 5))]
         before += [lost("books/s1.epub", 2), lost("books/u1.epub", 3)]
@@ -642,6 +709,7 @@ class NoteTests(Base):
         assert totals(H2, H3, (2, 10), (2, 13)) in text
         assert between(H2, H3) in text
         assert link(H1) not in text
+        assert "different runs" not in text
 
     def test_should_keep_the_run_of_the_counts_when_a_later_run_reads_the_same_words(self) -> None:
         group = [lost("books/b0.epub", 2), lost("books/b1.epub", 8)]
@@ -665,7 +733,7 @@ class NoteTests(Base):
         assert f"| | {link(H1)} | {H3[:7]} (17 Dec) |" in text
         assert between(H1, H3) in text
 
-    def test_should_compare_nothing_when_the_counts_of_an_issue_come_from_two_runs(self) -> None:
+    def test_should_name_no_run_when_the_counts_of_an_issue_come_from_two_runs(self) -> None:
         self.ok(part([lost("books/b0.epub", 2), lost("books/b1.epub", 8)]))
         n = self.group_of()
         # b1 is not read at all, so the issue keeps its count of H1 beside the count of H2 for b0 ~keep
@@ -674,30 +742,10 @@ class NoteTests(Base):
         self.ok(part([lost("books/b0.epub", 6), lost("books/b1.epub", 8)]), commit=H3)
         (note,) = self.comments(n, at)
         text = note["input"]["body"]
-        assert f"| | {H3[:7]} (17 Dec) |\n|---|---|\n" in text
-        assert "| Real words lost | **14** |" in text
+        assert f"| | Before | {H3[:7]} (17 Dec) |" in text
+        assert "| Real words lost | 13 | **14** |" in text
+        assert "**\n\n| | Before |" in text and "|\n\nThe earlier counts can come from different runs.\n\n" in text
         assert "compare/" not in text
-
-    def test_should_show_only_the_current_totals_when_the_issue_does_not_name_the_run_of_its_counts(self) -> None:
-        self.ok(part([lost("books/b0.epub", 1), lost("books/b1.epub", 8)]))
-        n = self.group_of()
-        issues = self.state()
-        body = issues["issues"][str(n)]["body"]
-        held = CORPUS.decode_state(body)
-        held.pop("at", None)
-        issues["issues"][str(n)]["body"] = CORPUS.STATE_MARK.sub(
-            lambda _: f"<!-- corpus-regression-state: {CORPUS.encode_state(held)} -->", body
-        )
-        self.state_path.write_text(json.dumps(issues))
-        at = self.mark()
-        self.ok(part([lost("books/b0.epub", 3), row("books/b1.epub", kind="fails")]), commit=H2)
-        (note,) = self.comments(n, at)
-        text = note["input"]["body"]
-        assert f"| | {H2[:7]} (17 Dec) |\n|---|---|\n" in text
-        assert "| Real words lost | **3** |" in text
-        assert table(("`b1.epub`", "not compared", "fails to read")) in text
-        assert "compare/" not in text
-        assert "The issue does not record which run counted its earlier words, so this comment compares none." in text
 
     def test_should_say_that_a_document_has_no_recorded_count_and_leave_it_out_of_the_word_totals(self) -> None:
         old = {
