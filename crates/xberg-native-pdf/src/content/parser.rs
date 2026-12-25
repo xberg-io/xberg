@@ -4265,11 +4265,10 @@ fn skip_name_raw(data: &[u8], mut i: usize) -> usize {
 }
 
 fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
-    let end = match array_end(data, i) {
+    match array_end(data, i) {
         StringEnd::Closed(end) | StringEnd::Recovered(end) => Some(end),
         StringEnd::Unclosed => None,
-    };
-    end
+    }
 }
 
 /// Where the array that opens at `data[i]` ends: `Closed` after its `]`, `Recovered` at the stop line of a string

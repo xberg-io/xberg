@@ -3214,7 +3214,7 @@ impl PdfDocument {
         } else {
             // Direct stream object (rare but possible)
             // For direct objects, use regular decoding (no encryption key) ~keep
-            self.decode_stream(&contents_ref)?
+            self.decode_stream(contents_ref)?
         };
 
         tracing::trace!(target: LOG_TARGET,
