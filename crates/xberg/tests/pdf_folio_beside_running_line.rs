@@ -111,6 +111,12 @@ fn should_keep_a_number_far_left_of_a_running_line() {
 }
 
 #[test]
+fn should_remove_a_number_one_word_space_after_a_running_line() {
+    let content = extract(&one_number_beside_the_line(354.0), false);
+    assert!(!content.contains("417"), "{content}");
+}
+
+#[test]
 fn should_remove_a_running_line_that_ends_in_its_own_number() {
     // The year is a run of its own, one word space after the line. ~keep
     let pages: Vec<String> = (1..=PAGES)
@@ -229,6 +235,29 @@ fn on_two_pages(left: (f32, &str), right: impl Fn(usize) -> (f32, String)) -> Ve
             page(number, pair.then(|| right(number)), pair.then_some(left))
         })
         .collect()
+}
+
+#[test]
+fn should_print_every_copy_of_the_line_when_every_split_line_stays() {
+    // Pages 1 to 4 hold the line alone. Pages 6 to 9 hold it with a number, and little else, so
+    // the line stays there. With no line split, the four lines alone are too few to repeat. ~keep
+    let pages: Vec<String> = (1..=10)
+        .map(|number| {
+            let line = artifact(9.5, 243.0, 15.54, LINE);
+            match number {
+                1..=4 => page(number, None, None) + &line,
+                6..=9 => {
+                    let folio = ["vi", "vii", "viii", "ix"][number - 6];
+                    artifact(10.0, 568.0, 15.36, folio)
+                        + &line
+                        + "BT /F1 10 Tf 54 700 Td (The committee met once.) Tj ET\n"
+                }
+                _ => page(number, None, None),
+            }
+        })
+        .collect();
+    let content = extract(&pages, false);
+    assert_eq!(content.matches(LINE).count(), 8, "{content}");
 }
 
 #[test]

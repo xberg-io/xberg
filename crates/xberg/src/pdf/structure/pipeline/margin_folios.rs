@@ -347,6 +347,31 @@ mod tests {
     }
 
     #[test]
+    fn should_split_only_at_a_gap_wider_than_two_font_sizes() {
+        // The words end at 244, and the font size is 10. ~keep
+        let line_with_number_at = |x: f32| {
+            paragraph(vec![
+                segment("Orchard committee report", 100.0, 15.0),
+                segment("417", x, 15.0),
+            ])
+        };
+        assert!(split_line(0, &line_with_number_at(263.0)).is_none());
+        assert!(split_line(0, &line_with_number_at(265.0)).is_some());
+    }
+
+    #[test]
+    fn should_give_each_piece_the_box_of_its_own_segments() {
+        // The page-number step places a number by the middle of its box. ~keep
+        let split = split_line(0, &folio_line(15.0)).expect("the line must split");
+        let sides: Vec<Option<(f32, f32)>> = split
+            .pieces
+            .iter()
+            .map(|piece| piece.block_bbox.map(|(left, _, right, _)| (left, right)))
+            .collect();
+        assert_eq!(sides, [Some((100.0, 244.0)), Some((560.0, 578.0))]);
+    }
+
+    #[test]
     fn should_leave_a_body_line_alone() {
         let mut pages = vec![vec![folio_line(400.0)]];
         let calls = Cell::new(0);
