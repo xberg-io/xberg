@@ -290,6 +290,10 @@ fn implicit_upright_pdf_ocr_preserves_text_confidence_and_geometry() {
 }
 
 #[cfg(all(feature = "pdf", feature = "auto-rotate-tract"))]
+const SCAN_270_SENTENCE: &str =
+    "Docling bundles PDF document conversion to JSON and Markdown in an easy self contained package";
+
+#[cfg(all(feature = "pdf", feature = "auto-rotate-tract"))]
 fn scan_270_text(ocr: Option<xberg::OcrConfig>) -> String {
     let path = helpers::get_test_file_path("pdf/ocr_test_rotated_270.pdf");
     let bytes = std::fs::read(path).expect("rotated PDF fixture");
@@ -307,13 +311,13 @@ fn scan_270_text(ocr: Option<xberg::OcrConfig>) -> String {
         .join(" ")
 }
 
-#[cfg(all(feature = "pdf", feature = "auto-rotate-tract"))]
+/// Without `quality` a page is read once, so only the orientation model can recover this scan. ~keep
+#[cfg(all(feature = "pdf", feature = "auto-rotate-tract", not(feature = "quality")))]
 #[test]
 fn implicit_pdf_ocr_recovers_the_empty_270_degree_scan() {
     if !in_orientation_test_process("implicit_pdf_ocr_recovers_the_empty_270_degree_scan", true) {
         return;
     }
-    let expected = "Docling bundles PDF document conversion to JSON and Markdown in an easy self contained package";
     assert_eq!(
         scan_270_text(Some(xberg::OcrConfig {
             auto_rotate: Some(false),
@@ -328,13 +332,14 @@ fn implicit_pdf_ocr_recovers_the_empty_270_degree_scan() {
             auto_rotate: Some(true),
             ..Default::default()
         })),
-        expected,
+        SCAN_270_SENTENCE,
         "explicit cached orientation control"
     );
-    assert_eq!(implicit, expected, "implicit cached orientation recovery");
+    assert_eq!(implicit, SCAN_270_SENTENCE, "implicit cached orientation recovery");
 }
 
-#[cfg(all(feature = "pdf", feature = "auto-rotate-tract"))]
+/// Without `quality` a page is read once, so only the orientation model can recover this scan. ~keep
+#[cfg(all(feature = "pdf", feature = "auto-rotate-tract", not(feature = "quality")))]
 #[test]
 fn implicit_pdf_ocr_keeps_the_270_degree_scan_empty_without_a_cached_model() {
     if !in_orientation_test_process(
@@ -344,6 +349,55 @@ fn implicit_pdf_ocr_keeps_the_270_degree_scan_empty_without_a_cached_model() {
         return;
     }
     assert_eq!(scan_270_text(None), "");
+}
+
+/// With `quality` a poor scan is read again in automatic page segmentation, which reads turned
+/// lines without the orientation model. `auto_rotate: false` never turns the page, so its text
+/// comes from the second read alone. ~keep
+#[cfg(all(feature = "pdf", feature = "auto-rotate-tract", feature = "quality"))]
+#[test]
+fn implicit_pdf_ocr_reads_the_270_degree_scan_a_second_time_without_a_cached_model() {
+    if !in_orientation_test_process(
+        "implicit_pdf_ocr_reads_the_270_degree_scan_a_second_time_without_a_cached_model",
+        false,
+    ) {
+        return;
+    }
+    assert_eq!(
+        scan_270_text(Some(xberg::OcrConfig {
+            auto_rotate: Some(false),
+            ..Default::default()
+        })),
+        SCAN_270_SENTENCE,
+        "second read after the explicit orientation opt-out"
+    );
+    assert_eq!(scan_270_text(None), SCAN_270_SENTENCE, "implicit second read");
+}
+
+/// A cached model does not cost the implicit read the text of its second read, and an explicit
+/// `auto_rotate: true` reads the same sentence. ~keep
+#[cfg(all(feature = "pdf", feature = "auto-rotate-tract", feature = "quality"))]
+#[test]
+fn implicit_pdf_ocr_keeps_the_270_degree_scan_whole_with_a_cached_model() {
+    if !in_orientation_test_process(
+        "implicit_pdf_ocr_keeps_the_270_degree_scan_whole_with_a_cached_model",
+        true,
+    ) {
+        return;
+    }
+    assert_eq!(
+        scan_270_text(Some(xberg::OcrConfig {
+            auto_rotate: Some(true),
+            ..Default::default()
+        })),
+        SCAN_270_SENTENCE,
+        "explicit cached orientation control"
+    );
+    assert_eq!(
+        scan_270_text(None),
+        SCAN_270_SENTENCE,
+        "implicit read with a cached model"
+    );
 }
 
 /// An upside-down letter-spaced scan: the orientation retry reads it turned, the read is re-read
