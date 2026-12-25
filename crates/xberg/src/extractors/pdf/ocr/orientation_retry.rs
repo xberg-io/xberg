@@ -97,8 +97,12 @@ impl OrientationRetry {
             .map(|_| recognition::capture_words(config))
     }
 
+    /// The first read of a page that [`Self::after_ocr`] then checks. It keeps the copy that the check needs,
+    /// and `after_ocr` drops that copy.
     #[cfg(feature = "pdf")]
     pub(super) async fn read_primary<T>(&self, config: &OcrConfig, read: impl std::future::Future<Output = T>) -> T {
+        #[cfg(auto_rotate)]
+        let read = Box::pin(crate::extractors::image::keeping_first_read(read));
         #[cfg(auto_rotate)]
         if self.recognition_config.is_none() && config.element_config.is_none() {
             use crate::ocr::tesseract_backend::orientation_evidence::{CAPTURE, Capture};
@@ -177,6 +181,7 @@ impl OrientationRetry {
             .metadata
             .additional
             .remove(OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY);
+        result.ocr_first_read = None;
         Ok(result)
     }
 
@@ -322,6 +327,10 @@ impl OrientationRetry {
     ) -> crate::Result<ExtractedDocument> {
         match retry {
             Ok(mut candidate) if self.accepts_implicit(&candidate, &original, config, confidence, row_threshold) => {
+                // A turned read that the page with both of its reads accepts prints alone. ~keep
+                if !self.accepts_two_tables(&candidate, &original, config, confidence, row_threshold) {
+                    two_tables::keep_unread_words(&mut candidate, &original, &self.thresholds);
+                }
                 let evidence = candidate.ocr_elements.take().unwrap_or_default();
                 candidate.ocr_elements = config
                     .element_config
@@ -546,9 +555,25 @@ impl OrientationRetry {
         if result.tables.len() != 2 {
             return self.accepts(result, confidence, row_threshold);
         }
+        // The second read of a turned page adds words that the turned read does not owe. The sure ones print
+        // beside its tables, see `keep_unread_words`. ~keep
+        let first_read = original.ocr_first_read.as_deref().unwrap_or(original);
+        self.accepts_two_tables(result, first_read, config, confidence, row_threshold)
+    }
+
+    /// Whether the two-table read `result` accounts for every word that `read` owes.
+    #[cfg(auto_rotate)]
+    fn accepts_two_tables(
+        &self,
+        result: &ExtractedDocument,
+        read: &ExtractedDocument,
+        config: &OcrConfig,
+        confidence: ConfidenceSemantics,
+        row_threshold: f64,
+    ) -> bool {
         let default_limits = SecurityLimits::default();
         let limits = config.security_limits.as_ref().unwrap_or(&default_limits);
-        two_tables::complete_text(result, original, &self.thresholds, limits, row_threshold)
+        two_tables::complete_text(result, read, &self.thresholds, limits, row_threshold)
             .is_some_and(|text| self.recovered_text_passes(result, &text, confidence))
     }
 
@@ -1985,6 +2010,35 @@ mod tests {
         assert_eq!(rasters.len(), 1);
         assert!(result.tables.is_empty());
         assert_eq!(result.content, "zzq xkv");
+    }
+
+    #[cfg(all(auto_rotate, feature = "pdf"))]
+    #[tokio::test]
+    async fn the_first_read_of_a_page_to_check_keeps_its_copy_with_and_without_an_ocr_block() {
+        let explicit = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            ..Default::default()
+        };
+        for config in [ExtractionConfig::default(), explicit] {
+            let retry = OrientationRetry::new(&config, OcrQualityThresholds::default());
+            let read = async { crate::extractors::image::keeps_first_read() };
+            assert!(
+                retry.read_primary(&OcrConfig::default(), read).await,
+                "ocr block: {}",
+                config.ocr.is_some()
+            );
+        }
+        assert!(!crate::extractors::image::keeps_first_read());
+    }
+
+    #[tokio::test]
+    async fn a_page_that_keeps_its_own_read_returns_without_the_copy_of_its_first_read() {
+        let mut primary = inverted_primary();
+        primary.ocr_first_read = Some(Box::new(inverted_primary()));
+        let replies = vec![marked_recognition_read(), table_candidate()];
+        let (result, _, _) = run_recognition_retry_with(primary, replies, Some(1)).await;
+        assert_eq!(result.content, "zzq xkv", "the page keeps its own read");
+        assert!(result.ocr_first_read.is_none());
     }
 
     #[tokio::test]
