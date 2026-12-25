@@ -402,6 +402,7 @@ async fn vlm_ocr_uses_the_injected_client() {
     let client = HostClient::new(Answer::Reply("Scanned total: 12"));
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: xberg::OutputFormat::Plain,
         ocr: Some(xberg::OcrConfig {
             backend: "vlm".to_owned(),
             vlm_config: Some(llm(&server)),
@@ -548,9 +549,11 @@ async fn every_stage_of_one_extraction_uses_the_injected_client() {
             "{\"entities\":[{\"text\":\"Acme Corp\",\"category\":\"organization\",\"confidence\":0.9}]}",
         ),
         ("translation_content", "Rechnung von Acme Corp"),
+        ("translation_page_content", "Rechnung von Acme Corp"),
     ]));
     let config = ExtractionConfig {
         use_cache: false,
+        output_format: xberg::OutputFormat::Plain,
         ocr: Some(xberg::OcrConfig {
             backend: "vlm".to_owned(),
             vlm_config: Some(llm(&server)),
@@ -593,6 +596,12 @@ async fn every_stage_of_one_extraction_uses_the_injected_client() {
     sources.sort_unstable();
     assert_eq!(
         sources,
-        ["ner", "page_classification", "translation_content", "vlm_ocr"]
+        [
+            "ner",
+            "page_classification",
+            "translation_content",
+            "translation_page_content",
+            "vlm_ocr"
+        ]
     );
 }
