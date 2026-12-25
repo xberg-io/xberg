@@ -133,6 +133,15 @@ impl<'doc> TextExtractor<'doc> {
         folded
     }
 
+    /// ~keep Whether a run tagged `next` can join a span tagged `current`. The joined span keeps `current`, so layout
+    /// text does not join another artifact: that artifact's text would print, or the layout text would be lost.
+    /// Layout text is printed, so it joins untagged text and a word stays whole.
+    fn tags_can_join(current: Option<&ArtifactType>, next: Option<&ArtifactType>) -> bool {
+        use ArtifactType::Layout;
+
+        current == next || !matches!((current, next), (Some(Layout), Some(_)) | (Some(_), Some(Layout)))
+    }
+
     /// Joins adjacent spans of one frame, in the order given, by the word-gap judgement. `marks`
     /// holds the pen-continuation and OCR-layer marks of `spans`, index for index. ~keep
     fn fold_line_spans(&self, spans: Vec<TextSpan>, marks: &[FoldMarks]) -> Vec<TextSpan> {
@@ -177,6 +186,12 @@ impl<'doc> TextExtractor<'doc> {
                     continue;
                 }
             };
+
+            if !Self::tags_can_join(current.artifact_type.as_ref(), span.artifact_type.as_ref()) {
+                merged.push(current);
+                current_span = Some(span);
+                continue;
+            }
 
             // Spans drawn under different writing modes must never merge,
             // even when their baselines coincide. A horizontal (`wmode=0`)
