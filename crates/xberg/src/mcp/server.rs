@@ -2651,6 +2651,7 @@ mod tests {
         operator.url.crawl.browser.session_affinity = false;
         operator.url.crawl.document_output_dir = Some("/operator/documents".into());
         operator.url.crawl.warc_output = Some("/operator/archive.warc".into());
+        operator.url.crawl.max_depth = Some(10);
         let value = serde_json::json!({
             "kind": "bytes",
             "bytes": [115, 97, 102, 101],

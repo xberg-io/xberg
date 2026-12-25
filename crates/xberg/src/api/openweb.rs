@@ -664,6 +664,7 @@ mod tests {
     fn openweb_config_preserves_operator_egress_and_valid_overrides() {
         let mut operator = crate::ExtractionConfig::default();
         operator.url.crawl.ssrf.max_redirects = 2;
+        operator.url.crawl.max_depth = Some(10);
         operator.output_format = crate::core::config::OutputFormat::Json;
 
         let config = openweb_config(

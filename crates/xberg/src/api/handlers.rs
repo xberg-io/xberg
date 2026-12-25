@@ -2268,8 +2268,10 @@ mod tests {
         let mut parsed = UnifiedExtractRequest::from_request(request, &())
             .await
             .expect("caller-owned crawl config must remain valid");
+        let mut operator = crate::ExtractionConfig::default();
+        operator.url.crawl.max_depth = Some(10);
         let config = parsed
-            .resolve_config(&crate::ExtractionConfig::default(), false)
+            .resolve_config(&operator, false)
             .expect("caller-owned crawl config must resolve");
 
         assert_eq!(config.url.crawl.max_depth, Some(2));
@@ -2305,6 +2307,7 @@ mod tests {
         operator.url.crawl.ssrf.max_redirects = 1;
         operator.url.crawl.ssrf.scheme_allowlist = vec!["https".to_string()];
         operator.url.crawl.max_redirects = 2;
+        operator.url.crawl.max_depth = Some(10);
         operator.url.crawl.proxy = Some(crawlberg::ProxyConfig {
             url: "http://operator-proxy.internal:8080".to_string(),
             username: Some("operator".to_string()),

@@ -237,6 +237,7 @@ mod tests {
         let mut default_config = ExtractionConfig::default();
         default_config.url.crawl.ssrf.max_redirects = 1;
         default_config.url.crawl.ssrf.scheme_allowlist = vec!["https".to_string()];
+        default_config.url.crawl.max_depth = Some(10);
         default_config.url.crawl.proxy = Some(crawlberg::ProxyConfig {
             url: "http://operator-proxy.internal:8080".to_string(),
             username: None,
