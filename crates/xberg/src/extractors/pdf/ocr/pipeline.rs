@@ -5334,10 +5334,14 @@ impl MixedOcrContext<'_> {
                                             || super::hidden_layer::keeps_native_lines_in_order(native, candidate))
                                 };
                                 preserves(text)
-                                    || (!self.probing_hidden_layer
-                                        && self.structured_ocr_pages.get(&page).is_some_and(|doc| {
-                                            super::hidden_layer::table_read_preserves_native(native, text, &doc.tables)
-                                        }))
+                                    || self.structured_ocr_pages.get(&page).is_some_and(|doc| {
+                                        let tables = &doc.tables;
+                                        if self.probing_hidden_layer {
+                                            super::hidden_layer::short_layer_table_read(native, text, tables)
+                                        } else {
+                                            super::hidden_layer::table_read_preserves_native(native, text, tables)
+                                        }
+                                    })
                             }))
                     // Every probed page passed the hidden-text audit: all of its native text is render
                     // mode 3. A confident read has a calibrated score that clears the default gate and

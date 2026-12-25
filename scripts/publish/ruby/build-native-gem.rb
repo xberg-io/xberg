@@ -17,9 +17,7 @@ gem_dir = File.expand_path("../../../packages/ruby", __dir__)
 Dir.chdir(gem_dir)
 
 native_extensions = Dir.glob("lib/**/*.{so,bundle,dylib}")
-if native_extensions.empty?
-  abort("ERROR: No compiled native extensions found in lib/. Run 'rake compile' first.")
-end
+abort("ERROR: No compiled native extensions found in lib/. Run 'rake compile' first.") if native_extensions.empty?
 
 puts("Found native extensions: #{native_extensions.join(", ")}")
 

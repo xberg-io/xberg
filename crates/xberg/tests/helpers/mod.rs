@@ -464,6 +464,9 @@ mod tests {
 }
 
 #[cfg(feature = "pdf")]
+pub mod pdf_artifact_pages;
+
+#[cfg(feature = "pdf")]
 pub mod pdf_panels;
 
 #[cfg(feature = "pdf")]

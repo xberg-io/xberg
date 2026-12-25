@@ -1911,6 +1911,42 @@ async fn the_whole_image_route_adds_the_second_read_for_a_known_scan_and_not_oth
     }
 }
 
+#[tokio::test]
+async fn a_merged_read_that_no_check_of_a_turned_page_follows_holds_no_copy_of_its_first_read() {
+    // An image file, a scanned PDF page, and a PDF page that is not one full-page image. ~keep
+    for (whole_page_raster, allow_standard_retry) in [(true, true), (true, false), (false, false)] {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let backend: Arc<dyn OcrBackend> = Arc::new(StubBackend {
+            primary: Some(primary_document()),
+            candidate: candidate_document(),
+            calls: Arc::clone(&calls),
+            cancel_during_read: None,
+            error: None,
+        });
+        let mut config = scan_config();
+        config.tesseract_config.get_or_insert_default().psm = Some(11);
+        let result = crate::extractors::image::process_whole_image_ocr_with_sparse_retry(
+            &backend,
+            Arc::new(vec![1, 2, 3]),
+            &config,
+            &config,
+            crate::extractors::image::SparseRetryPolicy {
+                whole_page_raster,
+                allow_standard_retry,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        assert_eq!(result.content, "alpha bravo charlie delta", "the second read is merged");
+        assert!(
+            result.ocr_first_read.is_none(),
+            "whole page: {whole_page_raster}, standard retry: {allow_standard_retry}"
+        );
+    }
+}
+
 #[test]
 fn colliding_different_words_keep_one_reading_and_preserve_unique_words() {
     let mut primary = document(&[(
@@ -2809,4 +2845,29 @@ fn a_line_that_the_text_holds_without_a_mark_does_not_take_the_words_of_a_remove
 #[test]
 fn a_line_does_not_count_the_words_of_a_table_row_as_missing() {
     assert_the_line_prints_once(&[("alpha 12 delta", 10), ("alpha 12", 200)], "alpha 12 deta");
+}
+
+#[test]
+#[cfg(all(auto_rotate, feature = "pdf", feature = "ocr"))]
+fn a_merged_read_keeps_the_page_as_the_first_read_left_it_when_the_caller_asks() {
+    let first = document(&[("alpha", [10, 10, 70, 40], &[("alpha", [10, 10, 70, 40])])]);
+    let second = document(&[(
+        "alpha bravo",
+        [10, 10, 140, 40],
+        &[("alpha", [10, 10, 70, 40]), ("bravo", [80, 10, 140, 40])],
+    )]);
+    let mut merged = first.clone();
+    assert!(KEEP_FIRST_READ.sync_scope((), || merge(&mut merged, &second)));
+    assert_eq!(merged.content.trim(), "alpha bravo");
+    let kept = merged.ocr_first_read.as_deref().expect("the first read is kept");
+    assert_eq!(
+        serde_json::to_string(kept).unwrap(),
+        serde_json::to_string(&first).unwrap()
+    );
+    let mut unchanged = first.clone();
+    assert!(!KEEP_FIRST_READ.sync_scope((), || merge(&mut unchanged, &first)));
+    assert!(
+        unchanged.ocr_first_read.is_none(),
+        "a second read that adds nothing keeps no copy"
+    );
 }

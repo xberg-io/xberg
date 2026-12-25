@@ -7,7 +7,8 @@ use crate::extractors::pdf::ocr::document::{
 use crate::extractors::pdf::ocr::scoring::word_count_of;
 use crate::extractors::security::SecurityLimits;
 use crate::table_core::{HocrWord, table_to_markdown};
-use crate::types::{BoundingBox, ExtractedDocument, OcrElement, OcrElementLevel, Table};
+use crate::types::internal::{ElementKind, InternalElement};
+use crate::types::{BoundingBox, ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel, Table};
 
 const MAX_CELLS: usize = 1024;
 use crate::ocr::tesseract_backend::orientation_evidence::{MAX_BYTES, MAX_WORDS};
@@ -111,7 +112,6 @@ fn plain_page_payload(result: &ExtractedDocument) -> bool {
 
 fn plain_prose_element(element: &crate::types::internal::InternalElement) -> bool {
     use crate::ocr::hocr_parser::*;
-    use crate::types::internal::ElementKind;
     matches!(element.kind, ElementKind::OcrText { .. } | ElementKind::Paragraph)
         && element.depth == 0
         && element.layer == crate::types::ContentLayer::Body
@@ -312,18 +312,184 @@ fn primary_inside_tables(
             let Some(rect) = iterator_rect(word, (dims.1, dims.0)) else {
                 return false;
             };
-            if !super::recognition::protected(
-                word,
-                thresholds,
-                thresholds
-                    .min_meaningful_word_len
-                    .min(super::recognition::MIN_UNIT_LETTERS),
-            ) {
+            if !super::recognition::protected(word, thresholds, minimum_protected_length(thresholds)) {
                 return true;
             }
             rotated.iter().any(|b| contains(*b, rect))
                 || claim_primary_prose(word, rect, prose, dims, correction, &mut used)
         })
+}
+
+/// Adds to the accepted turned read each sure word of the page at whose place the turned read has no word.
+///
+/// The turned read replaces the whole page, and it cannot read a word that stands upright on a page whose
+/// tables lie on their side. `original` is the page with the words of both of its reads. A word whose height
+/// falls inside a table prints on a line of its own directly after that table, and no cell changes.
+pub(super) fn keep_unread_words(
+    result: &mut ExtractedDocument,
+    original: &ExtractedDocument,
+    thresholds: &OcrQualityThresholds,
+) {
+    let Some((dims, words)) = unread_words(result, original, thresholds) else {
+        return;
+    };
+    let [first, second] = result.tables.as_slice() else {
+        return;
+    };
+    let (Some(boxes), Some(spans)) = (
+        canonical_table_boxes([first, second], dims),
+        table_spans(&result.content, [first, second]),
+    ) else {
+        return;
+    };
+    let ends = [spans[0].start, spans[0].end, spans[1].start, spans[1].end];
+    let mut parts = Vec::new();
+    let mut from = 0;
+    for (slot, end) in ends.into_iter().chain([result.content.len()]).enumerate() {
+        let kept = words
+            .iter()
+            .filter(|(rect, _)| page_slot(*rect, boxes) == slot)
+            .map(|(_, word)| word.text.trim());
+        // A word inside a table goes directly after it, and a word outside both ends its band.
+        let text = result.content[from..end].trim();
+        parts.push(text);
+        parts.extend(kept);
+        from = end;
+    }
+    result.content = parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    if let Some(count) = word_count_of(&result.metadata.additional) {
+        let added = words
+            .iter()
+            .map(|(_, word)| word.text.split_whitespace().count())
+            .sum::<usize>();
+        result
+            .metadata
+            .additional
+            .insert("word_count".into(), (count as usize + added).into());
+    }
+    if let Some(document) = result.ocr_internal_document.as_mut() {
+        for (rect, word) in &words {
+            let at = document
+                .elements
+                .iter()
+                .position(|element| element.bbox.is_some_and(|bbox| bbox.y0 > rect.y0))
+                .unwrap_or(document.elements.len());
+            document.elements.insert(at, line_element(*rect, word));
+        }
+        document.ocr_text_claimed_by_tables = false;
+    }
+    result
+        .ocr_elements
+        .get_or_insert_default()
+        .extend(words.into_iter().map(|(_, word)| word));
+}
+
+/// Words with their boxes, all in one frame.
+type PlacedWords = Vec<(BoundingBox, OcrElement)>;
+
+/// The sure words of `original` at whose place `result` has no word, with their boxes in the frame of
+/// `result`. Of two readings of one word, the surer one.
+fn unread_words(
+    result: &ExtractedDocument,
+    original: &ExtractedDocument,
+    thresholds: &OcrQualityThresholds,
+) -> Option<((u32, u32), PlacedWords)> {
+    let (dims, correction) = candidate_frame(result, original)?;
+    let minimum_length = minimum_protected_length(thresholds);
+    let words = |read: &ExtractedDocument| {
+        let words = read.ocr_elements.iter().flatten();
+        words
+            .filter(|word| word.level == OcrElementLevel::Word)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let read = words(result)
+        .iter()
+        .filter_map(|word| iterator_rect(word, dims))
+        .collect::<Vec<_>>();
+    let mut kept = PlacedWords::new();
+    for mut word in words(original) {
+        if !super::recognition::protected(&word, thresholds, minimum_length) {
+            continue;
+        }
+        let Some(rect) = iterator_rect(&word, (dims.1, dims.0)) else {
+            continue;
+        };
+        // The turn that takes the page's frame to the frame of the turned read undoes the opposite turn.
+        let rect = original_frame(rect, (dims.1, dims.0), 360 - correction);
+        if read.iter().any(|other| overlaps(rect, *other)) {
+            continue;
+        }
+        word.geometry = OcrBoundingGeometry::Rectangle {
+            left: rect.x0 as u32,
+            top: rect.y0 as u32,
+            width: (rect.x1 - rect.x0) as u32,
+            height: (rect.y1 - rect.y0) as u32,
+        };
+        match kept.iter_mut().find(|(other, _)| overlaps(rect, *other)) {
+            Some(held) if held.1.confidence.recognition < word.confidence.recognition => *held = (rect, word),
+            Some(_) => {}
+            None => kept.push((rect, word)),
+        }
+    }
+    kept.sort_by(|(a, _), (b, _)| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)));
+    (!kept.is_empty()).then_some((dims, kept))
+}
+
+fn overlaps(a: BoundingBox, b: BoundingBox) -> bool {
+    a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+}
+
+/// Where a word goes: above the tables, in the first table, between them, in the second one, or below them.
+fn page_slot(rect: BoundingBox, boxes: [BoundingBox; 2]) -> usize {
+    let middle = (rect.y0 + rect.y1) / 2.0;
+    [boxes[0].y0, boxes[0].y1, boxes[1].y0, boxes[1].y1]
+        .into_iter()
+        .filter(|edge| middle > *edge)
+        .count()
+}
+
+/// The parts of `content` that hold the two tables: their Markdown, or their cell words in reading order.
+fn table_spans(content: &str, tables: [&Table; 2]) -> Option<[std::ops::Range<usize>; 2]> {
+    let marks = tables.map(crate::table_to_markdown);
+    let markdown = |mark: &str, from: usize| {
+        let start = from + content[from..].find(mark.trim())?;
+        Some(start..start + mark.trim().len())
+    };
+    if let Some(first) = markdown(&marks[0], 0) {
+        let second = markdown(&marks[1], first.end)?;
+        return Some([first, second]);
+    }
+    let count = table_words(tables[0]).count();
+    let last = content.split_whitespace().nth(count.checked_sub(1)?)?;
+    let end = last.as_ptr() as usize - content.as_ptr() as usize + last.len();
+    let next = end + content[end..].find(|sign: char| !sign.is_whitespace())?;
+    Some([0..end, next..content.len()])
+}
+
+fn line_element(rect: BoundingBox, word: &OcrElement) -> InternalElement {
+    let mut element = InternalElement::text(
+        ElementKind::OcrText {
+            level: OcrElementLevel::Block,
+        },
+        word.text.trim(),
+        0,
+    );
+    element.bbox = Some(rect);
+    element.ocr_geometry = Some(word.geometry.clone());
+    element.ocr_confidence = Some(word.confidence.clone());
+    element.page = Some(word.page_number);
+    element
+}
+
+fn minimum_protected_length(thresholds: &OcrQualityThresholds) -> usize {
+    thresholds
+        .min_meaningful_word_len
+        .min(super::recognition::MIN_UNIT_LETTERS)
 }
 
 fn contains(outer: BoundingBox, inner: BoundingBox) -> bool {
@@ -405,7 +571,6 @@ fn table_words(table: &Table) -> impl Iterator<Item = &str> {
 mod tests {
     use super::*;
     use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
-    use crate::types::OcrBoundingGeometry;
 
     fn two_table_candidate() -> (ExtractedDocument, ExtractedDocument) {
         let mut candidate = super::super::tests::table_candidate();
@@ -519,7 +684,190 @@ mod tests {
         );
     }
 
+    /// A sure word of the sideways page at `turned`, a place in the frame of the turned read.
+    fn sideways_word(text: &str, turned: [u32; 2]) -> OcrElement {
+        let (_, primary) = two_table_candidate();
+        let mut word = primary.ocr_elements.unwrap().remove(0);
+        word.text = text.into();
+        // The page is 200 wide once turned by 90 degrees; every word of these tests is 10 by 10.
+        word.geometry = OcrBoundingGeometry::Rectangle {
+            left: turned[1],
+            top: 190 - turned[0],
+            width: 10,
+            height: 10,
+        };
+        word
+    }
+
+    /// `both_reads` with so many lines of its second read that the page with both reads refuses the turned read.
+    fn primary_with(first: Vec<OcrElement>, second: Vec<OcrElement>) -> ExtractedDocument {
+        let mut merged = both_reads(first, second);
+        let elements = merged.ocr_elements.as_mut().unwrap();
+        let line = OcrElement {
+            level: OcrElementLevel::Line,
+            ..elements[0].clone()
+        };
+        elements.extend(vec![line; MAX_WORDS]);
+        merged
+    }
+
+    /// The primary whose first read holds `first` and whose unbinarized second read adds `second`.
+    fn both_reads(first: Vec<OcrElement>, second: Vec<OcrElement>) -> ExtractedDocument {
+        let content = |words: &[OcrElement]| {
+            words
+                .iter()
+                .map(|word| word.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let (_, mut first_read) = two_table_candidate();
+        first_read.content = content(&first);
+        first_read
+            .metadata
+            .additional
+            .insert("word_count".into(), first.len().into());
+        first_read.ocr_elements = Some(first);
+        let mut merged = first_read.clone();
+        merged.ocr_elements.as_mut().unwrap().extend(second);
+        merged.content = content(merged.ocr_elements.as_ref().unwrap());
+        merged.ocr_first_read = Some(Box::new(first_read));
+        merged
+    }
+
+    const UPPER: &str = "Cash 100 31,290 Rent 107 77,078 Fuel 114 71,433";
+    /// A place inside the upper table where no word of the turned read stands.
+    const GAP: [u32; 2] = [130, 80];
+    /// The place of the cell word "107" of the upper table.
+    const ON_CELL: [u32; 2] = [55, 80];
+
+    #[test]
+    fn a_sure_word_of_either_read_that_the_turned_read_misses_prints_after_its_table() {
+        let (candidate, _) = two_table_candidate();
+        let known = || sideways_word("107", ON_CELL);
+        for primary in [
+            primary_with(vec![known(), sideways_word("482", GAP)], vec![]),
+            primary_with(vec![known()], vec![sideways_word("482", GAP)]),
+        ] {
+            let selected = select(candidate.clone(), primary);
+            assert!(adopted(&selected));
+            assert_eq!(selected.content, format!("{UPPER}\n\n482\n\n{UPPER}"));
+            assert_eq!(selected.metadata.additional["word_count"], 19);
+            for (table, turned) in selected.tables.iter().zip(&candidate.tables) {
+                assert_eq!(table.cells, turned.cells, "no cell changes");
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_whose_two_reads_accept_the_turned_read_prints_the_turned_read_alone() {
+        let (candidate, _) = two_table_candidate();
+        let primary = both_reads(vec![sideways_word("107", ON_CELL), sideways_word("482", GAP)], vec![]);
+        let selected = select(candidate.clone(), primary);
+        assert!(adopted(&selected));
+        assert_eq!(selected.content, candidate.content);
+    }
+
+    #[test]
+    fn a_word_at_whose_place_the_turned_read_has_a_word_does_not_print_again() {
+        let (candidate, _) = two_table_candidate();
+        for text in ["107", "A107"] {
+            let primary = primary_with(vec![sideways_word("100", [55, 50])], vec![sideways_word(text, ON_CELL)]);
+            let selected = select(candidate.clone(), primary);
+            assert!(adopted(&selected));
+            assert_eq!(
+                selected.content, candidate.content,
+                "the turned read's word stands for {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unsure_word_that_the_turned_read_misses_does_not_print() {
+        let (candidate, _) = two_table_candidate();
+        let mut unsure = sideways_word("482", GAP);
+        unsure.confidence.recognition = 0.10;
+        let selected = select(
+            candidate.clone(),
+            primary_with(vec![sideways_word("107", ON_CELL)], vec![unsure]),
+        );
+        assert!(adopted(&selected));
+        assert_eq!(selected.content, candidate.content);
+    }
+
+    #[test]
+    fn two_readings_of_one_missed_word_print_the_surer_one() {
+        let (candidate, _) = two_table_candidate();
+        let mut worse = sideways_word("A482", GAP);
+        worse.confidence.recognition = 0.80;
+        let selected = select(candidate, primary_with(vec![worse], vec![sideways_word("482", GAP)]));
+        assert_eq!(selected.content, format!("{UPPER}\n\n482\n\n{UPPER}"));
+    }
+
+    #[test]
+    fn a_missed_word_outside_both_tables_prints_in_its_band() {
+        let (mut candidate, _) = two_table_candidate();
+        let tables = [0, 1].map(|at| crate::table_to_markdown(&candidate.tables[at]).trim().to_owned());
+        candidate.content = tables.join("\n\n");
+        let outside = [("Above", [30, 10]), ("Between", [30, 180]), ("Below", [30, 370])];
+        let second = outside.map(|(text, turned)| sideways_word(text, turned)).to_vec();
+        let selected = select(candidate, primary_with(vec![sideways_word("107", ON_CELL)], second));
+        assert!(adopted(&selected));
+        let [upper, lower] = tables;
+        assert_eq!(
+            selected.content,
+            format!("Above\n\n{upper}\n\nBetween\n\n{lower}\n\nBelow")
+        );
+    }
+
+    #[test]
+    fn a_missed_word_enters_every_representation_of_the_page() {
+        use crate::types::internal::InternalDocument;
+        let (mut candidate, _) = two_table_candidate();
+        let mut document = InternalDocument::new("ocr");
+        document.ocr_text_claimed_by_tables = true;
+        candidate.ocr_internal_document = Some(document);
+        let primary = primary_with(vec![sideways_word("107", ON_CELL)], vec![sideways_word("482", GAP)]);
+        let config = crate::core::config::OcrConfig {
+            element_config: Some(crate::types::OcrElementConfig {
+                include_elements: true,
+                min_level: OcrElementLevel::Word,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let selected = select_with(candidate, primary, &config);
+        let document = selected.ocr_internal_document.as_ref().unwrap();
+        assert!(
+            !document.ocr_text_claimed_by_tables,
+            "the page holds text outside its cells"
+        );
+        let [line] = document.elements.as_slice() else {
+            panic!("one line, not {}", document.elements.len());
+        };
+        assert_eq!((line.text.as_str(), line.page), ("482", Some(1)));
+        let bbox = line.bbox.unwrap();
+        assert_eq!([bbox.x0, bbox.y0, bbox.x1, bbox.y1], [130., 80., 140., 90.]);
+        let words = selected.ocr_elements.unwrap();
+        let word = words
+            .iter()
+            .find(|word| word.text == "482")
+            .expect("the word is an element");
+        assert_eq!(
+            word.geometry.to_aabb(),
+            (130, 80, 10, 10),
+            "in the frame of the turned read"
+        );
+    }
+
     fn select(candidate: ExtractedDocument, primary: ExtractedDocument) -> ExtractedDocument {
+        select_with(candidate, primary, &crate::core::config::OcrConfig::default())
+    }
+
+    fn select_with(
+        candidate: ExtractedDocument,
+        primary: ExtractedDocument,
+        config: &crate::core::config::OcrConfig,
+    ) -> ExtractedDocument {
         let retry = super::super::OrientationRetry::new(
             &crate::core::config::ExtractionConfig::default(),
             crate::core::config::OcrQualityThresholds::default(),
@@ -528,7 +876,7 @@ mod tests {
             .select_implicit(
                 Ok(candidate),
                 primary,
-                &crate::core::config::OcrConfig::default(),
+                config,
                 crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
                 0.5,
             )
@@ -578,6 +926,57 @@ mod tests {
         primary.content = "49 88 77".into();
         primary.metadata.additional.insert("word_count".into(), 2.into());
         assert!(!adopted(&select(candidate, primary)));
+    }
+
+    /// A page that gained a sure word outside both tables, and more lines than the check takes, from its
+    /// unbinarized second read.
+    fn unbinarized_primary() -> ExtractedDocument {
+        let first_read = unmerged_primary();
+        let mut merged = first_read.clone();
+        let elements = merged.ocr_elements.as_mut().unwrap();
+        let mut added = elements[0].clone();
+        added.text = "Final".into();
+        let OcrBoundingGeometry::Rectangle { left, .. } = &mut added.geometry else {
+            unreachable!()
+        };
+        *left = 200;
+        let line = OcrElement {
+            level: OcrElementLevel::Line,
+            ..added.clone()
+        };
+        elements.push(added);
+        elements.extend(vec![line; MAX_WORDS]);
+        merged.content = "49 Final".into();
+        merged.ocr_first_read = Some(Box::new(first_read));
+        merged
+    }
+
+    #[test]
+    fn a_turned_page_is_checked_as_its_first_read_left_it() {
+        let (candidate, _) = two_table_candidate();
+        assert!(adopted(&select(candidate.clone(), unbinarized_primary())));
+        let mut alone = unbinarized_primary();
+        alone.ocr_first_read = None;
+        assert!(
+            !adopted(&select(candidate, alone)),
+            "the words of the second read refuse the turned read"
+        );
+    }
+
+    #[test]
+    fn a_page_that_is_not_turned_keeps_the_words_of_its_second_read() {
+        let (mut candidate, _) = two_table_candidate();
+        candidate
+            .metadata
+            .additional
+            .remove(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY);
+        let primary = unbinarized_primary();
+        let kept = select(candidate, primary.clone());
+        assert_eq!(
+            serde_json::to_string(&kept).unwrap(),
+            serde_json::to_string(&primary).unwrap()
+        );
+        assert_eq!(kept.content, "49 Final");
     }
 
     #[test]

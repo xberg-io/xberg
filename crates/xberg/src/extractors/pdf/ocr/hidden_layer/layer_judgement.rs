@@ -19,6 +19,10 @@ const MIN_TRANSCRIPT_ALIGNMENT: f64 = 0.4;
 /// transcript of the picture rather than a short label laid over it. ~keep
 const MIN_PAGE_SIZED_LAYER_SHARE_PERCENT: usize = 50;
 
+/// Under this share of the read's words, an invisible layer leaves its page nearly empty. The pages that a
+/// table read repairs held 2 to 9 words in 100. ~keep
+const SHORT_LAYER_SHARE_PERCENT: usize = 10;
+
 /// A word lowercased with its leading and trailing punctuation removed. Digits stay.
 fn normalized(word: &str) -> String {
     word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()
@@ -80,6 +84,14 @@ pub(in crate::extractors::pdf::ocr) fn layer_is_page_sized(native: &str, read: &
         return false;
     };
     !read.is_empty() && native.len() * 100 >= read.len() * MIN_PAGE_SIZED_LAYER_SHARE_PERCENT
+}
+
+/// Whether an invisible layer holds so few of the read's words that the page prints nearly empty from it.
+pub(in crate::extractors::pdf::ocr) fn layer_is_short(native: &str, read: &str) -> bool {
+    let (Some(native), Some(read)) = (normalized_words(native), normalized_words(read)) else {
+        return false;
+    };
+    native.len() * 100 < read.len() * SHORT_LAYER_SHARE_PERCENT
 }
 
 /// Whether a page's calibrated OCR score alone clears the default `min_ocr_mean_confidence`.
