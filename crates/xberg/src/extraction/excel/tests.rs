@@ -1888,7 +1888,7 @@ fn should_apply_the_default_xlsx_number_format_outside_the_styled_range() {
 
 #[test]
 fn should_not_charge_a_hidden_sheets_text_against_visible_sheets() {
-    let format = format!("0{}", "\\A".repeat(200));
+    let format = format!("0&quot;{}&quot;", "A".repeat(200));
     let hidden = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
         <sheetData><row r="1"><c r="A1" s="1"><v>2</v></c></row></sheetData>
         </worksheet>"#;
@@ -1942,7 +1942,7 @@ fn should_not_charge_a_hidden_sheets_text_against_visible_sheets() {
 }
 #[test]
 fn should_restore_a_failed_sheets_text_charge() {
-    let format = format!("0{}", "\\A".repeat(200));
+    let format = format!("0&quot;{}&quot;", "A".repeat(200));
     let first = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
         <sheetData><row r="1"><c r="A1" s="1"><v>2</v></c><c r="B1" s="1"><v>3</v></c></row></sheetData>
         </worksheet>"#;
@@ -2002,7 +2002,7 @@ fn should_restore_a_failed_sheets_text_charge() {
 }
 #[test]
 fn should_keep_truncated_formula_metadata_when_final_view_rendering_fails() {
-    let format = format!("0{}", "\\A".repeat(200));
+    let format = format!("0&quot;{}&quot;", "A".repeat(200));
     let sheet_xml = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
         <sheetData>
         <row r="1"><c r="A1" s="1"><f>1+1</f><v>2</v></c><c r="B1" s="1"><v>7</v></c></row>
