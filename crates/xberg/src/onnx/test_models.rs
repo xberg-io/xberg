@@ -304,7 +304,7 @@ pub(crate) fn mixed_length_texts() -> Vec<String> {
 /// and return the last results as `(unsorted, sorted)`.
 pub(crate) fn time_both_paths<O>(label: &str, unsorted: impl Fn() -> O, sorted: impl Fn() -> O) -> (O, O) {
     fn timed<O>(run: &impl Fn() -> O, fastest: &mut std::time::Duration) -> O {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let output = run();
         *fastest = (*fastest).min(started.elapsed());
         output

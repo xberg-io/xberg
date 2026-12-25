@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
-use std::time::Instant;
+use web_time::Instant;
 
 /// A running time limit.
 #[derive(Debug, Clone, Copy)]

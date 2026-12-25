@@ -2393,7 +2393,7 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
             "\\lstinline[x=",
         ] {
             let body = format!("A & 1 \\\\\n{}", option.repeat(20_000));
-            let started = std::time::Instant::now();
+            let started = web_time::Instant::now();
             assert_eq!(tabular_cells(&body)[0], ["A", "1"], "{option}");
             assert!(started.elapsed() < std::time::Duration::from_secs(5), "{option}");
         }
@@ -3128,7 +3128,7 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
     #[test]
     fn should_read_repeated_escaped_closing_braces_in_linear_time() {
         let source = "\\path{\\}".repeat(20_000);
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         assert_eq!(
             utilities::split_table_rows(&format!("A & {source} \\\\"), &Default::default()).len(),
             1
@@ -3140,7 +3140,7 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
     fn should_read_many_literal_arguments_on_one_line() {
         for argument in ["\\lstinline{a}", "\\path{C:\\}"] {
             let cell = argument.repeat(80_000);
-            let start = std::time::Instant::now();
+            let start = web_time::Instant::now();
             assert_eq!(
                 utilities::split_table_rows(&format!("A & {cell} \\\\\nB & 2 \\\\"), &Default::default()),
                 [["A", cell.as_str()], ["B", "2"]],
@@ -3154,7 +3154,7 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
     fn should_skip_many_environment_markers_in_literal_text_on_one_line() {
         let line = "\\verb|\\end{tabular}|".repeat(80_000);
         let lines = ["\\begin{tabular}", line.as_str(), "\\end{tabular}", "After."];
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let (content, next) = utilities::collect_environment(&lines, 0, "tabular");
         assert_eq!((content, next), (format!("{line}\n"), 3));
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
