@@ -244,7 +244,15 @@ async fn the_pipeline_keeps_page_ranges_on_their_page_text_after_nfc() {
         pages: None,
     });
 
-    let processed = run_pipeline(doc, &ExtractionConfig::default()).await.unwrap();
+    let config = ExtractionConfig {
+        pages: Some(crate::core::config::PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let processed = run_pipeline(doc, &config).await.unwrap();
 
     assert!(processed.content.contains(COMPOSED));
     let boundaries = processed.metadata.pages.unwrap().boundaries.unwrap();
