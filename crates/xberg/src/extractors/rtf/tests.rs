@@ -735,10 +735,10 @@ fn should_pair_footnote_reference_with_its_own_definition_when_an_earlier_note_i
 #[test]
 fn should_not_emit_a_footnote_reference_for_hidden_chftn() {
     // A note anchors to the last marker before it, so the hidden marker takes it only when kept.
-    let rtf_content = r"{\rtf1\ansi A\chftn B{\v\chftn}{\footnote\chftn Note}}";
+    let rtf_content = r"{\rtf1\ansi A\chftn\par B{\v\chftn}{\footnote\chftn Note}}";
     for (include_hidden_text, expected) in [
-        (false, "A[^1]B\n\n[^1]:\n    Note"),
-        (true, "AB[^1]\n\n[^1]:\n    Note"),
+        (false, "A[^1]\n\nB\n\n[^1]:\n    Note"),
+        (true, "A\n\nB[^1]\n\n[^1]:\n    Note"),
     ] {
         let doc = RtfExtractor::build_internal_document_from_parts(
             extract_document_parts_from_rtf(rtf_content, false, include_hidden_text, true),
