@@ -811,10 +811,11 @@ fn extract_para_with_annotations(
                 }
             }
             Ok(Event::End(_)) => {
+                // The caller entered the element this end tag closes.
+                budget.leave();
                 if depth == 0 {
                     break;
                 }
-                budget.leave();
 
                 if let Some(&(kind, open_depth, start, ref href)) = inline_stack.last()
                     && open_depth == depth
@@ -963,10 +964,11 @@ fn extract_text_parts(
                 depth += 1;
             }
             Ok(Event::End(_)) => {
+                // The caller entered the element this end tag closes.
+                budget.leave();
                 if depth == 0 {
                     break;
                 }
-                budget.leave();
                 depth -= 1;
                 if depth == 0 {
                     in_title = false;
@@ -1167,6 +1169,28 @@ mod tests {
     fn test_docbook_extractor_priority() {
         let extractor = DocbookExtractor::new();
         assert_eq!(extractor.priority(), 50);
+    }
+
+    #[test]
+    fn should_not_count_sibling_elements_as_nesting() {
+        const ELEMENTS: usize = 1100;
+        assert!(ELEMENTS > crate::extractors::security::SecurityLimits::default().max_nesting_depth);
+
+        for (element, prefix) in [("para", "Paragraph"), ("title", "Title")] {
+            let mut docbook = String::from("<article>");
+            for index in 0..ELEMENTS {
+                docbook.push_str(&format!("<{element}>{prefix} {index}</{element}>"));
+            }
+            docbook.push_str("</article>");
+
+            let mut budget = SecurityBudget::with_defaults();
+            let document = build_docbook_internal_document(&docbook, false, &mut budget)
+                .unwrap_or_else(|error| panic!("{ELEMENTS} sibling <{element}> elements: {error}"));
+
+            let texts: Vec<&str> = document.elements.iter().map(|e| e.text.as_str()).collect();
+            let expected: Vec<String> = (0..ELEMENTS).map(|index| format!("{prefix} {index}")).collect();
+            assert_eq!(texts, expected, "<{element}>");
+        }
     }
 
     #[tokio::test]
