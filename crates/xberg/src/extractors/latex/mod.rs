@@ -2751,7 +2751,26 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
 
     #[test]
     fn should_end_verbatim_text_after_a_percent_sign() {
-        for environment in ["lstlisting", "verbatim", "minted", "Verbatim"] {
+        for environment in [
+            "lstlisting",
+            "verbatim",
+            "minted",
+            "Verbatim",
+            "alltt",
+            "verbatim*",
+            "Verbatim*",
+            "lstlisting*",
+            "BVerbatim",
+            "LVerbatim",
+            "SaveVerbatim",
+            "VerbatimOut",
+            "spverbatim",
+            "semiverbatim",
+            "Highlighting",
+            "comment",
+            "filecontents",
+            "filecontents*",
+        ] {
             let source = format!(
                 "\\begin{{document}}\n\\begin{{{environment}}}\n50 %\\end{{{environment}}}\n\nAfter.\n\\end{{document}}"
             );
@@ -2759,6 +2778,111 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
             let last = document.elements.last().map(|e| e.text.as_str());
             assert_eq!(last, Some("After."), "{environment}");
         }
+    }
+
+    #[test]
+    fn should_end_a_literal_argument_after_an_escaped_brace() {
+        for command in [
+            "\\lstinline",
+            "\\url",
+            "\\path",
+            "\\nolinkurl",
+            "\\Verb",
+            "\\mintinline{c}",
+            "\\lstinline[x=1]",
+        ] {
+            assert_eq!(
+                utilities::split_table_rows(&format!(
+                    "Open & {command}{{\\{{}} \\\\\nClose & {command}{{\\}}}} \\\\\nLabel & {command}{{\\}}\\label}} \\\\"
+                )),
+                [
+                    ["Open".to_string(), format!("{command}{{\\{{}}")],
+                    ["Close".to_string(), format!("{command}{{\\}}}}")],
+                    ["Label".to_string(), format!("{command}{{\\}}\\label}}")],
+                ]
+            );
+        }
+        assert_eq!(
+            utilities::split_table_rows(
+                "A & \\path{C:\\dir\\} \\\\\nB & {\\bf \\path{C:\\dir\\}} \\\\\nC & \\textbf{\\Verb{\\{}} \\\\\nD & 4 \\\\"
+            ),
+            [
+                ["A", "\\path{C:\\dir\\}"],
+                ["B", "{\\bf \\path{C:\\dir\\}}"],
+                ["C", "\\textbf{\\Verb{\\{}}"],
+                ["D", "4"]
+            ]
+        );
+    }
+
+    #[test]
+    fn should_end_a_literal_argument_after_an_escaped_brace_in_a_paragraph() {
+        for (body, expected) in [
+            ("See \\url{\\{} here. % hidden", "here."),
+            ("See \\url{a\\{\nb} here. % hidden", "here."),
+            ("See \\path{C:\\dir\\} here. % hidden", "here."),
+            ("See \\url{\\{} in the caf\\'e", "in the caf\u{e9}"),
+            (
+                "\\begin{figure}\nSee \\lstinline{\\}%} \\end{figure}\n\nAfter.",
+                "After.",
+            ),
+        ] {
+            let source = format!("\\begin{{document}}\n{body}\n\\end{{document}}");
+            let document = LatexExtractor::build_internal_document(&source, false);
+            let last = document.elements.last().map_or("", |e| e.text.as_str());
+            assert!(last.ends_with(expected), "{body}: {last}");
+        }
+    }
+
+    #[test]
+    fn should_end_an_unclosed_literal_argument_at_a_blank_line() {
+        let lines = ["\\begin{figure}", "\\url{a", "", "%\\end{figure}", "B", "\\end{figure}"];
+        assert_eq!(utilities::collect_environment(&lines, 0, "figure").1, lines.len());
+    }
+
+    #[test]
+    fn should_read_repeated_escaped_closing_braces_in_linear_time() {
+        let source = "\\path{\\}".repeat(20_000);
+        let start = std::time::Instant::now();
+        assert_eq!(utilities::split_table_rows(&format!("A & {source} \\\\")).len(), 1);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn should_end_rows_at_a_macro_when_the_header_ends_in_a_row_break() {
+        let rows = [["Name", "Qty"], ["A", "1 \\nl"], ["B", "2 \\nl"], ["C", "3 \\nl"]];
+        let table = "Name & Qty \\\\ \\hline\nA & 1 \\nl\nB & 2 \\nl \\hline\nC & 3 \\nl";
+        assert_eq!(tabular_cells(table), rows);
+        assert_eq!(
+            table_cells_of(&format!(
+                "\\begin{{document}}\n\\begin{{table}}\n\\caption{{T}}\n\\begin{{tabular}}{{ll}}\n{table}\n\\end{{tabular}}\n\\end{{table}}\n\\end{{document}}"
+            )),
+            rows
+        );
+        assert_eq!(
+            tabular_cells("Name & Qty \\\\\nA & 1 \\nl[2pt]\nB & 2 \\\\"),
+            [["Name", "Qty"], ["A", "1 \\nl[2pt]"], ["B", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("Name \\\\\nA \\nl\nB \\nl"),
+            [["Name"], ["A \\nl"], ["B \\nl"]]
+        );
+    }
+
+    #[test]
+    fn should_not_end_a_row_at_a_macro_that_is_cell_text() {
+        assert_eq!(
+            tabular_cells("Name & Text \\\\\nA & uses \\LaTeX\nand more \\\\\nB & 2 \\\\"),
+            [["Name", "Text"], ["A", "uses \\LaTeX and more"], ["B", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("A & \\yes\n& 1 \\\\\nB & \\yes\n& 2 \\\\"),
+            [["A", "\\yes", "1"], ["B", "\\yes", "2"]]
+        );
+        assert_eq!(
+            tabular_cells("A & \\yes & 1 \\\\\nB & \\yes\nC & \\yes"),
+            [["A", "\\yes", "1"], ["B", "\\yes C", "\\yes"]]
+        );
     }
 
     #[test]
