@@ -390,9 +390,9 @@ enum LiteralArgument {
     Braced(usize),
     /// Between two equal characters on one line, as in `\url|...|`. The length is that of the whole command.
     Delimited(usize),
-    /// After the end of `text`, on a later source line. The length is that of the part to remember until
-    /// then, which leaves out what an open option holds.
-    OnNextLine(usize),
+    /// After the end of `text`, on a later source line. The string is the part to remember until then. Of an
+    /// open option it holds only the brackets and braces that are not closed yet.
+    OnNextLine(String),
 }
 
 /// The literal argument of the command at the start of `text`. `\verb` is read by [`starred_verb_span_len`],
@@ -413,16 +413,17 @@ fn literal_argument(text: &str) -> Option<LiteralArgument> {
     };
     let mut argument = skip_literal_options(tail, options);
     if !options.is_empty()
-        && let Some(option) = argument.trim_start_matches([' ', '\t']).strip_prefix('[')
-        && !option.contains(['[', ']'])
+        && let Some(OptionEnd::Open(groups)) = scan_option(argument.trim_start_matches([' ', '\t']), '[', ']')
     {
-        return Some(LiteralArgument::OnNextLine(text.len() - option.len()));
+        let command = text[..text.len() - argument.len()].trim_end();
+        return Some(LiteralArgument::OnNextLine(format!("{command}{groups}")));
     }
     if name == "mintinline" && !starts_after_line(argument) {
         argument = skip_line_break(skip_option(argument, '{', '}')?);
     }
     if starts_after_line(argument) {
-        return Some(LiteralArgument::OnNextLine(text.len() - argument.len()));
+        let command = text[..text.len() - argument.len()].trim_end();
+        return Some(LiteralArgument::OnNextLine(command.to_string()));
     }
     if let Some(inner) = argument.trim_start_matches([' ', '\t']).strip_prefix('{') {
         return Some(LiteralArgument::Braced(text.len() - inner.len()));
@@ -602,8 +603,8 @@ impl CommentState {
                         // A `%` here, also one inside an option, starts a comment, and the command goes on after it.
                         let comment = unescaped_percent(&text[index..]).map(|percent| index + percent);
                         let command = &text[index..comment.unwrap_or(text.len())];
-                        if let Some(LiteralArgument::OnNextLine(len)) = literal_argument(command) {
-                            self.pending = command[..len].trim_end().to_string();
+                        if let Some(LiteralArgument::OnNextLine(pending)) = literal_argument(command) {
+                            self.pending = pending;
                         }
                         return comment;
                     }
@@ -931,18 +932,66 @@ fn row_separator_arguments(name: &str) -> Option<&'static str> {
 }
 
 /// Skips the `*` and the `[2pt]` length after a row break. The length may follow spaces, but a
-/// bracket on the next source line is read as cell text.
+/// bracket on the next source line is read as cell text, and so is one with another bracket inside.
 fn skip_row_break_length(text: &str) -> &str {
     let rest = text.strip_prefix('*').unwrap_or(text);
-    skip_option(rest.trim_start_matches([' ', '\t']), '[', ']').unwrap_or(rest)
+    let length = rest.trim_start_matches([' ', '\t']);
+    skip_option(length, '[', ']')
+        .filter(|next| !length[1..length.len() - next.len()].contains('['))
+        .unwrap_or(rest)
 }
 
-/// Skips the option at the start of `text`. An option that is still open at the next opening
-/// bracket is cell text, so repeated unclosed options stay linear.
+/// Skips the option at the start of `text`. One that is not closed is cell text.
 fn skip_option(text: &str, open: char, close: char) -> Option<&str> {
-    let option = text.strip_prefix(open)?;
-    let end = option.find([open, close])?;
-    option[end..].strip_prefix(close)
+    match scan_option(text, open, close)? {
+        OptionEnd::Closed(rest) => Some(rest),
+        OptionEnd::Open(_) => None,
+    }
+}
+
+/// Where an option ends.
+enum OptionEnd<'a> {
+    /// Before this text.
+    Closed(&'a str),
+    /// After the end of the text. The string holds the brackets and braces that are still open.
+    Open(String),
+}
+
+/// The most brackets and braces that may be open at once in an option. Each one in the text is then read by
+/// at most this many options around it, so repeated unclosed options stay linear.
+const MAX_OPTION_DEPTH: usize = 16;
+
+/// Finds the end of the option at the start of `text`. A bracket in a brace group, as in
+/// `[language={[LaTeX]TeX}]`, does not close it, and neither does the end of a nested pair of brackets.
+fn scan_option(text: &str, open: char, close: char) -> Option<OptionEnd<'_>> {
+    if !text.starts_with(open) {
+        return None;
+    }
+    let mut groups = String::new();
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                chars.next();
+            }
+            _ if ch == close && groups.ends_with(open) => {
+                groups.pop();
+                if groups.is_empty() {
+                    return Some(OptionEnd::Closed(chars.as_str()));
+                }
+            }
+            _ if ch == open || ch == '{' => {
+                if groups.len() == MAX_OPTION_DEPTH {
+                    return None;
+                }
+                groups.push(ch);
+            }
+            // A brace that closes a group around the option ends the search.
+            '}' => groups.truncate(groups.rfind('{')?),
+            _ => {}
+        }
+    }
+    Some(OptionEnd::Open(groups))
 }
 
 /// Skips the arguments after a command name, listed in order by the character each one opens with:

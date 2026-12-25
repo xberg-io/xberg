@@ -2165,6 +2165,65 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
     }
 
     #[test]
+    fn should_read_an_option_with_brackets_or_braces_inside_before_a_literal_argument() {
+        for option in [
+            "[language={[LaTeX]TeX}]",
+            "[language={[LaTeX]TeX},\nbreaklines]",
+            "[breaklines,\nlanguage={[LaTeX]TeX}]",
+            "[emph={a,\nb},\nbreaklines]",
+            "[emph={a]\n[b}]",
+            "[moredelim=[l]{x},\nbreaklines]",
+            "[escapeinside={[}{]}]",
+            "[escapechar=\\],\nbreaklines]",
+        ] {
+            for command in [
+                format!("\\lstinline{option}{{a%b}}"),
+                format!("\\Verb{option}{{a%b}}"),
+                format!("\\Verb*{option}|a%b|"),
+                format!("\\mintinline{option}{{c}}{{a%b}}"),
+                format!("\\href{option}{{a%20b}}{{link}}"),
+            ] {
+                let row = format!("A & {command} \\\\ B & 2 \\\\");
+                for body in [
+                    format!("\\begin{{figure}}\nSee {command} \\end{{figure}}"),
+                    format!("\\begin{{itemize}}\n\\item See {command} \\end{{itemize}}"),
+                    format!("\\begin{{tabular}}{{ll}}\n{row} \\end{{tabular}}"),
+                    format!(
+                        "\\begin{{table}}\n\\caption{{Budget}}\n\\begin{{tabular}}{{ll}}\n{row} \\end{{tabular}}\n\\end{{table}}"
+                    ),
+                ] {
+                    let source = format!("\\begin{{document}}\n{body}\n\nAfter.\n\\end{{document}}");
+                    let document = LatexExtractor::build_internal_document(&source, false);
+                    assert!(document.elements.iter().any(|e| e.text == "After."), "{body}");
+                    if body.contains("{tabular}") {
+                        let rows = [
+                            ["A".to_string(), command.replace('\n', " ")],
+                            ["B".to_string(), "2".to_string()],
+                        ];
+                        assert_eq!(table_cells_of(&source), rows, "{body}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn should_read_repeated_unclosed_options_in_linear_time() {
+        for option in [
+            "\\hline\\cmidrule(",
+            "\\hdashline[",
+            "\\hdashline[{",
+            "{\\\\[}",
+            "\\lstinline[x=",
+        ] {
+            let body = format!("A & 1 \\\\\n{}", option.repeat(20_000));
+            let started = std::time::Instant::now();
+            assert_eq!(tabular_cells(&body)[0], ["A", "1"], "{option}");
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "{option}");
+        }
+    }
+
+    #[test]
     fn should_not_open_or_close_an_environment_in_literal_text() {
         for (open, close) in [
             ("\\verb|\\begin{tabular}|", "\\verb*|\\end{tabular}|"),
@@ -2460,6 +2519,10 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
         assert_eq!(
             tabular_cells("A & 1 \\\\[ B & 2 \\\\[2pt] C & 3 \\\\"),
             [["A", "1"], ["[ B", "2"], ["C", "3"]]
+        );
+        assert_eq!(
+            tabular_cells("A & 1 \\\\[ B [x] & 2 \\\\ C ] & 3 \\\\"),
+            [["A", "1"], ["[ B [x]", "2"], ["C ]", "3"]]
         );
         assert_eq!(
             tabular_cells("\\toprule[ A & 1 \\\\[2pt] B & 2 \\\\"),
