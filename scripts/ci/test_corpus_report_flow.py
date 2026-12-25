@@ -88,6 +88,38 @@ def formats(count: int, sizes: tuple[int, ...] = ()) -> list[dict]:
     ]
 
 
+def link(sha: str) -> str:
+    return f"[{sha[:7]}](https://github.com/o/r/commit/{sha})"
+
+
+def head(commit: str, verdict: str) -> str:
+    """The first line of the comment of a change. Every run of these tests is on 17 Dec."""
+    return f"**The nightly check of {link(commit)} (17 Dec) finds {verdict}.**"
+
+
+def totals(before: str, now: str, was: tuple[int, int], are: tuple[int, int]) -> str:
+    return "\n".join(
+        [
+            f"| | {link(before)} | {now[:7]} (17 Dec) |",
+            "|---|---|---|",
+            f"| Documents that lose words | {was[0]} | **{are[0]}** |",
+            f"| Real words lost | {was[1]} | **{are[1]}** |",
+        ]
+    )
+
+
+def between(low: str, high: str) -> str:
+    return f"[Commits between the two runs](https://github.com/o/r/compare/{low}...{high})"
+
+
+def table(*rows: tuple[str, str, str]) -> str:
+    return "\n".join(["| Document | Before | Now |", "|---|---|---|", *["| " + " | ".join(r) + " |" for r in rows]])
+
+
+def lost(path: str, count: int, word: str = "alpha") -> dict:
+    return row(path, words=((word, count),))
+
+
 class Reporting:
     """A fake `gh` on the PATH, its state and its call log, and one `report` run on findings."""
 
@@ -364,8 +396,15 @@ class FilingTests(Base):
         assert len(got) == 1
         assert len(self.comments(since=at)) == 1
         assert self.creates(at) == []
-        assert got[0]["input"]["body"] == (
-            f"At {H2[:7]} (17 Dec): 1 document got worse: b1. Now 3 documents, 10 real words."
+        assert got[0]["input"]["body"] == "\n\n".join(
+            [
+                head(H2, "more lost words in the same 3 documents"),
+                totals(H1, H2, (3, 6), (3, 10)),
+                between(H1, H2),
+                "### Worse: 1 document",
+                table(("`b1.epub`", "2", "**6**")),
+                "The other 2 documents did not change. The issue text has the full word lists.",
+            ]
         )
         assert len(self.patches(n, at)) == 1
         assert "omega ×4" in self.issue(n)["body"], "the body lists the new loss"
@@ -415,9 +454,15 @@ class FilingTests(Base):
         got = self.comments(n, at)
         assert len(got) == 1
         text = got[0]["input"]["body"]
-        assert text == (
-            f"At {H2[:7]} (17 Dec): 2 documents have no lost word left: b1 and b2. None got worse. "
-            "Now 1 document, 2 real words."
+        assert text == "\n\n".join(
+            [
+                head(H2, "fewer lost words in fewer documents"),
+                totals(H1, H2, (3, 6), (1, 2)),
+                between(H1, H2),
+                "### No lost word left: 2 documents",
+                "- `b1.epub` (2 before)\n- `b2.epub` (2 before)",
+                "The other 1 document did not change. The issue text has the full word lists.",
+            ]
         )
         assert "alpha" not in text, "a note names no lost word"
         assert "The trend is better: 2 documents recovered at" in self.issue(n)["body"]
@@ -471,6 +516,173 @@ class FilingTests(Base):
         assert len(self.comments(since=at)) == 1
 
 
+class NoteTests(Base):
+    """The comment of a change."""
+
+    def note_of(self, before: list[dict], after: list[dict], ok: list[str] | None = None, **more: Any) -> str:
+        self.ok(part(before))
+        n = self.group_of()
+        at = self.mark()
+        self.ok(part(after, ok=ok, **more), commit=H2)
+        (note,) = self.comments(n, at)
+        return note["input"]["body"]
+
+    def test_should_write_one_heading_for_each_kind_of_change(self) -> None:
+        before = [lost(f"books/{name}.epub", count) for name, count in (("w1", 2), ("w2", 7), ("b1", 19), ("g1", 5))]
+        before += [lost("books/s1.epub", 2), lost("books/u1.epub", 3)]
+        after = [lost("books/w1.epub", 241), lost("books/w2.epub", 66), lost("books/b1.epub", 6)]
+        after += [lost("books/s1.epub", 2, "omega"), lost("books/u1.epub", 3)]
+        assert self.note_of(before, after, ok=["books/g1.epub"]) == "\n\n".join(
+            [
+                head(H2, "more lost words in fewer documents"),
+                totals(H1, H2, (6, 38), (5, 318)),
+                between(H1, H2),
+                "### Worse: 2 documents",
+                table(("`w1.epub`", "2", "**241**"), ("`w2.epub`", "7", "**66**")),
+                "### Better, but words are still lost: 1 document",
+                table(("`b1.epub`", "19", "**6**")),
+                "### No lost word left: 1 document",
+                "- `g1.epub` (5 before)",
+                "### Same count, other words: 1 document",
+                "- `s1.epub` (2)",
+                "The other 1 document did not change. The issue text has the full word lists.",
+            ]
+        )
+
+    def test_should_write_no_before_column_and_claim_no_comparison_for_a_group_of_the_old_form(self) -> None:
+        old = {
+            "mime": EPUB,
+            "ref": REF,
+            "red": H1,
+            "between": 3,
+            "night": "2026-12-16",
+            "docs": {"books/b0.epub": "lost", "books/b1.epub": "lost"},
+            "rows": {"books/b0.epub": "old", "books/b1.epub": "old"},
+        }
+        body = (
+            f"<!-- corpus-regression: {EPUB} {H1} -->\n<!-- corpus-regression-state: {CORPUS.encode_state(old)} -->\n"
+        )
+        n = self.add_issue("bug(epub): 2 documents lose words since 2b3c4d5", ["bug", "testing"], body)
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 5)], ok=["books/b1.epub"]), commit=H2)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert text == "\n\n".join(
+            [
+                head(H2, "1 document with no lost word left"),
+                f"| | {H2[:7]} (17 Dec) |\n|---|---|\n| Documents that lose words | **1** |\n| Real words lost | **5** |",
+                "### No lost word left: 1 document",
+                "- `b1.epub`",
+                (
+                    "The earlier counts of this issue were not recorded, so this comment compares none. "
+                    "The issue text has the full word lists."
+                ),
+            ]
+        )
+
+    def test_should_say_that_a_document_could_not_be_read_and_keep_it_out_of_the_word_totals(self) -> None:
+        before = [lost("books/b0.epub", 2), lost("books/b1.epub", 8)]
+        failed = row("books/b1.epub", kind="fails")
+        assert self.note_of(before, [before[0], failed]) == "\n\n".join(
+            [
+                head(H2, "the same number of lost words, and 1 document that it could not read"),
+                totals(H1, H2, (1, 2), (1, 2)),
+                "1 document was not read in one of the two runs, so it is in neither column.",
+                between(H1, H2),
+                "### Could not be read: 1 document",
+                table(("`b1.epub`", "8", "fails to read")),
+                "The other 1 document did not change. The issue text has the full word lists.",
+            ]
+        )
+
+    def test_should_say_that_a_document_is_read_again_and_loses_words(self) -> None:
+        group = [lost("books/b0.epub", 2), lost("books/b1.epub", 8)]
+        self.ok(part(group))
+        n = self.group_of()
+        self.ok(part([group[0], row("books/b1.epub", kind="timeout")]), commit=H2)
+        at = self.mark()
+        self.ok(part([group[0], lost("books/b1.epub", 9)]), commit=H3)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert "### Read again, and words are lost: 1 document\n\n" + table(("`b1.epub`", "times out", "**9**")) in text
+        assert totals(H2, H3, (1, 2), (1, 2)) in text
+        assert "### Worse" not in text
+
+    def test_should_show_ten_rows_of_a_table_and_count_the_rest(self) -> None:
+        before = [lost(f"books/b{i:02d}.epub", 1) for i in range(14)]
+        after = [lost(f"books/b{i:02d}.epub", 20 + i) for i in range(14)]
+        text = self.note_of(before, after)
+        rows = [line for line in text.splitlines() if line.startswith("| `")]
+        assert len(rows) == 10
+        assert rows[0] == "| `b13.epub` | 1 | **33** |", "the worst document comes first"
+        assert "\n| … 4 more | | |\n" in text
+        assert "The other" not in text
+
+    def test_should_keep_two_documents_with_one_file_name_apart(self) -> None:
+        long = "a_very_long_file_name_that_the_table_cuts_in_the_middle.epub"
+        paths = ["first/report.epub", "second/report.epub", f"first/{long}", f"second/{long}"]
+        text = self.note_of([lost(p, 1) for p in paths], [lost(p, 2) for p in paths])
+        cells = [line.split("|")[1].strip() for line in text.splitlines() if line.startswith("| `")]
+        assert len(set(cells)) == 4, cells
+        assert "`first/report.epub`" in cells and "`second/report.epub`" in cells
+
+    def test_should_keep_a_table_whole_for_a_name_with_a_bar_and_a_backtick(self) -> None:
+        text = self.note_of([lost("books/a|b`c.epub", 1)], [lost("books/a|b`c.epub", 2)])
+        assert "| ``a\\|b`c.epub`` | 1 | **2** |" in text
+
+    def test_should_link_no_commits_when_the_earlier_commit_is_not_known(self) -> None:
+        self.ok(part([lost("books/b0.epub", 1)]))
+        n = self.group_of()
+        epic = self.state()
+        epic["issues"][str(self.epic())]["body"] = ""
+        self.state_path.write_text(json.dumps(epic))
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 2)]), commit=H2)
+        (note,) = self.comments(n, at)
+        assert "| | Before | " in note["input"]["body"]
+        assert "compare/" not in note["input"]["body"]
+
+    def test_should_say_that_a_document_has_no_recorded_count_and_leave_it_out_of_the_word_totals(self) -> None:
+        old = {
+            "mime": EPUB,
+            "ref": REF,
+            "red": H1,
+            "between": 3,
+            "night": "2026-12-16",
+            "docs": {"books/b0.epub": "lost", "books/b1.epub": "lost"},
+            "rows": {"books/b0.epub": "old", "books/b1.epub": "old"},
+        }
+        body = (
+            f"<!-- corpus-regression: {EPUB} {H1} -->\n<!-- corpus-regression-state: {CORPUS.encode_state(old)} -->\n"
+        )
+        n = self.add_issue("bug(epub): 2 documents lose words since 2b3c4d5", ["bug", "testing"], body)
+        self.ok(part([lost("books/b0.epub", 5)]), commit=H2)
+        at = self.mark()
+        self.ok(part([lost("books/b0.epub", 5), lost("books/b1.epub", 7)]), commit=H3)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert "1 document has no recorded count, so the word totals leave it out." in text
+        assert "| Real words lost | 5 | **5** |" in text
+        assert "### Changed, with no earlier count: 1 document\n\n- `b1.epub` (7 now)" in text
+
+    def test_should_compare_nothing_in_the_note_of_a_run_that_graded_no_word(self) -> None:
+        group = [lost("books/b0.epub", 2), lost("books/b1.epub", 8)]
+        self.ok(part(group))
+        n = self.group_of()
+        at = self.mark()
+        self.ok(part([row("books/b1.epub", kind="fails")], words_graded=False), commit=H2)
+        (note,) = self.comments(n, at)
+        text = note["input"]["body"]
+        assert head(H2, "1 document that it could not read") in text
+        assert f"| | {H2[:7]} (17 Dec) |\n|---|---|\n" in text
+        assert "compare/" not in text
+        assert "This run compared no words." in text
+
+    def test_should_read_no_comment_of_an_issue(self) -> None:
+        self.note_of([lost("books/b0.epub", 1)], [lost("books/b0.epub", 2)])
+        assert [c for c in self.calls() if c["method"] == "GET" and "comments" in c["path"]] == []
+
+
 class PartialRunTests(Base):
     """A post-push run reads a subset of the documents; a group that it did not read stays as it was."""
 
@@ -501,8 +713,8 @@ class PartialRunTests(Base):
         assert self.issue(n)["state"] == "open"
         got = self.comments(n, at)
         assert len(got) == 1
-        assert ": 1 document has no lost word left: b0." in got[0]["input"]["body"]
-        assert "b1" not in got[0]["input"]["body"]
+        assert "### No lost word left: 1 document\n\n- `b0.epub` (2 before)\n\n" in got[0]["input"]["body"]
+        assert "b1.epub" not in got[0]["input"]["body"]
 
     def test_should_keep_the_state_of_the_unread_documents_when_a_subset_run_changes_one(self) -> None:
         self.ok(part(docs(3)))
@@ -604,7 +816,7 @@ class DigestTests(Base):
         assert self.issue(n)["comment_list"] == [], "the control: the comment failed"
         self.ok(after, commit=H2)
         (note,) = self.issue(n)["comment_list"]
-        assert "1 document has no lost word left" in note
+        assert "### No lost word left: 1 document" in note
 
     def test_should_comment_when_only_the_lost_words_change(self) -> None:
         before = row("books/b0.epub", words=(("alpha", 2), ("beta", 1)))
@@ -1802,10 +2014,8 @@ class ReadableTests(Base):
         at = self.mark()
         self.ok(part(group[12:], ok=[d["path"] for d in group[:12]]), commit=H2)
         (note,) = self.comments(n, at)
-        assert (
-            "12 documents have no lost word left: b00, b01, b02, b03, b04, b05, b06, b07, b08, b09 and 2 more."
-            in (note["input"]["body"])
-        )
+        listed = "\n".join(f"- `b{i:02d}.epub` (2 before)" for i in range(10))
+        assert f"### No lost word left: 12 documents\n\n{listed}\n- … and 2 more\n\n" in note["input"]["body"]
 
     def test_should_pick_example_words_by_count_with_long_words_first_then_short_words_then_numbers(self) -> None:
         words = (("on", 9), ("the", 8), ("energy", 3), ("packaging", 2), ("us", 1), ("action", 1), ("04", 20))
@@ -1853,8 +2063,8 @@ class ReadableTests(Base):
         self.ok(part(group[1:], ok=[group[0]["path"]]), commit=H2)
         self.ok(part(group[3:], ok=[d["path"] for d in group[:3]]), commit=H3)
         one, two = (c["input"]["body"] for c in self.comments(n, at))
-        assert ": 1 document has no lost word left: b0." in one
-        assert ": 2 documents have no lost word left: b1 and b2." in two
+        assert "### No lost word left: 1 document\n\n- `b0.epub` (2 before)\n\n" in one
+        assert "### No lost word left: 2 documents\n\n- `b1.epub` (2 before)\n- `b2.epub` (2 before)\n\n" in two
 
     def test_should_write_a_group_of_the_old_form_again_in_the_new_form_without_a_note(self) -> None:
         old = {
