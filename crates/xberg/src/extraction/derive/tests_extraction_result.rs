@@ -370,7 +370,7 @@ fn a_renderer_registered_under_a_built_in_name_serves_that_format() {
     if !runs_in_child("a_renderer_registered_under_a_built_in_name_serves_that_format") {
         return;
     }
-    crate::plugins::register_renderer(std::sync::Arc::new(Replacement)).unwrap();
+    crate::plugins::replace_renderer(std::sync::Arc::new(Replacement)).unwrap();
     let paged_fixture = || {
         let mut doc = two_page_fixture();
         doc.prebuilt_pages = build_pages(&doc, true);
@@ -380,14 +380,20 @@ fn a_renderer_registered_under_a_built_in_name_serves_that_format() {
         let pages = result.pages.as_ref().expect("per-page content");
         pages.iter().map(|page| page.content.clone()).collect::<Vec<_>>()
     };
-    let plain_pages = page_contents(&derive_extraction_result(paged_fixture(), false, OutputFormat::Plain));
-    assert_eq!(plain_pages.len(), 2);
-    assert!(!plain_pages[0].contains("# Stock"), "{plain_pages:?}");
+    // The replacement renders no pages, so each page keeps the text the extractor gave it.
+    let extracted_pages: Vec<String> = paged_fixture()
+        .prebuilt_pages
+        .expect("per-page content")
+        .into_iter()
+        .map(|page| page.content)
+        .collect();
+    assert_eq!(extracted_pages.len(), 2);
+    assert!(!extracted_pages[0].contains("# Stock"), "{extracted_pages:?}");
 
     let result = derive_extraction_result(paged_fixture(), false, OutputFormat::Djot);
 
     assert_eq!(result.formatted_content.as_deref(), Some("replacement"));
-    assert_eq!(page_contents(&result), plain_pages);
+    assert_eq!(page_contents(&result), extracted_pages);
     let result = crate::core::pipeline::apply_output_format(result, OutputFormat::Djot);
     assert_eq!(result.metadata.output_format.as_deref(), Some("djot"));
 }
@@ -411,7 +417,7 @@ fn a_failing_replacement_of_a_built_in_renderer_is_reported_as_a_downgrade() {
     if !runs_in_child("a_failing_replacement_of_a_built_in_renderer_is_reported_as_a_downgrade") {
         return;
     }
-    crate::plugins::register_renderer(std::sync::Arc::new(Failing)).unwrap();
+    crate::plugins::replace_renderer(std::sync::Arc::new(Failing)).unwrap();
 
     let result = derive_extraction_result(two_page_fixture(), false, OutputFormat::Djot);
 

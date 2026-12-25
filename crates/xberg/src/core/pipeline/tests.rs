@@ -3976,7 +3976,7 @@ mod embedded_image_ocr_text_fold_tests {
         if crate::utils::test_support::child_test_root(REPLACED_CAPABILITIES_CHILD).is_none() {
             return;
         }
-        crate::plugins::register_renderer(std::sync::Arc::new(Replacement)).unwrap();
+        crate::plugins::replace_renderer(std::sync::Arc::new(Replacement)).unwrap();
 
         let setting = super::page_picture_text(&crate::core::config::OutputFormat::Markdown);
 
@@ -4934,7 +4934,7 @@ mod replaced_html_renderer_tests {
         if crate::utils::test_support::child_test_root(CHILD).is_none() {
             return;
         }
-        crate::plugins::register_renderer(std::sync::Arc::new(Replacement)).unwrap();
+        crate::plugins::replace_renderer(std::sync::Arc::new(Replacement)).unwrap();
         let config = ExtractionConfig {
             output_format: OutputFormat::Html,
             html_output: Some(Default::default()),

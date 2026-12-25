@@ -400,7 +400,7 @@ mod tests {
         if crate::utils::test_support::child_test_root(REPLACED_RENDERER_CHILD).is_none() {
             return;
         }
-        crate::plugins::register_renderer(Arc::new(Replacement)).unwrap();
+        crate::plugins::replace_renderer(Arc::new(Replacement)).unwrap();
         let mut result = ExtractedDocument {
             formatted_content: Some("<doc/>".to_string()),
             ..empty_result_with_image()

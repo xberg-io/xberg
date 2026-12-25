@@ -799,7 +799,7 @@ mod tests {
         }
         let mut registry = RendererRegistry::new();
         registry.remove("dot").unwrap();
-        registry.register(Arc::new(Replacement)).unwrap();
+        registry.replace(Arc::new(Replacement)).unwrap();
 
         registry.ensure_defaults();
 
@@ -1127,7 +1127,7 @@ mod tests {
         let mut registry = RendererRegistry::new();
         for name in ["markdown", "html", "djot", "doctags", "json", "plain", "new-name"] {
             registry
-                .register(Arc::new(MockRenderer {
+                .replace(Arc::new(MockRenderer {
                     format_name: name.to_string(),
                 }))
                 .unwrap();
