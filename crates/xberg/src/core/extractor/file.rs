@@ -1114,6 +1114,7 @@ mod tests {
         crate::plugins::register_post_processor(processor.clone()).unwrap();
         let token = crate::cancellation::CancellationToken::new();
         let config = ExtractionConfig {
+            use_cache: true,
             runtime: crate::core::config::ExtractionRuntime::with_token(token.clone()),
             ..Default::default()
         };
@@ -1759,10 +1760,10 @@ mod issue_217_fallback_tests {
                 let (_, entry) = extract_file_scoped(&path, MIME, &config, Some(&cache))
                     .await
                     .expect("the stub extractor succeeds");
-            }
                 if let Some(entry) = entry {
                     entry.publish(&config).await;
                 }
+            }
             calls.load(Ordering::SeqCst)
         }
 

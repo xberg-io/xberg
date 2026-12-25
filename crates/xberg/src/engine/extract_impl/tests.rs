@@ -90,21 +90,24 @@ fn effective_input_config_preserves_cancelled_token_without_installing_one() {
 fn content_cache_key_ignores_the_internal_timeout_cancellation_token() {
     let input = ExtractInput::from_bytes(b"hello".to_vec(), "text/plain", None);
     let without_token = ExtractionConfig {
+        use_cache: true,
         extraction_timeout_secs: 30,
         ..Default::default()
     };
     let mut with_token = without_token.clone();
     with_token.ensure_cancel_token();
 
-    assert_eq!(
-        content_cache_key(&input, &without_token),
-        content_cache_key(&input, &with_token)
-    );
+    let key = content_cache_key(&input, &without_token);
+    assert!(key.is_some(), "a bytes input with the cache on has a key");
+    assert_eq!(key, content_cache_key(&input, &with_token));
 }
 
 #[test]
 fn content_cache_key_changes_when_per_input_config_changes() {
-    let base = ExtractionConfig::default();
+    let base = ExtractionConfig {
+        use_cache: true,
+        ..Default::default()
+    };
     let without_override = ExtractInput::from_bytes(b"same bytes".to_vec(), "text/plain", None);
     let with_override = ExtractInput {
         config: Some(crate::core::config::FileExtractionConfig {
@@ -125,6 +128,7 @@ fn content_cache_key_changes_when_per_input_config_changes() {
 fn content_cache_key_changes_with_keep_native_content() {
     let input = ExtractInput::from_bytes(b"same bytes".to_vec(), "application/pdf", None);
     let pages = |keep_native_content: bool| ExtractionConfig {
+        use_cache: true,
         pages: Some(crate::core::config::PageConfig {
             extract_pages: true,
             keep_native_content,
