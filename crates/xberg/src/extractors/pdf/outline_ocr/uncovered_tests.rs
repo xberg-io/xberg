@@ -811,6 +811,19 @@ fn an_added_page_is_read_as_textless_only_when_it_paints_text() {
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[test]
+fn the_checks_of_a_document_take_half_a_second_of_a_limit_of_five_seconds() {
+    let token = crate::cancellation::CancellationToken::new();
+    token.set_used_deadline(Duration::ZERO, Duration::from_secs(5));
+    let config = |cancel_token| ExtractionConfig {
+        cancel_token,
+        ..Default::default()
+    };
+    assert_eq!(check_budget(&config(Some(token))), Some(Duration::from_millis(500)));
+    assert_eq!(check_budget(&config(None)), None, "no limit, no bound");
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[test]
 fn the_check_render_gives_way_to_a_close_time_limit() {
     let content = format!("{}{}", text_at(750, "Running header"), short_rows());
     let token = crate::cancellation::CancellationToken::new();

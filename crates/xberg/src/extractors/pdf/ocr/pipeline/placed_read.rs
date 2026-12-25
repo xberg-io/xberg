@@ -1,6 +1,6 @@
 //! The page text of a read without native glyphs: the read, with the native lines put in by position.
 
-use super::super::document::insert_elements;
+use super::super::document::{LineBox, PageLineBoxes, insert_elements};
 use super::super::hidden_layer::{lines_not_read_in_place, missing_native_lines, place_lines};
 use super::MergeGeometrySession;
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
@@ -24,10 +24,7 @@ pub(super) fn join(
 ) -> Option<String> {
     missing_native_lines(native, read)?;
     // Geometry is optional evidence: without it the lines follow the read. ~keep
-    let boxes = geometry
-        .page_boxes(page.number, page.paragraphs.get(&page.number), page.scale)
-        .ok()
-        .flatten();
+    let boxes = shown_boxes(&page, geometry);
     let missing = lines_not_read_in_place(native, boxes.as_ref());
     let (joined, placed) = place_lines(read, &missing, boxes.as_ref());
     if let Some(document) = page.documents.get_mut(&page.number) {
@@ -36,6 +33,48 @@ pub(super) fn join(
         page.paragraphs.remove(&page.number);
     }
     Some(joined)
+}
+
+/// The line boxes of the page as it is shown. The read has them so; the native lines stand on the page
+/// before its `/Rotate` turns it.
+fn shown_boxes(page: &PlacedPage<'_>, geometry: &mut MergeGeometrySession<'_>) -> Option<PageLineBoxes> {
+    let mut boxes = geometry
+        .page_boxes(page.number, page.paragraphs.get(&page.number), page.scale)
+        .ok()
+        .flatten()?;
+    let doc = &geometry.document.as_ref()?.as_ref()?.doc;
+    let index = (page.number as usize).checked_sub(1)?;
+    let rotation = doc.get_page_rotation(index).ok()?;
+    let media_box = doc.get_page_media_box(index).ok()?;
+    for line in &mut boxes.layer {
+        line.bbox = turned(line.bbox, rotation, media_box);
+    }
+    Some(boxes)
+}
+
+/// The place of `line` after a clockwise turn of its page by `rotation` degrees. The vertical axis points
+/// up before and after the turn.
+fn turned(line: LineBox, rotation: i32, (left, bottom, right, top): (f32, f32, f32, f32)) -> LineBox {
+    let (from_left, from_right) = (
+        (line.left - left, line.right - left),
+        (right - line.right, right - line.left),
+    );
+    let (from_bottom, from_top) = (
+        (line.top - bottom, line.bottom - bottom),
+        (top - line.bottom, top - line.top),
+    );
+    let (across, up) = match rotation {
+        90 => (from_bottom, from_right),
+        180 => (from_right, from_top),
+        270 => (from_top, from_left),
+        _ => return line,
+    };
+    LineBox {
+        left: across.0,
+        right: across.1,
+        top: up.0,
+        bottom: up.1,
+    }
 }
 
 /// Insert each line before the element that holds the read line it precedes, or after that element
@@ -97,6 +136,34 @@ mod tests {
     fn element(text: &str) -> InternalElement {
         let level = crate::types::ocr_elements::OcrElementLevel::Block;
         InternalElement::text(ElementKind::OcrText { level }, text, 0)
+    }
+
+    #[test]
+    fn a_line_turns_with_its_page() {
+        let at = |left, top, right, bottom| LineBox {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // A line near the top left corner of a page of 600 by 800 whose own corner is at (10, 20). ~keep
+        let (line, page) = (at(60.0, 780.0, 160.0, 790.0), (10.0, 20.0, 610.0, 820.0));
+        assert_eq!(turned(line, 0, page), line);
+        assert_eq!(
+            turned(line, 90, page),
+            at(760.0, 450.0, 770.0, 550.0),
+            "the top right corner"
+        );
+        assert_eq!(
+            turned(line, 180, page),
+            at(450.0, 30.0, 550.0, 40.0),
+            "the bottom right corner"
+        );
+        assert_eq!(
+            turned(line, 270, page),
+            at(30.0, 50.0, 40.0, 150.0),
+            "the bottom left corner"
+        );
     }
 
     #[test]
