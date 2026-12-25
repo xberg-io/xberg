@@ -1,12 +1,38 @@
 #include <tesseract/capi.h>
 
+#ifndef XBERG_PATCHED_TESSERACT
+namespace {
+// An unpatched library can keep the pointer to a page result it has just deleted. Dropping the
+// pointer before the cleanup leaks a result that was still live, but never frees one twice. ~keep
+struct PageResultSlot : tesseract::TessBaseAPI {
+    static void forget(tesseract::TessBaseAPI *api) {
+        api->*(&PageResultSlot::page_res_) = nullptr;
+    }
+};
+} // namespace
+#endif
+
 extern "C" {
+
+int xberg_tess_clear(void *handle);
+
+// A caught exception in recognition or layout analysis leaves the page results half built, and
+// Tesseract's later reads dereference them. ~keep
+static void discard_partial_results(void *handle) {
+#ifndef XBERG_PATCHED_TESSERACT
+    if (handle != nullptr) {
+        PageResultSlot::forget(static_cast<TessBaseAPI *>(handle));
+    }
+#endif
+    xberg_tess_clear(handle);
+}
 
 int xberg_tess_recognize(void *handle, void *monitor) {
     try {
         return TessBaseAPIRecognize(static_cast<TessBaseAPI *>(handle),
                                     static_cast<ETEXT_DESC *>(monitor));
     } catch (...) {
+        discard_partial_results(handle);
         return -1;
     }
 }
@@ -15,6 +41,7 @@ char *xberg_tess_get_hocr_text(void *handle, int page) {
     try {
         return TessBaseAPIGetHOCRText(static_cast<TessBaseAPI *>(handle), page);
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -23,6 +50,7 @@ char *xberg_tess_get_utf8_text(void *handle) {
     try {
         return TessBaseAPIGetUTF8Text(static_cast<TessBaseAPI *>(handle));
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -153,6 +181,7 @@ int xberg_TessBaseAPIMeanTextConf(TessBaseAPI *handle) {
     try {
         return TessBaseAPIMeanTextConf(handle);
     } catch (...) {
+        discard_partial_results(handle);
         return -1;
     }
 }
@@ -161,6 +190,7 @@ int *xberg_TessBaseAPIAllWordConfidences(TessBaseAPI *handle) {
     try {
         return TessBaseAPIAllWordConfidences(handle);
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -169,6 +199,7 @@ char *xberg_TessBaseAPIGetAltoText(TessBaseAPI *handle, int page) {
     try {
         return TessBaseAPIGetAltoText(handle, page);
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -177,6 +208,7 @@ char *xberg_TessBaseAPIGetTsvText(TessBaseAPI *handle, int page) {
     try {
         return TessBaseAPIGetTsvText(handle, page);
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -185,6 +217,7 @@ char *xberg_TessBaseAPIGetBoxText(TessBaseAPI *handle, int page) {
     try {
         return TessBaseAPIGetBoxText(handle, page);
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -193,6 +226,7 @@ char *xberg_TessBaseAPIGetLSTMBoxText(TessBaseAPI *handle, int page) {
     try {
         return TessBaseAPIGetLSTMBoxText(handle, page);
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -201,6 +235,7 @@ char *xberg_TessBaseAPIGetWordStrBoxText(TessBaseAPI *handle, int page) {
     try {
         return TessBaseAPIGetWordStrBoxText(handle, page);
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -209,6 +244,7 @@ char *xberg_TessBaseAPIGetUNLVText(TessBaseAPI *handle) {
     try {
         return TessBaseAPIGetUNLVText(handle);
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -217,6 +253,7 @@ TessPageIterator *xberg_TessBaseAPIAnalyseLayout(TessBaseAPI *handle) {
     try {
         return TessBaseAPIAnalyseLayout(handle);
     } catch (...) {
+        discard_partial_results(handle);
         return nullptr;
     }
 }
@@ -285,6 +322,7 @@ int xberg_TessBaseAPIAdaptToWordStr(TessBaseAPI *handle, TessPageSegMode mode,
     try {
         return TessBaseAPIAdaptToWordStr(handle, mode, wordstr);
     } catch (...) {
+        discard_partial_results(handle);
         return 0;
     }
 }
@@ -303,6 +341,25 @@ int xberg_TessBaseAPIProcessPages(TessBaseAPI *handle, const char *filename,
     try {
         return TessBaseAPIProcessPages(handle, filename, retry_config, timeout_millisec, renderer);
     } catch (...) {
+        discard_partial_results(handle);
+        return 0;
+    }
+}
+
+int xberg_TessBaseAPIGetTextDirection(TessBaseAPI *handle, int *out_offset, float *out_slope) {
+    try {
+        return TessBaseAPIGetTextDirection(handle, out_offset, out_slope);
+    } catch (...) {
+        discard_partial_results(handle);
+        return 0;
+    }
+}
+
+int xberg_TessResultRendererAddImage(TessResultRenderer *renderer, TessBaseAPI *api) {
+    try {
+        return TessResultRendererAddImage(renderer, api);
+    } catch (...) {
+        discard_partial_results(api);
         return 0;
     }
 }

@@ -879,6 +879,7 @@ mod build_tesseract {
             .cpp(true)
             .std("c++17")
             .include(tool_argument_path(&tesseract_install_dir.join("include")))
+            .define("XBERG_PATCHED_TESSERACT", None)
             .flag_if_supported("/EHs")
             .flag_if_supported("/EHc-")
             .compile("xberg_shim");
