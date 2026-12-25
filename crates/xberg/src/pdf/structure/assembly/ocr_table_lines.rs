@@ -48,11 +48,10 @@ pub(super) fn without_printed_lines(
                     .collect(),
                 tokens: sorted_tokens(text),
                 letters: letters_of(text),
-                joins_a_number: text.ends_with(is_dash)
-                    && texts[index].get(line + 1).is_some_and(|next| {
-                        let mut words = next.chars().skip_while(|character| !character.is_alphanumeric());
-                        words.next().is_some_and(|first| first.is_ascii_digit())
-                    }),
+                dashed: dashed_words(std::slice::from_ref(text))
+                    .into_iter()
+                    .map(|(_, word)| word)
+                    .collect(),
             }
         }));
     }
@@ -95,8 +94,8 @@ struct PageLine {
     /// The words alone, in order of the alphabet. A sign is no word.
     tokens: Vec<String>,
     letters: String,
-    /// Whether the line ends in a dash and the next line of its block starts with a number.
-    joins_a_number: bool,
+    /// The words and the dashes of the line, in order.
+    dashed: Vec<String>,
 }
 
 /// A hyphen, a minus or a dash of any length.
@@ -104,21 +103,38 @@ fn is_dash(character: char) -> bool {
     sign_of(character) == Some('-') || ('\u{2010}'..='\u{2015}').contains(&character)
 }
 
-/// Whether each row of `table` that holds the words of `line` has a dash after the last one too. The dash is
-/// no item of the line, because the number that it belongs to stands on the next line. ~keep
-fn rows_hold_the_last_dash(table: &Table, line: &PageLine) -> bool {
-    let mut holding = table
-        .cells
-        .iter()
-        .filter(|cells| places_in(&line.items, &items_of(cells)).is_some())
-        .peekable();
-    let last = line.items.last().map(|item| without_signs(item));
-    holding.peek().is_some()
-        && holding.all(|cells| {
-            let text = cells.join(" ");
-            text.match_indices(is_dash)
-                .any(|(at, _)| table_coverage_tokens(&text[..at]).last().map(String::as_str) == last)
-        })
+/// The words and the dashes of a row, in order, each with its cell. A line is a row of one cell. A dash can
+/// stand for an empty value, for a range or between two values. A run of dashes is one dash, and a hyphen
+/// after a letter is part of the word. ~keep
+fn dashed_words(cells: &[String]) -> Vec<(usize, String)> {
+    let mut words = Vec::new();
+    for (cell, text) in cells.iter().enumerate() {
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(is_dash) {
+            let (before, dash) = rest.split_at(at);
+            let after = dash.trim_start_matches(is_dash);
+            let mut run = dash[..dash.len() - after.len()].chars();
+            let is_hyphen = run.next().is_some_and(is_wrap_hyphen) && run.next().is_none();
+            words.extend(table_coverage_tokens(before).into_iter().map(|word| (cell, word)));
+            if !(is_hyphen && before.ends_with(char::is_alphabetic)) {
+                words.push((cell, "-".to_string()));
+            }
+            rest = after;
+        }
+        words.extend(table_coverage_tokens(rest).into_iter().map(|word| (cell, word)));
+    }
+    words
+}
+
+/// Whether every place of the table that holds the words of `line` has its dashes too, at the same places in
+/// the order. A place is one row, or whole neighbouring rows. `rows` and `dashed` are the same rows. ~keep
+fn rows_hold_the_dashes(line: &PageLine, rows: &[Vec<(usize, String)>], dashed: &[Vec<(usize, String)>]) -> bool {
+    if line.dashed.len() == line.tokens.len() {
+        return true;
+    }
+    let one_row = (0..rows.len()).filter(|&at| places_in(&line.items, &rows[at]).is_some());
+    let mut places = one_row.map(|at| at..at + 1).chain(whole_rows(&line.items, rows));
+    places.all(|place| places_in(&line.dashed, &dashed[place].concat()).is_some())
 }
 
 /// The words of `line` in one string, so that `T O T A L` equals `TOTAL`.
@@ -249,8 +265,8 @@ fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> H
         .flat_map(|line| items(std::slice::from_ref(line)))
         .collect();
     let in_box = count_both_forms(in_read_box.iter().flatten().chain(&strays));
-    let mut rows: Vec<Vec<(usize, String)>> = table.cells.iter().map(|row| items_of(row)).collect();
-    rows.retain(|row| !row.is_empty());
+    let cells = table.cells.iter().map(|row| (items_of(row), dashed_words(row)));
+    let (mut rows, dashed): (Vec<_>, Vec<_>) = cells.filter(|(items, _)| !items.is_empty()).unzip();
     let in_table = count_both_forms(rows.iter().flatten().map(|(_, item)| item));
     let in_blocks: Vec<String> = blocks.iter().flat_map(|lines| items(lines)).collect();
     // OCR can read a sign that the page line lacks, so a line outside is known by its words alone. ~keep
@@ -260,7 +276,7 @@ fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> H
     let wrapped: Vec<String> = read
         .outside
         .windows(2)
-        .filter(|pair| pair[0].trim_end().ends_with(is_wrap_hyphen))
+        .filter(|pair| pair[0].ends_with(is_wrap_hyphen))
         .map(|pair| letters_of(&pair[0]) + &letters_of(&pair[1]))
         .collect();
     // OCR can miss a line beside the table that repeats words of it, and the page can print that line
@@ -319,7 +335,7 @@ fn lines_printed_by(table: &Table, open: &[PageLine], blocks: &[&[String]]) -> H
                 && !wrapped.iter().any(|letters| letters.contains(&line.letters))
                 && !in_doubt.contains(line.tokens.as_slice())
                 && beside_the_read(line)
-                && (!line.joins_a_number || rows_hold_the_last_dash(table, line))
+                && rows_hold_the_dashes(line, &rows, &dashed)
         })
         .collect();
     // A line of one row pays before a line of several rows, and a long line before a short one. ~keep
@@ -409,24 +425,29 @@ fn take(line: &[String], rows: &mut [Vec<(usize, String)>]) -> bool {
         places.into_iter().for_each(|place| row[place].1.clear());
         return true;
     }
-    for start in 0..rows.len() {
+    let Some(place) = whole_rows(line, rows).next() else {
+        return false;
+    };
+    rows[place].iter_mut().flatten().for_each(|(_, item)| item.clear());
+    true
+}
+
+/// The neighbouring rows that are the whole of `line`, for each row where they can start.
+fn whole_rows(line: &[String], rows: &[Vec<(usize, String)>]) -> impl Iterator<Item = std::ops::Range<usize>> {
+    (0..rows.len()).filter_map(move |start| {
         let mut held = 0;
-        for end in start..rows.len() {
-            let row = rows[end].iter().map(|(_, item)| item);
-            if !line[held..].iter().take(row.len()).eq(row) {
+        for (end, row) in rows.iter().enumerate().skip(start) {
+            let items = row.iter().map(|(_, item)| item);
+            if !line[held..].iter().take(row.len()).eq(items) {
                 break;
             }
-            held += rows[end].len();
+            held += row.len();
             if held == line.len() {
-                rows[start..=end]
-                    .iter_mut()
-                    .flatten()
-                    .for_each(|(_, item)| item.clear());
-                return true;
+                return Some(start..end + 1);
             }
         }
-    }
-    false
+        None
+    })
 }
 
 /// Where each of `lines` starts in `text`, or `None` when `text` is not these lines with one byte between them.

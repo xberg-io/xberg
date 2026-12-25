@@ -294,10 +294,10 @@ fn a_sign_that_only_the_page_has_keeps_its_line() {
 }
 
 #[test]
-fn a_dash_that_is_no_minus_does_not_keep_a_line() {
-    let line = "Ada-7 10-20 — early - late – ~ off";
+fn a_hyphen_after_a_letter_and_a_tilde_before_a_word_do_not_keep_a_line() {
+    let line = "Ada-7 on-site early- ~ off";
     let printed = table(
-        &[&["Name", "Hours", "Shift"], &["Ada 7", "10 20", "early late off"]],
+        &[&["Name", "Hours", "Shift"], &["Ada 7", "on site", "early off"]],
         &["Name Hours Shift", line],
         &[NOTE],
     );
@@ -633,33 +633,70 @@ fn a_line_leaves_only_when_the_output_holds_each_copy_with_every_sign() {
     assert_eq!((blocks_taken, signs_lost_before), (864, 27));
 }
 
-/// A known limit: a dash that stands alone is often an empty cell, and a bracket before a word is often a
-/// note. When the table drops such a mark, the line leaves without it. ~keep
+/// A known limit: a bracket before a word is often a note. When the table drops it, the line leaves without
+/// it. ~keep
 #[test]
-fn a_lone_dash_and_a_bracket_before_a_word_are_no_signs() {
-    for (line, cell) in [("Ada 21 -", "21"), ("Ada (EUR 21)", "EUR 21")] {
-        let printed = table(&[&["Name", "Pay"], &["Ada", cell]], &["Name Pay", line], &[NOTE]);
-        let page = vec![block(&["Name Pay", line, NOTE])];
-        assert_eq!(text_beside(page, &[printed]), NOTE);
-    }
+fn a_bracket_before_a_word_is_no_sign() {
+    let line = "Ada (EUR 21)";
+    let printed = table(&[&["Name", "Pay"], &["Ada", "EUR 21"]], &["Name Pay", line], &[NOTE]);
+    let page = vec![block(&["Name Pay", line, NOTE])];
+    assert_eq!(text_beside(page, &[printed]), NOTE);
 }
 
-/// A known limit: a mark that is no sign of a value is not compared, because it is often noise of OCR. When
+/// Each case is a line, the row of the table with its words, and whether the line leaves. A dash can be the
+/// value of a cell or stand between two values, so the row must have it at the same place. ~keep
+#[test]
+fn a_line_leaves_only_when_its_row_has_its_dashes_at_the_same_places() {
+    let mut wrong = Vec::new();
+    for (line, row, leaves) in [
+        // A dash as the value of a cell: in the middle, at the end and at the start. ~keep
+        ("Ada - 38 late", ["Ada", "", "38", "late"], false),
+        ("Ada - 38 late", ["Ada", "-", "38", "late"], true),
+        ("Ada 38 - -", ["Ada", "38", "-", ""], false),
+        ("Ada 38 - -", ["Ada", "38", "-", "-"], true),
+        ("— Ada 38 late", ["", "Ada", "38", "late"], false),
+        ("— Ada 38 late", ["—", "Ada", "38", "late"], true),
+        // A dash between two values. ~keep
+        ("Ada 12-14 late", ["Ada", "12", "14", "late"], false),
+        ("Ada 12-14 late", ["Ada", "12-14", "", "late"], true),
+        ("Ada early - late", ["Ada", "early", "late", ""], false),
+        ("Ada early - late", ["Ada", "early - late", "", ""], true),
+        ("Ada early—late", ["Ada", "early", "late", ""], false),
+        // The row has the dash, but at another place. ~keep
+        ("9 w Ada - early", ["9 - w", "Ada", "early", ""], false),
+        // Every kind of dash is a dash, and a run is one. ~keep
+        ("Ada – late", ["Ada", "−", "late", ""], true),
+        ("Ada --- late", ["Ada", "—", "late", ""], true),
+        // A dash that only the row has is no loss. ~keep
+        ("Ada 38 late", ["Ada", "38 - late", "", ""], true),
+        ("Ada - late", ["Ada", "-", "38", "late"], true),
+    ] {
+        let printed = table(&[&["Name", "A", "B", "C"], &row], &["Name A B C", line], &[NOTE]);
+        let page = vec![block(&["Name A B C", line, NOTE])];
+        let text = text_beside(page, &[printed]);
+        if text.contains(line) == leaves {
+            wrong.push((line, row, text));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A known limit: a mark that is no sign of a value and no dash is not compared, because it is often noise. When
 /// OCR read it in the line and not in the table, the line leaves and the mark is not printed, also when the
 /// page shows it. ~keep
 #[test]
 fn a_line_leaves_without_a_mark_that_changes_no_value() {
-    for line in ["Ada; early", "Ada: early", "Ada - early", "Ada & early", "Ada = early"] {
+    for line in ["Ada; early", "Ada: early", "Ada / early", "Ada & early", "Ada = early"] {
         let printed = table(&[&["Name", "Shift"], &["Ada", "early"]], &["Name Shift", line], &[NOTE]);
         let page = vec![block(&["Name Shift", line, NOTE])];
         assert_eq!(text_beside(page, &[printed]), NOTE, "line {line:?}");
     }
 }
 
-/// A dash that joins a number to the number on the next line is no lone dash: it is part of a range or of a
-/// sum, and only this line prints it when the table lacks it. ~keep
+/// A dash at the end of a line can join it to the next line, and only this line prints it when the table
+/// lacks it. ~keep
 #[test]
-fn a_line_that_ends_in_a_dash_before_a_number_stays_when_the_table_lacks_the_dash() {
+fn a_line_that_ends_in_a_dash_stays_when_the_table_lacks_the_dash() {
     for (dash, next, cell, leaves) in [
         ("-", "30 xx 123", "$12,345", false),
         ("–", "30 xx 123", "$12,345", false),
@@ -667,7 +704,7 @@ fn a_line_that_ends_in_a_dash_before_a_number_stays_when_the_table_lacks_the_das
         ("-", "30 xx 123", "$12,345 -", true),
         ("-", "30 xx 123", "$12,345 – 30", true),
         ("-", "30 xx 123", "$12,345 per - week", false),
-        ("-", "per week", "$12,345", true),
+        ("-", "per week", "$12,345", false),
     ] {
         let line = format!("Heading $12,345 {dash}");
         let printed = table(
@@ -686,18 +723,38 @@ fn a_line_that_ends_in_a_dash_before_a_number_stays_when_the_table_lacks_the_das
     }
 }
 
-/// Whole neighbouring rows can be the line as well, and none of them has the dash.
+/// The last number can have a sign of its own, in the line and in the row.
 #[test]
-fn a_line_that_ends_in_a_dash_before_a_number_stays_when_two_rows_are_the_line() {
-    for (line, leaves) in [("Heading 12 -", false), ("Heading 12", true)] {
+fn a_dash_after_a_number_with_a_sign_is_the_dash_of_the_row() {
+    let line = "Heading $12 -";
+    for (cell, leaves) in [("$12", false), ("$12 -", true)] {
         let printed = table(
-            &[&["Name"], &["Heading"], &["12"]],
+            &[&["Name", "Pay"], &["Heading", cell]],
+            &["Name Pay", line],
+            &["30 xx 123", NOTE],
+        );
+        let page = vec![block(&["Name Pay", line, "30 xx 123", NOTE])];
+        let text = text_beside(page, &[printed]);
+        assert_eq!(!text.contains(line), leaves, "cell {cell:?}: {text:?}");
+    }
+}
+
+/// Whole neighbouring rows can be the line as well. Their dashes count together.
+#[test]
+fn a_line_with_a_dash_leaves_for_two_rows_only_when_they_have_the_dash() {
+    for (line, last, leaves) in [
+        ("Heading 12 -", "12", false),
+        ("Heading 12 -", "12 -", true),
+        ("Heading 12", "12", true),
+    ] {
+        let printed = table(
+            &[&["Name"], &["Heading"], &[last]],
             &["Name", line],
             &["30 xx 123", NOTE],
         );
         let page = vec![block(&["Name", line, "30 xx 123", NOTE])];
         let text = text_beside(page, &[printed]);
-        assert_eq!(!text.contains(line), leaves, "{line:?}: {text:?}");
+        assert_eq!(!text.contains(line), leaves, "{line:?}, last row {last:?}: {text:?}");
     }
 }
 
@@ -714,14 +771,15 @@ fn a_dash_in_another_row_does_not_pay_for_a_line_that_ends_in_a_dash() {
     }
 }
 
-/// The limit of a lone dash does not reach the minus of a number beside it: the line leaves only when the
-/// table prints the minus. ~keep
+/// A minus is a sign of its number and a dash at its place too. One minus in the row answers for both, and
+/// a dash elsewhere in the row does not answer for it. ~keep
 #[test]
 fn a_minus_before_a_number_stays_in_a_row_with_a_lone_dash() {
     let line = "Ada -38 —";
     for (cells, text) in [
-        (["Ada", "-38", ""], NOTE.to_string()),
-        (["Ada", "38", ""], format!("{line} {NOTE}")),
+        (["Ada", "-38", "—"], NOTE.to_string()),
+        (["Ada", "-38", ""], format!("{line} {NOTE}")),
+        (["Ada", "38", "—"], format!("{line} {NOTE}")),
     ] {
         let printed = table(&[&["Name", "Pay", "Note"], &cells], &["Name Pay Note", line], &[NOTE]);
         let page = vec![block(&["Name Pay Note", line, NOTE])];
@@ -966,6 +1024,36 @@ fn a_block_that_loses_lines_describes_the_lines_left() {
     let (_, bottom, _, _) = left.block_bbox.expect("the line left has a box");
     let (_, line_bottom, _, _) = positioned_line_rect(&left.lines[0]).expect("the line has a box");
     assert_eq!(bottom, line_bottom);
+}
+
+/// The place of a word counts from the start of the lines left, with one byte between two lines.
+#[test]
+fn a_word_on_the_second_line_left_keeps_its_place() {
+    let second = "Ask at the night office";
+    let lines = ["Name Hours Shift", "worked", "Ada 38 early", NOTE, second];
+    let mut paragraph = block(&lines);
+    paragraph.text = lines.join("\n");
+    let destination = paragraph.text.find("night").expect("the word is there");
+    paragraph.ocr_source_spans = vec![crate::types::internal::OcrSourceSpan {
+        owner: InternalElement::text(ElementKind::Paragraph, "Ada", 0).id,
+        occurrence: 0,
+        replacement: None,
+        insertion: None,
+        panel_order: None,
+        source: 0..5,
+        destination,
+    }];
+    let (kept, _) = checked(
+        &[paragraph],
+        &[table(DUTY, DUTY_LINES, &[NOTE, second])],
+        HashSet::new(),
+    );
+    let left = &kept.expect("the block has lines of the table")[0];
+    assert_eq!(left.text, format!("{NOTE}\n{second}"));
+    let [span] = left.ocr_source_spans.as_slice() else {
+        panic!("the word keeps one place: {:?}", left.ocr_source_spans);
+    };
+    assert_eq!(left.text.get(span.destination..span.destination + 5), Some("night"));
 }
 
 #[test]
