@@ -6,7 +6,7 @@ use crate::types::internal_builder::InternalDocumentBuilder;
 
 const HEADING: &str = "Cafe\u{301}";
 const BODY: &str = "x2 belongs to ACCOUNT-1234.";
-const MARKDOWN: &str = "# Cafe\u{301}\n\nx<sup>2</sup> belongs to ACCOUNT-1234.\n";
+const MARKDOWN: &str = "# Caf\u{e9}\n\nx<sup>2</sup> belongs to ACCOUNT-1234.\n";
 
 fn document() -> InternalDocument {
     let mut builder = InternalDocumentBuilder::new("test");
