@@ -4199,6 +4199,7 @@ mod tests {
     async fn should_extract_a_base64_bytes_input() {
         let server = XbergMcp::with_config(ExtractionConfig {
             use_cache: false,
+            output_format: crate::core::config::OutputFormat::Plain,
             ..Default::default()
         });
         let params = serde_json::from_value(serde_json::json!({
